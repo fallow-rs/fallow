@@ -1,39 +1,47 @@
 # `architecture`: Cycles, Boundaries and Policy Rules
 
-Reports circular dependencies, re-export cycles, package cycles, boundary violations (with boundary coverage and forbidden calls) and rule-pack policy violations. The command runs the `dead-code` analysis with these issue types selected. The JSON output has `kind: "architecture"` (with `--group-by`: `architecture-grouped`) and its own `schema_version`. The arrays, finding ids, actions, exit codes, gate outcomes and baselines are the same as on `dead-code`. A saved baseline keeps `kind: "dead-code"`. `fallow report --from` renders a saved architecture envelope in every format. The global scope and output flags (`--format`, `--changed-since`, `--workspace`, `--baseline`, `--save-baseline`) work as on `dead-code`.
+Run `fallow architecture` for import cycles, boundaries and rule packs. Its JSON report has `kind: "architecture"` or `"architecture-grouped"`. Use `fallow report --from` to render a saved report.
 
-`fallow dead-code` still reports these findings by default until the next major version. Its `--circular-deps`, `--re-export-cycles`, `--package-cycles`, `--boundary-violations` and `--policy-violations` flags are deprecated aliases. `fallow architecture` reports only part of the issue types, so `--fail-on-stale-baseline` does not gate on it, with any baseline. A baseline that `fallow architecture --save-baseline` writes lists only the architecture findings, and `fallow dead-code` warns when it reads such a baseline.
+The `dead-code` command excludes these findings. To check both sets of rules, run bare `fallow` or run both commands. Both commands read the `dead_code` baseline section. An unfiltered `dead-code --save-baseline` saves both sets of keys. The `architecture` command saves only the selected keys and does not enforce the stale baseline gate.
 
 | Flag | Selects |
 |---|---|
-| `--cycles` | Circular dependencies, re-export cycles and package cycles (`dead-code --circular-deps --re-export-cycles --package-cycles`) |
-| `--boundaries` | Boundary violations, boundary coverage and forbidden calls (`dead-code --boundary-violations`) |
-| `--policy` | Rule-pack policy violations (`dead-code --policy-violations`) |
+| `--only-rules cycles` | Circular dependencies, re-export cycles and package cycles |
+| `--only-rules boundaries` | Boundary violations, boundary coverage and forbidden calls |
+| `--only-rules policy-violation` | Rule-pack policy violations |
 | `--file <PATH>` | Only report findings in these files |
 | `--finding-id <ID>` | Only report the findings with these ids |
 
-Without a selection flag, the command reports every architecture issue type.
+Supply one or more rule codes or groups. Repeat the option or use commas. Use `--skip-rules` to exclude rules. Without a rule list the command reports all enabled architecture rules. Use `--shared-state` for the separate inventory.
 
 ```json
 {
   "kind": "architecture",
-  "schema_version": 4,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.59.1",
-  "elapsed_ms": 38,
-  "total_issues": 1,
-  "circular_dependencies": [
-    { "files": ["src/a.ts", "src/b.ts"], "length": 2, "finding_id": "dc1:circular-dependency:...", "actions": [] }
-  ],
-  "boundary_violations": [],
-  "policy_violations": []
+  "elapsed_ms": 45,
+  "total_findings": 1,
+  "summary": { "by_rule": { "circular-dependency": 1 } },
+  "findings": [
+    {
+      "rule": "circular-dependency",
+      "finding_id": "dc1:circular-dependency:9fd2d414a2a9e611",
+      "severity": "error",
+      "location": { "path": "src/a.ts" },
+      "actions": [],
+      "details": { "files": ["src/a.ts", "src/b.ts"], "length": 2 }
+    }
+  ]
 }
 ```
 
-The MCP tool is `check_architecture` and the Node binding is `detectArchitecture`.
+Use `analyze` with `kind: "architecture"` in MCP and Node.
 
 With `--group-by`, each group shows its findings under one "Architecture" heading.
 
-Bare `fallow --only architecture` runs the `dead-code` analysis and reports only these findings in the `check` section. Bare `fallow --skip architecture` removes them from the `check` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
+Bare `fallow --only-analyses architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Bare `fallow --skip-analyses architecture` removes them from the `architecture` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
 
 ## Examples
 
@@ -45,5 +53,5 @@ fallow guard src/ui/App.ts --format json --quiet
 fallow architecture --format json --quiet
 
 # Only import cycles on the changed files
-fallow architecture --cycles --changed-since main --format json --quiet
+fallow architecture --only-rules cycles --changed-since main --format json --quiet
 ```

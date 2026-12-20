@@ -38,9 +38,10 @@ use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::DynamicSegmentNameConflict;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
-use super::route_tree::{DynKind, classify_route_file, collect_pkg_roots};
+use super::route_tree::{DynKind, classify_route_file_with_index};
+use super::workspace_index::WorkspaceRootIndex;
 
 /// The position key: `(app_root, slot_key, parent position URL)`.
 type PositionKey = (String, String, String);
@@ -75,9 +76,8 @@ pub fn find_dynamic_segment_name_conflicts(
         return Vec::new();
     }
 
-    let pkg_roots = collect_pkg_roots(config, workspaces);
-    let pkg_root_refs: Vec<&Path> = pkg_roots.iter().map(PathBuf::as_path).collect();
-    let by_position = collect_occurrences_by_position(graph, &pkg_root_refs);
+    let pkg_roots = WorkspaceRootIndex::from_config_and_workspaces(config, workspaces);
+    let by_position = collect_occurrences_by_position(graph, &pkg_roots);
 
     let mut findings = Vec::new();
     for ((_, _, position), occs) in by_position {
@@ -89,11 +89,12 @@ pub fn find_dynamic_segment_name_conflicts(
 
 fn collect_occurrences_by_position<'a>(
     graph: &'a ModuleGraph,
-    pkg_root_refs: &[&Path],
+    pkg_roots: &WorkspaceRootIndex<'_>,
 ) -> FxHashMap<PositionKey, Vec<Occurrence<'a>>> {
     let mut by_position: FxHashMap<PositionKey, Vec<Occurrence<'_>>> = FxHashMap::default();
     for module in graph.modules() {
-        let Some(classified) = classify_route_file(module.path.as_path(), pkg_root_refs) else {
+        let Some(classified) = classify_route_file_with_index(module.path.as_path(), pkg_roots)
+        else {
             continue;
         };
         for occ in classified.dynamic_occurrences() {
@@ -132,7 +133,7 @@ fn append_conflicts_for_position(
     involved.dedup_by(|a, b| a.1 == b.1);
 
     for &(file_id, path) in &involved {
-        if suppressions.is_file_suppressed(file_id, IssueKind::DynamicSegmentNameConflict) {
+        if suppressions.is_file_suppressed(file_id, Rule::DynamicSegmentNameConflict) {
             continue;
         }
         let conflicting_paths: Vec<PathBuf> = involved

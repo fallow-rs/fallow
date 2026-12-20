@@ -28,7 +28,7 @@ ureq = { version = "=3.4.0", default-features = false, features = ["rustls-no-pr
 
 # macOS builds run the matrix products through the Accelerate framework. The
 # vectors change only in the last digits, so a change here needs a bump of
-# embedding_semantics_version in crates/api/similar-code-protocol.json.
+# embedding_semantics_version in crates/similar/similar-code-protocol.json.
 [target.'cfg(target_os = "macos")'.dependencies]
 candle = { package = "candle-core", version = "=0.11.1", features = ["accelerate"] }
 

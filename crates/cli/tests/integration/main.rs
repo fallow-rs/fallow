@@ -2,9 +2,7 @@
 //!
 //! A separate test binary per file links the whole CLI once per file. One
 //! binary links it once.
-//! Three targets stay separate. `runtime_coverage_tests` and
-//! `audit_brief_runtime_focus_tests` need the `test-sidecar-key` feature, and
-//! the `drift` harness has its own ignored cases. CI runs each one by name.
+//! The drift harness runs separately. The signed sidecar suites live in fallow-coverage-runner.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,12 +13,10 @@
 #[path = "../common/mod.rs"]
 mod common;
 #[path = "../common/http_stub.rs"]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod http_stub;
 #[cfg(unix)]
 mod linked_cwd_root_tests;
-#[path = "../common/sign.rs"]
-mod sign;
 
 mod absent_component_prop_tests;
 mod advisory_component_gate_tests;
@@ -40,7 +36,7 @@ mod audit_critical_entries_tests;
 mod audit_derived_run_tests;
 mod audit_diff_reader_tests;
 mod audit_diff_risk_tests;
-mod audit_fail_on_warnings_tests;
+mod audit_fail_on_findings_tests;
 mod audit_fail_on_weakening_tests;
 mod audit_focus_components_tests;
 mod audit_introduced_clone_rule_tests;
@@ -56,6 +52,7 @@ mod audit_public_api_workspace_tests;
 mod audit_quiet_tests;
 mod audit_review_attribution_tests;
 mod audit_scope_line_tests;
+mod audit_second_base_tests;
 mod audit_shallow_clone_tests;
 mod audit_shared_cache_tests;
 mod audit_snapshot_lookup_tests;
@@ -94,24 +91,24 @@ mod changed_workspaces_tests;
 mod check_tests;
 mod ci_command_routing_tests;
 mod ci_format_tests;
+#[cfg(feature = "connect")]
 mod ci_input_file_tests;
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod ci_provider_auth_tests;
 mod ci_template_tests;
 mod circular_dependencies_allow_tests;
 mod circular_dependency_edge_tests;
 mod claude_code_hint_tests;
 mod cli_small_defects_tests;
-#[cfg(feature = "coverage")]
+#[cfg(feature = "connect")]
 mod cloud_login_key_type_tests;
 #[cfg(target_os = "linux")]
-#[cfg(feature = "coverage")]
+#[cfg(feature = "connect")]
 mod cloud_login_linux_keychain_tests;
 mod codeowners_tests;
 mod combined_coverage_tests;
 mod combined_health_duplication_tests;
 mod combined_pass_order_tests;
-mod combined_source_diagnostics_tests;
 mod command_production_rule_tests;
 mod complexity_gate_tests;
 mod config_baselines_tests;
@@ -132,28 +129,30 @@ mod coverage_upload_binding_tests;
 #[cfg(feature = "coverage")]
 mod coverage_upload_retry_tests;
 mod deep_nesting_tests;
+mod dependency_filter_tests;
 mod deprecated_export_tests;
 mod deprecated_option_tests;
 mod diff_filter_warning_tests;
 mod doctor_tests;
-mod dupes_range_suppression_tests;
-mod dupes_stale_suppression_tests;
-mod dupes_tests;
-mod dupes_trace_forms_tests;
-mod dupes_workspace_tests;
 mod duplicate_export_alias_tests;
-mod duplicates_enabled_tests;
+mod duplication_enabled_tests;
+mod duplication_range_suppression_tests;
 mod duplication_sarif_parity_tests;
+mod duplication_stale_suppression_tests;
+mod duplication_tests;
+mod duplication_trace_forms_tests;
+mod duplication_workspace_tests;
 mod entry_point_field_tests;
 mod entry_point_script_tests;
 mod exit_code_tests;
 mod export_assignment_forward_tests;
 mod extensionless_bin_tests;
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod feedback_tests;
 mod file_lines_tests;
 mod finding_id_filter_tests;
 mod finding_id_tests;
+mod fix_approval_tests;
 mod fix_class_member_boundary_tests;
 mod fix_export_list_import_tests;
 mod fix_generated_file_tests;
@@ -174,7 +173,7 @@ mod git_hook_location_tests;
 mod github_format_tests;
 mod global_option_support_tests;
 mod group_by_footer_tests;
-mod group_by_issue_types_tests;
+mod group_by_rules_tests;
 mod grouping_fallback_tests;
 mod guard_tests;
 mod harness_tests;
@@ -215,7 +214,6 @@ mod json_file_tests;
 mod json_format_tests;
 mod keep_export_tags_tests;
 mod lean_json_tests;
-mod legacy_glob_warning_tests;
 #[cfg(feature = "coverage")]
 mod license_refresh_tests;
 mod line_free_baseline_tests;
@@ -225,11 +223,16 @@ mod list_tests;
 mod logging_tests;
 mod low_signal_test_tests;
 mod migrate_tests;
-mod migrate_v4_read_tests;
-mod migrate_v4_round_trip_tests;
+#[path = "../../src/migrate/v4/parity_cli_tests.rs"]
+mod migration_parity_tests;
+
+const EMITS_V4_ENVELOPE: bool = true;
+
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;
 mod mutation_explicit_diff_tests;
+#[cfg(feature = "mutation")]
+mod mutation_extension_tests;
 mod mutation_laws_cli_tests;
 mod mutation_runner_check_tests;
 #[cfg(unix)]
@@ -254,13 +257,14 @@ mod production_support_entries_tests;
 mod production_workspace_tests;
 mod public_package_candidate_tests;
 mod quiet_stderr_tests;
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 mod reconcile_review_tests;
 mod regression_flag_scope_tests;
 mod release_publish_list;
 mod report_from_levels_tests;
 mod report_mutation_tests;
 mod report_parity_tests;
+mod report_protocol_tests;
 mod request_outcome_tests;
 mod requested_rule_off_tests;
 mod rule_example_tests;
@@ -296,7 +300,9 @@ mod stale_threshold_override_gate_tests;
 mod stdout_pipe_tests;
 mod summary_mark_tests;
 mod suppressions_tests;
+#[cfg(feature = "connect")]
 mod telemetry_record_tests;
+#[cfg(feature = "connect")]
 mod telemetry_tests;
 mod test_only_export_tests;
 mod text_output_control_characters_tests;
@@ -322,8 +328,6 @@ mod type_only_nearer_manifest_tests;
 mod typeorm_datasource_tests;
 mod unresolved_gitignored_target_tests;
 mod unused_export_config_hint_tests;
-mod v4_name_tests;
-mod v4_security_tests;
 mod walk_ignore_precedence_tests;
 mod watch_workspace_diagnostics_tests;
 mod workspace_config_patterns_tests;
@@ -334,9 +338,3 @@ mod workspace_settings_tests;
 mod yaml_alias_budget_tests;
 
 mod plugin_config_shapes_tests;
-
-const EMITS_V4_ENVELOPE: bool = false;
-#[path = "../../src/migrate/v4/parity_cli_tests.rs"]
-mod parity_cli_tests;
-mod v359;
-mod v359_unread;

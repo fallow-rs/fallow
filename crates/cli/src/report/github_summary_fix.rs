@@ -58,7 +58,7 @@ const SKIP_CLAUSES: [(&str, &str, &str); 10] = [
     ),
 ];
 
-/// Port of `summary-fix.jq`.
+/// Render the preview or the result of an approved fix.
 #[must_use]
 pub fn render_fix_summary(env: &Value) -> String {
     let exports = fix_entries(env, "remove_export");
@@ -68,7 +68,7 @@ pub fn render_fix_summary(env: &Value) -> String {
     let dry_run = b(env, "dry_run");
 
     if fix_attempts == 0 && skip_counts.iter().all(|count| *count == 0) {
-        return "## Fallow fix report\n\nNo fixable issues found.".to_owned();
+        return "## Fallow fix report\n\nNo fixable findings found.".to_owned();
     }
 
     let mut out = String::from("## Fallow fix report\n\n");

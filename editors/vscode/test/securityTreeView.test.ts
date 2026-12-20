@@ -38,17 +38,21 @@ const result = (
     Pick<SecurityOutput, "unresolved_edge_files" | "unresolved_callee_sites">
   > = {},
 ): SecurityOutput => ({
-  schema_version: "3",
+  schema_version: 1,
+  protocol_version: 1,
+  exit_code: 0,
+  type_aware: { enabled: false, version: null },
   version: "test",
   elapsed_ms: 0,
   config: {
     rules: {
-      security_client_server_leak: { configured: "off", effective: "warn" },
-      security_sink: { configured: "off", effective: "warn" },
+      "client-server-leak": { configured: null, effective: "warn", opt_in: false },
+      "hardcoded-secret": { configured: null, effective: "off", opt_in: true },
     },
-    categories_include: null,
-    categories_exclude: null,
+    candidates: [],
   },
+  summary: { by_rule: {}, total_findings: findings.length },
+  findings: [],
   security_findings: findings.map(finding),
   unresolved_edge_files: overrides.unresolved_edge_files ?? 0,
   unresolved_callee_sites: overrides.unresolved_callee_sites ?? 0,

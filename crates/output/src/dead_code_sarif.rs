@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use crate::{
-    SarifDocumentInput, SarifFindingFields as SarifFields,
-    SarifSourceSnippetCache as SourceSnippetCache, append_sarif_findings as push_sarif_results,
-    build_sarif_document, build_sarif_result_with_snippet as sarif_result_with_snippet,
-    issue_output_contracts, normalize_uri, sarif::sarif_utf16_column,
+    SarifDocument, SarifDocumentInput, SarifFindingFields as SarifFields, SarifFindingInput,
+    SarifRelatedLocation, SarifResultSink, SarifSourceSnippetCache as SourceSnippetCache,
+    append_sarif_findings as push_sarif_results, build_sarif_document, finding_output_contracts,
+    normalize_uri, sarif::sarif_utf16_column,
 };
 use fallow_config::{RulesConfig, Severity};
 #[path = "dead_code_sarif_members.rs"]
@@ -14,7 +14,7 @@ mod members;
 #[path = "dead_code_sarif_type_only.rs"]
 mod type_only;
 use fallow_types::{
-    issue_meta::issue_sarif_rule_description,
+    finding_meta::finding_sarif_rule_description,
     output_dead_code::*,
     results::{
         AnalysisResults, BoundaryCallViolation, BoundaryCoverageViolation, BoundaryViolation,
@@ -1107,7 +1107,7 @@ fn sarif_empty_catalog_group_fields(
 /// Unlisted deps fan out to one SARIF result per import site, so they do not
 /// fit `push_sarif_results`. Keep the nested-loop shape in its own helper.
 fn push_sarif_unlisted_deps(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     deps: &[UnlistedDependencyFinding],
     root: &Path,
     rule: Severity,
@@ -1118,8 +1118,7 @@ fn push_sarif_unlisted_deps(
         let dep = &entry.dep;
         for site in &dep.imported_from {
             let uri = relative_uri(&site.path, root);
-            let source_snippet = snippets.line(&site.path, site.line);
-            sarif_results.push(sarif_result_with_snippet(
+            sarif_results.push(SarifFindingInput::new(
                 "fallow/unlisted-dependency",
                 level,
                 &format!(
@@ -1128,7 +1127,7 @@ fn push_sarif_unlisted_deps(
                 ),
                 &uri,
                 Some((site.line, site.col + 1)),
-                source_snippet.as_deref(),
+                snippets.line_text(&site.path, site.line),
             ));
         }
     }
@@ -1137,7 +1136,7 @@ fn push_sarif_unlisted_deps(
 /// Unlisted binaries fan out to one SARIF result per use site, like unlisted
 /// dependencies.
 fn push_sarif_unlisted_binaries(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     binaries: &[UnlistedBinaryFinding],
     root: &Path,
     rule: Severity,
@@ -1148,8 +1147,7 @@ fn push_sarif_unlisted_binaries(
         let binary = &entry.binary;
         for site in &binary.used_in {
             let uri = relative_uri(&site.path, root);
-            let source_snippet = snippets.line(&site.path, site.line);
-            sarif_results.push(sarif_result_with_snippet(
+            sarif_results.push(SarifFindingInput::new(
                 "fallow/unlisted-binary",
                 level,
                 &format!(
@@ -1158,7 +1156,7 @@ fn push_sarif_unlisted_binaries(
                 ),
                 &uri,
                 Some((site.line, site.col + 1)),
-                source_snippet.as_deref(),
+                snippets.line_text(&site.path, site.line),
             ));
         }
     }
@@ -1167,7 +1165,7 @@ fn push_sarif_unlisted_binaries(
 /// Duplicate exports fan out to one SARIF result per location
 /// (SARIF 2.1.0 section 3.27.12), so they do not fit `push_sarif_results`.
 fn push_sarif_duplicate_exports(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     dups: &[DuplicateExportFinding],
     root: &Path,
     rule: Severity,
@@ -1178,14 +1176,13 @@ fn push_sarif_duplicate_exports(
         let dup = &dup.export;
         for loc in &dup.locations {
             let uri = relative_uri(&loc.path, root);
-            let source_snippet = snippets.line(&loc.path, loc.line);
-            sarif_results.push(sarif_result_with_snippet(
+            sarif_results.push(SarifFindingInput::new(
                 "fallow/duplicate-export",
                 level,
                 &format!("Export '{}' appears in multiple modules", dup.export_name),
                 &uri,
                 Some((loc.line, loc.col + 1)),
-                source_snippet.as_deref(),
+                snippets.line_text(&loc.path, loc.line),
             ));
         }
     }
@@ -1197,11 +1194,20 @@ fn build_sarif_rules(
     rule_builder: &dyn Fn(&str, &str, &str) -> serde_json::Value,
 ) -> Vec<serde_json::Value> {
     let mut sarif_rules = Vec::new();
-    for contract in issue_output_contracts() {
-        for rule_id in contract.sarif_rule_ids {
-            let severity = sarif_rule_severity(rules, contract.code, &rule_id);
-            let description = issue_sarif_rule_description(&rule_id).unwrap_or_else(|| {
-                panic!("dead-code SARIF rule {rule_id} is missing issue metadata")
+    for contract in finding_output_contracts() {
+        // The two suppression rules share one result array.
+        let missing_reason = (contract.code == "stale-suppression").then(|| {
+            fallow_types::rules::Rule::MissingSuppressionReason
+                .report_id()
+                .to_owned()
+        });
+        for rule_id in contract.sarif_rule_ids.into_iter().chain(missing_reason) {
+            let severity = dead_code_rule_severity(rules, rule_id.trim_start_matches("fallow/"))
+                .unwrap_or_else(|| {
+                    panic!("dead-code SARIF rule {rule_id} has no severity mapping")
+                });
+            let description = finding_sarif_rule_description(&rule_id).unwrap_or_else(|| {
+                panic!("dead-code SARIF rule {rule_id} is missing finding metadata")
             });
             sarif_rules.push(rule_builder(
                 &rule_id,
@@ -1213,20 +1219,7 @@ fn build_sarif_rules(
     sarif_rules
 }
 
-fn sarif_rule_severity(rules: &RulesConfig, issue_code: &str, rule_id: &str) -> Severity {
-    if rule_id == "fallow/missing-suppression-reason" {
-        return rules.require_suppression_reason;
-    }
-    dead_code_rule_severity(rules, issue_code)
-        .unwrap_or_else(|| panic!("dead-code SARIF rule {rule_id} has no severity mapping"))
-}
-
-/// Builds the complete SARIF `run` value for a dead-code analysis.
-///
-/// Emits one SARIF result per finding across every dead-code issue kind,
-/// mapping each configured rule severity to a SARIF level. `rule_builder`
-/// constructs the tool-driver rule object for a `(rule id, name, help URI)`
-/// triple so the caller controls rule metadata.
+/// Build the SARIF tree of [`dead_code_sarif_document`].
 #[must_use]
 pub fn build_dead_code_sarif(
     results: &AnalysisResults,
@@ -1234,37 +1227,51 @@ pub fn build_dead_code_sarif(
     rules: &RulesConfig,
     rule_builder: &dyn Fn(&str, &str, &str) -> serde_json::Value,
 ) -> serde_json::Value {
-    let mut sarif_results = Vec::new();
-    let mut snippets = SourceSnippetCache::with_root(root);
+    dead_code_sarif_document(results, root, rules, rule_builder).to_value()
+}
+
+/// A SARIF document with one result per dead-code finding. The caller supplies
+/// the rule metadata and the configuration sets the default levels.
+#[must_use]
+pub fn dead_code_sarif_document<'a>(
+    results: &'a AnalysisResults,
+    root: &'a Path,
+    rules: &'a RulesConfig,
+    rule_builder: &dyn Fn(&str, &str, &str) -> serde_json::Value,
+) -> SarifDocument<'a> {
     let ctx = SarifCtx {
         results,
         root,
         rules,
     };
+    let input = SarifDocumentInput {
+        rules: build_sarif_rules(rules, rule_builder),
+        tool_version: env!("CARGO_PKG_VERSION"),
+    };
+    let mut document = build_sarif_document(input, move |sarif_results| {
+        push_dead_code_sarif_results(sarif_results, &ctx);
+    });
+    annotate_cascade_hidden(document.envelope_mut(), results.cascade_hidden);
+    document
+}
 
-    push_primary_dead_code_sarif_results(&mut sarif_results, &ctx, &mut snippets);
-    push_dependency_sarif_results(&mut sarif_results, &ctx, &mut snippets);
-    push_member_sarif_results(&mut sarif_results, &ctx, &mut snippets);
-    push_sarif_results(
-        &mut sarif_results,
-        &results.unresolved_imports,
-        &mut snippets,
-        |i| {
-            sarif_unresolved_import_fields(
-                &i.import,
-                root,
-                finding_level(i, rules.unresolved_imports),
-            )
-        },
-    );
-    push_misc_sarif_results(&mut sarif_results, &ctx, &mut snippets);
-    push_graph_sarif_results(&mut sarif_results, &ctx, &mut snippets);
-    push_catalog_sarif_results(&mut sarif_results, &ctx, &mut snippets);
+fn push_dead_code_sarif_results(sarif_results: &mut SarifResultSink<'_>, ctx: &SarifCtx<'_>) {
+    let SarifCtx {
+        results,
+        root,
+        rules,
+    } = *ctx;
+    let snippets = &mut SourceSnippetCache::with_root(root);
 
-    let sarif_rules = build_sarif_rules(rules, rule_builder);
-    let mut sarif = sarif_document(&sarif_results, &sarif_rules);
-    annotate_cascade_hidden(&mut sarif, results.cascade_hidden);
-    sarif
+    push_primary_dead_code_sarif_results(sarif_results, ctx, snippets);
+    push_dependency_sarif_results(sarif_results, ctx, snippets);
+    push_member_sarif_results(sarif_results, ctx, snippets);
+    push_sarif_results(sarif_results, &results.unresolved_imports, snippets, |i| {
+        sarif_unresolved_import_fields(&i.import, root, finding_level(i, rules.unresolved_imports))
+    });
+    push_misc_sarif_results(sarif_results, ctx, snippets);
+    push_graph_sarif_results(sarif_results, ctx, snippets);
+    push_catalog_sarif_results(sarif_results, ctx, snippets);
 }
 
 /// Record the number of findings that the cascade filter hid in the run
@@ -1291,7 +1298,7 @@ fn annotate_cascade_hidden(sarif: &mut serde_json::Value, hidden: usize) {
 }
 
 fn push_primary_dead_code_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1368,19 +1375,8 @@ fn push_primary_dead_code_sarif_results(
     );
 }
 
-fn sarif_document(
-    sarif_results: &[serde_json::Value],
-    sarif_rules: &[serde_json::Value],
-) -> serde_json::Value {
-    build_sarif_document(SarifDocumentInput {
-        results: sarif_results,
-        rules: sarif_rules,
-        tool_version: env!("CARGO_PKG_VERSION"),
-    })
-}
-
 fn push_dependency_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1390,7 +1386,7 @@ fn push_dependency_sarif_results(
 
 /// Push SARIF results for unused runtime, dev, and optional dependencies.
 fn push_unused_dependency_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1461,7 +1457,7 @@ fn push_unused_dependency_sarif_results(
 
 /// Push SARIF results for type-only and test-only dependency misclassifications.
 fn push_classified_dependency_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1535,7 +1531,7 @@ fn push_classified_dependency_sarif_results(
 }
 
 fn push_misc_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1578,7 +1574,7 @@ fn push_misc_sarif_results(
 /// `unused-component-emit`). Extracted from `push_graph_sarif_results` to keep
 /// that function under the unit-size lint.
 fn push_component_contract_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1590,7 +1586,7 @@ fn push_component_contract_sarif_results(
 
 /// Push SARIF results for unused component props, emits, inputs, and outputs.
 fn push_component_member_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1653,7 +1649,7 @@ fn push_component_member_sarif_results(
 
 /// Push SARIF results for prop drilling, thin wrappers, and duplicate prop shapes.
 fn push_component_shape_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1687,7 +1683,7 @@ fn push_component_shape_sarif_results(
 }
 
 fn push_graph_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1698,7 +1694,7 @@ fn push_graph_sarif_results(
 }
 
 fn push_structure_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1709,7 +1705,7 @@ fn push_structure_sarif_results(
 /// Push SARIF results for circular dependencies, re-export cycles and
 /// package cycles.
 fn push_cycle_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1741,7 +1737,7 @@ fn push_cycle_sarif_results(
 
 /// Push SARIF results for boundary violations, coverage, calls, and policy violations.
 fn push_boundary_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1766,7 +1762,7 @@ fn push_boundary_sarif_results(
             sarif_boundary_coverage_fields(
                 &v.violation,
                 root,
-                finding_level(v, rules.boundary_violation),
+                finding_level(v, rules.boundary_coverage),
             )
         },
     );
@@ -1778,7 +1774,7 @@ fn push_boundary_sarif_results(
             sarif_boundary_call_fields(
                 &v.violation,
                 root,
-                finding_level(v, rules.boundary_violation),
+                finding_level(v, rules.boundary_call_violation),
             )
         },
     );
@@ -1788,7 +1784,7 @@ fn push_boundary_sarif_results(
 }
 
 fn push_framework_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1798,7 +1794,7 @@ fn push_framework_sarif_results(
 
 /// Push SARIF results for client exports, barrels, directives, injects, and unrendered components.
 fn push_framework_boundary_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1848,7 +1844,7 @@ fn push_framework_boundary_sarif_results(
 }
 
 fn push_framework_render_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1876,7 +1872,7 @@ fn push_framework_render_sarif_results(
 }
 
 fn push_route_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1904,7 +1900,7 @@ fn push_route_sarif_results(
 }
 
 fn push_suppression_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1924,7 +1920,7 @@ fn push_suppression_sarif_results(
 }
 
 fn push_catalog_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1934,7 +1930,7 @@ fn push_catalog_sarif_results(
 
 /// Push SARIF results for unused catalog entries, empty groups, and unresolved references.
 fn push_catalog_entry_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {
@@ -1978,7 +1974,7 @@ fn push_catalog_entry_sarif_results(
 
 /// Push SARIF results for unused and misconfigured dependency overrides.
 fn push_dependency_override_sarif_results(
-    sarif_results: &mut Vec<serde_json::Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
     snippets: &mut SourceSnippetCache,
 ) {

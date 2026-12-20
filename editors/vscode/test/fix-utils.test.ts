@@ -9,19 +9,22 @@ import type { FallowFixResult, FixAction } from "../src/types.js";
 
 describe("buildFixArgs", () => {
   it("builds dry-run arguments without production mode", () => {
-    expect(buildFixArgs(true, false, false, null).args).toEqual([
+    expect(buildFixArgs(true, false, false)).toEqual([
       "fix",
       "--dry-run",
       "--format",
       "json",
       "--quiet",
+      "--no-production",
     ]);
   });
 
+
   it("appends production mode when enabled", () => {
-    expect(buildFixArgs(false, true, false, null).args).toEqual([
+    expect(buildFixArgs(false, true, false)).toEqual([
       "fix",
-      "--yes",
+      "--plan",
+      "-",
       "--format",
       "json",
       "--quiet",
@@ -30,18 +33,10 @@ describe("buildFixArgs", () => {
   });
 
   it("includes --allow-remote-extends when the setting is on", () => {
-    const { args, skipped } = buildFixArgs(true, false, true, null);
+    const args = buildFixArgs(true, false, true);
     expect(args).toContain("--allow-remote-extends");
-    expect(skipped).toEqual([]);
   });
 
-  it("skips --allow-remote-extends on a CLI that predates it", () => {
-    const { args, skipped } = buildFixArgs(true, false, true, "3.4.1");
-    expect(args).not.toContain("--allow-remote-extends");
-    expect(skipped).toEqual([
-      { flag: "--allow-remote-extends", requires: "3.4.2", cliVersion: "3.4.1" },
-    ]);
-  });
 });
 
 describe("createFixPreviewItems", () => {
@@ -82,7 +77,7 @@ describe("createFixPreviewItems", () => {
     );
     expect(items[2]).toMatchObject({
       action: "apply-all",
-      label: "Apply all fixes",
+      label: "Review JSON before applying",
       description: "2 fixes",
     });
   });

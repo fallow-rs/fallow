@@ -20,7 +20,7 @@ Repository development uses the checked-in companion:
 ```bash
 npm ci --prefix tools/type-aware-sidecar
 FALLOW_TYPE_AWARE_BIN="$PWD/tools/type-aware-sidecar/fallow-type-aware.mjs" \
-  target/release/fallow dead-code --unused-class-members --type-aware \
+  target/release/fallow dead-code --only-rules unused-class-member --type-aware \
   --format json --quiet
 ```
 
@@ -30,7 +30,7 @@ it at the same version as `fallow`:
 
 ```bash
 npm install --save-dev fallow fallow-type-aware@<fallow version>
-npx fallow dead-code --unused-class-members --type-aware --format json --quiet
+npx fallow dead-code --only-rules unused-class-member --type-aware --format json --quiet
 ```
 
 The `fallow` launcher looks for the companion next to the `fallow` package
@@ -54,10 +54,10 @@ and `type-aware status` name the install command.
 
 A `fallow` binary from Homebrew, `cargo install`, or a release archive has no
 npm launcher, so it does not find a global companion. On macOS and Linux, run
-`fallow type-aware setup` once:
+`fallow setup type-aware setup` once:
 
 ```bash
-fallow type-aware setup
+fallow setup type-aware setup
 ```
 
 The command does these steps:
@@ -105,19 +105,19 @@ that Node.js 20 or later must be on `PATH`. At each start, the launcher also
 compares `process.platform` and `process.arch` of that `node` with
 `bundle.json`. A different Node (for example an x64 Node after setup with an
 arm64 Node) stops with a message that names the node on `PATH` and
-`fallow type-aware setup`. A missing or damaged `bundle.json` stops with a
+`fallow setup type-aware setup`. A missing or damaged `bundle.json` stops with a
 message too.
 
 After a Fallow upgrade, the installed companion stays in use while it speaks
 the same wire protocol (`wire_protocol_version` in
-`crates/api/type-aware-protocol.json`). Discovery prefers the install of the
+`crates/engine/type-aware-protocol.json`). Discovery prefers the install of the
 running Fallow version. Otherwise it takes the newest install with the same
 protocol, by semantic version precedence (a release before its prereleases),
 so the order of the directories does not change the choice. When the
-protocol changes, `type-aware status` names `fallow type-aware setup` again.
+protocol changes, `type-aware status` names `fallow setup type-aware setup` again.
 A companion of an older protocol refuses the request with
 `unsupported protocol_version` before it answers, and Fallow then adds the
-same hint: run `fallow type-aware setup`, or install the companion of this
+same hint: run `fallow setup type-aware setup`, or install the companion of this
 version from npm. Wire protocol 17 adds the `edit_blockers` field on
 `symbol-use` data so leading comments withhold auto-fixes without downgrading
 semantic completeness. Wire protocol 18 adds the `scope_files` request field so
@@ -125,7 +125,7 @@ production runs scope scan-time uncertainty recorders to reachable production
 files and demote out-of-scope hits to `edit_blockers`. Wire protocol 19 adds
 `projects` on every `symbol-use` query result and drops raw decision counters
 from wire `projects[]` entries so Fallow computes all global and per-project
-counts from final reconciled decisions. `fallow type-aware cleanup` removes every install except
+counts from final reconciled decisions. `fallow setup type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -144,12 +144,12 @@ steps instead of the npm project commands when two conditions are true:
 
 The companion depends on `typescript@7.0.2`, accepts any TypeScript 7 release that a package manager override selects, and uses `typescript/unstable/sync`, which
 runs the native TypeScript-Go backend. The canonical protocol manifest at
-`crates/api/type-aware-protocol.json` owns the wire version, semantic schema,
+`crates/engine/type-aware-protocol.json` owns the wire version, semantic schema,
 operations, backend identity, and session envelope. Generated Rust and
 JavaScript constants keep the native client, sidecar, corpus, and editor bundle
 on that single contract. Fallow accepts a companion of another release when
 it speaks the same `wire_protocol_version`, so every change of the wire format
-must raise that version. `crates/api/type-aware-protocol-contract.json` pins a
+must raise that version. `crates/type-aware/type-aware-protocol-contract.json` pins a
 SHA-256 of the contract sources to the version: the manifest, the request and
 response modules of the sidecar (`protocol.mjs`, `cli.mjs`,
 `response-normalization.mjs`), and the serde wire types of the Rust client,
@@ -216,7 +216,7 @@ the tested version where the companion can resolve it:
 
 ```bash
 npm install --save-dev tsrs@7.1.0-rc.1
-FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow type-aware status
+FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow setup type-aware status
 ```
 
 tsrs follows TypeScript 7.1, and the 7.1 API differs from 7.0. The sidecar
@@ -294,8 +294,8 @@ of the receiver is never nullish. The hint never changes the status. See
 Refine existing dead-code findings conservatively:
 
 ```bash
-fallow dead-code --type-aware --unused-exports --unused-types \
-  --unused-class-members --format json --quiet
+fallow dead-code --type-aware --only-rules unused-export,unused-type \
+  --only-rules unused-class-member --format json --quiet
 ```
 
 Export refinement follows the checker identity through renamed barrels,
@@ -361,7 +361,7 @@ fallow dead-code --type-aware --trace src/api.ts:Client \
 Inspect the package API surface and private type leaks:
 
 ```bash
-fallow dead-code --type-aware --private-type-leaks --format json --quiet
+fallow dead-code --type-aware --only-rules private-type-leak --format json --quiet
 ```
 
 Each API-surface entry carries a `signature_fingerprint`, the SHA-256 hash of
@@ -513,7 +513,7 @@ walk skips `node_modules`, hidden folders and the paths of `ignorePatterns`.
 The companion protocol accepts 256 entry points for each query. A list that
 selects more files fails the coupling query with an error that names the
 limit. The setting changes only the coupling scope. The API surface of the
-`private-type-leaks` rule still comes from the package entry points.
+`private-type-leak` rule still comes from the package entry points.
 
 A `symbol-use` result keeps one evidence item for each file that references the
 symbol, up to the limit of 40 items. In each file, Fallow keeps a read before a
@@ -539,8 +539,9 @@ Preview and apply class-member cleanup only when Fallow has complete
 closed-world evidence and an exact declaration guard:
 
 ```bash
-fallow fix --type-aware --dry-run --format json --quiet
-fallow fix --type-aware --yes --format json --quiet
+fallow fix --type-aware --dry-run --format json --quiet > plan.json
+# Review plan.json before you apply the edits.
+fallow fix --type-aware --plan plan.json --format json --quiet
 ```
 
 ### Call evidence for `constant-parameter`
@@ -549,7 +550,7 @@ The opt-in `constant-parameter` rule uses the one-shot `call-evidence`
 operation when the run has type-aware mode on:
 
 ```bash
-fallow dead-code --constant-parameters --type-aware --format json --quiet
+fallow dead-code --only-rules constant-parameter --type-aware --format json --quiet
 ```
 
 The static closed-world gate selects the candidates first. The companion never
@@ -784,14 +785,14 @@ is scanned, so a member declared in one referenced package can be confirmed by
 a use in another. Paths may point to an ancestor config outside `--root`:
 
 ```bash
-fallow dead-code --root packages/app --unused-class-members --type-aware \
+fallow dead-code --root packages/app --only-rules unused-class-member --type-aware \
   --type-aware-project ../../tsconfig.json --format json --quiet
 ```
 
 Fallow never searches project `node_modules/.bin` or `PATH` for this executable.
 It checks three locations in this order: an explicit `FALLOW_TYPE_AWARE_BIN`
 path, a regular non-symlinked sidecar next to the active Fallow executable, and
-the `fallow type-aware setup` directory. The `fallow` npm launcher, the
+the `fallow setup type-aware setup` directory. The `fallow` npm launcher, the
 Node-API loader, and the VS Code extension resolve a version-matched
 `fallow-type-aware` npm package themselves and wire it through
 `FALLOW_TYPE_AWARE_BIN`, marked as wrapper-provided. `type-aware status`
@@ -799,7 +800,7 @@ reports the resolution path as
 `discovery_source`: `environment-override` (user-set `FALLOW_TYPE_AWARE_BIN`),
 `npm-wrapper` (companion resolved from `node_modules` by a fallow launcher),
 `installed-sibling` (found next to the active executable), or
-`setup-directory` (installed by `fallow type-aware setup`). Requests, responses, warnings,
+`setup-directory` (installed by `fallow setup type-aware setup`). Requests, responses, warnings,
 candidate counts, project counts, and execution time are bounded. The child
 process receives a minimal environment. Relative, missing, and project-local
 search-path entries are removed before its Node interpreter is resolved. An
@@ -835,7 +836,7 @@ asked for the type-aware result, so a finding that the pass could remove does
 not fail the `error-severity-findings` gate. The run lowers each `error` rule
 of these kinds to `warn`, in the base rules and in `overrides`.
 
-`--fail-on-issues` and `--ci` normally raise every `warn` finding to `error`.
+`--fail-on-findings` and `--ci` normally raise every `warn` finding to `error`.
 Without a sidecar, the `warn` cap of these kinds wins over that promotion, so
 these findings stay `warn` and do not fail the run. Every other `warn` rule is
 raised to `error` as usual.
@@ -865,11 +866,11 @@ version, an explicit compatibility decision, generated contract updates, and
 the normal semver review described in
 [`backwards-compatibility.md`](backwards-compatibility.md).
 
-Type-aware runs default the opt-in `private-type-leaks` rule to `warn` when the
+Type-aware runs default the opt-in `private-type-leak` rule to `warn` when the
 config leaves it unset, because semantic confirmation makes the findings
 trustworthy. Every surface applies this default through
 `ResolvedConfig::apply_type_aware_rule_defaults`: the CLI commands, the API
-and the language server. An explicit `"private-type-leaks": "off"` in `rules` always wins
+and the language server. An explicit `"private-type-leak": "off"` in `rules` always wins
 and disables the findings entirely, type-aware or not. When the rule is off,
 hosts also skip the API-surface semantic capability request, so the sidecar
 performs no API-surface work for a rule whose findings would be discarded.
@@ -907,7 +908,7 @@ A code change can make the semantic result `partial` or `unavailable`, so the
 dead-code baseline (`--baseline`) ignores completeness when it matches
 findings: the run reports each new finding. When the run is less complete than
 the saved run, the run can miss findings that the file holds. Then
-`--fail-on-stale-baseline` does not run, and `fallow baselines prune` refuses
+`--fail-on-stale-baseline` does not run, and `fallow config baselines prune` refuses
 the file. Regression baselines, health trend snapshots, impact history and the
 audit base still require the same completeness, because they compare whole
 results. Use `--type-aware-require complete` to fail a run whose result is

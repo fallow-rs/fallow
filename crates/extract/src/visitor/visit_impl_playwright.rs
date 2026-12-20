@@ -44,6 +44,9 @@ impl ModuleInfoExtractor {
     /// True when `local_name` is the named import `imported_name` from a
     /// Playwright test runner source.
     fn is_playwright_test_import(&self, local_name: &str, imported_name: &str) -> bool {
+        if !self.has_import_flag(super::super::ImportPresenceFlags::HAS_PLAYWRIGHT) {
+            return false;
+        }
         PLAYWRIGHT_TEST_SOURCES
             .iter()
             .any(|source| self.is_named_import_from(local_name, source, imported_name))
@@ -127,12 +130,11 @@ impl ModuleInfoExtractor {
     /// const that extends such a name.
     pub(crate) fn is_conditional_playwright_base(&self, name: &str) -> bool {
         self.playwright_conditional_tests.contains(name)
-            || self.imports.iter().any(|import| {
-                import.local_name == name
-                    && matches!(
-                        import.imported_name,
-                        ImportedName::Named(_) | ImportedName::Default
-                    )
+            || self.imports_for_local(name).any(|import| {
+                matches!(
+                    import.imported_name(),
+                    ImportedName::Named(_) | ImportedName::Default
+                )
             })
     }
 
@@ -605,7 +607,7 @@ impl ModuleInfoExtractor {
 
 /// The base test name a `mergeTests(...)` argument contributes: a bare fixture
 /// identifier (`mergeTests(testA, testB)`, issue #1210) or a factory call with a
-/// bare identifier callee (`mergeTests(billingTest(), ordersUiTest())`, issue
+/// bare identifier callee (`mergeTests(billingTest(), ordersUiTest())`, finding
 /// #1795). Other argument shapes (spreads, member-expression callees) abstain.
 fn playwright_merge_argument_base_name(argument: &Argument<'_>) -> Option<String> {
     match argument {

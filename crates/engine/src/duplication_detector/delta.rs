@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 
-use fallow_config::DuplicatesConfig;
+use fallow_config::DuplicationConfig;
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -18,7 +18,6 @@ use super::{
     without_byte_order_mark,
 };
 use crate::results::DuplicationAnalysis;
-use crate::suppress::{self, IssueKind};
 
 /// Slot capturing HEAD's pre-detection tokenized corpus for an in-memory base
 /// duplication delta pass.
@@ -31,7 +30,7 @@ pub struct AuditDupeDeltaState {
 
 pub(super) struct CapturedDeltaCorpus {
     pub(super) file_data: Vec<TokenizedFile>,
-    pub(super) corpus_totals: crate::duplicates::CorpusTotals,
+    pub(super) corpus_totals: crate::duplication::CorpusTotals,
     pub(super) stale_check: stale_markers::StaleMarkerCheck,
     pub(super) already_focus_filtered: bool,
 }
@@ -46,7 +45,7 @@ pub(super) fn capture_corpus_for_delta(
     mut corpus: TokenizedCorpus,
     delta_slot: &AuditDupeDeltaSlot,
     focus_files: Option<&FxHashSet<PathBuf>>,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) -> CapturedDeltaCorpus {
     for file in &mut corpus.files {
         file.metadata = None;
@@ -108,7 +107,7 @@ impl AuditDupeDeltaState {
         mut self,
         root: &Path,
         files: &[DiscoveredFile],
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
         focus_files: Option<&FxHashSet<PathBuf>>,
         base_sources: &FxHashMap<PathBuf, String>,
     ) -> DuplicationAnalysis {
@@ -126,7 +125,7 @@ impl AuditDupeDeltaState {
             config.mode,
             &config.normalization,
         ));
-        let type_stripping = TypeStripping::from_cross_language(config.cross_language);
+        let type_stripping = TypeStripping::for_config(config);
         let skip_imports = config.ignore_imports;
         let ctx = DuplicationTokenizeContext {
             root,
@@ -152,7 +151,7 @@ impl AuditDupeDeltaState {
             .retain(|file| !base_sources.contains_key(&file.path));
         self.corpus
             .small_files
-            .retain(|(path, _)| !base_sources.contains_key(path));
+            .retain(|file| !base_sources.contains_key(&file.path));
 
         for file in files {
             let Some(raw) = base_sources.get(&file.path) else {
@@ -162,8 +161,8 @@ impl AuditDupeDeltaState {
                 Some(TokenizeOutcome::Tokenized(tokenized)) => {
                     self.corpus.files.push(*tokenized);
                 }
-                Some(TokenizeOutcome::TooSmall(path, markers)) => {
-                    self.corpus.small_files.push((path, markers));
+                Some(TokenizeOutcome::TooSmall(markers)) => {
+                    self.corpus.small_files.push(markers);
                 }
                 None => {}
             }
@@ -174,9 +173,9 @@ impl AuditDupeDeltaState {
                 .copied()
                 .unwrap_or(usize::MAX)
         });
-        self.corpus.small_files.sort_by_key(|(path, _)| {
+        self.corpus.small_files.sort_by_key(|file| {
             file_order
-                .get(path.as_path())
+                .get(file.path.as_path())
                 .copied()
                 .unwrap_or(usize::MAX)
         });
@@ -187,14 +186,16 @@ impl AuditDupeDeltaState {
                 .iter()
                 .filter(|file| !file.file_suppressed)
         };
-        self.corpus.totals = crate::duplicates::CorpusTotals {
+        self.corpus.totals = crate::duplication::CorpusTotals {
             files: detected().count(),
             lines: detected().map(|file| file.file_tokens.line_count).sum(),
             tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
         };
 
-        let (report, ignored_clone_groups) =
+        let problems = super::range_mask::collect_problems(&self.corpus, focus_files);
+        let (mut report, ignored_clone_groups) =
             detect_and_postprocess(root, config, self.corpus, focus_files, &symlinks);
+        report.range_marker_problems = problems;
         let default_ignore_skips =
             build_default_ignore_skips(extra_ignores.as_ref(), &default_skip_counts);
         DuplicationAnalysis {
@@ -215,35 +216,23 @@ fn tokenize_in_memory_file(
     }
     let source = without_byte_order_mark(raw);
     let file_tokens = tokenize_duplication_source(file, ctx, source);
-    let mut entry = token_cache_entry(source, file_tokens, ctx.normalization);
-    let suppressions = entry.suppressions.clone();
-    let range_problems = std::mem::take(&mut entry.range_problems);
-    if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < ctx.config.min_tokens {
-        let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty())
-            .then(|| TokenizeOutcome::TooSmall(file.path.clone(), markers));
-    }
-    let file_suppressed = suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication);
-    Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
-        path: file.path.clone(),
-        hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
-        file_tokens: entry.file_tokens,
-        metadata: None,
-        cache_hit: false,
-        suppressions,
-        range_problems,
-        file_suppressed,
-        detail: super::TokenDetail::Full,
-    })))
+    let entry = token_cache_entry(source, file_tokens, ctx.normalization);
+    super::shared_parse::tokenized_file_from_entry(
+        &file.path,
+        entry,
+        None,
+        false,
+        ctx.config.min_tokens,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::{
-        SharedParseDuplicateInput, detect_duplicates, detect_duplicates_sharing_parse_with_delta,
+        SharedParseDuplicateInput, detect_duplication, detect_duplication_sharing_parse_with_delta,
     };
     use super::*;
-    use fallow_config::{DetectionMode, DuplicatesConfig};
+    use fallow_config::{DetectionMode, DuplicationConfig};
     use fallow_types::discover::FileId;
 
     #[test]
@@ -300,17 +289,17 @@ export function unrelated(text: string): string {
             })
             .collect();
 
-        let config = DuplicatesConfig {
-            mode: DetectionMode::Strict,
+        let config = DuplicationConfig {
+            mode: DetectionMode::Exact,
             min_tokens: 5,
             min_lines: 2,
             min_corpus_size_for_shingle_filter: 1,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let focus = FxHashSet::from_iter([changed_path.clone(), suppressed_path.clone()]);
         let delta_slot = AuditDupeDeltaSlot::new(None);
 
-        let delta_head = detect_duplicates_sharing_parse_with_delta(&SharedParseDuplicateInput {
+        let delta_head = detect_duplication_sharing_parse_with_delta(&SharedParseDuplicateInput {
             root: dir.path(),
             files: &files,
             config: &config,
@@ -318,8 +307,9 @@ export function unrelated(text: string): string {
             cache_root: None,
             shared_parse: None,
             delta_slot: Some(&delta_slot),
+            discovered_symlinks: None,
         });
-        let plain_head = detect_duplicates(dir.path(), &files, &config, Some(&focus), None);
+        let plain_head = detect_duplication(dir.path(), &files, &config, Some(&focus), None);
 
         assert_eq!(
             serde_json::to_value(&delta_head.report).expect("serialize delta head"),
@@ -341,7 +331,7 @@ export function unrelated(text: string): string {
         std::fs::write(&changed_path, changed_base).expect("write base source");
         let mut base_files = files;
         base_files[0].size_bytes = changed_base.len() as u64;
-        let plain_base = detect_duplicates(dir.path(), &base_files, &config, Some(&focus), None);
+        let plain_base = detect_duplication(dir.path(), &base_files, &config, Some(&focus), None);
 
         assert_eq!(
             serde_json::to_value(&delta_base.report).expect("serialize delta base"),
@@ -383,17 +373,17 @@ export function unrelated(text: string): string {
             })
             .collect();
         let focus = FxHashSet::from_iter([focus_path]);
-        let config_for = |min_corpus_size_for_shingle_filter| DuplicatesConfig {
-            mode: DetectionMode::Strict,
+        let config_for = |min_corpus_size_for_shingle_filter| DuplicationConfig {
+            mode: DetectionMode::Exact,
             min_tokens: 3,
             min_lines: 1,
             min_corpus_size_for_shingle_filter,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
 
         let filtered =
-            detect_duplicates(dir.path(), &files, &config_for(1), Some(&focus), None).report;
-        let unfiltered = detect_duplicates(
+            detect_duplication(dir.path(), &files, &config_for(1), Some(&focus), None).report;
+        let unfiltered = detect_duplication(
             dir.path(),
             &files,
             &config_for(usize::MAX),

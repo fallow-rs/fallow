@@ -1,4 +1,4 @@
-//! Human summary lines of `fallow hooks install --target agent`.
+//! Human summary lines of `fallow setup hooks install --target agent`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -13,7 +13,9 @@ fn install_agent_hooks(root: &Path, args: &[&str]) -> CommandOutput {
     let root_str = root.to_str().expect("UTF-8 tempdir");
     let home = root.join("home");
     std::fs::create_dir_all(&home).expect("create home");
-    let mut full = vec!["hooks", "install", "--target", "agent", "--root", root_str];
+    let mut full = vec![
+        "setup", "hooks", "install", "--target", "agent", "--root", root_str,
+    ];
     full.extend_from_slice(args);
     run_fallow_raw_with_env(&full, &[("HOME", home.to_str().expect("UTF-8 home"))])
 }

@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::cache_rejection::CacheRejection;
-use crate::duplicates::{CloneInstance, RefactoringSuggestion};
+use crate::duplication::{CloneInstance, RefactoringSuggestion};
 use crate::semantic::SemanticNamespace;
 use crate::serde_path;
 use crate::trace_chain::StarExportAmbiguity;
@@ -90,8 +90,9 @@ pub struct ExportTrace {
 /// fallback when `NAME` is not a top-level export but a member declared on one
 /// (issue #1744). The trace runs on the module graph only, so it reports the
 /// owning export's reachability and usage (the gating precondition for
-/// member-level crediting) plus a pointer to the right `--unused-*-members`
-/// command, rather than per-member crediting provenance.
+/// member-level crediting) plus a pointer to the right
+/// `--only-rules` command (for example with `unused-class-member`), rather than
+/// per-member crediting provenance.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClassMemberTrace {
@@ -898,7 +899,7 @@ pub struct DependencyTrace {
     )]
     pub type_only_in: Vec<PathBuf>,
     /// How the code uses each imported name of the dependency. Present on
-    /// `fallow trace --dependency`, and on the MCP `trace_dependency` tool
+    /// `fallow trace --dependency`, and on the MCP `trace` tool with `kind: "dependency"`
     /// when a usage parameter is set. Absent on
     /// `fallow dead-code --trace-dependency`. The object has its own
     /// `schema_version`.
@@ -1247,8 +1248,7 @@ pub struct CloneTrace {
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TracedCloneGroup {
-    /// Stable content fingerprint, usually `dup:<8hex>` and widened on rare
-    /// report collisions.
+    /// Content fingerprint with 16 hex digits and an optional collision suffix.
     pub fingerprint: String,
     /// Number of tokens in the duplicated block.
     pub token_count: usize,

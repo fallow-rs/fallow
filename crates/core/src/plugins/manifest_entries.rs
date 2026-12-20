@@ -39,7 +39,7 @@ const MAX_MANIFEST_ENTRY_EXPANSIONS: usize = 4_096;
 /// A kind of `manifestEntries` diagnostic, kebab-serialized for agents that
 /// branch on it. Centralizes the vocabulary shared by the production warn path
 /// (`evaluate_manifest_entries`) and the agent-facing check path
-/// (`check_manifest_entries` / `fallow plugin-check`).
+/// (`check_manifest_entries` / `fallow config plugins`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarningKind {
     /// The `manifests` glob matched zero files.
@@ -198,7 +198,7 @@ pub struct RuleReport {
 
 /// Evaluate every `manifestEntries` rule on an active external plugin, returning
 /// the root-relative entry patterns to seed. Delegates to the shared
-/// `build_rule_report` so the seeded set and the `fallow plugin-check` report
+/// `build_rule_report` so the seeded set and the `fallow config plugins` report
 /// are computed by identical logic, then re-emits each report warning as a
 /// `tracing::warn!` (the loud stderr behavior is preserved).
 ///
@@ -227,7 +227,7 @@ pub(crate) fn evaluate_manifest_entries(
 
 /// Evaluate every `manifestEntries` rule and return the STRUCTURED report per
 /// rule, without seeding or warning. This is the read-only dry-run the
-/// `fallow plugin-check` command surfaces to agents.
+/// `fallow config plugins` command surfaces to agents.
 #[must_use]
 pub fn check_manifest_entries(
     ext: &ExternalPluginDef,

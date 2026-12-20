@@ -1,7 +1,7 @@
 {
   "name": "per-analysis-split-env",
   "files": {
-    ".fallowrc.json": "{\"production\":{\"deadCode\":true,\"dupes\":false}}",
+    ".fallowrc.json": "{\"production\":{\"deadCode\":true,\"duplication\":false}}",
     "package.json": "{}"
   },
   "env": {
@@ -10,7 +10,9 @@
   "inputs": {
     "mcp": {
       "tool": "audit",
-      "params": {}
+      "params": {
+        "kind": "report"
+      }
     },
     "cli": {
       "argv": [
@@ -43,7 +45,7 @@
     },
     "analyses.duplication.production": {
       "value": false,
-      "source": "config-file:production.dupes"
+      "source": "config-file:production.duplication"
     },
     "analyses.health.production": {
       "value": true,

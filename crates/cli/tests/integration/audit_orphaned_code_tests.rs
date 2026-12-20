@@ -18,7 +18,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw_in_dir};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw_in_dir};
 
 const BASE_INDEX: &str = "import { used, helper } from \"./lib\";\nimport { keyVault } from \"./keyvault\";\nconsole.log(used(), helper(), keyVault());\n";
 const HEAD_INDEX: &str = "import { used } from \"./lib\";\nconsole.log(used());\n";
@@ -91,7 +91,7 @@ fn audit_with_root(dir: &Path, root: &str, extra: &[&str]) -> Audit {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let collect = |key: &str, label: &dyn Fn(&serde_json::Value) -> String| {
         let mut items: Vec<(String, bool)> = json["dead_code"][key]
             .as_array()
@@ -194,7 +194,7 @@ fn a_config_change_that_keeps_the_entries_orphans_nothing() {
     let tmp = fixture(ENTRY_INDEX_AND_EXTRA);
     fs::write(
         tmp.path().join(".fallowrc.json"),
-        r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "rules": {"unused-files": "error"}}"#,
+        r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "rules": {"unused-file": "error"}}"#,
     )
     .unwrap();
     commit_all(tmp.path(), "edit the config");
@@ -240,7 +240,7 @@ fn a_change_that_orphans_nothing_keeps_the_report_to_the_changed_files() {
 #[test]
 fn a_config_change_that_turns_a_rule_on_does_not_gate_old_findings() {
     let tmp = fixture(
-        r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "rules": {"unused-files": "off", "unused-exports": "off"}}"#,
+        r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "rules": {"unused-file": "off", "unused-export": "off"}}"#,
     );
     fs::write(tmp.path().join(".fallowrc.json"), ENTRY_INDEX_AND_EXTRA).unwrap();
     commit_all(tmp.path(), "turn the rules on");
@@ -306,7 +306,7 @@ fn a_config_change_that_stops_ignoring_code_does_not_gate_old_findings() {
     let base_configs = [
         r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "ignorePatterns": ["src/old.ts"]}"#,
         r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "ignoreFindings": ["src/old.ts", "src/lib.ts"]}"#,
-        r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "ignoreExports": [{"file": "src/lib.ts", "exports": ["stale"]}], "overrides": [{"files": ["src/old.ts"], "rules": {"unused-files": "off"}}]}"#,
+        r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "ignoreExports": [{"file": "src/lib.ts", "exports": ["stale"]}], "overrides": [{"files": ["src/old.ts"], "rules": {"unused-file": "off"}}]}"#,
     ];
     for base_config in base_configs {
         let tmp = fixture(base_config);

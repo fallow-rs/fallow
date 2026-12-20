@@ -1,26 +1,19 @@
-//! Suppression inventory output contracts (`fallow suppressions`).
+//! Suppression inventory output contracts (`fallow project suppressions`).
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
 use fallow_types::serde_path;
-use fallow_types::suppress::{IssueKind, issue_kind_to_kebab};
+use fallow_types::suppress::{Rule, finding_kind_to_kebab};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
 use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
 
-/// The `fallow suppressions --format json` schema version. Independently
-/// versioned from the main contract, mirroring `SecuritySchemaVersion`.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum SuppressionInventorySchemaVersion {
-    /// First release of the `fallow suppressions --format json` shape.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(SuppressionInventorySchemaVersion);
 
-/// The `fallow suppressions --format json` envelope. `FallowOutput`
+/// The `fallow project suppressions --format json` envelope. `FallowOutput`
 /// discriminates it by the `kind: "suppression-inventory"` tag.
 ///
 /// A read-only projection over the suppression markers present in analyzed
@@ -30,7 +23,7 @@ pub enum SuppressionInventorySchemaVersion {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow suppressions --format json")
+    schemars(title = "fallow project suppressions --format json")
 )]
 pub struct SuppressionInventoryOutput {
     /// Schema version of this envelope.
@@ -38,7 +31,7 @@ pub struct SuppressionInventoryOutput {
     /// What the run was asked to narrow and whether it did. See
     /// [`crate::RequestOutcomes`] for the full contract.
     ///
-    /// `fallow suppressions` accepts `--changed-since`, and an unresolvable ref
+    /// `fallow project suppressions` accepts `--changed-since`, and an unresolvable ref
     /// widens the inventory to the whole project rather than failing the run.
     /// Until this member existed the only account of that was a stderr line,
     /// which `--quiet` removes, so an inventory read as scoped to the change
@@ -71,7 +64,7 @@ pub struct SuppressionInventorySummary {
     /// The dead-code stale check skips non-core marker kinds (such as
     /// `code-duplication`, `complexity`, or dependency kinds), so this count
     /// leaves them out and `stale_unchecked_kinds` lists every present skipped
-    /// kind. `fallow dupes` reports stale `code-duplication` markers.
+    /// kind. `fallow duplication` reports stale `code-duplication` markers.
     pub stale: usize,
     /// Suppression kinds whose staleness could not be fully checked in this
     /// run.
@@ -95,7 +88,7 @@ pub struct SuppressionInventorySummary {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SuppressionKindCount {
-    /// The suppressed issue kind in kebab-case, or `null` for blanket markers
+    /// The suppressed finding kind in kebab-case, or `null` for blanket markers
     /// (rendered as "blanket" in human output; machine consumers branch on
     /// `null`).
     pub kind: Option<String>,
@@ -120,7 +113,7 @@ pub struct SuppressionInventoryFile {
 pub struct SuppressionInventoryEntry {
     /// 1-based line of the suppression comment itself; 0 only if unknown.
     pub line: u32,
-    /// The suppressed issue kind in kebab-case (e.g. `"unused-export"`), or
+    /// The suppressed finding kind in kebab-case (e.g. `"unused-export"`), or
     /// `null` for a blanket marker that suppresses every kind on its target.
     /// Human output renders the blanket case as the literal word "blanket";
     /// the JSON contract deliberately keeps `null` so machine consumers
@@ -135,7 +128,7 @@ pub struct SuppressionInventoryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
     /// What is wrong with a range marker. A marker with a problem has no
-    /// effect. Present only on such a marker; `fallow dupes` reports it too.
+    /// effect. Present only on such a marker; `fallow duplication` reports it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<fallow_types::suppress::RangeMarkerProblemKind>,
     /// How the suppression was authored. `"comment"` in v1; `"jsdoc_tag"` is
@@ -171,7 +164,7 @@ pub enum SuppressionInventoryOrigin {
     Comment,
 }
 
-/// Inputs for building `fallow suppressions --format json`.
+/// Inputs for building `fallow project suppressions --format json`.
 #[derive(Clone)]
 pub struct SuppressionInventoryOutputInput<'a> {
     /// Scoped active suppressions (absolute paths).
@@ -195,7 +188,7 @@ pub fn build_suppression_inventory_output(
     input: SuppressionInventoryOutputInput<'_>,
 ) -> SuppressionInventoryOutput {
     let mut sorted: Vec<&ActiveSuppression> = input.active.iter().collect();
-    sorted.sort_by(|a, b| {
+    sort_rows(&mut sorted, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.comment_line.cmp(&b.comment_line))
@@ -274,7 +267,9 @@ fn build_summary(
             count,
         })
         .collect();
-    by_kind.sort_by(|a, b| b.count.cmp(&a.count).then(a.kind.cmp(&b.kind)));
+    sort_rows(&mut by_kind, |a, b| {
+        b.count.cmp(&a.count).then(a.kind.cmp(&b.kind))
+    });
     extend_non_core_unchecked_kinds(sorted, &mut stale_unchecked_kinds);
     stale_unchecked_kinds.sort_unstable();
     stale_unchecked_kinds.dedup();
@@ -289,7 +284,7 @@ fn build_summary(
     }
 }
 
-/// Append unique canonical kebab-case names of non-core issue kinds present
+/// Append unique canonical kebab-case names of non-core finding kinds present
 /// among effective active suppressions in scope. Dead-code stale detection
 /// skips `NON_CORE_KINDS`, and malformed range markers
 /// (`range_problem.is_some()`) have no effect.
@@ -305,10 +300,16 @@ fn extend_non_core_unchecked_kinds(
         let Some(token) = supp.kind.as_deref() else {
             continue;
         };
-        if let Some(kind) = IssueKind::parse(token)
+        if let Some(group) = fallow_types::suppress::RuleGroup::parse(token)
+            && group.members().iter().all(Rule::is_non_core_stale_kind)
+            && seen.insert(group.name())
+        {
+            stale_unchecked_kinds.push(group.name().to_owned());
+        }
+        if let Some(kind) = Rule::parse(token)
             && kind.is_non_core_stale_kind()
         {
-            let canonical = issue_kind_to_kebab(kind);
+            let canonical = finding_kind_to_kebab(kind);
             if seen.insert(canonical) {
                 stale_unchecked_kinds.push(canonical.to_owned());
             }
@@ -331,15 +332,15 @@ fn stale_join_count(sorted: &[&ActiveSuppression], stale: &[StaleSuppression]) -
         .iter()
         .filter(|entry| !entry.missing_reason)
         .filter(|entry| match &entry.origin {
-            SuppressionOrigin::Comment { issue_kind, .. } => {
-                active_keys.contains(&(entry.path.as_path(), issue_kind.as_deref()))
+            SuppressionOrigin::Comment { finding_kind, .. } => {
+                active_keys.contains(&(entry.path.as_path(), finding_kind.as_deref()))
             }
             SuppressionOrigin::JsdocTag { .. } => false,
         })
         .count()
 }
 
-/// Serialize `fallow suppressions --format json`.
+/// Serialize `fallow project suppressions --format json`.
 ///
 /// # Errors
 ///
@@ -357,7 +358,7 @@ pub fn serialize_suppression_inventory_json_output(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::output::IssueAction;
+    use fallow_types::output::FindingAction;
 
     fn active(
         path: &str,
@@ -384,7 +385,7 @@ mod tests {
             line,
             col: 0,
             origin: SuppressionOrigin::Comment {
-                issue_kind: kind.map(str::to_owned),
+                finding_kind: kind.map(str::to_owned),
                 reason: None,
                 is_file_level: false,
                 is_range: false,
@@ -394,7 +395,7 @@ mod tests {
             next_line_kinds: Vec::new(),
             next_line_blank: false,
             evidence: None,
-            actions: Vec::<IssueAction>::new(),
+            actions: Vec::<FindingAction>::new(),
             effective_severity: None,
         }
     }
@@ -504,7 +505,7 @@ mod tests {
             .expect("suppression inventory output should serialize");
 
         assert_eq!(value["kind"], "suppression-inventory");
-        assert_eq!(value["schema_version"], "1");
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["files"][0]["path"], "src/api/client.ts");
         let entry = &value["files"][0]["suppressions"][0];
         assert_eq!(entry["line"], 4);

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "kebab-case")]
 pub enum DiffRiskRule {
     /// The diff weakened tests. The `kind` field tells how.
-    WeakenedTests,
+    WeakenedTest,
     /// The diff added a lint, type-check, coverage or Fallow suppression.
     AddedSuppression,
     /// The diff added a test-environment branch to a non-test source file.
@@ -28,7 +28,7 @@ pub enum DiffRiskRule {
 impl DiffRiskRule {
     /// Every rule, in output order.
     pub const ALL: [Self; 5] = [
-        Self::WeakenedTests,
+        Self::WeakenedTest,
         Self::AddedSuppression,
         Self::TestOnlyBranch,
         Self::DivergedCloneSibling,
@@ -40,7 +40,7 @@ impl DiffRiskRule {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
-            Self::WeakenedTests => "weakened-tests",
+            Self::WeakenedTest => "weakened-test",
             Self::AddedSuppression => "added-suppression",
             Self::TestOnlyBranch => "test-only-branch",
             Self::DivergedCloneSibling => "diverged-clone-sibling",
@@ -58,7 +58,7 @@ impl DiffRiskRule {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::WeakenedTests => "The change weakens tests or a coverage threshold",
+            Self::WeakenedTest => "The change weakens tests or a coverage threshold",
             Self::AddedSuppression => "The change adds a suppression comment",
             Self::TestOnlyBranch => "The change adds a test-environment branch to source code",
             Self::DivergedCloneSibling => {
@@ -69,11 +69,11 @@ impl DiffRiskRule {
     }
 }
 
-/// How a `weakened-tests` finding weakened the tests.
+/// How a `weakened-test` finding weakened the tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
-pub enum WeakenedTestsKind {
+pub enum WeakenedTestKind {
     /// A new skip or focus marker (`it.skip`, `xit`, `it.only`).
     SkipOnly,
     /// Fewer test cases across the changed test files.
@@ -91,7 +91,7 @@ pub enum WeakenedTestsKind {
     IgnorePattern,
 }
 
-impl WeakenedTestsKind {
+impl WeakenedTestKind {
     /// The stable wire value, the same as the serialized form.
     #[must_use]
     pub const fn code(self) -> &'static str {
@@ -176,9 +176,9 @@ pub struct DiffRiskAction {
 pub struct DiffRiskFinding {
     /// The rule that owns the finding.
     pub rule: DiffRiskRule,
-    /// How the tests were weakened. Present only on `weakened-tests`.
+    /// How the tests were weakened. Present only on `weakened-test`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<WeakenedTestsKind>,
+    pub kind: Option<WeakenedTestKind>,
     /// Root-relative path of the changed file, with forward slashes. A
     /// finding on a Fallow config file in a parent directory of the root has
     /// a path that starts with `../`.
@@ -217,8 +217,7 @@ pub struct DiffRiskSuppression {
     pub kinds: Vec<String>,
     /// The human-authored reason after `--`, or `null` when absent.
     pub reason: Option<String>,
-    /// `true` when the comment names `security-sink` or
-    /// `security-client-server-leak` and has no reason. An advisory signal
+    /// `true` when the comment names a security rule or group and has no reason. An advisory signal
     /// only: it does not change the severity of the finding.
     pub security_without_reason: bool,
 }
@@ -279,7 +278,7 @@ impl PolicyChangeClassification {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PolicyChange {
-    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnWarnings`,
+    /// `audit.failOnWeakening`, `audit.gate`, `audit.failOnFindings`,
     /// `sealed`, `boundaries`, `bannedDependencies`, `rulePacks`, `rules` or
     /// `overrides`.
     pub key: String,
@@ -371,12 +370,12 @@ mod tests {
     #[test]
     fn codes_match_the_serialized_values() {
         for kind in [
-            WeakenedTestsKind::SkipOnly,
-            WeakenedTestsKind::RemovedTests,
-            WeakenedTestsKind::AssertionDrop,
-            WeakenedTestsKind::CoverageThreshold,
-            WeakenedTestsKind::RuleSeverity,
-            WeakenedTestsKind::IgnorePattern,
+            WeakenedTestKind::SkipOnly,
+            WeakenedTestKind::RemovedTests,
+            WeakenedTestKind::AssertionDrop,
+            WeakenedTestKind::CoverageThreshold,
+            WeakenedTestKind::RuleSeverity,
+            WeakenedTestKind::IgnorePattern,
         ] {
             assert_eq!(serde_json::json!(kind), kind.code());
         }
@@ -388,8 +387,8 @@ mod tests {
     #[test]
     fn finding_serializes_with_kebab_case_and_skips_empty_fields() {
         let finding = DiffRiskFinding {
-            rule: DiffRiskRule::WeakenedTests,
-            kind: Some(WeakenedTestsKind::SkipOnly),
+            rule: DiffRiskRule::WeakenedTest,
+            kind: Some(WeakenedTestKind::SkipOnly),
             path: "src/a.test.ts".to_owned(),
             line: Some(3),
             message: "m".to_owned(),
@@ -401,12 +400,12 @@ mod tests {
                 kind: DiffRiskActionType::SuppressLine,
                 auto_fixable: false,
                 description: "d".to_owned(),
-                comment: Some("// fallow-ignore-next-line weakened-tests".to_owned()),
+                comment: Some("// fallow-ignore-next-line weakened-test".to_owned()),
             }],
             suppression: None,
         };
         let value = serde_json::to_value(&finding).expect("serialize");
-        assert_eq!(value["rule"], "weakened-tests");
+        assert_eq!(value["rule"], "weakened-test");
         assert_eq!(value["kind"], "skip-only");
         assert_eq!(value["severity"], "warn");
         assert_eq!(value["actions"][0]["type"], "suppress-line");

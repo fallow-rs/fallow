@@ -8,28 +8,32 @@
 //! and replays only the modified base files in memory without creating a base
 //! worktree.
 
+use crate::audit::AuditAnalysisSelectionFlags;
+use fallow_engine::programmatic::{AuditHost, CombinedPlan};
+
+use crate::audit::AuditFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fallow_api::audit_run::{
-    AuditAnalysesView, AuditBackend, AuditKeySnapshot, AuditRunInput, DeadCodeView,
-    DuplicationView, InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, UnscopedKeys,
-    base_focus_files, inspect_base_files_for_in_memory, is_git_ancestor,
-    is_in_memory_base_path_candidate, renamed_files, scope_dependency_findings,
-};
 use fallow_config::{IgnoreExportsUsedInFileConfig, PlannedAnalysis};
+use fallow_engine::audit::audit_run::{
+    AuditAnalysesView, AuditKeySnapshot, AuditRunInput, DeadCodeView, DuplicationView,
+    InMemoryBaseFiles, InMemoryBaseOutcome, InMemoryBaseResult, UnscopedKeys, base_focus_files,
+    inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
+    renamed_files, scope_dependency_findings,
+};
 use fallow_engine::audit_delta::{AuditDeadCodeDeltaSlot, AuditDeadCodeDeltaState};
 use fallow_engine::changed_files::RenamedFile;
-use fallow_engine::duplicates::{AuditDupeDeltaSlot, AuditDupeDeltaState};
+use fallow_engine::duplication::{AuditDupeDeltaSlot, AuditDupeDeltaState};
 use fallow_engine::health::{AuditCssDeltaSlot, AuditCssDeltaState, HealthDeltaMode};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::audit_health::{AuditHealthPass, run_audit_health_with_delta};
 use super::cache::AuditBaseSnapshotCacheKey;
-use super::dead_code::{CheckPass, run_audit_check_and_dupes, scope_audit_dead_code};
+use super::dead_code::{CheckPass, run_audit_check_and_duplication, scope_audit_dead_code};
 use super::{
-    AuditOptions, AuditTypeAwareOptions, CliAuditBackend, HeadAnalyses,
+    AuditArtifacts, AuditOptions, AuditTypeAwareOptions, HeadAnalyses,
     compute_brief_changed_exports, compute_brief_co_change_gaps, compute_brief_diff_evidence,
     compute_brief_export_lines, compute_brief_focus_facts, compute_brief_impact_closure,
     compute_brief_internal_consumers, compute_brief_package_importers,
@@ -37,58 +41,84 @@ use super::{
     compute_brief_test_reach, compute_brief_test_reach_base_exports, diff_touched_exports,
     review_deltas, shared_diff,
 };
-use crate::check::{ArchitectureSelection, IssueFilters, RunHandover};
+use crate::base_worktree::git_rev_parse;
+use crate::check::{ArchitectureSelection, FindingFilters, RunHandover};
 use crate::health::HealthResult;
 
 /// Delta capture slots passed into HEAD's three analyses when attempting
 /// in-memory base execution.
 struct HeadDeltaSlots<'a> {
     dead_code: &'a AuditDeadCodeDeltaSlot,
-    dupes: &'a AuditDupeDeltaSlot,
+    duplication: &'a AuditDupeDeltaSlot,
     css: &'a AuditCssDeltaSlot,
 }
 
-/// Run the three HEAD-side analyses with intra-pipeline sharing intact:
-/// dead-code parses first and hands Oxc parse tokens to duplication beside the
-/// module graph, and hands parsed modules to health when production modes match.
-/// The audit runs this inside `rayon::join` alongside the base pass.
-pub(super) fn run_audit_head_analyses(
-    opts: &AuditOptions<'_>,
-    run: &ResolvedRun,
-    type_aware: AuditTypeAwareOptions<'_>,
-    changed_since: Option<&str>,
-    changed_files: &FxHashSet<PathBuf>,
-) -> Result<HeadAnalyses, ExitCode> {
-    run_audit_head_analyses_with_delta(opts, run, type_aware, changed_since, changed_files, None)
+/// The head pass can also capture a delta for in-memory replay.
+#[derive(Clone, Copy)]
+pub(super) struct HeadPass<'a> {
+    pub(super) run: &'a ResolvedRun,
+    pub(super) plan: CombinedPlan,
+    pub(super) changed_files: &'a FxHashSet<PathBuf>,
 }
 
-/// Run the HEAD-side analyses, optionally capturing reusable state for an
-/// in-memory base pass.
-fn run_audit_head_analyses_with_delta(
+impl<'a> HeadPass<'a> {
+    pub(super) fn new(
+        opts: &AuditOptions<'_>,
+        run: &'a ResolvedRun,
+        changed_files: &'a FxHashSet<PathBuf>,
+    ) -> Self {
+        let plan = fallow_engine::programmatic::AuditPass::new(
+            &opts.engine_options(),
+            run,
+            fallow_engine::programmatic::AuditFiles::Head(changed_files),
+            opts.flags.contains(AuditFlags::BRIEF),
+        )
+        .plan;
+        Self {
+            run,
+            plan,
+            changed_files,
+        }
+    }
+}
+
+pub(super) fn run_audit_head_analyses(
     opts: &AuditOptions<'_>,
-    run: &ResolvedRun,
+    head: HeadPass<'_>,
     type_aware: AuditTypeAwareOptions<'_>,
     changed_since: Option<&str>,
-    changed_files: &FxHashSet<PathBuf>,
+) -> Result<HeadAnalyses, ExitCode> {
+    run_audit_head_analyses_with_delta(opts, head, type_aware, changed_since, None)
+}
+
+fn run_audit_head_analyses_with_delta(
+    opts: &AuditOptions<'_>,
+    head: HeadPass<'_>,
+    type_aware: AuditTypeAwareOptions<'_>,
+    changed_since: Option<&str>,
     delta: Option<HeadDeltaSlots<'_>>,
 ) -> Result<HeadAnalyses, ExitCode> {
-    let share_dead_code_parse_with_health =
-        opts.analyses.health && run.production_modes().dead_code_matches_health();
+    let HeadPass {
+        run,
+        plan,
+        changed_files,
+    } = head;
+    let share_dead_code_parse_with_health = plan.contains(CombinedPlan::SHARE_HEALTH);
     let pass = CheckPass {
         run,
         changed_since,
         changed_files: Some(changed_files),
         retain_modules_for_health: share_dead_code_parse_with_health,
-        public_api_signatures: opts.brief,
+        public_api_signatures: opts.flags.contains(AuditFlags::BRIEF),
         snapshot: fallow_config::AnalysisSnapshot::Current,
         handover: RunHandover {
             delta_base: delta.as_ref().map(|d| d.dead_code),
             ..RunHandover::default()
         },
-        delta_dupes: delta.as_ref().map(|d| d.dupes),
+        delta_duplication: delta.as_ref().map(|d| d.duplication),
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(opts, type_aware, pass, false)?;
-    let brief_diff_evidence = if opts.brief
+    let (mut check, duplication) = run_audit_check_and_duplication(opts, type_aware, pass, plan)?;
+    let brief_diff_evidence = if opts.flags.contains(AuditFlags::BRIEF)
         && let Some(ref mut check) = check
     {
         populate_head_brief_facts(opts, check, changed_since, changed_files)
@@ -118,13 +148,13 @@ fn run_audit_head_analyses_with_delta(
     if let Some(check) = check.as_mut() {
         check.shared_parse = None;
     }
-    Ok(HeadAnalyses {
+    Ok(Box::new(super::AuditReports {
         check,
-        dupes,
+        duplication,
         health,
         brief_diff_evidence,
         own_config_unused_code: None,
-    })
+    }))
 }
 
 fn populate_head_brief_facts(
@@ -134,7 +164,7 @@ fn populate_head_brief_facts(
     changed_files: &FxHashSet<PathBuf>,
 ) -> Option<super::BriefDiffEvidence> {
     check.impact_closure = compute_brief_impact_closure(opts.root, check, changed_files);
-    check.brief_churn = fallow_api::routing::audit_churn(opts.root, &check.config);
+    check.brief_churn = fallow_engine::programmatic::routing::audit_churn(opts.root, &check.config);
     check.co_change_gaps = compute_brief_co_change_gaps(opts, check, changed_files);
     check.public_api_keys = Some(review_deltas::public_api_keys_from_check(
         Some(check),
@@ -158,7 +188,11 @@ fn populate_head_brief_facts(
         });
     check.brief_mutation_survivors = opts.mutation_report.map(|report| {
         let diff_index = diff_evidence.as_ref().and_then(|e| e.diff_index.as_ref());
-        report.brief_survivors(opts.root, opts.quiet, diff_index)
+        report.brief_survivors(
+            opts.root,
+            opts.flags.contains(AuditFlags::QUIET),
+            diff_index,
+        )
     });
     check.search_gaps =
         compute_brief_search_gaps(opts.root, check, changed_files, changed_exports.as_deref());
@@ -220,7 +254,7 @@ enum PreparedBaseGit {
     NeedBase(Box<PreparedNeedBase>),
 }
 
-fn is_pre_head_eligible(backend: &CliAuditBackend<'_>, input: &AuditRunInput<'_>) -> bool {
+fn is_pre_head_eligible(backend: &AuditArtifacts<'_>, input: &AuditRunInput<'_>) -> bool {
     let opts = backend.opts;
     let Some(dead_code) = super::runs::sub_analysis(backend.head, PlannedAnalysis::DeadCode, true)
     else {
@@ -228,12 +262,19 @@ fn is_pre_head_eligible(backend: &CliAuditBackend<'_>, input: &AuditRunInput<'_>
     };
     let head_cfg = dead_code.config();
     backend.host_root == opts.root
-        && opts.analyses.dead_code
-        && (opts.analyses.health || opts.brief)
+        && opts
+            .analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DEAD_CODE)
+        && (opts
+            .analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::HEALTH)
+            || opts.flags.contains(AuditFlags::BRIEF))
         && backend.head.production_modes().all_match()
         && !backend.type_aware.cli_enabled()
         && !head_cfg.type_aware.enabled
-        && !head_cfg.production
+        && !head_cfg.production()
         && head_cfg.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !head_cfg.reads_security_facts()
         && !config_file_in_changed(
@@ -248,17 +289,23 @@ fn is_pre_head_eligible(backend: &CliAuditBackend<'_>, input: &AuditRunInput<'_>
         && is_in_memory_base_path_candidate(&input.changed_files, input.cache_dir)
 }
 
-fn prepare_base_git_inputs(
-    backend: &CliAuditBackend<'_>,
-    input: &AuditRunInput<'_>,
-) -> Result<PreparedBaseGit, ExitCode> {
+struct BaseGitInputs {
+    base_sha: String,
+    renames: Vec<RenamedFile>,
+    base_is_ancestor: bool,
+    inspected: InMemoryBaseFiles,
+}
+
+fn inspect_base_git_inputs(input: &AuditRunInput<'_>) -> Option<BaseGitInputs> {
+    // A branch can move between reading its files and keying the snapshot.
+    let base_sha = git_rev_parse(input.root, &format!("{}^{{commit}}", input.base_ref))?;
     let (renames, base_is_ancestor, inspected) = std::thread::scope(|scope| {
-        let renames_handle = scope.spawn(|| renamed_files(input.root, input.base_ref));
-        let ancestor_handle = scope.spawn(|| is_git_ancestor(input.root, input.base_ref));
+        let renames_handle = scope.spawn(|| renamed_files(input.root, &base_sha));
+        let ancestor_handle = scope.spawn(|| is_git_ancestor(input.root, &base_sha));
         let inspected = inspect_base_files_for_in_memory(
             input.root,
             input.cache_dir,
-            input.base_ref,
+            &base_sha,
             &input.changed_files,
             input.compare_line_counts,
         );
@@ -266,11 +313,30 @@ fn prepare_base_git_inputs(
         let base_is_ancestor = ancestor_handle.join().unwrap_or(false);
         (renames, base_is_ancestor, inspected)
     });
+    Some(BaseGitInputs {
+        base_sha,
+        renames,
+        base_is_ancestor,
+        inspected,
+    })
+}
+
+fn prepare_base_git_inputs(
+    backend: &AuditArtifacts<'_>,
+    changed_files: &FxHashSet<PathBuf>,
+    git: BaseGitInputs,
+) -> Result<PreparedBaseGit, ExitCode> {
+    let BaseGitInputs {
+        base_sha,
+        renames,
+        base_is_ancestor,
+        inspected,
+    } = git;
     if matches!(inspected, InMemoryBaseFiles::ReuseHead) {
         return Ok(PreparedBaseGit::ReuseHead);
     }
-    let focus = base_focus_files(&input.changed_files, &renames);
-    let cache_key = backend.base_cache_key(input.base_ref, &focus)?;
+    let focus = base_focus_files(changed_files, &renames);
+    let cache_key = backend.base_cache_key(&base_sha, &focus)?;
     if let Some(snapshot) = cache_key
         .as_ref()
         .and_then(|key| backend.load_cached_base(key))
@@ -302,8 +368,8 @@ fn config_file_in_changed(config_path: Option<&Path>, changed_files: &FxHashSet<
 }
 
 fn head_config_allows_in_memory(
-    backend: &CliAuditBackend<'_>,
-    analyses: &HeadAnalyses,
+    backend: &AuditArtifacts<'_>,
+    analyses: &super::AuditReports,
     changed_files: &FxHashSet<PathBuf>,
 ) -> bool {
     let Some(check) = analyses.check.as_ref() else {
@@ -311,7 +377,7 @@ fn head_config_allows_in_memory(
     };
     check.type_aware_meta.is_none()
         && !check.config.type_aware.enabled
-        && !check.config.production
+        && !check.config.production()
         && check.config.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !check.config.reads_security_facts()
         && !config_file_in_changed(backend.base_run().config_path.as_deref(), changed_files)
@@ -322,13 +388,16 @@ fn head_config_allows_in_memory(
 /// pre-HEAD eligibility or git base inspection declines in-memory replay, so
 /// the caller can run HEAD and the base worktree in parallel.
 pub(super) fn run_head_with_in_memory_base(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
 ) -> InMemoryBaseResult<HeadAnalyses, AuditBaseSnapshotCacheKey, ExitCode> {
     if !is_pre_head_eligible(backend, input) {
         return Ok(None);
     }
-    match prepare_base_git_inputs(backend, input)? {
+    let Some(git) = inspect_base_git_inputs(input) else {
+        return Ok(None);
+    };
+    match prepare_base_git_inputs(backend, &input.changed_files, git)? {
         PreparedBaseGit::ReuseHead => run_head_reusing_base(backend, input),
         PreparedBaseGit::Cached(cached) => run_head_with_cached_base(backend, input, *cached),
         PreparedBaseGit::NeedBase(need) => run_head_capturing_base_delta(backend, input, *need),
@@ -336,31 +405,29 @@ pub(super) fn run_head_with_in_memory_base(
 }
 
 fn run_head_reusing_base(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
 ) -> InMemoryBaseResult<HeadAnalyses, AuditBaseSnapshotCacheKey, ExitCode> {
     let analyses = run_audit_head_analyses_with_delta(
         backend.opts,
-        backend.head,
+        HeadPass::new(backend.opts, backend.head, &input.changed_files),
         backend.type_aware,
         Some(backend.base_ref),
-        &input.changed_files,
         None,
     )?;
     Ok(Some(InMemoryBaseOutcome::ReusedHead { analyses }))
 }
 
 fn run_head_with_cached_base(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
     cached: PreparedCachedBase,
 ) -> InMemoryBaseResult<HeadAnalyses, AuditBaseSnapshotCacheKey, ExitCode> {
     let analyses = run_audit_head_analyses_with_delta(
         backend.opts,
-        backend.head,
+        HeadPass::new(backend.opts, backend.head, &input.changed_files),
         backend.type_aware,
         Some(backend.base_ref),
-        &input.changed_files,
         None,
     )?;
     Ok(Some(InMemoryBaseOutcome::Cached {
@@ -372,7 +439,7 @@ fn run_head_with_cached_base(
 }
 
 fn run_head_capturing_base_delta(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
     need: PreparedNeedBase,
 ) -> InMemoryBaseResult<HeadAnalyses, AuditBaseSnapshotCacheKey, ExitCode> {
@@ -385,17 +452,16 @@ fn run_head_capturing_base_delta(
     let dead_code_delta_slot = AuditDeadCodeDeltaSlot::default();
     let dupe_delta_slot = AuditDupeDeltaSlot::default();
     let css_delta_slot = AuditCssDeltaSlot::default();
-    let (head_res, ()) = rayon::join(
+    let (head_res, ()) = crate::run_facts::join(
         || {
             run_audit_head_analyses_with_delta(
                 backend.opts,
-                backend.head,
+                HeadPass::new(backend.opts, backend.head, &input.changed_files),
                 backend.type_aware,
                 Some(backend.base_ref),
-                &input.changed_files,
                 Some(HeadDeltaSlots {
                     dead_code: &dead_code_delta_slot,
-                    dupes: &dupe_delta_slot,
+                    duplication: &dupe_delta_slot,
                     css: &css_delta_slot,
                 }),
             )
@@ -410,7 +476,7 @@ fn run_head_capturing_base_delta(
         need,
         CapturedBaseDeltas {
             dead_code: dead_code_delta_slot.into_inner().ok().flatten(),
-            dupes: dupe_delta_slot.into_inner().ok().flatten(),
+            duplication: dupe_delta_slot.into_inner().ok().flatten(),
             css: css_delta_slot.into_inner().ok().flatten(),
         },
     )
@@ -418,12 +484,12 @@ fn run_head_capturing_base_delta(
 
 struct CapturedBaseDeltas {
     dead_code: Option<Box<AuditDeadCodeDeltaState>>,
-    dupes: Option<AuditDupeDeltaState>,
+    duplication: Option<AuditDupeDeltaState>,
     css: Option<Box<AuditCssDeltaState>>,
 }
 
 fn finish_in_memory_base(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
     analyses: HeadAnalyses,
     need: PreparedNeedBase,
@@ -476,9 +542,9 @@ fn finish_in_memory_base(
     reason = "in-memory base eligibility and replay takes the prepared git and captured delta parts directly"
 )]
 fn try_compute_in_memory_base(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     input: &AuditRunInput<'_>,
-    analyses: &HeadAnalyses,
+    analyses: &super::AuditReports,
     renames: &[RenamedFile],
     focus: &FxHashSet<PathBuf>,
     base_is_ancestor: bool,
@@ -495,10 +561,15 @@ fn try_compute_in_memory_base(
     else {
         return Ok(None);
     };
-    let dupes_ready = !backend.opts.analyses.dupes || deltas.dupes.is_some();
+    let duplication_ready = !backend
+        .opts
+        .analyses
+        .flags
+        .contains(AuditAnalysisSelectionFlags::DUPLICATION)
+        || deltas.duplication.is_some();
     if !renames.is_empty()
         || !base_is_ancestor
-        || !dupes_ready
+        || !duplication_ready
         || !head_config_allows_in_memory(backend, analyses, &input.changed_files)
     {
         return Ok(None);
@@ -509,13 +580,14 @@ fn try_compute_in_memory_base(
     };
     // `--brief` compares base `boundary_edges` and `cycles` in
     // `compute_review_deltas`, so keep full base rules when brief is active.
-    let head_results_for_pruning = (uncached && !backend.opts.brief).then_some(&head_check.results);
+    let head_results_for_pruning = (uncached && !backend.opts.flags.contains(AuditFlags::BRIEF))
+        .then_some(&head_check.results);
     compute_in_memory_base_snapshot(
         backend,
         &head_check.config,
         head_results_for_pruning,
         *dead_code_delta,
-        deltas.dupes,
+        deltas.duplication,
         deltas.css,
         uncached,
         need_base_styling,
@@ -532,7 +604,7 @@ fn try_compute_in_memory_base(
     reason = "in-memory base orchestration threads captured delta states and source maps directly"
 )]
 fn compute_in_memory_base_snapshot(
-    backend: &CliAuditBackend<'_>,
+    backend: &AuditArtifacts<'_>,
     head_config: &fallow_config::ResolvedConfig,
     head_results_for_pruning: Option<&fallow_types::results::AnalysisResults>,
     dead_code_delta: AuditDeadCodeDeltaState,
@@ -556,22 +628,24 @@ fn compute_in_memory_base_snapshot(
         opts.output,
     )?;
     let ws_roots = fallow_engine::workspace_scope::WorkspaceScope::with_root(ws_roots, None);
-    let dupes_files = dupe_delta
+    let duplication_files = dupe_delta
         .is_some()
         .then(|| dead_code_delta.files().to_vec());
-    let (base_dead_code, base_dupes) = rayon::join(
+    let (base_dead_code, base_duplication) = crate::run_facts::join(
         || {
             dead_code_delta.run_base_delta(
                 base_sources,
                 added_docs,
-                opts.analyses.health,
+                opts.analyses
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::HEALTH),
                 head_results_for_pruning,
             )
         },
         || {
-            run_base_dupes_delta(
+            run_base_duplication_delta(
                 dupe_delta,
-                dupes_files.as_deref(),
+                duplication_files.as_deref(),
                 base_sources,
                 focus,
                 ws_roots.as_ref(),
@@ -591,7 +665,7 @@ fn compute_in_memory_base_snapshot(
     // When base snapshot caching is off and HEAD produced no styling findings,
     // no consumer reads base styling keys.
     if !need_base_styling {
-        base_opts.css = false;
+        base_opts.flags = base_opts.flags.without(AuditFlags::CSS);
     }
     let PreparedBaseDeadCode {
         results: base_results,
@@ -635,12 +709,13 @@ fn compute_in_memory_base_snapshot(
             unscoped_keys: Some(&base_unscoped_keys),
             critical_entries: base_critical_entries.as_ref(),
         }),
-        duplication: base_dupes.as_ref().map(|analysis| DuplicationView {
+        duplication: base_duplication.as_ref().map(|analysis| DuplicationView {
+            range_marker_problems: &analysis.report.range_marker_problems,
             clone_groups: analysis.report.clone_groups.iter().collect(),
             ignored_groups: &analysis.ignored_clone_groups,
             root: &base_config.root,
             duplication_percentage: analysis.report.stats.duplication_percentage,
-            threshold: base_config.duplicates.threshold,
+            threshold: base_config.duplication.threshold,
             config: &base_config,
         }),
         health: base_health.as_ref().map(HealthResult::audit_view),
@@ -677,9 +752,9 @@ fn prepare_base_dead_code(
         fallow_engine::dead_code::apply_scope(&mut results, &scope, &config);
     }
 
-    let filters = IssueFilters {
+    let filters = FindingFilters {
         architecture_selection: opts.analyses.architecture,
-        ..IssueFilters::default()
+        ..FindingFilters::default()
     };
     filters.apply(&mut results);
     crate::check::rules::apply_rules(&mut results, &config);
@@ -690,7 +765,7 @@ fn prepare_base_dead_code(
         filters.architecture_selection.apply(&mut results);
         Some(unselected)
     };
-    let public_api = opts.brief.then(|| {
+    let public_api = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_keys_for(
             &base_dead_code.graph,
             &config,
@@ -698,7 +773,7 @@ fn prepare_base_dead_code(
             &config.root,
         )
     });
-    let public_api_consumers = opts.brief.then(|| {
+    let public_api_consumers = opts.flags.contains(AuditFlags::BRIEF).then(|| {
         review_deltas::public_export_consumers_for(
             &base_dead_code.graph,
             &config,
@@ -706,17 +781,19 @@ fn prepare_base_dead_code(
             &config.root,
         )
     });
-    let critical_entries = (opts.brief && !opts.critical_entries.is_empty()).then(|| {
-        fallow_engine::critical_entries::critical_entry_side(
-            &base_dead_code.graph,
-            &config.root,
-            opts.critical_entries,
-            false,
-        )
-    });
+    let critical_entries =
+        (opts.flags.contains(AuditFlags::BRIEF) && !opts.critical_entries.is_empty()).then(|| {
+            fallow_engine::critical_entries::critical_entry_side(
+                &base_dead_code.graph,
+                &config.root,
+                opts.critical_entries,
+                false,
+            )
+        });
     let shared_parse = opts
         .analyses
-        .health
+        .flags
+        .contains(AuditAnalysisSelectionFlags::HEALTH)
         .then(|| {
             fallow_engine::health::shared_parse_data_from_artifacts(
                 health_results.as_ref().unwrap_or(&results),
@@ -742,29 +819,29 @@ fn prepare_base_dead_code(
     }
 }
 
-fn run_base_dupes_delta(
+fn run_base_duplication_delta(
     dupe_delta: Option<AuditDupeDeltaState>,
     files: Option<&[fallow_types::discover::DiscoveredFile]>,
     base_sources: &FxHashMap<PathBuf, String>,
     focus: &FxHashSet<PathBuf>,
     ws_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
     base_config: &fallow_config::ResolvedConfig,
-) -> Option<fallow_engine::duplicates::DuplicationAnalysis> {
+) -> Option<fallow_engine::duplication::DuplicationAnalysis> {
     let delta = dupe_delta?;
     let files = files?;
-    let dupes_config =
-        fallow_engine::duplicates::with_stale_marker_check(&base_config.duplicates, base_config);
+    let duplication_config =
+        fallow_engine::duplication::with_stale_marker_check(&base_config.duplication, base_config);
     let mut analysis = delta.run_base_delta(
         &base_config.root,
         files,
-        &dupes_config,
+        &duplication_config,
         Some(focus),
         base_sources,
     );
     if ws_roots.is_some() {
-        fallow_engine::duplicates::apply_scope(
+        fallow_engine::duplication::apply_scope(
             &mut analysis.report,
-            &fallow_engine::duplicates::DuplicationScope {
+            &fallow_engine::duplication::DuplicationScope {
                 changes: None,
                 diff: None,
                 workspace_roots: ws_roots,

@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+if (process.argv.includes("--version")) {
+  console.log("fallow-lsp 4.0.0");
+  process.exit(0);
+}
 let buffer = Buffer.alloc(0);
 const send = (message) => {
   const payload = JSON.stringify(message);

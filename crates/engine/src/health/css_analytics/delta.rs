@@ -80,18 +80,38 @@ pub(super) struct PreparedCssDelta<'a> {
     pub(super) replay_markdown: Option<&'a FxHashMap<PathBuf, String>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeltaScope {
+    Disabled,
+    CaptureOnly,
+    ReplayAllowed,
+}
+
+impl DeltaScope {
+    pub(super) const fn for_scan(
+        ctx: super::HealthScanCtx<'_>,
+        scan_css_in_js: bool,
+        capture_only: bool,
+    ) -> Self {
+        if scan_css_in_js || ctx.changed_files.is_some() || ctx.ws_roots.is_some() {
+            Self::Disabled
+        } else if capture_only {
+            Self::CaptureOnly
+        } else {
+            Self::ReplayAllowed
+        }
+    }
+}
+
 pub(super) fn prepare_css_delta(
     delta_mode: Option<HealthDeltaMode<'_>>,
-    scan_css_in_js_sources: bool,
-    css_in_js_definers_empty: bool,
-    whole_scope: bool,
-    css_deep: bool,
+    scope: DeltaScope,
 ) -> PreparedCssDelta<'_> {
     match delta_mode {
         Some(HealthDeltaMode::Capture {
             changed_files,
             slot,
-        }) if !scan_css_in_js_sources && whole_scope => PreparedCssDelta {
+        }) if scope != DeltaScope::Disabled => PreparedCssDelta {
             capture_slot: Some((changed_files, slot)),
             replay_fast: None,
             source_overrides: None,
@@ -103,12 +123,7 @@ pub(super) fn prepare_css_delta(
             changed_files,
             base_sources,
             base_markdown_sources,
-        }) if !scan_css_in_js_sources
-            && whole_scope
-            && !css_deep
-            && delta.head_css_in_js_definers_empty
-            && css_in_js_definers_empty =>
-        {
+        }) if scope == DeltaScope::ReplayAllowed && delta.head_css_in_js_definers_empty => {
             PreparedCssDelta {
                 capture_slot: None,
                 replay_fast: Some(ReplayFastCssDelta {

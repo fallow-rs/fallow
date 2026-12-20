@@ -283,7 +283,7 @@ fn emit_json_result(result: &InitResult, json_style: crate::json_style::JsonStyl
         | ConfigUpdateResult::Error(_) => (false, None),
     };
     super::emit_json(
-        &json!({
+        json!({
             "kind": "rule-pack-init",
             "pack_path": result.pack_path,
             "template": result.template,
@@ -331,7 +331,7 @@ fn emit_human_result(result: &InitResult) {
         }
         ConfigUpdateResult::Error(_) => unreachable!("handled above"),
     }
-    println!("Next: fallow rule-pack test {}", result.pack_path);
+    println!("Next: fallow config rule-pack test {}", result.pack_path);
 }
 
 fn print_snippet(rel_path: &str) {

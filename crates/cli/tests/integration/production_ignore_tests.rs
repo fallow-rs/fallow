@@ -49,7 +49,7 @@ fn unused_files(root: &Path, extra: &[&str]) -> Vec<String> {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut files: Vec<String> = json["unused_files"]
         .as_array()
         .unwrap()
@@ -182,7 +182,7 @@ fn zone_run(root: &Path, extra: &[&str]) -> (Vec<String>, String) {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let files = json["unused_files"]
         .as_array()
         .unwrap()

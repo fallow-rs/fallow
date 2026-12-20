@@ -6,20 +6,10 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use serde::Serialize;
 
 /// Current schema version for `fallow audit --format json`.
-///
-/// The version covers the root fields only. Each embedded section
-/// (`dead_code`, `duplication`, `complexity`) carries the `schema_version` of
-/// its standalone envelope, so a section change does not move this version.
-/// Version 15 is the first version with this rule (#5767).
-pub const AUDIT_SCHEMA_VERSION: u32 = 15;
+pub const AUDIT_SCHEMA_VERSION: u32 = 1;
 
 /// Current schema version for bare combined JSON output.
-///
-/// The version covers the root fields only. Each embedded section (`check`,
-/// `dupes`, `health`) carries the `schema_version` of its standalone envelope,
-/// so a section change does not move this version. Version 16 is the first
-/// version with this rule (#5767).
-pub const COMBINED_SCHEMA_VERSION: u32 = 16;
+pub const COMBINED_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the audit envelope's exact version.
 #[cfg(feature = "schema")]
@@ -46,6 +36,14 @@ struct CombinedSchemaVersion(u32);
 /// Returns a serde error when the provided envelope cannot be converted to a
 /// JSON value.
 pub fn serialize_named_json_output<T: Serialize>(
+    output: T,
+    kind: &'static str,
+) -> Result<serde_json::Value, serde_json::Error> {
+    render_model(output, kind).map(crate::wire::into_report)
+}
+
+/// Build the internal input of the live formatters before the JSON projection.
+pub fn render_model<T: Serialize>(
     output: T,
     kind: &'static str,
 ) -> Result<serde_json::Value, serde_json::Error> {
@@ -93,13 +91,13 @@ where
 ///
 /// Returns a serde error when the provided envelope cannot be converted to a
 /// JSON value.
-pub fn serialize_combined_json_output<Check, Dupes, Health>(
-    output: CombinedOutput<Check, Dupes, Health>,
+pub fn serialize_combined_json_output<Check, Duplication, Health>(
+    output: CombinedOutput<Check, Duplication, Health>,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error>
 where
     Check: Serialize,
-    Dupes: Serialize,
+    Duplication: Serialize,
     Health: Serialize,
 {
     let mut value = serde_json::to_value(output)?;
@@ -238,7 +236,7 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_risk: Option<crate::DiffRiskReport>,
     /// Changes of the gate settings (`audit.failOnWeakening`, `audit.gate`,
-    /// `audit.failOnWarnings`) and of the `sealed` flag of each config source
+    /// `audit.failOnFindings`) and of the `sealed` flag of each config source
     /// between the base and the head config chain. A `relaxed` record gives a
     /// `policy-relaxed` weakening signal. Absent when the change touches no
     /// config file, or changes none of these values.
@@ -286,7 +284,7 @@ pub enum AuditCommand {
     feature = "schema",
     schemars(title = "fallow --format json (bare, combined)")
 )]
-pub struct CombinedOutput<Check, Dupes, Health> {
+pub struct CombinedOutput<Check, Duplication, Health> {
     /// Combined output schema version.
     #[cfg_attr(feature = "schema", schemars(with = "CombinedSchemaVersion"))]
     pub schema_version: SchemaVersion,
@@ -296,21 +294,12 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     pub elapsed_ms: ElapsedMs,
     /// The verdict of every gate this run evaluated, keyed by name. The CLI
     /// always emits it, with the default exit rule of each section that ran
-    /// (`error-severity-findings`, `health-findings`). A `coverage-gaps` rule
-    /// at `error` adds `health-coverage-gaps`. Without
-    /// `--fail-on-issues` or `--ci`, the machine formats of the combined run
-    /// exit 0 for findings, so most entries have `enforced: false`. With one of
-    /// these flags, the findings rules, `health-coverage-gaps` and
-    /// `duplication-threshold` are
-    /// `enforced`, the dupes section adds an enforced `duplication-findings`
-    /// entry, and every format exits 1 when one fails. For the default
-    /// exit rules (`error-severity-findings`,
-    /// `health-findings`), `status` gives the verdict of the human run. An
-    /// advisory entry can report `fail` without a failure of the human run: an
-    /// example is a `stale-baseline` entry that `--fail-on-stale-baseline` did
-    /// not arm. A gate fails the build when `status` is `fail` and `enforced`
-    /// is true. The typed
-    /// programmatic API leaves it absent. See [`crate::GateOutcomes`].
+    /// (`error-severity-findings`, `duplication-findings`, `health-findings`). A coverage rule
+    /// at `error` adds `health-coverage-gaps`. Every format exits 1 if any
+    /// enforced gate fails. `--fail-on-findings` and `--ci` promote warnings
+    /// to errors. `--report-only`
+    /// keeps the verdicts and sets `enforced` to false for every gate.
+    /// The typed programmatic API leaves this field absent. See [`crate::GateOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_outcomes: Option<crate::GateOutcomes>,
     /// Every narrowing or shaping request this run received, keyed by name,
@@ -322,7 +311,7 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     /// never "nothing failed". See [`crate::RequestOutcomes`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_outcomes: Option<crate::RequestOutcomes>,
-    /// Applied package Git refs of the `check` and `dupes` sections. The map
+    /// Applied package Git refs of the `dead_code` and `duplication` sections. The map
     /// does not narrow the `health` section.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
@@ -336,7 +325,7 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     pub check: Option<Check>,
     /// Duplication section of the combined run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<Dupes>,
+    pub duplication: Option<Duplication>,
     /// Health section of the combined run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<Health>,
@@ -344,8 +333,8 @@ pub struct CombinedOutput<Check, Dupes, Health> {
     /// for the run (issue #2366). See `CheckOutput::workspace_diagnostics` for
     /// the full contract: root-relative paths, omitted when empty. The
     /// combined envelope carries them here rather than inside a section, so a
-    /// run that skips a section (`--skip check`, `--only health`,
-    /// `--only dupes`) still reports every diagnostic its analyses recorded.
+    /// run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
+    /// `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Read-only follow-up commands aggregated across the combined run's
@@ -368,7 +357,7 @@ pub struct SkippedAnalysis {
     /// Why the run skips the analysis.
     pub reason: SkipReasonName,
     /// The config key that turns the analysis off, for example
-    /// `duplicates.enabled`. Present only for `off-by-config`.
+    /// `duplication.enabled`. Present only for `off-by-config`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_key: Option<String>,
 }
@@ -378,9 +367,9 @@ pub struct SkippedAnalysis {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SkippedAnalysisName {
-    /// The dead-code analysis: the `check` section.
+    /// The dead-code analysis: the `dead_code` section.
     DeadCode,
-    /// The duplication analysis: the `dupes` section.
+    /// The duplication analysis: the `duplication` section.
     Duplication,
     /// The health analysis: the `health` section.
     Health,
@@ -406,7 +395,7 @@ pub struct CombinedMeta {
     pub check: Option<Meta>,
     /// `_meta` block for the duplication section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<Meta>,
+    pub duplication: Option<Meta>,
     /// `_meta` block for the health section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<Meta>,
@@ -438,6 +427,7 @@ pub struct CombinedMeta {
 )]
 #[serde(tag = "kind")]
 pub enum FallowOutput<
+    Fix,
     Audit,
     Explain,
     Inspect,
@@ -447,10 +437,11 @@ pub enum FallowOutput<
     ReviewReconcile,
     CoverageSetup,
     CoverageAnalyze,
+    ProjectInfo,
     ListBoundaries,
     Workspaces,
     Health,
-    Dupes,
+    Duplication,
     CheckGrouped,
     ArchitectureGrouped,
     Impact,
@@ -483,10 +474,13 @@ pub enum FallowOutput<
     MutationLaws,
     MutationVerifyTests,
 > {
+    /// `fallow fix --format json`.
+    #[serde(rename = "fix")]
+    Fix(Fix),
     /// `fallow audit --format json`.
     #[serde(rename = "audit")]
     Audit(Audit),
-    /// `fallow explain <issue-type> --format json`.
+    /// `fallow explain <rule> --format json`.
     #[serde(rename = "explain")]
     Explain(Explain),
     /// `fallow inspect --format json`.
@@ -495,7 +489,7 @@ pub enum FallowOutput<
     /// `fallow trace <symbol> --format json`.
     #[serde(rename = "trace")]
     Trace(Trace),
-    /// `fallow trace-error [FILE|-] --format json`.
+    /// `fallow trace error [FILE|-] --format json`.
     #[serde(rename = "trace-error")]
     TraceError(TraceError),
     /// `fallow --format review-github` / `--format review-gitlab`.
@@ -510,28 +504,31 @@ pub enum FallowOutput<
     /// `fallow coverage analyze --format json`.
     #[serde(rename = "coverage-analyze")]
     CoverageAnalyze(CoverageAnalyze),
-    /// `fallow list --boundaries --format json`.
+    /// `fallow project info --format json`.
+    #[serde(rename = "project-info")]
+    ProjectInfo(ProjectInfo),
+    /// `fallow project boundaries --format json`.
     #[serde(rename = "list-boundaries")]
     ListBoundaries(ListBoundaries),
-    /// `fallow workspaces --format json`.
+    /// `fallow project workspaces --format json`.
     #[serde(rename = "list-workspaces")]
     Workspaces(Workspaces),
     /// `fallow health --format json`.
     #[serde(rename = "health")]
     Health(Health),
-    /// `fallow dupes --format json`.
-    #[serde(rename = "dupes")]
-    Dupes(Dupes),
+    /// `fallow duplication --format json`.
+    #[serde(rename = "duplication")]
+    Duplication(Duplication),
     /// `fallow dead-code --format json --group-by <mode>`.
     #[serde(rename = "dead-code-grouped")]
     CheckGrouped(CheckGrouped),
     /// `fallow architecture --format json --group-by <mode>`.
     #[serde(rename = "architecture-grouped")]
     ArchitectureGrouped(ArchitectureGrouped),
-    /// `fallow impact --format json`.
+    /// `fallow project impact --format json`.
     #[serde(rename = "impact")]
     Impact(Impact),
-    /// `fallow impact --all --format json`.
+    /// `fallow project impact --all --format json`.
     #[serde(rename = "impact-cross-repo")]
     ImpactCrossRepo(ImpactCrossRepo),
     /// `fallow security --summary --format json`.
@@ -561,22 +558,22 @@ pub enum FallowOutput<
     /// `fallow audit --brief --format json`.
     #[serde(rename = "audit-brief")]
     AuditBrief(AuditBrief),
-    /// `fallow decision-surface --format json`.
+    /// `fallow audit --decisions --format json`.
     #[serde(rename = "decision-surface")]
     DecisionSurface(DecisionSurface),
-    /// `fallow review --walkthrough-guide --format json`.
+    /// `fallow audit --walkthrough-guide --format json`.
     #[serde(rename = "review-walkthrough-guide")]
     WalkthroughGuide(WalkthroughGuide),
-    /// `fallow review --walkthrough-file --format json`.
+    /// `fallow audit --walkthrough-file --format json`.
     #[serde(rename = "review-walkthrough-validation")]
     WalkthroughValidation(WalkthroughValidation),
-    /// `fallow suppressions --format json`.
+    /// `fallow project suppressions --format json`.
     #[serde(rename = "suppression-inventory")]
     SuppressionInventory(SuppressionInventory),
     /// `fallow doctor --format json`.
     #[serde(rename = "doctor")]
     Doctor(Doctor),
-    /// `fallow type-aware status --format json`.
+    /// `fallow setup type-aware status --format json`.
     #[serde(rename = "type-aware-status")]
     TypeAwareStatus(TypeAwareStatus),
     /// `fallow similar-code --format json`.
@@ -708,10 +705,10 @@ mod tests {
                 head_sha: Some("abc123".to_string()),
                 elapsed_ms: ElapsedMs(42),
                 base_snapshot_skipped: Some(false),
-                summary: json!({ "dead_code_issues": 0 }),
+                summary: json!({ "dead_code_findings": 0 }),
                 attribution: json!({ "gate": "new_only" }),
                 meta: None,
-                dead_code: Some(json!({ "summary": { "total_issues": 0 } })),
+                dead_code: Some(json!({ "summary": { "total_findings": 0 } })),
                 duplication: None::<serde_json::Value>,
                 complexity: None::<serde_json::Value>,
                 diff_risk: None,
@@ -727,7 +724,7 @@ mod tests {
 
         assert_eq!(value["kind"], "audit");
         assert_eq!(value["command"], "audit");
-        assert_eq!(value["dead_code"]["summary"]["total_issues"], 0);
+        assert_eq!(value["dead_code"]["summary"]["total_findings"], 0);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-audit");
         assert!(
             value.get("workspace_diagnostics").is_none(),
@@ -746,8 +743,8 @@ mod tests {
                 version: ToolVersion("1.2.3".to_string()),
                 elapsed_ms: ElapsedMs(42),
                 meta: None,
-                check: Some(json!({ "summary": { "total_issues": 0 } })),
-                dupes: None::<serde_json::Value>,
+                check: Some(json!({ "summary": { "total_findings": 0 } })),
+                duplication: None::<serde_json::Value>,
                 health: None::<serde_json::Value>,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
@@ -758,7 +755,7 @@ mod tests {
         .expect("combined output should serialize");
 
         assert_eq!(value["kind"], "combined");
-        assert_eq!(value["check"]["summary"]["total_issues"], 0);
+        assert_eq!(value["check"]["summary"]["total_findings"], 0);
         assert_eq!(
             value["_meta"]["telemetry"]["analysis_run_id"],
             "run-combined"

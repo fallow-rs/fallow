@@ -375,7 +375,7 @@ describe("bun-test adapter batches covering test files per mutant", { skip: !has
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const resetLog = () => rmSync(project.eventsLog, { force: true });
 
   before(async () => {
@@ -904,7 +904,7 @@ describe("bun-test batch resets loop_budget_ms at each file boundary", { skip: !
   let workspace;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   before(async () => {
     workspace = mkdtempSync(join(tmpdir(), "fallow-mutation-bun-batch-loop-"));

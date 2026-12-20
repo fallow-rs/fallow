@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `fallow list --entry-weight --base <REF>` compares the eager closure of
+//! `fallow project info --entry-weight --base <REF>` compares the eager closure of
 //! each runtime entry with the base revision (#6285).
 
 use std::fs;
@@ -59,7 +59,8 @@ fn commit_swap(root: &Path) {
 fn list(root: &Path, extra: &[&str]) -> (Value, String) {
     let root_arg = root.to_str().unwrap();
     let mut args = vec![
-        "list",
+        "project",
+        "info",
         "--entry-weight",
         "--root",
         root_arg,
@@ -181,7 +182,8 @@ fn a_base_ref_that_git_cannot_resolve_exits_2() {
     commit_swap(tmp.path());
     let root_arg = tmp.path().to_str().unwrap();
     let output = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--entry-weight",
         "--root",
         root_arg,

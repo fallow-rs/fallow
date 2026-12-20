@@ -6,7 +6,7 @@ use fallow_config::Severity;
 use fallow_types::output_dead_code::{TestImporters, TestOnlyExportFinding};
 use fallow_types::results::TestOnlyExport;
 
-use crate::suppress::IssueKind;
+use crate::suppress::Rule;
 
 use super::unused_exports::{UnusedExportInput, find_test_only_export_candidates};
 use super::{DeadCodeDetectorInput, byte_offset_to_line_col};
@@ -52,7 +52,7 @@ pub(super) fn run_test_only_export_detector(
             if input.suppressions.suppress_refinable_candidate(
                 module.file_id,
                 line,
-                IssueKind::TestOnlyExport,
+                Rule::TestOnlyExport,
                 None,
                 || crate::results::SuppressedSemanticCandidate::TestOnlyExport {
                     path: module.path.clone(),
@@ -89,7 +89,7 @@ pub(super) fn run_test_only_export_detector(
             }))
         })
         .collect();
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         (&a.export.path, a.export.line, a.export.col).cmp(&(
             &b.export.path,
             b.export.line,

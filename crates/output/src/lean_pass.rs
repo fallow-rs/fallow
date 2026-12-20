@@ -79,9 +79,9 @@ fn trim_combined(root: &mut Map<String, Value>, table_cap: Option<usize>) {
         trim_dead_code_body(check);
         group_workspace_diagnostics(check);
     }
-    if let Some(Value::Object(dupes)) = root.get_mut("dupes") {
-        drop_empty_arrays(dupes);
-        group_workspace_diagnostics(dupes);
+    if let Some(Value::Object(duplication)) = root.get_mut("duplication") {
+        drop_empty_arrays(duplication);
+        group_workspace_diagnostics(duplication);
     }
     if let Some(Value::Object(health)) = root.get_mut("health") {
         trim_health_body(health, table_cap);
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn other_kinds_stay_unchanged() {
         let document = json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "schema_version": 3,
             "clone_groups": [],
             "stats": { "clone_groups": 0 }
@@ -389,8 +389,8 @@ mod tests {
                 "schema_version": 7,
                 "version": "3.0.0",
                 "elapsed_ms": 0,
-                "total_issues": 0,
-                "summary": { "total_issues": 0, "unused_files": 0, "unused_exports": 2 },
+                "total_findings": 0,
+                "summary": { "total_findings": 0, "unused_files": 0, "unused_exports": 2 },
                 "unused_files": [],
                 "unused_exports": [{ "name": "a" }, { "name": "b" }],
                 "entry_points": { "total": 0 }
@@ -405,7 +405,7 @@ mod tests {
                 "schema_version": 7,
                 "version": "3.0.0",
                 "elapsed_ms": 0,
-                "total_issues": 0,
+                "total_findings": 0,
                 "summary": { "unused_exports": 2 },
                 "unused_exports": [{ "name": "a" }, { "name": "b" }],
                 "entry_points": { "total": 0 }
@@ -419,10 +419,10 @@ mod tests {
             json!({
                 "kind": "dead-code-grouped",
                 "schema_version": 7,
-                "total_issues": 1,
+                "total_findings": 1,
                 "groups": [
-                    { "key": "src", "total_issues": 1, "unused_files": [{ "path": "a" }], "unused_exports": [] },
-                    { "key": "lib", "total_issues": 0, "unused_files": [], "unused_exports": [] }
+                    { "key": "src", "total_findings": 1, "unused_files": [{ "path": "a" }], "unused_exports": [] },
+                    { "key": "lib", "total_findings": 0, "unused_files": [], "unused_exports": [] }
                 ]
             }),
             Some(LEAN_TABLE_CAP),
@@ -430,8 +430,8 @@ mod tests {
         assert_eq!(
             document["groups"],
             json!([
-                { "key": "src", "total_issues": 1, "unused_files": [{ "path": "a" }] },
-                { "key": "lib", "total_issues": 0 }
+                { "key": "src", "total_findings": 1, "unused_files": [{ "path": "a" }] },
+                { "key": "lib", "total_findings": 0 }
             ])
         );
     }
@@ -549,11 +549,11 @@ mod tests {
                 "schema_version": 1,
                 "_meta": { "telemetry": { "analysis_run_id": "run_1" } },
                 "check": {
-                    "total_issues": 0,
+                    "total_findings": 0,
                     "summary": { "unused_files": 0, "unused_exports": 0 },
                     "unused_files": []
                 },
-                "dupes": { "clone_groups": [], "stats": { "clone_groups": 0 } },
+                "duplication": { "clone_groups": [], "stats": { "clone_groups": 0 } },
                 "health": { "findings": [], "summary": { "files_analyzed": 0 }, "hotspots": rows },
                 "workspace_diagnostics": [
                     { "path": ".", "kind": "missing", "message": "m" },
@@ -565,9 +565,12 @@ mod tests {
         assert_eq!(document["profile"], "lean");
         assert_eq!(
             document["check"],
-            json!({ "total_issues": 0, "summary": {} })
+            json!({ "total_findings": 0, "summary": {} })
         );
-        assert_eq!(document["dupes"], json!({ "stats": { "clone_groups": 0 } }));
+        assert_eq!(
+            document["duplication"],
+            json!({ "stats": { "clone_groups": 0 } })
+        );
         assert_eq!(
             document["health"]["summary"],
             json!({ "files_analyzed": 0 }),

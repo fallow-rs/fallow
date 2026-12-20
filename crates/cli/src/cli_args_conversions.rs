@@ -5,8 +5,7 @@ use super::{BaselineModeArg, TypeAwareRequireArg};
 impl From<BaselineModeArg> for fallow_engine::baseline::HealthBaselineMode {
     fn from(value: BaselineModeArg) -> Self {
         match value {
-            BaselineModeArg::Count => Self::Count,
-            BaselineModeArg::Identity => Self::Identity,
+            BaselineModeArg::Count | BaselineModeArg::Identity => Self::Identity,
         }
     }
 }

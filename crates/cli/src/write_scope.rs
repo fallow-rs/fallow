@@ -10,8 +10,7 @@
 //! is inside that tree too, or inside a shared directory (`GITHUB_WORKSPACE`,
 //! `CI_PROJECT_DIR` and `RUNNER_TEMP` when they are set, and the system temp
 //! directory). An existing character device or named pipe is allowed too.
-//! The default destinations of a bare `--save-snapshot` and a bare
-//! `--save-regression-baseline` are checked the same way.
+//! A bare `--save-snapshot` uses the same checks.
 //! The work tree keeps the monorepo form working, where a job runs from the
 //! repository root with `--root packages/app` and saves to a
 //! repository-relative path. The CI workspace keeps the Action form working
@@ -175,21 +174,24 @@ fn inside_folder(input: &Path, output: &Path) -> bool {
 /// coverage capture.
 fn runtime_coverage_input(cli: &Cli) -> Option<&Path> {
     match cli.command.as_ref()? {
-        Command::Health {
-            runtime_coverage, ..
+        Command::Health(args) => args.runtime_coverage.as_deref(),
+        Command::Audit(args) => args.runtime_coverage.as_deref(),
+        Command::Security(args) => args.runtime_coverage.as_deref(),
+        Command::Runtime(command) => command.capture_path(),
+        Command::Extension(args) if args.first().is_some_and(|arg| arg == "coverage") => {
+            let mut args = args.iter();
+            while let Some(arg) = args.next() {
+                if arg == "--runtime-coverage" {
+                    return args.next().map(Path::new);
+                }
+                if let Some(path) =
+                    clap_lex::OsStrExt::strip_prefix(arg.as_os_str(), "--runtime-coverage=")
+                {
+                    return Some(Path::new(path));
+                }
+            }
+            None
         }
-        | Command::Audit {
-            runtime_coverage, ..
-        }
-        | Command::Security {
-            runtime_coverage, ..
-        }
-        | Command::Coverage {
-            subcommand:
-                crate::cli_args::CoverageCli::Analyze {
-                    runtime_coverage, ..
-                },
-        } => runtime_coverage.as_deref(),
         _ => None,
     }
 }
@@ -199,32 +201,35 @@ fn read_inputs(cli: &Cli) -> Vec<(&'static str, &Path)> {
     let mut inputs: Vec<(&'static str, &Path)> = [
         ("--config", cli.config.as_deref()),
         ("--diff-file", cli.diff_file.as_deref()),
-        ("--churn-file", cli.churn_file.as_deref()),
         ("--baseline", cli.baseline.as_deref()),
         ("--regression-baseline", cli.regression_baseline.as_deref()),
-        ("--coverage", cli.coverage.as_deref()),
-        ("--dupes-baseline", cli.dupes_baseline.as_deref()),
-        ("--health-baseline", cli.health_baseline.as_deref()),
         ("--runtime-coverage", runtime_coverage_input(cli)),
     ]
     .into_iter()
     .filter_map(|(flag, path)| Some((flag, path?)))
     .collect();
+    if let Some(Command::Health(args)) = &cli.command
+        && let Some(path) = &args.churn_file
+    {
+        inputs.push(("--churn-file", path));
+    }
     if let Some(Command::Report {
         from,
+        changed_files,
         mutation_report,
         ..
     }) = cli.command.as_ref()
     {
         inputs.push(("--from", from.as_path()));
+        if let Some(path) = changed_files.as_deref() {
+            inputs.push(("--changed-files", path));
+        }
         if let Some(path) = mutation_report.as_deref() {
             inputs.push(("--mutation-report", path));
         }
     }
-    if let Some(Command::Flags {
-        flag_state: Some(path),
-        ..
-    }) = cli.command.as_ref()
+    if let Some(Command::Flags(args)) = cli.command.as_ref()
+        && let Some(path) = &args.flag_state
     {
         inputs.push(("--flag-state", path.as_path()));
     }
@@ -319,19 +324,16 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
     let mut targets = if matches!(
         cli.command,
         None | Some(
-            Command::Check { .. }
-                | Command::Architecture { .. }
-                | Command::Dupes { .. }
-                | Command::Health { .. }
+            Command::Check(_)
+                | Command::Architecture(_)
+                | Command::Duplication(_)
+                | Command::Health(_)
         )
     ) {
         save_targets(cli, root)
     } else if matches!(
         cli.command,
-        Some(Command::Flags {
-            retirement: true,
-            ..
-        })
+        Some(Command::Flags(ref args)) if args.retirement
     ) {
         // `flags --retirement` writes `--save-regression-baseline <PATH>` to a
         // standalone file only; an empty path fails in `flags` with its own
@@ -356,17 +358,11 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
     // JSON report. `--sarif-file` is written only by the commands below;
     // another command either ignores it or rejects it with its own error,
     // which stays the error the user sees.
-    let writes_sarif = matches!(
-        cli.command,
-        None | Some(
-            Command::Check { .. }
-                | Command::Architecture { .. }
-                | Command::Security {
-                    subcommand: None,
-                    ..
-                }
-        )
-    );
+    let writes_sarif = match &cli.command {
+        None | Some(Command::Check(_) | Command::Architecture(_)) => true,
+        Some(Command::Security(args)) => args.subcommand.is_none(),
+        _ => false,
+    };
     for (flag, path) in [
         ("--output-file", cli.output_file.as_deref()),
         (
@@ -379,9 +375,8 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
             targets.push((flag, path.to_path_buf(), WriteTarget::Path));
         }
     }
-    if let Some(Command::Viz {
-        output: Some(path), ..
-    }) = cli.command.as_ref()
+    if let Some(Command::Viz(args)) = cli.command.as_ref()
+        && let Some(path) = &args.output
         && !path.as_os_str().is_empty()
     {
         targets.push(("--out", path.clone(), WriteTarget::Path));
@@ -391,42 +386,27 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
 
 /// Every file that a save flag writes.
 ///
-/// An explicit path is checked as given. A bare `--save-snapshot` writes into
-/// `<root>/.fallow/snapshots`, and a bare `--save-regression-baseline`
-/// rewrites the config file, so their default destinations are checked too:
-/// a committed `.fallow` or config symlink must not carry the write out of
-/// the project.
+/// A bare `--save-snapshot` writes into `<root>/.fallow/snapshots`.
+/// Check this path to keep writes through symlinks inside the project.
 fn save_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTarget)> {
     let mut targets = Vec::new();
     if let Some(path) = cli.save_baseline.as_deref() {
         targets.push(("--save-baseline", path.to_path_buf(), WriteTarget::Path));
     }
-    if let Some(value) = cli.save_regression_baseline.as_ref() {
-        match value.as_deref().filter(|path| !path.is_empty()) {
-            Some(path) => targets.push((
-                "--save-regression-baseline",
-                PathBuf::from(path),
-                WriteTarget::Path,
-            )),
-            None => targets.push((
-                "--save-regression-baseline",
-                crate::regression::regression_config_target(cli.config.as_deref(), root),
-                if cli.config.is_some() {
-                    WriteTarget::Path
-                } else {
-                    WriteTarget::DiscoveredConfig
-                },
-            )),
-        }
+    if let Some(Some(path)) = &cli.save_regression_baseline
+        && !path.is_empty()
+    {
+        targets.push((
+            "--save-regression-baseline",
+            PathBuf::from(path),
+            WriteTarget::Path,
+        ));
     }
     let health_snapshot = match cli.command.as_ref() {
-        Some(Command::Health { save_snapshot, .. }) => save_snapshot.as_ref(),
+        Some(Command::Health(args)) => args.save_snapshot.as_ref(),
         _ => None,
     };
-    for snapshot in [cli.save_snapshot.as_ref(), health_snapshot]
-        .into_iter()
-        .flatten()
-    {
+    if let Some(snapshot) = health_snapshot {
         match snapshot.as_deref().filter(|path| !path.is_empty()) {
             Some(path) => targets.push(("--save-snapshot", PathBuf::from(path), WriteTarget::Path)),
             None => targets.push((

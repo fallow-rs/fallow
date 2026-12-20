@@ -21,7 +21,7 @@ fn global_flags_expose_nullable_command_support() {
     assert!(path_flag.get("command_support").is_some());
     assert!(path_flag["command_support"].is_null());
 
-    let only_flag = find_flag("--only");
+    let only_flag = find_flag("--only-analyses");
     assert!(only_flag.get("command_support").is_some());
     assert!(only_flag["command_support"].is_null());
 

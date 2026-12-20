@@ -25,15 +25,15 @@ const auditDocument = ({ audit = 10, deadCode = 9, extra = "" } = {}) => `
   "command": "audit",
   "dead_code": {
     "schema_version": ${deadCode},
-    "total_issues": 2
+    "total_findings": 2
   }${extra}
 }
 \`\`\`
 
-\`\`\`json title="$ fallow audit-cache prune --format json"
+\`\`\`json title="$ fallow config cache prune --format json"
 {
   "schema_version": 1,
-  "command": "audit-cache prune"
+  "command": "cache prune"
 }
 \`\`\`
 `;

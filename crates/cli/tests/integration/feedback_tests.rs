@@ -142,7 +142,7 @@ fn yes_without_gh_returns_the_link_and_exits_3() {
 
 #[cfg(unix)]
 #[test]
-fn yes_creates_the_issue_with_gh() {
+fn yes_creates_the_finding_with_gh() {
     let bin = tempfile::tempdir().unwrap();
     let log = bin.path().join("args.log");
     let body = bin.path().join("body.md");

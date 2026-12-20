@@ -23,6 +23,30 @@ pub(super) fn contained_symlink_file_size(
     metadata.is_file().then_some((target, metadata.len()))
 }
 
+/// Whether `entry` is a symlink below the walk root.
+pub(super) fn is_symlink_below_root(entry: &ignore::DirEntry) -> bool {
+    entry.depth() > 0 && entry.path_is_symlink()
+}
+
+/// Return `true` when `entry` is a directory, falling back to `Unknown` when
+/// directory entry types are unavailable or a symlinked directory is traversed.
+pub(super) fn record_directory_entry(
+    entry: &ignore::DirEntry,
+    symlinks: &mut DiscoveredSymlinks,
+) -> bool {
+    let Some(ft) = entry.file_type() else {
+        symlinks.mark_unknown();
+        return false;
+    };
+    if ft.is_dir() {
+        if is_symlink_below_root(entry) {
+            symlinks.mark_unknown();
+        }
+        return true;
+    }
+    false
+}
+
 /// Record symlink metadata for a discovered source entry and return its byte size.
 pub(super) fn record_source_entry_size(
     entry: &ignore::DirEntry,

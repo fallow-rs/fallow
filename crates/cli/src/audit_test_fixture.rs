@@ -6,6 +6,21 @@ use fallow_config::{AuditGate, OutputFormat};
 
 use super::{AuditAttribution, AuditResult, AuditSummary, AuditVerdict};
 
+pub fn empty_summary() -> AuditSummary {
+    AuditSummary {
+        dead_code_findings: 0,
+        dead_code_has_errors: false,
+        dead_code_skipped: false,
+        complexity_skipped: false,
+        duplication_skipped: false,
+        complexity_findings: 0,
+        max_cyclomatic: None,
+        duplication_clone_groups: 0,
+        invalid_suppression_marker_findings: 0,
+        invalid_threshold_override_findings: 0,
+    }
+}
+
 /// An audit result with no finding and no changed file, compared against
 /// `origin/main`.
 pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult {
@@ -13,16 +28,7 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         verdict,
         failed_on_warnings: None,
         weakening_gate: None,
-        summary: AuditSummary {
-            dead_code_issues: 0,
-            dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
-            complexity_findings: 0,
-            max_cyclomatic: None,
-            duplication_clone_groups: 0,
-        },
+        summary: empty_summary(),
         attribution: AuditAttribution {
             gate: AuditGate::NewOnly,
             ..AuditAttribution::default()
@@ -41,7 +47,7 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         output,
         performance: false,
         check: None,
-        dupes: None,
+        duplication: None,
         health: None,
         elapsed: Duration::ZERO,
         review_deltas: None,

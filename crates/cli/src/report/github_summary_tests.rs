@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use fallow_types::issue_meta::counted_result_issue_metas;
+use fallow_types::finding_meta::counted_result_finding_metas;
 
 use super::{
     DEAD_CODE_CATEGORIES, LinkContext, render_audit_summary, render_combined_summary,
@@ -53,7 +53,7 @@ fn no_links() -> LinkContext {
     }
 }
 
-/// A skipped dead-code pass reports 0 issues, which must not read as a
+/// A skipped dead-code pass reports 0 findings, which must not read as a
 /// clean row.
 #[test]
 fn audit_summary_marks_skipped_sub_analyses() {
@@ -64,7 +64,7 @@ fn audit_summary_marks_skipped_sub_analyses() {
             "changed_files_count": 1,
             "elapsed_ms": 3,
             "summary": {
-                "dead_code_issues": 0,
+                "dead_code_findings": 0,
                 "dead_code_skipped": dead_code,
                 "complexity_skipped": complexity,
                 "duplication_skipped": duplication,
@@ -102,7 +102,7 @@ fn audit_summary_points_a_clone_row_at_the_added_copy() {
         "verdict": "fail",
         "changed_files_count": 1,
         "elapsed_ms": 3,
-        "summary": {"dead_code_issues": 0, "complexity_findings": 0, "duplication_clone_groups": 1},
+        "summary": {"dead_code_findings": 0, "complexity_findings": 0, "duplication_clone_groups": 1},
         "attribution": {"gate": "new-only", "duplication_introduced": 1, "duplication_inherited": 0},
         "duplication": {"clone_groups": [{
             "line_count": 9,
@@ -127,7 +127,7 @@ fn audit_summary_names_worsened_findings_and_their_mode() {
             "verdict": verdict,
             "changed_files_count": 1,
             "elapsed_ms": 3,
-            "summary": {"dead_code_issues": 0, "complexity_findings": 1, "duplication_clone_groups": 0},
+            "summary": {"dead_code_findings": 0, "complexity_findings": 1, "duplication_clone_groups": 0},
             "attribution": {
                 "gate": "new-only",
                 "worsened": mode,
@@ -202,8 +202,8 @@ fn health_summary_headline_counts_after_the_baseline() {
 fn combined_summary_counts_health_after_the_baseline() {
     let combined = |health: serde_json::Value| {
         serde_json::json!({
-            "check": { "total_issues": 0 },
-            "dupes": { "clone_groups": [], "stats": {} },
+            "check": { "total_findings": 0 },
+            "duplication": { "clone_groups": [], "stats": {} },
             "health": health
         })
     };
@@ -231,8 +231,8 @@ fn combined_summary_without_a_baseline_keeps_the_summary_count() {
         .expect("summary")
         .remove("baseline_staleness");
     let env = serde_json::json!({
-        "check": { "total_issues": 0 },
-        "dupes": { "clone_groups": [], "stats": {} },
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
         "health": health
     });
     let out = render_combined_summary(&env, &no_links());
@@ -373,7 +373,7 @@ fn health_summary_with_no_new_function_does_not_ask_for_a_rerun() {
 }
 
 /// Every counted dead-code kind needs a summary row with the registry
-/// label and issue code, and every summary row needs a registry kind.
+/// label and finding code, and every summary row needs a registry kind.
 #[test]
 fn dead_code_categories_match_counted_result_metadata() {
     let native: BTreeSet<(&str, &str, &str)> = DEAD_CODE_CATEGORIES.iter().copied().collect();
@@ -382,7 +382,7 @@ fn dead_code_categories_match_counted_result_metadata() {
         DEAD_CODE_CATEGORIES.len(),
         "DEAD_CODE_CATEGORIES has a duplicate row"
     );
-    let registry: BTreeSet<(&str, &str, &str)> = counted_result_issue_metas()
+    let registry: BTreeSet<(&str, &str, &str)> = counted_result_finding_metas()
         .map(|meta| (meta.summary_label, meta.result_key, meta.code))
         .collect();
     let missing: Vec<_> = registry.difference(&native).collect();
@@ -390,7 +390,7 @@ fn dead_code_categories_match_counted_result_metadata() {
     assert!(
         missing.is_empty() && extra.is_empty(),
         "DEAD_CODE_CATEGORIES must match the counted result metadata \
-             (label, result key, issue code).\nMissing rows: {missing:?}\nRows not in the registry: {extra:?}"
+             (label, result key, finding code).\nMissing rows: {missing:?}\nRows not in the registry: {extra:?}"
     );
 }
 
@@ -401,7 +401,7 @@ fn dead_code_categories_match_counted_result_metadata() {
 fn pathless_rows_render_in_one_order_for_any_input_order() {
     let envelope = |names: &[String]| {
         serde_json::json!({
-            "total_issues": names.len(),
+            "total_findings": names.len(),
             "elapsed_ms": 1,
             "unlisted_dependencies": names
                 .iter()
@@ -436,7 +436,7 @@ fn pathless_rows_render_in_one_order_for_any_input_order() {
 fn dead_code_rows_render_in_one_order_for_any_input_order() {
     let envelope = |paths: [&str; 3]| {
         serde_json::json!({
-            "total_issues": 3,
+            "total_findings": 3,
             "elapsed_ms": 1,
             "unused_files": paths.map(|path| serde_json::json!({ "path": path })),
         })
@@ -492,8 +492,8 @@ fn health_summary_footer_withholds_totals_for_a_partial_capture() {
 fn combined_summary_verdict_follows_the_comment() {
     let env = |gates: serde_json::Value| {
         serde_json::json!({
-            "check": { "total_issues": 0 },
-            "dupes": { "clone_groups": [], "stats": {} },
+            "check": { "total_findings": 0 },
+            "duplication": { "clone_groups": [], "stats": {} },
             "health": health_with_baseline(3, 3),
             "gate_outcomes": gates
         })

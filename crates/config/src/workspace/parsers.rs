@@ -6,6 +6,10 @@ use super::deno_json::{dir_has_package_manifest, load_member_package_manifest};
 use super::diagnostics::{
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, is_ignored_workspace_dir, is_skip_listed_dir,
 };
+use super::{
+    ManifestCache, WorkspaceInfo, WorkspaceIo, WorkspaceScan, negation::NegatedPatterns,
+    register_matched_workspace,
+};
 
 /// Parse `tsconfig.json` at the project root and extract workspace-candidate
 /// `references[].path` directories.
@@ -197,6 +201,60 @@ pub fn parse_tsconfig_root_dir(root: &Path) -> Option<String> {
     Some(relative.to_string_lossy().replace('\\', "/"))
 }
 
+/// Expand workspace glob patterns to discover workspace directories.
+///
+/// Handles positive/negated pattern splitting, glob matching, and package.json
+/// loading for each matched directory.
+pub(super) fn expand_patterns_to_workspaces(
+    scan: &WorkspaceScan<'_>,
+    patterns: &[String],
+    diagnostics: &mut Vec<WorkspaceDiagnostic>,
+    manifest_cache: &mut ManifestCache,
+) -> Vec<(WorkspaceInfo, Vec<String>)> {
+    let root = scan.root;
+    if patterns.is_empty() {
+        return Vec::new();
+    }
+
+    let mut workspaces = Vec::new();
+
+    let negated = NegatedPatterns::new(patterns.iter().map(String::as_str));
+
+    for pattern in patterns.iter().filter(|p| !p.starts_with('!')) {
+        let glob_pattern = if pattern.ends_with('/') {
+            format!("{pattern}*")
+        } else {
+            (*pattern).clone()
+        };
+
+        let first_new = diagnostics.len();
+        let matched_dirs =
+            expand_workspace_glob_with_diagnostics(scan, pattern, &glob_pattern, diagnostics);
+        // A folder that a `!` pattern excludes is excluded on purpose.
+        let new_diagnostics = diagnostics.split_off(first_new);
+        diagnostics.extend(
+            new_diagnostics
+                .into_iter()
+                .filter(|d| !negated.excludes(root, &d.path)),
+        );
+        let members: Vec<PathBuf> = matched_dirs
+            .into_iter()
+            .filter(|(dir, canonical_dir)| {
+                canonical_dir != scan.canonical_root && !negated.excludes(root, dir)
+            })
+            .map(|(dir, _)| dir)
+            .collect();
+        if matches!(scan.io, WorkspaceIo::Parallel) {
+            manifest_cache.prefetch(members.iter().map(PathBuf::as_path));
+        }
+        for dir in members {
+            register_matched_workspace(root, dir, &mut workspaces, diagnostics, manifest_cache);
+        }
+    }
+
+    workspaces
+}
+
 /// Expand a workspace glob pattern to matching directories.
 ///
 /// Returns `(original_path, canonical_path)` tuples so callers can skip redundant
@@ -215,11 +273,14 @@ fn expand_workspace_glob(
 ) -> Vec<(PathBuf, PathBuf)> {
     let mut diagnostics = Vec::new();
     expand_workspace_glob_with_diagnostics(
-        root,
+        &WorkspaceScan {
+            root,
+            canonical_root,
+            ignore_patterns: &crate::IgnorePatternSet::empty(),
+            io: WorkspaceIo::Parallel,
+        },
         pattern,
         pattern,
-        canonical_root,
-        &crate::IgnorePatternSet::empty(),
         &mut diagnostics,
     )
 }
@@ -239,14 +300,18 @@ fn expand_workspace_glob(
 /// `raw_pattern` is the user-supplied glob (e.g. `packages/*`) and goes into the
 /// diagnostic's message; `expanded_pattern` is the normalized glob string used
 /// for matching (e.g. `packages/*` after trailing-slash expansion).
-pub(super) fn expand_workspace_glob_with_diagnostics(
-    root: &Path,
+fn expand_workspace_glob_with_diagnostics(
+    scan: &WorkspaceScan<'_>,
     raw_pattern: &str,
     expanded_pattern: &str,
-    canonical_root: &Path,
-    ignore_patterns: &crate::IgnorePatternSet,
     diagnostics: &mut Vec<WorkspaceDiagnostic>,
 ) -> Vec<(PathBuf, PathBuf)> {
+    let WorkspaceScan {
+        root,
+        canonical_root,
+        ignore_patterns,
+        io,
+    } = *scan;
     if expanded_pattern.contains("**") {
         return expand_recursive_workspace_pattern(
             root,
@@ -259,14 +324,14 @@ pub(super) fn expand_workspace_glob_with_diagnostics(
     match crate::glob_validation::expand_disk_glob(root, expanded_pattern) {
         Some(paths) => {
             use rayon::prelude::*;
-            // A glob such as `packages/*` matches hundreds of directories in a
-            // large monorepo. The probes of each match run in parallel, and the
-            // matches are then handled in glob order.
+            // A glob such as `packages/*` can match hundreds of directories.
+            // Both probe modes keep the matches in glob order.
             let paths: Vec<PathBuf> = paths.filter_map(Result::ok).collect();
-            let probes: Vec<GlobbedDirProbe> = paths
-                .into_par_iter()
-                .map(|path| GlobbedDirProbe::new(path, canonical_root))
-                .collect();
+            let probe = |path| GlobbedDirProbe::new(path, canonical_root);
+            let probes: Vec<_> = match io {
+                WorkspaceIo::Parallel => paths.into_par_iter().map(probe).collect(),
+                WorkspaceIo::Serial => paths.into_iter().map(probe).collect(),
+            };
             let mut results = Vec::new();
             for probe in probes {
                 collect_globbed_workspace_dir(
@@ -310,7 +375,7 @@ impl GlobbedDirProbe {
         if !path.is_dir() || path.components().any(|c| c.as_os_str() == "node_modules") {
             return Self::Skipped;
         }
-        let Some(canonical) = dunce::canonicalize(&path)
+        let Some(canonical) = fallow_io::canonical_cache::canonicalize_dir(&path)
             .ok()
             .filter(|cp| cp.starts_with(canonical_root))
         else {
@@ -407,7 +472,7 @@ pub(super) fn entry_is_unskipped_dir(entry: &std::fs::DirEntry) -> bool {
 /// grouping directory (`packages/themes`), which has no manifest, so the deeper
 /// real package (`packages/themes/my-theme`) is never discovered and every file
 /// beneath it is misattributed to the project root, producing false
-/// `unlisted-dependencies`. See issue #842.
+/// `unlisted-dependency`. See issue #842.
 ///
 /// Recovery is conservative to avoid sweeping in non-packages: children are
 /// skipped when their leaf name is in the conventional skip list (build output,
@@ -436,7 +501,7 @@ fn recover_nested_packages(
             continue;
         }
         let child = entry.path();
-        let Some(cp) = dunce::canonicalize(&child)
+        let Some(cp) = fallow_io::canonical_cache::canonicalize_dir(&child)
             .ok()
             .filter(|cp| cp.starts_with(canonical_root))
         else {
@@ -486,8 +551,10 @@ fn maybe_emit_glob_no_pkg_diag(
     if is_skip_listed_dir(&leaf) {
         return;
     }
-    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let canonical_path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical_root =
+        fallow_io::canonical_cache::canonicalize_dir(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_path =
+        fallow_io::canonical_cache::canonicalize_dir(path).unwrap_or_else(|_| path.to_path_buf());
     let relative = canonical_path
         .strip_prefix(&canonical_root)
         .unwrap_or(canonical_path.as_path())
@@ -638,7 +705,7 @@ fn walk_workspace_dirs(
         };
         collect_matched_workspace_dir(&path, input);
         let canonical_child = if is_link {
-            match dunce::canonicalize(&path) {
+            match fallow_io::canonical_cache::canonicalize_dir(&path) {
                 Ok(target)
                     if target.starts_with(input.canonical_root)
                         && !target.starts_with(walk.canonical_base)
@@ -673,7 +740,7 @@ fn collect_matched_workspace_dir(path: &Path, input: &mut WorkspaceDirWalkInput<
             .is_some_and(|matcher| matcher.is_match(relative.as_str()));
     if matches
         && dir_has_package_manifest(path)
-        && let Ok(cp) = dunce::canonicalize(path)
+        && let Ok(cp) = fallow_io::canonical_cache::canonicalize_dir(path)
         && cp.starts_with(input.canonical_root)
     {
         input.results.push((path.to_path_buf(), cp));
@@ -1328,11 +1395,14 @@ mod tests {
         let ignore = crate::IgnorePatternSet::from(builder.build().unwrap());
         let mut diagnostics = Vec::new();
         let results = expand_workspace_glob_with_diagnostics(
-            &temp_dir,
+            &WorkspaceScan {
+                root: &temp_dir,
+                canonical_root: &canonical_root,
+                ignore_patterns: &ignore,
+                io: WorkspaceIo::Parallel,
+            },
             "packages/*",
             "packages/*",
-            &canonical_root,
-            &ignore,
             &mut diagnostics,
         );
         assert!(
@@ -1561,11 +1631,14 @@ mod tests {
         for pattern in ["vendor/*", "vendor/linked/*"] {
             let mut diagnostics = Vec::new();
             let results = expand_workspace_glob_with_diagnostics(
-                root,
+                &WorkspaceScan {
+                    root,
+                    canonical_root: &canonical_root,
+                    ignore_patterns: &crate::IgnorePatternSet::empty(),
+                    io: WorkspaceIo::Parallel,
+                },
                 pattern,
                 pattern,
-                &canonical_root,
-                &crate::IgnorePatternSet::empty(),
                 &mut diagnostics,
             );
             assert!(results.is_empty(), "{pattern}: {results:?}");

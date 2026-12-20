@@ -27,7 +27,7 @@ impl<'a> ProductionExcludeProbe<'a> {
     /// only when boundary zones or policy `files` globs exist, so other runs
     /// pay nothing.
     pub(super) fn new(config: &'a ResolvedConfig) -> Option<Self> {
-        if !config.production {
+        if !config.production() {
             return None;
         }
         let boundaries = (!config.boundaries.zones.is_empty()).then_some(&config.boundaries);

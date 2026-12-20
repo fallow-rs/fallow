@@ -5,7 +5,6 @@ mod entry_points;
 mod entry_report;
 mod hidden_dir_scope;
 mod infrastructure;
-mod legacy_glob;
 mod orphan_declarations;
 mod output_entry_source;
 mod parse_scripts;
@@ -20,9 +19,19 @@ mod walk_types;
 mod web_server_apps;
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use fallow_config::{PackageJson, ResolvedConfig};
 use rustc_hash::FxHashSet;
+
+/// Print each discovery note once across the analyses in a combined run.
+fn should_emit_note_once(key: String) -> bool {
+    static EMITTED: OnceLock<Mutex<FxHashSet<String>>> = OnceLock::new();
+    EMITTED
+        .get_or_init(|| Mutex::new(FxHashSet::default()))
+        .lock()
+        .map_or(true, |mut set| set.insert(key))
+}
 
 pub use bin_scripts::BinScripts;
 pub(crate) use default_index::PackageFiles;
@@ -49,6 +58,7 @@ pub(crate) use output_entry_source::{
 pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
+pub use project_read::ListingScope;
 pub(crate) use source_probe::{
     probe_directory_index, probe_directory_index_where, probe_runnable_file,
     probe_runnable_file_where,
@@ -153,7 +163,7 @@ fn push_plugin_hidden_dir_scope(
 
 /// Discover files with plugin-aware hidden directory traversal.
 ///
-/// Convenience wrapper for command paths (list, dupes, health, flags, coverage)
+/// Convenience wrapper for command paths (list, duplication, health, flags, coverage)
 /// that don't already have workspaces / root `package.json` on hand. Internally
 /// loads the root `package.json` and discovers workspaces so plugin-contributed
 /// hidden directories (e.g. React Router's `.client` / `.server` folders) AND

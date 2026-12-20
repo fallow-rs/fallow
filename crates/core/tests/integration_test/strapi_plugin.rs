@@ -6,7 +6,9 @@ fn strapi_convention_files_are_entry_points() {
     // files by path at boot. No module imports them.
     let root = fixture_path("strapi-plugin");
     let mut config = create_config(root.clone());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_files: Vec<String> = results

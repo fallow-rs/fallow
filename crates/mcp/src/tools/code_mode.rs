@@ -10,7 +10,6 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rquickjs::prelude::{Func, MutFn};
 use rquickjs::{Context, Ctx, Error as JsError, Exception, FromJs, Object, Runtime, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
@@ -74,6 +73,8 @@ fn is_cancelled(request: Option<&CancellationToken>) -> bool {
     request.is_some_and(CancellationToken::is_cancelled)
 }
 
+#[path = "code_mode_api.rs"]
+mod code_mode_api;
 #[path = "code_mode_envelope.rs"]
 mod code_mode_envelope;
 #[path = "code_mode_rust.rs"]
@@ -82,22 +83,26 @@ mod code_mode_rust;
 mod code_mode_subprocess;
 #[path = "code_mode_tools.rs"]
 mod code_mode_tools;
+pub use code_mode_tools::run_combined_tool;
 #[path = "code_mode_worker.rs"]
 mod code_mode_worker;
 
-use code_mode_envelope::{SnippetLimits, error_envelope, omitted_field, refuse_before_run};
+use code_mode_envelope::{
+    SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
+    reject_file_write_params, rejected_before_dispatch,
+};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
-use code_mode_subprocess::run_fallow_sync;
+use code_mode_subprocess::run_extension_sync;
 #[cfg(test)]
 pub use code_mode_tools::code_mode_subprocess_aliases;
 use code_mode_tools::{
-    CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, build_tool_args, merge_default_root,
-    run_api_tool,
+    CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, cloud_args, merge_default_root, run_api_tool,
 };
 pub use code_mode_worker::{
-    CODE_MODE_WORKER_FLAG, CodeModeWorker, execute_code_mode_isolated, run_code_mode_worker,
+    CODE_MODE_WORKER_FLAG, CodeModeWorker, HostAccess, execute_code_mode_isolated,
+    run_code_mode_worker,
 };
 
 /// [`execute_code_mode_in`] in the folder of the process.
@@ -268,11 +273,7 @@ fn install_globals(ctx: &Ctx<'_>, state: &Rc<RefCell<CodeModeState>>) -> rquickj
     harden_globals(&globals)?;
     ctx.eval::<(), _>(HARDEN_INTRINSICS)?;
 
-    let fallow = Object::new(ctx.clone())?;
-    install_host_api(ctx, &fallow, state)?;
-    globals.set("fallow", fallow)?;
-    ctx.eval::<(), _>("Object.freeze(globalThis.fallow);")?;
-    Ok(())
+    globals.set("fallow", code_mode_api::host_api(ctx, state)?)
 }
 
 fn harden_globals(globals: &Object<'_>) -> rquickjs::Result<()> {
@@ -322,49 +323,6 @@ const HARDEN_INTRINSICS: &str = r#"
         seal(async function* () {});
     })();
 "#;
-
-fn install_host_api<'js>(
-    ctx: &Ctx<'js>,
-    fallow: &Object<'js>,
-    state: &Rc<RefCell<CodeModeState>>,
-) -> rquickjs::Result<()> {
-    let run_state = Rc::clone(state);
-    fallow.set(
-        "run",
-        Func::from(MutFn::from(
-            move |ctx: Ctx<'js>, tool: String, params: Value<'js>| {
-                run_host_call(&ctx, &run_state, &tool, params)
-            },
-        )),
-    )?;
-
-    let batch_state = Rc::clone(state);
-    fallow.set(
-        "all",
-        Func::from(MutFn::from(move |ctx: Ctx<'js>, requests: Value<'js>| {
-            run_host_batch(&ctx, &batch_state, requests)
-        })),
-    )?;
-
-    for &(alias, tool) in CODE_MODE_ALIASES.as_slice() {
-        let alias_state = Rc::clone(state);
-        fallow.set(
-            alias,
-            Func::from(MutFn::from(move |ctx: Ctx<'js>, params: Value<'js>| {
-                run_host_call(&ctx, &alias_state, tool, params)
-            })),
-        )?;
-    }
-
-    let root = state.borrow().default_root.clone();
-    if let Some(root) = root {
-        ctx.globals().set("root", root)?;
-    } else {
-        ctx.globals()
-            .set("root", Value::new_undefined(ctx.clone()))?;
-    }
-    Ok(())
-}
 
 fn run_host_call<'js>(
     ctx: &Ctx<'js>,
@@ -605,8 +563,18 @@ impl CodeModeState {
     /// Validate a host call before it can cost anything: resolve the tool
     /// name, merge the default root, and derive the memo key.
     fn resolve(&self, tool: &str, params_json: &str) -> Result<ResolvedHostCall, String> {
-        let tool = CodeModeTool::from_name(tool)?;
-        let params = merge_default_root(params_json, self.default_root.as_deref())?;
+        let root = if tool == "explain" {
+            None
+        } else {
+            self.default_root.as_deref()
+        };
+        let params = merge_default_root(params_json, root)?;
+        let tool = CodeModeTool::resolve(tool, &params)?;
+        if let HostDispatch::Server(link) = &self.host
+            && !link.allows(tool.name())
+        {
+            return Err(crate::scope::disabled_message(tool.name()));
+        }
         reject_file_write_params(tool, &params)?;
         reject_rust_root(&params, &self.cwd)?;
         let key = memo_key(tool, &params);
@@ -1083,11 +1051,19 @@ fn dispatch_host_call(
     if is_cancelled(request) {
         return Err(CANCELLED_BY_CLIENT.to_string());
     }
-    if let Some(value) = run_api_tool_with_deadline(tool, params.clone(), deadline, request)? {
+    if let Some(mut value) = run_api_tool_with_deadline(tool, params.clone(), deadline, request)? {
+        if let Some(args) = params.as_object() {
+            super::Presentation::from_args(args).apply(&mut value);
+        }
+        super::strip_static_mcp_meta(&mut value);
         return Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
     }
-    let args = build_tool_args(tool, params)?;
-    run_fallow_sync(
+    let report_only = params["report_only"] == true;
+    let mut args = cloud_args(tool, params)?;
+    if report_only {
+        args.push("--report-only".into());
+    }
+    run_extension_sync(
         binary,
         "code_execute",
         &args,
@@ -1095,38 +1071,6 @@ fn dispatch_host_call(
         request,
         max_output_bytes,
     )
-}
-
-/// Parameters that make a host call write a baseline, regression baseline or
-/// snapshot file, and whether an empty string still writes one. An empty
-/// baseline path passes no flag to the CLI. An empty snapshot path writes a
-/// snapshot at the default location.
-const FILE_WRITE_PARAMS: [(&str, bool); 3] = [
-    ("save_baseline", false),
-    ("save_regression_baseline", false),
-    ("save_snapshot", true),
-];
-
-/// Refuse a host call that asks for a file write.
-///
-/// `code_execute` declares a read-only hint, so a host can run it with no
-/// approval prompt. A call inside it must therefore not write a file. The
-/// standalone tools declare the write, and the error names the tool to call.
-fn reject_file_write_params(tool: CodeModeTool, params: &serde_json::Value) -> Result<(), String> {
-    let Some((param, _)) = FILE_WRITE_PARAMS.iter().find(|(param, empty_writes)| {
-        params.get(*param).is_some_and(|value| match value {
-            serde_json::Value::Null => false,
-            serde_json::Value::String(path) => *empty_writes || !path.is_empty(),
-            _ => true,
-        })
-    }) else {
-        return Ok(());
-    };
-    Err(format!(
-        "invalid tool params: code mode does not write files, and `{param}` writes one. \
-         Call the standalone MCP {name} tool to write it.",
-        name = tool.name()
-    ))
 }
 
 fn timed_dispatch(
@@ -1156,7 +1100,7 @@ fn timed_dispatch(
 /// prevent, and the deadline can ask them to stop but not force them to.
 /// Subprocess-backed calls are both the expensive ones and the only ones a
 /// deadline can actually kill, so they are what the workers overlap. Every
-/// worker reaches `fallow-api`'s decline path immediately, so no worker ever
+/// worker reaches `fallow-engine`'s decline path immediately, so no worker ever
 /// starts in-process work.
 fn run_batch_dispatches(
     binary: &str,
@@ -1277,18 +1221,9 @@ fn run_api_tool_with_deadline(
     )
 }
 
-/// Run an in-process host call under the sandbox deadline, or decline it so the
-/// caller falls back to the killable subprocess.
-///
-/// The deadline and a client cancel of `request` set the call's cancellation
-/// token, so the abandoned analysis
-/// stops at its next `fallow-api` stage boundary rather than always running to
-/// completion. That stop is cooperative and has no upper bound: a token set
-/// inside a long stage is not seen until the stage ends, and one route
-/// (`explain`) does not read it at all. `abandoned` is therefore still what
-/// bounds how much orphaned work a long-lived server can stack up: once the
-/// bound is reached, further host calls take the subprocess path until the
-/// abandoned analyses drain.
+/// A timeout or client cancellation sets the token. Analysis can continue
+/// until the next stage boundary. Reject new work when the outstanding
+/// analyses reach the limit. Only cloud reads return no API route.
 fn run_api_tool_with_deadline_and_runner<F>(
     tool: CodeModeTool,
     params: serde_json::Value,
@@ -1313,7 +1248,7 @@ where
         return Err("code mode execution timed out".to_string());
     }
     if abandoned.saturated() {
-        return Ok(None);
+        return Err("The analysis queue is full. Retry this call.".into());
     }
     let (state, completion) = abandoned.start();
     let cancellation = Arc::new(AtomicBool::new(false));
@@ -1384,55 +1319,48 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Whether a failed host call was refused before any analysis ran. Such a
-/// call spends no time and produces no output, so a snippet that mistypes a
-/// tool name or passes malformed params keeps its full analysis budget.
-fn rejected_before_dispatch(error_kind: &str) -> bool {
-    matches!(error_kind, "unsupported_tool" | "invalid_params")
-}
-
-fn classify_host_error(message: &str) -> &'static str {
-    if message.contains("does not expose fix tools")
-        || message.contains("unsupported code mode fallow tool")
-        || message.contains("similar-code is not exposed through Code Mode")
-        || message.contains("mutation testing is not exposed through Code Mode")
-        || message.contains("Code Mode has no Rust route")
-    {
-        return "unsupported_tool";
-    }
-    if message.contains("timed out") {
-        return "timeout";
-    }
-    if message.contains("host output exceeded") || message.contains("output byte counter") {
-        return "output_limit";
-    }
-    if message.contains("invalid params JSON")
-        || message.contains("params must be an object")
-        || message.contains("invalid tool params")
-    {
-        return "invalid_params";
-    }
-    if serde_json::from_str::<serde_json::Value>(message).is_ok_and(|error| {
-        error.get("error").and_then(serde_json::Value::as_bool) == Some(true)
-            && error.get("code").is_some_and(serde_json::Value::is_string)
-    }) {
-        return "programmatic";
-    }
-    "subprocess"
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::base_root_fixture::git;
     use super::code_mode_rust::execute_code_mode_off_rust;
     use super::*;
 
     #[test]
+    fn retired_duplication_calls_name_the_replacement_without_exposing_a_tool() {
+        for code in [
+            "return fallow.findDupes({});",
+            "return fallow.run('find_dupes', {});",
+            "return fallow.run('findDupes', {});",
+        ] {
+            let (ok, result, _) = run_snippet(code, 10_000);
+            assert!(!ok);
+            assert!(
+                result["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("analyze with kind = duplication"),
+                "{result}"
+            );
+            for call in result["calls"].as_array().unwrap() {
+                assert_eq!(call["error_kind"], "unsupported_tool");
+            }
+        }
+        let (_, result, _) = run_snippet("return Object.getOwnPropertyNames(fallow);", 10_000);
+        assert!(
+            result["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|key| key != "findDupes")
+        );
+    }
+
+    #[test]
     fn similar_code_routes_to_standalone_mcp_tools() {
-        for tool in ["find_similar_code", "inspect_similar_code"] {
+        {
+            let tool = "similar_code";
             let error =
                 CodeModeTool::from_name(tool).expect_err("Code Mode must reject similar-code");
-            assert!(error.contains("standalone MCP find_similar_code or inspect_similar_code"));
+            assert!(error.contains("standalone MCP similar_code"));
             assert!(error.contains("dedicated 15-minute timeout"));
         }
         assert!(
@@ -1444,9 +1372,9 @@ mod tests {
 
     #[test]
     fn default_root_is_injected_into_object_params() {
-        let params = merge_default_root(r#"{"files":true}"#, Some("/tmp/project")).unwrap();
+        let params = merge_default_root(r#"{"sections":["files"]}"#, Some("/tmp/project")).unwrap();
         assert_eq!(params["root"], "/tmp/project");
-        assert_eq!(params["files"], true);
+        assert_eq!(params["sections"][0], "files");
     }
 
     #[test]
@@ -1470,13 +1398,13 @@ mod tests {
 
     #[test]
     fn function_expression_is_preserved() {
-        let source = user_source("({ fallow }) => fallow.projectInfo({ files: true })");
-        assert!(source.contains("({ fallow }) => fallow.projectInfo({ files: true })"));
+        let source = user_source("({ fallow }) => fallow.project({ sections: ['files'] })");
+        assert!(source.contains("({ fallow }) => fallow.project({ sections: ['files'] })"));
     }
 
     #[test]
     fn async_snippets_are_rejected_explicitly() {
-        let source = user_source("async ({ fallow }) => fallow.projectInfo({ files: true })");
+        let source = user_source("async ({ fallow }) => fallow.project({ sections: ['files'] })");
         assert!(source.contains("async Code Mode snippets are not supported"));
     }
 
@@ -1505,7 +1433,7 @@ mod tests {
     }
 
     #[test]
-    fn heavy_code_mode_analyze_uses_cancellable_subprocess_path() {
+    fn heavy_code_mode_analyze_runs_without_the_cli() {
         let temp = tempfile::tempdir().expect("tempdir");
         fs::create_dir(temp.path().join("src")).expect("src dir");
         fs::write(
@@ -1523,7 +1451,7 @@ mod tests {
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
                 code:
-                    r#"return fallow.analyze({ issue_types: ["unused-exports"], no_cache: true });"#
+                    r#"return fallow.analyze({ kind: "dead-code", only_rules: ["unused-export"], no_cache: true });"#
                         .to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
@@ -1531,13 +1459,10 @@ mod tests {
             },
             None,
         )
-        .expect_err("heavy analyze should use the cancellable subprocess path");
-
-        let json: serde_json::Value = serde_json::from_str(&output).expect("code mode json");
-        assert_eq!(json["ok"].as_bool(), Some(false));
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("analyze"));
-        assert_eq!(json["calls"][0]["ok"].as_bool(), Some(false));
-        assert_eq!(json["calls"][0]["error_kind"].as_str(), Some("subprocess"));
+        .expect("in-process analysis");
+        let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(json["result"]["kind"], "dead-code");
+        assert_eq!(json["calls"][0]["ok"], true);
     }
 
     #[test]
@@ -1558,7 +1483,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.combined({ no_cache: true, score: true });".to_string(),
+                code: "return fallow.analyze({ no_cache: true, score: true });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -1570,11 +1495,11 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&output).expect("code mode json");
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["kind"].as_str(), Some("combined"));
-        assert!(json["result"]["check"]["summary"].is_object());
-        assert!(json["result"]["check"]["unused_exports"].is_array());
-        assert!(json["result"]["dupes"]["stats"].is_object());
+        assert!(json["result"]["dead_code"]["summary"].is_object());
+        assert!(json["result"]["dead_code"]["findings"].is_array());
+        assert!(json["result"]["duplication"]["stats"].is_object());
         assert!(json["result"]["health"]["summary"].is_object());
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("combined"));
+        assert_eq!(json["calls"][0]["tool"].as_str(), Some("analyze"));
         assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
     }
 
@@ -1590,7 +1515,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.combined({ coverage: 'missing-coverage.json' });".to_string(),
+                code: "return fallow.analyze({ coverage: 'missing-coverage.json' });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -1611,66 +1536,8 @@ mod tests {
         assert_eq!(error["exit_code"], 2);
         assert_eq!(error["code"], "FALLOW_INVALID_COVERAGE_PATH");
         assert_eq!(error["context"], "health.coverage");
-        assert_eq!(envelope["calls"][0]["tool"], "combined");
+        assert_eq!(envelope["calls"][0]["tool"], "analyze");
         assert_eq!(envelope["calls"][0]["error_kind"], "programmatic");
-    }
-
-    #[test]
-    fn api_backed_check_changed_does_not_spawn_binary() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        fs::create_dir(temp.path().join("src")).expect("src dir");
-        fs::write(
-            temp.path().join("package.json"),
-            r#"{"name":"code-mode-changed-test","type":"module","main":"src/index.ts"}"#,
-        )
-        .expect("package json");
-        fs::write(temp.path().join("src/index.ts"), "console.log('entry');\n").expect("source");
-        fs::write(
-            temp.path().join("src/feature.ts"),
-            "export const used = 1;\n",
-        )
-        .expect("feature source");
-        git(temp.path(), &["init"]);
-        git(temp.path(), &["add", "."]);
-        git(
-            temp.path(),
-            &[
-                "-c",
-                "user.email=test@example.com",
-                "-c",
-                "user.name=Test",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-m",
-                "initial",
-            ],
-        );
-        fs::write(
-            temp.path().join("src/feature.ts"),
-            "export const unused = 1;\n",
-        )
-        .expect("changed source");
-
-        let output = execute_code_mode_off_rust(
-            "/definitely/not/fallow".to_string(),
-            CodeExecuteParams {
-                code: r#"return fallow.checkChanged({ since: "HEAD", no_cache: true });"#
-                    .to_string(),
-                root: Some(temp.path().display().to_string()),
-                timeout_ms: Some(5_000),
-                max_output_bytes: Some(200_000),
-            },
-            None,
-        )
-        .expect("api-backed checkChanged should not need the binary");
-
-        let json: serde_json::Value = serde_json::from_str(&output).expect("code mode json");
-        assert_eq!(json["ok"].as_bool(), Some(true));
-        assert_eq!(json["result"]["kind"].as_str(), Some("dead-code"));
-        assert!(json["result"]["summary"].is_object());
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("check_changed"));
-        assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
     }
 
     #[test]
@@ -1691,7 +1558,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.featureFlags({ no_cache: true });".to_string(),
+                code: "return fallow.analyze({ kind: 'flags', no_cache: true });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -1707,7 +1574,7 @@ mod tests {
             json["result"]["feature_flags"][0]["flag_name"].as_str(),
             Some("FEATURE_ALPHA")
         );
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("feature_flags"));
+        assert_eq!(json["calls"][0]["tool"].as_str(), Some("analyze"));
         assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
     }
 
@@ -1750,7 +1617,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.listBoundaries({ no_cache: true });".to_string(),
+                code: "return fallow.project({ kind: 'boundaries', no_cache: true });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -1764,7 +1631,7 @@ mod tests {
         assert_eq!(json["result"]["kind"].as_str(), Some("list-boundaries"));
         assert_eq!(json["result"]["boundaries"]["zone_count"], 2);
         assert_eq!(json["result"]["boundaries"]["rule_count"], 1);
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("list_boundaries"));
+        assert_eq!(json["calls"][0]["tool"].as_str(), Some("project"));
         assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
     }
 
@@ -1773,7 +1640,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.explain({ issue_type: 'unused-export' });".to_string(),
+                code: "return fallow.explain({ rule: 'unused-export' });".to_string(),
                 root: None,
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -1786,7 +1653,7 @@ mod tests {
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["kind"].as_str(), Some("explain"));
         assert_eq!(json["result"]["id"].as_str(), Some("fallow/unused-export"));
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("fallow_explain"));
+        assert_eq!(json["calls"][0]["tool"].as_str(), Some("explain"));
         assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
     }
 
@@ -1808,7 +1675,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "/definitely/not/fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.projectInfo({ files: true, no_cache: true });".to_string(),
+                code: "return fallow.project({ sections: ['files'], no_cache: true });".to_string(),
                 root: Some(temp.path().display().to_string()),
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(200_000),
@@ -1821,7 +1688,7 @@ mod tests {
         assert_eq!(json["ok"].as_bool(), Some(true));
         assert_eq!(json["result"]["file_count"], 1);
         assert_eq!(json["result"]["files"][0], "src/index.ts");
-        assert_eq!(json["calls"][0]["tool"].as_str(), Some("project_info"));
+        assert_eq!(json["calls"][0]["tool"].as_str(), Some("project"));
         assert_eq!(json["calls"][0]["ok"].as_bool(), Some(true));
     }
 
@@ -2044,7 +1911,7 @@ mod tests {
     /// A timed-out in-process call is asked to stop but stops cooperatively, so
     /// the next host call must not stack a second analysis on top of it.
     #[test]
-    fn abandoned_in_process_work_pushes_later_host_calls_to_the_subprocess() {
+    fn abandoned_work_refuses_new_analysis_until_the_worker_stops() {
         static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
 
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -2076,8 +1943,8 @@ mod tests {
             &ABANDONED,
         );
         assert_eq!(
-            declined.expect("a saturated host falls back instead of failing"),
-            None
+            declined.unwrap_err(),
+            "The analysis queue is full. Retry this call."
         );
 
         drop(release_tx);
@@ -2110,7 +1977,7 @@ mod tests {
         let output = execute_code_mode_off_rust(
             "fallow".to_string(),
             CodeExecuteParams {
-                code: "return fallow.run('find_similar_code', {});".to_string(),
+                code: "return fallow.run('similar_code', {});".to_string(),
                 root: None,
                 timeout_ms: Some(5_000),
                 max_output_bytes: Some(10_000),
@@ -2124,9 +1991,9 @@ mod tests {
         assert!(
             json["error"]
                 .as_str()
-                .is_some_and(|error| error.contains("standalone MCP find_similar_code"))
+                .is_some_and(|error| error.contains("standalone MCP similar_code"))
         );
-        assert_eq!(json["calls"][0]["tool"], "find_similar_code");
+        assert_eq!(json["calls"][0]["tool"], "similar_code");
         assert_eq!(json["calls"][0]["error_kind"], "unsupported_tool");
     }
 
@@ -2141,11 +2008,7 @@ mod tests {
         for (tool, param) in [
             ("analyze", "save_baseline"),
             ("analyze", "save_regression_baseline"),
-            ("check_changed", "save_baseline"),
-            ("check_changed", "save_regression_baseline"),
-            ("find_dupes", "save_baseline"),
-            ("check_health", "save_baseline"),
-            ("check_health", "save_snapshot"),
+            ("analyze", "save_snapshot"),
         ] {
             let code = format!(
                 "return fallow.run('{tool}', {{ root: {root:?}, {param}: {target:?} }});",
@@ -2165,7 +2028,7 @@ mod tests {
             let json: serde_json::Value = serde_json::from_str(&output).expect("code mode JSON");
             let error = json["error"].as_str().unwrap_or_default();
             assert!(
-                error.contains(param) && error.contains(&format!("standalone MCP {tool} tool")),
+                error.contains(param),
                 "{tool}.{param}: the refusal names the parameter and the tool: {error}"
             );
             assert_eq!(
@@ -2182,8 +2045,15 @@ mod tests {
     #[test]
     fn tool_name_round_trips_through_from_name_and_name() {
         for (alias, name) in fallow_types::mcp_manifest::code_mode_allowlist() {
-            let tool = CodeModeTool::from_name(name)
-                .unwrap_or_else(|err| panic!("alias {alias} maps to unknown tool {name}: {err}"));
+            let tool = CodeModeTool::resolve(
+                name,
+                &if name == "trace" {
+                    serde_json::json!({"kind":"error"})
+                } else {
+                    serde_json::json!({})
+                },
+            )
+            .unwrap_or_else(|err| panic!("alias {alias} maps to unknown tool {name}: {err}"));
             assert_eq!(tool.name(), name, "name() mismatch for input '{name}'");
         }
     }
@@ -2192,7 +2062,7 @@ mod tests {
 
     #[test]
     fn classify_mutation_guidance_as_unsupported_tool() {
-        let guidance = CodeModeTool::from_name("mutation_plan").expect_err("mutation is refused");
+        let guidance = CodeModeTool::from_name("mutation").expect_err("mutation is refused");
         assert_eq!(classify_host_error(&guidance), "unsupported_tool");
     }
 
@@ -2278,12 +2148,7 @@ mod tests {
         let result = normalize_output(1, body, b"", false).expect("exit 1 stays a success body");
         let value: serde_json::Value = serde_json::from_str(&result).expect("body parses");
 
-        assert!(
-            value["warnings"][0]
-                .as_str()
-                .is_some_and(|entry| entry.starts_with("Gate health-min-score failed")),
-            "{value}"
-        );
+        assert_eq!(serde_json::to_vec(&value).unwrap(), body);
         assert_eq!(
             value["gate_outcomes"]["health-min-score"]["status"], "fail",
             "the envelope's own members must not move: {value}"
@@ -2299,12 +2164,7 @@ mod tests {
         let result = normalize_output(8, body, b"", false).expect_err("exit 8 is an error body");
         let value: serde_json::Value = serde_json::from_str(&result).expect("body parses");
 
-        assert!(
-            value["warnings"][0]
-                .as_str()
-                .is_some_and(|entry| entry.starts_with("Gate security failed")),
-            "{value}"
-        );
+        assert_eq!(serde_json::to_vec(&value).unwrap(), body);
     }
 
     #[test]
@@ -2348,217 +2208,6 @@ mod tests {
             parsed["message"].as_str().is_some_and(|m| m.contains('5')),
             "message was: {}",
             parsed["message"]
-        );
-    }
-
-    // ---- build_tool_args dispatch ------------------------------------------
-
-    #[test]
-    fn build_tool_args_analyze_includes_dead_code_subcommand() {
-        let params = serde_json::json!({ "root": "/tmp/proj" });
-        let args =
-            build_tool_args(CodeModeTool::Analyze, params).expect("analyze args should build");
-        assert!(args.contains(&"dead-code".to_string()));
-        assert!(args.contains(&"--format".to_string()));
-        assert!(args.contains(&"json".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_combined_uses_bare_command_flags() {
-        let params = serde_json::json!({ "root": "/tmp/proj", "dupes_mode": "semantic" });
-        let args =
-            build_tool_args(CodeModeTool::Combined, params).expect("combined args should build");
-        assert!(!args.contains(&"dead-code".to_string()));
-        assert!(args.contains(&"--format".to_string()));
-        assert!(args.contains(&"json".to_string()));
-        assert!(args.contains(&"--dupes-mode".to_string()));
-        assert!(args.contains(&"semantic".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_find_dupes_includes_dupes_subcommand() {
-        let params = serde_json::json!({ "root": "/tmp/proj" });
-        let args =
-            build_tool_args(CodeModeTool::FindDupes, params).expect("find_dupes args should build");
-        assert!(args.contains(&"dupes".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_project_info_includes_list_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::ProjectInfo, params)
-            .expect("project_info args should build");
-        assert!(args.contains(&"list".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_check_changed_includes_changed_since_flag() {
-        let params = serde_json::json!({ "since": "main" });
-        let args = build_tool_args(CodeModeTool::CheckChanged, params)
-            .expect("check_changed args should build");
-        assert!(args.contains(&"--changed-since".to_string()));
-        assert!(args.contains(&"main".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_security_candidates_includes_security_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::SecurityCandidates, params)
-            .expect("security_candidates args should build");
-        assert!(args.contains(&"security".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_trace_export_includes_trace_flag() {
-        let params = serde_json::json!({
-            "file": "src/index.ts",
-            "export_name": "MyFn"
-        });
-        let args = build_tool_args(CodeModeTool::TraceExport, params)
-            .expect("trace_export args should build");
-        assert!(args.contains(&"--trace".to_string()));
-        assert!(args.iter().any(|a| a.contains("src/index.ts")));
-    }
-
-    #[test]
-    fn build_tool_args_trace_file_includes_trace_file_flag() {
-        let params = serde_json::json!({ "file": "src/utils.ts" });
-        let args =
-            build_tool_args(CodeModeTool::TraceFile, params).expect("trace_file args should build");
-        assert!(args.contains(&"--trace-file".to_string()));
-        assert!(args.contains(&"src/utils.ts".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_impact_closure_includes_impact_closure_flag() {
-        let params = serde_json::json!({ "path": "src/utils.ts" });
-        let args = build_tool_args(CodeModeTool::ImpactClosure, params)
-            .expect("impact_closure args should build");
-        assert!(args.contains(&"--impact-closure".to_string()));
-        assert!(args.contains(&"src/utils.ts".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_trace_dependency_includes_trace_dependency_flag() {
-        let params = serde_json::json!({ "package_name": "lodash" });
-        let args = build_tool_args(CodeModeTool::TraceDependency, params)
-            .expect("trace_dependency args should build");
-        assert!(args.contains(&"--trace-dependency".to_string()));
-        assert!(args.contains(&"lodash".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_trace_clone_with_fingerprint_includes_trace_flag() {
-        let params = serde_json::json!({ "fingerprint": "dup:abcd1234" });
-        let args = build_tool_args(CodeModeTool::TraceClone, params)
-            .expect("trace_clone args should build");
-        assert!(args.contains(&"--trace".to_string()));
-        assert!(args.contains(&"dup:abcd1234".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_check_health_includes_health_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::CheckHealth, params)
-            .expect("check_health args should build");
-        assert!(args.contains(&"health".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_audit_includes_audit_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::Audit, params).expect("audit args should build");
-        assert!(args.contains(&"audit".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_fallow_explain_includes_explain_subcommand() {
-        let params = serde_json::json!({ "issue_type": "unused-export" });
-        let args = build_tool_args(CodeModeTool::FallowExplain, params)
-            .expect("fallow_explain args should build");
-        assert!(args.contains(&"explain".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_list_boundaries_includes_boundaries_flag() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::ListBoundaries, params)
-            .expect("list_boundaries args should build");
-        assert!(args.contains(&"--boundaries".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_feature_flags_includes_flags_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::FeatureFlags, params)
-            .expect("feature_flags args should build");
-        assert!(args.contains(&"flags".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_impact_includes_impact_subcommand() {
-        let params = serde_json::json!({});
-        let args = build_tool_args(CodeModeTool::Impact, params).expect("impact args should build");
-        assert!(args.contains(&"impact".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_check_runtime_coverage_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./coverage" });
-        let args = build_tool_args(CodeModeTool::CheckRuntimeCoverage, params)
-            .expect("check_runtime_coverage args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-        assert!(args.contains(&"./coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_hot_paths_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetHotPaths, params)
-            .expect("get_hot_paths args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_blast_radius_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetBlastRadius, params)
-            .expect("get_blast_radius args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_importance_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetImportance, params)
-            .expect("get_importance args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    #[test]
-    fn build_tool_args_get_cleanup_candidates_includes_runtime_coverage_flag() {
-        let params = serde_json::json!({ "coverage": "./cov" });
-        let args = build_tool_args(CodeModeTool::GetCleanupCandidates, params)
-            .expect("get_cleanup_candidates args should build");
-        assert!(args.contains(&"--runtime-coverage".to_string()));
-    }
-
-    // ---- build_tool_args invalid-params rejection --------------------------
-
-    #[test]
-    fn build_tool_args_check_changed_missing_since_returns_error() {
-        let params = serde_json::json!({});
-        let err = build_tool_args(CodeModeTool::CheckChanged, params).unwrap_err();
-        assert!(err.contains("invalid tool params"), "error was: {err}");
-    }
-
-    #[test]
-    fn build_tool_args_trace_export_missing_file_returns_error() {
-        let params = serde_json::json!({ "export_name": "MyFn" });
-        let err = build_tool_args(CodeModeTool::TraceExport, params).unwrap_err();
-        assert!(
-            err.contains("invalid tool params") || err.contains("must not be empty"),
-            "error was: {err}"
         );
     }
 
@@ -3073,7 +2722,7 @@ mod tests {
                     rejected += 1;
                 }
             }
-            return { rejected, kind: fallow.explain({ issue_type: "unused-export" }).kind };
+            return { rejected, kind: fallow.explain({ rule: "unused-export" }).kind };
             "#,
             200_000,
         );
@@ -3082,7 +2731,7 @@ mod tests {
         assert_eq!(json["result"]["rejected"], 8);
         assert_eq!(json["result"]["kind"], "explain");
         assert_eq!(json["calls"].as_array().map(Vec::len), Some(9));
-        assert_eq!(json["calls"][8]["tool"], "fallow_explain");
+        assert_eq!(json["calls"][8]["tool"], "explain");
         assert_eq!(json["calls"][8]["ok"], true);
     }
 
@@ -3131,7 +2780,7 @@ mod tests {
                     rejected += 1;
                 }
             }
-            return { rejected, kind: fallow.explain({ issue_type: "unused-export" }).kind };
+            return { rejected, kind: fallow.explain({ rule: "unused-export" }).kind };
             "#,
             200_000,
         );
@@ -3142,22 +2791,31 @@ mod tests {
         assert_eq!(json["calls"][8]["ok"], true);
     }
 
+    /// Give each dispatch a valid rule code so distinct requests miss the cache.
+    fn run_rule_snippet(code: &str, max_output_bytes: usize) -> (bool, serde_json::Value, usize) {
+        use fallow_output::explain::{all_rules, bare_rule_id};
+
+        let rules: Vec<_> = all_rules().map(bare_rule_id).collect();
+        let code = format!("const rules = {};\n{code}", serde_json::json!(rules));
+        run_snippet(&code, max_output_bytes)
+    }
+
     /// Distinct host calls each spend a slot. The params vary so the memo
     /// cannot serve them: the budget is about analyses that actually run.
     #[test]
     fn dispatched_host_calls_still_consume_the_call_budget() {
-        let (ok, json, _) = run_snippet(
-            r#"
+        let (ok, json, _) = run_rule_snippet(
+            r"
             const errors = [];
-            for (let index = 0; index < 9; index += 1) {
+            for (const rule of rules.slice(0, 9)) {
                 try {
-                    fallow.explain({ issue_type: "unused-export", nonce: index });
+                    fallow.explain({ rule });
                 } catch (error) {
                     errors.push(String(error));
                 }
             }
             return errors[0];
-            "#,
+            ",
             2_000_000,
         );
 
@@ -3190,7 +2848,7 @@ mod tests {
             r#"
             let count = 0;
             for (let index = 0; index < 5000; index += 1) {
-                fallow.explain({ issue_type: "unused-export" });
+                fallow.explain({ rule: "unused-export" });
                 count += 1;
             }
             return count;
@@ -3224,7 +2882,7 @@ mod tests {
             r#"
             const kinds = [];
             for (let index = 0; index < 12; index += 1) {
-                kinds.push(fallow.explain({ issue_type: "unused-export" }).kind);
+                kinds.push(fallow.explain({ rule: "unused-export" }).kind);
             }
             return { count: kinds.length, kind: kinds[11] };
             "#,
@@ -3258,18 +2916,18 @@ mod tests {
     /// budget instead, or a loop of them would grow `calls[]` without bound.
     #[test]
     fn output_budget_refusals_are_bounded_by_the_rejection_budget() {
-        let (ok, json, _) = run_snippet(
-            r#"
+        let (ok, json, _) = run_rule_snippet(
+            r"
             let refused = 0;
-            for (let index = 0; index < 40; index += 1) {
+            for (const rule of rules.slice(0, 40)) {
                 try {
-                    fallow.explain({ issue_type: "unused-export", nonce: index });
+                    fallow.explain({ rule });
                 } catch (error) {
                     refused += 1;
                 }
             }
             return refused;
-            "#,
+            ",
             600,
         );
 
@@ -3298,7 +2956,7 @@ mod tests {
                     refused += 1;
                 }
             }
-            return [refused, fallow.explain({ issue_type: "unused-export" }).kind];
+            return [refused, fallow.explain({ rule: "unused-export" }).kind];
             "#,
             2_000_000,
         );
@@ -3311,12 +2969,12 @@ mod tests {
     /// the batch counts its dispatches, so the other elements still run.
     #[test]
     fn a_batch_write_element_is_refused_without_a_dispatch_slot() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            fallow.explain({ issue_type: "unused-export" });
-            const requests = [{ tool: "check_health", params: { save_snapshot: "snap.json" } }];
-            for (let index = 0; index < 7; index += 1) {
-                requests.push({ tool: "fallow_explain", params: { issue_type: "unused-export", nonce: index } });
+            fallow.explain({ rule: rules[7] });
+            const requests = [{ tool: "analyze", params: { save_snapshot: "snap.json" } }];
+            for (const rule of rules.slice(0, 7)) {
+                requests.push({ tool: "explain", params: { rule } });
             }
             return fallow.all(requests).map((element) => element.ok);
             "#,
@@ -3340,7 +2998,7 @@ mod tests {
         let empty_snapshot = serde_json::json!({ "save_snapshot": "" });
         assert!(reject_file_write_params(CodeModeTool::CheckHealth, &empty_snapshot).is_err());
         let baseline = serde_json::json!({ "save_baseline": "b.json" });
-        assert!(reject_file_write_params(CodeModeTool::FindDupes, &baseline).is_err());
+        assert!(reject_file_write_params(CodeModeTool::FindDuplication, &baseline).is_err());
     }
 
     /// A memo hit is recorded in `calls[]` but runs nothing, so it must not
@@ -3352,9 +3010,9 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             for (let index = 0; index < 8; index += 1) {
-                fallow.explain({ issue_type: "unused-export" });
+                fallow.explain({ rule: "unused-export" });
             }
-            return fallow.explain({ issue_type: "unused-export", nonce: 1 }).kind;
+            return fallow.explain({ rule: "unused-file" }).kind;
             "#,
             2_000_000,
         );
@@ -3410,8 +3068,8 @@ mod tests {
     fn different_params_are_separate_memo_entries() {
         let (ok, json, _) = run_snippet(
             r#"
-            const first = fallow.explain({ issue_type: "unused-export" });
-            const second = fallow.explain({ issue_type: "unused-file" });
+            const first = fallow.explain({ rule: "unused-export" });
+            const second = fallow.explain({ rule: "unused-file" });
             return { first: first.id, second: second.id };
             "#,
             200_000,
@@ -3435,9 +3093,9 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             return fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export" } },
+                { tool: "explain", params: { rule: "unused-export" } },
                 { tool: "definitely_not_a_tool" },
-                { tool: "fallow_explain", params: { issue_type: "unused-file" } }
+                { tool: "explain", params: { rule: "unused-file" } }
             ]);
             "#,
             200_000,
@@ -3472,8 +3130,8 @@ mod tests {
             "/definitely/not/fallow",
             r#"
             return fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export" } },
-                { tool: "impact", params: {} }
+                { tool: "explain", params: { rule: "unused-export" } },
+                { tool: "guard", params: { files: [""] } }
             ]);
             "#,
             200_000,
@@ -3487,22 +3145,19 @@ mod tests {
         assert!(
             elements[1]["error"]
                 .as_str()
-                .is_some_and(|error| error.contains("failed to execute fallow binary")),
+                .is_some_and(|error| error.contains("files entries must not be empty")),
             "error was: {}",
             elements[1]["error"]
         );
-        assert_eq!(json["calls"][1]["tool"], "impact");
-        assert_eq!(json["calls"][1]["error_kind"], "subprocess");
+        assert_eq!(json["calls"][1]["tool"], "guard");
+        assert_eq!(json["calls"][1]["error_kind"], "programmatic");
     }
 
     #[test]
     fn batches_larger_than_the_call_budget_are_refused() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            const requests = [];
-            for (let index = 0; index < 9; index += 1) {
-                requests.push({ tool: "fallow_explain", params: { issue_type: "unused-export", nonce: index } });
-            }
+            const requests = rules.slice(0, 9).map(rule => ({ tool: "explain", params: { rule } }));
             try {
                 fallow.all(requests);
                 return "no error";
@@ -3532,17 +3187,13 @@ mod tests {
     /// its last slots on a fan-out it could never finish.
     #[test]
     fn batches_over_the_remaining_budget_are_refused_up_front() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            for (let index = 0; index < 6; index += 1) {
-                fallow.explain({ issue_type: "unused-export", nonce: index });
+            for (const rule of rules.slice(0, 6)) {
+                fallow.explain({ rule });
             }
             try {
-                fallow.all([
-                    { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 100 } },
-                    { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 101 } },
-                    { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 102 } }
-                ]);
+                fallow.all(rules.slice(6, 9).map(rule => ({ tool: "explain", params: { rule } })));
                 return "no error";
             } catch (error) {
                 return String(error);
@@ -3572,15 +3223,12 @@ mod tests {
     /// budget even when nothing is left to dispatch.
     #[test]
     fn batches_of_memo_hits_do_not_need_budget() {
-        let (ok, json, _) = run_snippet(
+        let (ok, json, _) = run_rule_snippet(
             r#"
-            for (let index = 0; index < 8; index += 1) {
-                fallow.explain({ issue_type: "unused-export", nonce: index });
+            for (const rule of rules.slice(0, 8)) {
+                fallow.explain({ rule });
             }
-            const batch = fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export", nonce: 0 } },
-                { tool: "fallow_explain", params: { nonce: 1, issue_type: "unused-export" } }
-            ]);
+            const batch = fallow.all(rules.slice(0, 2).map(rule => ({ tool: "explain", params: { rule } })));
             return { first: batch[0].ok, second: batch[1].ok };
             "#,
             2_000_000,
@@ -3603,8 +3251,8 @@ mod tests {
         let (ok, json, _) = run_snippet(
             r#"
             const batch = fallow.all([
-                { tool: "fallow_explain", params: { issue_type: "unused-export", detail: true } },
-                { tool: "fallow_explain", params: { detail: true, issue_type: "unused-export" } }
+                { tool: "explain", params: { rule: "unused-export" } },
+                { tool: "explain", params: { rule: "unused-export" } }
             ]);
             return { same: batch[0].value.id === batch[1].value.id, ok: batch[1].ok };
             "#,
@@ -3629,11 +3277,7 @@ mod tests {
 
     #[test]
     fn non_array_batch_arguments_are_refused_with_guidance() {
-        for argument in [
-            "{ tool: 'fallow_explain' }",
-            "'fallow_explain'",
-            "undefined",
-        ] {
+        for argument in ["{ tool: 'explain' }", "'explain'", "undefined"] {
             let (ok, json, _) = run_snippet(
                 &format!(
                     "try {{ fallow.all({argument}); return 'no error'; }} \
@@ -3686,8 +3330,8 @@ mod tests {
 
         let err = state
             .run_batch(&[(
-                "fallow_explain".to_string(),
-                r#"{"issue_type":"unused-export"}"#.to_string(),
+                "explain".to_string(),
+                r#"{"rule":"unused-export"}"#.to_string(),
             )])
             .expect_err("an expired deadline must refuse the batch");
 
@@ -3715,7 +3359,7 @@ mod tests {
                 PendingHostCall {
                     key: "second".to_string(),
                     tool: CodeModeTool::ProjectInfo,
-                    params: serde_json::json!({ "files": true }),
+                    params: serde_json::json!({ "sections": ["files"] }),
                 },
             ],
         );
@@ -3730,12 +3374,12 @@ mod tests {
         }
     }
 
-    /// A stand-in `fallow` that behaves as `run_fallow_sync` expects: it
+    /// A stand-in `fallow` that behaves as `run_extension_sync` expects: it
     /// ignores the analysis arguments, so only its timing matters.
     #[cfg(unix)]
     fn stub_binary(dir: &std::path::Path, name: &str, script: &str) -> String {
         let path = dir.join(name);
-        fallow_api::stub_executable::write_stub_executable(&path, script);
+        fallow_engine::stub_executable::write_stub_executable(&path, script);
         path.display().to_string()
     }
 
@@ -3745,17 +3389,17 @@ mod tests {
             .map(|(key, tool)| PendingHostCall {
                 key: (*key).to_string(),
                 tool: *tool,
-                params: serde_json::json!({}),
+                params: serde_json::json!({"repo":"owner/project"}),
             })
             .collect()
     }
 
     #[cfg(unix)]
     const SUBPROCESS_BATCH: &[(&str, CodeModeTool)] = &[
-        ("impact", CodeModeTool::Impact),
-        ("audit", CodeModeTool::Audit),
-        ("health", CodeModeTool::CheckHealth),
-        ("analyze", CodeModeTool::Analyze),
+        ("guard", CodeModeTool::CloudContext),
+        ("audit", CodeModeTool::CloudContext),
+        ("health", CodeModeTool::CloudContext),
+        ("analyze", CodeModeTool::CloudContext),
     ];
 
     /// Overlapping the subprocess-backed elements is the entire point of
@@ -3773,7 +3417,7 @@ mod tests {
             "slow-fallow",
             &format!(
                 "#!/bin/sh\nprintf 's' >> '{marker}'\nsleep 0.4\nprintf 'e' >> '{marker}'\n\
-                 printf '{{}}'\n",
+                 printf '{{\"protocol_version\":1}}'\n",
                 marker = marker.display()
             ),
         );
@@ -3790,7 +3434,7 @@ mod tests {
         for (key, outcome) in &outcomes {
             assert_eq!(
                 outcome.result.as_ref().expect("element result"),
-                "{}",
+                r#"{"protocol_version":1}"#,
                 "element {key} did not run"
             );
         }

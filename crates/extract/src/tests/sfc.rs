@@ -1,3 +1,4 @@
+use crate::sfc::SfcScriptFlags;
 use std::path::Path;
 
 use fallow_types::discover::FileId;
@@ -2242,7 +2243,7 @@ fn a_vue_class_component_decorator_is_not_an_angular_component() {
                   template:`<x-b/>`}) export default class A {}</script>";
     let info = parse_sfc_with_complexity(source, "App.vue");
     assert_eq!(info.exports.len(), 1);
-    assert!(!info.has_angular_component_template_url);
+    assert!(!info.has_angular_component_template_url());
     assert!(
         !info
             .imports
@@ -2277,7 +2278,7 @@ fn a_gt_in_a_brace_attribute_of_a_svelte_markup_script_does_not_end_the_tag() {
         );
         let info = parse_sfc(&source, "A.svelte");
         assert_eq!(info.parse_error_count, 0, "{markup}");
-        assert!(!info.parse_panicked, "{markup}");
+        assert!(!info.parse_panicked(), "{markup}");
         assert!(
             info.imports.iter().any(|import| import.source == "./used"),
             "{markup}"
@@ -2315,8 +2316,8 @@ fn a_vue_generic_attribute_with_braces_and_gt_keeps_the_script_body() {
                   <template><div /></template>\n";
     let scripts = crate::sfc::extract_sfc_scripts(source);
     assert_eq!(scripts.len(), 1);
-    assert!(scripts[0].is_setup);
-    assert!(scripts[0].is_typescript);
+    assert!(scripts[0].flags.contains(SfcScriptFlags::IS_SETUP));
+    assert!(scripts[0].flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
     assert!(
         scripts[0]
             .body

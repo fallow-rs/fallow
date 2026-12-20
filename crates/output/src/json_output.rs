@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::envelope::{
     BaselineDeltas, BaselineMatch, ElapsedMs, Meta, RegressionResult, SchemaVersion, ToolVersion,
 };
@@ -12,15 +12,15 @@ use fallow_types::output::NextStep;
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnostic;
 
-use crate::dupes_output::CloneMetadata;
+use crate::duplication_output::CloneMetadata;
 use crate::{
     CHECK_SCHEMA_VERSION, CheckEnvelope, CheckGroupedEntry, CheckGroupedOutput, CheckOutput,
-    CheckOutputInput, DUPES_SCHEMA_VERSION, DupesOutput, DupesOutputInput, GroupByMode,
-    apply_config_fixable_to_duplicate_exports, build_dupes_output,
+    CheckOutputInput, DUPLICATION_SCHEMA_VERSION, DuplicationOutput, DuplicationOutputInput,
+    GroupByMode, apply_config_fixable_to_duplicate_exports, build_duplication_output,
     harmonize_multi_kind_suppress_line_actions as harmonize_typed_suppress_line_actions,
     strip_root_prefix,
 };
-use crate::{DupesReportPayload, DuplicationGroup, DuplicationGrouping, ResultGroup};
+use crate::{DuplicationGroup, DuplicationGrouping, DuplicationReportPayload, ResultGroup};
 
 /// Inputs for `fallow dead-code --format json` and
 /// `fallow architecture --format json` output assembly.
@@ -73,7 +73,7 @@ pub struct CheckJsonPayloadInput<'a> {
 pub struct CheckJsonExtraOutputs {
     /// Applied refs for exact workspace package roots.
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
-    /// Per-category issue count changes against the matched baseline.
+    /// Per-category finding count changes against the matched baseline.
     pub baseline_deltas: Option<BaselineDeltas>,
     /// Which baseline snapshot the run was compared against.
     pub baseline: Option<BaselineMatch>,
@@ -121,7 +121,7 @@ pub struct GroupedCheckJsonOutputInput<'a> {
 
     /// Results already partitioned into groups, in output order.
     pub groups: &'a [ResultGroup],
-    /// Ungrouped results, used for the envelope's `total_issues` count.
+    /// Ungrouped results, used for the envelope's `total_findings` count.
     pub original: &'a AnalysisResults,
     /// Project root; its prefix is stripped from every path in the output.
     pub root: &'a Path,
@@ -142,7 +142,7 @@ pub struct GroupedCheckJsonOutputInput<'a> {
     pub telemetry_analysis_run_id: Option<&'a str>,
 }
 
-/// Inputs for `fallow dupes --format json` output assembly.
+/// Inputs for `fallow duplication --format json` output assembly.
 pub struct DuplicationJsonOutputInput<'a> {
     /// Applied refs for exact workspace package roots.
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
@@ -214,12 +214,37 @@ pub struct GroupedDuplicationJsonOutputInput<'a, M: CloneMetadata> {
     pub telemetry_analysis_run_id: Option<&'a str>,
 }
 
+/// Stream `dead-code` or `architecture` JSON directly to `writer` through the
+/// shared wire projection rules without building a whole-report `Value` tree.
+///
+/// # Errors
+///
+/// Returns a serde error when serialization or writing fails.
+pub fn write_check_json<W: io::Write>(
+    mut writer: W,
+    input: CheckJsonOutputInput<'_>,
+    pretty: bool,
+    lean: bool,
+) -> Result<(), serde_json::Error> {
+    crate::wire_stream::write_check_wire_json(&mut writer, input, pretty, lean)
+}
+
 /// Build and serialize dead-code JSON through the API-owned output boundary.
 ///
 /// # Errors
 ///
 /// Returns a serde error when the typed envelope cannot be converted to JSON.
 pub fn serialize_check_json(
+    input: CheckJsonOutputInput<'_>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    check_render_model(input).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn check_render_model(
     input: CheckJsonOutputInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(check_document(input, false))
@@ -235,7 +260,7 @@ pub fn render_check_json(
     pretty: bool,
     lean: bool,
 ) -> Result<String, serde_json::Error> {
-    let document = check_document(input, lean);
+    let document = crate::wire::into_report(serde_json::to_value(check_document(input, lean))?);
     if pretty {
         serde_json::to_string_pretty(&document)
     } else {
@@ -284,7 +309,7 @@ pub fn serialize_grouped_check_json(
             CheckGroupedEntry {
                 key: group.key.clone(),
                 owners: group.owners.clone(),
-                total_issues: results.total_issues(),
+                total_findings: results.total_findings(),
                 results,
             }
         })
@@ -301,10 +326,11 @@ pub fn serialize_grouped_check_json(
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
         elapsed_ms: ElapsedMs(input.elapsed.as_millis() as u64),
         grouped_by: input.grouped_by,
-        total_issues: input.original.total_issues(),
+        total_findings: input.original.total_findings(),
         groups: entries,
         unused_load_data_keys_global_abstain: input.original.unused_load_data_keys_global_abstain,
         cascade_hidden: input.original.cascade_hidden,
+        misplaced_dependencies_hidden: input.original.misplaced_dependencies_hidden,
         baseline_staleness: input.baseline_staleness,
         finding_id_query: input.finding_id_query,
         gate_outcomes: input.gate_outcomes,
@@ -321,10 +347,10 @@ pub fn serialize_grouped_check_json(
         }
     };
     strip_json_root_prefix(&mut output, input.root);
-    Ok(output)
+    Ok(crate::wire::into_report(output))
 }
 
-/// Serialize duplication JSON from a prebuilt [`DupesReportPayload`].
+/// Serialize duplication JSON from a prebuilt [`DuplicationReportPayload`].
 ///
 /// Avoids rebuilding the payload when the caller already constructed it to
 /// derive next-step suggestions.
@@ -334,7 +360,18 @@ pub fn serialize_grouped_check_json(
 /// Returns a serde error when the typed envelope cannot be converted to JSON.
 pub fn serialize_duplication_json_with_payload<M: CloneMetadata>(
     input: DuplicationJsonOutputInput<'_>,
-    mut payload: DupesReportPayload<M>,
+    payload: DuplicationReportPayload<M>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    duplication_with_payload_render_model(input, payload).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn duplication_with_payload_render_model<M: CloneMetadata>(
+    input: DuplicationJsonOutputInput<'_>,
+    mut payload: DuplicationReportPayload<M>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     if !input.include_fragments {
         payload.strip_fragments();
@@ -342,13 +379,13 @@ pub fn serialize_duplication_json_with_payload<M: CloneMetadata>(
     let root_prefix = format!("{}/", input.root.display());
     let run_id = input.telemetry_analysis_run_id;
     let envelope = build_duplication_json_envelope(input, payload);
-    let mut output = crate::serialize_dupes_json_output(envelope, run_id)?;
+    let mut output = crate::serialize_duplication_json_output(envelope, run_id)?;
     strip_root_prefix(&mut output, &root_prefix);
     Ok(output)
 }
 
-/// Stream duplication JSON from a prebuilt [`DupesReportPayload`] directly to
-/// `writer` while stripping the project-root prefix in flight.
+/// Write duplication JSON from a prebuilt [`DuplicationReportPayload`] with
+/// project-relative paths.
 ///
 /// # Errors
 ///
@@ -356,7 +393,7 @@ pub fn serialize_duplication_json_with_payload<M: CloneMetadata>(
 pub fn write_duplication_json_with_payload<M: CloneMetadata, W: io::Write>(
     writer: W,
     input: DuplicationJsonOutputInput<'_>,
-    mut payload: DupesReportPayload<M>,
+    mut payload: DuplicationReportPayload<M>,
     pretty: bool,
 ) -> Result<(), serde_json::Error> {
     if !input.include_fragments {
@@ -365,18 +402,18 @@ pub fn write_duplication_json_with_payload<M: CloneMetadata, W: io::Write>(
     let root_prefix = format!("{}/", input.root.display());
     let run_id = input.telemetry_analysis_run_id;
     let envelope = build_duplication_json_envelope(input, payload);
-    crate::write_dupes_json_output(writer, envelope, run_id, &root_prefix, pretty)
+    crate::write_duplication_json_output(writer, envelope, run_id, &root_prefix, pretty)
 }
 
 fn build_duplication_json_envelope<M: CloneMetadata>(
     input: DuplicationJsonOutputInput<'_>,
-    payload: DupesReportPayload<M>,
-) -> DupesOutput<DupesReportPayload<M>, DuplicationGroup<M>> {
-    let mut envelope: DupesOutput<DupesReportPayload<M>, DuplicationGroup<M>> =
-        build_dupes_output(DupesOutputInput {
+    payload: DuplicationReportPayload<M>,
+) -> DuplicationOutput<DuplicationReportPayload<M>, DuplicationGroup<M>> {
+    let mut envelope: DuplicationOutput<DuplicationReportPayload<M>, DuplicationGroup<M>> =
+        build_duplication_output(DuplicationOutputInput {
             gate_outcomes: input.gate_outcomes,
             request_outcomes: input.request_outcomes,
-            schema_version: DUPES_SCHEMA_VERSION,
+            schema_version: DUPLICATION_SCHEMA_VERSION,
             version: env!("CARGO_PKG_VERSION").to_string(),
             elapsed: input.elapsed,
             report: payload,
@@ -385,7 +422,7 @@ fn build_duplication_json_envelope<M: CloneMetadata>(
             clone_families_shown: input.report.clone_families_shown(),
             clone_families_omitted: input.report.clone_families_omitted(),
             grouped_by: None,
-            total_issues: None,
+            total_findings: None,
             groups: None,
             baseline_staleness: input.baseline_staleness,
             meta: input.meta,
@@ -396,24 +433,35 @@ fn build_duplication_json_envelope<M: CloneMetadata>(
     envelope
 }
 
-/// Serialize grouped duplication JSON from a prebuilt [`DupesReportPayload`].
+/// Serialize grouped duplication JSON from a prebuilt [`DuplicationReportPayload`].
 ///
 /// # Errors
 ///
 /// Returns a serde error when the typed envelope cannot be converted to JSON.
 pub fn serialize_grouped_duplication_json_with_payload<M: CloneMetadata>(
     input: GroupedDuplicationJsonOutputInput<'_, M>,
-    mut payload: DupesReportPayload<M>,
+    payload: DuplicationReportPayload<M>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    grouped_duplication_with_payload_render_model(input, payload).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn grouped_duplication_with_payload_render_model<M: CloneMetadata>(
+    input: GroupedDuplicationJsonOutputInput<'_, M>,
+    mut payload: DuplicationReportPayload<M>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     if !input.include_fragments {
         payload.strip_fragments();
     }
     let root_prefix = format!("{}/", input.root.display());
-    let mut envelope: DupesOutput<DupesReportPayload<M>, DuplicationGroup<M>> =
-        build_dupes_output(DupesOutputInput {
+    let mut envelope: DuplicationOutput<DuplicationReportPayload<M>, DuplicationGroup<M>> =
+        build_duplication_output(DuplicationOutputInput {
             gate_outcomes: input.gate_outcomes,
             request_outcomes: input.request_outcomes,
-            schema_version: DUPES_SCHEMA_VERSION,
+            schema_version: DUPLICATION_SCHEMA_VERSION,
             version: env!("CARGO_PKG_VERSION").to_string(),
             elapsed: input.elapsed,
             report: payload,
@@ -422,7 +470,7 @@ pub fn serialize_grouped_duplication_json_with_payload<M: CloneMetadata>(
             clone_families_shown: input.report.clone_families_shown(),
             clone_families_omitted: input.report.clone_families_omitted(),
             grouped_by: Some(group_by_mode_from_label(input.grouping.mode)),
-            total_issues: Some(input.report.clone_groups.len()),
+            total_findings: Some(input.report.clone_groups.len()),
             groups: None,
             baseline_staleness: input.baseline_staleness,
             meta: input.meta,
@@ -430,7 +478,8 @@ pub fn serialize_grouped_duplication_json_with_payload<M: CloneMetadata>(
             next_steps: input.next_steps,
         });
     envelope.package_baselines = input.package_baselines;
-    let mut output = crate::serialize_dupes_json_output(envelope, input.telemetry_analysis_run_id)?;
+    let mut output =
+        crate::serialize_duplication_json_output(envelope, input.telemetry_analysis_run_id)?;
     strip_root_prefix(&mut output, &root_prefix);
 
     let group_values = input
@@ -609,10 +658,9 @@ mod tests {
     }
 
     #[test]
-    fn with_payload_dupes_serializers_enforce_include_fragments_false() {
-        use fallow_types::duplicates::{
-            CloneFamily, CloneGroup, CloneInstance, CloneLocation, DuplicationReport,
-            DuplicationStats,
+    fn with_payload_duplication_serializers_enforce_include_fragments_false() {
+        use fallow_types::duplication::{
+            CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
         };
 
         let root = Path::new("/project");
@@ -631,10 +679,11 @@ mod tests {
             token_count: 50,
             line_count: 5,
             similarity: None,
-            location: CloneLocation::Source,
+            ..Default::default()
         };
         let report = DuplicationReport {
             clone_groups: vec![group.clone()],
+            near_clone_groups: Vec::new(),
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
                 groups: vec![group],
@@ -662,11 +711,14 @@ mod tests {
             telemetry_analysis_run_id: None,
         };
 
-        let payload = DupesReportPayload::<crate::dupes_output::TestMetadata>::from_report(&report);
+        let payload =
+            DuplicationReportPayload::<crate::duplication_output::TestMetadata>::from_report(
+                &report,
+            );
         let dom = serialize_duplication_json_with_payload(make_input(), payload.clone())
             .expect("dom serialize");
         assert!(
-            dom["clone_groups"][0]["instances"][0]
+            dom["findings"][0]["details"]["instances"][0]
                 .get("fragment")
                 .is_none()
         );

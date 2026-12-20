@@ -295,7 +295,7 @@ export default { getReleaseLine, getDependencyReleaseLine };
     .unwrap();
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.force_include_entry_exports();
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<String> = results

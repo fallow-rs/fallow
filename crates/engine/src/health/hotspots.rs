@@ -3,6 +3,7 @@
     reason = "human stderr notes (no-git, bot patterns, CODEOWNERS) preserved verbatim from the CLI health path"
 )]
 
+use crate::health::HealthExecutionFlags;
 use fallow_config::ResolvedConfig;
 use fallow_output::{ClockProvenance, ClockSource, FileHealthScore, HotspotEntry, HotspotSummary};
 
@@ -14,10 +15,6 @@ use crate::test_paths::is_test_path;
 pub struct ChurnFetchResult {
     pub result: crate::churn::ChurnResult,
     pub since: crate::churn::SinceDuration,
-    /// Window of [`crate::churn::ChurnResult::commits`], which change
-    /// coupling and change dispersion read. Without `--since` it is wider
-    /// than `since`.
-    pub history: crate::churn::SinceDuration,
     pub cache_hit: bool,
     pub git_log_ms: f64,
 }
@@ -115,7 +112,7 @@ where
         });
     }
 
-    let since = crate::churn::parse_since(options.since.unwrap_or("6m"))?;
+    let since = crate::churn::parse_since(options.since.unwrap_or(DEFAULT_CHURN_WINDOW))?;
     let min_commits = options.min_commits.unwrap_or(3);
     let Some((result, _cache_hit)) =
         analyze(options.root, &since, &options.cache_dir, options.no_cache)
@@ -192,14 +189,13 @@ pub(super) fn fetch_churn_data(
         return Some(ChurnFetchResult {
             result,
             since: imported_since(),
-            history: imported_since(),
             cache_hit: false,
             git_log_ms: t.elapsed().as_secs_f64() * 1000.0,
         });
     }
 
     if !crate::churn::is_git_repo(opts.root) {
-        if !opts.quiet {
+        if !opts.flags.contains(HealthExecutionFlags::QUIET) {
             eprintln!("note: hotspot analysis skipped: no git repository found at project root");
         }
         // Outside the quiet guard: the note is for a human, the diagnostic is
@@ -214,7 +210,7 @@ pub(super) fn fetch_churn_data(
         return None;
     }
 
-    let since_input = opts.since.unwrap_or(DEFAULT_HOTSPOT_WINDOW);
+    let since_input = opts.since.unwrap_or(DEFAULT_CHURN_WINDOW);
     if let Err(e) = crate::validate::validate_no_control_chars(since_input, "--since") {
         // A malformed `--since` degrades to "no churn, continue" like the
         // missing-git-repo branch above: route the error text to `tracing` and
@@ -235,26 +231,12 @@ pub(super) fn fetch_churn_data(
         }
     };
 
-    // Change coupling and change dispersion need more commits than hotspots,
-    // so without `--since` they read a wider window. The same `git log` pass
-    // feeds both windows.
-    let history = if opts.since.is_some() {
-        since.clone()
-    } else {
-        crate::churn::SinceDuration::relative(
-            DEFAULT_HISTORY_MONTHS,
-            crate::churn::ChurnWindowUnit::Months,
-            format!("{DEFAULT_HISTORY_MONTHS} months"),
-        )
-    };
-
     let t = std::time::Instant::now();
-    let Some((churn_result, cache_hit)) = crate::churn::analyze_churn_cached_with_history(
+    let Some((churn_result, cache_hit)) = crate::churn::analyze_churn_cached(
         opts.root,
         &since,
-        &history,
         &config.cache_dir,
-        opts.no_cache,
+        opts.flags.contains(HealthExecutionFlags::NO_CACHE),
     ) else {
         record_unborn_head(opts, config);
         return None;
@@ -264,18 +246,12 @@ pub(super) fn fetch_churn_data(
     Some(ChurnFetchResult {
         result: churn_result,
         since,
-        history,
         cache_hit,
         git_log_ms,
     })
 }
 
-/// Hotspot window when `--since` is absent.
-const DEFAULT_HOTSPOT_WINDOW: &str = "6m";
-
-/// Change coupling and change dispersion window, in months, when `--since` is
-/// absent.
-const DEFAULT_HISTORY_MONTHS: u64 = 12;
+const DEFAULT_CHURN_WINDOW: &str = "12m";
 
 /// Record a branch without a commit, where churn has no history to read.
 ///
@@ -286,7 +262,7 @@ fn record_unborn_head(opts: &HealthOptions<'_>, config: &ResolvedConfig) {
     if !matches!(crate::repo_refs::head_sha(opts.root), Ok(None)) {
         return;
     }
-    if !opts.quiet {
+    if !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!("note: hotspot analysis skipped: the current branch has no commits yet");
     }
     super::diagnostics::record_health_diagnostic(
@@ -458,7 +434,7 @@ pub(super) fn compute_hotspots(
         dispersion,
     });
 
-    hotspot_entries.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut hotspot_entries, |a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -510,7 +486,7 @@ fn warn_unpinned_clock(
     if clock.is_reproducible() {
         return;
     }
-    if !opts.quiet {
+    if !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!(
             "Warning: no commit timestamp available, so churn recency and \
              ownership staleness were measured against the wall clock and will \
@@ -529,12 +505,12 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, config: &ResolvedConfig, shallow
     if !shallow_clone {
         return;
     }
-    if !opts.quiet {
+    if !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!(
             "Warning: shallow clone detected. Hotspot analysis may be incomplete. \
              Use `git fetch --unshallow` for full history."
         );
-        if opts.ownership {
+        if opts.flags.contains(HealthExecutionFlags::OWNERSHIP) {
             eprintln!(
                 "Warning: shallow clones inflate single-author dominance, so \
                  ownership signals will be skewed."
@@ -545,7 +521,7 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, config: &ResolvedConfig, shallow
         config,
         None,
         fallow_types::workspace::WorkspaceDiagnosticKind::ShallowClone {
-            ownership_requested: opts.ownership,
+            ownership_requested: opts.flags.contains(HealthExecutionFlags::OWNERSHIP),
         },
     );
 }
@@ -555,22 +531,24 @@ fn load_ownership_bot_globs(
     opts: &HealthOptions<'_>,
     config: &ResolvedConfig,
 ) -> Option<globset::GlobSet> {
-    opts.ownership.then(|| {
-        compile_bot_globs(&config.health.ownership.bot_patterns).unwrap_or_else(|e| {
-            if !opts.quiet {
-                eprintln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
-            }
-            super::diagnostics::record_health_diagnostic(
-                config,
-                None,
-                fallow_types::workspace::WorkspaceDiagnosticKind::OwnershipUnavailable {
-                    cause: "invalid-bot-pattern".to_owned(),
-                    error: e.to_string(),
-                },
-            );
-            globset::GlobSet::empty()
+    opts.flags
+        .contains(HealthExecutionFlags::OWNERSHIP)
+        .then(|| {
+            compile_bot_globs(&config.health.ownership.bot_patterns).unwrap_or_else(|e| {
+                if !opts.flags.contains(HealthExecutionFlags::QUIET) {
+                    eprintln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
+                }
+                super::diagnostics::record_health_diagnostic(
+                    config,
+                    None,
+                    fallow_types::workspace::WorkspaceDiagnosticKind::OwnershipUnavailable {
+                        cause: "invalid-bot-pattern".to_owned(),
+                        error: e.to_string(),
+                    },
+                );
+                globset::GlobSet::empty()
+            })
         })
-    })
 }
 
 /// Load CODEOWNERS for ownership analysis, warning on a real parse error only.
@@ -581,7 +559,8 @@ fn load_ownership_codeowners(
     opts: &HealthOptions<'_>,
     config: &ResolvedConfig,
 ) -> Option<crate::codeowners::CodeOwners> {
-    opts.ownership
+    opts.flags
+        .contains(HealthExecutionFlags::OWNERSHIP)
         .then(|| {
             match crate::codeowners::CodeOwners::load(&config.root, config.codeowners.as_deref()) {
                 Ok(co) => Some(co),
@@ -590,7 +569,7 @@ fn load_ownership_codeowners(
                     // owners, so it is not a degraded input and gets neither the
                     // note nor the diagnostic.
                     if !e.contains("no CODEOWNERS file found") {
-                        if !opts.quiet {
+                        if !opts.flags.contains(HealthExecutionFlags::QUIET) {
                             eprintln!("Warning: failed to parse CODEOWNERS: {e}");
                         }
                         super::diagnostics::record_health_diagnostic(
@@ -740,7 +719,7 @@ mod tests {
         assert_eq!(evidence.file.path, root.join("src/app.ts"));
         assert_eq!(evidence.file.commits, 4);
         assert_eq!(evidence.min_commits, 3);
-        assert_eq!(evidence.since.display, "6 months");
+        assert_eq!(evidence.since.display, "12 months");
     }
 
     #[test]

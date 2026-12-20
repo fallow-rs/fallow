@@ -15,6 +15,26 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+/// Use the same budget text in a live audit and a saved report.
+pub(crate) fn audit_growth(finding: &Value) -> Option<String> {
+    let metrics: Vec<fallow_output::WorsenedMetric> =
+        serde_json::from_value(finding.get("worsened_metrics")?.clone()).ok()?;
+    let budget: fallow_output::AuditBudget = serde_json::from_value(finding.clone()).ok()?;
+    Some(format!(
+        "{} ({})",
+        fallow_output::describe_worsened_metrics(&metrics),
+        budget.describe()
+    ))
+}
+
+pub(super) fn with_audit_growth(finding: &Value, mut message: String) -> String {
+    if let Some(detail) = audit_growth(finding) {
+        message.push_str("\nWorsened ");
+        message.push_str(&detail);
+    }
+    message
+}
+
 /// Escape a workflow-command message body: `%` to `%25`, CR to `%0D`, LF to
 /// `%0A`. The `%` escape runs first so already-escaped input escapes again
 /// (matching the jq `esc` helper's `gsub` order).
@@ -73,6 +93,8 @@ impl AnnotationLevel {
 /// newlines; `render_annotation` applies the escaping contract.
 #[derive(Debug)]
 pub struct Annotation {
+    /// Canonical SARIF rule ID and CodeClimate check name.
+    pub(crate) rule_id: &'static str,
     pub(crate) level: AnnotationLevel,
     /// Repo-root-relative once [`PathRebase::apply`] ran.
     pub(crate) path: String,
@@ -115,7 +137,7 @@ pub(crate) fn render_annotation(annotation: &Annotation) -> String {
 /// visible 10 per type would be the lexicographically first paths, not the
 /// worst findings.
 pub(crate) fn sort_annotations(annotations: &mut [Annotation]) {
-    annotations.sort_by(|a, b| {
+    fallow_types::sort_rows(annotations, |a, b| {
         a.level
             .cmp(&b.level)
             .then_with(|| a.path.cmp(&b.path))
@@ -295,7 +317,7 @@ fn report_path_prefix() -> Option<&'static str> {
 /// The presentation prefix for this run, resolved once.
 ///
 /// `report_rebase` shells out to `git rev-parse --show-toplevel`; the emitters
-/// need the answer on every issue, and the review renderer has no `root` to
+/// need the answer on every finding, and the review renderer has no `root` to
 /// re-derive it from.
 static RESOLVED_REPORT_PREFIX: OnceLock<String> = OnceLock::new();
 
@@ -454,6 +476,7 @@ mod tests {
             line,
             end_line: None,
             col: None,
+            rule_id: "fallow/unused-file",
             title: "T".to_owned(),
             message: "m".to_owned(),
             introduced: None,
@@ -468,6 +491,7 @@ mod tests {
             line: Some(3),
             end_line: Some(9),
             col: Some(5),
+            rule_id: "fallow/code-duplication",
             title: "Code duplication".to_owned(),
             message: "first\nsecond".to_owned(),
             introduced: None,

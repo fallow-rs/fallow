@@ -17,7 +17,7 @@ use crate::discover::FileId;
 use crate::graph::{
     ExportSymbol, ModuleGraph, ModuleNode, ReExportEdge, ReferenceKind, SymbolReference,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::LineOffsetsMap;
 use super::byte_offset_to_line_col;
@@ -109,7 +109,7 @@ fn deprecated_export_finding(
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
     if ctx
         .suppressions
-        .is_suppressed(module.file_id, line, IssueKind::DeprecatedExportInUse)
+        .is_suppressed(module.file_id, line, Rule::DeprecatedExportInUse)
     {
         return None;
     }
@@ -186,20 +186,20 @@ fn reachable_consumers(
 
 /// The name a re-export edge gives to `name` from its source module, or
 /// `None` when the edge forwards another name.
-fn forwarded_name(edge: &ReExportEdge, name: &str) -> Option<String> {
-    if edge.imported_name == "*" && edge.exported_name == "*" && name == "default" {
+fn forwarded_name(graph: &ModuleGraph, edge: &ReExportEdge, name: &str) -> Option<String> {
+    if edge.imports_star() && edge.exports_star() && name == "default" {
         // `export * from` never re-exports the default export.
         return None;
     }
-    if edge.imported_name == "*" {
+    if edge.imports_star() {
         // `export *` keeps the name; `export * as ns` exposes it under `ns`.
-        return Some(if edge.exported_name == "*" {
+        return Some(if edge.exports_star() {
             name.to_string()
         } else {
-            edge.exported_name.clone()
+            edge.exported_name(graph).to_owned()
         });
     }
-    (edge.imported_name == name).then(|| edge.exported_name.clone())
+    (edge.imported_name(graph) == name).then(|| edge.exported_name(graph).to_owned())
 }
 
 /// Whether a chain of re-exports carries `export_name` from `module` to an
@@ -221,7 +221,7 @@ fn re_export_chain_reaches_entry_point(
             continue;
         };
         for (barrel, edge) in edges {
-            let Some(forwarded) = forwarded_name(edge, &name) else {
+            let Some(forwarded) = forwarded_name(graph, edge, &name) else {
                 continue;
             };
             if graph
@@ -264,10 +264,10 @@ fn with_re_export_span(
     };
     let span = spanned()
         .find(|edge| {
-            edge.source_file == module.file_id && forwarded_name(edge, export_name).is_some()
+            edge.source_file == module.file_id && forwarded_name(graph, edge, export_name).is_some()
         })
-        .or_else(|| spanned().find(|edge| edge.exported_name == export_name))
-        .or_else(|| spanned().find(|edge| edge.imported_name == "*" && edge.exported_name == "*"))
+        .or_else(|| spanned().find(|edge| edge.exported_name(graph) == export_name))
+        .or_else(|| spanned().find(|edge| edge.imports_star() && edge.exports_star()))
         .map(|edge| edge.span);
     if let Some(span) = span {
         reference.import_span = span;

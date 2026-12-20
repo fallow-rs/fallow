@@ -1,5 +1,3 @@
-use fallow_config::Severity;
-
 use crate::common::{create_config, create_config_with_rules, fixture_path};
 
 /// Run the issue #2355 fixture (Astro plugin enabled so `src/pages/**` is an
@@ -229,7 +227,7 @@ fn astro_and_mdx_script_mentions_keep_mark_all() {
 fn mdx_prose_env_mention_is_not_a_secret_source() {
     let root = fixture_path("issue-2355-mdx-prose-env-mention");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_client_server_leak = Severity::Warn;
+        super::common::enable_security_group(rules, "server-leaks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     let anchors: Vec<String> = results

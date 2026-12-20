@@ -73,9 +73,9 @@ fallow runs in four places with the same config and the same findings:
 | Where | Start with |
 |---|---|
 | [Your terminal](#in-your-terminal) | `npx fallow` |
-| [Pull requests](#in-pull-requests) | `uses: fallow-rs/fallow@v3` |
+| [Pull requests](#in-pull-requests) | `uses: fallow-rs/fallow@v4` |
 | [Your editor](#editors-and-integrations) | The VS Code extension or `fallow-lsp` |
-| [Coding agents](#with-coding-agents) | `npx fallow agent install` |
+| [Coding agents](#with-coding-agents) | `npx fallow setup agent install` |
 
 ## What you get
 
@@ -83,14 +83,14 @@ fallow runs in four places with the same config and the same findings:
 |---|---|---|
 | Gate pull requests on new issues only | `fallow audit` | Checks changed files for new dead code, duplication, complexity, and styling drift, with a pass, warn, or fail result |
 | Delete unused code safely | `fallow dead-code`, `fallow fix` | Finds unused files, exports, types, class and enum members, and dependencies, with dry-run auto-fix |
-| Stop duplication | `fallow dupes`, `fallow similar-code` | Finds duplicated blocks across JS, TS, CSS, Vue, Svelte, and Astro, plus opt-in detection of functions with the same intent |
+| Stop duplication | `fallow duplication`, `fallow similar-code` | Finds duplicated blocks across JS, TS, CSS, Vue, Svelte, and Astro, plus opt-in detection of functions with the same intent |
 | Enforce architecture rules before and after edits | `fallow guard`, `fallow architecture` | Shows which boundary and policy rules apply before editing (`guard`), then checks import cycles, custom boundaries, presets (`bulletproof`, `layered`, `hexagonal`, `feature-sliced`, `deep-modules`), and rule packs (`architecture`) |
 | Keep code easy to change | `fallow health` | Flags complexity hotspots, high-churn files, refactoring targets, and a 0 to 100 health score |
 | Keep styling consistent | `fallow health --css` | Flags off-system values and styling drift in CSS and CSS-in-JS |
 | Find changes your tests miss | `fallow mutation` | Mutates source code and runs your test suite to expose untested behavior (opt-in) |
 | Audit risk, flags, and structure | `fallow security`, `fallow flags`, `fallow viz` | Ranks reachable security candidates (opt-in), lists feature flags, and opens an interactive HTML project map |
 
-Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
+Add `--type-aware` when you need exact TypeScript symbol identity across aliases, re-exports, and packages ([how type-aware analysis works](docs/type-aware-analysis.md)). A Homebrew, `cargo install`, or release-archive binary installs the type-aware companion with `fallow setup type-aware setup`. You can also merge production [runtime coverage](https://fallow.tools/docs/analysis/runtime-coverage/) into health and audit reports.
 
 Run `fallow schema` for the machine-readable list of commands, flags, output formats, and exit codes, or browse the [CLI reference](https://fallow.tools/docs/cli/global-flags/).
 
@@ -99,7 +99,7 @@ Run `fallow schema` for the machine-readable list of commands, flags, output for
 - **Finishes in seconds on large monorepos.** Scans the 20,558-file Next.js monorepo in 2.95s. Measured on fallow 2.100.0; see [BENCHMARKS.md](BENCHMARKS.md) and [CodSpeed](https://app.codspeed.io/fallow-rs/fallow). Needs no `tsc` pass and no Node.js runtime for static checks.
 - **Zero config for real stacks.** Over 150 built-in [framework plugins](https://fallow.tools/docs/frameworks/built-in/) understand Next.js, Vite, Nuxt, Astro, SvelteKit, Angular, Vitest, and workspaces in npm, yarn, and pnpm out of the box (`--workspace <name>` scopes one package).
 - **Safe to add to legacy codebases on day one.** `fallow audit` fails only on problems introduced by the current branch. Full runs accept baseline files so older debt does not block merges.
-- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow agent install`) for Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot.
+- **Made for both humans and coding agents.** Deterministic findings, stable fingerprints, typed JSON (`--format json`), documented exit codes, a published [output schema](docs/output-schema.json), and one-command setup (`fallow setup agent install`) for Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot.
 - **Runs locally.** Nothing leaves your machine or CI runner. Static checks use no AI (only the opt-in `similar-code` command downloads a pinned local model). Telemetry is opt-in ([what fallow collects](docs/telemetry.md)).
 
 ## In your terminal
@@ -123,16 +123,16 @@ The npm package includes the `fallow`, `fallow-lsp`, and `fallow-mcp` launchers.
 To check each commit before it leaves your machine, install the managed pre-commit hook:
 
 ```bash
-npx fallow hooks install --target git
+npx fallow setup hooks install --target git
 ```
 
 ## Adopt fallow on an existing codebase
 
 You do not have to fix every finding before you add fallow to CI.
 
-1. Run `npx fallow recommend`. It detects the stack and proposes a config. It changes no files.
+1. Run `npx fallow setup recommend`. It detects the stack and proposes a config. It changes no files.
 2. Use `fallow audit` in pull requests. It compares each pull request with its base branch and blocks only the findings that the pull request adds. It needs no baseline file.
-3. For full runs of `fallow`, `dead-code`, `dupes`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
+3. For full runs of `fallow`, `dead-code`, `duplication`, or `health`, save a baseline once with `npx fallow --save-baseline fallow-baseline.json`. Pass `--baseline fallow-baseline.json` on each later run, so that only new findings fail.
 4. Reduce the backlog when your team has time. `fallow fix --dry-run` shows the fixes and changes no files. `fallow fix` applies them.
 
 If findings are caused by missing entry points or generated files, add the missing entry points and exclude the generated files in the config:
@@ -152,7 +152,7 @@ To keep an intentional export, add a suppression comment:
 export const keepThis = 1;
 ```
 
-`// fallow-ignore-file <issue-type>` suppresses a whole file. JSDoc tags (`@public`, `@internal`) keep intentional library API quiet; `keepExportTags` selects which tags do. `npx fallow suppressions` lists every suppression in the project.
+`// fallow-ignore-file <rule>` suppresses a whole file. JSDoc tags (`@public`, `@internal`) keep intentional library API quiet; `keepExportTags` selects which tags do. `npx fallow project suppressions` lists every suppression in the project.
 
 The [adoption guide](https://fallow.tools/docs/adoption/) shows the staged path. [Configuration](https://fallow.tools/docs/configuration/overview/) has the full reference.
 
@@ -164,7 +164,7 @@ GitHub Actions:
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: audit
 ```
@@ -179,11 +179,11 @@ fallow:
   extends: .fallow
 ```
 
-`fetch-depth: 0` is the recommended setup. A default shallow checkout also works for `command: audit`: the Action fetches the commits that it needs to find the merge base.
+`fetch-depth: 0` is the recommended setup. A default shallow checkout also works for `command: audit`: the Action fetches the commits that it needs to find the merge base. Run the audit on `pull_request` events. A `push` or `schedule` event has no base commit, so the audit checks nothing and the Action shows a warning. To audit a push, set `changed-since: ${{ github.event.before }}`. On the first push of a branch, that value is all zeros and the audit exits with code 2.
 
-To start in report-only mode, add `fail-on-issues: false`. Remove it when the team is ready for a gate. With `command: audit`, a pull request fails only on findings that it introduces. Without `command: audit`, the Action runs the full pipeline, and any finding fails the job (`fail-on-issues` defaults to true). In a pull request, the Action scopes the analysis to the changed files, so its output can differ from a full local run.
+To start in report-only mode, add `report-only: true`. Remove it when the team is ready for a gate. With `command: audit`, a pull request fails only on findings that it introduces. Without `command: audit`, the Action runs all selected analyses. By default, `findings-gate` is true and `fail-on-findings` is false. Set `fail-on-findings: true` to make warnings fail the job. In a pull request, the Action scopes the analysis to the changed files, so its output can differ from a full local run.
 
-The Action installs the fallow version that the project's `package.json` names. Pin an exact version there to use the same version in CI and on your machine. It can post a PR comment and inline review comments, and it can upload SARIF to GitHub Code Scanning. Other output formats are CodeClimate, GitHub annotations, and Markdown. The GitLab template URL names a release tag, because GitLab includes a file from a fixed ref. The [CI guide](https://fallow.tools/docs/integrations/ci/) covers inputs, permissions, and a staged rollout.
+The Action installs the latest fallow 4 release. The version in `package.json` does not change this. To use the same version in CI and on your machine, set the Action input `version` to that exact version. It can post a PR comment and inline review comments, and it can upload SARIF to GitHub Code Scanning. Other output formats are CodeClimate, GitHub annotations, and Markdown. The GitLab template URL names a release tag, because GitLab includes a file from a fixed ref. The [CI guide](https://fallow.tools/docs/integrations/ci/) covers inputs, permissions, and a staged rollout.
 
 For a PR comment or review comments, give the job these permissions. `id-token: write` is optional: it lets the Action post as the fallow bot. Without it, the comments come from `github-actions[bot]`.
 
@@ -195,7 +195,7 @@ permissions:
   checks: write
 ```
 
-Exit code 0 means no error-severity findings, or an audit result of pass or warn. Exit code 1 means error-severity findings, or an audit result of fail. In CI, exit code 1 fails the job, and that is the gate. The rule severity in the config (`error`, `warn`, `off`) sets which findings count. To fail an audit also on new `warn` findings, pass `--fail-on-warnings` or set `audit.failOnWarnings: true`. Exit code 2 means invalid input or an execution error. A script that reads the JSON output can treat 0 and 1 as a completed run, but must not hide exit code 2 with `|| true`.
+Exit code 0 means no error-severity findings, or an audit result of pass or warn. Exit code 1 means error-severity findings, or an audit result of fail. In CI, exit code 1 fails the job, and that is the gate. The rule severity in the config (`error`, `warn`, `off`) sets which findings count. To fail an audit also on new `warn` findings, pass `--fail-on-findings` or set `audit.failOnFindings: true`. Exit code 2 means invalid input or an execution error. A script that reads the JSON output can treat 0 and 1 as a completed run, but must not hide exit code 2 with `|| true`.
 
 <details>
 <summary>All exit codes and the JSON error format</summary>
@@ -217,17 +217,17 @@ With `--format json`, an error arrives on stdout as `{"error": true, "message": 
 
 - The [VS Code extension](https://fallow.tools/docs/integrations/vscode/) shows findings in the editor.
 - `fallow-lsp` gives diagnostics, hover, code actions, and code lenses in any LSP editor. [`editors/`](editors/) has setups for Zed and [Neovim](https://fallow.tools/docs/integrations/neovim/).
-- The Node API [`@fallow-cli/fallow-node`](https://fallow.tools/docs/integrations/node-bindings/) exports `detectDeadCode`, `detectCircularDependencies`, `detectBoundaryViolations`, `detectArchitecture`, `detectDuplication`, `detectSimilarCode`, `detectFeatureFlags`, `computeComplexity`, and `computeHealth`. The [package API reference](crates/napi/README.md) has the options and return types.
+- The Node API [`@fallow-cli/fallow-node`](https://fallow.tools/docs/integrations/node-bindings/) exports `analyze`, `audit`, `guard`, `impactClosure`, `inspect`, `project`, `security`, and `similarCode`. The [package API reference](crates/napi/README.md) has the options and return types.
 - `fallow health --format badge > badge.svg` writes a [health badge](https://fallow.tools/docs/integrations/badges/) for your README.
 
 ## With coding agents
 
 ```bash
-npx fallow agent install --dry-run   # show the plan
-npx fallow agent install             # apply it
+npx fallow setup agent install --dry-run   # show the plan
+npx fallow setup agent install             # apply it
 ```
 
-`fallow agent install` sets up the agents that it detects (Claude Code, Codex, Grok Build, OpenCode, Gemini CLI, and GitHub Copilot) in one pass. It writes an `AGENTS.md` guide (plus `CLAUDE.md` and `GEMINI.md` imports when applicable), installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push` where supported. Run `npx fallow agent status` to see these changes. Run `npx fallow agent uninstall` to remove them.
+`fallow setup agent install` sets up the agents that it detects (Claude Code, Codex, Grok Build, OpenCode, Gemini CLI, and GitHub Copilot) in one pass. It writes an `AGENTS.md` guide (plus `CLAUDE.md` and `GEMINI.md` imports when applicable), installs the `fallow` and `fallow-setup` skills, registers the MCP server, and adds a gate on `git commit` and `git push` where supported. Run `npx fallow setup agent status` to see these changes. Run `npx fallow setup agent uninstall` to remove them.
 
 To register only the [MCP server](https://fallow.tools/docs/integrations/mcp/):
 

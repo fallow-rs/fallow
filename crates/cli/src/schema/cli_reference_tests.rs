@@ -1,13 +1,11 @@
-use clap::CommandFactory;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
 use super::super::exit_code_table::COMMAND_EXIT_CODES;
 use super::*;
-use crate::Cli;
 
 fn reference() -> Value {
-    build_cli_reference(&Cli::command())
+    build_cli_reference(&crate::ext_dispatch::reference_command())
 }
 
 /// Every command of the document, at each depth, by its path.
@@ -29,7 +27,7 @@ fn commands_by_path(doc: &Value) -> FxHashMap<String, Value> {
 fn clap_commands() -> Vec<(String, Vec<String>)> {
     fn walk(cmd: &clap::Command, path: &str, out: &mut Vec<(String, Vec<String>)>) {
         for sub in cmd.get_subcommands() {
-            if sub.get_name() == "help" {
+            if sub.get_name() == "help" || sub.get_name() == "hooks" && path.is_empty() {
                 continue;
             }
             let sub_path = if path.is_empty() {
@@ -47,7 +45,7 @@ fn clap_commands() -> Vec<(String, Vec<String>)> {
             walk(sub, &sub_path, out);
         }
     }
-    let mut root = Cli::command();
+    let mut root = crate::ext_dispatch::reference_command();
     root.build();
     let mut out = Vec::new();
     walk(&root, "", &mut out);
@@ -121,12 +119,12 @@ fn commands_follow_the_order_and_groups_of_the_root_help() {
     let doc = reference();
     let commands = doc["commands"].as_array().unwrap();
     assert_eq!(commands[0]["name"], "dead-code");
-    assert_eq!(commands[0]["help_group"], "Analysis");
+    assert_eq!(commands[0]["help_group"], "Analyze");
     let schema = commands
         .iter()
         .find(|command| command["name"] == "schema")
         .unwrap();
-    assert_eq!(schema["help_group"], "Reference");
+    assert_eq!(schema["help_group"], "Output");
     for command in commands.iter().filter(|command| command["hidden"] == false) {
         assert!(
             command["help_group"].is_string(),
@@ -183,13 +181,7 @@ fn options_carry_value_names_aliases_and_long_help() {
     assert_eq!(format["short"], "-f");
     assert_eq!(format["value_name"], "FORMAT");
     assert_eq!(format["default"], "human");
-    assert!(
-        format["aliases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|alias| alias["name"] == "--output" && alias["visible"] == true)
-    );
+    assert!(format["aliases"].as_array().unwrap().is_empty());
     assert!(
         format["possible_values"]
             .as_array()
@@ -199,8 +191,8 @@ fn options_carry_value_names_aliases_and_long_help() {
     );
 
     let commands = commands_by_path(&doc);
-    let dupes = &commands["dupes"];
-    let trace = dupes["options"]
+    let duplication = &commands["duplication"];
+    let trace = duplication["options"]
         .as_array()
         .unwrap()
         .iter()
@@ -208,7 +200,7 @@ fn options_carry_value_names_aliases_and_long_help() {
         .unwrap();
     assert!(trace["takes_value"].as_bool().unwrap());
     assert!(trace["value_name"].is_string());
-    let flag = dupes["options"]
+    let flag = duplication["options"]
         .as_array()
         .unwrap()
         .iter()
@@ -262,9 +254,9 @@ fn option<'a>(command: &'a Value, long: &str) -> &'a Value {
 fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    let no_config = option(&commands["rule-pack init"], "--no-config");
+    let no_config = option(&commands["config rule-pack init"], "--no-config");
     assert!(no_config["negates"].is_null(), "{no_config}");
-    let no_ignore_imports = option(&commands["dupes"], "--no-ignore-imports");
+    let no_ignore_imports = option(&commands["duplication"], "--no-ignore-imports");
     assert_eq!(no_ignore_imports["negates"], "--ignore-imports");
     for command in commands.values() {
         for option in command["options"].as_array().unwrap() {
@@ -276,19 +268,20 @@ fn a_command_flag_does_not_negate_a_global_option_with_a_value() {
 }
 
 #[test]
-fn hidden_commands_stay_in_the_reference() {
-    let mut root = Cli::command();
+fn hidden_commands_stay_in_the_reference_except_the_gate_protocol() {
+    let mut root = crate::ext_dispatch::reference_command();
     root.build();
-    let hidden: Vec<&str> = root
-        .get_subcommands()
-        .filter(|sub| sub.is_hide_set())
-        .map(clap::Command::get_name)
-        .collect();
     let doc = reference();
     let commands = commands_by_path(&doc);
-    for name in hidden {
+    for sub in root
+        .get_subcommands()
+        .filter(|sub| sub.is_hide_set() && sub.get_name() != "hooks")
+    {
+        let name = sub.get_name();
         assert_eq!(commands[name]["hidden"], true, "{name}");
     }
+    assert!(!commands.contains_key("hooks"));
+    assert!(!commands.contains_key("setup hooks gate-runtime"));
 }
 
 #[test]
@@ -325,12 +318,10 @@ fn command_exit_codes_name_existing_commands() {
 }
 
 #[test]
-fn every_issue_type_carries_its_explanation() {
+fn every_rule_carries_its_explanation() {
     let doc = reference();
-    let rows = doc["issue_types"].as_array().unwrap();
-    let Value::Array(registry) = super::super::issue_types_schema() else {
-        panic!("issue types schema is not an array");
-    };
+    let rows = doc["rules"].as_array().unwrap();
+    let registry = super::super::rules_schema();
     assert_eq!(rows.len(), registry.len());
     for row in rows {
         let explanation = &row["explanation"];
@@ -357,7 +348,7 @@ fn every_issue_type_carries_its_explanation() {
 fn always_json_marks_the_json_only_commands() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    assert_eq!(commands["config-schema"]["always_json"], true);
+    assert_eq!(commands["schema config"]["always_json"], true);
     assert_eq!(commands["dead-code"]["always_json"], false);
 }
 
@@ -455,7 +446,9 @@ fn clap_hidden_flags() -> Vec<(String, String, bool)> {
                 out.push((path.to_string(), format!("--{long}"), arg.is_hide_set()));
             }
         }
-        for sub in cmd.get_subcommands().filter(|sub| sub.get_name() != "help") {
+        for sub in cmd.get_subcommands().filter(|sub| {
+            sub.get_name() != "help" && !(path.is_empty() && sub.get_name() == "hooks")
+        }) {
             let sub_path = if path.is_empty() {
                 sub.get_name().to_string()
             } else {
@@ -464,7 +457,7 @@ fn clap_hidden_flags() -> Vec<(String, String, bool)> {
             walk(sub, &sub_path, out);
         }
     }
-    let mut root = Cli::command();
+    let mut root = crate::ext_dispatch::reference_command();
     root.build();
     let mut out = Vec::new();
     walk(&root, "", &mut out);
@@ -532,9 +525,9 @@ fn environment_variables_carry_a_group_and_the_code_default() {
 }
 
 #[test]
-fn every_issue_type_has_a_sentence_case_display_label() {
+fn every_rule_has_a_sentence_case_display_label() {
     let doc = reference();
-    for row in doc["issue_types"].as_array().unwrap() {
+    for row in doc["rules"].as_array().unwrap() {
         let label = row["display_label"]
             .as_str()
             .unwrap_or_else(|| panic!("{} has no display_label", row["id"]));
@@ -550,14 +543,14 @@ fn every_issue_type_has_a_sentence_case_display_label() {
                 && chars.clone().count() > 0
                 && chars.all(|c| !c.is_alphabetic() || c.is_lowercase());
             assert!(
-                !title_case || super::super::issue_labels::PROPER_NAMES.contains(&word),
+                !title_case || super::super::finding_labels::PROPER_NAMES.contains(&word),
                 "`{label}` of {} is not sentence case",
                 row["id"]
             );
         }
     }
     let label_of = |id: &str| {
-        doc["issue_types"]
+        doc["rules"]
             .as_array()
             .unwrap()
             .iter()
@@ -576,18 +569,17 @@ fn every_issue_type_has_a_sentence_case_display_label() {
 }
 
 #[test]
-fn complexity_rows_name_their_rules_key() {
+fn complexity_rows_have_their_default_severity() {
     let doc = reference();
-    let rows = doc["issue_types"].as_array().unwrap();
-    for (id, key) in [
-        ("high-cyclomatic-complexity", "complexity-cyclomatic"),
-        ("high-cognitive-complexity", "complexity-cognitive"),
-        ("high-crap-score", "complexity-crap"),
-        ("long-file", "complexity-file-lines"),
+    let rows = doc["rules"].as_array().unwrap();
+    for id in [
+        "high-cyclomatic-complexity",
+        "high-cognitive-complexity",
+        "high-crap-score",
+        "long-file",
     ] {
         let row = rows.iter().find(|row| row["id"] == id).unwrap();
-        assert_eq!(row["config_key"], key, "{id}");
-        assert_eq!(row["default_severity"], "error", "{id}");
+        assert_eq!(row["default_severity"], "warn", "{id}");
         assert_eq!(row["opt_in"], false, "{id}");
     }
 }
@@ -612,23 +604,26 @@ fn mcp_tools_and_resources_are_in_the_reference() {
     );
 }
 
+const RULES_HEADING: &str = "Rules";
+
 #[test]
-fn dupes_options_carry_their_help_heading() {
+fn duplication_options_carry_their_help_heading() {
     let doc = reference();
     let commands = commands_by_path(&doc);
-    let dupes = &commands["dupes"];
-    for option in dupes["options"].as_array().unwrap() {
+    let duplication = &commands["duplication"];
+    for option in duplication["options"].as_array().unwrap() {
         assert!(
-            option["help_heading"]
-                .as_str()
-                .is_some_and(|heading| ["Detection", "Output", "Gates"].contains(&heading)),
-            "{} has no dupes help heading",
+            matches!(
+                option["help_heading"].as_str(),
+                Some("Detection" | "Output" | "Gates" | RULES_HEADING)
+            ),
+            "{} has no duplication help heading",
             option["long"]
         );
     }
-    assert_eq!(option(dupes, "--mode")["help_heading"], "Detection");
-    assert_eq!(option(dupes, "--threshold")["help_heading"], "Gates");
-    assert_eq!(option(dupes, "--trace")["help_heading"], "Output");
+    assert_eq!(option(duplication, "--mode")["help_heading"], "Detection");
+    assert_eq!(option(duplication, "--threshold")["help_heading"], "Gates");
+    assert_eq!(option(duplication, "--trace")["help_heading"], "Output");
 }
 
 /// The help headings that options may use. `fallow <command> --help` and the
@@ -639,8 +634,7 @@ const HELP_HEADINGS: &[&str] = &[
     "Project",
     "Scope",
     "Detection",
-    "Issue types",
-    "Rule selection",
+    RULES_HEADING,
     "Sections",
     "Tracing",
     "Coverage",
@@ -737,7 +731,7 @@ fn options_report_an_optional_value_and_each_value_name() {
     let path = option(&commands["trace"], "--path");
     assert_eq!(path["value_names"], serde_json::json!(["FROM", "TO"]));
     assert_eq!(path["value_optional"], false);
-    let flag = option(&commands["dupes"], "--near");
+    let flag = option(&commands["duplication"], "--near");
     assert_eq!(flag["value_names"], serde_json::json!([]));
     assert_eq!(flag["value_optional"], false);
 }
@@ -780,7 +774,7 @@ fn command_option<'a>(
 /// skill reference can render the full text (issue #4856).
 #[test]
 fn build_arg_schema_includes_long_description_only_for_long_help() {
-    let cmd = Cli::command();
+    let cmd = crate::ext_dispatch::reference_command();
     let max_file_size = cmd
         .get_arguments()
         .find(|a| a.get_long() == Some("max-file-size"))
@@ -849,56 +843,43 @@ fn group_by_help_names_every_mode() {
     }
 }
 
+/// Each architecture rule names its current command and flag.
 #[test]
-fn setup_hooks_about_says_that_the_command_is_deprecated() {
+fn architecture_rules_name_the_architecture_command() {
     let doc = reference();
-    let commands = commands_by_path(&doc);
-    let about = commands["setup-hooks"]["about"].as_str().unwrap();
-    assert!(about.starts_with("Deprecated"), "{about}");
-}
-
-/// The architecture issue types name `fallow architecture` and its current
-/// selection flag. The deprecated `fallow dead-code` option stays in
-/// `deprecated_filter_flag` (issue #4883).
-#[test]
-fn architecture_issue_types_name_the_architecture_command() {
-    let doc = reference();
-    let rows: FxHashMap<&str, &Value> = doc["issue_types"]
+    let rows: FxHashMap<&str, &Value> = doc["rules"]
         .as_array()
-        .expect("issue_types is an array")
+        .expect("rules is an array")
         .iter()
         .map(|row| (row["id"].as_str().expect("id"), row))
         .collect();
-    for (id, flag, deprecated) in [
-        ("circular-dependency", "--cycles", "--circular-deps"),
-        ("re-export-cycle", "--cycles", "--re-export-cycles"),
-        ("package-cycle", "--cycles", "--package-cycles"),
-        (
-            "boundary-violation",
-            "--boundaries",
-            "--boundary-violations",
-        ),
-        ("boundary-coverage", "--boundaries", "--boundary-violations"),
-        (
-            "boundary-call-violation",
-            "--boundaries",
-            "--boundary-violations",
-        ),
-        ("policy-violation", "--policy", "--policy-violations"),
+    for (id, deprecated) in [
+        ("circular-dependency", "--circular-deps"),
+        ("re-export-cycle", "--re-export-cycles"),
+        ("package-cycle", "--package-cycles"),
+        ("boundary-violation", "--boundary-violations"),
+        ("boundary-coverage", "--boundary-violations"),
+        ("boundary-call-violation", "--boundary-violations"),
+        ("policy-violation", "--policy-violations"),
     ] {
         let row = rows[id];
         assert_eq!(row["command"], "architecture", "{id}");
-        assert_eq!(row["filter_flag"], flag, "{id}");
-        assert_eq!(row["deprecated_filter_flag"], deprecated, "{id}");
+        assert_eq!(row["only_rules"], id, "{id}");
+        assert!(row.get("deprecated_filter_flag").is_none());
+        assert!(
+            !commands_by_path(&doc)["dead-code"]["options"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|option| option["long"] == deprecated)
+        );
     }
     assert_eq!(rows["unused-file"]["command"], "dead-code");
     assert!(rows["unused-file"]["deprecated_filter_flag"].is_null());
 }
 
-/// Each deprecated option and command carries a `deprecated` field with the
-/// replacement, and a current option carries no such field.
 #[test]
-fn deprecated_options_and_commands_name_their_replacement() {
+fn current_options_and_commands_have_no_deprecation() {
     let doc = reference();
     let commands = commands_by_path(&doc);
     let dead_code = &commands["dead-code"];
@@ -911,19 +892,7 @@ fn deprecated_options_and_commands_name_their_replacement() {
             .cloned()
             .unwrap_or_else(|| panic!("{long} is an option of dead-code"))
     };
-    assert_eq!(
-        option("--circular-deps")["deprecated"]["replacement"],
-        "fallow architecture --cycles"
-    );
-    assert_eq!(
-        option("--policy-violations")["deprecated"]["replacement"],
-        "fallow architecture --policy"
-    );
-    assert!(option("--unused-files").get("deprecated").is_none());
-    assert_eq!(
-        commands["setup-hooks"]["deprecated"]["replacement"],
-        "fallow agent install"
-    );
+    assert!(option("--only-rules").get("deprecated").is_none());
     assert!(commands["architecture"].get("deprecated").is_none());
 }
 
@@ -945,15 +914,15 @@ fn global_options_carry_their_command_support() {
         .iter()
         .find(|option| option["long"] == "--sarif-file")
         .expect("--sarif-file is global");
-    let dupes = sarif["command_support"]["commands"]
+    let duplication = sarif["command_support"]["commands"]
         .as_array()
         .expect("commands")
         .iter()
-        .find(|entry| entry["command"] == "dupes")
-        .expect("dupes has a status");
-    assert_eq!(dupes["status"], "rejected");
+        .find(|entry| entry["command"] == "duplication")
+        .expect("duplication has a status");
+    assert_eq!(duplication["status"], "rejected");
     assert!(
-        dupes["message"]
+        duplication["message"]
             .as_str()
             .is_some_and(|message| message.contains("does not write a SARIF file"))
     );

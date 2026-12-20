@@ -12,7 +12,7 @@ Review changes to fallow's VS Code extension. This is the editor integration lay
 2. **Binary resolution chain**: Settings path -> node_modules -> PATH -> cached download -> auto-download. Each step must fail gracefully to the next. Version mismatch detection between extension and binary
 3. **Command registration**: All commands in `package.json` must have implementations. Command palette titles must be clear ("Fallow: Analyze Project" not "Run Analysis")
 4. **Settings design**: Settings must have descriptions, valid defaults, and correct types. Enum settings need `enumDescriptions`. Settings changes should take effect without restart where possible
-5. **Tree view UX**: Issues grouped logically (by type, by file). Click-to-navigate must open the correct file at the correct line. Empty state when no issues found
+5. **Tree view UX**: Findings grouped logically (by type, by file). Click-to-navigate must open the correct file at the correct line. Empty state when no issues found
 6. **Status bar**: Show analysis state (running/done/error), issue count. Click action should be useful (open output, re-run, or open sidebar)
 7. **LSP client lifecycle**: Handle server crashes gracefully (auto-restart with backoff). Don't flood the user with error dialogs. Show meaningful status during restart
 8. **Diagnostic mapping**: LSP diagnostics must map to VS Code's severity levels correctly. Quick fixes must produce valid edits. Code lens must not flicker during analysis

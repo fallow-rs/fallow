@@ -11,7 +11,6 @@ use oxc_ast::ast::{
     Statement,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::SourceType;
 
 use super::{Plugin, PluginResult, config_parser};
 
@@ -68,10 +67,14 @@ impl Plugin for ContentlayerPlugin {
         DISCOVERY_HIDDEN_DIRS
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
 
-        for specifier in config_parser::extract_imports(source, config_path) {
+        for specifier in ast.imports() {
             let package_name = extract_package_name(&specifier);
             if !package_name.is_empty()
                 && !package_name.starts_with('.')
@@ -83,24 +86,29 @@ impl Plugin for ContentlayerPlugin {
         result.referenced_dependencies.sort();
         result.referenced_dependencies.dedup();
 
-        result.extend_entry_patterns(collect_content_patterns(source, config_path, root));
+        result.extend_entry_patterns(collect_content_patterns(ast, root));
 
         result
     }
 }
 
-fn collect_content_patterns(source: &str, config_path: &Path, root: &Path) -> Vec<String> {
-    let source_type = SourceType::from_path(config_path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let mut collector = ContentlayerCollector {
-            content_dirs: Vec::new(),
-            document_patterns: Vec::new(),
-            config_path,
-            root,
-        };
-        collector.visit_program(&parsed.program);
-        collector.into_patterns()
-    })
+fn collect_content_patterns(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) -> Vec<String> {
+    let config_path = ast.path;
+    ast.literal()
+        .map(|program| {
+            let mut collector = ContentlayerCollector {
+                content_dirs: Vec::new(),
+                document_patterns: Vec::new(),
+                config_path,
+                root,
+            };
+            collector.visit_program(program);
+            collector.into_patterns()
+        })
+        .unwrap_or_default()
 }
 
 struct ContentlayerCollector<'a> {
@@ -306,7 +314,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         let patterns: Vec<String> = result
             .entry_patterns
             .iter()
@@ -352,7 +360,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         let patterns: Vec<String> = result
             .entry_patterns
             .iter()

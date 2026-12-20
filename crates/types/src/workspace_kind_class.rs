@@ -58,17 +58,19 @@ impl WorkspaceDiagnosticKind {
             Self::IgnorePatternsEntryRedundant { .. } => "ignore-patterns-entry-redundant",
             Self::IgnoreExportsFileUnmatched { .. } => "ignore-exports-file-unmatched",
             Self::IgnoreExportsNameUnmatched { .. } => "ignore-exports-name-unmatched",
-            Self::DuplicatesIgnoreUnmatched { .. } => "duplicates-ignore-unmatched",
+            Self::DuplicationIgnoreUnmatched { .. } => "duplication-ignore-unmatched",
             Self::HealthIgnoreUnmatched { .. } => "health-ignore-unmatched",
             Self::OverrideFilesUnmatched { .. } => "override-files-unmatched",
             Self::CircularDependenciesAllowUnmatched { .. } => {
                 "circular-dependencies-allow-unmatched"
             }
             Self::OverrideRuleIneffective { .. } => "override-rule-ineffective",
+            Self::DuplicationThresholdSkipped => "duplication-threshold-skipped",
             Self::RequestedRuleOff { .. } => "requested-rule-off",
             Self::BaselineInstallStateMismatch { .. } => "baseline-install-state-mismatch",
             Self::InertFlag { .. } => "inert-flag",
             Self::ConfigLoadFellBack { .. } => "config-load-fell-back",
+            Self::PluginFilesIgnored { .. } => "plugin-files-ignored",
             Self::ConfigFileShadowed { .. } => "config-file-shadowed",
             Self::ConfigFileNameUnrecognized { .. } => "config-file-name-unrecognized",
             Self::UnknownSecurityCategory { .. } => "unknown-security-category",
@@ -127,11 +129,12 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::InertFlag { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -171,6 +174,7 @@ impl WorkspaceDiagnosticKind {
             | Self::BuildOutputEntryUnmapped { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::EnvValueIgnored { .. }
@@ -184,7 +188,7 @@ impl WorkspaceDiagnosticKind {
     /// `stash_workspace_diagnostics` must preserve them when it replaces the
     /// workspace-discovery set, otherwise the per-analysis config re-loads in
     /// combined-mode (`fallow` with no subcommand re-loads config for check,
-    /// dupes, and health) wipe them before the JSON envelope is built (issue
+    /// duplication, and health) wipe them before the JSON envelope is built (issue
     /// #1086).
     #[must_use]
     pub const fn is_source_discovery(&self) -> bool {
@@ -320,15 +324,17 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -404,15 +410,17 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -490,15 +498,17 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -577,15 +587,17 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnorePatternsEntryRedundant { .. }
             | Self::IgnoreExportsFileUnmatched { .. }
             | Self::IgnoreExportsNameUnmatched { .. }
-            | Self::DuplicatesIgnoreUnmatched { .. }
+            | Self::DuplicationIgnoreUnmatched { .. }
             | Self::HealthIgnoreUnmatched { .. }
             | Self::OverrideFilesUnmatched { .. }
             | Self::CircularDependenciesAllowUnmatched { .. }
             | Self::OverrideRuleIneffective { .. }
+            | Self::DuplicationThresholdSkipped
             | Self::RequestedRuleOff { .. }
             | Self::BaselineInstallStateMismatch { .. }
             | Self::InertFlag { .. }
             | Self::ConfigLoadFellBack { .. }
+            | Self::PluginFilesIgnored { .. }
             | Self::ConfigFileShadowed { .. }
             | Self::ConfigFileNameUnrecognized { .. }
             | Self::UnknownSecurityCategory { .. }
@@ -606,6 +618,7 @@ impl WorkspaceDiagnosticKind {
             self,
             Self::InertFlag { .. }
                 | Self::ConfigLoadFellBack { .. }
+                | Self::PluginFilesIgnored { .. }
                 | Self::ConfigFileShadowed { .. }
                 | Self::ConfigFileNameUnrecognized { .. }
                 | Self::UnknownSecurityCategory { .. }

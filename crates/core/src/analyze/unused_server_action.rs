@@ -45,7 +45,7 @@ use crate::graph::ModuleGraph;
 use crate::results::{
     AnalysisResults, UnusedExport, UnusedServerAction, UnusedServerActionFinding,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 struct ServerActionIndexes<'a> {
     use_server_ids: FxHashSet<FileId>,
@@ -118,8 +118,8 @@ fn reclassify_unused_export(
 
     // Suppressed as unused-server-action: drop from both buckets and mark the
     // marker consumed so it is not reported stale.
-    if suppressions.is_suppressed(file_id, export.line, IssueKind::UnusedServerAction)
-        || suppressions.is_file_suppressed(file_id, IssueKind::UnusedServerAction)
+    if suppressions.is_suppressed(file_id, export.line, Rule::UnusedServerAction)
+        || suppressions.is_file_suppressed(file_id, Rule::UnusedServerAction)
     {
         return Reclassification::DropSuppressed;
     }

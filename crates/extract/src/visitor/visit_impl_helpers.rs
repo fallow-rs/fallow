@@ -39,7 +39,7 @@ pub(super) const DIRECT_TAINT_HOP: u8 = 1;
 
 /// Maximum chained-binding depth for same-module taint propagation (issue
 /// #1146): a direct capture is hop 1 and each chain step through another local
-/// binding (`const b = \`wrap-${a}\``) adds 1, so the issue's headline 2-hop
+/// binding (`const b = \`wrap-${a}\``) adds 1, so the finding's headline 2-hop
 /// case (`a` -> `b`) fits with one level of slack. A binding that would exceed
 /// the cap is simply not recorded, so over-cap chains degrade to module-level
 /// reachability instead of claiming a false arg-level tier. Deliberately a

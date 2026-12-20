@@ -60,7 +60,7 @@
     "./schema.json": "./schema.json",
     "./rule-pack-schema.json": "./rule-pack-schema.json",
     "./capabilities.json": "./capabilities.json",
-    "./issue-registry.json": "./issue-registry.json"
+    "./rule-registry.json": "./rule-registry.json"
   },
   "typesVersions": {
     "*": {
@@ -82,7 +82,7 @@
     "schema.json",
     "rule-pack-schema.json",
     "capabilities.json",
-    "issue-registry.json"
+    "rule-registry.json"
   ],
   "scripts": {
     "test:platform": "node --test scripts/platform-package.test.js",

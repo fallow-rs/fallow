@@ -27,7 +27,7 @@ describe("lens registry", () => {
 
   it("normalizes legacy deep-link aliases", () => {
     expect(parseLens("deadcode")).toBe("unused");
-    expect(parseLens("dupes")).toBe("duplication");
+    expect(parseLens("duplication")).toBe("duplication");
     expect(parseLens("boundaries")).toBe("architecture");
     expect(parseLens("hotspots")).toBe("health");
     expect(parseLens("unknown")).toBeNull();

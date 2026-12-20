@@ -59,8 +59,8 @@ export const createMcpSessionRunner = ({
     return JSON.parse(proc.stdout);
   };
 
-  const runMcp = (tool, args = {}) => {
-    const batch = runMcpBatch([{ tool, arguments: args }]);
+  const runMcp = (tool, args = {}, fixAnswer = null) => {
+    const batch = runMcpBatch([{ tool, arguments: args, fixAnswer }]);
     return batch.results[0];
   };
 
@@ -102,6 +102,9 @@ const stopChildProcess = async (child) => {
   });
 };
 
+export const readMcpContract = (command) =>
+  runOneShotSession({ command, args: [], env: { DO_NOT_TRACK: "1" }, discoveryOnly: true });
+
 const runOneShotSession = async (spec) => {
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,
@@ -115,6 +118,9 @@ const runOneShotSession = async (spec) => {
 
   const waiters = new Map();
   let buffer = "";
+  const fixAnswer =
+    spec.calls?.length === 1 && spec.calls[0].tool === "fix_apply" ? spec.calls[0].fixAnswer : null;
+  let awaitingForm = false;
   const failAll = (error) => {
     for (const { reject } of waiters.values()) {
       reject(error);
@@ -138,6 +144,19 @@ const runOneShotSession = async (spec) => {
       buffer = buffer.slice(index + 1);
       if (line) {
         const message = parseJsonOrNull(line);
+        // Only the offline fixture client can answer the fix form.
+        if (
+          awaitingForm &&
+          message?.method === "elicitation/create" &&
+          message.params?.requestedSchema?.properties?.apply?.type === "boolean"
+        ) {
+          awaitingForm = false;
+          const result =
+            fixAnswer === "accept"
+              ? { action: "accept", content: { apply: true } }
+              : { action: fixAnswer };
+          child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n`);
+        }
         if (isJsonRpcResponse(message)) {
           const waiter = waiters.get(jsonRpcIdKey(message.id));
           if (waiter) {
@@ -149,6 +168,7 @@ const runOneShotSession = async (spec) => {
       index = buffer.indexOf("\n");
     }
   });
+  child.stdin.on("error", failAll);
   child.on("error", failAll);
   child.on("close", (code) => {
     if (waiters.size > 0) {
@@ -178,8 +198,8 @@ const runOneShotSession = async (spec) => {
 
   try {
     const init = await request("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
+      protocolVersion: fixAnswer ? "2025-11-25" : "2024-11-05",
+      capabilities: fixAnswer ? { elicitation: { form: {} } } : {},
       clientInfo: { name: "fallow-skill-eval", version: "0" },
     });
     if (init.error) {
@@ -197,6 +217,7 @@ const runOneShotSession = async (spec) => {
 
     const results = [];
     for (const call of spec.calls ?? []) {
+      awaitingForm = Boolean(fixAnswer);
       const response = await request("tools/call", {
         name: call.tool,
         arguments: call.arguments ?? {},
@@ -215,6 +236,7 @@ const runOneShotSession = async (spec) => {
       });
     }
 
+    if (awaitingForm) throw new Error("fix_apply did not request confirmation");
     child.stdin.end();
     const closeStatus = await new Promise((resolveClose) => {
       if (child.exitCode !== null || child.signalCode !== null) {
@@ -238,6 +260,9 @@ const runOneShotSession = async (spec) => {
       );
     }
 
+    if (spec.discoveryOnly) {
+      return { toolsListResult: listed.result, instructions: init.result?.instructions };
+    }
     return {
       toolsList: listed.result.tools,
       results,

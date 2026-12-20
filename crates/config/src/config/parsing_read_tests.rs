@@ -44,6 +44,7 @@ fn type_error_of_an_extended_file_omits_the_value() {
 fn an_extended_file_outside_the_project_shows_no_field_name_or_own_message() {
     for content in [
         format!(r#"{{"{MARKER}": true}}"#),
+        format!(r#"{{"rules": {{"{MARKER}": "off"}}}}"#),
         format!(r#"{{"keepExportTags": ["{MARKER}"]}}"#),
         format!("{{\n  \"{MARKER}\": ,\n}}"),
     ] {
@@ -182,8 +183,8 @@ fn config_path_keys_must_stay_inside_the_project() {
             "health.coverage",
         ),
         (
-            r#"{"audit": {"healthBaseline": "/a.json"}}"#,
-            "audit.healthBaseline",
+            r#"{"baselines": {"health": "/a.json"}}"#,
+            "baselines.health",
         ),
     ] {
         std::fs::write(&config, body).unwrap();
@@ -212,7 +213,7 @@ fn absolute_config_path_keys_inside_the_scope_base_load() {
     let body = serde_json::json!({
         "codeowners": codeowners,
         "health": {"coverage": coverage},
-        "audit": {"deadCodeBaseline": root.join("sub/../baselines/dead.json")},
+        "baselines": {"dead_code": root.join("sub/../baselines/dead.json")},
     });
     let config = root.join(".fallowrc.json");
     std::fs::write(&config, body.to_string()).unwrap();
@@ -229,7 +230,7 @@ fn relative_config_path_keys_load() {
         &config,
         r#"{"codeowners": ".github/CODEOWNERS",
             "health": {"coverage": "coverage/coverage-final.json"},
-            "audit": {"deadCodeBaseline": "baselines/dead.json"}}"#,
+            "baselines": {"dead_code": "baselines/dead.json"}}"#,
     )
     .unwrap();
     FallowConfig::load(&config).unwrap();
@@ -308,14 +309,14 @@ fn package_config_path_keys_may_name_files_up_to_the_git_top_level() {
     let inside: FallowConfig = serde_json::from_str(
         r#"{"codeowners": "../../.github/CODEOWNERS",
             "health": {"coverage": "../../coverage/coverage-final.json"},
-            "audit": {"deadCodeBaseline": "../../baselines/dead.json"}}"#,
+            "baselines": {"dead_code": "../../baselines/dead.json"}}"#,
     )
     .unwrap();
     assert!(inside.check_file_path_keys_inside(&package).is_ok());
 
     for body in [
         r#"{"codeowners": "../../../CODEOWNERS"}"#,
-        r#"{"audit": {"dupesBaseline": "x/../../../../a.json"}}"#,
+        r#"{"baselines": {"duplication": "x/../../../../a.json"}}"#,
     ] {
         let config: FallowConfig = serde_json::from_str(body).unwrap();
         assert!(
@@ -515,4 +516,23 @@ fn outside_values_are_kept_for_the_reads_after_the_load() {
 
     FallowConfig::default().record_outside_values(&project);
     assert!(crate::outside_value_files(&project, "cache.dir", &cache).is_none());
+}
+
+#[test]
+fn rule_key_errors_name_every_replacement_in_the_override() {
+    for &(name, _) in fallow_types::rules::RULE_GROUPS {
+        let merged = serde_json::json!({"overrides":[{"rules":{name:"warn"}}]});
+        validate_rule_names(Path::new("config.json"), &merged, &[]).unwrap();
+    }
+    {
+        let name = "boundary-violations";
+        let merged = serde_json::json!({"overrides":[{"rules":{name:"warn"}}]});
+        let message = validate_rule_names(Path::new("config.json"), &merged, &[])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("overrides[0].rules"), "{message}");
+        for code in super::super::rules::group_rule_codes(name).unwrap() {
+            assert!(message.contains(code), "{message}");
+        }
+    }
 }

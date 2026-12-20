@@ -24,6 +24,7 @@ struct ImpactSnapshot {
 /// the reader calls without probes.
 struct Probes {
     raw_root: PathBuf,
+    plugin_base: PathBuf,
     root: PathBuf,
     is_git_repo: OnceLock<bool>,
     remote_default_ref: OnceLock<Option<String>>,
@@ -42,14 +43,15 @@ pub enum NextStepsProbes {
     None,
     /// Probe all facts used by dead-code and combined next steps.
     Full,
-    /// Probe only facts used by standalone `fallow dupes` next steps
+    /// Probe only facts used by standalone `fallow duplication` next steps
     /// (config file presence, git repo check, and impact identity warming).
-    Dupes,
+    Duplication,
 }
 
 /// What the run will read. Only these facts start a `git` process.
 pub struct ProbeRequest<'a> {
     pub root: &'a Path,
+    pub plugin_base: &'a Path,
     /// Which next-step facts the JSON report reads.
     pub next_steps: NextStepsProbes,
     /// The run records an impact entry: the short HEAD SHA.
@@ -76,6 +78,21 @@ impl Drop for ProbeScope {
     }
 }
 
+/// Standalone duplication needs no plugin discovery or impact snapshot.
+pub fn begin_duplication(root: &Path, suggestions: bool) -> ProbeScope {
+    begin(&ProbeRequest {
+        root,
+        plugin_base: root,
+        next_steps: if suggestions {
+            NextStepsProbes::Duplication
+        } else {
+            NextStepsProbes::None
+        },
+        head: false,
+        snapshot_impact: false,
+    })
+}
+
 /// Start the probes of `request` on a helper thread.
 pub fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
     if request.next_steps == NextStepsProbes::None && !request.head {
@@ -85,6 +102,7 @@ pub fn begin(request: &ProbeRequest<'_>) -> ProbeScope {
     let root = dunce::canonicalize(request.root).unwrap_or_else(|_| raw_root.clone());
     let probes = Arc::new(Probes {
         raw_root,
+        plugin_base: request.plugin_base.to_owned(),
         root,
         is_git_repo: OnceLock::new(),
         remote_default_ref: OnceLock::new(),
@@ -121,7 +139,8 @@ fn run_next_step_probes(probes: &Probes, scope: NextStepsProbes, snapshot_impact
     let has_config = fallow_engine::project_config::find_config_file(&probes.root).is_some();
     let _ = probes.has_config_file.set(has_config);
     if scope == NextStepsProbes::Full {
-        let has_plugins = !fallow_config::discover_external_plugins(&probes.root, &[]).is_empty();
+        let has_plugins =
+            !fallow_config::discover_external_plugins(&probes.plugin_base, &[]).is_empty();
         let _ = probes.has_external_plugins.set(has_plugins);
     }
 
@@ -243,9 +262,9 @@ pub fn has_config_file(root: &Path) -> bool {
 /// Whether the project declares any auto-discovered external plugin.
 pub fn has_external_plugins(root: &Path) -> bool {
     match active_for(root) {
-        Some(probes) => *probes
-            .has_external_plugins
-            .get_or_init(|| !fallow_config::discover_external_plugins(root, &[]).is_empty()),
+        Some(probes) => *probes.has_external_plugins.get_or_init(|| {
+            !fallow_config::discover_external_plugins(&probes.plugin_base, &[]).is_empty()
+        }),
         None => !fallow_config::discover_external_plugins(root, &[]).is_empty(),
     }
 }
@@ -294,6 +313,7 @@ mod tests {
         let root = std::env::current_dir().expect("current dir");
         let scope = begin(&ProbeRequest {
             root: &root,
+            plugin_base: &root,
             next_steps: NextStepsProbes::Full,
             head: true,
             snapshot_impact: false,
@@ -318,6 +338,7 @@ mod tests {
         let canonical = dunce::canonicalize(".").expect("canonical cwd");
         let scope = begin(&ProbeRequest {
             root: Path::new("."),
+            plugin_base: Path::new("."),
             next_steps: NextStepsProbes::Full,
             head: false,
             snapshot_impact: true,
@@ -335,6 +356,7 @@ mod tests {
         let root = dir.path().to_path_buf();
         let _scope = begin(&ProbeRequest {
             root: &root,
+            plugin_base: &root,
             next_steps: NextStepsProbes::None,
             head: false,
             snapshot_impact: false,
@@ -343,13 +365,14 @@ mod tests {
     }
 
     #[test]
-    fn dupes_scope_skips_external_plugin_discovery_and_workspace_ref() {
+    fn duplication_scope_skips_external_plugin_discovery_and_workspace_ref() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dunce::canonicalize(dir.path()).expect("canonical tempdir");
         std::fs::write(root.join("fallow-plugin-invalid.toml"), "[").expect("write invalid plugin");
         let probes = Probes {
             raw_root: root.clone(),
+            plugin_base: root.clone(),
             root,
             is_git_repo: OnceLock::new(),
             remote_default_ref: OnceLock::new(),
@@ -358,20 +381,20 @@ mod tests {
             has_external_plugins: OnceLock::new(),
             impact_snapshot: OnceLock::new(),
         };
-        run_next_step_probes(&probes, NextStepsProbes::Dupes, false);
+        run_next_step_probes(&probes, NextStepsProbes::Duplication, false);
         assert!(probes.has_config_file.get().is_some());
         assert!(probes.is_git_repo.get().is_some());
         assert!(
             probes.has_external_plugins.get().is_none(),
-            "dupes scope must not parse external plugin files"
+            "duplication scope must not parse external plugin files"
         );
         assert!(
             probes.remote_default_ref.get().is_none(),
-            "dupes scope must not compute remote workspace ref"
+            "duplication scope must not compute remote workspace ref"
         );
         assert!(
             probes.impact_snapshot.get().copied().flatten().is_none(),
-            "dupes scope must not snapshot impact digest eligibility early"
+            "duplication scope must not snapshot impact digest eligibility early"
         );
     }
 }

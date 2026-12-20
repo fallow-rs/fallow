@@ -174,8 +174,8 @@ impl OrientationHeader<'_> {
         }
 
         let target_count = self.health.report.targets.len();
-        let total_issues = self.check.map_or(0, |c| c.results.total_issues());
-        let start = if total_issues > SCOPE_HINT_ISSUE_THRESHOLD {
+        let total_findings = self.check.map_or(0, |c| c.results.total_findings());
+        let start = if total_findings > SCOPE_HINT_FINDING_THRESHOLD {
             None
         } else {
             self.health
@@ -192,26 +192,26 @@ impl OrientationHeader<'_> {
         };
         let line = target_hint_line(
             target_count,
-            total_issues,
+            total_findings,
             start.as_ref().map(|(file, label)| (file.as_str(), *label)),
         );
         eprintln!("{}", line.dimmed());
     }
 }
 
-/// Above this issue count the target hint suggests a workspace scope instead
+/// Above this finding count the target hint suggests a workspace scope instead
 /// of one file to start with.
-const SCOPE_HINT_ISSUE_THRESHOLD: usize = 500;
+const SCOPE_HINT_FINDING_THRESHOLD: usize = 500;
 
 /// Text of the refactoring-target hint. `start` is the display path and the
 /// category label of the first production target, when one exists.
 fn target_hint_line(
     target_count: usize,
-    total_issues: usize,
+    total_findings: usize,
     start: Option<(&str, &str)>,
 ) -> String {
     let plural = if target_count == 1 { "" } else { "s" };
-    if total_issues > SCOPE_HINT_ISSUE_THRESHOLD {
+    if total_findings > SCOPE_HINT_FINDING_THRESHOLD {
         return format!(
             "  {target_count} refactoring target{plural}: try `fallow dead-code --workspace <name>` to scope"
         );
@@ -225,7 +225,7 @@ fn target_hint_line(
 }
 
 /// Warning that the combined report prints when no entry point was found.
-const NO_ENTRY_POINTS_WARNING: &str = "  \u{26a0} No entry points detected. Exports may appear unused. Run: fallow list --entry-points";
+const NO_ENTRY_POINTS_WARNING: &str = "  \u{26a0} No entry points detected. Exports may appear unused. Run: fallow project info --entry-points";
 
 /// Directory names of sample, benchmark and snapshot code. These paths are
 /// not tests, but they are also no good start for a refactor.

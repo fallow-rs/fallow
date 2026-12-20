@@ -52,7 +52,7 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error when config loading fails.
-    pub fn load_with_config_options(
+    pub(crate) fn load_with_config_options(
         root: &Path,
         config_path: Option<&Path>,
         load_options: fallow_config::ConfigLoadOptions,

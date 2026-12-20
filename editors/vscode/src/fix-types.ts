@@ -3,7 +3,7 @@
  * yet covered by `docs/output-schema.json`, so these stay hand-written. The
  * runtime `FixAction` here is distinct from the schema's `FixAction` in
  * `generated/output-contract.d.ts` (which describes a SUGGESTION inside an
- * `issue.actions[]` array). They share the name historically but represent
+ * `finding.actions[]` array). They share the name historically but represent
  * different concepts.
  */
 
@@ -59,7 +59,7 @@ export interface FixAction {
    *   endings; not self-healing, normalize with `dos2unix` first).
    * - `low_confidence_off_graph` (#602: export lives in a test, mock, or
    *   fixture directory whose consumers fallow's graph cannot see;
-   *   removal withheld. Still reported by `fallow check`).
+   *   removal withheld. Still reported by `fallow dead-code`).
    * - `low_confidence_unresolved_imports` (#602: the file has an
    *   unresolved import, so its usage graph is incomplete; export removal
    *   withheld).
@@ -90,9 +90,6 @@ export interface FixAction {
    *   an initializer that can run code. Counted by `skipped`).
    * - `post_edit_check` (#6707: an edit that the post-edit check rejects;
    *   `help` holds the reason. Counted by `skipped`).
-   * - `config_above_root` (#6705: an `add_ignore_exports` entry for a
-   *   config file in a directory above the analysis root. Counted by
-   *   `skipped`).
    *
    * The three `low_confidence_*` reasons, `kept_re_export`,
    * `shared_declaration_in_use`, `generated_source`, `test_importers` and
@@ -116,10 +113,9 @@ export interface FixAction {
    * monorepo root. Relative to the analysis root.
    */
   readonly workspace_root?: string;
-  /**
-   * The analysis root as seen from the config file directory, on
-   * `skip_reason: "config_above_root"` entries.
-   */
+  /** The edit targets a config file above the analysis root. */
+  readonly config_above_root?: boolean;
+  /** Directory of that config file, relative to the analysis root. */
   readonly config_root?: string;
   /**
    * True on a `remove_export` entry of a file that also gets `export {};`
@@ -130,6 +126,8 @@ export interface FixAction {
 }
 
 export interface FallowFixResult {
+  /** The CLI verifies the full plan. The editor forwards the original JSON. */
+  readonly plan?: { readonly version: number; readonly files: readonly unknown[] };
   readonly dry_run: boolean;
   readonly fixes: ReadonlyArray<FixAction>;
   readonly total_fixed: number;
@@ -137,7 +135,7 @@ export interface FallowFixResult {
    * Count of fixer-logic skips (catalog `hardcoded_consumers`,
    * `multi_document_yaml`, `not_found`, `not_empty`,
    * `unsupported_yaml_style`, `unsafe_edit`, `monorepo_subpackage`,
-   * `no_create_config`, `config_link_outside_scope`, `config_above_root`,
+   * `no_create_config`, `config_link_outside_scope`,
    * `no_safe_edit`, `post_edit_check`). Semantics unchanged
    * since pre-#454; disjoint
    * from `skipped_content_changed`.
@@ -163,7 +161,7 @@ export interface FallowFixResult {
    * an unresolved import. Always present; defaults to 0. Unlike the two
    * counters above, a non-zero value does NOT change the exit code (it
    * is an intentional, conservative skip). The exports stay reported by
-   * `fallow check`; the per-entry `skip_reason` distinguishes the three
+   * `fallow dead-code`; the per-entry `skip_reason` distinguishes the three
    * `low_confidence_*` causes, the third being a finding whose verdict
    * rests on a source file the run did not fully analyze.
    */

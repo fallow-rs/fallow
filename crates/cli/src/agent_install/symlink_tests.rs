@@ -2,6 +2,7 @@
 //! file. In project scope every step must leave the link target alone and
 //! report a skipped row. In user scope a symlinked dotfile is normal.
 
+use crate::agent_install::CtxFlags;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
@@ -11,11 +12,7 @@ fn ctx(root: &Path, mode: Mode) -> Ctx {
     Ctx {
         root: root.to_path_buf(),
         home: None,
-        user: false,
-        dry_run: false,
-        force: false,
-        approve: false,
-        gitignore_claude: false,
+        flags: CtxFlags::empty(),
         strict: None,
         mode,
     }
@@ -71,9 +68,12 @@ fn forced_mcp_install_does_not_write_or_copy_a_symlinked_mcp_json() {
     std::fs::write(&secret, "token = not json").unwrap();
     symlink(&secret, root.path().join(".mcp.json")).unwrap();
 
-    let forced = Ctx {
-        force: true,
-        ..ctx(root.path(), Mode::Install)
+    let forced = {
+        let base = ctx(root.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::FORCE),
+            ..base
+        }
     };
     let steps = mcp::install(&forced, &[Harness::Claude], Some(&command()), false);
 
@@ -109,7 +109,7 @@ fn mcp_install_does_not_follow_a_symlinked_parent_directory() {
 
     let steps = mcp::install(
         &ctx(root.path(), Mode::Install),
-        &[Harness::Cursor, Harness::Codex],
+        &[Harness::Grok, Harness::Codex],
         Some(&command()),
         false,
     );
@@ -128,9 +128,12 @@ fn mcp_install_does_not_write_through_a_symlinked_backup_path() {
     std::fs::write(root.path().join(".mcp.json"), "not json").unwrap();
     symlink(&victim, root.path().join(".mcp.json.fallow-bak")).unwrap();
 
-    let forced = Ctx {
-        force: true,
-        ..ctx(root.path(), Mode::Install)
+    let forced = {
+        let base = ctx(root.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::FORCE),
+            ..base
+        }
     };
     let steps = mcp::install(&forced, &[Harness::Claude], Some(&command()), false);
 
@@ -149,9 +152,12 @@ fn approval_does_not_follow_a_symlinked_claude_directory() {
     let outside = tempfile::tempdir().unwrap();
     symlink(outside.path(), root.path().join(".claude")).unwrap();
 
-    let approve = Ctx {
-        approve: true,
-        ..ctx(root.path(), Mode::Install)
+    let approve = {
+        let base = ctx(root.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::APPROVE),
+            ..base
+        }
     };
     let steps = mcp::install(&approve, &[Harness::Claude], Some(&command()), false);
 
@@ -175,9 +181,12 @@ fn skill_install_and_uninstall_do_not_follow_a_symlinked_skills_directory() {
     let fallow = outside.path().join("fallow");
     std::fs::create_dir_all(&fallow).unwrap();
     std::fs::write(fallow.join("SKILL.md"), "not fallow's").unwrap();
-    let forced = Ctx {
-        force: true,
-        ..ctx(root.path(), Mode::Uninstall)
+    let forced = {
+        let base = ctx(root.path(), Mode::Uninstall);
+        Ctx {
+            flags: base.flags.with(CtxFlags::FORCE),
+            ..base
+        }
     };
     let steps = skill::uninstall(&forced, &[Harness::Codex]);
     assert!(fallow.join("SKILL.md").is_file());
@@ -253,12 +262,15 @@ fn user_scope_writes_through_symlinked_dotfiles() {
     std::fs::create_dir_all(dotfiles.path().join("codex")).unwrap();
     symlink(dotfiles.path().join("codex"), home.path().join(".codex")).unwrap();
 
-    let user = Ctx {
-        home: Some(home.path().to_path_buf()),
-        user: true,
-        ..ctx(root.path(), Mode::Install)
+    let user = {
+        let base = ctx(root.path(), Mode::Install);
+        Ctx {
+            home: Some(home.path().to_path_buf()),
+            flags: base.flags.with(CtxFlags::USER),
+            ..base
+        }
     };
-    let mut steps = mcp::install(&user, &[Harness::Cursor], Some(&command()), false);
+    let mut steps = mcp::install(&user, &[Harness::Grok], Some(&command()), false);
     steps.extend(hooks::install(&user, &[Harness::Codex]));
 
     assert!(
@@ -569,7 +581,7 @@ fn user_mcp_install_without_a_launcher_names_a_global_install() {
     let root = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let mut user = ctx(root.path(), Mode::Install);
-    user.user = true;
+    user.flags = user.flags.with(CtxFlags::USER);
     user.home = Some(home.path().to_path_buf());
 
     let steps = mcp::install(&user, &[Harness::Codex], None, false);

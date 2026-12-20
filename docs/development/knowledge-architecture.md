@@ -12,7 +12,7 @@ published user documentation. Each fact has one authored source.
 | Shared reviewer constraints | `fallow/.agents/rules/` | Maintainer skills, with durable facts routed to `docs/` |
 | Claude runtime constraints | `fallow/.claude/rules/` | Claude, with durable facts routed to `docs/` |
 | Public CLI, config, MCP, and output contracts | Public Fallow source and generated schemas | Public docs, skills, integrations, private consumers |
-| Released Fallow skill contract | `fallow/npm/fallow/skills/<name>/` (`fallow`, `fallow-setup`) | npm package, the binary embed for `fallow agent install`, portable skill packaging, and the generated maintainer copies in `.agents/skills/<name>/` |
+| Released Fallow skill contract | `fallow/npm/fallow/skills/<name>/` (`fallow`, `fallow-setup`) | npm package, the binary embed for `fallow setup agent install`, portable skill packaging, and the generated maintainer copies in `.agents/skills/<name>/` |
 | Public user documentation | `fallow-docs` | Documentation site and private site builds |
 | Portable plugin packaging and additional end-user skills | `fallow-skills` | Agent hosts and plugin marketplaces |
 | Cloud-facing runtime protocol | `fallow-cov-protocol` | Public producers and private consumers |
@@ -90,10 +90,13 @@ the commit lands through a fallow-skills pull request. The
 [Skills companion sync](#skills-companion-sync)). Without its credential, the
 maintainer runs the script by hand. The script then signs the commit and prints
 the publish commands.
-Pull requests compare the published companion with their exact public base
-commit, while required generation checks validate the candidate contracts and
-adapters. Pushes compare the current source and keep failing on landed drift
-until the companion is synchronized.
+Pull requests to `main` compare the published companion with the exact base
+commit. Pushes to `main` compare it with the pushed commit. For pull requests
+and pushes to `v4`, CI compares the companion with `main` because only `main`
+publishes the skill. For `v4`, CI also checks the public telemetry and audit
+docs against the contracts on `main`. The pull request that merges `v4` into
+`main` does the same, because the docs for `v4` land after that merge. The generation checks validate the proposed
+contracts and adapters on both branches.
 Protocol consumers pin the public crate in their lockfile and verify published
 sidecar parity.
 

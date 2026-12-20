@@ -16,7 +16,7 @@ const FIXTURE: &str = "signature-backing-types";
 fn unused_type_names(root: &Path, extra: &[&str]) -> Vec<String> {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    let json = parse_json(&run_fallow_in_root("dead-code", root, &args));
+    let json = crate::common::parse_analysis(&run_fallow_in_root("dead-code", root, &args));
     let mut names: Vec<String> = json["unused_types"]
         .as_array()
         .expect("unused_types array")
@@ -82,7 +82,7 @@ fn private_type_leak_rule_keeps_the_type_in_report_and_trace() {
     let dir = copy_fixture(FIXTURE);
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "private-type-leaks": "warn" } }"#,
+        r#"{ "rules": { "private-type-leak": "warn" } }"#,
     )
     .expect("write config");
     assert!(!unused_type_names(dir.path(), &[]).contains(&"UsedInSignature".to_owned()));

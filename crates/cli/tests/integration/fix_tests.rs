@@ -42,7 +42,7 @@ fn assert_duplicate_dependency_removal(original: &str, expected: &str) {
         std::fs::read_to_string(root.join("package.json")).unwrap(),
         original
     );
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
     let applied = parse_json(&applied);
     let removals: Vec<_> = applied["fixes"]
@@ -58,7 +58,7 @@ fn assert_duplicate_dependency_removal(original: &str, expected: &str) {
         std::fs::read_to_string(root.join("package.json")).unwrap(),
         expected
     );
-    let repeated = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let repeated = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(repeated.code, 0, "{}", repeated.stderr);
     assert!(
         parse_json(&repeated)["fixes"]
@@ -116,7 +116,7 @@ fn fix_dependency_removal_preserves_manifest_formatting() {
             original,
             "{name}: dry run must preserve the manifest"
         );
-        let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+        let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
         assert_eq!(applied.code, 0, "{name}: {}", applied.stderr);
         assert!(
             parse_json(&applied)["fixes"]
@@ -130,7 +130,7 @@ fn fix_dependency_removal_preserves_manifest_formatting() {
             expected,
             "{name}: dependency removal must preserve unrelated bytes"
         );
-        let second = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+        let second = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
         assert_eq!(second.code, 0, "{name}: {}", second.stderr);
         assert!(parse_json(&second)["fixes"].as_array().unwrap().is_empty());
         assert_eq!(
@@ -190,7 +190,7 @@ fn fix_removes_unused_exported_enum_declaration() {
     )
     .unwrap();
 
-    let output = run_fallow_in_root("fix", root, &["--yes", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--quiet"]);
 
     assert_eq!(
         output.code, 0,
@@ -259,7 +259,7 @@ fn fix_keeps_the_declaration_of_an_imported_enum_with_all_members_unused() {
         human.stderr
     );
 
-    let output = run_fallow_in_root("fix", root, &["--yes", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--quiet"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(
         !output.stderr.contains("Kept "),
@@ -293,7 +293,7 @@ fn fix_removes_the_export_of_each_overload_signature() {
         "export function f(a: string): void;\nexport function f(a: number): void;\nexport function f(a: unknown) {}\n",
     )
     .unwrap();
-    let output = run_fallow_in_root("fix", root, &["--yes", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--quiet"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(
         !output.stderr.contains("Kept "),
@@ -332,7 +332,7 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
 
     let preview = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
     assert_eq!(preview.code, 0, "{}", preview.stderr);
-    let preview = parse_json(&preview);
+    let preview = crate::common::parse_analysis(&preview);
     let preview_edit = preview["fixes"]
         .as_array()
         .unwrap()
@@ -340,14 +340,14 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
         .find(|fix| fix["type"] == "add_ignore_exports")
         .unwrap();
 
-    let output = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(
         output.code, 0,
         "fix should exit 0, stdout: {}, stderr: {}",
         output.stdout, output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let fixes = json["fixes"].as_array().unwrap();
     let config_fix = fixes
         .iter()
@@ -372,14 +372,19 @@ fn fix_adds_ignore_exports_config_rules_for_duplicate_exports() {
     let output = run_fallow_in_root(
         "dead-code",
         root,
-        &["--duplicate-exports", "--format", "json", "--quiet"],
+        &[
+            "--only-rules=duplicate-export",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     assert_eq!(
         output.code, 0,
         "post-fix check should pass: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["summary"]["duplicate_exports"].as_u64(), Some(0));
 }
 
@@ -407,11 +412,23 @@ fn fix_reports_narrow_ignore_exports_rules() {
     let before = run_fallow_in_root(
         "dead-code",
         root,
-        &["--duplicate-exports", "--format", "json", "--quiet"],
+        &[
+            "--only-rules=duplicate-export",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
-    assert_eq!(parse_json(&before)["summary"]["duplicate_exports"], 1);
-    for mode in ["--dry-run", "--yes"] {
-        let output = run_fallow_in_root("fix", root, &[mode, "--format", "json", "--quiet"]);
+    assert_eq!(
+        crate::common::parse_analysis(&before)["summary"]["duplicate_exports"],
+        1
+    );
+    for mode in ["--dry-run", "--plan"] {
+        let output = if mode == "--dry-run" {
+            run_fallow_in_root("fix", root, &[mode, "--format", "json", "--quiet"])
+        } else {
+            crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"])
+        };
         assert_eq!(output.code, 0, "{}", output.stderr);
         for file in ["one.ts", "two.ts"] {
             assert!(
@@ -424,7 +441,7 @@ fn fix_reports_narrow_ignore_exports_rules() {
             );
         }
         assert!(
-            parse_json(&output)["fixes"]
+            crate::common::parse_analysis(&output)["fixes"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -464,7 +481,7 @@ fn fix_writes_through_symlinked_config() {
     std::fs::write(root.join("src/one/index.ts"), "export const Button = 1;\n").unwrap();
     std::fs::write(root.join("src/two/index.ts"), "export const Button = 2;\n").unwrap();
 
-    let output = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(
         output.code, 0,
         "fix on symlinked config should succeed: {}",
@@ -495,7 +512,7 @@ fn fix_without_yes_in_non_tty_exits_2() {
     assert_eq!(error["code"], "FALLOW_FIX_CONFIRMATION_REQUIRED");
     assert_eq!(
         error["help"],
-        "Run `fallow fix --dry-run` and review the preview, then pass --yes to apply the approved changes."
+        "Save `fallow fix --dry-run --format json > plan.json`, review the edits, then run `fallow fix --plan plan.json` with the same options."
     );
     assert_eq!(std::fs::read(&source).unwrap(), before);
 
@@ -595,7 +612,7 @@ fn fix_catalog_delete_preceding_comments_config_is_consumed() {
     )
     .unwrap();
 
-    let output = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(
         output.code, 0,
         "fix should exit 0, stdout: {}, stderr: {}",
@@ -648,7 +665,7 @@ fn fix_catalog_removes_unused_entry_from_nested_pnpm_project() {
     )
     .unwrap();
 
-    let output = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
     let after = std::fs::read_to_string(root.join("site/pnpm-workspace.yaml")).unwrap();
@@ -665,10 +682,10 @@ fn fix_keeps_a_flow_style_catalog_group_with_a_consumer() {
     let fixture = fixture_path("flow-style-pnpm-workspace");
     copy_dir_recursive(&fixture, &root).expect("copy fixture");
 
-    let output = run_fallow_in_root("fix", &root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(&root, &["--format", "json", "--quiet"]);
     assert_eq!(
         output.code, 0,
-        "fix --yes should exit 0, stderr: {}",
+        "fix --plan should exit 0, stderr: {}",
         output.stderr
     );
 
@@ -686,7 +703,7 @@ fn fix_keeps_a_flow_style_catalog_group_with_a_consumer() {
     );
 }
 
-/// End-to-end regression for the issue #335 fix: running `fallow fix --yes`
+/// End-to-end regression for the issue #335 fix: running `fallow fix --plan`
 /// against the canonical `issue-329-pnpm-catalog` fixture must produce a
 /// `pnpm-workspace.yaml` whose emptied named catalog (`react17`, whose
 /// only entries `react` and `react-dom` are unused) parses as an EMPTY
@@ -701,16 +718,16 @@ fn fix_keeps_a_flow_style_catalog_group_with_a_consumer() {
 /// running `fallow fix` against this exact fixture and inspecting the
 /// resulting YAML; this test bakes that workflow into the suite.
 #[test]
-fn fix_catalog_issue_335_empties_parent_to_empty_map_not_null() {
+fn fix_catalog_finding_335_empties_parent_to_empty_map_not_null() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path().to_path_buf();
     let fixture = fixture_path("issue-329-pnpm-catalog");
     copy_dir_recursive(&fixture, &root).expect("copy fixture");
 
-    let output = run_fallow_in_root("fix", &root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(&root, &["--format", "json", "--quiet"]);
     assert_eq!(
         output.code, 0,
-        "fix --yes should exit 0, stderr: {}",
+        "fix --plan should exit 0, stderr: {}",
         output.stderr
     );
 
@@ -780,18 +797,18 @@ fn fix_round_trip_clears_targeted_findings() {
     )
     .unwrap();
 
-    let fix = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let fix = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(
         fix.code, 0,
         "fix should exit 0 on a clean run; stderr: {}",
         fix.stderr
     );
-    let fix_json = parse_json(&fix);
+    let fix_json = crate::common::parse_analysis(&fix);
     let total_fixed = fix_json["total_fixed"].as_u64().unwrap_or(0);
     assert!(total_fixed >= 2, "fix should remove both stale exports");
 
-    let check = run_fallow_in_root("check", root, &["--format", "json", "--quiet"]);
-    let check_json = parse_json(&check);
+    let check = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
+    let check_json = crate::common::parse_analysis(&check);
     let unused_exports = check_json["unused_exports"].as_array().map_or(0, Vec::len);
     assert_eq!(
         unused_exports, 0,
@@ -827,7 +844,7 @@ fn fix_batch_aborts_when_a_target_directory_is_read_only() {
     perms.set_mode(0o555);
     std::fs::set_permissions(&sealed_dir, perms).unwrap();
 
-    let fix = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let fix = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
 
     let mut restore = std::fs::metadata(&sealed_dir).unwrap().permissions();
     restore.set_mode(0o755);
@@ -934,7 +951,7 @@ fn fix_apply_keeps_off_graph_export_and_removes_high_confidence_one() {
     let root = dir.path();
     write_off_graph_project(root);
 
-    let fix = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let fix = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(
         fix.code, 0,
         "an apply whose only skip is intentional must exit 0; stderr: {}",
@@ -1106,7 +1123,7 @@ fn fix_apply_leaves_a_degraded_parse_project_byte_identical() {
     let lib_before = std::fs::read_to_string(root.join("src/lib.ts")).unwrap();
     let manifest_before = std::fs::read_to_string(root.join("package.json")).unwrap();
 
-    let fix = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let fix = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(
         fix.code, 0,
         "an apply whose only skips are intentional must exit 0; stderr: {}",
@@ -1160,17 +1177,9 @@ fn fix_apply_leaves_a_skipped_file_project_byte_identical() {
     write_skipped_file_project(root);
     let lib_before = std::fs::read_to_string(root.join("src/lib.ts")).unwrap();
 
-    let fix = run_fallow_in_root(
-        "fix",
+    let fix = crate::common::apply_fix_plan(
         root,
-        &[
-            "--yes",
-            "--format",
-            "json",
-            "--quiet",
-            "--max-file-size",
-            "1",
-        ],
+        &["--format", "json", "--quiet", "--max-file-size", "1"],
     );
     assert_eq!(
         fix.code, 0,
@@ -1192,7 +1201,7 @@ fn fix_apply_leaves_a_skipped_file_project_byte_identical() {
 
 /// A project whose only reference to `Color.Blue` lives in a file the size
 /// guard skips before reading it. Member usage comes only from modules that
-/// the run PARSED, so without a caveat on `unused_enum_members[]`, `fix --yes`
+/// the run PARSED, so without a caveat on `unused_enum_members[]`, `fix --plan`
 /// deletes the member while `huge.ts` still references it.
 fn write_skipped_enum_member_project(root: &std::path::Path) {
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -1226,17 +1235,9 @@ fn fix_apply_does_not_delete_an_enum_member_a_skipped_file_references() {
     write_skipped_enum_member_project(root);
     let colors_before = std::fs::read_to_string(root.join("src/colors.ts")).unwrap();
 
-    let fix = run_fallow_in_root(
-        "fix",
+    let fix = crate::common::apply_fix_plan(
         root,
-        &[
-            "--yes",
-            "--format",
-            "json",
-            "--quiet",
-            "--max-file-size",
-            "1",
-        ],
+        &["--format", "json", "--quiet", "--max-file-size", "1"],
     );
     assert_eq!(
         fix.code, 0,
@@ -1296,7 +1297,7 @@ fn analyze_never_advertises_a_mutation_fix_would_refuse() {
         root,
         &["--format", "json", "--quiet", "--max-file-size", "1"],
     );
-    let json = parse_json(&analyze);
+    let json = crate::common::parse_analysis(&analyze);
 
     let mut caveated = 0_usize;
     for array in [
@@ -1385,7 +1386,7 @@ fn fix_keeps_the_export_of_a_type_with_the_name_of_an_unused_value() {
             format!("export const Foo = 1;\n{declaration}\n"),
         )
         .unwrap();
-        let output = run_fallow_in_root("fix", root, &["--yes", "--quiet"]);
+        let output = crate::common::apply_fix_plan(root, &["--quiet"]);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
         assert_eq!(
             std::fs::read_to_string(root.join("src/lib.ts")).unwrap(),
@@ -1416,7 +1417,7 @@ fn fix_keeps_an_overload_of_a_default_exported_function() {
     .unwrap();
     let lib = "export function f(a: string): void;\nexport default function f(a: unknown) {}\n";
     std::fs::write(root.join("src/lib.ts"), lib).unwrap();
-    let output = run_fallow_in_root("fix", root, &["--yes", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--quiet"]);
     assert_eq!(
         std::fs::read_to_string(root.join("src/lib.ts")).unwrap(),
         lib
@@ -1461,10 +1462,10 @@ fn duplicate_export_package_with_config_link(
     (dir, repo, root)
 }
 
-/// The `add_ignore_exports` entry of a `fallow fix --yes` JSON run.
+/// The `add_ignore_exports` entry of a `fallow fix --plan` JSON run.
 #[cfg(unix)]
 fn config_fix_entry(root: &std::path::Path) -> serde_json::Value {
-    let output = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let output = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     let json = parse_json(&output);
     json["fixes"]
         .as_array()
@@ -1485,7 +1486,7 @@ fn fix_does_not_edit_a_config_link_out_of_the_scope_base() {
     assert_eq!(config_fix["skip_reason"], "config_link_outside_scope");
     assert_eq!(config_fix["file"], ".fallowrc.json");
 
-    let human = run_fallow_in_root("fix", &root, &["--yes"]);
+    let human = crate::common::apply_fix_plan(&root, &[]);
     assert!(
         human
             .stderr
@@ -1558,11 +1559,11 @@ fn fix_skips_an_export_whose_override_turns_the_rule_off() {
     let root = dir.path();
     write_rule_off_project(
         root,
-        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-exports":"off"}}]}"#,
+        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-export":"off"}}]}"#,
     );
 
     let report = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let reported: Vec<String> = parse_json(&report)["unused_exports"]
+    let reported: Vec<String> = crate::common::parse_analysis(&report)["unused_exports"]
         .as_array()
         .unwrap()
         .iter()
@@ -1571,7 +1572,7 @@ fn fix_skips_an_export_whose_override_turns_the_rule_off() {
     assert_eq!(reported, ["deadUtil"], "{}", report.stdout);
     assert_eq!(planned_export_removals(root), ["deadUtil"]);
 
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
     assert_eq!(
         std::fs::read_to_string(root.join("src/jobs/cleanup.job.ts")).unwrap(),
@@ -1585,7 +1586,7 @@ fn fix_keeps_an_export_whose_override_sets_the_rule_to_warn() {
     let root = dir.path();
     write_rule_off_project(
         root,
-        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-exports":"warn"}}]}"#,
+        r#"{"overrides":[{"files":["src/jobs/**"],"rules":{"unused-export":"warn"}}]}"#,
     );
 
     assert_eq!(planned_export_removals(root), ["cleanupJob", "deadUtil"]);
@@ -1593,7 +1594,7 @@ fn fix_keeps_an_export_whose_override_sets_the_rule_to_warn() {
 
 /// A cache directory is a path in the checkout, so a clone can hold a cache
 /// entry whose content hash matches a source file. A run that writes source
-/// edits must not let such an entry decide what it removes, so `fix --yes`
+/// edits must not let such an entry decide what it removes, so `fix --plan`
 /// analyzes with the cache off: it reads and writes no cache file. A dry run
 /// keeps the cache.
 #[test]
@@ -1618,7 +1619,7 @@ fn fix_that_writes_edits_runs_with_the_cache_off() {
     .unwrap();
     let cache_file = root.join(".fallow/cache.bin");
 
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
     assert!(
         !std::fs::read_to_string(root.join("src/lib.ts"))
@@ -1626,7 +1627,7 @@ fn fix_that_writes_edits_runs_with_the_cache_off() {
             .contains("export const unused"),
         "the fix applies"
     );
-    assert!(!cache_file.exists(), "fix --yes writes no parse cache");
+    assert!(!cache_file.exists(), "fix --plan writes no parse cache");
     assert!(!root.join(".fallow/graph-cache.bin").exists());
 
     let preview = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);

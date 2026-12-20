@@ -148,6 +148,13 @@ invariants in this file.
    dispatch then waits behind it and does not start. Thus, approve or cancel it
    before the publication dispatch.
 
+   Run `node scripts/check-release-crates.mjs`. Trusted publishing cannot
+   create a crate. For each name that the script reports, the maintainer
+   publishes a first version by hand. The maintainer then adds the trusted
+   publisher (`fallow-rs/fallow`, `release.yml`, environment `release`) and
+   requires trusted publishing. `release.yml` runs the same script before it
+   builds or publishes.
+
 4. Derive the semantic-version bump from every commit since the prior release
    unless the user supplied an explicit bump. Confirm a major bump before
    mutating versions unless the user explicitly requested it.
@@ -602,12 +609,76 @@ invariants in this file.
     fails, repair and rerun it without burning a tag. If release creation fails
     after tag push, keep the signed tag, remove only an incomplete draft if one
     exists, and retry release creation. Never recreate or move the signed tag.
-    Update the rolling Action tags from maintainer credentials only after the
-    immutable release is published.
+
+    Then move the rolling Action tag with maintainer credentials.
+
+    - The rolling tag is `v<major>` of the released version. For `v4.0.0` it
+      is `v4`. The first release of a major creates the tag.
+    - A tag of an older major never moves. `v1` and `v3` stay at `v3.59.1`.
+      At the next major, add `refs/tags/v4` to `OLDER_TAGS`.
+    - A branch `v4` can exist next to the tag `v4`. Each command names the
+      full ref, so that it never reads or writes the branch.
+
+    The block uses `VERSION`, `TAG` and `RELEASE_COMMIT` of this release. It
+    stops before the push in these cases:
+
+    - the `release-published.yml` run of this tag and commit is not complete
+      and green;
+    - the commit of the current rolling tag is not an ancestor of
+      `RELEASE_COMMIT`, for example on a retry after a newer release.
+
+    ```bash
+    set -euo pipefail
+    MAJOR_REF="refs/tags/v${VERSION%%.*}"
+    OLDER_TAGS=(refs/tags/v1 refs/tags/v2 refs/tags/v3)
+
+    PUBLISHED_RUN="$(gh run list --repo fallow-rs/fallow \
+      --workflow release-published.yml --event release \
+      --branch "$TAG" --commit "$RELEASE_COMMIT" \
+      --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
+    if [ "$PUBLISHED_RUN" != "completed success" ]; then
+      echo "release-published.yml is not green for ${TAG}: ${PUBLISHED_RUN}" >&2
+      exit 1
+    fi
+
+    RELEASE_OBJECT="$(git rev-parse --verify "refs/tags/${TAG}")"
+    OLDER_BEFORE="$(git ls-remote origin "${OLDER_TAGS[@]}")"
+    PREVIOUS_OBJECT="$(git ls-remote origin "$MAJOR_REF" | cut -f1)"
+
+    if [ -z "$PREVIOUS_OBJECT" ]; then
+      # The first release of a major. Without force, the push fails when the
+      # tag exists.
+      git push origin "refs/tags/${TAG}:${MAJOR_REF}"
+    elif [ "$PREVIOUS_OBJECT" != "$RELEASE_OBJECT" ]; then
+      git fetch --no-tags origin "$MAJOR_REF"
+      if ! git merge-base --is-ancestor "${PREVIOUS_OBJECT}^{commit}" "$RELEASE_COMMIT"; then
+        echo "${MAJOR_REF} is not older than ${TAG}; do not move it" >&2
+        exit 1
+      fi
+      # The lease rejects the push when the tag moved after the read above.
+      git push origin "refs/tags/${TAG}:${MAJOR_REF}" \
+        "--force-with-lease=${MAJOR_REF}:${PREVIOUS_OBJECT}"
+    fi
+
+    REMOTE_OBJECT="$(git ls-remote origin "$MAJOR_REF" | cut -f1)"
+    REMOTE_COMMIT="$(git ls-remote origin "${MAJOR_REF}^{}" | cut -f1)"
+    OLDER_AFTER="$(git ls-remote origin "${OLDER_TAGS[@]}")"
+    if [ "$REMOTE_OBJECT" != "$RELEASE_OBJECT" ] || [ "$REMOTE_COMMIT" != "$RELEASE_COMMIT" ]; then
+      echo "${MAJOR_REF} does not point to the signed tag ${TAG}" >&2
+      exit 1
+    fi
+    if [ "$OLDER_AFTER" != "$OLDER_BEFORE" ]; then
+      echo "a rolling tag of an older major changed" >&2
+      exit 1
+    fi
+    ```
+
+    When the block stops after the push, do not push again. First find who
+    changed the tag.
 
 ## Type-aware bundles
 
-`fallow type-aware setup` installs the type-aware companion for a binary that
+`fallow setup type-aware setup` installs the type-aware companion for a binary that
 did not come from npm. It downloads
 `fallow-type-aware-<platform>-<arch>.tar.gz`, its `.sig` file and its
 `.mldsa65.sig` file from the GitHub release of its own version. The platforms are the Node platforms
@@ -638,7 +709,7 @@ node scripts/type-aware-bundle.mjs --out /tmp/bundles --platform darwin-arm64
 
 A local bundle has no release signature. A debug build with the
 `test-sidecar-key` feature accepts a bundle that the Ed25519 and ML-DSA-65
-keys of the public test seed `[0xAA; 32]` signed, so `fallow type-aware setup --yes --from <file>` can run
+keys of the public test seed `[0xAA; 32]` signed, so `fallow setup type-aware setup --yes --from <file>` can run
 end to end without a release.
 
 ## musl smoke
@@ -754,9 +825,15 @@ The release workflow does these steps:
    build skips LTO through `-Clto=off` and `-Clinker-plugin-lto=no` in its
    rustflags. Do not move this switch into `profile.release.lto`: Cargo hashes
    the profile LTO value into the crate symbol names, and the profile then
-   matches almost no function.
-3. The job runs `scripts/pgo-train.sh`. The script runs `check`, `dupes`, and
-   `health` on each fixture, plus one short `lsp-server` session and one short
+   matches almost no function. The macOS legs link the instrumented binary
+   with `.github/actions/pgo-train/link-keep-unused.sh`, which runs `cc`
+   without `-dead_strip`. The Apple linker otherwise removes each unused
+   function together with its profile record. Crates with `opt-level = "z"`
+   have many unused functions, because rustc shares their generic functions
+   with the crates that use them. Do not use `-Clink-dead-code` for this: it
+   changes the functions that rustc generates.
+3. The job runs `scripts/pgo-train.sh`. The script runs `dead-code`, `duplication`,
+   and `health` on each fixture, plus one short `lsp-server` session and one short
    `mcp-server` session. It merges the raw profiles with the `llvm-profdata`
    of the `llvm-tools` component.
 4. The job uploads the merged profile as the `pgo-profile-<target>`
@@ -783,9 +860,8 @@ The release workflow does these steps:
    functions. Do not count the log of the second build: Cargo prints the
    stored warnings of each fresh crate again. The `fallow`, `fallow-lsp`, and
    `fallow-mcp` binaries link the crates of the first build, so the guard of
-   step 6 is the profile check for them. A local
-   `aarch64-apple-darwin` build that matched had 4%. A build of `fallow-cli`
-   alone with the same profile had 51%.
+   step 6 is the profile check for them. A build that matches has almost no
+   function without a record, on macOS because of the linker script of step 2.
 8. The `build` job fails when a release binary contains the LLVM profiler
    runtime.
 
@@ -929,8 +1005,12 @@ rustup component add llvm-tools
 node benchmarks/download-fixtures.mjs --only preact,fastify,zod,vue-core,svelte
 triple="$(rustc -vV | sed -n 's/^host: //p')"
 mkdir -p target/pgo
-printf "[target.%s]\nrustflags = ['-Cprofile-generate=%s', '-Clto=off', '-Clinker-plugin-lto=no']\n" \
- "$triple" "$PWD/target/pgo-raw" > target/pgo/generate.toml
+linker=""
+case "$triple" in
+  *-apple-darwin) linker=", '-Clinker=$PWD/.github/actions/pgo-train/link-keep-unused.sh'" ;;
+esac
+printf "[target.%s]\nrustflags = ['-Cprofile-generate=%s', '-Clto=off', '-Clinker-plugin-lto=no'%s]\n" \
+ "$triple" "$PWD/target/pgo-raw" "$linker" > target/pgo/generate.toml
 cargo build --release --locked --target "$triple" -p fallow-multicall \
  --target-dir target/pgo-instr --config target/pgo/generate.toml
 scripts/pgo-train.sh "target/pgo-instr/$triple/release/fallow-multicall" \

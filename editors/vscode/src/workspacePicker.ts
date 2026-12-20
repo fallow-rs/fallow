@@ -13,7 +13,7 @@ import {
 } from "./workspacePicker-utils.js";
 import type { WorkspaceQuickPickItem } from "./workspacePicker-utils.js";
 import { setStatusBarWorkspace } from "./statusBar.js";
-import type { WorkspacesOutput } from "./types.js";
+import type { WorkspacesOutput } from "./workspacePicker-utils.js";
 
 export { parseWorkspacesOutput } from "./workspacePicker-utils.js";
 
@@ -25,7 +25,7 @@ export { parseWorkspacesOutput } from "./workspacePicker-utils.js";
 const WORKSPACE_STATE_KEY = "fallow.workspaceScope";
 
 /**
- * The most recent `fallow workspaces` output observed this session. It decides
+ * The most recent `fallow project workspaces` output observed this session. It decides
  * whether the status bar item shows the workspace entry (not on single-package
  * repos, n2). `null` means "not yet probed" and keeps the entry, so it stays
  * reachable until a probe resolves.
@@ -33,7 +33,7 @@ const WORKSPACE_STATE_KEY = "fallow.workspaceScope";
 let lastWorkspacesOutput: WorkspacesOutput | null = null;
 
 /**
- * Per-session cache of `fallow workspaces` output keyed by binary path. The
+ * Per-session cache of `fallow project workspaces` output keyed by binary path. The
  * package list does not change within a session for a given binary, so probe
  * once on first picker open and reuse; a "Refresh" QuickPick entry busts it.
  */
@@ -73,7 +73,7 @@ export const getCachedWorkspacesOutput = (binaryPath: string): WorkspacesOutput 
  * Show the workspace state in the status bar item. A single-package repo (or
  * one whose workspaces could not be listed) gets no workspace entry, since
  * scoping is meaningless there. `null` keeps the entry (the list was not
- * probed, for example on an older CLI). Called after a lazy `fallow workspaces`
+ * probed). Called after a lazy `fallow project workspaces`
  * probe (n2).
  */
 export const applyWorkspaceVisibility = (
@@ -109,7 +109,7 @@ const toQuickPickItems = (rows: ReadonlyArray<WorkspaceQuickPickItem>): Workspac
 
 /**
  * Show the workspace-scope QuickPick and persist the user's choice to
- * `workspaceState`. `loadWorkspaces` performs the (cached) `fallow workspaces`
+ * `workspaceState`. `loadWorkspaces` performs the (cached) `fallow project workspaces`
  * probe; `onScopeChange` is invoked after a real change so the caller can
  * re-render the status bar item and re-run analysis. Returns the chosen scope, or
  * undefined when the user dismissed the picker without changing anything.

@@ -11,7 +11,8 @@ use std::fmt::Write as _;
 
 use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
-use fallow_api::mutation::split_control_run_failure;
+use fallow_mutation_runner::mutation::split_control_run_failure;
+use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
     DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
     MutationCacheOutput, MutationCompletionStatus, MutationInspectOutput, MutationInspectStatus,
@@ -336,6 +337,11 @@ fn summary_line(report: &MutationReport, min_score: Option<f64>) -> String {
         );
     }
     for (label, count) in [
+        ("crash", report.summary.crashes),
+        (
+            "unreliable",
+            counts.flaky.saturating_add(counts.runtime_error),
+        ),
         ("pending", counts.pending),
         ("equivalent", counts.equivalent),
         ("ignored static", report.summary.ignored_static),
@@ -838,6 +844,14 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
             .is_none_or(|section| section.changes.is_empty())
     {
         out.push_str(&no_data_line(&report.scope));
+    } else if counts.total > 0
+        && report.kill_matrix.target_mode != Some(MutationKillMatrixTargetMode::TargetFirst)
+    {
+        let result = headline(counts, &report.summary);
+        // The survivor section has its own heading and count.
+        if !matches!(result, MutationHeadline::Survivors { .. }) {
+            let _ = writeln!(out, "{}", result.text(counts));
+        }
     }
     if let Some(min_score) = min_score {
         write_minimum_line(out, "Minimum score", report.summary.score, min_score);
@@ -876,6 +890,16 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
 /// The lines about the workers, the cache, the resume and the retry scope of
 /// a run.
 fn render_run_facts(out: &mut String, report: &MutationReport, concurrency_source: Option<&str>) {
+    if let Some(audit) = &report.reach_audit {
+        let files = audit.test_files.len();
+        let edges = audit.unplanned_edges.len();
+        let _ = writeln!(
+            out,
+            "Reach audit  {files} test {}  {edges} unplanned {}",
+            plural(files, "file", "files"),
+            plural(edges, "path", "paths")
+        );
+    }
     if let Some(runner) = &report.runner {
         let workers = plural(runner.concurrency, "runner process", "runner processes");
         let _ = match concurrency_source {
@@ -1635,6 +1659,7 @@ pub fn render_plan(plan: &MutationPlanOutput) -> String {
 
 const fn stale_text(reason: MutationStaleReason) -> &'static str {
     match reason {
+        MutationStaleReason::IdEpochMismatch => "the report uses a different mutant ID epoch",
         MutationStaleReason::FileMissing => "the file is missing",
         MutationStaleReason::NoDigest => "the report has no digest for the file",
         MutationStaleReason::SourceChanged => "the file changed after the report",

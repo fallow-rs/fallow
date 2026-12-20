@@ -2,10 +2,11 @@
 //! run through the programmatic API, and the host of the command line makes
 //! that run resolve as the CLI.
 
+use crate::similar_code_cli::SimilarCodeCliInputFlags;
 use std::process::ExitCode;
 
 use crate::cli_args::Command;
-use crate::{DispatchContext, error, mutation_cli, similar_code_cli};
+use crate::{DispatchContext, mutation_cli, similar_code_cli};
 
 /// Run `fallow mutation`.
 pub(super) fn dispatch_mutation_command(
@@ -13,28 +14,22 @@ pub(super) fn dispatch_mutation_command(
     subcommand: Option<mutation_cli::MutationSubcommand>,
     args: mutation_cli::MutationArgs,
 ) -> ExitCode {
-    let cli = dispatch.cli;
-    let workspace_flag = if cli.workspace.is_some() {
-        Some("--workspace")
-    } else if cli.changed_workspaces.is_some() {
-        Some("--changed-workspaces")
-    } else {
-        None
+    #[cfg(not(feature = "mutation"))]
+    let extension = match mutation_cli::installed() {
+        Ok(extension) => extension,
+        Err(error) => {
+            return crate::error::emit_programmatic_error(
+                &error,
+                dispatch.output,
+                dispatch.json_style,
+            );
+        }
     };
-    if let Some(flag) = workspace_flag {
-        return error::emit_input_error_with_style(
-            &format!(
-                "{flag} does not narrow `fallow mutation` yet; pass the workspace directory as a path, for example `fallow mutation packages/app`"
-            ),
-            dispatch.output,
-            dispatch.json_style,
-        );
-    }
-    let config = if matches!(
+    let (config, production) = if matches!(
         subcommand,
-        Some(mutation_cli::MutationSubcommand::Inspect { .. })
+        Some(mutation_cli::MutationSubcommand::Inspect(_))
     ) {
-        fallow_config::MutationConfig::default()
+        (fallow_config::MutationConfig::default(), None)
     } else {
         // The command printed no `loaded config` line before it resolved a run.
         match (DispatchContext {
@@ -43,27 +38,12 @@ pub(super) fn dispatch_mutation_command(
         })
         .resolve_run()
         {
-            Ok(run) => {
-                let mode = match subcommand {
-                    None => Some("mutation"),
-                    Some(mutation_cli::MutationSubcommand::TestRun { .. }) => {
-                        Some("mutation test-run")
-                    }
-                    Some(mutation_cli::MutationSubcommand::VerifyTests) => {
-                        Some("mutation verify-tests")
-                    }
-                    _ => None,
-                };
-                if let Some(command) = mode {
-                    crate::cli_startup::warn_production_env(
-                        dispatch.run_inputs,
-                        &run,
-                        dispatch.quiet,
-                        command,
-                    );
-                }
-                run.config().mutation.clone()
-            }
+            // The signed mutation runner receives a restricted environment.
+            // Pass the same resolved scope to the linked runner and the extension.
+            Ok(run) => (
+                run.config().mutation.clone(),
+                Some(run.production_modes().dead_code),
+            ),
             Err(code) => return code,
         }
     };
@@ -72,16 +52,26 @@ pub(super) fn dispatch_mutation_command(
         command,
     }) = subcommand
     {
-        let input = mutation_input(dispatch, config, *run_args, None);
-        return crate::mutation_test_run::run(&input, &command);
+        let input = mutation_input(dispatch, config, production, *run_args, None);
+        return crate::mutation_test_run::run(
+            &input,
+            &command,
+            #[cfg(not(feature = "mutation"))]
+            &extension,
+        );
     }
-    mutation_cli::run(&mutation_input(dispatch, config, args, subcommand))
+    mutation_cli::run(
+        &mutation_input(dispatch, config, production, args, subcommand),
+        #[cfg(not(feature = "mutation"))]
+        &extension,
+    )
 }
 
 /// The input of `fallow mutation` for the command line of `dispatch`.
 fn mutation_input<'a>(
     dispatch: &DispatchContext<'a>,
     config: fallow_config::MutationConfig,
+    production: Option<bool>,
     args: mutation_cli::MutationArgs,
     subcommand: Option<mutation_cli::MutationSubcommand>,
 ) -> mutation_cli::MutationCliInput<'a> {
@@ -89,10 +79,12 @@ fn mutation_input<'a>(
     mutation_cli::MutationCliInput {
         root: dispatch.root,
         config_path: cli.config.as_deref(),
+        #[cfg(feature = "mutation")]
         root_flag: cli.root.as_deref(),
         output_file: cli.output_file.as_deref(),
         allow_remote_extends: cli.allow_remote_extends,
         no_cache: cli.no_cache,
+        production,
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),
         diff_file: cli.diff_file.as_deref(),
@@ -143,15 +135,17 @@ fn similar_code_input<'a>(
     similar_code_cli::SimilarCodeCliInput {
         root: dispatch.root,
         config_path: cli.config.as_deref(),
-        allow_remote_extends: cli.allow_remote_extends,
-        no_cache: cli.no_cache,
+        flags: fallow_types::flag_set!(SimilarCodeCliInputFlags {
+            ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+            NO_CACHE: cli.no_cache,
+            EXPLAIN: cli.explain,
+            QUIET: dispatch.quiet,
+        }),
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),
         diff_file: cli.diff_file.as_deref(),
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
-        explain: cli.explain,
-        quiet: dispatch.quiet,
         output: dispatch.output,
         json_style: dispatch.json_style,
         threshold,
@@ -183,13 +177,18 @@ mod tests {
         crate::run_inputs::command_run_inputs(cli, env).expect("the command loads a config")
     }
 
-    fn context<'a>(cli: &'a Cli, inputs: &'a RunInputs) -> DispatchContext<'a> {
+    fn context<'a>(
+        run: &'a crate::run_facts::TelemetryRun,
+        cli: &'a Cli,
+        inputs: &'a RunInputs,
+    ) -> DispatchContext<'a> {
         DispatchContext {
+            run,
             cli,
             root: Path::new("/repo"),
             output: fallow_config::OutputFormat::Json,
             quiet: true,
-            fail_on_issues: false,
+            fail_on_findings: false,
             json_style: crate::json_style::JsonStyle::default(),
             threads: 1,
             tolerance: crate::regression::Tolerance::Absolute(0),
@@ -212,11 +211,13 @@ mod tests {
         let Some(Command::Mutation { subcommand, args }) = cli.command.take() else {
             unreachable!("the argv names the mutation command");
         };
-        let dispatch = context(&cli, &run_inputs);
+        let run = crate::run_facts::test_run(&cli);
+        let dispatch = context(&run, &cli, &run_inputs);
         let input = mutation_input(
             &dispatch,
             fallow_config::MutationConfig::default(),
-            args,
+            None,
+            *args,
             subcommand,
         );
         assert_cli_host(input.host);
@@ -227,7 +228,8 @@ mod tests {
         let mut cli = Cli::try_parse_from(["fallow", "similar-code"]).expect("argv parses");
         let run_inputs = inputs(&cli);
         let command = cli.command.take().expect("the argv names a command");
-        let dispatch = context(&cli, &run_inputs);
+        let run = crate::run_facts::test_run(&cli);
+        let dispatch = context(&run, &cli, &run_inputs);
         assert_cli_host(similar_code_input(&dispatch, command, None).host);
     }
 }

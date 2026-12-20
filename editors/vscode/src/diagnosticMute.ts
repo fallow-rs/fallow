@@ -45,7 +45,7 @@ const muteScopeTooltip = (filter: DiagnosticFilter): vscode.MarkdownString => {
     lines.push("All Fallow findings visible.");
   }
   lines.push("");
-  lines.push("Local view filter only. CI and `fallow check` still report every finding.");
+  lines.push("Local view filter only. CI and `fallow dead-code` still report every finding.");
   lines.push("To disable a rule project-wide, edit your fallow config.");
   const md = new vscode.MarkdownString(lines.join("\n"));
   md.isTrusted = false;
@@ -196,7 +196,7 @@ const showManageQuickPick = async (filter: DiagnosticFilter): Promise<void> => {
 const updateContextKey = (filter: DiagnosticFilter): void => {
   void vscode.commands.executeCommand(
     "setContext",
-    "fallow.duplicatesMuted",
+    "fallow.duplicationMuted",
     filter.isCategoryMuted(DUPLICATE_CODE) || filter.isMutedAll(),
   );
   void vscode.commands.executeCommand(
@@ -258,7 +258,7 @@ export const registerDiagnosticMuteUi = (
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand("fallow.toggleMuteDuplicates", () => {
+    vscode.commands.registerCommand("fallow.toggleMuteDuplication", () => {
       const nowMuted = filter.toggleCategory(DUPLICATE_CODE);
       void vscode.window.setStatusBarMessage(
         nowMuted

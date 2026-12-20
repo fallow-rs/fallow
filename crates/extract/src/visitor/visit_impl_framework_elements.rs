@@ -1,6 +1,7 @@
 //! Lit custom elements and Angular component selectors, templates and members.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
     /// Record a Lit `@customElement('tag')` class as a side-effect registration
@@ -23,7 +24,7 @@ impl<'a> ModuleInfoExtractor {
             );
         } else if let Some(export) = self.exports.last()
             && matches!(export.name, crate::ExportName::Default)
-            && export.local_name.is_none()
+            && export.local_name().is_none()
         {
             let export_index = self.exports.len() - 1;
             self.record_lit_custom_element_candidate(
@@ -67,31 +68,21 @@ impl<'a> ModuleInfoExtractor {
         meta: &crate::visitor::helpers::AngularComponentMetadata,
     ) {
         if let Some(ref template_url) = meta.template_url {
-            self.imports.push(ImportInfo {
-                source: normalize_asset_url(template_url),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            });
-            self.has_angular_component_template_url = true;
+            self.push_import(ImportInfo::new(
+                normalize_asset_url(template_url),
+                ImportedName::SideEffect,
+                String::new(),
+            ));
+            self.flags = self
+                .flags
+                .with(VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL);
         }
         for style_url in &meta.style_urls {
-            self.imports.push(ImportInfo {
-                source: normalize_asset_url(style_url),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            });
+            self.push_import(ImportInfo::new(
+                normalize_asset_url(style_url),
+                ImportedName::SideEffect,
+                String::new(),
+            ));
         }
     }
 
@@ -111,7 +102,7 @@ impl<'a> ModuleInfoExtractor {
         // `*ngComponentOutlet` dynamically renders a component from a non-literal
         // class reference; abstain project-wide.
         if template.contains("ngComponentOutlet") {
-            self.has_dynamic_component_render = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_COMPONENT_RENDER);
         }
 
         // Type `@for` / `*ngFor` loop variables over a component field typed as an

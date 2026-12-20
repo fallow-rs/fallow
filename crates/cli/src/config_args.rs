@@ -1,20 +1,24 @@
-//! Arguments of the `fallow config` subcommand.
+//! Arguments of the `fallow config show` subcommand.
 
 use clap::{Args, ValueEnum};
 
 use crate::AnalysisKind;
 
-/// The flags of `fallow config`.
+/// The flags of `fallow config show`.
 #[derive(Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "clap needs one field per command line flag"
+)]
 pub struct ConfigArgs {
     /// Print only the config file path (one line, no JSON)
     #[arg(long, help_heading = "Output")]
     pub path: bool,
 
-    /// Print each decision of a run and its cause as JSON: for each analysis
-    /// whether it runs and its production mode, and the run settings, each
-    /// with the flag, environment variable, config key or default that gave
-    /// it. Environment variables show by name only.
+    /// Print each decision of a run and its source as JSON, including the
+    /// selected analyses, production modes, `settings.type_aware_require`
+    /// and `settings.type_aware_projects`. Environment variables show by name only.
+    /// Invalid type-aware settings that the run reads cause exit code 2.
     #[arg(long, conflicts_with = "path", help_heading = "Output")]
     pub resolved: bool,
 
@@ -29,22 +33,20 @@ pub struct ConfigArgs {
     )]
     pub for_command: Option<ForCommand>,
 
-    /// With `--resolved`: run only these analyses, as `--only` of the bare
+    /// With `--resolved`: run only these analyses, as `--only-analyses` of the bare
     /// run or of `fallow audit` does.
     #[arg(
-        long,
-        visible_alias = "only-analyses",
+        long = "only-analyses",
         value_delimiter = ',',
         requires = "resolved",
         help_heading = "Run"
     )]
     pub only: Vec<AnalysisKind>,
 
-    /// With `--resolved`: skip these analyses, as `--skip` of the bare run or
+    /// With `--resolved`: skip these analyses, as `--skip-analyses` of the bare run or
     /// of `fallow audit` does.
     #[arg(
-        long,
-        visible_alias = "skip-analyses",
+        long = "skip-analyses",
         value_delimiter = ',',
         requires = "resolved",
         conflicts_with = "only",
@@ -69,11 +71,15 @@ pub struct ConfigArgs {
     pub production_health: bool,
 
     /// With `--resolved`: run duplication analysis in production mode.
-    #[arg(long = "production-dupes", requires = "resolved", help_heading = "Run")]
-    pub production_dupes: bool,
+    #[arg(
+        long = "production-duplication",
+        requires = "resolved",
+        help_heading = "Run"
+    )]
+    pub production_duplication: bool,
 }
 
-/// The command whose rules `fallow config --resolved` applies.
+/// The command whose rules `fallow config show --resolved` applies.
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ForCommand {
     /// The bare `fallow` run.
@@ -82,8 +88,8 @@ pub enum ForCommand {
     Audit,
     /// `fallow dead-code`.
     DeadCode,
-    /// `fallow dupes`.
-    Dupes,
+    /// `fallow duplication`.
+    Duplication,
     /// `fallow health`.
     Health,
 }

@@ -11,8 +11,8 @@ const MIRI_LEGACY_BUDGET = 2400;
 // CI Check slot covers two 30-minute jobs: Check and Lint and contracts.
 const SLOT_CREDITS = new Map([
   ["ci.yml/check", 180],
-  ["release-validation.yml/drift-full", 210],
-  ["release.yml/drift-full", 210],
+  ["release-validation.yml/drift-full", 270],
+  ["release.yml/drift-full", 270],
 ]);
 const HEAVY_KEYS = "allocations,budgetCredits,month,priorReservedCredits";
 const WINDOW_KEYS = "firstRunNumber,job,slots,workflow";

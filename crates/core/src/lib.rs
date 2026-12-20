@@ -1,6 +1,6 @@
 //! fallow-core is the internal implementation crate behind the `fallow`
 //! analyzer. External embedders should consume the curated programmatic
-//! surface at `fallow_api` (e.g. `run_dead_code`,
+//! surface at `fallow_engine::programmatic` (e.g. `run_dead_code`,
 //! `run_boundary_violations`, `run_duplication`, `run_health`). The typed
 //! `run_*` functions are the primary embedder contract; serialize typed output
 //! with the matching `serialize_*_programmatic_json` helper only at a protocol
@@ -48,6 +48,9 @@ mod resolution_inputs;
 pub mod results;
 mod script_entries;
 pub(crate) mod scripts;
+/// Keeps a workspace scan alive for the snapshot isolation test.
+#[doc(hidden)]
+pub use scripts::BinScanGuard;
 /// Public hook for the fuzz harness (fuzz/fuzz_targets/fuzz_scripts.rs) only;
 /// not a supported API. The module itself stays crate-private.
 #[doc(hidden)]
@@ -199,6 +202,7 @@ pub struct DeadCodeBackendPrelude<'a> {
     plugin_result: plugins::AggregatedPluginResult,
     plugins_ms: f64,
     scripts_ms: f64,
+    _canonical_dir_pass: fallow_io::canonical_cache::CanonicalDirPass,
 }
 
 impl DeadCodeBackendPrelude<'_> {
@@ -520,6 +524,7 @@ fn build_analysis_graph_timed(
     });
     let bins = &input.plugin_result.dependency_binaries;
     credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
+    graph.set_no_discovered_symlinks(!input.discovered_symlinks.has_symlinks());
     TimedGraph {
         graph,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
@@ -590,7 +595,7 @@ fn record_unreadable_auto_import_reads(
     plugin_result: &plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
 ) {
-    if !config.auto_imports
+    if !config.auto_imports()
         || plugin_result.auto_imports.is_empty()
         || !plugin_result
             .active_plugins
@@ -639,7 +644,7 @@ struct BuildAnalysisGraphInput<'a> {
 /// time. The cache is gated on `config.no_cache` and is a strict performance
 /// optimization: a cache hit produces identical analysis results.
 fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::ModuleGraph {
-    let caching_enabled = !input.config.no_cache;
+    let caching_enabled = !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
         build_graph_cache_manifest(&GraphCacheManifestInput {
             config: input.config,
@@ -827,7 +832,7 @@ fn analyze_root_scripts(
     let pkg_scripts = root_pkg
         .and_then(|pkg| pkg.scripts.clone())
         .unwrap_or_default();
-    let mut scripts_to_analyze = if config.production {
+    let mut scripts_to_analyze = if config.production() {
         scripts::filter_production_scripts(&pkg_scripts)
     } else {
         pkg_scripts.clone()
@@ -835,7 +840,7 @@ fn analyze_root_scripts(
     scripts_to_analyze.extend(scripts::config_task_scripts(
         &config.root,
         "",
-        config.production,
+        config.production(),
     ));
     if scripts_to_analyze.is_empty() {
         return;
@@ -915,7 +920,7 @@ fn analyze_one_workspace_scripts(
 ) -> WsScriptOut {
     let ws_prefix = workspace_prefix(&config.root, &ws.root);
     let ws_scripts = ws_pkg.scripts.clone().unwrap_or_default();
-    let mut scripts_to_analyze = if config.production {
+    let mut scripts_to_analyze = if config.production() {
         scripts::filter_production_scripts(&ws_scripts)
     } else {
         ws_scripts.clone()
@@ -923,7 +928,7 @@ fn analyze_one_workspace_scripts(
     scripts_to_analyze.extend(scripts::config_task_scripts(
         &ws.root,
         &ws_prefix,
-        config.production,
+        config.production(),
     ));
     if scripts_to_analyze.is_empty() {
         return Default::default();
@@ -975,7 +980,7 @@ fn analyze_one_workspace_scripts(
 fn discover_all_entry_points(
     input: DiscoverAllEntryPointsInput<'_>,
 ) -> (discover::CategorizedEntryPoints, EntryPointSpans) {
-    let _listings = discover::project_read::ListingScope::open();
+    let _listings = discover::project_read::ListingScope::enter();
     let mut spans = EntryPointSpans::default();
     let mut mark = Instant::now();
     let mut entry_points = discover::CategorizedEntryPoints::default();
@@ -1116,7 +1121,7 @@ fn run_plugins(
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
     let registry = plugins::PluginRegistry::for_config(config);
     let mut file_paths: Vec<_> = files.iter().map(|f| f.path.clone()).collect();
-    let candidate_index = (!config.production).then(|| {
+    let candidate_index = (!config.production()).then(|| {
         plugins::registry::ConfigCandidateIndex::for_project(
             config,
             &mut file_paths,
@@ -1207,7 +1212,7 @@ fn run_root_plugins(
                 &config.root,
                 file_paths,
                 &root_config_search_root_refs,
-                config.production,
+                config.production(),
                 candidate_index,
             )
             .map_err(|errors| {
@@ -1248,7 +1253,7 @@ fn run_workspace_plugins(
                     precompiled_config_matchers: &precompiled_matchers,
                     relative_files,
                     skip_config_plugins: &root.active_plugins,
-                    production_mode: config.production,
+                    production_mode: config.production(),
                     candidate_index,
                 }) {
                     Ok(result) => result,
@@ -1297,7 +1302,7 @@ fn gate_auto_import_entry_patterns(
     config: &ResolvedConfig,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) {
-    if !config.auto_imports {
+    if !config.auto_imports() {
         return;
     }
     if !result.active_plugins.iter().any(|name| name == "nuxt") {
@@ -1463,6 +1468,7 @@ mod tests {
     };
     use crate::graph_cache_key::{plugin_config_hash, resolver_options_hash};
     use crate::test_config::default_config;
+    use fallow_config::ResolvedConfigFlags;
     use std::path::{Path, PathBuf};
 
     use fallow_config::{AutoImportKind, AutoImportRule};
@@ -1579,7 +1585,7 @@ mod tests {
             true,
             None,
         );
-        assert!(resolved.auto_imports, "the gate only runs when opted in");
+        assert!(resolved.auto_imports(), "the gate only runs when opted in");
         gate_auto_import_entry_patterns(result, &resolved, &[]);
     }
 
@@ -1879,8 +1885,8 @@ mod tests {
 
     fn session_config(root: &Path) -> fallow_config::ResolvedConfig {
         let mut config = default_config(root);
-        config.no_cache = true;
-        config.quiet = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config.runtime.with(ResolvedConfigFlags::QUIET);
         config
     }
 

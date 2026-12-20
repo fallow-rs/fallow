@@ -7,7 +7,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use std::fs;
 use tempfile::TempDir;
 
@@ -31,7 +31,7 @@ struct AuditRun {
 }
 
 /// Commit a fixture with the given `.fallowrc.json` text, apply `change`, and
-/// run `fallow audit --only dupes` against the commit under `gate`.
+/// run `fallow audit --only-analyses duplication` against the commit under `gate`.
 fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
     let tmp = TempDir::new().expect("failed to create temp dir");
     let root = tmp.path();
@@ -71,8 +71,8 @@ fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
         "HEAD",
         "--gate",
         gate,
-        "--only",
-        "dupes",
+        "--only-analyses",
+        "duplication",
         "--no-cache",
         "--format",
         "json",
@@ -86,7 +86,7 @@ fn audit(config: Option<&str>, change: Change, gate: &str) -> AuditRun {
     );
     AuditRun {
         code: output.code,
-        json: parse_json(&output),
+        json: parse_analysis(&output),
     }
 }
 
@@ -184,7 +184,7 @@ fn override_on_any_instance_file_sets_the_group_severity() {
 
 #[test]
 fn threshold_still_fails_when_the_rule_is_off() {
-    let config = r#"{"rules":{"introduced-clone-group":"off"},"duplicates":{"threshold":1.0}}"#;
+    let config = r#"{"rules":{"introduced-clone-group":"off"},"duplication":{"threshold":1.0}}"#;
     let run = audit(Some(config), Change::Copy, "new-only");
     assert_verdict(&run, "fail", 1);
 }

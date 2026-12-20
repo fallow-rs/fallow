@@ -31,9 +31,9 @@ use super::token_stream::{ExactKind, ExactTokens};
 use super::tokenize::FileTokens;
 use super::types::{DuplicationReport, DuplicationStats};
 use super::{TokenDetail, TokenizedFile};
-use crate::duplicates::CorpusTotals;
+use crate::duplication::CorpusTotals;
 
-const ROLLING_DETECTOR_ENV: &str = "FALLOW_DUPES_ROLLING";
+const ROLLING_DETECTOR_ENV: &str = "FALLOW_DUPLICATION_ROLLING";
 const ROLLING_BOUNDARY_FALLBACK_FILE_RATIO: f64 = 0.20;
 
 /// Data for a single file being analyzed.
@@ -43,6 +43,7 @@ struct FileData {
     hashed_tokens: Vec<HashedToken>,
     file_tokens: FileTokens,
     exact: Option<ExactTokens>,
+    source_digest: Option<super::SourceDigest>,
 }
 
 impl FileData {
@@ -75,6 +76,7 @@ impl From<(PathBuf, Vec<HashedToken>, FileTokens)> for FileData {
             hashed_tokens,
             file_tokens,
             exact: None,
+            source_digest: None,
         }
     }
 }
@@ -174,6 +176,7 @@ impl CloneDetector {
                     hashed_tokens: file.hashed_tokens,
                     file_tokens: file.file_tokens,
                     exact,
+                    source_digest: file.source_digest,
                 }
             })
             .collect();
@@ -277,10 +280,10 @@ impl CloneDetector {
 
         let t0 = std::time::Instant::now();
         // The pipeline sets the family count after it groups the families.
-        let stats = crate::duplicates::duplication_stats(
+        let stats = crate::duplication::duplication_stats(
             &clone_groups,
             totals,
-            crate::duplicates::CarriedCounters::default(),
+            crate::duplication::CarriedCounters::default(),
         );
         let stats_time = t0.elapsed();
         tracing::debug!(elapsed_us = stats_time.as_micros(), "step7_compute_stats");
@@ -301,6 +304,7 @@ impl CloneDetector {
 
         DuplicationReport {
             clone_groups,
+            near_clone_groups: Vec::new(),
             clone_families: vec![], // Populated by the caller after suppression filtering
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -506,6 +510,7 @@ fn trace_clone_detection_complete(
 const fn empty_report(totals: CorpusTotals) -> DuplicationReport {
     DuplicationReport {
         clone_groups: Vec::new(),
+        near_clone_groups: Vec::new(),
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),

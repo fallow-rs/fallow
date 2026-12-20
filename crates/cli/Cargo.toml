@@ -17,56 +17,29 @@ name = "fallow"
 path = "src/main.rs"
 
 [[bin]]
-name = "stub_sidecar"
-path = "src/bin/stub_sidecar.rs"
-required-features = ["test-sidecar-key"]
-
-[[bin]]
 name = "fallow-schema-emit"
 path = "src/bin/schema_emit.rs"
 required-features = ["schema-emit"]
 
-# These targets sign a stub sidecar with the test keys and hold no test
-# without the feature. A named `--test` run without the feature fails, and a
-# workspace run skips them.
-[[test]]
-name = "runtime_coverage_tests"
-path = "tests/runtime_coverage_tests.rs"
-required-features = ["test-sidecar-key"]
-
-[[test]]
-name = "audit_brief_runtime_focus_tests"
-path = "tests/audit_brief_runtime_focus_tests.rs"
-required-features = ["test-sidecar-key"]
+[[example]]
+name = "mutation-extension-host"
+path = "tests/common/mutation_extension_host.rs"
 
 [features]
 # Keep the default feature sets identical in CLI and workspace builds.
-default = ["viz", "network", "coverage", "fallow-api/default", "fallow-engine/default"]
-# Match the Tokio feature of fallow-mcp in default workspace builds.
-network = [
-    "dep:ureq", "dep:rustls", "dep:http", "dep:httparse",
-    "dep:flate2", "dep:semver",
-    "fallow-engine/remote-extends", "fallow-api/remote-extends",
-    "fallow-api/release-signatures", "fallow-process/tokio",
-]
+mutation = ["dep:fallow-mutation-runner", "dep:fallow-mutation", "fallow-type-aware/mutation", "fallow-engine/mutation"]
+default = ["mutation", "viz", "connect", "coverage", "fallow-engine/default"]
+connect = ["dep:fallow-connect", "fallow-engine/remote-extends", "fallow-engine/release-signatures"]
+network = ["connect"]
 # Runtime coverage uses the network client for licenses and cloud uploads.
-coverage = [
-    "network", "fallow-api/coverage", "fallow-engine/coverage",
-    "dep:fallow-v8-coverage", "dep:fallow-cov-protocol", "dep:oxc_coverage_instrument",
-    "dep:srcmap-sourcemap", "dep:ed25519-dalek", "dep:fallow-license", "dep:httpdate",
-]
-viz = ["dep:open"]
-# Test-only feature that swaps the sidecar binary-signing verify key and the
-# license JWT verify key for deterministic keypairs derived from fixed seeds.
-# Used by the end-to-end runtime-coverage integration tests. MUST NOT be
-# enabled in release builds; a compile_error! at
-# crates/cli/src/health/coverage.rs guards against that.
-test-sidecar-key = ["coverage", "dep:ml-dsa"]
-# Library feature that enables `JsonSchema` derives across the API, output, and
+coverage = ["connect", "dep:fallow-coverage-runner", "fallow-engine/coverage"]
+viz = ["fallow-viz/default"]
+test-sidecar-key = ["coverage", "fallow-coverage-runner/test-sidecar-key"]
+# Library feature that enables `JsonSchema` derives across the engine, output, and
 # base type crates so the schema-emit binary can derive one document covering
 # the complete output contract. Non-schema builds pay zero compile cost because
 # every derive is gated behind `#[cfg_attr(feature = "schema", ...)]`.
-schema = ["dep:schemars", "fallow-config/schema", "fallow-api/schema", "fallow-output/schema", "fallow-types/schema"]
+schema = ["dep:schemars", "fallow-config/schema", "fallow-engine/schema", "fallow-output/schema", "fallow-types/schema"]
 # Build-only feature that enables the `fallow-schema-emit` binary, which
 # regenerates `docs/output-schema.json` from the Rust source of truth. Pulls in
 # schemars across the workspace via the per-crate `schema` features. Not part
@@ -78,21 +51,21 @@ schema-emit = [
 ]
 
 [dependencies]
-fallow-api = { workspace = true, default-features = false }
-fallow-engine = { workspace = true, default-features = false }
+fallow-coverage-runner = { workspace = true, optional = true }
+fallow-connect = { workspace = true, optional = true }
+fallow-similar = { workspace = true }
+fallow-type-aware = { workspace = true }
+fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
 fallow-io = { workspace = true }
-fallow-mutation = { workspace = true }
+fallow-mutation-runner = { workspace = true, optional = true }
+fallow-mutation = { workspace = true, optional = true }
 fallow-config = { workspace = true }
-fallow-output = { workspace = true }
-fallow-process = { workspace = true }
+fallow-output = { workspace = true, features = ["host-color", "text-diff"] }
+fallow-process = { workspace = true, features = ["extension"] }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }
-fallow-v8-coverage = { version = "3.59.1", path = "../v8-coverage", optional = true }
-fallow-cov-protocol = { version = "0.9", optional = true }
-fallow-license = { version = "3.59.1", path = "../license", optional = true }
-ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
-ml-dsa = { workspace = true, optional = true }
 clap = { workspace = true }
+clap_lex = "1.1"
 dunce = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }
@@ -102,8 +75,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }
-flate2 = { workspace = true, optional = true }
-semver = { workspace = true, optional = true }
 bitcode = { workspace = true }
 jsonc-parser = { workspace = true }
 tracing = { workspace = true }
@@ -111,18 +82,10 @@ tracing-subscriber = { workspace = true }
 notify = { workspace = true }
 rayon = { workspace = true }
 tempfile = { workspace = true }
-miette = { workspace = true, features = ["fancy"] }
 rustc-hash = { workspace = true }
-open = { workspace = true, optional = true }
-oxc_coverage_instrument = { workspace = true, optional = true }
-srcmap-sourcemap = { version = "0.6.0", optional = true }
-httpdate = { workspace = true, optional = true }
-rustls = { workspace = true, optional = true }
-ureq = { workspace = true, optional = true }
-http = { version = "1", optional = true }
+fallow-viz = { version = "3.59.1", path = "../viz", default-features = false }
 xxhash-rust = { workspace = true }
 sha2 = { workspace = true }
-similar = { version = "3", default-features = false, features = ["text"] }
 
 # The output schema generator calls schemars directly.
 schemars = { workspace = true, optional = true }
@@ -132,13 +95,15 @@ schemars = { workspace = true, optional = true }
 # feature sets, and each switch rebuilds the dependents.
 # The cargo-fallow rule `feature-unification-drift` fails when a feature is missing here.
 hashbrown = { version = "0.17", features = ["default"] }
-httparse = { version = "1", features = ["std"], optional = true }
 mimalloc = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 rustix = { workspace = true }
 signal-hook = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true }
@@ -154,6 +119,10 @@ path = "src/lib.rs"
 doctest = false
 
 [dev-dependencies]
+similar = { version = "3", default-features = false, features = ["text"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+# Decode captured coverage uploads in integration fixtures.
+flate2.workspace = true
 semver = { workspace = true }
 oxc_allocator = { workspace = true }
 oxc_ast = { workspace = true }
@@ -163,6 +132,8 @@ oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
 # The permutation oracle runs the test build of the binary with the hook on.
 fallow-config = { workspace = true, features = ["permutation-hook"] }
+# The report writer lives in a dependency, where CLI tests do not set cfg(test).
+fallow-output = { workspace = true, features = ["testing"] }
 # The run parity matrix harness.
 fallow-engine = { workspace = true, default-features = false, features = ["testing"] }
 insta = { workspace = true }
@@ -171,18 +142,11 @@ fallow-types = { workspace = true }
 proptest = { workspace = true }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "3", features = ["full", "visit"] }
-base64 = "0.23"
-httpdate = { workspace = true }
-ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
-ml-dsa = { workspace = true }
-fallow-cov-protocol = "0.9"
 url = "2"
 
 [package.metadata.fallow.deps]
 ignored = [
     "hashbrown",    # feature-only dep: unifies features with a workspace build
-    "httparse",     # feature-only dep: unifies features with a workspace build
-    "miette",       # feature-only dep: activates fancy rendering for fallow-config's miette::Report
 ]
 
 [lints]

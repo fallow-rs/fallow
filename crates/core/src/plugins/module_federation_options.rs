@@ -292,12 +292,14 @@ fn resolve_module_options(
     let Some((module_path, source)) = config_parser::resolve_sibling_module(path, specifier) else {
         return record_unreadable_import(false, options);
     };
-    let resolved = config_parser::extract_from_source(&source, &module_path, |module| {
-        let init = match export_name {
-            Some(name) => config_parser::find_exported_init(module, Some(name))?,
-            None => config_parser::find_module_export_expression(module)?,
-        };
-        resolve_options_init(module, &module_path, init, depth + 1, options, memo).then_some(())
+    let resolved = config_parser::ParsedConfigAst::with(&source, &module_path, |ast| {
+        ast.read(|module| {
+            let init = match export_name {
+                Some(name) => config_parser::find_exported_init(module, Some(name))?,
+                None => config_parser::find_module_export_expression(module)?,
+            };
+            resolve_options_init(module, &module_path, init, depth + 1, options, memo).then_some(())
+        })
     })
     .is_some();
     record_unreadable_import(resolved, options)

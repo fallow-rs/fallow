@@ -19,7 +19,7 @@
 //!   reason.
 //!
 //! The walk is bounded and cycle-safe. A parent that is missing, does not
-//! parse, is part of a cycle, or is over a limit adds a [`TsconfigExtendsIssue`]
+//! parse, is part of a cycle, or is over a limit adds a [`TsconfigExtendsFinding`]
 //! and contributes nothing. The other parents still apply, as in TypeScript,
 //! which reports the error and keeps the rest of the chain.
 
@@ -98,7 +98,7 @@ impl TsconfigFileSet {
 /// A problem in the `extends` chain. The config that has the problem
 /// contributes nothing to the merged settings.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum TsconfigExtendsIssue {
+pub enum TsconfigExtendsFinding {
     /// An `extends` specifier of `config` does not resolve to a file.
     Missing {
         /// The config that holds the specifier.
@@ -168,7 +168,7 @@ impl MergedTsconfig {
     /// Read the config at `config_path` and its `extends` chain.
     ///
     /// Returns `None` when `config_path` does not read or parse. A problem in
-    /// a parent is in [`Self::issues`].
+    /// a parent is in [`Self::findings`].
     #[must_use]
     pub fn read(config_path: &Path) -> Option<Self> {
         ExtendsWalk::new().read(config_path, None)
@@ -336,7 +336,7 @@ impl MergedTsconfig {
 
     /// The problems of the `extends` chain, in walk order.
     #[must_use]
-    pub fn issues(&self) -> &[TsconfigExtendsIssue] {
+    pub fn findings(&self) -> &[TsconfigExtendsFinding] {
         &self.merged.issues
     }
 
@@ -353,7 +353,7 @@ impl MergedTsconfig {
         self.merged
             .issues
             .iter()
-            .any(|issue| matches!(issue, TsconfigExtendsIssue::Malformed(_)))
+            .any(|issue| matches!(issue, TsconfigExtendsFinding::Malformed(_)))
     }
 }
 
@@ -366,14 +366,14 @@ struct Merged {
     open_options: FxHashSet<String>,
     file_sets: FxHashMap<&'static str, TsconfigValue>,
     extended_configs: Vec<PathBuf>,
-    issues: Vec<TsconfigExtendsIssue>,
-    seen_issues: FxHashSet<TsconfigExtendsIssue>,
+    issues: Vec<TsconfigExtendsFinding>,
+    seen_findings: FxHashSet<TsconfigExtendsFinding>,
 }
 
 impl Merged {
-    fn with_issue(issue: TsconfigExtendsIssue) -> Self {
+    fn with_finding(issue: TsconfigExtendsFinding) -> Self {
         let mut merged = Self::default();
-        merged.push_issue(issue);
+        merged.push_finding(issue);
         merged
     }
 
@@ -397,7 +397,7 @@ impl Merged {
             }
         }
         for issue in &parent.issues {
-            self.push_issue(issue.clone());
+            self.push_finding(issue.clone());
         }
     }
 
@@ -417,8 +417,8 @@ impl Merged {
     /// Add an issue once. Two parents can share an ancestor with a problem,
     /// and without this check a lattice of shared parents would copy the
     /// issue once for each path through the lattice.
-    fn push_issue(&mut self, issue: TsconfigExtendsIssue) {
-        if self.seen_issues.insert(issue.clone()) {
+    fn push_finding(&mut self, issue: TsconfigExtendsFinding) {
+        if self.seen_findings.insert(issue.clone()) {
             self.issues.push(issue);
         }
     }
@@ -429,7 +429,7 @@ impl Merged {
         self.issues.iter().any(|issue| {
             matches!(
                 issue,
-                TsconfigExtendsIssue::Cycle(_) | TsconfigExtendsIssue::Limit(_)
+                TsconfigExtendsFinding::Cycle(_) | TsconfigExtendsFinding::Limit(_)
             )
         })
     }
@@ -447,7 +447,7 @@ fn parse_source(source: &str) -> Option<serde_json::Value> {
 /// [`MAX_EXTENDS_ENTRIES`] `extends` entries for each root config, and all
 /// root configs of one walk together stop at [`PROJECT_BUDGET_ROOTS`] of
 /// these budgets. A config over a limit adds a
-/// [`TsconfigExtendsIssue::Limit`], so an untrusted repository cannot make the
+/// [`TsconfigExtendsFinding::Limit`], so an untrusted repository cannot make the
 /// walk read an unbounded number of files.
 pub(super) struct ExtendsWalk<'a> {
     /// The canonical configs on the current `extends` path, to detect a cycle.
@@ -562,26 +562,26 @@ impl ExtendsWalk<'_> {
     /// The merged settings of `config_path` and the height of its `extends`
     /// tree. A config without `extends` has height 1.
     fn merge(&mut self, config_path: &Path, depth: usize) -> (Arc<Merged>, usize) {
-        let issue = |issue: fn(PathBuf) -> TsconfigExtendsIssue| {
+        let issue = |issue: fn(PathBuf) -> TsconfigExtendsFinding| {
             (
-                Arc::new(Merged::with_issue(issue(config_path.to_path_buf()))),
+                Arc::new(Merged::with_finding(issue(config_path.to_path_buf()))),
                 0,
             )
         };
         if depth >= MAX_EXTENDS_DEPTH {
-            return issue(TsconfigExtendsIssue::Limit);
+            return issue(TsconfigExtendsFinding::Limit);
         }
         if let Some((merged, height)) = self.resolved.get(config_path) {
             // A deeper path to a finished config can still exceed the depth limit.
             if depth + height <= MAX_EXTENDS_DEPTH {
                 return (Arc::clone(merged), *height);
             }
-            return issue(TsconfigExtendsIssue::Limit);
+            return issue(TsconfigExtendsFinding::Limit);
         }
-        let identity =
-            dunce::canonicalize(config_path).unwrap_or_else(|_| config_path.to_path_buf());
+        let identity = fallow_io::canonical_cache::canonicalize(config_path)
+            .unwrap_or_else(|_| config_path.to_path_buf());
         if !self.in_progress.insert(identity.clone()) {
-            return issue(TsconfigExtendsIssue::Cycle);
+            return issue(TsconfigExtendsFinding::Cycle);
         }
         if !self.reads.take() {
             self.in_progress.remove(&identity);
@@ -590,7 +590,7 @@ impl ExtendsWalk<'_> {
                 limit = MAX_EXTENDS_READS,
                 "tsconfig extends walk reads too many configs; ignoring the rest of the chain"
             );
-            return issue(TsconfigExtendsIssue::Limit);
+            return issue(TsconfigExtendsFinding::Limit);
         }
         let (merged, height) = self.parse(config_path, depth);
         self.in_progress.remove(&identity);
@@ -605,7 +605,7 @@ impl ExtendsWalk<'_> {
     fn parse(&mut self, config_path: &Path, depth: usize) -> (Merged, usize) {
         let Some(value) = self.source(config_path) else {
             return (
-                Merged::with_issue(TsconfigExtendsIssue::Malformed(config_path.to_path_buf())),
+                Merged::with_finding(TsconfigExtendsFinding::Malformed(config_path.to_path_buf())),
                 0,
             );
         };
@@ -616,14 +616,14 @@ impl ExtendsWalk<'_> {
             Some(serde_json::Value::Array(items)) => {
                 if items.iter().any(|item| !item.is_string()) {
                     invalid_entry = true;
-                    merged.push_issue(TsconfigExtendsIssue::InvalidExtends(
+                    merged.push_finding(TsconfigExtendsFinding::InvalidExtends(
                         config_path.to_path_buf(),
                     ));
                 }
                 items.iter().filter_map(serde_json::Value::as_str).collect()
             }
             Some(_) => {
-                merged.push_issue(TsconfigExtendsIssue::InvalidExtends(
+                merged.push_finding(TsconfigExtendsFinding::InvalidExtends(
                     config_path.to_path_buf(),
                 ));
                 Vec::new()
@@ -664,7 +664,7 @@ impl ExtendsWalk<'_> {
             }
             Some(_) => {
                 merged.open_all_options();
-                merged.push_issue(TsconfigExtendsIssue::InvalidCompilerOptions(
+                merged.push_finding(TsconfigExtendsFinding::InvalidCompilerOptions(
                     config_path.to_path_buf(),
                 ));
             }
@@ -713,7 +713,7 @@ impl ExtendsWalk<'_> {
                     limit = MAX_EXTENDS_ENTRIES,
                     "tsconfig extends walk follows too many entries; ignoring the rest of the chain"
                 );
-                merged.push_issue(TsconfigExtendsIssue::Limit(config_path.to_path_buf()));
+                merged.push_finding(TsconfigExtendsFinding::Limit(config_path.to_path_buf()));
                 break;
             }
             match self.resolve_target(config_path, config_dir, specifier) {
@@ -724,7 +724,7 @@ impl ExtendsWalk<'_> {
                 }
                 None => {
                     parents.push(None);
-                    merged.push_issue(TsconfigExtendsIssue::Missing {
+                    merged.push_finding(TsconfigExtendsFinding::Missing {
                         config: config_path.to_path_buf(),
                         specifier: specifier.to_owned(),
                     });
@@ -755,7 +755,7 @@ impl ExtendsWalk<'_> {
         }
         let target = resolve_extends_path(config_path, specifier).and_then(|path| {
             if self.real_package_paths && !is_local_extends(specifier) {
-                dunce::canonicalize(path).ok()
+                fallow_io::canonical_cache::canonicalize(&path).ok()
             } else {
                 Some(path)
             }

@@ -5,13 +5,13 @@
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::graph::ModuleGraph;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use fallow_types::output_dead_code::ReExportCycleFinding;
 use fallow_types::results::{ReExportCycle, ReExportCycleKind};
 
 /// Walk `graph.re_export_cycles` and produce one `ReExportCycleFinding` per
 /// surviving cycle. A cycle is dropped when ANY member file carries a
-/// file-level suppression for `IssueKind::ReExportCycle`; a single
+/// file-level suppression for `Rule::ReExportCycle`; a single
 /// `// fallow-ignore-file re-export-cycle` on the alphabetically-first member
 /// is enough to silence the entire finding, matching the action's primary
 /// suggestion.
@@ -34,7 +34,7 @@ pub fn find_re_export_cycles(
             let any_suppressed = cycle
                 .file_ids
                 .iter()
-                .any(|id| suppressions.is_file_suppressed(*id, IssueKind::ReExportCycle));
+                .any(|id| suppressions.is_file_suppressed(*id, Rule::ReExportCycle));
             if any_suppressed {
                 return None;
             }

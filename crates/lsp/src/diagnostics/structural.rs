@@ -5,7 +5,7 @@ use ls_types::{
     Position, Range, Uri,
 };
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 
 use super::{FIRST_LINE_RANGE, doc_link_for_code, finding_data, with_finding_id};
 use crate::position::{PositionMapper, line_range_from_byte_col};
@@ -46,7 +46,7 @@ fn cycle_fingerprint(files: &[std::path::PathBuf]) -> String {
 /// the first file, with the other members listed as related info at line 0.
 fn push_legacy_circular_diagnostic(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
-    cycle: &fallow_api::editor_results::CircularDependency,
+    cycle: &crate::editor::editor_results::CircularDependency,
     names: &[String],
     finding_id: Option<&str>,
     mapper: &mut PositionMapper,
@@ -132,7 +132,7 @@ pub fn push_circular_dep_diagnostics(
 /// `edges` anchors, anchored at the import edge pointing to the next file.
 fn push_circular_cycle_edge_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
-    cycle: &fallow_api::editor_results::CircularDependency,
+    cycle: &crate::editor::editor_results::CircularDependency,
     finding_id: Option<&str>,
     mapper: &mut PositionMapper,
 ) {
@@ -198,7 +198,7 @@ fn push_circular_cycle_edge_diagnostics(
 /// Build the related-information hops for the edge at index `i`, pointing at
 /// every OTHER hop's real location.
 fn circular_cycle_related_info(
-    cycle: &fallow_api::editor_results::CircularDependency,
+    cycle: &crate::editor::editor_results::CircularDependency,
     names: &[String],
     i: usize,
     n: usize,
@@ -252,7 +252,7 @@ pub fn push_package_cycle_diagnostics(
             let note = if cycle.cycle.group_truncated {
                 format!(
                     "; {}",
-                    fallow_api::editor_results::PackageCycle::GROUP_TRUNCATED_NOTE
+                    crate::editor::editor_results::PackageCycle::GROUP_TRUNCATED_NOTE
                 )
             } else {
                 String::new()
@@ -328,14 +328,14 @@ pub fn push_re_export_cycle_diagnostics(
 
 /// Format the shared `re-export-cycle` message: kind, file count, the chain,
 /// and the kind-appropriate fix hint.
-fn re_export_cycle_message(cycle: &fallow_api::editor_results::ReExportCycle) -> String {
+fn re_export_cycle_message(cycle: &crate::editor::editor_results::ReExportCycle) -> String {
     let chain: Vec<String> = cycle.files.iter().map(|f| cycle_file_name(f)).collect();
     let (kind_label, fix_hint) = match cycle.kind {
-        fallow_api::editor_results::ReExportCycleKind::SelfLoop => (
+        crate::editor::editor_results::ReExportCycleKind::SelfLoop => (
             "Self-loop",
             "Remove the `export * from './'` (or equivalent) inside this file.",
         ),
-        fallow_api::editor_results::ReExportCycleKind::MultiNode => (
+        crate::editor::editor_results::ReExportCycleKind::MultiNode => (
             "Cycle",
             "Remove one `export * from` statement on any one member to break the cycle.",
         ),
@@ -354,7 +354,7 @@ fn re_export_cycle_message(cycle: &fallow_api::editor_results::ReExportCycle) ->
 /// re-export that closes it in `files[0]`; the other members, and a cycle
 /// without a known line, use the first line.
 fn re_export_member_range(
-    cycle: &fallow_api::editor_results::ReExportCycle,
+    cycle: &crate::editor::editor_results::ReExportCycle,
     idx: usize,
     path: &std::path::Path,
     mapper: &mut PositionMapper,
@@ -377,7 +377,7 @@ struct ReExportMember<'a> {
 /// the other members linked as related info.
 fn push_re_export_member_diagnostic(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
-    cycle: &fallow_api::editor_results::ReExportCycle,
+    cycle: &crate::editor::editor_results::ReExportCycle,
     member: &ReExportMember<'_>,
     message: &str,
     mapper: &mut PositionMapper,
@@ -520,8 +520,8 @@ fn push_boundary_coverage_violation_diagnostics(
             range,
             severity: Some(DiagnosticSeverity::WARNING),
             source: Some("fallow".to_string()),
-            code: Some(NumberOrString::String("boundary-violation".to_string())),
-            code_description: doc_link_for_code("boundary-violation"),
+            code: Some(NumberOrString::String("boundary-coverage".to_string())),
+            code_description: doc_link_for_code("boundary-coverage"),
             message: "Boundary coverage: file does not match any configured zone".to_string(),
             related_information: None,
             data: finding_data(v.finding_id.as_deref()),
@@ -546,8 +546,10 @@ fn push_boundary_call_violation_diagnostics(
             range,
             severity: Some(DiagnosticSeverity::WARNING),
             source: Some("fallow".to_string()),
-            code: Some(NumberOrString::String("boundary-violation".to_string())),
-            code_description: doc_link_for_code("boundary-violation"),
+            code: Some(NumberOrString::String(
+                "boundary-call-violation".to_string(),
+            )),
+            code_description: doc_link_for_code("boundary-call-violation"),
             message: format!(
                 "Boundary call: `{}` matches forbidden pattern `{}` in zone '{}'",
                 v.violation.callee, v.violation.pattern, v.violation.zone
@@ -569,7 +571,7 @@ pub fn push_policy_violation_diagnostics(
     results: &AnalysisResults,
     mapper: &mut PositionMapper,
 ) {
-    use fallow_api::editor_results::PolicyViolationSeverity;
+    use crate::editor::editor_results::PolicyViolationSeverity;
 
     for v in &results.policy_violations {
         let Some(uri) = Uri::from_file_path(&v.violation.path) else {
@@ -747,10 +749,7 @@ pub fn push_unprovided_inject_diagnostics(
     }
 }
 
-/// Push `route-collision` diagnostics. File-level findings anchored at line 1;
-/// the finding's `path` is the absolute graph-node path, so the URI is built
-/// directly with no `root.join`. Fixed `ERROR` severity matching the rule's
-/// `error` default (Next.js fails the build on a route collision).
+/// Report `route-collision` at line 1 of the affected file.
 pub fn push_route_collision_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -775,7 +774,7 @@ pub fn push_route_collision_diagnostics(
                     character: u32::MAX,
                 },
             },
-            severity: Some(DiagnosticSeverity::ERROR),
+            severity: Some(super::severity_or_warning(finding.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String("route-collision".to_string())),
             code_description: doc_link_for_code("route-collision"),
@@ -787,10 +786,7 @@ pub fn push_route_collision_diagnostics(
     }
 }
 
-/// Push `dynamic-segment-name-conflict` diagnostics. File-level findings
-/// anchored at line 1; absolute `path`, so the URI is built directly. Fixed
-/// `ERROR` severity matching the rule's `error` default (Next.js requires one
-/// consistent slug name per dynamic path).
+/// Report `dynamic-segment-name-conflict` at line 1 of the affected file.
 pub fn push_dynamic_segment_name_conflict_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -815,7 +811,7 @@ pub fn push_dynamic_segment_name_conflict_diagnostics(
                     character: u32::MAX,
                 },
             },
-            severity: Some(DiagnosticSeverity::ERROR),
+            severity: Some(super::severity_or_warning(finding.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String(
                 "dynamic-segment-name-conflict".to_string(),
@@ -833,11 +829,11 @@ pub fn push_dynamic_segment_name_conflict_diagnostics(
 mod tests {
     use std::path::PathBuf;
 
-    use fallow_api::editor_duplicates::{DuplicationReport, DuplicationStats};
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         AnalysisResults, BoundaryViolation, BoundaryViolationFinding, CircularDependency,
         CircularDependencyEdge, CircularDependencyFinding,
     };
+    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
     use ls_types::{DiagnosticSeverity, NumberOrString, Uri};
 
     use crate::diagnostics::build_diagnostics_for_test;
@@ -853,6 +849,7 @@ mod tests {
     fn empty_duplication() -> DuplicationReport {
         DuplicationReport {
             clone_groups: vec![],
+            near_clone_groups: Vec::new(),
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1132,7 +1129,9 @@ mod tests {
 
     #[test]
     fn re_export_cycle_multi_node_emits_one_diagnostic_per_member() {
-        use fallow_api::editor_results::{ReExportCycle, ReExportCycleFinding, ReExportCycleKind};
+        use crate::editor::editor_results::{
+            ReExportCycle, ReExportCycleFinding, ReExportCycleKind,
+        };
 
         let root = test_root();
         let file_a = root.join("src/api/index.ts");
@@ -1193,7 +1192,9 @@ mod tests {
 
     #[test]
     fn re_export_cycle_points_at_the_closing_re_export_in_the_first_member() {
-        use fallow_api::editor_results::{ReExportCycle, ReExportCycleFinding, ReExportCycleKind};
+        use crate::editor::editor_results::{
+            ReExportCycle, ReExportCycleFinding, ReExportCycleKind,
+        };
 
         let root = test_root();
         let file_a = root.join("src/api/index.ts");
@@ -1223,7 +1224,9 @@ mod tests {
 
     #[test]
     fn re_export_cycle_self_loop_emits_self_loop_message_and_no_related_info() {
-        use fallow_api::editor_results::{ReExportCycle, ReExportCycleFinding, ReExportCycleKind};
+        use crate::editor::editor_results::{
+            ReExportCycle, ReExportCycleFinding, ReExportCycleKind,
+        };
 
         let root = test_root();
         let file = root.join("src/utils/index.ts");
@@ -1305,8 +1308,8 @@ mod tests {
 
         let mut results = AnalysisResults::default();
         results.boundary_call_violations.push(
-            fallow_api::editor_results::BoundaryCallViolationFinding::with_actions(
-                fallow_api::editor_results::BoundaryCallViolation {
+            crate::editor::editor_results::BoundaryCallViolationFinding::with_actions(
+                crate::editor::editor_results::BoundaryCallViolation {
                     path: file.clone(),
                     line: 5,
                     col: 2,
@@ -1330,7 +1333,9 @@ mod tests {
         assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
-            Some(NumberOrString::String("boundary-violation".to_string()))
+            Some(NumberOrString::String(
+                "boundary-call-violation".to_string()
+            ))
         );
         assert!(d.message.contains("Boundary call"));
         assert!(d.message.contains("execSync"));
@@ -1347,16 +1352,16 @@ mod tests {
 
         let mut results = AnalysisResults::default();
         results.policy_violations.push(
-            fallow_api::editor_results::PolicyViolationFinding::with_actions(
-                fallow_api::editor_results::PolicyViolation {
+            crate::editor::editor_results::PolicyViolationFinding::with_actions(
+                crate::editor::editor_results::PolicyViolation {
                     path: file.clone(),
                     line: 7,
                     col: 2,
                     pack: "team-policy".to_string(),
                     rule_id: "no-moment".to_string(),
-                    kind: fallow_api::editor_results::PolicyRuleKind::BannedImport,
+                    kind: crate::editor::editor_results::PolicyRuleKind::BannedImport,
                     matched: "moment".to_string(),
-                    severity: fallow_api::editor_results::PolicyViolationSeverity::Error,
+                    severity: crate::editor::editor_results::PolicyViolationSeverity::Error,
                     message: Some("Use date-fns.".to_string()),
                 },
             ),
@@ -1390,8 +1395,8 @@ mod tests {
 
         let mut results = AnalysisResults::default();
         results.invalid_client_exports.push(
-            fallow_api::editor_results::InvalidClientExportFinding::with_actions(
-                fallow_api::editor_results::InvalidClientExport {
+            crate::editor::editor_results::InvalidClientExportFinding::with_actions(
+                crate::editor::editor_results::InvalidClientExport {
                     path: file.clone(),
                     export_name: "metadata".to_string(),
                     directive: "use client".to_string(),
@@ -1423,14 +1428,14 @@ mod tests {
     }
 
     #[test]
-    fn route_collision_produces_error_diagnostic() {
+    fn route_collision_produces_warning_diagnostic() {
         let root = test_root();
         let file = root.join("app/(a)/about/page.tsx");
 
         let mut results = AnalysisResults::default();
         results.route_collisions.push(
-            fallow_api::editor_results::RouteCollisionFinding::with_actions(
-                fallow_api::editor_results::RouteCollision {
+            crate::editor::editor_results::RouteCollisionFinding::with_actions(
+                crate::editor::editor_results::RouteCollision {
                     path: file.clone(),
                     url: "/about".to_string(),
                     conflicting_paths: vec![root.join("app/(b)/about/page.tsx")],
@@ -1449,11 +1454,8 @@ mod tests {
             .expect("route-collision diagnostic should land under the file URI");
         assert_eq!(file_diags.len(), 1);
 
-        // route-collision mirrors a `next build` failure, so it must surface as
-        // ERROR to match the rule's `error` default (regression guard for the
-        // WARNING -> ERROR severity flip).
         let d = &file_diags[0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
             Some(NumberOrString::String("route-collision".to_string()))
@@ -1461,14 +1463,14 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_segment_name_conflict_produces_error_diagnostic() {
+    fn dynamic_segment_name_conflict_produces_warning_diagnostic() {
         let root = test_root();
         let file = root.join("app/blog/[id]/page.tsx");
 
         let mut results = AnalysisResults::default();
         results.dynamic_segment_name_conflicts.push(
-            fallow_api::editor_results::DynamicSegmentNameConflictFinding::with_actions(
-                fallow_api::editor_results::DynamicSegmentNameConflict {
+            crate::editor::editor_results::DynamicSegmentNameConflictFinding::with_actions(
+                crate::editor::editor_results::DynamicSegmentNameConflict {
                     path: file.clone(),
                     position: "/blog".to_string(),
                     conflicting_segments: vec!["[id]".to_string(), "[slug]".to_string()],
@@ -1488,10 +1490,8 @@ mod tests {
             .expect("dynamic-segment-name-conflict diagnostic should land under the file URI");
         assert_eq!(file_diags.len(), 1);
 
-        // A deterministic runtime crash `next build` lets through; ERROR matches
-        // the rule's graduated `error` default (regression guard).
         let d = &file_diags[0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
         assert_eq!(
             d.code,
             Some(NumberOrString::String(
@@ -1507,8 +1507,8 @@ mod tests {
 
         let mut results = AnalysisResults::default();
         results.mixed_client_server_barrels.push(
-            fallow_api::editor_results::MixedClientServerBarrelFinding::with_actions(
-                fallow_api::editor_results::MixedClientServerBarrel {
+            crate::editor::editor_results::MixedClientServerBarrelFinding::with_actions(
+                crate::editor::editor_results::MixedClientServerBarrel {
                     path: file.clone(),
                     client_origin: "./Button".to_string(),
                     server_origin: "./fetchUser".to_string(),
@@ -1548,8 +1548,8 @@ mod tests {
 
         let mut results = AnalysisResults::default();
         results.misplaced_directives.push(
-            fallow_api::editor_results::MisplacedDirectiveFinding::with_actions(
-                fallow_api::editor_results::MisplacedDirective {
+            crate::editor::editor_results::MisplacedDirectiveFinding::with_actions(
+                crate::editor::editor_results::MisplacedDirective {
                     path: file.clone(),
                     directive: "use client".to_string(),
                     line: 3,
@@ -1664,7 +1664,7 @@ mod tests {
 
     #[test]
     fn package_cycle_in_a_truncated_group_says_so() {
-        use fallow_api::editor_results::{PackageCycle, PackageCycleEdge, PackageCycleFinding};
+        use crate::editor::editor_results::{PackageCycle, PackageCycleEdge, PackageCycleFinding};
 
         let root = test_root();
         let file_a = root.join("packages/a/src/x.ts");

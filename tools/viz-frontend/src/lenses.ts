@@ -251,7 +251,7 @@ const LENS_BY_ID = new Map<Lens, LensDefinition>(LENSES.map((lens) => [lens.id, 
 
 const LEGACY_LENS_ALIASES: Readonly<Record<string, Lens>> = {
   deadcode: "unused",
-  dupes: "duplication",
+  duplication: "duplication",
   boundaries: "architecture",
   hotspots: "health",
 };

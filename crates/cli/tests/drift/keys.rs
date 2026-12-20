@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-/// Identity of one finding: (issue kind, root-relative path, symbol or package, line).
+/// Identity of one finding: (rule, root-relative path, symbol or package, line).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FindingKey {
     pub kind: String,
@@ -47,9 +47,9 @@ const SYMBOL_FIELDS: &[&str] = &[
     "rule_id",
 ];
 
-/// The issue kind the harness uses for every clone group.
+/// The rule the harness uses for every clone group.
 pub const DUPLICATION_KIND: &str = "code-duplication";
-/// The issue kind the harness uses for every health finding.
+/// The rule the harness uses for every health finding.
 pub const COMPLEXITY_KIND: &str = "complexity";
 
 /// Keys of every finding in a dead-code envelope (CLI `dead-code`, the typed
@@ -61,7 +61,7 @@ pub fn dead_code_keys(envelope: &Value) -> KeySet {
         .collect()
 }
 
-/// Every finding object of a dead-code envelope, with its issue kind.
+/// Every finding object of a dead-code envelope, with its rule.
 fn dead_code_findings(envelope: &Value) -> impl Iterator<Item = (&str, &Value)> {
     envelope
         .as_object()
@@ -273,7 +273,7 @@ fn package_cycle_key(kind: &str, item: &Value) -> Option<FindingKey> {
 fn suppression_symbol(item: &Value) -> Option<String> {
     let origin = item["origin"].as_object()?;
     let target = origin
-        .get("issue_kind")
+        .get("finding_kind")
         .or_else(|| origin.get("export_name"))
         .and_then(Value::as_str)
         .unwrap_or_default();
@@ -307,12 +307,12 @@ fn joined_strings(value: &Value) -> String {
     })
 }
 
-/// Keys of every clone group in a dupes envelope. One key per group: the path
+/// Keys of every clone group in a duplication envelope. One key per group: the path
 /// joins the instance files with ` -> ` (as for a circular dependency) and the
 /// symbol lists each instance as `path:start-end@start_col-end_col`, so a
 /// surface that drops a single instance changes the key. A clone can start or
 /// end inside a line, and the columns tell which part of the line it holds.
-pub fn dupes_keys(envelope: &Value) -> KeySet {
+pub fn duplication_keys(envelope: &Value) -> KeySet {
     let mut keys = KeySet::new();
     for group in envelope["clone_groups"].as_array().into_iter().flatten() {
         let mut instances: Vec<(String, u64, u64, u64, u64)> = group["instances"]
@@ -399,7 +399,7 @@ pub fn health_keys(envelope: &Value) -> KeySet {
 pub fn combined_keys(envelope: &Value) -> SectionKeys {
     SectionKeys {
         dead_code: dead_code_keys(&envelope["check"]),
-        dupes: dupes_keys(&envelope["dupes"]),
+        duplication: duplication_keys(&envelope["duplication"]),
         health: health_keys(&envelope["health"]),
     }
 }
@@ -408,7 +408,7 @@ pub fn combined_keys(envelope: &Value) -> SectionKeys {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SectionKeys {
     pub dead_code: KeySet,
-    pub dupes: KeySet,
+    pub duplication: KeySet,
     pub health: KeySet,
 }
 
@@ -417,7 +417,7 @@ impl SectionKeys {
     pub fn all(&self) -> KeySet {
         self.dead_code
             .iter()
-            .chain(&self.dupes)
+            .chain(&self.duplication)
             .chain(&self.health)
             .cloned()
             .collect()
@@ -435,7 +435,7 @@ pub struct AuditKeys {
 /// A function that reduces one envelope shape to keys.
 type Normalizer = fn(&Value) -> KeySet;
 
-/// Keys of an audit report (CLI `audit`, MCP `audit`, `fallow_api::run_audit`).
+/// Keys of an audit report (CLI `audit`, MCP `audit`, `fallow_engine::programmatic::run_audit`).
 pub fn audit_keys(envelope: &Value) -> AuditKeys {
     let mut keys = AuditKeys {
         verdict: envelope["verdict"].as_str().unwrap_or_default().to_string(),
@@ -443,7 +443,7 @@ pub fn audit_keys(envelope: &Value) -> AuditKeys {
     };
     let sections: [(&str, Normalizer); 3] = [
         ("dead_code", dead_code_keys),
-        ("duplication", dupes_keys),
+        ("duplication", duplication_keys),
         ("complexity", health_keys),
     ];
     for (section, normalize) in sections {
@@ -478,7 +478,7 @@ pub fn audit_keys(envelope: &Value) -> AuditKeys {
 pub fn envelope_keys(envelope: &Value) -> KeySet {
     match envelope["kind"].as_str() {
         Some("dead-code" | "architecture") => dead_code_keys(envelope),
-        Some("dupes") => dupes_keys(envelope),
+        Some("duplication") => duplication_keys(envelope),
         Some("health") => health_keys(envelope),
         Some("combined") => combined_keys(envelope).all(),
         Some("audit") => {
@@ -499,8 +499,10 @@ pub fn mcp_result_envelope(result: &Value) -> Value {
     let text = result["content"][0]["text"]
         .as_str()
         .unwrap_or_else(|| panic!("MCP result has no text content: {result}"));
-    serde_json::from_str(text)
-        .unwrap_or_else(|err| panic!("MCP result text is not JSON ({err}): {text}"))
+    serde_json::from_str(text).map_or_else(
+        |err| panic!("MCP result text is not JSON ({err}): {text}"),
+        crate::common::analysis,
+    )
 }
 
 /// Render a key set, one key per line, for a failure message.

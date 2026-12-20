@@ -389,10 +389,13 @@ fn names(results: &[FunctionComplexity]) -> Vec<&str> {
 #[test]
 fn returned_effect_generator_takes_the_binding_name() {
     let results = analyze(
-        "const fetchIssue = (key: string) =>\n\
+        "const fetchFinding = (key: string) =>\n\
            Effect.gen(function* () { if (key) { yield* load(key); } });",
     );
-    let named: Vec<_> = results.iter().filter(|r| r.name == "fetchIssue").collect();
+    let named: Vec<_> = results
+        .iter()
+        .filter(|r| r.name == "fetchFinding")
+        .collect();
     assert_eq!(named.len(), 2, "{:?}", names(&results));
     let generator = named.iter().find(|r| r.cyclomatic == 2).expect("generator");
     assert!(generator.context_named.is_some());

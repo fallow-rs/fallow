@@ -2,7 +2,8 @@
 
 Use this reference when you ship more than one pull request, a stacked
 branch, or a docs companion pull request. The steps of the ship skill still
-apply to each pull request.
+apply to each pull request. The base branch is the base of the pull
+request, for example `main` or `v4`. The scripts read it with `gh`.
 
 A pull request adds its changelog entries as a file in `changelog.d/`, so
 merges do not conflict in the changelog. Use these scripts for each pull
@@ -14,13 +15,13 @@ request, one at a time:
    and then step 3. Otherwise the
    script resolves the conflicts that have one mechanical answer and
    stops on any other conflict:
-   - A `*CACHE_VERSION` constant: it takes the value of `main`. After the
+   - A `*CACHE_VERSION` constant: it takes the value of the base branch. After the
      rebase, a new commit sets each cache bump of the branch that the
-     rebase lost to the value of `main` + 1.
-   - A generated contract file: it takes the side of `main`. Then it does
+     rebase lost to the value of the base branch + 1.
+   - A generated contract file: it takes the side of the base branch. Then it does
      not push and prints the regeneration steps for the kept worktree.
 
-   When the branch and `main` both change a generated contract file
+   When the branch and the base branch both change a generated contract file
    without a conflict, the generated part of the merged file can be stale.
    After the other checks pass, the script runs the installs and
    `npm run generate:contracts` in the worktree. It commits the changed
@@ -33,13 +34,13 @@ request, one at a time:
 
    Git rerere is off for the rebase. The script pushes only when these
    checks pass:
-   - The result is the same as a merge of the branch into `main`. A
+   - The result is the same as a merge of the branch into the base branch. A
      rebase drops the changes that a merge commit of the branch made, so
      this check finds them. At a path where the merge itself conflicts,
      the check has no reference. That path fails the check only when the
      branch has merge commits. Then compare the path by hand. The failure
      does not always mean a lost change.
-   - Each version bump of the branch is still a change against `main`.
+   - Each version bump of the branch is still a change against the base branch.
      This covers each `*SCHEMA_VERSION` constant, for example
      `CHECK_SCHEMA_VERSION`, and each `*CACHE_VERSION` constant that the
      script could not bump again (a string value or a moved constant).
@@ -59,18 +60,18 @@ request, one at a time:
    history of the stacked branch. The script then runs
    `git rebase --onto <base> <old parent tip>` and replays only the own
    commits of the branch. The checks change in this way:
-   - The tree check merges the branch into `main` with the old parent tip
-     as the merge base, because `main` already holds the squash of the
+   - The tree check merges the branch into the base branch with the old parent tip
+     as the merge base, because the base branch already holds the squash of the
      parent.
    - The hunk check compares the hunks of `<old parent tip>..<old tip>`
-     with the hunks of `main..<new tip>`, without context lines. A lost
+     with the hunks of `<base>..<new tip>`, without context lines. A lost
      or changed hunk fails the check, also when the merge comparison
      passes. The check leaves out the generated files that took the side of
-     `main` and the cache version lines. A failure prints the
+     the base branch and the cache version lines. A failure prints the
      `git range-diff` command that compares the commits.
    - The version checks use the old parent tip as the old base. The cache
      version handling is the same: a lost cache bump gets the value of
-     `main` + 1.
+     the base branch + 1.
 
    The option needs Git 2.40 or later.
 2. Wait for CI. The rebase script prints the wait command after the push.
@@ -101,16 +102,16 @@ request, one at a time:
    and wait again. Each new push of the fork needs a new approval.
 
    The script compares each failed check with the same check name on the
-   newest completed run of `main`. A check that also fails on `main` gets
-   the line `FAIL (also on main <sha>)`. When all failed checks also fail
-   on `main`, the script stops with exit code 4. The failure does not come
+   newest completed run of the base branch. A check that also fails on the base branch gets
+   the line `FAIL (also on <base branch> <sha>)`. When all failed checks also fail
+   on the base branch, the script stops with exit code 4. The failure does not come
    from the pull request, so do not stop as blocked. Wait for the fix on
-   `main`, merge `main` into the branch, push, and wait again. Exit code 1
+   the base branch, merge the base branch into the branch, push, and wait again. Exit code 1
    means that at least one failure is new on the pull request.
 
 3. Merge with pinned auto-merge (the merge step of the ship skill). Wait until the merge
-   is on `main` before you run step 1 for the next pull request. The
-   `--if-needed` check reads `main` at the time of the run, so it cannot
+   is on the base branch before you run step 1 for the next pull request. The
+   `--if-needed` check reads the base branch at the time of the run, so it cannot
    see a merge that lands after it.
 
 For a companion pull request in fallow-rs/docs, run

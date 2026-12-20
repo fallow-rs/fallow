@@ -46,7 +46,6 @@ export const childRunnerSuite = ({
     const companion = startCompanion({ runtime });
     t.after(() => companion.stop());
     const ready = await companion.request({
-      v: 1,
       id: 1,
       type: "init",
       root: project.root,
@@ -57,7 +56,7 @@ export const childRunnerSuite = ({
       options: { env: { AGENT: "1" } },
     });
     assert.equal(ready.type, "ready", JSON.stringify(ready));
-    const dry = await companion.request({ v: 1, id: 2, type: "dry_run", test_files: [FILE] });
+    const dry = await companion.request({ id: 2, type: "dry_run", test_files: [FILE] });
     assert.equal(dry.type, "dry_run_result", JSON.stringify(dry));
     assert.equal(dry.tests[0].test_id, id("c\u0001\u001bd"));
     assert.equal(dry.tests[2].test_id, id("a\u000012"));
@@ -68,7 +67,6 @@ export const childRunnerSuite = ({
     ]) {
       writeFileSync(log, "");
       const result = await companion.request({
-        v: 1,
         id: requestId,
         type: "run",
         mutant_id: "m1",
@@ -88,7 +86,7 @@ export const childRunnerSuite = ({
     let dryRun;
     let nextId = 1;
 
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
 
     const run = (mutantId, testIds, timeoutMs = 10_000) =>
       request({

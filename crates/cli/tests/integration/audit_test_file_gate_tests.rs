@@ -18,7 +18,7 @@ use std::path::Path;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 const TEST_FILE: &str = "src/__tests__/app.test.js";
 const SPEC_FILE: &str = "src/app.spec.js";
@@ -54,7 +54,7 @@ fn fixture_with_audit_config(audit_config: &str) -> TempDir {
     fs::write(
         dir.join(".fallowrc.json"),
         format!(
-            r#"{{"entry": ["src/**/*.js"], "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
+            r#"{{"entry": ["src/**/*.js"], "rules": {{"high-cyclomatic-complexity": "error", "high-cognitive-complexity": "error"}}, "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}, "audit": {audit_config}}}"#
         ),
     )
     .unwrap();
@@ -107,7 +107,7 @@ fn audit_json(dir: &Path, gate: &str) -> (i32, Value) {
         output.stdout,
         output.stderr
     );
-    (output.code, parse_json(&output))
+    (output.code, parse_analysis(&output))
 }
 
 fn finding<'a>(json: &'a Value, path: &str) -> &'a Value {
@@ -135,7 +135,7 @@ fn new_test_file_finding_is_reported_but_does_not_gate() {
 
     assert_eq!(code, 0, "{json:#}");
     assert_eq!(json["verdict"], "warn", "{json:#}");
-    assert_eq!(json["attribution"]["complexity_introduced"], 2, "{json:#}");
+    assert_eq!(json["attribution"]["complexity_introduced"], 4, "{json:#}");
     for path in [TEST_FILE, SPEC_FILE] {
         let item = finding(&json, path);
         assert_eq!(item["introduced"], true, "{item:#}");
@@ -191,7 +191,7 @@ fn health_still_reports_test_file_findings_at_rule_severity() {
         "--no-cache",
     ]);
     assert_eq!(output.code, 1, "stdout: {}", output.stdout);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let item = finding(&json, TEST_FILE);
     assert_eq!(item["effective_severity"], "error", "{item:#}");
     assert!(item.get("gate_exemption").is_none(), "{item:#}");
@@ -300,7 +300,7 @@ fn gate_test_files_flags_override_the_config() {
     let gated = run_audit_with(tmp.path(), "new-only", "json", &["--gate-test-files"]);
     assert_eq!(gated.code, 1, "stdout: {}", gated.stdout);
     assert!(
-        finding(&parse_json(&gated), TEST_FILE)
+        finding(&parse_analysis(&gated), TEST_FILE)
             .get("gate_exemption")
             .is_none()
     );
@@ -310,7 +310,7 @@ fn gate_test_files_flags_override_the_config() {
     commit_all(tmp.path(), "head");
     let exempt = run_audit_with(tmp.path(), "new-only", "json", &["--no-gate-test-files"]);
     assert_eq!(exempt.code, 0, "stdout: {}", exempt.stdout);
-    let json = parse_json(&exempt);
+    let json = parse_analysis(&exempt);
     assert_eq!(
         finding(&json, TEST_FILE)["gate_exemption"],
         "test-file",

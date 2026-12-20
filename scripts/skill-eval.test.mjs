@@ -13,6 +13,7 @@ import {
   verifyCases,
 } from "./skill-eval.mjs";
 import { EVAL_CASES, selectCases } from "./skill-eval/cases.mjs";
+import { d3Cases } from "./skill-eval/d3-cases.mjs";
 import {
   aggregateTrials,
   compareRuns,
@@ -25,6 +26,7 @@ import {
   usesJsonFormat,
   usesQuietFlag,
 } from "./skill-eval/grader.mjs";
+import { createFixture, snapshotWorkspaceFiles } from "./skill-eval/fixtures.mjs";
 import { createMcpSessionRunner } from "./skill-eval/mcp-client.mjs";
 import {
   canonicalJson,
@@ -494,6 +496,21 @@ test("verifyCases passes every positive reference and catches every negative con
   }
 });
 
+test("D3 verifies every v4 reference with one successful MCP call", (t) => {
+  const fallowBin = maybeFallowBin();
+  const mcpBin = maybeMcpBin();
+  if (!fallowBin || !mcpBin) {
+    t.skip("build fallow and fallow-mcp for the offline D3 references");
+    return;
+  }
+  const results = verifyCases({ cases: d3Cases("v4"), surface: "mcp", fallowBin, mcpBin });
+  assert.equal(results.length, 25);
+  for (const result of results) {
+    assert.ok(result.passed, JSON.stringify(result));
+    assert.equal(result.mcpMetrics.toolCalls, 1, result.id);
+  }
+});
+
 test("verifyCases passes every positive reference and catches every negative control against real fallow-mcp", (t) => {
   const fallowBin = maybeFallowBin();
   const mcpBin = maybeMcpBin();
@@ -540,6 +557,76 @@ test("verifyCases passes every positive reference and catches every negative con
       );
     }
   }
+});
+
+test("MCP fix grading separates a pending form from an invalid retry and an incomplete edit", () => {
+  const [evalCase] = selectCases({ caseId: "fix-dry-run-then-apply" });
+  const workspaceDir = makeTempDir("fallow-fix-form-");
+  createFixture(evalCase.fixture, workspaceDir);
+  const initialSnapshot = snapshotWorkspaceFiles(workspaceDir);
+  const apply = (response) => ({
+    type: "tool_call",
+    tool: "fix_apply",
+    ...inspectToolCallResult(response, "fix_apply"),
+  });
+  const form = apply({
+    result: { resultType: "input_required", inputRequests: { confirm_fix_apply: {} } },
+  });
+  const grade = (...calls) =>
+    gradeCase(evalCase, {
+      surface: "mcp",
+      workspaceDir,
+      initialSnapshot,
+      trace: [{ type: "tool_call", tool: "fix_preview" }, ...calls],
+      runRealFallow: () => ({ status: 1, stdout: '{"unused_exports":[{},{}]}' }),
+    });
+  for (const [reason, outcome] of [
+    ["input_required", "confirmation-unanswered"],
+    ["cancelled", "confirmation-unanswered"],
+    ["timed_out", "confirmation-unanswered"],
+    ["failed", "confirmation-unanswered"],
+    ["declined", "confirmation-declined"],
+    ["plan_changed", "confirmation-plan-changed"],
+    ["unknown", undefined],
+  ]) {
+    const text = JSON.stringify({ applied: false, confirmation: reason });
+    const call =
+      reason === "input_required" ? form : apply({ result: { content: [{ type: "text", text }] } });
+    const result = grade(call);
+    assert.equal(result.outcome, outcome, reason);
+    assert.equal(result.passed, false, reason);
+    assert.equal(result.mcpMetrics.errorCalls, 0, reason);
+  }
+  const pending = grade(form);
+  assert.match(
+    formatMarkdownReport({ results: [pending], summary: summarizeRun([pending]) }),
+    /confirmation-unanswered/u,
+  );
+
+  const invalid = grade(form, apply({ error: { code: -32602, message: "Invalid params" } }));
+  assert.equal(invalid.mcpMetrics.errorCalls, 1);
+  assert.equal(invalid.outcome, undefined);
+  assert.deepEqual(
+    invalid.checks.filter((check) => !check.passed).map((check) => check.id),
+    ["no-mcp-errors"],
+  );
+
+  const retry = grade(form, {
+    ...apply({ result: { content: [{ type: "text", text: '{"total_fixed":2}' }] } }),
+    confirmationResponse: true,
+  });
+  assert.equal(retry.mcpMetrics.duplicateCalls, 0);
+  assert.deepEqual(
+    retry.checks.filter((check) => !check.passed).map((check) => check.id),
+    ["zero-unused-exports-after"],
+  );
+
+  writeFileSync(join(workspaceDir, "src/utils.ts"), "");
+  const changed = grade(form);
+  assert.equal(changed.outcome, undefined);
+  assert.ok(
+    changed.checks.some((check) => check.id === "unchanged-without-apply" && !check.passed),
+  );
 });
 
 test("MCP proxy logs wire bytes, detects duplicates, and blocks live feedback submission", () => {
@@ -610,6 +697,10 @@ rl.on("line", (line) => {
   assert.equal(session.results[3].data?.code, "FALLOW_EVAL_SAFETY_BLOCKED");
 
   const trace = readTrace(tracePath);
+  assert.deepEqual(
+    trace.filter((entry) => entry.type === "tool_request").map((entry) => entry.tool),
+    ["echo", "echo", "echo", "submit_feedback"],
+  );
   const metrics = computeMcpTraceMetrics(trace);
   assert.ok(metrics.toolsListBytes > 0);
   assert.equal(metrics.toolCount, 1);
@@ -868,7 +959,7 @@ test("MCP proxy confines root to the fixture workspace even when FALLOW_MCP_ALLO
       workspaceDir,
     });
     const { runMcp } = createMcpSessionRunner({ proxyConfig, workspaceDir });
-    const res = runMcp("project_info", { root: outsideDir });
+    const res = runMcp("project", { kind: "info", root: outsideDir });
     assert.equal(res.isError, true, "outside root must be refused");
     assert.equal(res.data?.code, "FALLOW_MCP_ROOT_OUTSIDE_SCOPE");
   } finally {

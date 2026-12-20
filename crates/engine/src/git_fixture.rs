@@ -59,7 +59,7 @@ pub fn fixture_git_command(dir: &Path) -> Command {
 )]
 pub fn fixture_git_command_with_identity(dir: &Path, identity: FixtureIdentity) -> Command {
     let mut command = Command::new("git");
-    crate::git_env::clear_ambient_git_env(&mut command);
+    crate::git_process::clear_ambient_git_env(&mut command);
     command
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", NULL_CONFIG)
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn the_command_removes_the_ambient_repository_variables() {
         let command = fixture_git_command(Path::new("."));
-        for var in crate::git_env::AMBIENT_GIT_ENV_VARS {
+        for var in crate::git_process::AMBIENT_GIT_ENV_VARS {
             assert_eq!(env_state(&command, var), EnvState::Removed, "{var}");
         }
     }
@@ -195,7 +195,7 @@ mod tests {
                 "{name}"
             );
         }
-        for var in crate::git_env::AMBIENT_GIT_ENV_VARS {
+        for var in crate::git_process::AMBIENT_GIT_ENV_VARS {
             assert_eq!(env_state(&command, var), EnvState::Removed, "{var}");
         }
     }

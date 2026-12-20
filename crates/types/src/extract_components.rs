@@ -228,6 +228,10 @@ pub enum ComponentFunctionKind {
 /// `unused-component-prop` (React arm) and complexity-fold phases consume this;
 /// the abstain flags keep zero-FP on the cases ADR-001 cannot resolve.
 #[derive(Debug, Clone, bitcode::Encode, bitcode::Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct ComponentFunction {
     /// The component name (the binding or declaration identifier).
     pub name: String,

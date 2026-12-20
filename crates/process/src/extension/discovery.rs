@@ -14,6 +14,47 @@ use super::{
 const MANIFEST_SUFFIX: &str = ".fallow-extension.json";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
+/// Host variables selected by the caller. Project configuration cannot add entries.
+#[derive(Clone, Default)]
+pub struct ExtensionEnv(Vec<(OsString, OsString)>);
+
+impl std::fmt::Debug for ExtensionEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExtensionEnv")
+            .field("count", &self.0.len())
+            .finish()
+    }
+}
+
+impl ExtensionEnv {
+    /// Select names from a host-owned allowlist. Keep values as OS strings.
+    #[must_use]
+    pub fn from_host(exact: &[&str], prefixes: &[&str]) -> Self {
+        Self(crate::host_paths::extension_env(exact, prefixes))
+    }
+
+    /// Resolve file overrides before the peer changes its working directory.
+    pub fn absolute_paths(mut self, names: &[&str]) -> std::io::Result<Self> {
+        for (key, value) in &mut self.0 {
+            if names
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(std::ffi::OsStr::new(name)))
+                && let Some(path) = value
+                    .to_str()
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+            {
+                *value = std::path::absolute(path)?.into_os_string();
+            }
+        }
+        Ok(self)
+    }
+
+    pub(super) fn into_vars(self) -> Vec<(OsString, OsString)> {
+        self.0
+    }
+}
+
 /// A signed manifest and its verified installation folder.
 #[derive(Debug)]
 pub struct VerifiedExtension {
@@ -22,6 +63,11 @@ pub struct VerifiedExtension {
 }
 
 impl VerifiedExtension {
+    /// Path of the installed binary for diagnostics. Launch it through the checked command.
+    pub fn binary_path(&self) -> PathBuf {
+        self.root.join(&self.manifest.binary_rel_path)
+    }
+
     pub fn manifest(&self) -> &ExtensionManifest {
         &self.manifest
     }
@@ -34,6 +80,17 @@ impl VerifiedExtension {
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+        Ok(command)
+    }
+
+    /// Inherit the terminal and pass only the selected host variables.
+    pub fn interactive_command_with_env(
+        &self,
+        args: &[OsString],
+        env: &ExtensionEnv,
+    ) -> Result<Command, TrustError> {
+        let mut command = self.interactive_command(args)?;
+        command.envs(env.0.iter().map(|(key, value)| (key, value)));
         Ok(command)
     }
 

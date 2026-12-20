@@ -175,7 +175,7 @@ print(f\"  Agreement:    {s['agreement_pct']}%\", file=sys.stderr)
 print(file=sys.stderr)
 
 if r['by_type']:
-    print('  By issue type:', file=sys.stderr)
+    print('  By rule:', file=sys.stderr)
     for itype, data in sorted(r['by_type'].items()):
         print(f\"    {itype}: fallow={data['fallow_count']} knip={data['knip_count']} agreed={data['agreed']} ({data['agreement_pct']}%)\", file=sys.stderr)
 

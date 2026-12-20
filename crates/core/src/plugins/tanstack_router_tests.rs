@@ -71,7 +71,7 @@ fn used_export_rules_covers_both_default_route_dirs() {
 fn resolve_config_on_unknown_bundler_config_returns_default() {
     let plugin = TanstackRouterPlugin;
     // vite.config.ts without a tanstackRouter() call -> empty PluginResult
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         "export default {};",
         Path::new("/project"),
@@ -88,7 +88,7 @@ export default {
   plugins: [tanstackRouter({ routesDirectory: "./custom/routes" })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -125,7 +125,7 @@ fn tsr_config_with_inline_virtual_route_config_extracts_file_entries() {
             ]
         }
     }"#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/tsr.config.json"),
         source,
         Path::new("/project"),
@@ -201,7 +201,7 @@ virtualRouteConfig: rootRoute("root.tsx", [
   })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -232,7 +232,7 @@ export default {
   plugins: [tanstackRouter({ virtualRouteConfig: routes })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -266,7 +266,7 @@ export default {
   plugins: [tanstackRouter({ virtualRouteConfig: undeclaredVariable })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -289,7 +289,7 @@ export default {
   plugins: [tsr.tanstackRouter({ routesDirectory: "./pages" })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -314,7 +314,7 @@ export default {
   plugins: [TanStackRouterVite({ routeFileIgnorePrefix: "__excluded__" })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -355,7 +355,7 @@ tanstackStart({ router: { routeFileIgnorePrefix: "__excluded__" } }),
   ],
 });
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -396,7 +396,7 @@ export default defineConfig({
   plugins: [tanstackStart({ server: { build: {} } })],
 });
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -424,7 +424,7 @@ tanstackStart({ router: { routeFileIgnorePrefix: "" } }),
   ],
 });
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -459,7 +459,7 @@ module.exports = {
   plugins: [tanstackRouter({ routesDirectory: "./pages" })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/webpack.config.js"),
         source,
         Path::new("/project"),
@@ -486,7 +486,7 @@ const { rootRoute, route } = require("@tanstack/virtual-file-routes");
 module.exports = rootRoute("root.tsx", [route("/about", "about.tsx")]);
 "#;
     let path = Path::new("virtual.routes.js");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.route_files.contains(&"root.tsx".to_string()),
         "root.tsx missing: {:?}",
@@ -506,7 +506,7 @@ const vfr = require("@tanstack/virtual-file-routes");
 module.exports = vfr.rootRoute("root.tsx", [vfr.physical("routes/admin", "admin")]);
 "#;
     let path = Path::new("virtual.routes.js");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.route_files.contains(&"root.tsx".to_string()),
         "root.tsx missing: {:?}",
@@ -526,7 +526,7 @@ const { rootRoute } = require("@tanstack/some-other-package");
 module.exports = rootRoute("root.tsx");
 "#;
     let path = Path::new("virtual.routes.js");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     // The helper binding should not have been registered, so no files.
     assert!(refs.route_files.is_empty());
 }
@@ -546,7 +546,7 @@ export default vfr.rootRoute("root.tsx", [
 ]);
 "#;
     let path = Path::new("routes.ts");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.route_files.contains(&"root.tsx".to_string()),
         "root.tsx missing: {:?}",
@@ -586,7 +586,7 @@ import { rootRoute } from "@tanstack/virtual-file-routes";
 export default rootRoute(`root.tsx`);
 "#;
     let path = Path::new("routes.ts");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.route_files.contains(&"root.tsx".to_string()),
         "template literal arg not captured: {:?}",
@@ -606,7 +606,7 @@ const { rootRoute } = "@tanstack/virtual-file-routes";
 "#;
     let path = Path::new("routes.ts");
     // Should not panic; no bindings recorded so no files.
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(refs.route_files.is_empty());
 }
 
@@ -733,7 +733,7 @@ export default rootRoute("root.tsx");"#
 
     let plugin = TanstackRouterPlugin;
     let source = r#"{ "virtualRouteConfig": "./src/routes.ts" }"#;
-    let result = plugin.resolve_config(&root.join("tsr.config.json"), source, root);
+    let result = plugin.resolve_fixture(&root.join("tsr.config.json"), source, root);
     let patterns: Vec<String> = result
         .entry_patterns
         .iter()
@@ -760,7 +760,7 @@ import { rootRoute, layout } from "@tanstack/virtual-file-routes";
 export default rootRoute("root.tsx", [layout("layout.tsx")]);
 "#;
     let path = Path::new("routes.ts");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.route_files.contains(&"layout.tsx".to_string()),
         "layout.tsx missing from first-arg form: {:?}",
@@ -775,7 +775,7 @@ import { rootRoute, layout } from "@tanstack/virtual-file-routes";
 export default rootRoute("root.tsx", [layout("/dashboard", "dashboard-layout.tsx")]);
 "#;
     let path = Path::new("routes.ts");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.route_files
             .contains(&"dashboard-layout.tsx".to_string()),
@@ -795,7 +795,7 @@ import { rootRoute, physical } from "@tanstack/virtual-file-routes";
 export default rootRoute("root.tsx", [physical("admin")]);
 "#;
     let path = Path::new("routes.ts");
-    let refs = collect_virtual_route_call_refs(source, path);
+    let refs = ParsedConfigAst::with(source, path, collect_virtual_route_call_refs);
     assert!(
         refs.physical_dirs.contains(&"admin".to_string()),
         "admin dir missing from first-arg form: {:?}",
@@ -862,7 +862,7 @@ fn used_exports_cover_lazy_routes_without_inheriting_non_lazy_exports() {
 #[test]
 fn resolve_config_uses_custom_routes_directory() {
     let plugin = TanstackRouterPlugin;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/tsr.config.json"),
         r#"{
             "routesDirectory": "./app/pages",
@@ -898,7 +898,7 @@ fn resolve_config_uses_custom_routes_directory() {
 #[test]
 fn resolve_config_keeps_default_supporting_entries_with_custom_route_dir() {
     let plugin = TanstackRouterPlugin;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/tsr.config.json"),
         r#"{
             "routesDirectory": "./app/pages"
@@ -984,7 +984,7 @@ export default defineConfig({
   ],
 });
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1028,7 +1028,7 @@ export default defineConfig({
   plugins: [tanstackStart({ srcDirectory: "./custom-app/" })],
 });
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1078,7 +1078,7 @@ export default defineConfig({
   ],
 });
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1121,7 +1121,7 @@ fn bundler_config_tanstack_start_src_directory_dot_and_brackets() {
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 export default { plugins: [tanstackStart({ srcDirectory: "." })] };
 "#;
-    let dot_result = plugin.resolve_config(
+    let dot_result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         dot_source,
         Path::new("/project"),
@@ -1154,7 +1154,7 @@ export default { plugins: [tanstackStart({ srcDirectory: "." })] };
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 export default { plugins: [tanstackStart({ srcDirectory: "app[v2]" })] };
 "#;
-    let bracket_result = plugin.resolve_config(
+    let bracket_result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         bracket_source,
         Path::new("/project"),
@@ -1183,7 +1183,7 @@ import {{ tanstackStart }} from "@tanstack/react-start/plugin/vite";
 export default {{ plugins: [tanstackStart({{ srcDirectory: "{bad}" }})] }};
 "#
         );
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             &source,
             Path::new("/project"),
@@ -1201,7 +1201,7 @@ export default {
   plugins: [tanstackStart({ srcDirectory: "app", router: { routesDirectory: "../../outside" } })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         escaping_routes,
         Path::new("/project"),
@@ -1234,7 +1234,7 @@ export default {
   ],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1268,7 +1268,7 @@ export default {
   ],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1303,7 +1303,7 @@ export default {
   ],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1340,7 +1340,7 @@ export default {
   ],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1369,7 +1369,7 @@ export default {
   plugins: [tanstackStart({ srcDirectory: "app" })],
 };
 "#;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("/project/examples/demo/vite.config.ts"),
         source,
         Path::new("/project"),
@@ -1412,7 +1412,7 @@ export default {
   ],
 };
 "#;
-    let result = plugin.resolve_config(&root.join("vite.config.ts"), source, root);
+    let result = plugin.resolve_fixture(&root.join("vite.config.ts"), source, root);
     let matches_entry = |candidate: &str| {
         result.entry_patterns.iter().any(|rule| {
             fallow_config::compile_path_glob(&rule.pattern)
@@ -1444,7 +1444,7 @@ const srcDirectory = "app";
 const client = { entry: "entry-client.tsx" };
 export default { plugins: [tanstackStart({ srcDirectory, client })] };
 "#;
-    let const_result = plugin.resolve_config(
+    let const_result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         const_source,
         Path::new("/project"),
@@ -1465,7 +1465,7 @@ let opts = { srcDirectory: "old" };
 opts = { srcDirectory: "app" };
 export default { plugins: [tanstackStart(opts)] };
 "#;
-    let reassigned_result = plugin.resolve_config(
+    let reassigned_result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         reassigned_source,
         Path::new("/project"),
@@ -1485,7 +1485,7 @@ export default {
   plugins: [tanstackStart({ srcDirectory: getSrcDir(), router: { routeFileIgnorePrefix: "__" } })],
 };
 "#;
-    let dynamic_result = plugin.resolve_config(
+    let dynamic_result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         dynamic_source,
         Path::new("/project"),
@@ -1506,7 +1506,7 @@ export default {
   ],
 };
 "#;
-    let multi_result = plugin.resolve_config(
+    let multi_result = plugin.resolve_fixture(
         Path::new("/project/vite.config.ts"),
         multi_source,
         Path::new("/project"),

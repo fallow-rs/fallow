@@ -45,7 +45,7 @@ pub fn build_duplication_markdown(report: &DuplicationReport, root: &Path) -> St
 
     if report.clone_groups.is_empty() {
         out.push_str("## Fallow: no code duplication found\n");
-        write_duplication_stale_markers(&mut out, report, root);
+        write_duplication_markers(&mut out, report, root);
         return out;
     }
 
@@ -66,7 +66,7 @@ pub fn build_duplication_markdown(report: &DuplicationReport, root: &Path) -> St
 
     write_duplication_groups(&mut out, report, root);
     write_duplication_families(&mut out, report, root);
-    write_duplication_stale_markers(&mut out, report, root);
+    write_duplication_markers(&mut out, report, root);
 
     let _ = writeln!(
         out,
@@ -80,26 +80,38 @@ pub fn build_duplication_markdown(report: &DuplicationReport, root: &Path) -> St
     out
 }
 
-/// Write the stale `code-duplication` markers of the duplication markdown.
-fn write_duplication_stale_markers(out: &mut String, report: &DuplicationReport, root: &Path) {
-    if report.stale_suppressions.is_empty() {
-        return;
-    }
+/// List invalid and stale range markers even when there are no clones.
+fn write_duplication_markers(out: &mut String, report: &DuplicationReport, root: &Path) {
     let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
-    out.push('\n');
-    push_markdown_suppression_sections(out, &report.stale_suppressions, &rel);
+    if !report.range_marker_problems.is_empty() {
+        out.push_str("\n### Invalid suppression markers\n\n");
+        for row in &report.range_marker_problems {
+            let location = format!("{}:{}", rel(&row.path), row.problem.line);
+            let _ = writeln!(
+                out,
+                "- {} {}",
+                markdown_code_span(&location),
+                row.problem.kind.description()
+            );
+        }
+        out.push('\n');
+    }
+    if !report.stale_suppressions.is_empty() {
+        out.push('\n');
+        push_markdown_suppression_sections(out, &report.stale_suppressions, &rel);
+    }
 }
 
 /// Write the clone-groups subsection of the duplication markdown.
 fn write_duplication_groups(out: &mut String, report: &DuplicationReport, root: &Path) {
     let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
-    out.push_str("### Duplicates\n\n");
+    out.push_str("### Duplication\n\n");
     for (i, group) in report.clone_groups.iter().enumerate() {
         let instance_count = group.instances.len();
         let location = match group.location {
-            fallow_types::duplicates::CloneLocation::Source => "",
-            fallow_types::duplicates::CloneLocation::Test => ", test",
-            fallow_types::duplicates::CloneLocation::Mixed => ", mixed",
+            fallow_types::duplication::CloneLocation::Source => "",
+            fallow_types::duplication::CloneLocation::Test => ", test",
+            fallow_types::duplication::CloneLocation::Mixed => ", mixed",
         };
         let _ = write!(
             out,

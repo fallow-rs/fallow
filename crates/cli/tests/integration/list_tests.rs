@@ -9,9 +9,9 @@ use crate::common::{CommandOutput, fallow_bin, parse_json, run_fallow};
 use std::fs;
 use std::process::Command;
 
-/// Run `fallow list` with the given args and return structured output.
+/// Run `fallow project info` with the given args and return structured output.
 fn run_list(fixture: &str, args: &[&str]) -> CommandOutput {
-    run_fallow("list", fixture, args)
+    run_fallow("project info", fixture, args)
 }
 
 fn write_project_with_invalid_tanstack_route_ignore_pattern(root: &std::path::Path) {
@@ -162,7 +162,11 @@ fn list_show_all_json_omits_boundaries_even_when_configured() {
 
 #[test]
 fn list_boundaries_only_json_omits_plugins_files_and_entry_points() {
-    let output = run_list("boundary-violations", &["--boundaries", "--format", "json"]);
+    let output = run_fallow(
+        "project boundaries",
+        "boundary-violations",
+        &["--format", "json"],
+    );
     assert_eq!(output.code, 0);
 
     let json = parse_json(&output);
@@ -263,7 +267,11 @@ fn list_workspace_project_discovers_files_across_packages() {
 
 #[test]
 fn list_boundaries_json_reports_zone_and_rule_counts() {
-    let output = run_list("boundary-violations", &["--boundaries", "--format", "json"]);
+    let output = run_fallow(
+        "project boundaries",
+        "boundary-violations",
+        &["--format", "json"],
+    );
     assert_eq!(output.code, 0);
 
     let json = parse_json(&output);
@@ -298,8 +306,46 @@ fn list_boundaries_json_reports_zone_and_rule_counts() {
 }
 
 #[test]
+fn boundary_file_count_follows_production_overrides() {
+    let dir = crate::common::copy_fixture("workspace-cross-imports");
+    let root = dir.path();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"boundaries":{"zones":[{"name":"core","patterns":["packages/core/src/**"]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/core/src/helpers.test.ts"),
+        "import './helpers';\n",
+    )
+    .unwrap();
+    let count = |flags: &[&str], production: &str| {
+        let mut args = vec![
+            "project",
+            "boundaries",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ];
+        args.extend_from_slice(flags);
+        let output =
+            crate::common::run_fallow_raw_with_env(&args, &[("FALLOW_PRODUCTION", production)]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        parse_json(&output)["boundaries"]["zones"][0]["file_count"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(count(&[], "0"), 4);
+    assert_eq!(count(&["--production"], "0"), 3);
+    assert_eq!(count(&[], "1"), 3);
+    assert_eq!(count(&["--no-production"], "1"), 4);
+}
+
+#[test]
 fn list_boundaries_json_reports_not_configured_when_absent() {
-    let output = run_list("basic-project", &["--boundaries", "--format", "json"]);
+    let output = run_fallow("project boundaries", "basic-project", &["--format", "json"]);
     assert_eq!(output.code, 0);
 
     let json = parse_json(&output);
@@ -346,7 +392,7 @@ fn list_human_show_all_omits_boundaries_when_not_requested() {
 
 #[test]
 fn list_human_output_boundaries_section() {
-    let output = run_list("boundary-violations", &["--boundaries"]);
+    let output = run_fallow("project boundaries", "boundary-violations", &[]);
     assert_eq!(output.code, 0);
 
     assert!(
@@ -424,7 +470,14 @@ fn list_plugins_json_errors_on_invalid_plugin_regex() {
 
     let output = run_fallow_combined_in_root(
         dir.path(),
-        &["list", "--plugins", "--format", "json", "--quiet"],
+        &[
+            "project",
+            "info",
+            "--plugins",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
 
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
@@ -472,7 +525,7 @@ fn list_files_includes_plugin_scoped_hidden_dirs_for_react_router() {
     );
 }
 
-/// Issue #2366 follow-up: the `fallow workspaces` / `fallow list --workspaces`
+/// Issue #2366 follow-up: the `fallow project workspaces` / `fallow project workspaces`
 /// envelope has no post-serialization root-prefix strip. Unless the paths are
 /// made relative before serialization, its `workspace_diagnostics[].path` is the
 /// only absolute path in any fallow JSON envelope, next to a relative
@@ -500,12 +553,8 @@ fn list_workspaces_json_emits_project_relative_diagnostic_paths() {
     )
     .expect("write inner source");
 
-    for subcommand in ["list", "workspaces"] {
-        let args: Vec<&str> = if subcommand == "list" {
-            vec!["list", "--workspaces", "--format", "json", "--quiet"]
-        } else {
-            vec!["workspaces", "--format", "json", "--quiet"]
-        };
+    {
+        let args = ["project", "workspaces", "--format", "json", "--quiet"];
         let output = run_fallow_combined_in_root(root, &args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
@@ -521,7 +570,7 @@ fn list_workspaces_json_emits_project_relative_diagnostic_paths() {
             .expect("diagnostic path string");
         assert_eq!(
             path, "packages/inner",
-            "`fallow {subcommand}` must emit a project-relative diagnostic path, got {path}"
+            "`fallow project workspaces` must emit a project-relative diagnostic path, got {path}"
         );
     }
 }
@@ -544,8 +593,8 @@ fn list_json_keeps_both_overlapping_glob_diagnostics() {
     fs::write(root.join("pkgs/aaa/readme.txt"), "no package.json here\n").expect("write filler");
 
     for args in [
-        ["list", "--format", "json", "--quiet"].as_slice(),
-        ["list", "--workspaces", "--format", "json", "--quiet"].as_slice(),
+        ["project", "info", "--format", "json", "--quiet"].as_slice(),
+        ["project", "workspaces", "--format", "json", "--quiet"].as_slice(),
     ] {
         let output = run_fallow_combined_in_root(root, args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
@@ -605,20 +654,26 @@ fn every_envelope_reports_one_entry_per_directory_for_a_glob_in_two_manifests() 
 
     for args in [
         ["--format", "json", "--quiet"].as_slice(),
-        ["--skip", "check", "--format", "json", "--quiet"].as_slice(),
-        ["--only", "health", "--format", "json", "--quiet"].as_slice(),
+        [
+            "--skip-analyses",
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+        ]
+        .as_slice(),
+        ["--only-analyses", "health", "--format", "json", "--quiet"].as_slice(),
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
-        ["check", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
-        ["dupes", "--format", "json", "--quiet"].as_slice(),
-        ["list", "--format", "json", "--quiet"].as_slice(),
-        ["list", "--workspaces", "--format", "json", "--quiet"].as_slice(),
-        ["workspaces", "--format", "json", "--quiet"].as_slice(),
+        ["duplication", "--format", "json", "--quiet"].as_slice(),
+        ["project", "info", "--format", "json", "--quiet"].as_slice(),
+        ["project", "workspaces", "--format", "json", "--quiet"].as_slice(),
+        ["project", "workspaces", "--format", "json", "--quiet"].as_slice(),
     ] {
         let output = run_fallow_combined_in_root(root, args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         // Restricted to the glob kind: a bare fixture also reports environment
         // and unconfigured-detector kinds, which carry no pattern and say
         // nothing about per-directory deduplication.
@@ -668,18 +723,17 @@ fn a_dotted_glob_declared_once_reports_the_undotted_spelling_everywhere() {
 
     for args in [
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
-        ["check", "--format", "json", "--quiet"].as_slice(),
         ["health", "--format", "json", "--quiet"].as_slice(),
-        ["dupes", "--format", "json", "--quiet"].as_slice(),
-        ["list", "--format", "json", "--quiet"].as_slice(),
-        ["list", "--workspaces", "--format", "json", "--quiet"].as_slice(),
-        ["workspaces", "--format", "json", "--quiet"].as_slice(),
+        ["duplication", "--format", "json", "--quiet"].as_slice(),
+        ["project", "info", "--format", "json", "--quiet"].as_slice(),
+        ["project", "workspaces", "--format", "json", "--quiet"].as_slice(),
+        ["project", "workspaces", "--format", "json", "--quiet"].as_slice(),
         ["--format", "json", "--quiet"].as_slice(),
     ] {
         let output = run_fallow_combined_in_root(root, args);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         // Only the glob diagnostics are the subject here. A bare fixture also
         // reports environment and unconfigured-detector kinds, which carry no
         // pattern and are a separate channel.
@@ -725,7 +779,7 @@ fn list_rejects_global_baseline_flags() {
     let target = root.join("out.json");
     for flag in ["--baseline", "--save-baseline"] {
         let output = crate::common::run_fallow_in_root(
-            "list",
+            "project info",
             root,
             &[
                 flag,
@@ -743,9 +797,13 @@ fn list_rejects_global_baseline_flags() {
         let doc = parse_json(&output);
         assert_eq!(doc["error"], true, "list {flag}: {doc}");
         let message = doc["message"].as_str().unwrap_or_default();
-        assert!(message.contains("`fallow list`"), "{message}");
+        assert!(message.contains("`fallow project info`"), "{message}");
         assert!(message.contains(flag), "{message}");
-        for supported in ["`fallow dead-code`", "`fallow dupes`", "`fallow health`"] {
+        for supported in [
+            "`fallow dead-code`",
+            "`fallow duplication`",
+            "`fallow health`",
+        ] {
             assert!(
                 message.contains(supported),
                 "list {flag}: message names {supported}: {message}"
@@ -755,7 +813,7 @@ fn list_rejects_global_baseline_flags() {
     }
 }
 
-/// `fallow list` uses the plugin stage and the entry-point discovery of the
+/// `fallow project info` uses the plugin stage and the entry-point discovery of the
 /// analysis, auto-import gate included, so `--entry-points` names the entry
 /// points the analysis uses (issue #2804). With `autoImports: true`, Nuxt components and composables
 /// are reached through their auto-imports, not as entry points, and the
@@ -791,7 +849,7 @@ fn list_entry_points_match_the_analysis_under_auto_imports() {
 }
 
 /// The plugin stage records `plugin-effect-not-modeled` when it cannot read a
-/// Nuxt config key. The analysis envelopes carry it; `fallow list` now does
+/// Nuxt config key. The analysis envelopes carry it; `fallow project info` now does
 /// too, in its own `workspace_diagnostics`, including on an entry-point-only
 /// listing where the plugin stage ran.
 #[test]
@@ -1027,6 +1085,7 @@ fn entry_weight_growth_is_report_only_unless_fail_on_regression_is_set() {
 
     let gated = run_entry_weight(&["--regression-baseline", &baseline, "--fail-on-regression"]);
     assert_eq!(gated.code, 1, "stderr: {}", gated.stderr);
+    assert_eq!(parse_json(&gated)["exit_code"], gated.code);
 
     let tolerated = run_entry_weight(&[
         "--regression-baseline",
@@ -1050,19 +1109,19 @@ fn entry_weight_growth_is_report_only_unless_fail_on_regression_is_set() {
 }
 
 #[test]
-fn entry_weight_baseline_save_keeps_the_saved_issue_counts() {
+fn entry_weight_baseline_save_keeps_the_saved_finding_counts() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let path = dir.path().join("regression-baseline.json");
     fs::write(
         &path,
-        r#"{"schema_version":2,"fallow_version":"0.0.0","timestamp":"t","check":{"total_issues":3,"unused_files":3}}"#,
+        r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_findings":3,"unused_files":3}}"#,
     )
     .unwrap();
     let save = run_entry_weight(&["--save-regression-baseline", &path.to_string_lossy()]);
     assert_eq!(save.code, 0, "stderr: {}", save.stderr);
     let saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved["check"]["total_issues"], 3);
+    assert_eq!(saved["dead_code"]["total_findings"], 3);
     assert!(saved["entry_weight"]["entries"].is_array());
 }
 
@@ -1075,9 +1134,9 @@ fn entry_weight_list_rejects_an_invalid_tolerance() {
 #[test]
 fn configured_workspace_patterns_add_workspaces_to_the_listing() {
     let output = run_fallow(
-        "list",
+        "project workspaces",
         "workspaces-config-patterns",
-        &["--workspaces", "--format", "json", "--quiet"],
+        &["--format", "json", "--quiet"],
     );
     let json = parse_json(&output);
     let mut names: Vec<&str> = json["workspaces"]
@@ -1093,7 +1152,7 @@ fn configured_workspace_patterns_add_workspaces_to_the_listing() {
 #[test]
 fn workspace_selection_finds_a_workspace_declared_by_config_patterns() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "workspaces-config-patterns",
         &[
             "--workspace",
@@ -1158,7 +1217,7 @@ fn ignore_workspaces_omits_workspaces_from_list_and_workspace_flag() {
 
     let list_out = run_fallow_combined_in_root(
         root,
-        &["list", "--workspaces", "--format", "json", "--quiet"],
+        &["project", "workspaces", "--format", "json", "--quiet"],
     );
     assert_eq!(list_out.code, 0, "stderr: {}", list_out.stderr);
     let json = parse_json(&list_out);
@@ -1218,7 +1277,7 @@ fn workspace_entries_outside_the_root_report_the_entry_and_not_the_directory() {
     fs::write(root.join("src/index.ts"), "export const value = 1;\n").expect("write source");
 
     for args in [
-        ["list", "--workspaces", "--format", "json"].as_slice(),
+        ["project", "workspaces", "--format", "json"].as_slice(),
         ["dead-code", "--format", "json"].as_slice(),
     ] {
         let output = run_fallow_combined_in_root(&root, args);
@@ -1277,7 +1336,7 @@ fn configured_workspace_entry_outside_the_root_is_anchored_at_dot() {
     for args in [
         ["dead-code", "--format", "json", "--quiet"].as_slice(),
         ["--format", "json", "--quiet"].as_slice(),
-        ["list", "--workspaces", "--format", "json", "--quiet"].as_slice(),
+        ["project", "workspaces", "--format", "json", "--quiet"].as_slice(),
     ] {
         let output = run_fallow_combined_in_root(&root, args);
         assert!(output.code <= 1, "stderr: {}", output.stderr);
@@ -1305,9 +1364,10 @@ fn configured_workspace_entry_outside_the_root_is_anchored_at_dot() {
 /// diagnostic.
 #[test]
 fn list_workspaces_includes_nested_pnpm_project_members() {
-    let output = run_list(
+    let output = run_fallow(
+        "project workspaces",
         "pnpm-nested-workspace-members",
-        &["--workspaces", "--format", "json", "--quiet"],
+        &["--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let json = parse_json(&output);
@@ -1349,9 +1409,10 @@ fn list_workspaces_includes_nested_pnpm_project_members() {
 /// as an undeclared workspace.
 #[test]
 fn list_workspaces_reports_nested_projects_and_missing_pattern_dirs() {
-    let output = run_list(
+    let output = run_fallow(
+        "project workspaces",
         "pnpm-workspace-layout-diagnostics",
-        &["--workspaces", "--format", "json", "--quiet"],
+        &["--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let json = parse_json(&output);
@@ -1420,7 +1481,8 @@ fn list_files_omits_the_default_viz_map_after_viz() {
         "viz should write the map to the project root"
     );
 
-    let list = run_fallow_combined_in_root(root, &["list", "--files", "--format", "json"]);
+    let list =
+        run_fallow_combined_in_root(root, &["project", "info", "--files", "--format", "json"]);
     assert_eq!(list.code, 0, "list should succeed: {}", list.stderr);
     let json = parse_json(&list);
     let files: Vec<&str> = json["files"]
@@ -1460,7 +1522,7 @@ fn list_boundaries_json_names_the_zone_root_only_when_set() {
     write_project_with_rooted_zone(dir.path());
 
     let output =
-        run_fallow_combined_in_root(dir.path(), &["list", "--boundaries", "--format", "json"]);
+        run_fallow_combined_in_root(dir.path(), &["project", "boundaries", "--format", "json"]);
     assert_eq!(output.code, 0, "list should succeed: {}", output.stderr);
     let json = parse_json(&output);
     let zone = &json["boundaries"]["zones"][0];
@@ -1468,7 +1530,11 @@ fn list_boundaries_json_names_the_zone_root_only_when_set() {
     assert_eq!(zone["root"].as_str(), Some("packages/app"));
     assert_eq!(zone["file_count"].as_u64(), Some(1));
 
-    let unrooted = run_list("boundary-violations", &["--boundaries", "--format", "json"]);
+    let unrooted = run_fallow(
+        "project boundaries",
+        "boundary-violations",
+        &["--format", "json"],
+    );
     let unrooted_json = parse_json(&unrooted);
     let zones = unrooted_json["boundaries"]["zones"]
         .as_array()

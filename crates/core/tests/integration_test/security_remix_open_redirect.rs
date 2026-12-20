@@ -7,7 +7,6 @@
 //! declares `remix` or `@remix-run/response`, and only when the callee is the
 //! binding of an import from one of the two redirect modules.
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -17,7 +16,7 @@ const CATEGORY: &str = "remix-open-redirect";
 fn analyze_fixture(name: &str) -> AnalysisResults {
     let root = fixture_path(name);
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }

@@ -11,7 +11,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::common::{
-    CommandOutput, commit_all, git, parse_json, run_fallow_in_root, run_fallow_raw,
+    CommandOutput, commit_all, git, parse_analysis, run_fallow_in_root, run_fallow_raw,
 };
 
 const COMPLEX_RULE: &str = "#app .card .title { color: red; }\n";
@@ -51,7 +51,7 @@ fn override_for(glob: &str, severity: &str) -> Value {
 
 fn health_css(root: &Path) -> (CommandOutput, Value) {
     let output = run_fallow_in_root("health", root, &["--css", "--format", "json", "--quiet"]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output, json)
 }
 
@@ -148,7 +148,7 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported() {
     let (_, json) = health_css(root);
     assert!(selector_findings(&json).is_empty(), "{json}");
 
-    let dead_code = parse_json(&run_fallow_in_root(
+    let dead_code = parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--format", "json", "--quiet"],
@@ -199,14 +199,14 @@ fn audit(root: &Path) -> (CommandOutput, Value) {
         "json",
         "--quiet",
     ]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output, json)
 }
 
 #[test]
 fn the_audit_verdict_follows_the_override_of_the_path() {
     let lowered = audit_project(&json!({
-        "rules": { "css-selector-complexity": "error", "unused-files": "off" },
+        "rules": { "css-selector-complexity": "error", "unused-file": "off" },
         "overrides": [override_for("src/styles.css", "warn")],
     }));
     let (output, json) = audit(lowered.path());
@@ -215,7 +215,7 @@ fn the_audit_verdict_follows_the_override_of_the_path() {
     assert_eq!(output.code, 0, "{json}");
 
     let raised = audit_project(&json!({
-        "rules": { "css-selector-complexity": "warn", "unused-files": "off" },
+        "rules": { "css-selector-complexity": "warn", "unused-file": "off" },
         "overrides": [override_for("src/styles.css", "error")],
     }));
     let (output, json) = audit(raised.path());

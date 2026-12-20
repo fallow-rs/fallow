@@ -151,8 +151,12 @@ impl Plugin for VitestPlugin {
         SCRIPT_CONFIG_BINARIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        self.resolve_config_in_project(config_path, source, root, root)
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        self.resolve_config_in_project(ast, root, root)
     }
 
     /// A script that runs `vitest --typecheck` without a config runs the
@@ -171,33 +175,33 @@ impl Plugin for VitestPlugin {
 
     fn resolve_config_in_project(
         &self,
-        config_path: &Path,
-        source: &str,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
+        let config_path = ast.path;
         let run_dir = vitest_run_dir(config_path, root);
         let read = ConfigRead {
             run_dir: &run_dir,
             replaces: !is_ancestor_config(config_path, root),
             typecheck: typecheck::script_switch(config_path, &run_dir, project_root),
         };
-        resolve_followed_config(config_path, source, root, project_root, &read)
+        resolve_followed_config(ast, root, project_root, &read)
     }
 
     fn resolve_script_config(
         &self,
-        config_path: &Path,
-        source: &str,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
+        let config_path = ast.path;
         let read = ConfigRead {
             run_dir: root,
             replaces: true,
             typecheck: typecheck::script_switch(config_path, root, project_root),
         };
-        resolve_followed_config(config_path, source, root, project_root, &read)
+        resolve_followed_config(ast, root, project_root, &read)
     }
 }
 
@@ -226,19 +230,19 @@ struct ConfigRead<'a> {
 /// export. Vitest loads the re-exported config, so the includes of that
 /// config apply. The directory that Vitest runs in does not change.
 fn resolve_followed_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     project_root: &Path,
     read: &ConfigRead<'_>,
 ) -> PluginResult {
+    let config_path = ast.path;
     let resolve = |ast: &config_parser::ParsedConfigAst<'_, '_>| {
         resolve_vitest_config(ast, root, project_root, read)
     };
     if is_shadowed_vite_config(config_path, project_root) {
-        return config_parser::with_config_or_empty(source, config_path, resolve);
+        return resolve(ast);
     }
-    reexport::read_config(config_path, source, project_root, resolve)
+    reexport::read_config(ast, project_root, resolve)
 }
 
 /// Read a Vitest config.
@@ -1226,8 +1230,8 @@ fn declared_projects<'a>(
 /// config has no top-level `extends`, so one level is enough.
 fn read_config_scope(project_root: &Path, path: &Path) -> Option<ProjectScope> {
     let source = crate::discover::project_read::read_project_file(project_root, path)?;
-    config_parser::extract_from_source(&source, path, |program| {
-        config_parser::find_config_object(program).map(ProjectScope::read)
+    config_parser::ParsedConfigAst::with(&source, path, |ast| {
+        ast.read(|program| config_parser::find_config_object(program).map(ProjectScope::read))
     })
 }
 
@@ -1341,7 +1345,7 @@ fn add_vitest_project_config_files(
             else {
                 continue;
             };
-            config_parser::with_config_or_empty(&project_source, &path, |project| {
+            config_parser::ParsedConfigAst::with(&project_source, &path, |project| {
                 add_vitest_jsx_import_sources(result, project, project_root, jsx);
                 add_project_file_includes(result, project, root);
             });
@@ -1599,37 +1603,23 @@ fn collect_object_env_files(
 /// Extract `test.setupFiles` paths from a Vitest or Vite config file, resolved
 /// against its Vitest root (and each inline project's own root).
 #[must_use]
-pub fn extract_vitest_setup_files(
-    source: &str,
-    config_path: &Path,
+pub(super) fn extract_vitest_setup_files(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     run_dir: &Path,
 ) -> Vec<PathBuf> {
-    if !source.contains("setupFiles") {
-        return Vec::new();
-    }
-    config_parser::with_config_ast(source, config_path, |ast| {
-        let dirs = VitestDirs::read(ast, run_dir);
-        extract_setup_entries(ast, &dirs.root)
-    })
-    .unwrap_or_default()
+    let dirs = VitestDirs::read(ast, run_dir);
+    extract_setup_entries(ast, &dirs.root)
 }
 
 /// Extract `test.globalSetup` paths from a Vitest or Vite config file, resolved
 /// against its Vitest root (and each inline project's own root).
 #[must_use]
-pub fn extract_vitest_global_setup_files(
-    source: &str,
-    config_path: &Path,
+pub(super) fn extract_vitest_global_setup_files(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     run_dir: &Path,
 ) -> Vec<PathBuf> {
-    if !source.contains("globalSetup") {
-        return Vec::new();
-    }
-    config_parser::with_config_ast(source, config_path, |ast| {
-        let dirs = VitestDirs::read(ast, run_dir);
-        extract_global_setup_entries(ast, &dirs.root)
-    })
-    .unwrap_or_default()
+    let dirs = VitestDirs::read(ast, run_dir);
+    extract_global_setup_entries(ast, &dirs.root)
 }
 
 /// Extract non-default Vite `.env*` file paths configured by `envDir`, `root`,
@@ -1637,25 +1627,22 @@ pub fn extract_vitest_global_setup_files(
 /// `test.projects`). Default root `.env`, `.env.local`, `.env.test`, and
 /// `.env.test.local` are always hashed separately.
 #[must_use]
-pub fn extract_vitest_env_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec<PathBuf> {
-    if !source.contains("envDir") && !source.contains("root") && !source.contains("mode") {
-        return Vec::new();
-    }
-    config_parser::with_config_ast(source, config_path, |ast| {
-        let dirs = VitestDirs::read(ast, run_dir);
-        let mut files = Vec::new();
-        ast.visit_config_objects(|obj, _| {
-            collect_object_env_files(&[obj], &dirs.root, run_dir, &mut files);
+pub(super) fn extract_vitest_env_files(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    run_dir: &Path,
+) -> Vec<PathBuf> {
+    let dirs = VitestDirs::read(ast, run_dir);
+    let mut files = Vec::new();
+    ast.visit_config_objects(|obj, _| {
+        collect_object_env_files(&[obj], &dirs.root, run_dir, &mut files);
+    });
+    if ast.source.contains("projects") {
+        ast.visit_config_array_objects(&["test", "projects"], |project, _| {
+            let project_root = inline_project_root(project, &dirs.root);
+            collect_object_env_files(project, &project_root, run_dir, &mut files);
         });
-        if ast.source.contains("projects") {
-            ast.visit_config_array_objects(&["test", "projects"], |project, _| {
-                let project_root = inline_project_root(project, &dirs.root);
-                collect_object_env_files(project, &project_root, run_dir, &mut files);
-            });
-        }
-        files
-    })
-    .unwrap_or_default()
+    }
+    files
 }
 
 /// Register `setupFiles` and `globalSetup` relative to the Vitest root of

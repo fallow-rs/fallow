@@ -1,17 +1,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use fallow_api::{DEFAULT_TYPE_AWARE_BACKEND_FAMILY, TypeAwareStatus};
+use fallow_type_aware::{DEFAULT_TYPE_AWARE_BACKEND_FAMILY, TypeAwareStatus};
 
 use super::DispatchContext;
-use crate::cli_args::TypeAwareCli;
 use crate::error::emit_input_error;
-
-#[path = "type_aware_setup/cleanup.rs"]
-mod cleanup;
-#[cfg(feature = "network")]
-#[path = "type_aware_setup/mod.rs"]
-mod setup;
 
 /// The word before the backend version. The default backend is TypeScript, and
 /// each other backend has a version scheme of its own, so it keeps its name.
@@ -22,7 +15,7 @@ fn backend_label(family: Option<&str>) -> &str {
     }
 }
 
-/// The message of the human `type-aware status` line for an available companion.
+/// The message of the human `setup type-aware status` line for an available companion.
 fn available_message(status: &TypeAwareStatus) -> String {
     format!(
         "Type-aware companion: available ({}, protocol {}, {} {})",
@@ -33,77 +26,52 @@ fn available_message(status: &TypeAwareStatus) -> String {
     )
 }
 
-pub(super) fn dispatch_type_aware_command(
-    dispatch: &DispatchContext<'_>,
-    subcommand: &TypeAwareCli,
-) -> ExitCode {
-    match subcommand {
-        #[cfg(feature = "network")]
-        TypeAwareCli::Setup { yes, from } => setup::run_setup(&setup::SetupInput {
-            root: dispatch.root,
-            yes: *yes,
-            from: from.as_deref(),
-            output: dispatch.output,
-            json_style: dispatch.json_style,
-        }),
-        TypeAwareCli::Cleanup { yes } => cleanup::run_cleanup(&cleanup::CleanupInput {
-            yes: *yes,
-            output: dispatch.output,
-            json_style: dispatch.json_style,
-        }),
-        #[cfg(not(feature = "network"))]
-        TypeAwareCli::Setup { .. } => crate::error::network_required(dispatch.output),
-        TypeAwareCli::Status => {
-            let status = fallow_api::type_aware_status(dispatch.root);
-            match dispatch.output {
-                fallow_config::OutputFormat::Json => emit_type_aware_status_json(
-                    dispatch.root,
-                    status,
-                    dispatch.output,
-                    dispatch.json_style,
-                ),
-                fallow_config::OutputFormat::Human => {
-                    if status.available {
-                        crate::report::sink::outln!(
-                            "{}",
-                            crate::report::human_status_line(
-                                crate::report::HumanStatus::Ok,
-                                available_message(&status),
-                            )
-                        );
-                    } else {
-                        crate::report::sink::outln!(
-                            "{}",
-                            crate::report::human_status_line(
-                                crate::report::HumanStatus::Inactive,
-                                "Type-aware companion: unavailable"
-                            )
-                        );
-                        if let Some(remediation) = status.remediation {
-                            crate::report::sink::outln!(
-                                "{}",
-                                crate::report::human_status_line(
-                                    crate::report::HumanStatus::Warning,
-                                    format_args!("Action: {remediation}")
-                                )
-                            );
-                        }
-                    }
-                    ExitCode::SUCCESS
-                }
-                _ => emit_input_error(
-                    "type-aware status supports human and json output",
-                    dispatch.output,
-                ),
-            }
+pub(super) fn dispatch_status(dispatch: &DispatchContext<'_>) -> ExitCode {
+    let status = fallow_type_aware::type_aware_status(dispatch.root);
+    match dispatch.output {
+        fallow_config::OutputFormat::Json => {
+            emit_type_aware_status_json(dispatch.root, status, dispatch.output, dispatch.json_style)
         }
+        fallow_config::OutputFormat::Human => {
+            if status.available {
+                crate::report::sink::outln!(
+                    "{}",
+                    crate::report::human_status_line(
+                        crate::report::HumanStatus::Ok,
+                        available_message(&status),
+                    )
+                );
+            } else {
+                crate::report::sink::outln!(
+                    "{}",
+                    crate::report::human_status_line(
+                        crate::report::HumanStatus::Inactive,
+                        "Type-aware companion: unavailable"
+                    )
+                );
+                if let Some(remediation) = status.remediation {
+                    crate::report::sink::outln!(
+                        "{}",
+                        crate::report::human_status_line(
+                            crate::report::HumanStatus::Warning,
+                            format_args!("Action: {remediation}")
+                        )
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        _ => emit_input_error(
+            "setup type-aware status supports human and json output",
+            dispatch.output,
+        ),
     }
 }
 
 /// Print the `type-aware-status` JSON envelope.
 pub fn emit_type_aware_status_json(
     root: &Path,
-    status: fallow_api::TypeAwareStatus,
+    status: fallow_type_aware::TypeAwareStatus,
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
@@ -118,7 +86,7 @@ pub fn emit_type_aware_status_json(
             );
         }
     };
-    match json_style.serialize(&value) {
+    match json_style.serialize_report(value) {
         Ok(json) => {
             crate::report::sink::outln!("{json}");
             ExitCode::SUCCESS

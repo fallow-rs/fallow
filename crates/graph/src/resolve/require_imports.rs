@@ -44,17 +44,13 @@ pub(super) fn resolve_single_require(
 
     if req.destructured_names.is_empty() {
         return vec![ResolvedImport {
-            info: ImportInfo {
-                source: req.source.clone(),
-                imported_name: ImportedName::Namespace,
-                local_name: req.local_name.clone().unwrap_or_default(),
-                is_type_only: req.is_type_only,
-                is_type_only_star: false,
-                from_style: false,
-                span: req.span,
-                source_span: req.source_span,
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                req.source.clone(),
+                ImportedName::Namespace,
+                req.local_name.clone().unwrap_or_default(),
+            )
+            .with_spans(req.span, req.source_span, oxc_span::Span::default())
+            .with_type_only(req.is_type_only),
             target,
         }];
     }
@@ -73,17 +69,13 @@ pub(super) fn resolve_single_require(
                 &mut consumed,
             );
             ResolvedImport {
-                info: ImportInfo {
-                    source: req.source.clone(),
-                    imported_name: ImportedName::Named(name.clone()),
+                info: ImportInfo::new(
+                    req.source.clone(),
+                    ImportedName::Named(name.clone()),
                     local_name,
-                    is_type_only: req.is_type_only,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: req.span,
-                    source_span: req.source_span,
-                    statement_span: oxc_span::Span::default(),
-                },
+                )
+                .with_spans(req.span, req.source_span, oxc_span::Span::default())
+                .with_type_only(req.is_type_only),
                 target: target.clone(),
             }
         })

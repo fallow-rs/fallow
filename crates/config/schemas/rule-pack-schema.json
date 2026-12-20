@@ -320,7 +320,7 @@
       ]
     },
     "Severity": {
-      "description": "Severity level for a rule.\n\nControls whether findings of an issue type fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-issues` promotes `warn` to `error`.\nThe GitHub Action's dead-code count gate also counts `warn` findings unless\nits `fail-on-issues` input is `false`.",
+      "description": "Severity level for a rule.\n\nControls whether findings of a rule fail the run with a non-zero\nexit code (`error`), are reported without failing the run (`warn`), or are\ndisabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.\nThe GitHub Action passes this flag when you set `fail-on-findings: true`.",
       "oneOf": [
         {
           "description": "Report findings and exit with a non-zero code.",

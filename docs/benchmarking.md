@@ -5,6 +5,92 @@ Fallow uses Criterion-compatible Rust benchmarks with CodSpeed simulation in
 shards so PR feedback stays useful and noisy suites do not hide real
 regressions.
 
+## CLI binary size
+
+The ledger is a ratchet for the Linux x86_64 musl CLI. Each accepted cut
+lowers its budget. Intended growth requires an explicit budget change.
+Release Validation checks both feature sets before publication.
+A release is held if either stripped file exceeds its budget by more than
+4,096 bytes. The same minimal build measured 44,573,512 bytes on devbox
+and 44,569,416 bytes on the hosted runner with identical machine code size
+and group totals. Allow one page for that difference. Group growth appears
+in the log and job summary and does not hold a release.
+
+The default branch schedules checks of `main` and `v4` at 05:00 UTC each
+day. Scheduled runs use `--report-only`. They warn for each stripped file
+above budget and show all group changes in the job summary. Growth does
+not fail a scheduled run. An invalid measurement fails every run. Monday
+includes all validation jobs. The other days run only the size job. The
+schedule takes effect when the workflow reaches the default branch.
+
+To measure a branch, run
+`gh workflow run release-validation.yml --ref <branch> -f ledger=true`.
+Download the `binary-size` artifact. For intended growth, set the affected
+`budget.minimal.stripped` or `budget.default.stripped` in
+`benchmarks/ledger/binary-size.json` to the measured size in the same PR.
+Give one line of reason in the PR body. Review all changes to the budgets.
+After a cut, lower the affected file and group budgets. Use
+`-f check_size=true` instead of `-f ledger=true` to check a branch against
+its committed budgets with the same limits as a release.
+
+Use Node 26, GNU binutils, musl-tools and the pinned Rust toolchain at the
+repository root.
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+cargo install cargo-bloat --version 0.12.1 --locked
+node scripts/binary-size-ledger.mjs --check
+```
+
+Use `--write` to refresh measurements and keep existing budgets. Use
+`--write --update-budgets` to set all budgets for the platform to the new
+measurements. The ledger dispatch uses this second form. Check the image,
+compiler and binutils versions before accepting a new baseline.
+
+Separate runners measure the `release-debug` CLI with and without default
+features. Each build uses two Cargo jobs and a 12 GiB memory limit. The
+runner agent stays outside that limit. The build runs at lower CPU and
+I/O priority. Keep swap available. The runner samples memory, swap, disk
+use and pressure on memory and I/O every 30 seconds.
+
+If a build fails and the cgroup records an OOM kill, the runner retries
+that build once. A lost runner cannot retry. A third job checks both
+measurements against the same commit. A missing or invalid measurement
+holds the release with `CLI size measurement did not complete`. A file
+above the limit holds it with `CLI size above budget`. Neither result
+triggers a retry of the comparison.
+
+In [six hosted checks on 8e50bf6eb](https://github.com/fallow-rs/fallow/pull/6683),
+the minimal jobs took 20m13s to 28m25s. The default jobs took 29m30s to
+47m33s. All 12 builds reached 12 GiB of cgroup memory. Peak sampled
+swap use reached 15,222,001,664 bytes. All six checks completed the
+measurements and reported excess size. No build needed a retry.
+
+Keep full debug information until after the link. In the
+[hosted comparison](https://github.com/fallow-rs/fallow/actions/runs/49634636317),
+disabling it reduced the stripped files by 24,664 bytes for minimal and
+16,472 bytes for default. It changed 12 minimal and 11 default group totals.
+
+The npm multicall package also includes LSP
+and MCP. To compare release builds, dispatch `binary-size-pgo.yml` with
+the `profile` artifact ID of a trusted Linux x86_64 musl release. The
+`binary-size-pgo` artifact contains both sizes. PGO offsets can change.
+In the recorded calibration, the stripped minimal gate build was
+2,015,144 bytes smaller than the minimal release with PGO.
+
+Each build records the 300 largest symbols by default. For a detailed
+comparison, add `--symbols 100000` after `--measure "$BUILD"` in the hosted
+job on both test branches. Compare symbols by name and add the sizes of
+entries with the same name. The symbol limit does not affect group totals.
+
+Crate sizes estimate machine code after LTO. Groups can overlap.
+`clapRuntime` excludes the symbols in `clapDerive`.
+Skill and rule totals include compressed files and matching
+rule strings. On Apple silicon, put Homebrew LLVM on PATH and run the Node
+commands with the native Rust target. Mach-O symbol sizes are estimates
+from adjacent addresses. The two constant sections use separate segment
+names. Use `--write` to set the first macOS budgets.
+
 ## When CodSpeed runs
 
 Every CodSpeed job lives in `.github/workflows/bench.yml`. CodSpeed takes the
@@ -378,7 +464,7 @@ Fast PR shards:
   the pattern set and matching it against every discovered file is CPU work
   that does no filesystem probing, and measurement on real projects put it at
   roughly 78 to 88 percent of the stage.
-- `fallow-engine/dupes_detect`: duplicate-detection engine paths (triggered by
+- `fallow-engine/duplication_detect`: duplicate-detection engine paths (triggered by
   `crates/engine/`, `crates/extract/`, `crates/io/`, and `crates/types/` changes).
 - `fallow-engine/similar_code`: similar-code vector validation, retrieval,
   ranking, and the vector cache (triggered by `crates/engine/src/similar_code.rs`
@@ -409,7 +495,7 @@ Fast PR shards:
 Full main/manual shards:
 
 - `fallow-core/scaling_analysis`: larger synthetic scaling probes.
-- `fallow-engine/dupes_pipeline`: full duplicate-detection pipelines at large
+- `fallow-engine/duplication_pipeline`: full duplicate-detection pipelines at large
   project sizes.
 
 `programmatic_commands` still exists for local walltime investigation, but it
@@ -426,7 +512,7 @@ Use the smallest shard that matches the path being measured:
 - Add stable API/session/cache coverage to `programmatic_stable`.
 - Add source-shape extraction probes to `representative_sources`.
 - Add architecture-layer probes to the matching `component_*` shard.
-- Add engine-level duplicate-detection probes to `dupes_detect`; keep only
+- Add engine-level duplicate-detection probes to `duplication_detect`; keep only
   broad parser, graph, and cache probes in `analysis`.
 - Add entry-point discovery probes to `entry_point_discovery`.
 - Add large synthetic or high-variance probes only to full shards.

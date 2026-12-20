@@ -37,7 +37,7 @@ fn run(root: &Path, args: &[&str]) -> CommandOutput {
         "FALLOW_PRODUCTION",
         "FALLOW_PRODUCTION_DEAD_CODE",
         "FALLOW_PRODUCTION_HEALTH",
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         "FALLOW_FORMAT",
         "FALLOW_QUIET",
     ] {
@@ -75,7 +75,7 @@ fn bare_run_rejects_an_invalid_config_before_analysis() {
         "{}",
         output.stdout
     );
-    for section in ["check", "dupes", "health"] {
+    for section in ["check", "duplication", "health"] {
         assert!(json.get(section).is_none(), "{section}: {}", output.stdout);
     }
 
@@ -112,9 +112,9 @@ fn health_reuses_the_parse(root: &Path) -> bool {
 /// modes keeps one parse, and a split config keeps two parses.
 #[test]
 fn per_analysis_equal_modes_share_one_parse() {
-    let equal = project(r#"{"production":{"deadCode":true,"health":true,"dupes":true}}"#);
+    let equal = project(r#"{"production":{"deadCode":true,"health":true,"duplication":true}}"#);
     assert!(health_reuses_the_parse(equal.path()));
 
-    let split = project(r#"{"production":{"deadCode":true,"health":false,"dupes":true}}"#);
+    let split = project(r#"{"production":{"deadCode":true,"health":false,"duplication":true}}"#);
     assert!(!health_reuses_the_parse(split.path()));
 }

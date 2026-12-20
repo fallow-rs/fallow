@@ -252,7 +252,7 @@ const repositorySources = (root) => ({
     resolve(root, "npm/fallow-similar-code/scripts/verify-binary.js"),
     "utf8",
   ),
-  rustProviderSource: readFileSync(resolve(root, "crates/api/src/release_signature.rs"), "utf8"),
+  rustProviderSource: readFileSync(resolve(root, "crates/engine/src/release_signature.rs"), "utf8"),
   zedSource: readFileSync(resolve(root, "editors/zed/src/fallow.rs"), "utf8"),
   securityPolicy: readFileSync(resolve(root, "SECURITY.md"), "utf8"),
 });

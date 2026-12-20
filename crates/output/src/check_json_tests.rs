@@ -2,7 +2,7 @@ use super::*;
 use fallow_types::output_dead_code::{
     DuplicateExportFinding, UnusedExportFinding, UnusedTypeFinding,
 };
-use fallow_types::results::TOTAL_ISSUE_RESULT_KEYS;
+use fallow_types::results::TOTAL_FINDING_RESULT_KEYS;
 
 fn owned_document(input: CheckJsonOutputInput<'_>) -> serde_json::Value {
     let mut output = crate::build_check_output(CheckOutputInput {
@@ -34,7 +34,7 @@ fn every_check_finding() -> AnalysisResults {
         .replace("\"/", "\"/project/src/");
     let mut rows: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&fixture).expect("one row per finding family");
-    for key in TOTAL_ISSUE_RESULT_KEYS {
+    for key in TOTAL_FINDING_RESULT_KEYS {
         assert!(rows.contains_key(*key), "missing fixture for {key}");
     }
     for row in rows.values_mut() {
@@ -168,7 +168,7 @@ fn direct_check_json_matches_the_owned_document_byte_for_byte() {
             let expected = owned_document(input());
             assert_eq!(
                 serialize_check_json(input()).expect("borrowed value"),
-                expected
+                crate::wire::into_report(expected.clone())
             );
             assert_eq!(
                 expected["shared_state"]["imported_writes"][0]["property"][0],
@@ -184,6 +184,7 @@ fn direct_check_json_matches_the_owned_document_byte_for_byte() {
                     if lean {
                         crate::apply_lean_profile(&mut reference, None);
                     }
+                    let reference = crate::wire::into_report(reference);
                     let reference = if pretty {
                         serde_json::to_string_pretty(&reference)
                     } else {
@@ -234,7 +235,7 @@ fn empty_check_omits_optional_arrays_and_preserves_existing_telemetry_order() {
             }
             assert_eq!(
                 render_check_json(input(), false, lean).expect("direct JSON"),
-                expected.to_string()
+                crate::wire::into_report(expected.clone()).to_string()
             );
         }
     }

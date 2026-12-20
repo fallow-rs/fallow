@@ -33,7 +33,10 @@ impl ModuleGraph {
                 return false;
             }
             next = range.end;
-            module
+            module.re_exports.iter().all(|edge| {
+                self.edges.arena.contains(edge.imported_name)
+                    && self.edges.arena.contains(edge.exported_name)
+            }) && module
                 .exports
                 .iter()
                 .all(|export| export.has_valid_extras(self.reference_paths.len()))

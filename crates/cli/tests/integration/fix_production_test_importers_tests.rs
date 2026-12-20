@@ -139,11 +139,8 @@ fn fix_production_leaves_test_imported_exports_in_place() {
     let root = dir.path();
     write_project(root);
 
-    let output = run_fallow_in_root(
-        "fix",
-        root,
-        &["--production", "--yes", "--format", "json", "--quiet"],
-    );
+    let output =
+        crate::common::apply_fix_plan(root, &["--production", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     let fixed = std::fs::read_to_string(root.join("src/a.ts")).unwrap();
     for name in [
@@ -177,7 +174,7 @@ fn dead_code_production_reports_test_importers_on_the_finding() {
         root,
         &["--production", "--format", "json", "--quiet"],
     );
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let findings = envelope["unused_exports"].as_array().unwrap();
     let finding = |name: &str| {
         findings
@@ -222,7 +219,7 @@ fn dead_code_without_production_has_no_test_importers() {
     write_project(root);
 
     let output = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     for finding in envelope["unused_exports"].as_array().unwrap() {
         assert!(finding.get("test_importers").is_none(), "{finding:#}");
     }
@@ -302,7 +299,7 @@ fn every_import_form_of_a_test_counts() {
         root,
         &["--production", "--format", "json", "--quiet"],
     );
-    let envelope = parse_json(&output);
+    let envelope = crate::common::parse_analysis(&output);
     let importers = |key: &str, name: &str| -> serde_json::Value {
         envelope[key]
             .as_array()
@@ -398,7 +395,7 @@ fn the_scan_finishes_when_it_starts_on_every_pool_worker() {
     let combined = [&["--threads", "1"][..], &common].concat();
     assert_eq!(
         exit_code_within_a_minute(root, &combined),
-        Some(0),
-        "the combined run with one thread did not finish with exit code 0"
+        Some(1),
+        "the combined run with one thread must finish and report the unused files"
     );
 }

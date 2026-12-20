@@ -7,17 +7,17 @@
 //!
 //! A run whose findings are all at rule severity `warn` exits 0. Its summary
 //! line shows a warning mark. Only a run that an `error` finding fails shows
-//! the failure mark. The same holds for `dead-code`, `health`, `dupes`,
+//! the failure mark. The same holds for `dead-code`, `health`, `duplication`,
 //! `audit` and the bare combined run.
 //!
-//! `--fail-on-issues` raises every `warn` finding to `error` in `dead-code`,
+//! `--fail-on-findings` raises every `warn` finding to `error` in `dead-code`,
 //! `health` and the bare run, for dead-code and complexity findings alike, so
 //! such a run fails and shows the failure mark. `audit` keeps its own verdict
 //! and ignores the flag.
 
 use std::path::Path;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 
 /// Cyclomatic 6: a finding above `maxCyclomatic: 5`, used from the entry.
 const BRANCHY: &str = "export function branchy(x: number): number {
@@ -37,10 +37,10 @@ const INDEX: &str = "import { branchy } from './lib';\nbranchy(1);\n";
 const WARN_RULES: &str = r#"{
   "entry": ["src/index.ts"],
   "rules": {
-    "unused-exports": "warn",
-    "complexity-cyclomatic": "warn",
-    "complexity-cognitive": "warn",
-    "complexity-crap": "warn"
+    "unused-export": "warn",
+    "high-cyclomatic-complexity": "warn",
+    "high-cognitive-complexity": "warn",
+    "high-crap-score": "warn"
   },
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 }
 }
@@ -49,10 +49,10 @@ const WARN_RULES: &str = r#"{
 const ERROR_RULES: &str = r#"{
   "entry": ["src/index.ts"],
   "rules": {
-    "unused-exports": "error",
-    "complexity-cyclomatic": "error",
-    "complexity-cognitive": "warn",
-    "complexity-crap": "warn"
+    "unused-export": "error",
+    "high-cyclomatic-complexity": "error",
+    "high-cognitive-complexity": "warn",
+    "high-crap-score": "warn"
   },
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 }
 }
@@ -146,12 +146,12 @@ fn dead_code_summary_warn_only_shows_warning_mark() {
 }
 
 #[test]
-fn dead_code_fail_on_issues_promotes_warn_to_failure_mark() {
+fn dead_code_fail_on_findings_promotes_warn_to_failure_mark() {
     let dir = project(WARN_RULES);
-    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-issues"]);
+    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
     insta::assert_snapshot!(
-        "summary_mark_dead_code_fail_on_issues",
+        "summary_mark_dead_code_fail_on_findings",
         summary_lines(&output)
     );
 }
@@ -208,8 +208,8 @@ const CLONE: &str = "export function copyA(items: number[]): number {
 
 const CLONE_CONFIG: &str = r#"{
   "entry": ["src/index.ts"],
-  "duplicates": { "minTokens": 10, "minLines": 2 },
-  "rules": { "unused-exports": "warn" }
+  "duplication": { "minTokens": 10, "minLines": 2 },
+  "rules": { "unused-export": "warn" }
 }
 "#;
 
@@ -233,68 +233,74 @@ fn clone_project() -> tempfile::TempDir {
 }
 
 #[test]
-fn dupes_without_threshold_shows_warning_mark() {
+fn duplication_without_threshold_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(Some("dupes"), dir.path(), &[]);
+    let output = run_human(Some("duplication"), dir.path(), &[]);
     assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_dupes_warn", summary_lines(&output));
+    insta::assert_snapshot!("summary_mark_duplication_warn", summary_lines(&output));
 }
 
 #[test]
-fn dupes_summary_without_threshold_shows_warning_mark() {
+fn duplication_summary_without_threshold_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(Some("dupes"), dir.path(), &["--summary"]);
+    let output = run_human(Some("duplication"), dir.path(), &["--summary"]);
     assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_dupes_summary_warn", summary_lines(&output));
+    insta::assert_snapshot!(
+        "summary_mark_duplication_summary_warn",
+        summary_lines(&output)
+    );
 }
 
 #[test]
-fn dupes_over_threshold_shows_failure_mark() {
+fn duplication_over_threshold_shows_failure_mark() {
     let dir = clone_project();
-    let output = run_human(Some("dupes"), dir.path(), &["--threshold", "1"]);
+    let output = run_human(Some("duplication"), dir.path(), &["--threshold", "1"]);
     assert_exit(&output, 1);
-    insta::assert_snapshot!("summary_mark_dupes_threshold", summary_lines(&output));
+    insta::assert_snapshot!("summary_mark_duplication_threshold", summary_lines(&output));
 }
 
 #[test]
 fn combined_duplication_section_shows_warning_mark() {
     let dir = clone_project();
-    let output = run_human(None, dir.path(), &["--only", "dupes"]);
+    let output = run_human(None, dir.path(), &["--only-analyses", "duplication"]);
     assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_combined_dupes", summary_lines(&output));
+    insta::assert_snapshot!("summary_mark_combined_duplication", summary_lines(&output));
 }
 
 #[test]
-fn health_fail_on_issues_raises_warn_findings() {
+fn health_fail_on_findings_raises_warn_findings() {
     let dir = project(WARN_RULES);
-    let output = run_human(Some("health"), dir.path(), &["--fail-on-issues"]);
+    let output = run_human(Some("health"), dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
-    insta::assert_snapshot!("summary_mark_health_fail_on_issues", summary_lines(&output));
+    insta::assert_snapshot!(
+        "summary_mark_health_fail_on_findings",
+        summary_lines(&output)
+    );
 
     let output = run_human(
         Some("health"),
         dir.path(),
-        &["--fail-on-issues", "--format", "json", "--quiet"],
+        &["--fail-on-findings", "--format", "json", "--quiet"],
     );
     assert_exit(&output, 1);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings");
     assert!(!findings.is_empty(), "the fixture must have a finding");
     assert!(
         findings
             .iter()
             .all(|finding| finding["effective_severity"] == "error"),
-        "--fail-on-issues raises every warn finding to error: {findings:?}"
+        "--fail-on-findings raises every warn finding to error: {findings:?}"
     );
 }
 
 #[test]
-fn combined_fail_on_issues_raises_warn_complexity_findings() {
+fn combined_fail_on_findings_raises_warn_complexity_findings() {
     let dir = project(WARN_RULES);
-    let output = run_human(None, dir.path(), &["--fail-on-issues"]);
+    let output = run_human(None, dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
     insta::assert_snapshot!(
-        "summary_mark_combined_fail_on_issues",
+        "summary_mark_combined_fail_on_findings",
         summary_lines(&output)
     );
 }
@@ -319,6 +325,68 @@ fn audit_project() -> tempfile::TempDir {
 }
 
 #[test]
+fn grouped_human_summaries_omit_the_individual_rows() {
+    let dir = project(WARN_RULES);
+    for command in ["dead-code", "architecture", "duplication", "health"] {
+        let regular = run_human(Some(command), dir.path(), &["--summary", "--quiet"]);
+        let grouped = run_human(
+            Some(command),
+            dir.path(),
+            &["--summary", "--quiet", "--group-by", "directory"],
+        );
+        assert!(
+            grouped.stdout.starts_with(&regular.stdout),
+            "{command}: {}",
+            grouped.stdout
+        );
+        if matches!(command, "dead-code" | "health") {
+            assert!(
+                grouped.stdout.contains("src: "),
+                "{command}: {}",
+                grouped.stdout
+            );
+        }
+        assert!(!grouped.stdout.contains("src/lib.ts"), "{command}");
+    }
+}
+
+#[test]
+fn human_summaries_omit_flags_and_audit_details() {
+    let dir = audit_project();
+    let root = dir.path();
+    write(
+        root,
+        "src/flags.ts",
+        "if (process.env.FEATURE_ALPHA) { console.log(1); }\n",
+    );
+    let flags = run_human(
+        Some("flags"),
+        root,
+        &["--summary", "--retirement", "--flag-age", "off"],
+    );
+    assert_exit(&flags, 0);
+    let text = format!("{}{}", flags.stdout, flags.stderr);
+    assert!(text.contains("Feature flags: 1"), "{text}");
+    assert!(!text.contains("FEATURE_ALPHA"), "{text}");
+    assert!(text.contains("Retirement candidates:"), "{text}");
+    let audit = run_human(
+        Some("audit"),
+        root,
+        &["--base", "main", "--fail-on-findings", "--summary"],
+    );
+    assert_exit(&audit, 1);
+    let text = format!("{}{}", audit.stdout, audit.stderr);
+    assert!(
+        text.contains("Audit fail")
+            && text.contains("dead code")
+            && text.contains("complexity")
+            && text.contains("introduced"),
+        "{text}"
+    );
+    assert!(!text.contains("src/lib.ts"), "{text}");
+}
+
+#[test]
 fn audit_warn_verdict_shows_warning_mark() {
     let dir = audit_project();
     let output = run_human(Some("audit"), dir.path(), &["--base", "main"]);
@@ -326,24 +394,26 @@ fn audit_warn_verdict_shows_warning_mark() {
     insta::assert_snapshot!("summary_mark_audit_warn", summary_lines(&output));
 }
 
-/// `fallow audit` keeps its own verdict: it ignores `--fail-on-issues`, so
-/// an audit with only `warn` findings still passes with the flag.
+/// The sections keep their warning marks when the audit verdict fails.
 #[test]
-fn audit_ignores_fail_on_issues() {
+fn audit_fails_on_counted_warnings_with_fail_on_findings() {
     let dir = audit_project();
     let output = run_human(
         Some("audit"),
         dir.path(),
-        &["--base", "main", "--fail-on-issues"],
+        &["--base", "main", "--fail-on-findings"],
     );
-    assert_exit(&output, 0);
-    insta::assert_snapshot!("summary_mark_audit_warn", summary_lines(&output));
+    assert_exit(&output, 1);
+    insta::assert_snapshot!(
+        "summary_mark_audit_fail_on_findings",
+        summary_lines(&output)
+    );
 }
 
 /// The hint that follows the status line of a dead-code run that passes with
 /// findings.
 const WARN_ONLY_HINT: &str =
-    "Warnings do not change the exit code. Set a rule to `error` to fail on it.";
+    "By default, warnings do not change the exit code. Set a rule to `error` to fail on it.";
 
 fn hint_count(output: &CommandOutput) -> usize {
     output.stderr.matches(WARN_ONLY_HINT).count() + output.stdout.matches(WARN_ONLY_HINT).count()
@@ -373,12 +443,12 @@ fn failing_and_clean_dead_code_runs_have_no_warning_hint() {
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
 
     let dir = project(WARN_RULES);
-    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-issues"]);
+    let output = run_human(Some("dead-code"), dir.path(), &["--fail-on-findings"]);
     assert_exit(&output, 1);
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
 
     let dir =
-        project(&WARN_RULES.replace(r#""unused-exports": "warn""#, r#""unused-exports": "off""#));
+        project(&WARN_RULES.replace(r#""unused-export": "warn""#, r#""unused-export": "off""#));
     let output = run_human(Some("dead-code"), dir.path(), &[]);
     assert_exit(&output, 0);
     assert_eq!(hint_count(&output), 0, "stderr:\n{}", output.stderr);
@@ -415,10 +485,7 @@ fn machine_formats_and_quiet_runs_have_no_warning_hint() {
 /// run fails on health, so no line may say that the run does not fail.
 #[test]
 fn combined_run_that_fails_on_health_does_not_say_that_the_run_passes() {
-    let config = ERROR_RULES.replace(
-        r#""unused-exports": "error""#,
-        r#""unused-exports": "warn""#,
-    );
+    let config = ERROR_RULES.replace(r#""unused-export": "error""#, r#""unused-export": "warn""#);
     let dir = project(&config);
     let output = run_human(None, dir.path(), &[]);
     assert_exit(&output, 1);

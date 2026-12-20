@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "deprecated-export-in-use": "warn"
+  }
+}

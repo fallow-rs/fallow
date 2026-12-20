@@ -9,7 +9,7 @@
 
 use std::fmt::Write as _;
 
-use crate::common::{parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{parse_analysis, run_fallow_raw_with_type_aware_sidecar};
 
 /// More coupled modules than the per-symbol evidence limit of 40.
 const MODULE_COUNT: usize = 45;
@@ -73,7 +73,7 @@ fn health_type_coupling_reports_every_edge_under_require_complete() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let coupling = &json["_meta"]["type_aware"]["type_coupling"];
     assert_eq!(coupling["status"], "complete", "coupling: {coupling}");
     assert!(
@@ -151,7 +151,7 @@ fn health_type_coupling_without_api_entry_point_fails_require_complete() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let coupling = &json["_meta"]["type_aware"]["type_coupling"];
     assert_eq!(coupling["status"], "partial", "coupling: {coupling}");
     assert_eq!(
@@ -207,14 +207,14 @@ fn combined_json(args: &[&str]) -> serde_json::Value {
     full.extend_from_slice(args);
     let output = run_fallow_raw_with_type_aware_sidecar(&full);
     assert!(output.code <= 1, "stderr: {}", output.stderr);
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// A combined run without dead code computes type coupling for health. The
 /// JSON output must carry that report, as the human output does (#5585).
 #[test]
 fn combined_health_only_json_carries_the_type_coupling_report() {
-    let json = combined_json(&["--only", "health"]);
+    let json = combined_json(&["--only-analyses", "health"]);
 
     let health = &json["_meta"]["health"]["type_aware"];
     let coupling = &health["type_coupling"];
@@ -227,7 +227,7 @@ fn combined_health_only_json_carries_the_type_coupling_report() {
 /// of the shared dead-code batch, and dead code keeps its full metadata.
 #[test]
 fn combined_dead_code_and_health_json_report_type_coupling_in_both_sections() {
-    let json = combined_json(&["--only", "dead-code,health"]);
+    let json = combined_json(&["--only-analyses", "dead-code,health"]);
 
     let health = &json["_meta"]["health"]["type_aware"];
     assert_eq!(health["type_coupling"]["status"], "complete", "{json}");
@@ -269,11 +269,11 @@ fn combined_coupling_only_batch_passes_require_complete() {
         r#"{
             "typeAware": { "enabled": true, "require": "complete" },
             "rules": {
-                "unused-exports": "off",
-                "unused-types": "off",
-                "unused-class-members": "off",
-                "test-only-exports": "off",
-                "private-type-leaks": "off"
+                "unused-export": "off",
+                "unused-type": "off",
+                "unused-class-member": "off",
+                "test-only-export": "off",
+                "private-type-leak": "off"
             }
         }"#,
     )
@@ -281,7 +281,7 @@ fn combined_coupling_only_batch_passes_require_complete() {
     let output = crate::common::type_aware_sidecar_command(&[
         "--root",
         &dir.path().to_string_lossy(),
-        "--only",
+        "--only-analyses",
         "dead-code,health",
         "--format",
         "json",
@@ -291,7 +291,7 @@ fn combined_coupling_only_batch_passes_require_complete() {
     .unwrap();
     let output = crate::common::CommandOutput::from_process(output);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         json["_meta"]["health"]["type_aware"]["type_coupling"]["status"], "complete",
         "{json}"
@@ -325,7 +325,7 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
         "--root",
         &project.to_string_lossy(),
         "--type-aware",
-        "--only",
+        "--only-analyses",
         "dead-code,health",
         "--format",
         "json",
@@ -336,7 +336,7 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
     .unwrap();
     let output = crate::common::CommandOutput::from_process(output);
     assert!(output.code <= 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         json["_meta"]["health"]["type_aware"]["type_coupling"]["status"], "complete",
         "{json}"
@@ -350,7 +350,12 @@ fn combined_dead_code_and_type_coupling_start_one_companion_process() {
 /// policy that the run resolved.
 #[test]
 fn combined_health_only_json_names_the_required_completeness() {
-    let json = combined_json(&["--only", "health", "--type-aware-require", "complete"]);
+    let json = combined_json(&[
+        "--only-analyses",
+        "health",
+        "--type-aware-require",
+        "complete",
+    ]);
 
     assert_eq!(
         json["_meta"]["health"]["type_aware"]["required_completeness"], "complete",
@@ -389,7 +394,7 @@ fn health_coupling_json(root: &std::path::Path, require: &str) -> (i32, serde_js
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (
         output.code,
         json["_meta"]["type_aware"]["type_coupling"].clone(),
@@ -467,7 +472,7 @@ fn combined_type_coupling_reads_api_entry_points_from_the_config() {
         "--root",
         &root,
         "--type-aware",
-        "--only",
+        "--only-analyses",
         "dead-code,health",
         "--format",
         "json",
@@ -475,7 +480,7 @@ fn combined_type_coupling_reads_api_entry_points_from_the_config() {
     ]);
 
     assert!(output.code <= 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let coupling = &json["_meta"]["health"]["type_aware"]["type_coupling"];
     assert_eq!(coupling["status"], "complete", "{json}");
     assert_eq!(coupling["summary"]["api_entry_point_count"], 1, "{json}");

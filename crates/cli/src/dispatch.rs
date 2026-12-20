@@ -1,45 +1,49 @@
 //! Subcommand dispatch for the `fallow` command line.
-#[path = "dispatch_issue_filters.rs"]
-mod issue_filters;
-use issue_filters::{check_issue_filters_core, check_issue_filters_framework};
 
-#[path = "dispatch_coverage_upload.rs"]
-mod coverage_upload;
-use coverage_upload::path_from_env;
+use crate::audit::AuditFlags;
+use crate::check::CheckFlags;
+use crate::duplication::DuplicationFlags;
+use crate::fix::FixFlags;
+use crate::init::InitFlags;
+use crate::security::SecurityFlags;
+use crate::watch::WatchFlags;
+use fallow_engine::health::HealthExecutionFlags;
+use fallow_engine::health::HealthRunOptionsInputFlags;
 
-use std::io::IsTerminal as _;
+/// The path in the environment variable `name`, when it is set and not empty.
+fn path_from_env(name: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+#[path = "dispatch_cache.rs"]
+mod cache;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::check::{CheckOptions, IssueFilters, TraceOptions};
+use crate::check::{CheckOptions, FindingFilters, TraceOptions};
 use crate::cli_agent::{AgentCli, run_agent_command};
 use crate::cli_args::{
-    AuditCacheCli, AuditGateArg, AuditWorsenedArg, BaselinesCli, CiCli, CiTemplateCli, Cli,
-    Command, CrapCoverageArg, EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli,
-    SecuritySubcommand, TypeAwareRequireArg,
+    AuditGateArg, AuditWorsenedArg, BaselinesCli, CiTemplateCli, Cli, Command, CrapCoverageArg,
+    EffortFilter, EmailModeArg, HealthSeverityCli, RulePackCli, SecuritySubcommand, TypeAwareCli,
+    TypeAwareRequireArg,
 };
-use crate::cli_hooks::{run_hooks_command, run_setup_hooks_command};
+use crate::cli_hooks::run_hooks_command;
 use crate::cli_impact::{ImpactCrossRepoOpts, dispatch_impact};
 use crate::cli_production::{DeadCodeRun, ProductionModes};
-use crate::dupes::{DupesOptions, DupesOverrides};
+use crate::duplication::{DuplicationOptions, DuplicationOverrides};
+use crate::error::emit_input_error;
 use crate::health::HealthOptions;
 use crate::list::ListOptions;
 use crate::runtime_support::AnalysisKind;
 use crate::{
-    DEFAULT_MIN_INVOCATIONS_HOT, DispatchContext, audit, audit_cache_prune, base_worktree,
-    baseline_gate, baseline_growth, baselines, check, ci_template, cli_report, combined, config,
-    dupes, explain, fix, flags, guard, health, init, json_style, list, migrate, onboarding,
-    plugin_check, regression, report, resolve_audit_baseline_path, rule_pack, security,
-    suppressions, trace_chain, trace_dependency, trace_error, trace_path, watch,
+    DEFAULT_MIN_INVOCATIONS_HOT, DispatchContext, audit, baseline_gate, baseline_growth, baselines,
+    check, ci_template, cli_report, combined, config, duplication, explain, fix, flags, guard,
+    health, init, json_style, list, migrate, onboarding, plugin_check, regression,
+    resolve_audit_baseline_path, rule_pack, security, suppressions, trace_chain, trace_dependency,
+    trace_error, trace_path, watch,
 };
-#[cfg(feature = "network")]
-use crate::{ci, cli_args::CiProviderArg};
-#[cfg(feature = "coverage")]
-use crate::{
-    cli_args::{CoverageCli, LicenseCli},
-    coverage, license,
-};
-use crate::{error::emit_input_error, exit_codes::exit_invalid_input};
 use fallow_config::PlannedAnalysis;
 use fallow_engine::resolved_run::ResolvedRun;
 
@@ -55,23 +59,17 @@ use type_aware_check::validate_type_aware_check_options;
 mod health_options;
 use health_options::{
     health_coverage_inputs, health_gate_options, health_threshold_overrides,
-    stale_threshold_override_choice, validate_health_report_only_gate,
+    stale_threshold_override_choice,
 };
 #[path = "dispatch_baselines.rs"]
 mod baselines_dispatch;
 use baselines_dispatch::dispatch_baselines_command;
-#[cfg(feature = "network")]
-#[path = "dispatch_ci.rs"]
-mod ci_dispatch;
-#[cfg(feature = "network")]
-use ci_dispatch::map_ci_subcommand;
-
 #[path = "dispatch_audit_inputs.rs"]
 mod audit_inputs;
 use audit_inputs::{
-    ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_warnings,
-    audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_brief_flags,
-    note_inert_health_flags, resolve_audit_inputs,
+    ResolvedAuditInputs, audit_css_deep_enabled, audit_css_enabled, audit_fail_on_findings,
+    audit_fail_on_weakening, audit_gate_test_files, audit_renders_brief, note_inert_health_flags,
+    resolve_audit_inputs,
 };
 #[path = "dispatch_audit_command.rs"]
 mod audit_command;
@@ -99,135 +97,154 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
     let output = dispatch.output;
     let quiet = dispatch.quiet;
     match command {
-        check @ Command::Check { .. } => dispatch_check_command(check, dispatch),
-        architecture @ Command::Architecture { .. } => {
-            dispatch_architecture_command(architecture, dispatch)
-        }
+        Command::Extension(argv) => crate::ext_dispatch::dispatch(argv, dispatch),
+        Command::Check(args) => dispatch_check_command(*args, dispatch),
+        Command::Architecture(args) => dispatch_architecture_command(*args, dispatch),
         Command::Watch { no_clear } => dispatch_watch(dispatch, no_clear),
-        Command::TypeAware { subcommand } => {
-            type_aware_status::dispatch_type_aware_command(dispatch, &subcommand)
-        }
+        Command::Setup(crate::cli_args::SetupCli::TypeAware { subcommand }) => match subcommand {
+            TypeAwareCli::Install(command) => {
+                crate::ext_dispatch::dispatch_install(command, dispatch)
+            }
+            TypeAwareCli::Status => type_aware_status::dispatch_status(dispatch),
+        },
         Command::Doctor => unreachable!("doctor bypasses the normal dispatch epilogue"),
         similar @ Command::SimilarCode { .. } => dispatch_similar_code(dispatch, similar),
         Command::Mutation { subcommand, args } => {
-            dispatch_mutation_command(dispatch, subcommand, args)
+            dispatch_mutation_command(dispatch, subcommand, *args)
         }
-        inspect @ Command::Inspect { .. } => inspect_dispatch::dispatch_inspect(dispatch, inspect),
-        Command::Trace {
-            symbol,
-            dependency,
-            specifier,
-            sites,
-            limit,
-            cursor,
-            path,
-            eager_only,
-            callers,
-            callees,
-            depth,
-        } => {
-            if let Some(package_name) = dependency {
-                return dispatch_trace_dependency(
+        Command::Inspect(args) => inspect_dispatch::dispatch_inspect(dispatch, *args),
+        Command::Trace(args) => match *args {
+            crate::cli_args::TraceArgs {
+                subcommand: None,
+                symbol,
+                dependency,
+                specifier,
+                sites,
+                limit,
+                cursor,
+                path,
+                eager_only,
+                callers,
+                callees,
+                depth,
+            } => {
+                if let Some(package_name) = dependency {
+                    return dispatch_trace_dependency(
+                        dispatch,
+                        trace_dependency::TraceDependencyTarget {
+                            package_name,
+                            specifiers: specifier,
+                            sites,
+                            limit,
+                            cursor,
+                            callers,
+                            depth,
+                        },
+                    );
+                }
+                dispatch_trace_command(
                     dispatch,
-                    trace_dependency::TraceDependencyTarget {
-                        package_name,
-                        specifiers: specifier,
-                        sites,
-                        limit,
-                        cursor,
+                    symbol,
+                    &path,
+                    eager_only,
+                    TraceChainFlags {
                         callers,
+                        callees,
                         depth,
                     },
-                );
+                )
             }
-            dispatch_trace_command(
-                dispatch,
-                symbol,
-                &path,
-                eager_only,
-                TraceChainFlags {
-                    callers,
-                    callees,
-                    depth,
-                },
-            )
-        }
-        Command::TraceError { trace_file } => {
-            trace_error::run_trace_error(&trace_error::TraceErrorOptions {
+            crate::cli_args::TraceArgs {
+                subcommand: Some(crate::cli_args::TraceCli::Error { trace_file }),
+                ..
+            } => trace_error::run_trace_error(&trace_error::TraceErrorOptions {
                 root: dispatch.root,
                 output: dispatch.output,
                 json_style: dispatch.json_style,
                 quiet: dispatch.quiet,
                 resolve: &|| dispatch.resolve_run(),
                 trace_file: trace_file.as_deref(),
-            })
-        }
-        fix @ Command::Fix { .. } => dispatch_fix_command(&fix, dispatch),
-        init @ Command::Init { .. } => dispatch_init_command(init, root, quiet),
-        Command::Hooks { subcommand } => {
+            }),
+        },
+        Command::Fix(args) => dispatch_fix_command(&args, dispatch),
+        Command::Init(args) => dispatch_init_command(&args, root, quiet),
+        Command::Hooks(gate) => crate::cli_hooks::run_gate(gate),
+        Command::Setup(crate::cli_args::SetupCli::Hooks { subcommand }) => {
             run_hooks_command(root, subcommand, output, dispatch.json_style)
         }
-        Command::Agent { subcommand } => dispatch_agent_command(dispatch, subcommand),
-        Command::Ci {
-            subcommand: plan @ CiCli::PlanPrComment { .. },
-        } => crate::ci_plan::run(plan, output, dispatch.json_style),
-        #[cfg(not(feature = "network"))]
-        Command::Ci { .. } => crate::error::network_required(output),
-        #[cfg(feature = "network")]
-        Command::Ci { subcommand } => {
-            ci::run(map_ci_subcommand(subcommand), output, dispatch.json_style)
+        Command::Setup(crate::cli_args::SetupCli::Agent { subcommand }) => {
+            dispatch_agent_command(dispatch, subcommand)
         }
-        Command::ConfigSchema => init::run_config_schema(dispatch.json_style),
-        Command::PluginSchema => init::run_plugin_schema(dispatch.json_style),
-        Command::PluginCheck => plugin_check::run_plugin_check(dispatch),
-        Command::RulePackSchema => init::run_rule_pack_schema(dispatch.json_style),
-        Command::RulePack { subcommand } => dispatch_rule_pack_command(dispatch, subcommand),
+        Command::Connect(command) => crate::ext_dispatch::dispatch_connect(command, dispatch),
+        Command::Config(crate::cli_args::ConfigCli::Plugins) => {
+            plugin_check::run_plugin_check(dispatch)
+        }
+        Command::Config(crate::cli_args::ConfigCli::RulePack { subcommand }) => {
+            dispatch_rule_pack_command(dispatch, subcommand)
+        }
         Command::Guard { files } => dispatch_guard_command(dispatch, &files),
-        Command::CiTemplate { subcommand } => dispatch_ci_template_command(subcommand),
-        Command::Config(args) => config::run_config_command(dispatch, &args),
-        Command::Recommend => onboarding::run_recommend(root, output, dispatch.json_style),
-        list @ (Command::Workspaces | Command::List { .. }) => {
-            dispatch_list_command(&list, dispatch)
+        Command::Setup(crate::cli_args::SetupCli::CiTemplate { subcommand }) => {
+            dispatch_ci_template_command(subcommand)
         }
-        dupes @ Command::Dupes { .. } => dispatch_dupes_command(dupes, dispatch),
-        health @ Command::Health { .. } => dispatch_health_command(health, dispatch),
-        Command::Flags {
-            top,
-            retirement,
-            reasons,
-            sort,
-            flag_age,
-            min_age,
-            flag_state,
-            max_flag_age,
-        } => dispatch_flags_command(
-            dispatch,
-            top,
-            retirement.then_some(flags::RetirementArgs {
+        Command::Config(crate::cli_args::ConfigCli::Show(args)) => {
+            config::run_config_command(dispatch, &args)
+        }
+        Command::Setup(crate::cli_args::SetupCli::Recommend) => {
+            onboarding::run_recommend(root, output, dispatch.json_style)
+        }
+        list @ Command::Project(
+            crate::cli_args::ProjectCli::Workspaces { .. }
+            | crate::cli_args::ProjectCli::Boundaries { .. }
+            | crate::cli_args::ProjectCli::Info(_),
+        ) => dispatch_list_command(&list, dispatch),
+        Command::Duplication(args) => dispatch_duplication_command(*args, dispatch),
+        Command::Health(args) => dispatch_health_command(*args, dispatch),
+        Command::Flags(args) => {
+            let crate::cli_args::FlagsArgs {
+                top,
+                retirement,
                 reasons,
                 sort,
                 flag_age,
                 min_age,
                 flag_state,
                 max_flag_age,
-            }),
-        ),
-        Command::Suppressions { file } => dispatch_suppressions_command(dispatch, &file),
-        Command::Explain { issue_type } => {
-            explain::run_explain(&issue_type.join(" "), output, dispatch.json_style)
+            } = *args;
+            dispatch_flags_command(
+                dispatch,
+                top,
+                retirement.then_some(flags::RetirementArgs {
+                    reasons,
+                    sort,
+                    flag_age,
+                    min_age,
+                    flag_state,
+                    max_flag_age,
+                }),
+            )
         }
-        audit @ Command::Audit { .. } => dispatch_audit_command(audit, dispatch),
-        Command::AuditCache { subcommand } => dispatch_audit_cache_command(dispatch, &subcommand),
-        Command::Baselines { subcommand } => dispatch_baselines_command(dispatch, &subcommand),
-        Command::DecisionSurface { max_decisions } => {
-            dispatch_decision_surface(dispatch, max_decisions)
+        Command::Project(crate::cli_args::ProjectCli::Suppressions { file }) => {
+            dispatch_suppressions_command(dispatch, &file)
         }
-        Command::Impact {
+        Command::Explain { rule } => {
+            explain::run_explain(&rule.join(" "), output, dispatch.json_style)
+        }
+        Command::Audit(args) if args.decisions => {
+            dispatch_decision_surface(dispatch, args.max_decisions)
+        }
+        Command::Audit(args) => dispatch_audit_command(*args, dispatch),
+        Command::Config(crate::cli_args::ConfigCli::Cache { subcommand }) => {
+            cache::run(dispatch, &subcommand)
+        }
+        Command::Config(crate::cli_args::ConfigCli::Baselines { subcommand }) => {
+            dispatch_baselines_command(dispatch, &subcommand)
+        }
+        Command::Project(crate::cli_args::ProjectCli::Impact {
             subcommand,
             all,
             sort,
             limit,
-        } => dispatch_impact(
+        }) => dispatch_impact(
             root,
             quiet,
             output,
@@ -235,25 +252,22 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             subcommand,
             ImpactCrossRepoOpts { all, sort, limit },
         ),
-        security @ Command::Security { .. } => dispatch_security_command(security, dispatch),
-        #[cfg(not(feature = "viz"))]
-        Command::Viz { .. } => crate::error::emit_error_with_hint(
-            "Minimal builds do not include interactive visualization.",
-            "Rebuild `fallow-cli` with `--features viz`.",
-            crate::exit_codes::INVALID_INPUT,
-            output,
+        Command::Security(args) => dispatch_security_command(*args, dispatch),
+        Command::Viz(args) => crate::viz::dispatch(
+            dispatch,
+            args.output.as_deref(),
+            args.no_open,
+            args.viz_format,
         ),
-        #[cfg(feature = "viz")]
-        Command::Viz {
-            output: viz_output,
-            no_open,
-            viz_format,
-        } => crate::viz::dispatch(dispatch, viz_output.as_deref(), no_open, viz_format),
         Command::Report {
             from,
+            changed_files,
             mutation_report,
             mutation_not_run,
         } => {
+            if let Some(paths) = changed_files {
+                return cli_report::scope_saved(&from, &paths, root, output);
+            }
             let input = mutation_report
                 .as_deref()
                 .map(cli_report::MutationInput::Report)
@@ -271,31 +285,14 @@ pub fn dispatch_subcommand(command: Command, dispatch: &DispatchContext<'_>) -> 
             )
         }
         Command::Schema(_) => unreachable!("handled above"),
-        migrate @ Command::Migrate { .. } => dispatch_migrate_command(migrate, dispatch),
-        #[cfg(feature = "coverage")]
-        Command::License { subcommand } => {
-            dispatch_license_command(subcommand, output, dispatch.json_style)
-        }
-        #[cfg(feature = "coverage")]
-        Command::Cloud { subcommand } => {
-            inspect_dispatch::dispatch_cloud(subcommand, output, dispatch.json_style)
-        }
-        #[cfg(not(feature = "coverage"))]
-        Command::License { .. } | Command::Cloud { .. } | Command::Coverage { .. } => {
-            crate::error::coverage_required(output)
-        }
-        Command::Telemetry { .. } | Command::Feedback(_) => unreachable!("handled before dispatch"),
-        #[cfg(feature = "coverage")]
-        Command::Coverage { subcommand } => dispatch_coverage_command(dispatch, &subcommand),
-        setup_hooks @ Command::SetupHooks { .. } => {
-            run_setup_hooks_command(&setup_hooks, dispatch.root)
-        }
+        Command::Migrate(args) => dispatch_migrate_command(*args, dispatch),
+        Command::Runtime(command) => crate::ext_dispatch::dispatch_coverage(command, dispatch),
     }
 }
 
 pub fn type_aware_status_output(
     root: &Path,
-    status: fallow_api::TypeAwareStatus,
+    status: fallow_type_aware::TypeAwareStatus,
 ) -> fallow_output::TypeAwareStatusOutput {
     let companion_path = status.companion_path.as_deref().map(|path| {
         if let Ok(relative) = path.strip_prefix(root)
@@ -338,14 +335,13 @@ pub fn type_aware_status_output(
 }
 
 /// Destructure the `Command::Check` arm and forward to `dispatch_check`.
-fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let filters = match crate::rule_selection::check_filters(&command, check_issue_filters) {
-        Ok(Some(filters)) => filters,
-        Ok(None) => check_issue_filters(&command),
-        Err(message) => return emit_input_error(&message, dispatch.output),
-    };
-    let Command::Check {
-        include_dupes,
+fn dispatch_check_command(
+    args: crate::cli_args::CheckArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let filters = check_finding_filters(&args);
+    let crate::cli_args::CheckArgs {
+        include_duplication,
         trace,
         trace_file,
         trace_dependency,
@@ -356,10 +352,7 @@ fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> E
         finding_id,
         path,
         ..
-    } = command
-    else {
-        unreachable!("check dispatcher only handles check commands");
-    };
+    } = args;
 
     let finding_ids = match fallow_engine::dead_code::FindingIdFilter::parse(&finding_id) {
         Ok(filter) => filter,
@@ -386,7 +379,7 @@ fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> E
                 symbol_impact,
                 performance: dispatch.cli.performance,
             },
-            include_dupes,
+            include_duplication,
             type_aware: dispatch.cli.type_aware_override(),
             type_aware_project: dispatch.cli.type_aware_project.clone(),
             type_aware_require: dispatch.cli.type_aware_require,
@@ -401,23 +394,11 @@ fn dispatch_check_command(command: Command, dispatch: &DispatchContext<'_>) -> E
 
 #[path = "dispatch_architecture.rs"]
 mod architecture;
-#[cfg(test)]
-pub use architecture::architecture_issue_filters;
 use architecture::dispatch_architecture_command;
-/// Map the `Command::Check` filter flags onto `IssueFilters`. Reads the flags by
-/// reference (all `Copy` bools) so the caller can still move the non-filter
-/// fields out of the same `Command` value afterwards. Split into two halves to
-/// keep each builder within the unit-size limit.
-pub fn check_issue_filters(command: &Command) -> IssueFilters {
-    check_issue_filters_framework(command, &check_issue_filters_core(command))
-}
-
-fn enable_check_filter(filters: &mut IssueFilters, flag: &str, active: bool) {
-    if active {
-        assert!(
-            filters.enable_cli_filter_flag(flag),
-            "check command uses unregistered dead-code filter flag {flag}"
-        );
+pub fn check_finding_filters(args: &crate::cli_args::CheckArgs) -> FindingFilters {
+    FindingFilters {
+        selection: args.selectors.0,
+        architecture_selection: check::ArchitectureSelection::Exclude,
     }
 }
 
@@ -434,13 +415,10 @@ fn dispatch_trace_dependency(
     target: trace_dependency::TraceDependencyTarget,
 ) -> ExitCode {
     trace_dependency::run_trace_dependency(&trace_dependency::TraceDependencyOptions {
-        root: dispatch.root,
         output: dispatch.output,
         json_style: dispatch.json_style,
         quiet: dispatch.quiet,
         resolve: &|| dispatch.resolve_run(),
-        workspace: dispatch.cli.workspace.as_deref(),
-        changed_workspaces: dispatch.cli.changed_workspaces.as_deref(),
         target,
     })
 }
@@ -486,20 +464,21 @@ fn dispatch_trace_command(
     })
 }
 
-fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Security {
+fn dispatch_security_command(
+    args: crate::cli_args::SecurityArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::SecurityArgs {
+        selectors,
         subcommand,
         runtime_coverage,
         min_invocations_hot,
         file,
         gate,
+        candidates,
         surface,
-        rules,
         path,
-    } = command
-    else {
-        unreachable!("security dispatcher only handles security commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -516,8 +495,8 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
         min_invocations_hot,
         file: file.as_slice(),
         gate,
+        candidates,
         surface,
-        rules: &rules,
     };
     if let Some(code) = try_run_security_survivors(subcommand.as_ref(), &derived_flags) {
         return code;
@@ -527,13 +506,13 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
     run_security_blind_spots_or_default(
         dispatch,
         &SecurityRunInputs {
+            selection: selectors.0,
             scoped_files: &scoped_files,
             subcommand: &subcommand,
             runtime_coverage: runtime_coverage.as_deref(),
             min_invocations_hot,
             gate,
             surface,
-            rules: &rules,
             scope,
         },
         &derived_flags,
@@ -543,13 +522,13 @@ fn dispatch_security_command(command: Command, dispatch: &DispatchContext<'_>) -
 /// Inputs threaded from the security dispatcher into the run step. Borrows the
 /// scoped file list and subcommand so they outlive the `SecurityOptions`.
 struct SecurityRunInputs<'a> {
+    selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     scoped_files: &'a [PathBuf],
     subcommand: &'a Option<SecuritySubcommand>,
     runtime_coverage: Option<&'a Path>,
     min_invocations_hot: u64,
     gate: Option<security::SecurityGateMode>,
     surface: bool,
-    rules: &'a crate::cli_args::SecurityRules,
     scope: Option<PathBuf>,
 }
 
@@ -577,30 +556,32 @@ fn run_security_blind_spots_or_default(
     }
     dispatch.run_resolved(|run| {
         let opts = security::SecurityOptions {
+            selection: inputs.selection,
             root: dispatch.root,
             run,
             output: dispatch.output,
             json_style: dispatch.json_style,
-            no_cache: dispatch.cli.no_cache,
+            flags: fallow_types::flag_set!(SecurityFlags {
+                NO_CACHE: dispatch.cli.no_cache,
+                QUIET: dispatch.quiet,
+                ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
+                FAIL_ON_FINDINGS: dispatch.fail_on_findings,
+                SUMMARY: dispatch.cli.summary,
+                USE_SHARED_DIFF_INDEX: true,
+                CANDIDATES: blind_spots || derived_flags.candidates,
+                SURFACE: inputs.surface,
+                EXPLAIN: dispatch.cli.explain,
+            }),
             threads: dispatch.threads,
-            quiet: dispatch.quiet,
-            allow_remote_extends: dispatch.cli.allow_remote_extends,
-            fail_on_issues: dispatch.fail_on_issues,
             sarif_file: dispatch.cli.sarif_file.as_deref(),
-            summary: dispatch.cli.summary,
             changed_since: dispatch.cli.changed_since.as_deref(),
-            use_shared_diff_index: true,
             workspace: dispatch.cli.workspace.as_deref(),
             changed_workspaces: dispatch.cli.changed_workspaces.as_deref(),
             file: inputs.scoped_files,
-            surface: inputs.surface,
             scope: inputs.scope.clone(),
             gate: inputs.gate,
             runtime_coverage: inputs.runtime_coverage,
             min_invocations_hot: inputs.min_invocations_hot,
-            only_rules: inputs.rules.only_rules.as_deref(),
-            skip_rules: inputs.rules.skip_rules.as_deref(),
-            explain: dispatch.cli.explain,
         };
         if blind_spots {
             security::run_blind_spots(&opts)
@@ -660,48 +641,58 @@ struct SecurityDerivedFlagState<'a> {
     min_invocations_hot: u64,
     file: &'a [PathBuf],
     gate: Option<security::SecurityGateMode>,
+    candidates: bool,
     surface: bool,
-    rules: &'a crate::cli_args::SecurityRules,
 }
 
-fn validate_security_derived_flags(
-    flags: &SecurityDerivedFlagState<'_>,
-    subcommand: &str,
-    reject_file: bool,
-) -> Option<ExitCode> {
+fn validate_security_survivors_flags(flags: &SecurityDerivedFlagState<'_>) -> Option<ExitCode> {
     let flag = if flags.runtime_coverage.is_some() {
         Some("--runtime-coverage")
     } else if flags.min_invocations_hot != DEFAULT_MIN_INVOCATIONS_HOT {
         Some("--min-invocations-hot")
-    } else if reject_file && !flags.file.is_empty() {
+    } else if !flags.file.is_empty() {
         Some("--file")
     } else if flags.gate.is_some() {
         Some("--gate")
+    } else if flags.candidates {
+        Some("--candidates")
     } else if flags.surface {
         Some("--surface")
-    } else if flags.rules.only_rules.is_some() {
-        Some("--only-rules")
-    } else if flags.rules.skip_rules.is_some() {
-        Some("--skip-rules")
     } else {
         None
     }?;
     Some(emit_input_error(
-        &format!("{flag} is not valid with `fallow security {subcommand}`."),
+        &format!("{flag} is not valid with `fallow security survivors`."),
         flags.output,
     ))
 }
 
-fn validate_security_survivors_flags(flags: &SecurityDerivedFlagState<'_>) -> Option<ExitCode> {
-    validate_security_derived_flags(flags, "survivors", true)
-}
-
 fn validate_security_blind_spots_flags(flags: &SecurityDerivedFlagState<'_>) -> Option<ExitCode> {
-    validate_security_derived_flags(flags, "blind-spots", false)
+    let flag = if flags.runtime_coverage.is_some() {
+        Some("--runtime-coverage")
+    } else if flags.min_invocations_hot != DEFAULT_MIN_INVOCATIONS_HOT {
+        Some("--min-invocations-hot")
+    } else if flags.gate.is_some() {
+        Some("--gate")
+    } else if flags.candidates {
+        Some("--candidates")
+    } else if flags.surface {
+        Some("--surface")
+    } else {
+        None
+    }?;
+    Some(emit_input_error(
+        &format!("{flag} is not valid with `fallow security blind-spots`."),
+        flags.output,
+    ))
 }
 
-fn dispatch_dupes_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Dupes {
+fn dispatch_duplication_command(
+    args: crate::cli_args::DuplicationArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::DuplicationArgs {
+        rules,
         mode,
         near,
         min_tokens,
@@ -718,10 +709,7 @@ fn dispatch_dupes_command(command: Command, dispatch: &DispatchContext<'_>) -> E
         no_fragments,
         trace,
         path,
-    } = command
-    else {
-        unreachable!("dupes dispatcher only handles dupes commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -729,10 +717,11 @@ fn dispatch_dupes_command(command: Command, dispatch: &DispatchContext<'_>) -> E
         Err(code) => return code,
     };
 
-    dispatch_dupes(
+    dispatch_duplication(
         dispatch,
-        &DupesDispatchArgs {
-            overrides: DupesOverrides {
+        &DuplicationDispatchArgs {
+            overrides: DuplicationOverrides {
+                rules: rules.0,
                 mode,
                 near,
                 threshold,
@@ -762,39 +751,37 @@ fn dispatch_agent_command(dispatch: &DispatchContext<'_>, subcommand: AgentCli) 
     )
 }
 
-fn dispatch_init_command(command: Command, root: &Path, quiet: bool) -> ExitCode {
-    let Command::Init {
+fn dispatch_init_command(args: &crate::cli_args::InitArgs, root: &Path, quiet: bool) -> ExitCode {
+    let crate::cli_args::InitArgs {
         toml,
         agents,
         hooks,
-        branch,
         decline,
-    } = command
-    else {
-        unreachable!("init dispatcher only handles init commands");
-    };
+    } = *args;
 
     init::run_init(&init::InitOptions {
         root,
-        use_toml: toml,
-        agents,
-        hooks,
-        branch: branch.as_deref(),
-        decline,
-        quiet,
+        flags: fallow_types::flag_set!(InitFlags {
+            USE_TOML: toml,
+            AGENTS: agents,
+            HOOKS: hooks,
+            DECLINE: decline,
+            QUIET: quiet,
+        }),
     })
 }
 
-fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Fix {
+fn dispatch_fix_command(
+    args: &crate::cli_args::FixArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::FixArgs {
+        plan,
         dry_run,
-        yes,
+        yes: _,
         no_create_config,
         path,
-    } = command
-    else {
-        unreachable!("fix dispatcher only handles fix commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(
         dispatch.root,
@@ -808,39 +795,30 @@ fn dispatch_fix_command(command: &Command, dispatch: &DispatchContext<'_>) -> Ex
     dispatch_fix(
         dispatch,
         &FixDispatchArgs {
+            plan: plan.as_deref(),
             dry_run: *dry_run,
-            yes: *yes,
             no_create_config: *no_create_config,
             scope,
         },
     )
 }
 
-fn dispatch_migrate_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Migrate {
+fn dispatch_migrate_command(
+    args: crate::cli_args::MigrateArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::MigrateArgs {
         upgrade,
         toml,
         jsonc,
         dry_run,
         from,
-    } = command
-    else {
-        unreachable!("migrate dispatcher only handles migrate commands");
-    };
+    } = args;
 
     if let Some(command) = upgrade {
         return migrate::v4::run(dispatch, command);
     }
     migrate::run_migrate(dispatch.root, toml, jsonc, dry_run, from.as_deref())
-}
-
-#[cfg(feature = "coverage")]
-fn dispatch_license_command(
-    subcommand: LicenseCli,
-    output: fallow_config::OutputFormat,
-    json_style: json_style::JsonStyle,
-) -> ExitCode {
-    license::run(&map_license_subcommand(subcommand), output, json_style)
 }
 
 fn dispatch_ci_template_command(subcommand: CiTemplateCli) -> ExitCode {
@@ -854,17 +832,12 @@ fn dispatch_ci_template_command(subcommand: CiTemplateCli) -> ExitCode {
     }
 }
 
-#[cfg(feature = "coverage")]
-fn dispatch_coverage_command(dispatch: &DispatchContext<'_>, subcommand: &CoverageCli) -> ExitCode {
-    let cli = dispatch.cli;
-    coverage::run(
-        map_coverage_subcommand(subcommand, cli.explain, cli.changed_since.as_deref()),
-        &coverage::RunContext::of(dispatch),
-    )
-}
-
-fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Health {
+fn dispatch_health_command(
+    args: crate::cli_args::HealthArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::HealthArgs {
+        selectors,
         max_cyclomatic,
         max_cognitive,
         max_crap,
@@ -886,10 +859,10 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         score,
         min_score,
         min_severity,
-        report_only,
         fail_on_stale_threshold_override,
         no_fail_on_stale_threshold_override,
         since,
+        churn_file,
         min_commits,
         save_snapshot,
         trend,
@@ -904,10 +877,7 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         min_observation_volume,
         low_traffic_threshold,
         path,
-    } = command
-    else {
-        unreachable!("health dispatcher only handles health commands");
-    };
+    } = args;
 
     let scope = match crate::scope_path::resolve_command_scope(dispatch.root, dispatch.output, path)
     {
@@ -918,43 +888,47 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
     let ownership = ownership || ownership_emails.is_some();
     let hotspots = hotspots || ownership;
     let args = HealthDispatchArgs {
+        selection: selectors.0,
         max_cyclomatic,
         max_cognitive,
         max_crap,
         max_file_lines,
         top,
         sort,
-        complexity,
-        complexity_breakdown,
-        file_scores,
-        coverage_gaps,
-        shallow_directories,
-        hotspots,
-        ownership,
+        flags: fallow_types::flag_set!(HealthDispatchArgsFlags {
+            COMPLEXITY: complexity,
+            COMPLEXITY_BREAKDOWN: complexity_breakdown,
+            FILE_SCORES: file_scores,
+            COVERAGE_GAPS: coverage_gaps,
+            SHALLOW_DIRECTORIES: shallow_directories,
+            HOTSPOTS: hotspots,
+            OWNERSHIP: ownership,
+            TARGETS: targets,
+            TYPE_COUPLING: type_coupling,
+            CSS: css,
+            SCORE: score,
+            REPORT_ONLY: dispatch.cli.report_only,
+            TREND: trend || trend_from.is_some(),
+            FAIL_ON_STALE_BASELINE: dispatch.cli.fail_on_stale_baseline,
+            FAIL_ON_PARSE_ERROR: dispatch.cli.fail_on_parse_error,
+            FAIL_ON_UNMATCHED_COVERAGE: fail_on_unmatched_coverage,
+        }),
         ownership_emails: ownership_emails.map(EmailModeArg::to_config),
-        targets,
-        type_coupling,
-        css,
         effort,
-        score,
         min_score,
         min_severity: min_severity.map(HealthSeverityCli::to_health_severity),
-        report_only,
         stale_threshold_override: stale_threshold_override_choice(
             fail_on_stale_threshold_override,
             no_fail_on_stale_threshold_override,
         ),
         since: since.as_deref(),
+        churn_file: churn_file.as_deref(),
         min_commits,
         save_snapshot: save_snapshot.as_ref(),
-        trend: trend || trend_from.is_some(),
         trend_from: trend_from.as_deref(),
-        fail_on_stale_baseline: dispatch.cli.fail_on_stale_baseline,
-        fail_on_parse_error: dispatch.cli.fail_on_parse_error,
         coverage: coverage.as_deref(),
         coverage_root: coverage_root.as_deref(),
         crap_coverage: crap_coverage.map(CrapCoverageArg::to_config),
-        fail_on_unmatched_coverage,
         runtime_coverage: runtime_coverage.as_deref(),
         mutation_report: mutation_report.as_deref(),
         min_invocations_hot,
@@ -963,84 +937,6 @@ fn dispatch_health_command(command: Command, dispatch: &DispatchContext<'_>) -> 
         scope,
     };
     dispatch_health(dispatch, &args)
-}
-
-fn dispatch_audit_cache_command(
-    dispatch: &DispatchContext<'_>,
-    subcommand: &AuditCacheCli,
-) -> ExitCode {
-    match subcommand {
-        AuditCacheCli::Remove { dry_run, yes } => {
-            if !*dry_run && !*yes && !std::io::stdin().is_terminal() {
-                return emit_input_error(
-                    "audit-cache remove requires --yes (or --force) in non-interactive environments. Use --dry-run to preview removal first, then pass --yes to confirm.",
-                    dispatch.output,
-                );
-            }
-            match base_worktree::remove_reusable_audit_caches(dispatch.root, *dry_run) {
-                Ok(report) => {
-                    let action = if *dry_run { "would remove" } else { "removed" };
-                    if matches!(dispatch.output, fallow_config::OutputFormat::Json) {
-                        let value = serde_json::json!({
-                            "kind": "audit-cache-remove",
-                            "schema_version": 1,
-                            "command": "audit-cache remove",
-                            "root": dispatch.root,
-                            "dry_run": report.dry_run,
-                            "found": report.found,
-                            "would_remove": report.found.saturating_sub(report.skipped),
-                            "removed": report.removed,
-                            "skipped": report.skipped,
-                            "complete": report.skipped == 0,
-                        });
-                        let output_code = report::emit_report_json(
-                            &value,
-                            "audit cache removal",
-                            dispatch.json_style,
-                        );
-                        if output_code != ExitCode::SUCCESS {
-                            return output_code;
-                        }
-                    } else if !dispatch.quiet {
-                        println!(
-                            "audit cache: {action} {}, skipped {} for {}",
-                            if *dry_run {
-                                report.found.saturating_sub(report.skipped)
-                            } else {
-                                report.removed
-                            },
-                            report.skipped,
-                            dispatch.root.display(),
-                        );
-                    }
-                    if report.skipped == 0 {
-                        ExitCode::SUCCESS
-                    } else {
-                        exit_invalid_input()
-                    }
-                }
-                Err(error) => emit_input_error(
-                    &format!(
-                        "failed to remove audit caches for {}: {error}",
-                        dispatch.root.display()
-                    ),
-                    dispatch.output,
-                ),
-            }
-        }
-        AuditCacheCli::Prune { dry_run, limits } => {
-            audit_cache_prune::run_audit_cache_prune(&audit_cache_prune::AuditCachePruneOptions {
-                root: dispatch.root,
-                config_path: dispatch.cli.config.as_ref(),
-                allow_remote_extends: dispatch.cli.allow_remote_extends,
-                dry_run: *dry_run,
-                limits: (*limits).into(),
-                output: dispatch.output,
-                json_style: dispatch.json_style,
-                quiet: dispatch.quiet,
-            })
-        }
-    }
 }
 
 fn dispatch_flags_command(
@@ -1102,136 +998,10 @@ fn dispatch_guard_command(dispatch: &DispatchContext<'_>, files: &[String]) -> E
     })
 }
 
-#[cfg(feature = "coverage")]
-fn map_license_subcommand(sub: LicenseCli) -> license::LicenseSubcommand {
-    match sub {
-        LicenseCli::Activate {
-            jwt,
-            from_file,
-            stdin,
-            trial,
-            email,
-        } => license::LicenseSubcommand::Activate(license::ActivateArgs {
-            raw_jwt: jwt,
-            from_file,
-            from_stdin: stdin,
-            trial,
-            email,
-        }),
-        LicenseCli::Status => license::LicenseSubcommand::Status,
-        LicenseCli::Refresh { api_key } => {
-            license::LicenseSubcommand::Refresh(license::RefreshArgs { api_key })
-        }
-        LicenseCli::Deactivate => license::LicenseSubcommand::Deactivate,
-    }
-}
-
-#[cfg(feature = "coverage")]
-fn map_coverage_subcommand(
-    sub: &CoverageCli,
-    explain: bool,
-    base: Option<&str>,
-) -> coverage::CoverageSubcommand {
-    match sub {
-        CoverageCli::Setup { args } => args.to_subcommand(explain),
-        CoverageCli::Analyze { .. } => map_coverage_analyze(sub),
-        CoverageCli::UploadInventory { .. } => coverage_upload::map_coverage_upload_inventory(sub),
-        CoverageCli::UploadSourceMaps { .. } => {
-            coverage_upload::map_coverage_upload_source_maps(sub)
-        }
-        CoverageCli::UploadStaticFindings { .. } => {
-            coverage_upload::map_coverage_upload_static_findings(sub)
-        }
-        CoverageCli::ReviewPacket {
-            api_key,
-            api_endpoint,
-            repo,
-            project_id,
-            coverage_period,
-            commit_sha,
-            files,
-            functions,
-        } => coverage::CoverageSubcommand::ReviewPacket(coverage::ReviewPacketArgs {
-            api_key: api_key.clone(),
-            api_endpoint: api_endpoint.clone(),
-            repo: repo.clone(),
-            project_id: project_id.clone(),
-            coverage_period: *coverage_period,
-            commit_sha: commit_sha.clone(),
-            files: files.clone(),
-            functions: functions.clone(),
-            base: base.map(str::to_owned),
-        }),
-        CoverageCli::DeploymentChanges {
-            api_key,
-            api_endpoint,
-            repo,
-            sha,
-            change,
-            limit,
-            cursor,
-        } => coverage::CoverageSubcommand::DeploymentChanges(coverage::DeploymentChangesArgs {
-            api_key: api_key.clone(),
-            api_endpoint: api_endpoint.clone(),
-            repo: repo.clone(),
-            sha: sha.clone(),
-            base: base.map(str::to_owned),
-            change: change.clone(),
-            limit: *limit,
-            cursor: cursor.clone(),
-        }),
-    }
-}
-
-#[cfg(feature = "coverage")]
-fn map_coverage_analyze(sub: &CoverageCli) -> coverage::CoverageSubcommand {
-    let CoverageCli::Analyze {
-        runtime_coverage,
-        cloud,
-        api_key,
-        api_endpoint,
-        repo,
-        project_id,
-        coverage_period,
-        environment,
-        commit_sha,
-        production,
-        min_invocations_hot,
-        min_observation_volume,
-        low_traffic_threshold,
-        top,
-        blast_radius,
-        importance,
-        debug_unmatched,
-    } = sub
-    else {
-        unreachable!("coverage analyze mapper called with non-analyze variant");
-    };
-    coverage::CoverageSubcommand::Analyze(coverage::AnalyzeArgs {
-        runtime_coverage: runtime_coverage.clone(),
-        cloud: *cloud,
-        api_key: api_key.clone(),
-        api_endpoint: api_endpoint.clone(),
-        repo: repo.clone(),
-        project_id: project_id.clone(),
-        coverage_period: *coverage_period,
-        environment: environment.clone(),
-        commit_sha: commit_sha.clone(),
-        production: *production,
-        min_invocations_hot: *min_invocations_hot,
-        min_observation_volume: *min_observation_volume,
-        low_traffic_threshold: *low_traffic_threshold,
-        top: *top,
-        blast_radius: *blast_radius,
-        importance: *importance,
-        debug_unmatched: *debug_unmatched,
-    })
-}
-
 struct CheckDispatchArgs {
-    filters: IssueFilters,
+    filters: FindingFilters,
     trace_opts: TraceOptions,
-    include_dupes: bool,
+    include_duplication: bool,
     type_aware: Option<bool>,
     type_aware_project: Vec<std::path::PathBuf>,
     type_aware_require: Option<TypeAwareRequireArg>,
@@ -1249,46 +1019,50 @@ fn dispatch_watch(dispatch: &DispatchContext<'_>, no_clear: bool) -> ExitCode {
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
+        flags: fallow_types::flag_set!(WatchFlags {
+            QUIET: dispatch.quiet,
+            CLEAR_SCREEN: !no_clear,
+            EXPLAIN: cli.explain,
+            SHOW_CASCADE: cli.show_cascade,
+        }),
         resolve: &|| dispatch.resolve_run(),
-        clear_screen: !no_clear,
-        explain: cli.explain,
-        show_cascade: cli.show_cascade,
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
     })
 }
 
-struct FixDispatchArgs {
+struct FixDispatchArgs<'a> {
+    plan: Option<&'a std::path::Path>,
     dry_run: bool,
-    yes: bool,
     no_create_config: bool,
     scope: Option<std::path::PathBuf>,
 }
 
-fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs) -> ExitCode {
+fn dispatch_fix(dispatch: &DispatchContext<'_>, args: &FixDispatchArgs<'_>) -> ExitCode {
     let cli = dispatch.cli;
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
     fix::run_fix(&fix::FixOptions {
+        plan: args.plan,
         root: dispatch.root,
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
-        emit_output: true,
-        dry_run: args.dry_run,
-        yes: args.yes,
+        flags: fallow_types::flag_set!(FixFlags {
+            QUIET: dispatch.quiet,
+            EMIT_OUTPUT: true,
+            DRY_RUN: args.dry_run,
+            NO_CREATE_CONFIG: args.no_create_config,
+            SHOW_CASCADE: cli.show_cascade,
+        }),
         run: DeadCodeRun::new(dispatch, &pending),
-        no_create_config: args.no_create_config,
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
         scope: fix::FixScope::of_cli(cli, args.scope.clone()),
-        show_cascade: cli.show_cascade,
     })
 }
 
@@ -1324,40 +1098,42 @@ fn dispatch_check_run(
         config_path: &cli.config,
         output: dispatch.output,
         json_style: dispatch.json_style,
-        quiet: dispatch.quiet,
-        fail_on_issues: dispatch.fail_on_issues,
+        flags: fallow_types::flag_set!(CheckFlags {
+            QUIET: dispatch.quiet,
+            FAIL_ON_FINDINGS: dispatch.fail_on_findings,
+            NO_PACKAGE_BASELINES: cli.no_package_baselines,
+            USE_SHARED_DIFF_INDEX: true,
+            FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+            INCLUDE_DUPLICATION: args.include_duplication,
+            EXPLAIN: cli.explain,
+            INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
+            SHOW_CASCADE: cli.show_cascade,
+            FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+            SUMMARY: cli.summary,
+            DEFER_PERFORMANCE: true,
+            EXPLAIN_SKIPPED: cli.explain_skipped,
+        }),
         filters: &args.filters,
         changed_since: cli.changed_since.as_deref(),
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: cli.no_package_baselines,
         diff_index: None,
-        use_shared_diff_index: true,
         baseline,
-        baseline_flag: "--baseline",
-        bare_run: false,
         save_baseline: cli.save_baseline.as_deref(),
-        fail_on_stale_baseline: cli.fail_on_stale_baseline,
         sarif_file: cli.sarif_file.as_deref(),
         run: dead_code,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         group_by: cli.group_by,
-        include_dupes: args.include_dupes,
         type_aware: args.type_aware,
         type_aware_config_override: None,
         type_aware_projects: &args.type_aware_project,
         type_aware_require: args.type_aware_require.map(Into::into),
         trace_opts: &args.trace_opts,
-        explain: cli.explain,
         top: args.top,
         file: &args.file,
         scope: args.scope.clone(),
         finding_ids: args.finding_ids.as_ref(),
-        include_entry_exports: cli.include_entry_exports,
-        show_cascade: cli.show_cascade,
-        fail_on_parse_error: cli.fail_on_parse_error,
-        summary: cli.summary,
         regression_opts: dispatch.regression_opts(
             cli.changed_since.is_some()
                 || cli.workspace.is_some()
@@ -1365,12 +1141,8 @@ fn dispatch_check_run(
                 || !args.file.is_empty()
                 || args.scope.is_some(),
         ),
-        retain_modules_for_health: false,
-        public_api_signatures: false,
         handover: crate::check::RunHandover::default(),
-        defer_performance: true,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
-        explain_skipped: cli.explain_skipped,
         surface: args.surface,
     })
 }
@@ -1388,30 +1160,33 @@ pub const fn resolve_negatable_flag(opt_in: bool, opt_out: bool) -> Option<bool>
     }
 }
 
-struct DupesDispatchArgs {
-    overrides: DupesOverrides,
+struct DuplicationDispatchArgs {
+    overrides: DuplicationOverrides,
     top: Option<usize>,
     no_fragments: bool,
     trace: Option<String>,
     scope: Option<std::path::PathBuf>,
 }
 
-fn dispatch_dupes(dispatch: &DispatchContext<'_>, args: &DupesDispatchArgs) -> ExitCode {
+fn dispatch_duplication(
+    dispatch: &DispatchContext<'_>,
+    args: &DuplicationDispatchArgs,
+) -> ExitCode {
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
         Err(code) => return code,
     };
     dispatch.gated_command_run(
         &pending,
-        fallow_engine::baseline::BaselineKind::Dupes,
-        baseline_growth::GrowthOwner::Dupes,
-        |run, baseline| dispatch_dupes_run(dispatch, args, run, baseline),
+        fallow_engine::baseline::BaselineKind::Duplication,
+        baseline_growth::GrowthOwner::Duplication,
+        |run, baseline| dispatch_duplication_run(dispatch, args, run, baseline),
     )
 }
 
-fn dispatch_dupes_run(
+fn dispatch_duplication_run(
     dispatch: &DispatchContext<'_>,
-    args: &DupesDispatchArgs,
+    args: &DuplicationDispatchArgs,
     run: &ResolvedRun,
     baseline: Option<&Path>,
 ) -> ExitCode {
@@ -1422,62 +1197,93 @@ fn dispatch_dupes_run(
             Ok(duplication) => duplication,
             Err(code) => return code,
         };
-    dupes::run_dupes(&DupesOptions {
+    duplication::run_duplication(&DuplicationOptions {
         root: dispatch.root,
         output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
-        quiet,
+        flags: fallow_types::flag_set!(DuplicationFlags {
+            NO_CACHE: cli.no_cache,
+            QUIET: quiet,
+            FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+            FAIL_ON_FINDINGS: dispatch.fail_on_findings,
+            USE_SHARED_DIFF_INDEX: true,
+            NO_PACKAGE_BASELINES: cli.no_package_baselines,
+            EXPLAIN: cli.explain,
+            EXPLAIN_SKIPPED: cli.explain_skipped,
+            SUMMARY: cli.summary,
+            PERFORMANCE: cli.performance,
+            INCLUDE_FRAGMENTS: !args.no_fragments,
+        }),
         overrides: args.overrides,
         top: args.top,
         baseline_path: baseline,
-        baseline_flag: "--baseline",
         save_baseline_path: cli.save_baseline.as_deref(),
-        fail_on_stale_baseline: cli.fail_on_stale_baseline,
-        fail_on_issues: dispatch.fail_on_issues,
         run: duplication,
         trace: args.trace.as_deref(),
         changed_since: cli.changed_since.as_deref(),
         diff_index: None,
-        use_shared_diff_index: true,
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: cli.no_package_baselines,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
-        explain: cli.explain,
-        explain_skipped: cli.explain_skipped,
-        summary: cli.summary,
         group_by: cli.group_by,
-        performance: cli.performance,
-        include_fragments: !args.no_fragments,
-        retain_unfiltered_report: false,
         scope: args.scope.clone(),
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FlagOverride {
+    Inherit,
+    Enable,
+    Disable,
+}
+
+impl FlagOverride {
+    const fn from_switches(enable: bool, disable: bool) -> Self {
+        if disable {
+            Self::Disable
+        } else if enable {
+            Self::Enable
+        } else {
+            Self::Inherit
+        }
+    }
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`AuditDispatchArgs`].
+    struct AuditDispatchArgsFlags {
+        NO_CSS,
+        /// `--no-fail-on-weakening`.
+        NO_FAIL_ON_WEAKENING,
+        BRIEF,
+        /// Emit the agent-contract walkthrough guide instead of the brief body.
+        WALKTHROUGH_GUIDE,
+        /// Render the existing walkthrough guide as a staged human/markdown tour.
+        WALKTHROUGH,
+        /// Expand the Cleared panel (de-prioritized + viewed) in the tour.
+        SHOW_CLEARED,
+        /// Expand the de-prioritized units in the human focus map.
+        SHOW_DEPRIORITIZED,
+    }
 }
 
 struct AuditDispatchArgs {
     dead_code_baseline: Option<PathBuf>,
     health_baseline: Option<PathBuf>,
-    dupes_baseline: Option<PathBuf>,
+    duplication_baseline: Option<PathBuf>,
     max_crap: Option<f64>,
     coverage: Option<PathBuf>,
     coverage_root: Option<PathBuf>,
     only: Vec<AnalysisKind>,
     skip: Vec<AnalysisKind>,
-    no_css: bool,
-    css_deep: bool,
-    no_css_deep: bool,
+    flags: AuditDispatchArgsFlags,
+    css_deep: FlagOverride,
     gate: Option<AuditGateArg>,
     worsened: Option<AuditWorsenedArg>,
-    /// `--fail-on-warnings`.
-    fail_on_warnings: bool,
-    /// `--no-fail-on-warnings`.
-    no_fail_on_warnings: bool,
+    fail_on_findings: FlagOverride,
     /// `--fail-on-weakening`, with the listed kinds. A bare flag gives `all`.
     fail_on_weakening: Option<Vec<crate::cli_args::WeakeningKindArg>>,
-    /// `--no-fail-on-weakening`.
-    no_fail_on_weakening: bool,
     /// `--gate-test-files` (`Some(true)`) or `--no-gate-test-files`.
     gate_test_files: Option<bool>,
     runtime_coverage: Option<PathBuf>,
@@ -1485,21 +1291,12 @@ struct AuditDispatchArgs {
     /// Saved `fallow mutation` report for the `mutation` focus component.
     mutation_report: Option<PathBuf>,
     gate_marker: Option<String>,
-    brief: bool,
     max_decisions: usize,
-    /// Emit the agent-contract walkthrough guide instead of the brief body.
-    walkthrough_guide: bool,
     /// Post-validate an agent's judgment JSON from this path against the
     /// live graph.
     walkthrough_file: Option<PathBuf>,
-    /// Render the existing walkthrough guide as a staged human/markdown tour.
-    walkthrough: bool,
     /// Changed files to record as viewed before rendering the tour.
     mark_viewed: Vec<PathBuf>,
-    /// Expand the Cleared panel (de-prioritized + viewed) in the tour.
-    show_cleared: bool,
-    /// Expand the de-prioritized units in the human focus map.
-    show_deprioritized: bool,
     /// Normalized `--critical-entry` selectors.
     critical_entries: Vec<String>,
     scope: Option<PathBuf>,
@@ -1517,15 +1314,14 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
     };
     // Drop writes the parse cache of a staged audit back to the checkout.
     let _staged_parse_cache = audit_staged::lend_parse_cache(dispatch, args, &mut inputs);
-    note_brief_flags(args);
     note_inert_health_flags(args, inputs.analyses);
 
-    // The brief and the walkthrough views always exit 0, so the gate stands
-    // down there and says so.
+    // The brief and the walkthrough cannot compare baseline growth.
     if cli.fail_on_baseline_growth && audit_renders_brief(args) {
+        crate::requests::incomplete_comparison();
         baseline_growth::note_stood_down(
             dispatch.growth_flags(),
-            "the review brief never fails a run",
+            "the review brief does not compare baseline growth",
         );
         return run_resolved_audit(dispatch, args, &inputs);
     }
@@ -1539,8 +1335,8 @@ fn dispatch_audit(dispatch: &DispatchContext<'_>, args: &AuditDispatchArgs) -> E
             fallow_engine::baseline::BaselineKind::Health,
         ),
         (
-            inputs.dupes_baseline.as_deref(),
-            fallow_engine::baseline::BaselineKind::Dupes,
+            inputs.duplication_baseline.as_deref(),
+            fallow_engine::baseline::BaselineKind::Duplication,
         ),
     ]);
     baseline_growth::run_gated(
@@ -1559,7 +1355,6 @@ fn run_resolved_audit(
     let mutation_report = match args
         .mutation_report
         .as_deref()
-        .filter(|_| audit_renders_brief(args))
         .map(crate::audit_focus::mutation::read_audit_mutation_report)
     {
         Some(Err(error)) => {
@@ -1578,59 +1373,65 @@ fn run_resolved_audit(
             cache_dir: &inputs.cache_dir,
             output: dispatch.output,
             json_style: dispatch.json_style,
-            no_cache: cli.no_cache,
+            flags: fallow_types::flag_set!(AuditFlags {
+                NO_CACHE: cli.no_cache,
+                QUIET: dispatch.quiet,
+                ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+                PRODUCTION: cli.production,
+                EXPLAIN: cli.explain,
+                EXPLAIN_SKIPPED: cli.explain_skipped,
+                PERFORMANCE: cli.performance,
+                FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+                FILE_LINES_CHECK: inputs.file_lines_check,
+                GATE_TEST_FILES: audit_gate_test_files(&inputs.audit_cfg, args),
+                INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
+                SHOW_CASCADE: cli.show_cascade,
+                FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+                // Styling analytics, including deep cross-file reachability, is on
+                // by default in `fallow audit`; both layers remain verdict-neutral
+                // unless a user escalates a styling rule to error.
+                CSS: audit_css_enabled(&inputs.audit_cfg, args),
+                CSS_DEEP: audit_css_deep_enabled(&inputs.audit_cfg, args),
+                BRIEF: args.flags.contains(AuditDispatchArgsFlags::BRIEF),
+                WALKTHROUGH_GUIDE: args
+                    .flags
+                    .contains(AuditDispatchArgsFlags::WALKTHROUGH_GUIDE),
+                WALKTHROUGH: args.flags.contains(AuditDispatchArgsFlags::WALKTHROUGH),
+                SHOW_CLEARED: args.flags.contains(AuditDispatchArgsFlags::SHOW_CLEARED),
+                SHOW_DEPRIORITIZED: args
+                    .flags
+                    .contains(AuditDispatchArgsFlags::SHOW_DEPRIORITIZED),
+            }),
             threads: dispatch.threads,
-            quiet: dispatch.quiet,
-            allow_remote_extends: cli.allow_remote_extends,
             changed_since: if args.staged_host.is_some() {
                 Some("HEAD")
             } else {
                 cli.changed_since.as_deref()
             },
-            production: cli.production,
             production_dead_code: Some(inputs.production.dead_code),
             production_health: Some(inputs.production.health),
-            production_dupes: Some(inputs.production.dupes),
+            production_duplication: Some(inputs.production.duplication),
             workspace: cli.workspace.as_deref(),
             changed_workspaces: cli.changed_workspaces.as_deref(),
-            explain: cli.explain,
-            explain_skipped: cli.explain_skipped,
-            performance: cli.performance,
             group_by: cli.group_by,
             dead_code_baseline: inputs.dead_code_baseline.as_deref(),
             health_baseline: inputs.health_baseline.as_deref(),
-            dupes_baseline: inputs.dupes_baseline.as_deref(),
+            duplication_baseline: inputs.duplication_baseline.as_deref(),
             health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
-            fail_on_stale_baseline: cli.fail_on_stale_baseline,
             max_crap: args.max_crap,
-            file_lines_check: inputs.file_lines_check,
             coverage: inputs.coverage.as_deref(),
             coverage_root: inputs.coverage_root.as_deref(),
             gate: args.gate.map_or(inputs.audit_cfg.gate, Into::into),
             worsened: args.worsened.map_or(inputs.audit_cfg.worsened, Into::into),
-            fail_on_warnings: audit_fail_on_warnings(&inputs.audit_cfg, args, cli.fail_on_findings),
+            fail_on_findings: audit_fail_on_findings(&inputs.audit_cfg, args),
             fail_on_weakening: audit_fail_on_weakening(&inputs.audit_cfg, args),
-            gate_test_files: audit_gate_test_files(&inputs.audit_cfg, args),
-            include_entry_exports: cli.include_entry_exports,
-            show_cascade: cli.show_cascade,
-            fail_on_parse_error: cli.fail_on_parse_error,
             analyses: inputs.analyses,
-            // Styling analytics, including deep cross-file reachability, is on
-            // by default in `fallow audit`; both layers remain verdict-neutral
-            // unless a user escalates a styling rule to error.
-            css: audit_css_enabled(&inputs.audit_cfg, args),
-            css_deep: audit_css_deep_enabled(&inputs.audit_cfg, args),
             runtime_coverage: args.runtime_coverage.as_deref(),
             min_invocations_hot: args.min_invocations_hot,
             mutation_report: mutation_report.as_ref(),
-            brief: args.brief,
             max_decisions: args.max_decisions,
-            walkthrough_guide: args.walkthrough_guide,
-            walkthrough: args.walkthrough,
             mark_viewed: &args.mark_viewed,
-            show_cleared: args.show_cleared,
             walkthrough_file: args.walkthrough_file.as_deref(),
-            show_deprioritized: args.show_deprioritized,
             critical_entries: &args.critical_entries,
             scope: args.scope.clone(),
         },
@@ -1641,7 +1442,7 @@ fn run_resolved_audit(
     )
 }
 
-/// Dispatch `fallow decision-surface`: the separable apex. Reuses the audit
+/// Dispatch `fallow audit --decisions`: the separable apex. Reuses the audit
 /// input resolution in brief mode (changed-code scope) with all gating /
 /// coverage / baseline knobs defaulted, then renders ONLY the decision surface.
 fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usize) -> ExitCode {
@@ -1657,8 +1458,11 @@ fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usiz
         for path in [
             &inputs.dead_code_baseline,
             &inputs.health_baseline,
-            &inputs.dupes_baseline,
+            &inputs.duplication_baseline,
         ] {
+            if path.is_some() {
+                crate::requests::incomplete_comparison();
+            }
             baseline_gate::note_stood_down(
                 path.as_deref(),
                 true,
@@ -1674,41 +1478,50 @@ fn dispatch_decision_surface(dispatch: &DispatchContext<'_>, max_decisions: usiz
 mod decision_surface_options;
 use decision_surface_options::*;
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthDispatchArgs`].
+    struct HealthDispatchArgsFlags {
+        COMPLEXITY,
+        COMPLEXITY_BREAKDOWN,
+        FILE_SCORES,
+        COVERAGE_GAPS,
+        SHALLOW_DIRECTORIES,
+        HOTSPOTS,
+        OWNERSHIP,
+        TARGETS,
+        TYPE_COUPLING,
+        CSS,
+        SCORE,
+        REPORT_ONLY,
+        FAIL_ON_STALE_BASELINE,
+        FAIL_ON_PARSE_ERROR,
+        TREND,
+        FAIL_ON_UNMATCHED_COVERAGE,
+    }
+}
+
 struct HealthDispatchArgs<'a> {
+    selection: fallow_types::finding_filter_set::Selection<fallow_types::rules::RuleSet>,
     max_cyclomatic: Option<u16>,
     max_cognitive: Option<u16>,
     max_crap: Option<f64>,
     max_file_lines: Option<u32>,
     top: Option<usize>,
     sort: health::SortBy,
-    complexity: bool,
-    complexity_breakdown: bool,
-    file_scores: bool,
-    coverage_gaps: bool,
-    shallow_directories: bool,
-    hotspots: bool,
-    ownership: bool,
+    flags: HealthDispatchArgsFlags,
     ownership_emails: Option<fallow_config::EmailMode>,
-    targets: bool,
-    type_coupling: bool,
-    css: bool,
     effort: Option<EffortFilter>,
-    score: bool,
     min_score: Option<f64>,
     min_severity: Option<fallow_output::FindingSeverity>,
-    report_only: bool,
     stale_threshold_override: Option<fallow_config::FailOnStaleThresholdOverride>,
-    fail_on_stale_baseline: bool,
-    fail_on_parse_error: bool,
     since: Option<&'a str>,
+    churn_file: Option<&'a std::path::Path>,
     min_commits: Option<u32>,
     save_snapshot: Option<&'a Option<String>>,
-    trend: bool,
     trend_from: Option<&'a std::path::Path>,
     coverage: Option<&'a std::path::Path>,
     coverage_root: Option<&'a std::path::Path>,
     crap_coverage: Option<fallow_config::CrapCoverage>,
-    fail_on_unmatched_coverage: bool,
     runtime_coverage: Option<&'a std::path::Path>,
     mutation_report: Option<&'a std::path::Path>,
     min_invocations_hot: u64,
@@ -1717,11 +1530,11 @@ struct HealthDispatchArgs<'a> {
     scope: Option<std::path::PathBuf>,
 }
 
-pub type ResolvedHealthCoverageInputs = fallow_api::CoverageInputs;
+pub type ResolvedHealthCoverageInputs = fallow_engine::programmatic::CoverageInputs;
 
 /// Resolve Istanbul coverage inputs for `health`, bare combined mode, and
 /// `audit` (#2359) with the precedence owned by
-/// [`fallow_api::resolve_coverage_inputs`]: the CLI flag, then
+/// [`fallow_engine::programmatic::resolve_coverage_inputs`]: the CLI flag, then
 /// `FALLOW_COVERAGE` / `FALLOW_COVERAGE_ROOT` (read here, at the CLI
 /// boundary), then `health.coverage` / `health.coverageRoot`. Auto-detection
 /// of `coverage/coverage-final.json` stays in the engine and only applies when
@@ -1735,21 +1548,22 @@ pub fn resolve_coverage_inputs(
     output: fallow_config::OutputFormat,
     config_health: impl FnOnce() -> Result<fallow_config::HealthConfig, ExitCode>,
 ) -> Result<ResolvedHealthCoverageInputs, ExitCode> {
-    let explicit = fallow_api::CoverageInputs {
+    let explicit = fallow_engine::programmatic::CoverageInputs {
         coverage: cli_coverage.map(std::path::Path::to_path_buf),
         coverage_root: cli_coverage_root.map(std::path::Path::to_path_buf),
     };
-    let env = fallow_api::CoverageInputs {
+    let env = fallow_engine::programmatic::CoverageInputs {
         coverage: path_from_env("FALLOW_COVERAGE"),
         coverage_root: path_from_env("FALLOW_COVERAGE_ROOT"),
     };
-    let config_health = if fallow_api::CoverageInputs::needs_config_layer(&explicit, &env) {
-        Some(config_health()?)
-    } else {
-        None
-    };
+    let config_health =
+        if fallow_engine::programmatic::CoverageInputs::needs_config_layer(&explicit, &env) {
+            Some(config_health()?)
+        } else {
+            None
+        };
 
-    fallow_api::resolve_coverage_inputs(explicit, env, config_health.as_ref())
+    fallow_engine::programmatic::resolve_coverage_inputs(explicit, env, config_health.as_ref())
         .map_err(|err| emit_input_error(&err.to_string(), output))
 }
 
@@ -1764,28 +1578,17 @@ fn resolve_runtime_coverage_options(
         return Ok(None);
     };
 
-    health::coverage::prepare_options(
-        path,
+    crate::ext_dispatch::validate_coverage(output)?;
+    Ok(Some(fallow_engine::health::RuntimeCoverageOptions {
+        path: path.to_owned(),
         min_invocations_hot,
         min_observation_volume,
         low_traffic_threshold,
-        output,
-    )
-    .map(Some)
+    }))
 }
 
 fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>) -> ExitCode {
-    let cli = dispatch.cli;
-    let (output, _quiet, _fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
-    if let Err(code) = validate_health_report_only_gate(
-        args.report_only,
-        args.min_score,
-        args.min_severity,
-        output,
-    ) {
-        return code;
-    }
+    let output = dispatch.output;
     let runtime_coverage = match resolve_runtime_coverage_options(
         args.runtime_coverage,
         args.min_invocations_hot,
@@ -1812,17 +1615,6 @@ fn dispatch_health(dispatch: &DispatchContext<'_>, args: &HealthDispatchArgs<'_>
         };
     let run = derive_health_dispatch_run(args, output, &coverage_inputs, runtime_coverage);
     let resolved = ResolvedHealthDispatch { run };
-    // `--report-only` is a request never to fail, so the gate stands down and
-    // says so instead of judging a baseline whose verdict cannot count.
-    if args.report_only && cli.fail_on_baseline_growth {
-        baseline_growth::note_stood_down(
-            dispatch.growth_flags(),
-            "health --report-only never fails a run",
-        );
-        return dispatch.with_run(&pending, |run| {
-            run_health_dispatch(dispatch, args, resolved, run, baseline.as_deref())
-        });
-    }
     let growth_targets = baseline_growth::targets(&[(
         baseline.as_deref(),
         fallow_engine::baseline::BaselineKind::Health,
@@ -1850,32 +1642,34 @@ fn derive_health_dispatch_run<'a>(
             thresholds: health_threshold_overrides(args),
             top: args.top,
             sort: args.sort.clone().into(),
-            complexity: args.complexity,
-            file_scores: args.file_scores,
-            coverage_gaps: args.coverage_gaps,
-            shallow_directories: args.shallow_directories,
-            hotspots: args.hotspots,
-            ownership: args.ownership,
+            flags: fallow_types::flag_set!(HealthRunOptionsInputFlags {
+                COMPLEXITY: args.flags.contains(HealthDispatchArgsFlags::COMPLEXITY),
+                FILE_SCORES: args.flags.contains(HealthDispatchArgsFlags::FILE_SCORES),
+                COVERAGE_GAPS: args.flags.contains(HealthDispatchArgsFlags::COVERAGE_GAPS),
+                SHALLOW_DIRECTORIES: args
+                    .flags
+                    .contains(HealthDispatchArgsFlags::SHALLOW_DIRECTORIES),
+                HOTSPOTS: args.flags.contains(HealthDispatchArgsFlags::HOTSPOTS),
+                OWNERSHIP: args.flags.contains(HealthDispatchArgsFlags::OWNERSHIP),
+                TARGETS: args.flags.contains(HealthDispatchArgsFlags::TARGETS),
+                CSS: args.flags.contains(HealthDispatchArgsFlags::CSS),
+                SCORE: args.flags.contains(HealthDispatchArgsFlags::SCORE),
+                SNAPSHOT_REQUESTED: args.save_snapshot.is_some(),
+                TREND: args.flags.contains(HealthDispatchArgsFlags::TREND),
+            }),
             ownership_emails: args.ownership_emails,
-            targets: args.targets,
-            css: args.css,
             effort: args.effort.map(EffortFilter::to_estimate),
-            score: args.score,
             gates: health_gate_options(args),
-            snapshot_requested: args.save_snapshot.is_some(),
-            trend: args.trend,
             since: args.since,
             min_commits: args.min_commits,
             coverage_inputs: health_coverage_inputs(args, coverage_inputs),
             runtime_coverage,
         },
     );
-    if args.type_coupling && !run.sections.any_section {
-        run.sections = fallow_engine::health::DerivedHealthSections {
-            any_section: true,
-            ..fallow_engine::health::DerivedHealthSections::NONE
-        };
-    }
+    run.sections = fallow_engine::programmatic::gates::health::with_type_coupling(
+        run.sections,
+        args.flags.contains(HealthDispatchArgsFlags::TYPE_COUPLING),
+    );
     run
 }
 
@@ -1894,11 +1688,15 @@ fn run_health_dispatch(
     resolved_run: &ResolvedRun,
     baseline: Option<&Path>,
 ) -> ExitCode {
+    use fallow_engine::health::DerivedHealthSections as Sections;
     let cli = dispatch.cli;
-    let (output, quiet, fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
+    let (output, quiet, fail_on_findings) =
+        (dispatch.output, dispatch.quiet, dispatch.fail_on_findings);
     let mut run = resolved.run;
-    run.gates.fail_on_issues = fail_on_issues;
+    run.gates.flags = run.gates.flags.with_value(
+        fallow_engine::health::HealthGateFlags::FAIL_ON_FINDINGS,
+        fail_on_findings,
+    );
     let sections = run.sections;
     let health = match crate::cli_production::required_runnable(
         resolved_run,
@@ -1911,59 +1709,64 @@ fn run_health_dispatch(
     let production = *health.production().value();
     health::run_health(
         &HealthOptions {
+            selection: args.selection,
             root: dispatch.root,
             config_path: &cli.config,
             output,
-            no_cache: cli.no_cache,
+            flags: fallow_types::flag_set!(HealthExecutionFlags {
+                NO_CACHE: cli.no_cache,
+                QUIET: quiet,
+                PRODUCTION: production,
+                ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+                USE_SHARED_DIFF_INDEX: true,
+                BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
+                COMPLEXITY: sections.contains(Sections::COMPLEXITY),
+                FILE_SCORES: sections.contains(Sections::FILE_SCORES),
+                COVERAGE_GAPS: sections.contains(Sections::COVERAGE_GAPS),
+                SHALLOW_DIRECTORIES: sections.contains(Sections::SHALLOW_DIRECTORIES,),
+                CONFIG_ACTIVATES_COVERAGE_GAPS: !sections.contains(Sections::ANY_SECTION),
+                HOTSPOTS: sections.contains(Sections::HOTSPOTS),
+                OWNERSHIP: run.ownership,
+                TARGETS: sections.contains(Sections::TARGETS),
+                CSS: sections.contains(Sections::CSS),
+                CSS_DEEP: sections.contains(Sections::CSS),
+                FORCE_FULL: sections.contains(Sections::FORCE_FULL),
+                SCORE_ONLY_OUTPUT: sections.contains(Sections::SCORE_ONLY_OUTPUT),
+                ENFORCE_COVERAGE_GAP_GATE: true,
+                SCORE: sections.contains(Sections::SCORE),
+                EXPLAIN: cli.explain,
+                SUMMARY: cli.summary,
+                TREND: args.flags.contains(HealthDispatchArgsFlags::TREND),
+                PERFORMANCE: cli.performance,
+                COMPLEXITY_BREAKDOWN: args
+                    .flags
+                    .contains(HealthDispatchArgsFlags::COMPLEXITY_BREAKDOWN),
+            }),
             threads: dispatch.threads,
-            quiet,
             thresholds: run.thresholds,
             top: run.top,
             sort: run.sort,
-            production,
             production_override: Some(production),
-            allow_remote_extends: cli.allow_remote_extends,
             changed_since: cli.changed_since.as_deref(),
             changed_files: None,
             diff_index: None,
-            use_shared_diff_index: true,
             workspace: cli.workspace.as_deref(),
             changed_workspaces: cli.changed_workspaces.as_deref(),
             baseline,
             save_baseline: cli.save_baseline.as_deref(),
             baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
-            baseline_mode_explicit: cli.baseline_mode.is_some(),
-            complexity: sections.complexity,
-            file_scores: sections.file_scores,
-            coverage_gaps: sections.coverage_gaps,
-            shallow_directories: sections.shallow_directories,
-            config_activates_coverage_gaps: !sections.any_section,
-            hotspots: sections.hotspots,
-            ownership: run.ownership,
             ownership_emails: run.ownership_emails,
-            targets: sections.targets,
-            css: sections.css,
-            css_deep: sections.css,
-            force_full: sections.force_full,
-            score_only_output: sections.score_only_output,
-            enforce_coverage_gap_gate: true,
             effort: run.effort,
-            score: sections.score,
             gates: run.gates,
             since: run.since,
             min_commits: run.min_commits,
-            explain: cli.explain,
-            summary: cli.summary,
             save_snapshot: args
                 .save_snapshot
                 .map(|opt| PathBuf::from(opt.as_deref().unwrap_or_default())),
-            trend: args.trend,
             coverage_inputs: run.coverage_inputs,
-            performance: cli.performance,
             runtime_coverage: run.runtime_coverage,
-            churn_file: cli.churn_file.as_deref(),
+            churn_file: args.churn_file,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-            complexity_breakdown: args.complexity_breakdown,
             group_by: cli.group_by.map(Into::into),
             group_filter: cli.group.as_deref(),
             trend_from: args.trend_from,
@@ -1973,7 +1776,7 @@ fn run_health_dispatch(
         dispatch.json_style,
         &health::TypeAwareHealthOptions {
             enabled: cli.type_aware_override(),
-            requested: args.type_coupling,
+            requested: args.flags.contains(HealthDispatchArgsFlags::TYPE_COUPLING),
             unfiltered: health_type_coupling_is_default_section(args),
             projects: &cli.type_aware_project,
             require: cli.type_aware_require.map(Into::into),
@@ -1983,15 +1786,17 @@ fn run_health_dispatch(
 }
 
 fn health_type_coupling_is_default_section(args: &HealthDispatchArgs<'_>) -> bool {
-    !args.complexity
-        && !args.file_scores
-        && !args.coverage_gaps
-        && !args.shallow_directories
-        && !args.hotspots
-        && !args.ownership
-        && !args.targets
-        && !args.css
-        && !args.score
+    !args.flags.contains(HealthDispatchArgsFlags::COMPLEXITY)
+        && !args.flags.contains(HealthDispatchArgsFlags::FILE_SCORES)
+        && !args.flags.contains(HealthDispatchArgsFlags::COVERAGE_GAPS)
+        && !args
+            .flags
+            .contains(HealthDispatchArgsFlags::SHALLOW_DIRECTORIES)
+        && !args.flags.contains(HealthDispatchArgsFlags::HOTSPOTS)
+        && !args.flags.contains(HealthDispatchArgsFlags::OWNERSHIP)
+        && !args.flags.contains(HealthDispatchArgsFlags::TARGETS)
+        && !args.flags.contains(HealthDispatchArgsFlags::CSS)
+        && !args.flags.contains(HealthDispatchArgsFlags::SCORE)
         && args.min_score.is_none()
         && args.min_severity.is_none()
         && args.runtime_coverage.is_none()

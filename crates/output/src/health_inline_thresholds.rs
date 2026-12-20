@@ -62,15 +62,38 @@ impl InlineThresholdOverrideState {
 /// comment has no effect.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct InlineThresholdOverrideProblem {
+pub struct InvalidThresholdOverrideFinding {
+    /// Whether the base snapshot lacks this comment problem. Audit only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<bool>,
     /// File that holds the comment.
     #[serde(serialize_with = "fallow_types::serde_path::serialize")]
     pub path: std::path::PathBuf,
     /// 1-based line of the comment.
     pub line: u32,
+    /// Severity after rule selection, file overrides and warning promotion.
+    pub effective_severity: fallow_types::output_dead_code::EffectiveSeverity,
     /// What is wrong with the comment.
     pub problem: InlineThresholdProblemKind,
     /// The token with the problem, when one token has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+}
+
+impl InvalidThresholdOverrideFinding {
+    /// An error counts against the health findings gate.
+    #[must_use]
+    pub fn blocks(&self) -> bool {
+        self.effective_severity == fallow_types::output_dead_code::EffectiveSeverity::Error
+    }
+
+    /// The reason and the token that the user must correct.
+    #[must_use]
+    pub fn description(&self) -> String {
+        let reason = self.problem.description();
+        match &self.token {
+            Some(token) => format!("{reason} (`{token}`)"),
+            None => reason.to_owned(),
+        }
+    }
 }

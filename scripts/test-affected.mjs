@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BASE = "origin/main";
+const MCP_BINARIES = ["fallow", "fallow-connect", "fallow-coverage"];
 const TARGET_FLAGS = ["--lib", "--bins", "--tests", "--examples"];
 
 export const USAGE = `Usage: npm run test:affected -- [options] [-- <nextest arguments>]
@@ -149,6 +150,15 @@ export const nextestArgs = (selection, { slow, extra }) => [
   ...extra,
 ];
 
+/**
+ * The build that the MCP tests need. They start the CLI and both extension
+ * executables, and a test run does not build executables of other packages.
+ */
+export const mcpBinaryArgs = (selection) =>
+  selection.scope === "workspace" || selection.packages.includes("fallow-mcp")
+    ? ["build", "--locked", "--workspace", ...MCP_BINARIES.flatMap((name) => ["--bin", name])]
+    : null;
+
 const run = (command, args) =>
   spawnSync(command, args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
@@ -196,14 +206,18 @@ const main = () => {
       "test:affected: the slow tests stay out (see .config/nextest.toml); --slow includes them\n",
     );
   }
-  process.stderr.write(`test:affected: cargo ${args.join(" ")}\n`);
-  if (options.dryRun) return 0;
-  const result = spawnSync("cargo", args, { cwd: ROOT, stdio: "inherit" });
-  if (result.error !== undefined) {
-    process.stderr.write(`${result.error.message}\n`);
-    return 1;
+  for (const step of [mcpBinaryArgs(selection), args]) {
+    if (step === null) continue;
+    process.stderr.write(`test:affected: cargo ${step.join(" ")}\n`);
+    if (options.dryRun) continue;
+    const result = spawnSync("cargo", step, { cwd: ROOT, stdio: "inherit" });
+    if (result.error !== undefined) {
+      process.stderr.write(`${result.error.message}\n`);
+      return 1;
+    }
+    if (result.status !== 0) return result.status ?? 1;
   }
-  return result.status ?? 1;
+  return 0;
 };
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

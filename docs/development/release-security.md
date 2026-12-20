@@ -378,7 +378,7 @@ and [federated app credentials](https://learn.microsoft.com/en-us/entra/workload
   Node builtins and the committed signing scripts, and the key only on the
   signing step. It uploads the bundles and their `.sig` and `.mldsa65.sig`
   files as `fallow-type-aware-bundles`, so `release-assets` attaches them to
-  the GitHub release. `fallow type-aware setup` checks both signatures with the
+  the GitHub release. `fallow setup type-aware setup` checks both signatures with the
   release keys that the binary holds. It adds no credential and never contacts the npm
   registry.
 - Keep `musl-smoke` outside the `release` environment, with `contents: read`

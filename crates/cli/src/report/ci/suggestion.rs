@@ -1,31 +1,32 @@
 use std::path::{Path, PathBuf};
 
-use fallow_engine::post_edit::SourceFacts;
-use fallow_engine::source_edits::{SourceEditIndex, SpanEdit};
-use fallow_output::{CiIssue, CiProvider as Provider};
+use fallow_engine::fix_plan::{FixSelection, PlanRequest, plan_at};
+use fallow_output::{CiFinding, CiProvider as Provider};
 use fallow_types::output_dead_code::description_carries_caveat;
 
 #[must_use]
-pub fn suggestion_block(provider: Provider, issue: &CiIssue) -> Option<String> {
-    let mut block = fix_intent(issue).map(fix_intent_block).unwrap_or_default();
-    if issue.rule_id.contains("unused-file") {
+pub fn suggestion_block(provider: Provider, finding: &CiFinding) -> Option<String> {
+    let mut block = fix_intent(finding)
+        .map(fix_intent_block)
+        .unwrap_or_default();
+    if finding.rule_id.contains("unused-file") {
         block.push_str(&unused_file_hint());
         return Some(block);
     }
-    if issue.line == 0 {
+    if finding.line == 0 {
         return (!block.is_empty()).then_some(block);
     }
 
     let root = std::env::var_os("FALLOW_ROOT").map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let Some(source) = read_finding_source(&root, Path::new(&issue.path)) else {
+    let Some(source) = read_finding_source(&root, Path::new(&finding.path)) else {
         return (!block.is_empty()).then_some(block);
     };
     if let Some(suggestion) = suggestion_or_withheld_hint(
         provider,
-        issue,
-        Path::new(&issue.path),
+        finding,
+        Path::new(&finding.path),
         &source,
-        u32::try_from(issue.line).unwrap_or(u32::MAX),
+        u32::try_from(finding.line).unwrap_or(u32::MAX),
     ) {
         block.push_str(&suggestion);
     }
@@ -63,13 +64,14 @@ fn read_finding_source(root: &Path, path: &Path) -> Option<String> {
 #[must_use]
 fn suggestion_or_withheld_hint(
     provider: Provider,
-    issue: &CiIssue,
+    finding: &CiFinding,
     path: &Path,
     source: &str,
     line: u32,
 ) -> Option<String> {
-    let suggestion = suggestion_block_for_issue_line(provider, &issue.rule_id, path, source, line)?;
-    Some(if description_carries_caveat(&issue.description) {
+    let suggestion =
+        suggestion_block_for_finding_line(provider, &finding.rule_id, path, source, line)?;
+    Some(if description_carries_caveat(&finding.description) {
         withheld_suggestion_hint()
     } else {
         suggestion
@@ -77,15 +79,15 @@ fn suggestion_or_withheld_hint(
 }
 
 #[must_use]
-pub fn fix_intent(issue: &CiIssue) -> Option<&'static str> {
-    match issue.rule_id.as_str() {
+pub fn fix_intent(finding: &CiFinding) -> Option<&'static str> {
+    match finding.rule_id.as_str() {
         "fallow/unused-file" => Some("Delete the file, or import it from an entry point."),
         "fallow/unused-export" => Some("Remove the export, or keep it when it is public API."),
         "fallow/code-duplication" => Some("Move the repeated code into one shared function."),
         "fallow/high-crap-score" => Some(
             "Add tests for the risky branches. When full coverage cannot clear the score, make the function easier to read.",
         ),
-        "fallow/high-complexity" => Some(
+        "fallow/high-cyclomatic-complexity" | "fallow/high-cognitive-complexity" => Some(
             "Make the function easier to read. Do not move code to a helper only to pass the threshold.",
         ),
         "fallow/unresolved-import" => Some("Fix the import path, or install the missing package."),
@@ -105,128 +107,32 @@ fn fix_intent_block(intent: &str) -> String {
 /// the parser confirms that the edit of the one line changes exactly the
 /// statement or the member of the finding.
 #[must_use]
-pub fn suggestion_block_for_issue_line(
+pub fn suggestion_block_for_finding_line(
     provider: Provider,
     rule_id: &str,
     path: &Path,
     source: &str,
     line: u32,
 ) -> Option<String> {
-    let line_text = source.lines().nth(line.checked_sub(1)? as usize)?;
-    if rule_id.contains("unused-import") {
-        return unused_import_suggestion(provider, line_text);
-    }
-    let is_member_rule =
-        rule_id.contains("unused-enum-member") || rule_id.contains("unused-class-member");
-    let is_export_rule = rule_id.contains("unused-export") || rule_id.contains("unused-type");
-    if !is_member_rule && !is_export_rule {
+    // Review providers replace one line and supply its terminator. Normalize
+    // CRLF for the plan only. A lone CR makes the line number ambiguous.
+    if source.lines().any(|line| line.contains('\r')) {
         return None;
     }
-    let index = SourceEditIndex::parse(path, source)?;
-    let line_start = line_start(source, line)?;
-    if is_member_rule {
-        let deletable = member_line_is_deletable(&index, source, line, line_start, line_text)
-            && line_deletion_keeps_meaning(path, source, line_start, line_text);
-        return deletable.then(|| delete_line_suggestion(provider));
-    }
-    let (fixed, edit, name) = unused_export_line(&index, line, line_start, line_text)?;
-    if !can_suggest_edit(path, source, edit, |removed| removed == name) {
-        return None;
-    }
+    let read = |_: &Path| Ok(source.replace("\r\n", "\n").into_bytes());
+    let results = fallow_types::results::AnalysisResults::default();
+    let request = PlanRequest::document(
+        Path::new(""),
+        &results,
+        &read,
+        FixSelection::Suggestion(rule_id),
+    );
+    let plan = plan_at(&request, path, line.checked_sub(1)?..line);
+    let fixed = &plan.files.first()?.edits.first()?.replacement;
     Some(match provider {
         Provider::Github => format!("\n\n```suggestion\n{fixed}\n```"),
         Provider::Gitlab => format!("\n\n```suggestion:-0+0\n{fixed}\n```"),
     })
-}
-
-/// The byte offset of the start of the 1-based `line` of `source`.
-fn line_start(source: &str, line: u32) -> Option<usize> {
-    let index = line.checked_sub(1)? as usize;
-    if index == 0 {
-        return Some(0);
-    }
-    source
-        .match_indices('\n')
-        .nth(index - 1)
-        .map(|(offset, _)| offset + 1)
-}
-
-/// The text of `line` without the `export` of its one statement, when the
-/// line holds one complete edit: one export statement starts at the line
-/// start, no other statement covers the line, the statement exports one
-/// name, and its keyword edit ends on the line. Also gives the keyword edit
-/// and the exported name.
-fn unused_export_line<'a, 'i>(
-    index: &'i SourceEditIndex,
-    line: u32,
-    line_start: usize,
-    line_text: &'a str,
-) -> Option<(&'a str, SpanEdit, &'i str)> {
-    let mut on_line = index.export_statements_on_line(line);
-    let (Some(statement), None) = (on_line.next(), on_line.next()) else {
-        return None;
-    };
-    let line_idx = line.saturating_sub(1) as usize;
-    let covered_by_another = index.statements().iter().any(|other| {
-        let (first, last) = index.line_range(other.start, other.end);
-        other.start != statement.start && (first..=last).contains(&line_idx)
-    });
-    // An overload or a merged declaration of the same name must keep its
-    // `export` together with the other declarations of the name.
-    let shares_its_name = index.statements().iter().any(|other| {
-        other.start != statement.start
-            && other
-                .names
-                .iter()
-                .any(|name| statement.names.contains(name))
-    });
-    if covered_by_another
-        || shares_its_name
-        || statement.start as usize != line_start
-        || statement.names.len() != 1
-    {
-        return None;
-    }
-    let edit = statement.keyword_edit()?;
-    let removed = (edit.end as usize).checked_sub(line_start)?;
-    Some((
-        line_text.get(removed..)?,
-        edit,
-        statement.names.first()?.as_str(),
-    ))
-}
-
-/// True when the line holds exactly one member, from its first byte to its
-/// last, with only white space before it and only an optional `,` or `;`,
-/// white space and an optional `//` comment after it.
-fn member_line_is_deletable(
-    index: &SourceEditIndex,
-    source: &str,
-    line: u32,
-    line_start: usize,
-    line_text: &str,
-) -> bool {
-    let mut on_line = index.members_on_line(line);
-    let (Some(member), None) = (on_line.next(), on_line.next()) else {
-        return false;
-    };
-    let (first, last) = index.line_range(member.start, member.end);
-    if first != last || member.shares_its_key {
-        return false;
-    }
-    let Some(before) = source.get(line_start..member.start as usize) else {
-        return false;
-    };
-    let Some(after) = line_text.get(member.end as usize - line_start..) else {
-        return false;
-    };
-    let after = after.trim_start();
-    let after = after
-        .strip_prefix(',')
-        .or_else(|| after.strip_prefix(';'))
-        .unwrap_or(after)
-        .trim();
-    before.trim().is_empty() && (after.is_empty() || after.starts_with("//"))
 }
 
 /// Text hint for `unused-file` findings. Neither GitHub nor GitLab supports
@@ -268,113 +174,13 @@ fn withheld_suggestion_hint() -> String {
         .to_owned()
 }
 
-/// True when the deletion of the line passes the post-edit check that
-/// `fallow fix` also runs: the text still parses, each other member stays,
-/// and each kept enum member keeps its value. A suggestion block can change
-/// only the line of the finding, so it cannot pin the value of the next enum
-/// member the way `fallow fix` does.
-fn line_deletion_keeps_meaning(
-    path: &Path,
-    source: &str,
-    line_start: usize,
-    line_text: &str,
-) -> bool {
-    let line_end = source[line_start..]
-        .find('\n')
-        .map_or(source.len(), |newline| line_start + newline + 1);
-    let (Ok(start), Ok(end)) = (u32::try_from(line_start), u32::try_from(line_end)) else {
-        return false;
-    };
-    debug_assert!(line_end >= line_start + line_text.len());
-    let edit = SpanEdit {
-        start,
-        end,
-        replacement: String::new(),
-    };
-    can_suggest_edit(path, source, edit, |_| false)
-}
-
-/// A one-line suggestion cannot append the `export {};` that keeps the file
-/// a module after its last export is removed (#6728).
-fn can_suggest_edit(
-    path: &Path,
-    source: &str,
-    edit: SpanEdit,
-    removable: impl Fn(&str) -> bool,
-) -> bool {
-    // The comment builders visit the findings of one file together.
-    type Cached = (PathBuf, u64, std::rc::Rc<Option<SourceFacts>>);
-    thread_local! {
-        static BEFORE: std::cell::RefCell<Option<Cached>> = const { std::cell::RefCell::new(None) };
-    }
-    let hash = xxhash_rust::xxh3::xxh3_64(source.as_bytes());
-    let facts = BEFORE.with_borrow_mut(|cached| match cached {
-        Some((cached_path, cached_hash, facts)) if cached_path == path && *cached_hash == hash => {
-            std::rc::Rc::clone(facts)
-        }
-        _ => {
-            let facts = std::rc::Rc::new(SourceFacts::collect(path, source));
-            *cached = Some((path.to_path_buf(), hash, std::rc::Rc::clone(&facts)));
-            facts
-        }
-    });
-    let Some(facts) = facts.as_ref() else {
-        return false;
-    };
-    matches!(
-        facts.check_edits_keeping_module(path, source, &[edit], removable),
-        Ok(None)
-    )
-}
-
-/// The block that deletes the line of the finding.
-fn delete_line_suggestion(provider: Provider) -> String {
-    match provider {
-        Provider::Github => "\n\n```suggestion\n\n```".to_owned(),
-        Provider::Gitlab => "\n\n```suggestion:-0+0\n\n```".to_owned(),
-    }
-}
-
-fn unused_import_suggestion(provider: Provider, line: &str) -> Option<String> {
-    let trimmed = line.trim_start();
-    if !trimmed.starts_with("import ") {
-        return None;
-    }
-
-    let import_target = trimmed.strip_prefix("import ")?.trim_start();
-    if import_target.starts_with('"') || import_target.starts_with('\'') {
-        return None;
-    }
-
-    let (clause, _) = import_target.split_once(" from ")?;
-    let clause = clause
-        .trim()
-        .strip_prefix("type ")
-        .unwrap_or_else(|| clause.trim())
-        .trim();
-    if clause.contains(',') {
-        return None;
-    }
-    if let Some(named) = clause
-        .strip_prefix('{')
-        .and_then(|value| value.strip_suffix('}'))
-    {
-        let named = named.trim();
-        if named.is_empty() || named.contains(',') {
-            return None;
-        }
-    }
-
-    Some(delete_line_suggestion(provider))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// The suggestion for the member on line 2 of a file `src/dead.ts`.
     fn member_suggestion(provider: Provider, rule_id: &str, source: &str) -> Option<String> {
-        super::suggestion_block_for_issue_line(
+        super::suggestion_block_for_finding_line(
             provider,
             rule_id,
             Path::new("src/dead.ts"),
@@ -384,12 +190,12 @@ mod tests {
     }
 
     /// The suggestion for the first line of `src/dead.ts`.
-    fn suggestion_block_for_issue_line(
+    fn suggestion_block_for_finding_line(
         provider: Provider,
         rule_id: &str,
         source: &str,
     ) -> Option<String> {
-        super::suggestion_block_for_issue_line(
+        super::suggestion_block_for_finding_line(
             provider,
             rule_id,
             Path::new("src/dead.ts"),
@@ -401,7 +207,7 @@ mod tests {
     #[test]
     fn renders_github_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-export",
                 "export const value = 1;\nconst helper = 'a';"
@@ -409,7 +215,7 @@ mod tests {
             None
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-export",
                 "export const value = 1;\nimport './setup';"
@@ -422,7 +228,7 @@ mod tests {
     #[test]
     fn renders_gitlab_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
                 "export default thing;\nexport {};"
@@ -431,7 +237,7 @@ mod tests {
             "an edit to `thing;` changes what the module does"
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-export",
                 "export default function thing() {}\nexport {};"
@@ -444,7 +250,7 @@ mod tests {
     #[test]
     fn renders_unused_type_export_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "export type Legacy = { id: string };\nexport {};"
@@ -453,7 +259,7 @@ mod tests {
             Some("\n\n```suggestion\ntype Legacy = { id: string };\n```")
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Gitlab,
                 "fallow/unused-type",
                 "export interface Legacy { id: string }\nexport {};"
@@ -465,7 +271,7 @@ mod tests {
 
     #[test]
     fn fix_intent_names_common_review_actions() {
-        let issue = CiIssue {
+        let finding = CiFinding {
             rule_id: "fallow/code-duplication".to_owned(),
             description: "clone".to_owned(),
             severity: "minor".to_owned(),
@@ -474,19 +280,18 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
 
         assert_eq!(
-            fix_intent(&issue),
+            fix_intent(&finding),
             Some("Move the repeated code into one shared function.")
         );
     }
 
     #[test]
     fn fix_intent_of_a_complexity_finding_does_not_ask_for_a_split() {
-        let issue = |rule_id: &str| CiIssue {
+        let finding = |rule_id: &str| CiFinding {
             rule_id: rule_id.to_owned(),
             description: "complex".to_owned(),
             severity: "major".to_owned(),
@@ -495,18 +300,18 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
 
-        let crap = fix_intent(&issue("fallow/high-crap-score")).expect("a fix line");
+        let crap = fix_intent(&finding("fallow/high-crap-score")).expect("a fix line");
         assert!(crap.starts_with("Add tests"), "{crap}");
         assert!(
             crap.contains("full coverage cannot clear"),
             "the line must cover a score that tests alone cannot clear: {crap}"
         );
         assert!(!crap.to_lowercase().contains("split"), "{crap}");
-        let complexity = fix_intent(&issue("fallow/high-complexity")).expect("a fix line");
+        let complexity =
+            fix_intent(&finding("fallow/high-cyclomatic-complexity")).expect("a fix line");
         assert!(complexity.contains("easier to read"), "{complexity}");
         assert!(!complexity.to_lowercase().contains("split"), "{complexity}");
     }
@@ -514,7 +319,7 @@ mod tests {
     #[test]
     fn unused_type_suggestion_is_conservative() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "  export type Indented = string;"
@@ -522,7 +327,7 @@ mod tests {
             None
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "type Local = string;"
@@ -530,7 +335,7 @@ mod tests {
             None
         );
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-type",
                 "const used = 1; export type Legacy = string;"
@@ -542,7 +347,7 @@ mod tests {
     #[test]
     fn renders_unused_import_delete_suggestion() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-import",
                 "import { unused } from './module';"
@@ -555,7 +360,7 @@ mod tests {
     #[test]
     fn skips_side_effect_imports() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-import",
                 "import './setup';"
@@ -567,7 +372,7 @@ mod tests {
     #[test]
     fn skips_mixed_import_bindings() {
         assert_eq!(
-            suggestion_block_for_issue_line(
+            suggestion_block_for_finding_line(
                 Provider::Github,
                 "fallow/unused-import",
                 "import { used, unused } from './module';"
@@ -602,7 +407,7 @@ mod tests {
     fn store_members_never_offer_unverified_line_deletions() {
         for provider in [Provider::Github, Provider::Gitlab] {
             assert!(
-                suggestion_block_for_issue_line(
+                suggestion_block_for_finding_line(
                     provider,
                     "fallow/unused-store-member",
                     "  reset: () => set({ count: 0 }),"
@@ -625,8 +430,8 @@ mod tests {
         );
     }
 
-    fn issue(rule_id: &str, description: &str) -> CiIssue {
-        CiIssue {
+    fn finding(rule_id: &str, description: &str) -> CiFinding {
+        CiFinding {
             rule_id: rule_id.to_owned(),
             description: description.to_owned(),
             severity: "major".to_owned(),
@@ -635,7 +440,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         }
     }
@@ -644,7 +448,7 @@ mod tests {
     fn unused_file_hint_uses_text_not_suggestion_block() {
         let body = suggestion_block(
             Provider::Github,
-            &issue("fallow/unused-file", "File is not reachable"),
+            &finding("fallow/unused-file", "File is not reachable"),
         )
         .expect("hint");
         assert!(!body.contains("```suggestion"), "must not be a code block");
@@ -678,7 +482,7 @@ mod tests {
             for provider in [Provider::Github, Provider::Gitlab] {
                 let body = suggestion_or_withheld_hint(
                     provider,
-                    &issue(
+                    &finding(
                         rule,
                         "Something is never referenced (caveat: incomplete import graph)",
                     ),
@@ -706,7 +510,7 @@ mod tests {
         assert_eq!(
             suggestion_or_withheld_hint(
                 Provider::Github,
-                &issue(
+                &finding(
                     "fallow/unused-class-member",
                     "Class member 'Widget.legacyMethod' is never referenced"
                 ),
@@ -728,7 +532,7 @@ mod tests {
         assert_eq!(
             suggestion_or_withheld_hint(
                 Provider::Github,
-                &issue(
+                &finding(
                     "fallow/unused-dependency",
                     "Dependency 'lodash' is never imported (caveat: incomplete import graph)"
                 ),
@@ -747,15 +551,15 @@ mod tests {
     #[test]
     fn a_survived_mutant_gets_no_suggestion_block() {
         let source = "export const isAdult = (age) => age >= 18;\nexport {};\n";
-        let survived = issue(
+        let survived = finding(
             crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
             "Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.",
         );
         for provider in [Provider::Github, Provider::Gitlab] {
-            let block = |finding: &CiIssue| {
+            let block = |finding: &CiFinding| {
                 suggestion_or_withheld_hint(provider, finding, Path::new(&finding.path), source, 1)
             };
-            assert!(block(&issue("fallow/unused-export", "Unused export")).is_some());
+            assert!(block(&finding("fallow/unused-export", "Unused export")).is_some());
             assert_eq!(block(&survived), None);
         }
         assert_eq!(fix_intent(&survived), None);
@@ -768,7 +572,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let outside = dir.path().join("other.ts");
         std::fs::write(&outside, "export const otherValue = 1;\nexport {};\n").expect("write");
-        let finding = CiIssue {
+        let finding = CiFinding {
             rule_id: "fallow/unused-export".to_owned(),
             description: "Export 'otherValue' is never imported".to_owned(),
             severity: "minor".to_owned(),
@@ -777,7 +581,6 @@ mod tests {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: "abc".to_owned(),
-            legacy_fingerprint: None,
             audit: None,
         };
         for provider in [Provider::Github, Provider::Gitlab] {
@@ -794,7 +597,7 @@ mod tests {
         let root = dir.path().join("project");
         std::fs::create_dir_all(root.join("src")).expect("mkdir");
         let outside = dir.path().join("other.ts");
-        std::fs::write(&outside, "export const otherValue = 1;\n").expect("write");
+        std::fs::write(&outside, "export const otherValue = 1;\nexport {};\n").expect("write");
         std::os::unix::fs::symlink(&outside, root.join("src/linked.ts")).expect("link");
         std::fs::write(root.join("src/own.ts"), "export const own = 1;\n").expect("write");
 

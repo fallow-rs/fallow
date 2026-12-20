@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::run_fallow_raw_with_type_aware_sidecar;
 
 fn write_project(root: &Path, entries: &str) {
     let files = [
@@ -44,7 +44,7 @@ fn write_project(root: &Path, entries: &str) {
         (
             ".fallowrc.json",
             format!(
-                r#"{{"entry":[{entries}],"typeAware":{{"enabled":true}},"rules":{{"test-only-exports":"warn"}}}}"#
+                r#"{{"entry":[{entries}],"typeAware":{{"enabled":true}},"rules":{{"test-only-export":"warn"}}}}"#
             ),
         ),
     ];
@@ -59,7 +59,7 @@ fn test_only_names(root: &Path, extra: &[&str]) -> Vec<String> {
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--format", "json", "--quiet", "--no-cache"]);
     let output = run_fallow_raw_with_type_aware_sidecar(&args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut names: Vec<String> = json["test_only_exports"]
         .as_array()
         .unwrap_or_else(|| panic!("test_only_exports array; stderr: {}", output.stderr))
@@ -77,7 +77,7 @@ fn test_only_export_credits_a_runtime_reference_from_type_aware_analysis() {
     write_project(root, r#""main.ts","api.test.ts""#);
 
     assert_eq!(
-        test_only_names(root, &["--test-only-exports"]),
+        test_only_names(root, &["--only-rules=test-only-export"]),
         ["onlyTests"],
         "the filtered run keeps only the export that no production file uses"
     );
@@ -106,7 +106,7 @@ fn trace_credits_a_runtime_reference_from_type_aware_analysis() {
         "--quiet",
         "--no-cache",
     ]);
-    let trace = parse_json(&output);
+    let trace = crate::common::parse_analysis(&output);
     assert_eq!(
         trace["semantic"]["assertion"], "references-found",
         "stderr: {}",
@@ -127,13 +127,13 @@ fn trace_credits_a_runtime_reference_from_type_aware_analysis() {
         "dead-code",
         "--root",
         &root_arg,
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
         "--no-cache",
     ]);
-    let unused_json = parse_json(&unused);
+    let unused_json = crate::common::parse_analysis(&unused);
     let unused_names: Vec<&str> = unused_json["unused_exports"]
         .as_array()
         .unwrap()

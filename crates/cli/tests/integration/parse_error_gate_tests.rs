@@ -16,7 +16,7 @@ use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
 use serde_json::Value;
 use tempfile::TempDir;
 
-/// Invalid JSX from the issue: two sibling elements in one expression
+/// Invalid JSX from the finding: two sibling elements in one expression
 /// container. The parser stops in this file.
 const BROKEN_TSX: &str = r"import { usedOnlyByBroken } from './helper';
 
@@ -60,8 +60,8 @@ fn broken_project(config: &str) -> TempDir {
     dir
 }
 
-const WARN_UNUSED_FILES: &str = r#"{"rules":{"unused-files":"warn"}}"#;
-const ARMED_BY_CONFIG: &str = r#"{"rules":{"unused-files":"warn"},"failOnParseError":true}"#;
+const WARN_UNUSED_FILES: &str = r#"{"rules":{"unused-file":"warn"}}"#;
+const ARMED_BY_CONFIG: &str = r#"{"rules":{"unused-file":"warn"},"failOnParseError":true}"#;
 
 fn root_arg(dir: &TempDir) -> &str {
     dir.path().to_str().expect("temp path is UTF-8")
@@ -168,7 +168,7 @@ fn an_armed_gate_passes_when_every_file_parses() {
 }
 
 const IGNORED_BY_FINDINGS: &str =
-    r#"{"rules":{"unused-files":"warn"},"ignoreFindings":["src/Broken*"]}"#;
+    r#"{"rules":{"unused-file":"warn"},"ignoreFindings":["src/Broken*"]}"#;
 
 /// A file that `ignoreFindings` covers is broken on purpose, for example a
 /// syntax-error test fixture. The armed gate does not count it, the envelope
@@ -233,10 +233,31 @@ fn audit_applies_the_gate_over_the_whole_run() {
     let (armed, armed_json) = run_json(
         &project,
         "audit",
-        &["--base", "main", "--fail-on-parse-error"],
+        &[
+            "--base",
+            "main",
+            "--fail-on-parse-error",
+            "--no-findings-gate",
+        ],
     );
     assert_eq!(armed.code, 1, "stderr: {}", armed.stderr);
     assert_names_the_broken_file(&armed_json["gate_outcomes"]["parse-error"]);
+    assert_eq!(
+        armed_json["gate_outcomes"]["audit-verdict"]["enforced"],
+        false
+    );
+    let human = run_fallow_raw(&[
+        "audit",
+        "--root",
+        root_arg(&project),
+        "--base",
+        "main",
+        "--fail-on-parse-error",
+        "--no-findings-gate",
+        "--format",
+        "human",
+    ]);
+    assert_eq!(human.code, 1, "stderr: {}", human.stderr);
 }
 
 #[test]
@@ -323,9 +344,9 @@ fn the_ci_comment_names_the_file_in_the_gate_summary() {
 
 /// The rejection names every command that runs the gate.
 #[test]
-fn the_dupes_rejection_names_every_gated_command() {
+fn the_duplication_rejection_names_every_gated_command() {
     let project = broken_project(WARN_UNUSED_FILES);
-    let (output, json) = run_json(&project, "dupes", &["--fail-on-parse-error"]);
+    let (output, json) = run_json(&project, "duplication", &["--fail-on-parse-error"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     let message = json["message"].as_str().unwrap_or_default();
     for command in ["dead-code", "architecture", "health", "audit", "bare run"] {
@@ -388,9 +409,15 @@ fn commands_without_the_gate_reject_the_flag() {
     let project = broken_project(WARN_UNUSED_FILES);
     let root = root_arg(&project);
     for args in [
-        vec!["dupes", "--root", root, "--fail-on-parse-error"],
+        vec!["duplication", "--root", root, "--fail-on-parse-error"],
         vec!["fix", "--dry-run", "--root", root, "--fail-on-parse-error"],
-        vec!["--root", root, "--only", "dupes", "--fail-on-parse-error"],
+        vec![
+            "--root",
+            root,
+            "--only-analyses",
+            "duplication",
+            "--fail-on-parse-error",
+        ],
     ] {
         let output = run_fallow_raw(&args);
         assert_eq!(output.code, 2, "{args:?} stderr: {}", output.stderr);
@@ -408,7 +435,7 @@ fn commands_without_the_gate_reject_the_flag() {
 /// not claim a clean run.
 #[test]
 fn a_failed_gate_replaces_the_clean_status_line() {
-    let project = broken_project(r#"{"rules":{"unused-files":"off"}}"#);
+    let project = broken_project(r#"{"rules":{"unused-file":"off"}}"#);
     for command in ["dead-code", ""] {
         let mut args: Vec<&str> = Vec::new();
         if !command.is_empty() {
@@ -423,14 +450,14 @@ fn a_failed_gate_replaces_the_clean_status_line() {
         let output = run_fallow_raw(&args);
         assert_eq!(output.code, 1, "`{command}` stderr: {}", output.stderr);
         assert!(
-            !output.stderr.contains("No issues found"),
+            !output.stderr.contains("No findings found"),
             "`{command}` stderr: {}",
             output.stderr
         );
         assert!(
             output
                 .stderr
-                .contains("0 issues, parse-error gate failed: 1 file did not parse"),
+                .contains("0 findings, parse-error gate failed: 1 file did not parse"),
             "`{command}` stderr: {}",
             output.stderr
         );
@@ -439,7 +466,7 @@ fn a_failed_gate_replaces_the_clean_status_line() {
 
 #[test]
 fn a_failed_gate_replaces_the_clean_audit_status_line() {
-    let project = broken_project(r#"{"rules":{"unused-files":"off"}}"#);
+    let project = broken_project(r#"{"rules":{"unused-file":"off"}}"#);
     let root = project.path();
     git(root, &["init", "-q", "-b", "main"]);
     commit_all(root, "base");
@@ -457,14 +484,14 @@ fn a_failed_gate_replaces_the_clean_audit_status_line() {
     ]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert!(
-        !output.stderr.contains("No issues in"),
+        !output.stderr.contains("No findings in"),
         "stderr: {}",
         output.stderr
     );
     assert!(
-        output
-            .stderr
-            .contains("0 issues in 1 changed file, parse-error gate failed: 1 file did not parse"),
+        output.stderr.contains(
+            "0 findings in 1 changed file, parse-error gate failed: 1 file did not parse"
+        ),
         "stderr: {}",
         output.stderr
     );
@@ -472,7 +499,7 @@ fn a_failed_gate_replaces_the_clean_audit_status_line() {
 
 #[test]
 fn a_failed_gate_replaces_the_clean_grouped_status_line() {
-    let project = broken_project(r#"{"rules":{"unused-files":"off"}}"#);
+    let project = broken_project(r#"{"rules":{"unused-file":"off"}}"#);
     let output = run_fallow_raw(&[
         "dead-code",
         "--root",
@@ -484,14 +511,14 @@ fn a_failed_gate_replaces_the_clean_grouped_status_line() {
     ]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert!(
-        !output.stderr.contains("No issues found"),
+        !output.stderr.contains("No findings found"),
         "stderr: {}",
         output.stderr
     );
     assert!(
         output
             .stderr
-            .contains("0 issues, parse-error gate failed: 1 file did not parse"),
+            .contains("0 findings, parse-error gate failed: 1 file did not parse"),
         "stderr: {}",
         output.stderr
     );

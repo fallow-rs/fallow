@@ -32,7 +32,7 @@ const CACHE_FILE: &str = "flag-age.json";
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Cache format version. Bump it when the cached shape or meaning changes.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 4000;
 
 /// Length of the abbreviated commit hash in the report.
 const SHORT_SHA_LEN: usize = 12;
@@ -54,7 +54,7 @@ pub struct PickaxeProgress {
 
 /// Inputs of one flag-age measurement.
 #[derive(Clone, Copy)]
-pub struct FlagAgeRequest<'a> {
+pub(crate) struct FlagAgeRequest<'a> {
     /// Project root. Git runs here, and site paths are relative to it.
     pub root: &'a Path,
     /// How to measure the age.
@@ -641,6 +641,13 @@ mod tests {
         let cache = tempfile::tempdir().expect("cache dir");
         let (cold_rows, cold) = measure(&root, FlagAgeMode::Pickaxe, Some(cache.path()));
         assert_eq!((cold.blame_calls, cold.pickaxe_calls), (2, 1));
+        let path = cache.path().join(CACHE_FILE);
+        let mut old: AgeCache = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        old.version = 1;
+        std::fs::write(path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let (rebuilt_rows, rebuilt) = measure(&root, FlagAgeMode::Pickaxe, Some(cache.path()));
+        assert_eq!((rebuilt.blame_calls, rebuilt.pickaxe_calls), (2, 1));
+        assert_eq!(cold_rows, rebuilt_rows);
         let (warm_rows, warm) = measure(&root, FlagAgeMode::Pickaxe, Some(cache.path()));
         assert_eq!((warm.blame_calls, warm.pickaxe_calls), (0, 0));
         assert_eq!(cold_rows, warm_rows);

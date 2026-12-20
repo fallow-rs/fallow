@@ -8,7 +8,6 @@ use std::path::Path;
 use fallow_graph::resolve::extract_package_name;
 use oxc_ast::ast::{Argument, CallExpression, Expression, ObjectExpression, ObjectPropertyKind};
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::SourceType;
 
 use super::{Plugin, PluginResult, config_parser};
 
@@ -61,10 +60,14 @@ impl Plugin for FumadocsPlugin {
         VIRTUAL_MODULE_PREFIXES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
 
-        for specifier in config_parser::extract_imports(source, config_path) {
+        for specifier in ast.imports() {
             let package_name = extract_package_name(&specifier);
             if !package_name.is_empty()
                 && !package_name.starts_with('.')
@@ -77,7 +80,7 @@ impl Plugin for FumadocsPlugin {
         result.referenced_dependencies.dedup();
 
         result.extend_entry_patterns(
-            collect_content_dirs(source, config_path, root)
+            collect_content_dirs(ast, root)
                 .into_iter()
                 .map(|dir| format!("{dir}/**/*.{CONTENT_EXTENSIONS}")),
         );
@@ -86,19 +89,21 @@ impl Plugin for FumadocsPlugin {
     }
 }
 
-fn collect_content_dirs(source: &str, config_path: &Path, root: &Path) -> Vec<String> {
-    let source_type = SourceType::from_path(config_path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let mut collector = ContentDirCollector {
-            dirs: Vec::new(),
-            config_path,
-            root,
-        };
-        collector.visit_program(&parsed.program);
-        collector.dirs.sort();
-        collector.dirs.dedup();
-        collector.dirs
-    })
+fn collect_content_dirs(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> Vec<String> {
+    let config_path = ast.path;
+    ast.literal()
+        .map(|program| {
+            let mut collector = ContentDirCollector {
+                dirs: Vec::new(),
+                config_path,
+                root,
+            };
+            collector.visit_program(program);
+            collector.dirs.sort();
+            collector.dirs.dedup();
+            collector.dirs
+        })
+        .unwrap_or_default()
 }
 
 struct ContentDirCollector<'a> {
@@ -245,7 +250,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         let patterns: Vec<String> = result
             .entry_patterns
             .iter()
@@ -285,7 +290,7 @@ mod tests {
             });
         ";
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         let patterns: Vec<String> = result
             .entry_patterns
             .iter()

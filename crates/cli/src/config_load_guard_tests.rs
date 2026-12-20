@@ -44,7 +44,7 @@ const OPEN_SITES: &[OpenSite] = &[
     OpenSite {
         path: "crates/cli/src/config.rs",
         calls: 1,
-        why: "`fallow config` prints the config file as the loader gives it",
+        why: "`fallow config show` prints the config file as the loader gives it",
     },
 ];
 

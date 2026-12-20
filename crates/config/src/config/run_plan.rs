@@ -3,10 +3,10 @@
 //!
 //! Every command and API route builds a [`RunRequest`] from its flags or
 //! options and calls [`plan_run`]. The config keys that turn an analysis off
-//! (`duplicates.enabled`, `audit.deadCode`, `audit.health`, `audit.dupes`)
+//! (`duplication.enabled`, `audit.deadCode`, `audit.health`, `audit.duplication`)
 //! have their precedence here only.
 
-use super::{AuditConfig, DuplicatesConfig, FallowConfig, ResolvedConfig};
+use super::{AuditConfig, DuplicationConfig, FallowConfig, ResolvedConfig};
 
 /// One of the analyses that a run plan selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,15 +35,15 @@ impl PlannedAnalysis {
 /// How a run asks for one analysis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisRequest {
-    /// The run names the analysis: `--only dupes`, an option of
-    /// `fallow_api::run_audit` that is set to `true` (see
+    /// The run names the analysis: `--only-analyses duplication`, an option of
+    /// `fallow_engine::programmatic::run_audit` that is set to `true` (see
     /// [`RunRequest::from_options`]), or the only `true` boolean of
     /// [`RunRequest::from_booleans`]. The analysis runs, whatever the config
     /// says.
     Named,
     /// The run does not name the analysis. The config decides.
     Default,
-    /// The run leaves the analysis out: `--skip dupes`, an `--only` list
+    /// The run leaves the analysis out: `--skip-analyses duplication`, an `--only-analyses` list
     /// without it, or an API option that is set to `false`.
     Excluded,
 }
@@ -73,16 +73,16 @@ impl AnalysisRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunCommand {
     /// No command key applies: the bare `fallow` run,
-    /// `fallow_api::run_combined`, the health score and the editor.
+    /// `fallow_engine::programmatic::run_combined`, the health score and the editor.
     Combined,
-    /// `fallow audit`. The `audit.deadCode`, `audit.health` and `audit.dupes`
+    /// `fallow audit`. The `audit.deadCode`, `audit.health` and `audit.duplication`
     /// keys apply.
     Audit,
 }
 
 impl RunCommand {
-    /// Whether a selected pass consumes type-aware options. An audit collects
-    /// type-aware evidence only in the dead-code pass.
+    /// Architecture shares the dead-code pass. Only combined health runs
+    /// type coupling, so audit health alone cannot use semantic settings.
     #[must_use]
     pub const fn reads_type_aware(self, dead_code: bool, health: bool) -> bool {
         dead_code || (matches!(self, Self::Combined) && health)
@@ -114,7 +114,7 @@ impl RunRequest {
         }
     }
 
-    /// A request from `--only` and `--skip` lists. A non-empty `only` names
+    /// A request from `--only-analyses` and `--skip-analyses` lists. A non-empty `only` names
     /// each listed analysis and excludes the others. Otherwise `skip`
     /// excludes each listed analysis, and the config decides the others.
     #[must_use]
@@ -145,7 +145,7 @@ impl RunRequest {
     }
 
     /// A request from one boolean for each analysis, as in the options of
-    /// `fallow_api::run_combined`. `false` excludes the analysis. `true`
+    /// `fallow_engine::programmatic::run_combined`. `false` excludes the analysis. `true`
     /// names the analysis when it is the only one that is `true`. Otherwise
     /// the config decides.
     #[must_use]
@@ -173,7 +173,7 @@ impl RunRequest {
     }
 
     /// A request from one optional boolean for each analysis, as in the
-    /// options of `fallow_api::run_audit`. See
+    /// options of `fallow_engine::programmatic::run_audit`. See
     /// [`AnalysisRequest::from_option`].
     #[must_use]
     pub const fn from_options(
@@ -226,10 +226,10 @@ pub enum ConfigKey {
     AuditDeadCode,
     /// `audit.health`.
     AuditHealth,
-    /// `audit.dupes`.
-    AuditDupes,
-    /// `duplicates.enabled`.
-    DuplicatesEnabled,
+    /// `audit.duplication`.
+    AuditDuplication,
+    /// `duplication.enabled`.
+    DuplicationEnabled,
 }
 
 impl ConfigKey {
@@ -238,8 +238,8 @@ impl ConfigKey {
             (self, other),
             (Self::AuditDeadCode, Self::AuditDeadCode)
                 | (Self::AuditHealth, Self::AuditHealth)
-                | (Self::AuditDupes, Self::AuditDupes)
-                | (Self::DuplicatesEnabled, Self::DuplicatesEnabled)
+                | (Self::AuditDuplication, Self::AuditDuplication)
+                | (Self::DuplicationEnabled, Self::DuplicationEnabled)
         )
     }
 }
@@ -301,8 +301,8 @@ impl RunPlan {
 /// The config sections that [`plan_run`] reads.
 #[derive(Debug, Clone, Copy)]
 pub struct PlanSections<'a> {
-    /// The `duplicates` section.
-    pub duplicates: &'a DuplicatesConfig,
+    /// The `duplication` section.
+    pub duplication: &'a DuplicationConfig,
     /// The `audit` section.
     pub audit: &'a AuditConfig,
 }
@@ -312,7 +312,7 @@ impl FallowConfig {
     #[must_use]
     pub const fn plan_sections(&self) -> PlanSections<'_> {
         PlanSections {
-            duplicates: &self.duplicates,
+            duplication: &self.duplication,
             audit: &self.audit,
         }
     }
@@ -323,7 +323,7 @@ impl ResolvedConfig {
     #[must_use]
     pub const fn plan_sections(&self) -> PlanSections<'_> {
         PlanSections {
-            duplicates: &self.duplicates,
+            duplication: &self.duplication,
             audit: &self.audit,
         }
     }
@@ -334,17 +334,17 @@ impl ResolvedConfig {
 /// This is the one rule for every command and API route:
 /// 1. A named analysis runs. An excluded analysis does not run.
 /// 2. For `fallow audit`, the `audit.*` key of the analysis decides next,
-///    when it is set. `audit.dupes: true` runs duplication also when
-///    `duplicates.enabled` is false.
-/// 3. Otherwise `duplicates.enabled: false` turns duplication off.
+///    when it is set. `audit.duplication: true` runs duplication also when
+///    `duplication.enabled` is false.
+/// 3. Otherwise `duplication.enabled: false` turns duplication off.
 /// 4. Otherwise the analysis runs.
 #[must_use]
 pub const fn plan_run(sections: PlanSections<'_>, request: RunRequest) -> RunPlan {
     let command = request.command;
-    let duplicates_off = if sections.duplicates.enabled {
+    let duplication_off = if sections.duplication.enabled {
         None
     } else {
-        Some(ConfigKey::DuplicatesEnabled)
+        Some(ConfigKey::DuplicationEnabled)
     };
     RunPlan {
         dead_code: select(
@@ -354,8 +354,12 @@ pub const fn plan_run(sections: PlanSections<'_>, request: RunRequest) -> RunPla
         ),
         duplication: select(
             request.duplication,
-            command_key(command, ConfigKey::AuditDupes, sections.audit.dupes),
-            duplicates_off,
+            command_key(
+                command,
+                ConfigKey::AuditDuplication,
+                sections.audit.duplication,
+            ),
+            duplication_off,
         ),
         health: select(
             request.health,

@@ -48,7 +48,9 @@ pub(super) fn follow_relative_preset(
     };
     result.setup_files.push(file.clone());
     walk.preset_root_dir = Some(root_dir);
-    extract_jest_config(&file, &source, root, result, walk, depth + 1);
+    crate::plugins::config_parser::ParsedConfigAst::with(&source, &file, |ast| {
+        extract_jest_config(ast, root, result, walk, depth + 1);
+    });
     walk.preset_root_dir = None;
     // Each config that names the preset reads it again with its own root
     // directory. A preset does not follow a preset, so no cycle can start here.
@@ -109,7 +111,7 @@ mod tests {
         }
         let source = "module.exports = { projects: ['<rootDir>/packages/*'] };";
 
-        let result = super::super::JestPlugin.resolve_config_in_project(
+        let result = super::super::JestPlugin.resolve_project_fixture(
             &root.join("jest.config.js"),
             source,
             root,

@@ -1,9 +1,9 @@
 //! Process-level opt-in, output formats and manual-fix contract of the
 //! `constant-parameter` rule.
-use super::common::{copy_fixture, parse_json, run_fallow_in_root};
+use super::common::{copy_fixture, run_fallow_in_root};
 
 const JSON_ARGS: &[&str] = &[
-    "--constant-parameters",
+    "--only-rules=constant-parameter",
     "--format",
     "json",
     "--quiet",
@@ -19,8 +19,14 @@ fn constant_parameters_stay_off_without_the_flag() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let report = parse_json(&output);
-    assert!(report.get("constant_parameters").is_none(), "{report}");
+    let report = crate::common::parse_analysis(&output);
+    assert!(
+        report["constant_parameters"]
+            .as_array()
+            .expect("parameters")
+            .is_empty(),
+        "{report}"
+    );
     assert!(report["summary"].get("constant_parameters").is_none());
 }
 
@@ -29,7 +35,7 @@ fn constant_parameters_json_carries_the_evidence_and_manual_actions() {
     let dir = copy_fixture("constant-parameter");
     let output = run_fallow_in_root("dead-code", dir.path(), JSON_ARGS);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     assert_eq!(report["summary"]["constant_parameters"], 2);
     let findings = report["constant_parameters"].as_array().expect("array");
     let compact = findings
@@ -74,7 +80,7 @@ fn constant_parameters_render_in_each_format() {
     let human = run_fallow_in_root(
         "dead-code",
         root,
-        &["--constant-parameters", "--quiet", "--no-cache"],
+        &["--only-rules=constant-parameter", "--quiet", "--no-cache"],
     );
     assert_eq!(human.code, 0, "{}", human.stderr);
     assert!(
@@ -85,11 +91,19 @@ fn constant_parameters_render_in_each_format() {
         human.stdout
     );
     assert!(human.stdout.contains("format(locale): no call passes it"));
+    assert!(
+        human
+            .stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with("Callers: ")),
+        "{}",
+        human.stdout
+    );
     let compact = run_fallow_in_root(
         "dead-code",
         root,
         &[
-            "--constant-parameters",
+            "--only-rules=constant-parameter",
             "--format",
             "compact",
             "--quiet",
@@ -138,7 +152,7 @@ fn constant_parameter_errors_gate_and_stay_out_of_fix() {
     let dir = copy_fixture("constant-parameter");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"rules":{"constant-parameters":"error"}}"#,
+        r#"{"rules":{"constant-parameter":"error"}}"#,
     )
     .unwrap();
     let output = run_fallow_in_root(
@@ -147,7 +161,7 @@ fn constant_parameter_errors_gate_and_stay_out_of_fix() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 1, "{}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     assert_eq!(
         report["constant_parameters"][0]["effective_severity"],
         "error"
@@ -159,7 +173,7 @@ fn constant_parameter_errors_gate_and_stay_out_of_fix() {
         &["--dry-run", "--format", "json", "--quiet", "--no-cache"],
     );
     assert!(dry.code == 0 || dry.code == 1, "{}", dry.stderr);
-    let fixes = parse_json(&dry);
+    let fixes = crate::common::parse_analysis(&dry);
     assert!(
         !fixes["fixes"]
             .as_array()
@@ -184,8 +198,14 @@ fn a_suppression_hides_the_finding_and_is_not_stale() {
     .unwrap();
     let output = run_fallow_in_root("dead-code", dir.path(), JSON_ARGS);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let report = parse_json(&output);
-    assert!(report.get("constant_parameters").is_none(), "{report}");
+    let report = crate::common::parse_analysis(&output);
+    assert!(
+        report["constant_parameters"]
+            .as_array()
+            .expect("parameters")
+            .is_empty(),
+        "{report}"
+    );
     assert!(
         report
             .get("stale_suppressions")
@@ -202,14 +222,18 @@ fn production_mode_drops_test_callers() {
         "import { format } from './format';\ntest('long', () => format(4, false, 'nl'));\n",
     )
     .unwrap();
-    let default_mode = parse_json(&run_fallow_in_root("dead-code", dir.path(), JSON_ARGS));
+    let default_mode =
+        crate::common::parse_analysis(&run_fallow_in_root("dead-code", dir.path(), JSON_ARGS));
     assert!(
-        default_mode.get("constant_parameters").is_none(),
+        default_mode["constant_parameters"]
+            .as_array()
+            .expect("parameters")
+            .is_empty(),
         "{default_mode}"
     );
     let mut production_args = JSON_ARGS.to_vec();
     production_args.push("--production");
-    let production = parse_json(&run_fallow_in_root(
+    let production = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         &production_args,
@@ -220,7 +244,12 @@ fn production_mode_drops_test_callers() {
     );
 }
 
-const CACHED_JSON_ARGS: &[&str] = &["--constant-parameters", "--format", "json", "--quiet"];
+const CACHED_JSON_ARGS: &[&str] = &[
+    "--only-rules=constant-parameter",
+    "--format",
+    "json",
+    "--quiet",
+];
 
 /// The count of `format` findings on each run, cold and then warm, after
 /// `load` is appended to `src/main.ts`.
@@ -236,7 +265,7 @@ fn format_findings_with_load(load: &str) -> Vec<usize> {
         .map(|run| {
             let output = run_fallow_in_root("dead-code", dir.path(), CACHED_JSON_ARGS);
             assert_eq!(output.code, 0, "{run}: {}", output.stderr);
-            let report = parse_json(&output);
+            let report = crate::common::parse_analysis(&output);
             report
                 .get("constant_parameters")
                 .and_then(serde_json::Value::as_array)
@@ -286,16 +315,17 @@ fn a_run_without_the_rule_stores_no_call_facts() {
 #[test]
 fn a_warm_cache_without_call_facts_gives_the_findings_of_a_cold_run() {
     let dir = copy_fixture("constant-parameter");
-    let cold = parse_json(&run_fallow_in_root("dead-code", dir.path(), JSON_ARGS));
+    let cold =
+        crate::common::parse_analysis(&run_fallow_in_root("dead-code", dir.path(), JSON_ARGS));
 
     let plain = run_fallow_in_root("dead-code", dir.path(), &["--format", "json", "--quiet"]);
     assert_eq!(plain.code, 0, "{}", plain.stderr);
-    let upgrade = parse_json(&run_fallow_in_root(
+    let upgrade = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         CACHED_JSON_ARGS,
     ));
-    let warm = parse_json(&run_fallow_in_root(
+    let warm = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         dir.path(),
         CACHED_JSON_ARGS,

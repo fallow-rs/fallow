@@ -2,7 +2,7 @@
 # Resolve the change scope of the job once, before the mutation run and the
 # analysis: the effective changed-since ref, a merge base on a shallow clone,
 # the changed files and the unified diff. The step also validates
-# artifacts-dir and probes the `fallow report` capabilities.
+# artifacts-dir.
 #
 # The step writes only to the scope directory ($RUNNER_TEMP/fallow-scope, or
 # ${TMPDIR:-/tmp}/fallow-scope) and to .git (fetch). It never writes to the
@@ -15,7 +15,6 @@
 #   FALLOW_CHANGED_FILES_FILE   scope changed-files list (when made)
 #   FALLOW_ARTIFACTS_DIR        validated artifacts-dir
 #   FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE  true when the GitHub API failed
-#   HAS_NATIVE_REPORT, HAS_MUTATION_REPORT  capability probes
 #
 # analyze.sh sources this file for the shared helpers. When the scope step did
 # not run (FALLOW_SCOPE_CHANGED_SINCE is unset), analyze.sh calls
@@ -32,7 +31,7 @@
 
 # Replay a captured stderr file into the step log as ::debug:: lines, then
 # remove the file. A discarded stderr is why a degraded change scope, a
-# truncated envelope or a failed capability probe reaches the log with no
+# truncated envelope or a failed Git command reaches the log with no
 # cause (issues #2673, #2704, #2740). ::debug:: keeps a green run quiet: the
 # lines appear only when the command wrote something, and only for a run with
 # ACTIONS_STEP_DEBUG.
@@ -68,12 +67,11 @@ fallow_scope_validate_artifacts_dir() {
   fi
 }
 
-# The `baselines` section of the config, as `fallow config` prints it. The CLI
+# The `baselines` section of the config, as `fallow config show` prints it. The CLI
 # reads these paths without a flag, so a job whose config names a baseline
 # loads it although no baseline input is set. Read once per process.
 #
-# Returns 1 when `fallow config` fails, for example on an older binary that
-# rejects the `baselines` key. CONFIG_BASELINES_ERROR then holds its message.
+# Returns 1 when `fallow config show` fails, for example with an invalid config. CONFIG_BASELINES_ERROR then holds its message.
 # The token is removed because the command needs no network.
 CONFIG_BASELINES_STATE=""
 CONFIG_BASELINES_JSON=""
@@ -83,7 +81,7 @@ load_config_baselines() {
     ok) return 0 ;;
     failed) return 1 ;;
   esac
-  local -a cmd=(fallow config --root "${INPUT_ROOT:-.}")
+  local -a cmd=(fallow config show --root "${INPUT_ROOT:-.}")
   [ -n "${INPUT_CONFIG:-}" ] && cmd+=(--config "$INPUT_CONFIG")
   local out status
   out=$(env -u GH_TOKEN -u GITHUB_TOKEN "${cmd[@]}" 2>/dev/null)
@@ -95,7 +93,7 @@ load_config_baselines() {
   fi
   # The message reaches a workflow command, so control characters go.
   CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177')
-  [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config exited ${status}"
+  [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config show exited ${status}"
   CONFIG_BASELINES_STATE=failed
   return 1
 }
@@ -103,7 +101,7 @@ load_config_baselines() {
 # True when the `args` input passes the flag `--<name>`, alone or with `=`.
 # The analysis splits `args` on spaces and tabs, so both separate a flag.
 args_have_flag() {
-  printf ' %s' "${INPUT_ARGS:-}" | grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)"
+  grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)" <<< " ${INPUT_ARGS:-}"
 }
 
 # Print each value that the `args` input gives the flag `--<name>`, one per
@@ -121,8 +119,8 @@ args_flag_values() {
   done
 }
 
-# Print the path that the config names for one baseline key (`deadCode`,
-# `health` or `dupes`), when the run reads it. The CLI reads no config
+# Print the path that the config names for one baseline key (`dead_code`,
+# `health` or `duplication`), when the run reads it. The CLI reads no config
 # baseline under `--no-baseline`, or for a baseline that the run saves. A
 # second argument "saves" marks that the run saves this baseline. Prints
 # nothing when the config cannot be read: the run itself reports that error.
@@ -143,7 +141,7 @@ run_saves_baseline() {
 
 is_dead_code_baseline_command() {
   case "${INPUT_COMMAND:-}" in
-    ""|dead-code|check|architecture) ;;
+    ""|dead-code|architecture) ;;
     *) return 1 ;;
   esac
   [ -n "${INPUT_BASELINE:-}" ] && return 0
@@ -151,7 +149,7 @@ is_dead_code_baseline_command() {
   local saves=""
   run_saves_baseline && saves=saves
   load_config_baselines || true
-  [ -n "$(config_baseline_for_run deadCode "$saves")" ]
+  [ -n "$(config_baseline_for_run dead_code "$saves")" ]
 }
 
 repo_relative_root() {
@@ -365,24 +363,6 @@ fallow_scope_validate_inputs() {
   fi
 }
 
-# Probe the capabilities of `fallow report`. HAS_NATIVE_REPORT gates the
-# native annotate, summary and SARIF renders, and HAS_MUTATION_REPORT gates the
-# `--mutation-report` and `--mutation-not-run` flags. The probe tests the
-# capability, not the version.
-fallow_scope_probe_report() {
-  local help_file
-  HAS_NATIVE_REPORT=false
-  HAS_MUTATION_REPORT=false
-  help_file=$(mktemp)
-  if fallow report --help > "$help_file" 2>/dev/null; then
-    HAS_NATIVE_REPORT=true
-    if grep -q -- '--mutation-report' "$help_file"; then
-      HAS_MUTATION_REPORT=true
-    fi
-  fi
-  rm -f "$help_file"
-}
-
 # --- Make a merge base available on shallow clones ---
 # `fallow --changed-since <base>` diffs against merge-base(<base>, HEAD). The
 # default actions/checkout clone has depth 1, so the base commit and the merge
@@ -457,7 +437,6 @@ fallow_scope_main() {
   # A self-hosted runner without RUNNER_TEMP keeps the directory between jobs.
   rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE"
 
-  fallow_scope_probe_report
 
   FALLOW_DIFF_FILE="$user_diff_input"
   CHANGED_FILES_UNAVAILABLE=false
@@ -500,11 +479,11 @@ fallow_scope_main() {
 
     # Try three-dot diff (precise: changes since merge-base, needs full history)
     _SCOPE_ERR=$(mktemp)
-    _CHANGED_JSON=$(cd "$_ROOT" && git diff --name-only -z --relative "${INPUT_CHANGED_SINCE}...HEAD" -- . 2> "$_SCOPE_ERR" | jq -Rs 'split("\u0000") | map(select(length > 0))' || true)
+    _CHANGED_JSON=$(cd "$_ROOT" && git diff --name-only -z --relative "${INPUT_CHANGED_SINCE}...HEAD" -- . 2> "$_SCOPE_ERR" | jq -Rs 'split("\u0000") | map(select(length > 0))') || _CHANGED_JSON=""
     replay_stderr_as_debug "$_SCOPE_ERR" "git diff --name-only"
 
     # Shallow clone fallback: fetch the base commit and try two-dot diff
-    if ! printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
+    if [ -z "$_CHANGED_JSON" ]; then
       # The stderr of `git cat-file -e` is discarded because it is a pure
       # existence test and the fetch below is the answer to a missing commit.
       if ! git cat-file -e "${INPUT_CHANGED_SINCE}^{commit}" 2>/dev/null; then
@@ -513,7 +492,7 @@ fallow_scope_main() {
         replay_stderr_as_debug "$_FETCH_ERR" "git fetch"
       fi
       _SCOPE_ERR=$(mktemp)
-      _CHANGED_JSON=$(cd "$_ROOT" && git diff --name-only -z --relative "${INPUT_CHANGED_SINCE}" HEAD -- . 2> "$_SCOPE_ERR" | jq -Rs 'split("\u0000") | map(select(length > 0))' || true)
+      _CHANGED_JSON=$(cd "$_ROOT" && git diff --name-only -z --relative "${INPUT_CHANGED_SINCE}" HEAD -- . 2> "$_SCOPE_ERR" | jq -Rs 'split("\u0000") | map(select(length > 0))') || _CHANGED_JSON=""
       replay_stderr_as_debug "$_SCOPE_ERR" "git diff --name-only"
     fi
 
@@ -524,7 +503,7 @@ fallow_scope_main() {
     # workflow steps can gate on the degraded state rather than silently
     # running unscoped analysis. The existing shallow-clone warning below
     # keeps its framing for the no-API-credentials case.
-    if ! printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1 \
+    if [ -z "$_CHANGED_JSON" ] \
         && [ -n "${GH_TOKEN:-}" ] && [ -n "${PR_NUMBER:-}" ] && [ -n "${GH_REPO:-}" ]; then
       _API_TMP=$(mktemp)
       _API_ERR=$(mktemp)
@@ -546,19 +525,19 @@ fallow_scope_main() {
         fi
       else
         _STDERR_HEAD=$(head -3 "$_API_ERR" | tr '\n' ' ')
-        echo "::warning::fallow: GitHub API call to list PR files failed; analysis will run against the full codebase, not just files changed in this PR. stderr: ${_STDERR_HEAD} Re-run the job to retry. If persistent, check 'gh auth status' and repo permissions." >&2
+        echo "::warning::fallow: GitHub API call to list PR files failed; the summary and annotations need a changed file list and will stop with exit code 2. stderr: ${_STDERR_HEAD} Re-run the job to retry. If persistent, check 'gh auth status' and repo permissions." >&2
         CHANGED_FILES_UNAVAILABLE=true
       fi
     fi
 
-    if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
+    if [ -n "$_CHANGED_JSON" ]; then
       printf '%s\n' "$_CHANGED_JSON" > "$CHANGED_FILES_FILE"
     else
       echo "::warning::Could not determine changed files for --changed-since scoping. Use fetch-depth: 0 in actions/checkout for best results."
     fi
   fi
 
-  # The config change is checked first, so `fallow config` runs only when a
+  # The config change is checked first, so `fallow config show` runs only when a
   # config file changed.
   CONFIG_SCOPE_TRIGGER=""
   if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
@@ -647,7 +626,7 @@ fallow_scope_main() {
   FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE="$CHANGED_FILES_UNAVAILABLE"
   FALLOW_ARTIFACTS_DIR="$ARTIFACTS_DIR"
   export FALLOW_SCOPE_CHANGED_SINCE FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE \
-    FALLOW_ARTIFACTS_DIR HAS_NATIVE_REPORT HAS_MUTATION_REPORT
+    FALLOW_ARTIFACTS_DIR
   if [ -n "$FALLOW_DIFF_FILE" ]; then
     export FALLOW_DIFF_FILE
   else
@@ -665,9 +644,7 @@ fallow_scope_main() {
       printf '%s\n' \
         "FALLOW_SCOPE_CHANGED_SINCE=${FALLOW_SCOPE_CHANGED_SINCE}" \
         "FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE=${FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE}" \
-        "FALLOW_ARTIFACTS_DIR=${FALLOW_ARTIFACTS_DIR}" \
-        "HAS_NATIVE_REPORT=${HAS_NATIVE_REPORT}" \
-        "HAS_MUTATION_REPORT=${HAS_MUTATION_REPORT}"
+        "FALLOW_ARTIFACTS_DIR=${FALLOW_ARTIFACTS_DIR}"
       if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
         printf '%s\n' "FALLOW_DIFF_FILE=${FALLOW_DIFF_FILE}"
       elif [ -n "${inherited_diff:-}" ]; then
@@ -676,6 +653,7 @@ fallow_scope_main() {
       [ -n "${FALLOW_CHANGED_FILES_FILE:-}" ] && printf '%s\n' "FALLOW_CHANGED_FILES_FILE=${FALLOW_CHANGED_FILES_FILE}"
     } >> "$GITHUB_ENV"
   fi
+  return 0
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

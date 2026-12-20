@@ -1,5 +1,6 @@
 //! Only a reference to a Fallow step in the same job can change. Read scalar
 //! spans from the YAML parser to leave comments and unrelated jobs intact.
+use super::invocation_files::{Note, line_of};
 use super::support;
 use support::yaml::YamlNode;
 
@@ -16,6 +17,74 @@ pub(super) fn old_pin(reference: &str) -> bool {
         Some(major) => major < 3,
         None => false,
     }
+}
+
+fn is_v3_action_ref(reference: &str) -> bool {
+    reference == "v3" || reference.starts_with("v3.")
+}
+
+fn is_v3_version_pin(version: &str) -> bool {
+    let trimmed = version.strip_prefix('v').unwrap_or(version);
+    trimmed == "3" || trimmed.starts_with("3.")
+}
+
+/// Emit manual notices for GitHub Action steps that reference `fallow-rs/fallow@v3`
+/// (or `@v3.*`) or pin a v3 `version:` input.
+pub(super) fn version_notes(source: &str, root: YamlNode<'_>) -> Vec<Note> {
+    let mut notes = Vec::new();
+    for job in root
+        .get("jobs")
+        .and_then(|jobs| jobs.as_mapping())
+        .into_iter()
+        .flat_map(|jobs| jobs.values())
+    {
+        for step in job
+            .get("steps")
+            .and_then(|steps| steps.as_sequence())
+            .into_iter()
+            .flatten()
+        {
+            let Some(uses) = step.get("uses") else {
+                continue;
+            };
+            let Some(pin) = uses
+                .as_str()
+                .and_then(|name| name.strip_prefix("fallow-rs/fallow@"))
+            else {
+                continue;
+            };
+            let uses_line = uses
+                .byte_range()
+                .map_or(1, |span| line_of(source, span.start));
+            if !old_pin(pin) && is_v3_action_ref(pin) {
+                notes.push((
+                    uses_line,
+                    format!(
+                        "Action uses `fallow-rs/fallow@{pin}`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4."
+                    ),
+                ));
+            }
+            if let Some(version) = step.get("with").and_then(|inputs| inputs.get("version")) {
+                let raw = version.as_str().or_else(|| {
+                    version
+                        .byte_range()
+                        .map(|span| source[span].trim().trim_matches(['"', '\'']))
+                });
+                if let Some(ver) = raw.filter(|v| is_v3_version_pin(v)) {
+                    let version_line = version
+                        .byte_range()
+                        .map_or(uses_line, |span| line_of(source, span.start));
+                    notes.push((
+                        version_line,
+                        format!(
+                            "Action pins `version: {ver}`. Update or remove the v3 `version:` pin for v4."
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    notes
 }
 
 /// Collect byte offsets before any other edit changes the lengths of lines.

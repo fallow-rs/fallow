@@ -124,7 +124,7 @@ fn no_hooks_dir() -> &'static Path {
 pub fn git_command_with_repository_hooks(cwd: &Path) -> Command {
     let mut command = Command::new("git");
     clear_ambient_git_env(&mut command);
-    crate::base_worktree_registration::confine_git_to_host(&mut command, cwd);
+    crate::git_snapshot::confine_git_to_host(&mut command, cwd);
     command
         .stdin(Stdio::null())
         .env("LC_ALL", "C")
@@ -138,7 +138,7 @@ pub fn git_command_with_repository_hooks(cwd: &Path) -> Command {
     command
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "analysis"))]
 mod path_tests {
     use std::ffi::OsStr;
     use std::path::Path;

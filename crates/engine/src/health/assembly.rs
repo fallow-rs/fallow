@@ -1,4 +1,5 @@
 use super::{HealthOptions, coverage_intelligence, scoring};
+use crate::health::HealthExecutionFlags;
 use fallow_output::{
     ComplexityViolation, HealthReport, HealthSummary, HotspotEntry, HotspotSummary,
     LargeFunctionEntry, RefactoringTarget, TargetThresholds,
@@ -195,7 +196,7 @@ fn compute_report_prelude(
     // top-component lookup before moving the owned report sections out, so the human hotspot/complexity drill-down can show `rendered in N
     // places` for the top component of a file. Empty on non-React runs. The
     // public surface stays the VitalSigns aggregate; this map is `#[serde(skip)]`.
-    let render_fan_in_top = if opts.score_only_output {
+    let render_fan_in_top = if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
         rustc_hash::FxHashMap::default()
     } else {
         build_render_fan_in_top(score_output.as_ref())
@@ -204,16 +205,22 @@ fn compute_report_prelude(
         .map_or_else(
             || (None, Vec::new(), None, Vec::new()),
             |output| {
-                let coverage_gaps = (report_coverage_gaps && !opts.score_only_output)
-                    .then_some(output.coverage.report);
-                let prop_drilling_chains = if opts.score_only_output {
-                    Vec::new()
-                } else {
-                    output.prop_drilling_chains
-                };
+                let coverage_gaps = (report_coverage_gaps
+                    && !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT))
+                .then_some(output.coverage.report);
+                let prop_drilling_chains =
+                    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
+                        Vec::new()
+                    } else {
+                        output.prop_drilling_chains
+                    };
                 let shallow_directories = output
                     .shallow_directories
-                    .filter(|_| opts.shallow_directories && !opts.score_only_output)
+                    .filter(|_| {
+                        opts.flags
+                            .contains(HealthExecutionFlags::SHALLOW_DIRECTORIES)
+                            && !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+                    })
                     .map(|mut report| {
                         if let Some(top) = opts.top {
                             report.directories.truncate(top);
@@ -286,13 +293,10 @@ fn build_health_report_struct(
             opts,
             parts.threshold_overrides.inline,
         ),
-        inline_threshold_override_problems: build_report_threshold_overrides(
-            opts,
-            parts.threshold_overrides.inline_problems,
-        ),
+        threshold_findings: parts.threshold_overrides.threshold_findings,
         // Set by the caller from the CRAP merge, which owns the list.
         crap_unmatched: None,
-        vital_signs: if opts.score_only_output {
+        vital_signs: if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
             None
         } else {
             Some(parts.vital_signs)
@@ -300,14 +304,14 @@ fn build_health_report_struct(
         health_score: parts.health_score,
         findings: build_report_findings(opts, action_ctx, parts.findings),
         file_scores: parts.file_scores,
-        coverage_gaps: if opts.score_only_output {
+        coverage_gaps: if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
             None
         } else {
             parts.coverage_gaps
         },
         prop_drilling_chains: parts.prop_drilling_chains,
         hotspots: build_report_hotspots(opts, parts.report_hotspots),
-        hotspot_summary: if opts.score_only_output {
+        hotspot_summary: if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
             None
         } else {
             parts.report_hotspot_summary
@@ -320,7 +324,7 @@ fn build_health_report_struct(
         large_functions,
         large_functions_omitted,
         targets: build_report_targets(opts, parts.targets),
-        target_thresholds: if opts.score_only_output {
+        target_thresholds: if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
             None
         } else {
             parts.target_thresholds
@@ -348,28 +352,43 @@ fn produced_sections(
 ) -> Vec<fallow_output::HealthSection> {
     use fallow_output::HealthSection;
 
-    let full = !opts.score_only_output;
+    let full = !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT);
     [
-        (HealthSection::Complexity, opts.complexity),
+        (
+            HealthSection::Complexity,
+            opts.flags.contains(HealthExecutionFlags::COMPLEXITY),
+        ),
         (HealthSection::VitalSigns, full),
         (HealthSection::Score, parts.health_score.is_some()),
-        (HealthSection::FileScores, full && opts.file_scores),
+        (
+            HealthSection::FileScores,
+            full && opts.flags.contains(HealthExecutionFlags::FILE_SCORES),
+        ),
         (
             HealthSection::CoverageGaps,
             full && parts.coverage_gaps.is_some(),
         ),
-        (HealthSection::Hotspots, opts.hotspots),
+        (
+            HealthSection::Hotspots,
+            opts.flags.contains(HealthExecutionFlags::HOTSPOTS),
+        ),
         (
             HealthSection::ChangeCoupling,
             parts.change_coupling.is_some(),
         ),
-        (HealthSection::Targets, full && opts.targets),
+        (
+            HealthSection::Targets,
+            full && opts.flags.contains(HealthExecutionFlags::TARGETS),
+        ),
         (HealthSection::Trend, parts.health_trend.is_some()),
         (
             HealthSection::RuntimeCoverage,
             parts.runtime_coverage.is_some(),
         ),
-        (HealthSection::Css, opts.css),
+        (
+            HealthSection::Css,
+            opts.flags.contains(HealthExecutionFlags::CSS),
+        ),
         (
             HealthSection::ShallowDirectories,
             full && parts.shallow_directories.is_some(),
@@ -382,7 +401,7 @@ fn produced_sections(
 
 /// Populate `coverage_intelligence` from the built report unless score-only.
 fn fill_coverage_intelligence(report: &mut HealthReport, opts: &HealthOptions<'_>) {
-    if opts.score_only_output {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
         return;
     }
     report.coverage_intelligence = coverage_intelligence::build_coverage_intelligence(
@@ -391,7 +410,9 @@ fn fill_coverage_intelligence(report: &mut HealthReport, opts: &HealthOptions<'_
         coverage_intelligence::CoverageIntelligenceContext {
             has_change_scope: opts.changed_since.is_some()
                 || opts.diff_index.is_some()
-                || opts.use_shared_diff_index,
+                || opts
+                    .flags
+                    .contains(HealthExecutionFlags::USE_SHARED_DIFF_INDEX),
         },
     );
 }
@@ -442,7 +463,7 @@ fn report_hotspot_data(
     Vec<fallow_output::HotspotEntry>,
     Option<fallow_output::HotspotSummary>,
 ) {
-    if opts.hotspots {
+    if opts.flags.contains(HealthExecutionFlags::HOTSPOTS) {
         (hotspots, hotspot_summary)
     } else {
         (Vec::new(), None)
@@ -507,7 +528,9 @@ fn summary_file_score_count(
     opts: &HealthOptions<'_>,
     files_scored: Option<usize>,
 ) -> Option<usize> {
-    if opts.score_only_output || !opts.file_scores {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+        || !opts.flags.contains(HealthExecutionFlags::FILE_SCORES)
+    {
         None
     } else {
         files_scored
@@ -518,7 +541,9 @@ fn summary_average_maintainability(
     opts: &HealthOptions<'_>,
     average_maintainability: Option<f64>,
 ) -> Option<f64> {
-    if opts.score_only_output || !opts.file_scores {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+        || !opts.flags.contains(HealthExecutionFlags::FILE_SCORES)
+    {
         None
     } else {
         average_maintainability
@@ -529,7 +554,9 @@ fn summary_coverage_source_consistency(
     opts: &HealthOptions<'_>,
     findings: &[ComplexityViolation],
 ) -> Option<fallow_output::CoverageSourceConsistency> {
-    if opts.score_only_output || !opts.complexity {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+        || !opts.flags.contains(HealthExecutionFlags::COMPLEXITY)
+    {
         return None;
     }
 
@@ -545,8 +572,11 @@ fn summary_coverage_model(
     report_coverage_gaps: bool,
     has_istanbul_coverage: bool,
 ) -> Option<fallow_output::CoverageModel> {
-    if opts.score_only_output
-        || !(opts.file_scores || report_coverage_gaps || opts.hotspots || opts.targets)
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+        || !(opts.flags.contains(HealthExecutionFlags::FILE_SCORES)
+            || report_coverage_gaps
+            || opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
+            || opts.flags.contains(HealthExecutionFlags::TARGETS))
     {
         return None;
     }
@@ -574,7 +604,7 @@ fn summary_istanbul_counts(
     matched: usize,
     total: usize,
 ) -> (Option<usize>, Option<usize>) {
-    if opts.score_only_output || !has_istanbul_coverage {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) || !has_istanbul_coverage {
         (None, None)
     } else {
         (Some(matched), Some(total))
@@ -585,7 +615,7 @@ fn build_report_threshold_overrides<T>(
     opts: &HealthOptions<'_>,
     threshold_overrides: Vec<T>,
 ) -> Vec<T> {
-    if opts.score_only_output {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
         Vec::new()
     } else {
         threshold_overrides
@@ -597,7 +627,7 @@ fn build_report_large_functions(
     opts: &HealthOptions<'_>,
     mut functions: Vec<fallow_output::LargeFunctionEntry>,
 ) -> (Vec<fallow_output::LargeFunctionEntry>, Option<usize>) {
-    if opts.score_only_output {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
         return (Vec::new(), None);
     }
     let omitted = truncate_to_top(&mut functions, opts.top);
@@ -617,7 +647,9 @@ fn build_report_file_scores(
     opts: &HealthOptions<'_>,
     mut scores: Vec<fallow_output::FileHealthScore>,
 ) -> Vec<fallow_output::FileHealthScore> {
-    if opts.score_only_output || !opts.file_scores {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+        || !opts.flags.contains(HealthExecutionFlags::FILE_SCORES)
+    {
         return Vec::new();
     }
 
@@ -632,7 +664,7 @@ fn build_report_findings(
     action_ctx: &fallow_output::HealthActionContext,
     findings: Vec<fallow_output::ComplexityViolation>,
 ) -> Vec<fallow_output::HealthFinding> {
-    if !opts.complexity {
+    if !opts.flags.contains(HealthExecutionFlags::COMPLEXITY) {
         return Vec::new();
     }
 
@@ -656,7 +688,7 @@ fn build_report_targets(
     opts: &HealthOptions<'_>,
     targets: Vec<fallow_output::RefactoringTarget>,
 ) -> Vec<fallow_output::RefactoringTargetFinding> {
-    if opts.score_only_output {
+    if opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT) {
         return Vec::new();
     }
 

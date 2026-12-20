@@ -31,8 +31,8 @@ export const Layout = ({ title, body }) => html`
         .iter()
         .find(|i| i.source == "/static/otp-input.js")
         .expect("html`` <script src> should produce an ImportInfo");
-    assert!(matches!(imp.imported_name, ImportedName::SideEffect));
-    assert!(imp.local_name.is_empty());
+    assert!(matches!(imp.imported_name(), ImportedName::SideEffect));
+    assert!(imp.local_name().is_empty());
     assert!(!imp.is_type_only);
 }
 

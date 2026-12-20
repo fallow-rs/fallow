@@ -14,7 +14,7 @@
 use std::path::Path;
 
 use fallow_config::RulesConfig;
-use fallow_types::duplicates::{CloneGroup, CloneInstance, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport};
 use fallow_types::output_dead_code::UnusedExportFinding;
 use fallow_types::results::{AnalysisResults, UnusedExport};
 use proptest::prelude::*;
@@ -161,7 +161,7 @@ proptest! {
                 token_count: 10,
                 line_count: 1,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             }],
             ..DuplicationReport::default()
         };

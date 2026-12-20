@@ -1,6 +1,7 @@
 //! The facts that the call and assignment visits record around the walk.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
     /// Record the facts of a call before the walk visits its children.
@@ -12,8 +13,10 @@ impl<'a> ModuleInfoExtractor {
                 .insert(callee.span);
         }
         if self.is_cjs_es_module_marker_call(expr) {
-            self.has_cjs_es_module_marker = true;
-            self.cjs_single_static_object_map = false;
+            self.flags = self.flags.with(VisitorFlags::HAS_CJS_ES_MODULE_MARKER);
+            self.flags = self
+                .flags
+                .without(VisitorFlags::CJS_SINGLE_STATIC_OBJECT_MAP);
         }
         self.record_structural_class_call_candidate(expr);
         if let Expression::Identifier(callee) = &expr.callee
@@ -119,10 +122,10 @@ impl<'a> ModuleInfoExtractor {
                     | AssignmentTarget::ArrayAssignmentTarget(_)
             )
         {
-            self.has_load_data_whole_use = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_LOAD_DATA_WHOLE_USE);
         }
 
-        if !self.skip_security
+        if !self.flags.contains(VisitorFlags::SKIP_SECURITY)
             && let Some(name) = assignment_target_security_context_name(&expr.left)
         {
             self.capture_math_random_context_sink(name.as_str(), &expr.right, expr.span);

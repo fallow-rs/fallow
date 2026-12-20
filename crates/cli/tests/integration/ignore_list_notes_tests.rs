@@ -1,5 +1,5 @@
-//! A `duplicates.ignore` or `health.ignore` glob that matches nothing gives a
-//! note in the run that reads the setting: `fallow dupes` and `fallow health`.
+//! A `duplication.ignore` or `health.ignore` glob that matches nothing gives a
+//! note in the run that reads the setting: `fallow duplication` and `fallow health`.
 //! The dead-code run gives the same notes (issue #5167).
 
 #![allow(
@@ -15,32 +15,32 @@ fn entry(kind: &str, pattern: &str) -> (String, String) {
 }
 
 #[test]
-fn dupes_reports_each_duplicates_ignore_glob_that_matches_nothing() {
+fn duplication_reports_each_duplication_ignore_glob_that_matches_nothing() {
     let dir = stale_ignore_list_project();
 
     let json = parse_json(&run_fallow_in_root(
-        "dupes",
+        "duplication",
         dir.path(),
         &["--format", "json", "--quiet"],
     ));
     assert_eq!(
         unmatched_ignore_list_entries(&json),
-        vec![entry("duplicates-ignore-unmatched", "src/never/**")],
-        "src/gen/** matches a module, and a dupes run does not read the other lists: {json}"
+        vec![entry("duplication-ignore-unmatched", "src/never/**")],
+        "src/gen/** matches a module, and a duplication run does not read the other lists: {json}"
     );
 
-    let human = run_fallow_in_root("dupes", dir.path(), &[]);
+    let human = run_fallow_in_root("duplication", dir.path(), &[]);
     assert!(
         human
             .stderr
-            .contains("Note: duplicates.ignore glob matched no file this run: src/never/**"),
+            .contains("Note: duplication.ignore glob matched no file this run: src/never/**"),
         "{}",
         human.stderr
     );
     assert!(!human.stderr.contains("health.ignore"), "{}", human.stderr);
 
     let production = parse_json(&run_fallow_in_root(
-        "dupes",
+        "duplication",
         dir.path(),
         &["--format", "json", "--quiet", "--production"],
     ));
@@ -75,7 +75,7 @@ fn health_reports_each_health_ignore_glob_that_matches_nothing() {
         human.stderr
     );
     assert!(
-        !human.stderr.contains("duplicates.ignore"),
+        !human.stderr.contains("duplication.ignore"),
         "{}",
         human.stderr
     );
@@ -107,9 +107,9 @@ fn combined_run_reports_each_unmatched_ignore_list_entry_once() {
         vec![
             entry("ignore-exports-file-unmatched", "src/missing.ts"),
             entry("ignore-exports-name-unmatched", "gone in src/a.ts"),
-            entry("duplicates-ignore-unmatched", "src/never/**"),
+            entry("duplication-ignore-unmatched", "src/never/**"),
             entry("health-ignore-unmatched", "src/nothing/**"),
         ],
-        "the dead-code, dupes and health sections can state the same entry: {json}"
+        "the dead-code, duplication and health sections can state the same entry: {json}"
     );
 }

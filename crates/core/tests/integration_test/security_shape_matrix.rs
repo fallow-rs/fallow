@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use fallow_config::{SecurityCategories, Severity};
+use fallow_config::Severity;
 use fallow_security::{LiteralPredicate, Matcher, catalogue};
 use fallow_types::extract::SinkShape;
 
@@ -125,7 +125,9 @@ impl Case {
     /// member of `this` itself (`this.m(x)`) gives one only for a row that
     /// sets `this_receiver`.
     fn expects_candidate(&self, matcher: &Matcher) -> bool {
-        matcher.this_receiver
+        matcher
+            .flags
+            .contains(fallow_security::MatcherFlags::THIS_RECEIVER)
             || !matches!(
                 self.receiver,
                 Receiver::InheritedMethod
@@ -575,18 +577,9 @@ fn analyze_cases(files: &[(String, String)]) -> Findings {
     write_file(root, "src/index.ts", &index);
 
     let mut config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
-    let mut categories: Vec<String> = catalogue()
-        .matchers()
-        .iter()
-        .map(|matcher| matcher.id.clone())
-        .collect();
-    categories.dedup();
-    config.security.categories = Some(SecurityCategories {
-        include: Some(categories),
-        exclude: None,
-    });
+    config.rules.security.secret_to_network = Some(Severity::Warn);
     let results = crate::run(&config).expect("analysis should succeed");
 
     let mut out: Findings = BTreeMap::new();
@@ -763,7 +756,7 @@ fn analyze_module(dependencies: &str, source: &str) -> BTreeSet<String> {
     );
     write_file(root, "src/index.ts", source);
     let config = create_config_with_rules(root.to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let results = crate::run(&config).expect("analysis should succeed");
     results

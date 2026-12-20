@@ -71,11 +71,11 @@ expression: redact_sarif_version(&json_str)
                 "text": "Export marked @deprecated is still referenced"
               },
               "fullDescription": {
-                "text": "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule is opt-in and defaults to `off`. Per-path overrides match the file declaring the export, not the importing file."
+                "text": "Exports with a leading `@deprecated` JSDoc tag that are still referenced by at least one reachable file. Each finding reports the reference count, up to 10 sample call sites sorted by path and line, and the deprecation message. A deprecated export with zero references is reported as an unused export instead, flagged as deprecated. References from unreachable files do not count. `public_api` is true if the export is declared in an entry point or re-exported from one, because external callers are not visible and fallow cannot guarantee safe removal. This rule defaults to `warn`. Per-path overrides match the file that declares the export."
               },
               "helpUri": "https://fallow.tools/docs/rules/deprecated-export-in-use/",
               "defaultConfiguration": {
-                "level": "none"
+                "level": "warning"
               }
             },
             {
@@ -127,7 +127,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/unused-enum-member/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -140,7 +140,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/unused-class-member/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -162,7 +162,7 @@ expression: redact_sarif_version(&json_str)
                 "text": "Namespace binding is used as a whole value, so its exports are not checked"
               },
               "fullDescription": {
-                "text": "A namespace import (`import * as Ns`) used as a whole value: passed as a function argument, assigned, cast, spread, read via a computed key, inspected with calls like `Object.keys(Ns)`, or re-exported with `export { Ns }`. Because fallow cannot determine which members are read, it marks every export of the target module (and its re-exported modules) as used, hiding them from `unused-exports` and `unused-types`. Reported on the import with the count of hidden exports; bindings that hide zero exports are skipped. Defaults to `off`."
+                "text": "A namespace import (`import * as Ns`) used as a whole value: passed as a function argument, assigned, cast, spread, read via a computed key, inspected with calls like `Object.keys(Ns)`, or re-exported with `export { Ns }`. Because fallow cannot determine which members are read, it marks every export of the target module (and its re-exported modules) as used, hiding them from `unused-export` and `unused-type`. Reported on the import with the count of hidden exports; bindings that hide zero exports are skipped. Defaults to `off`."
               },
               "helpUri": "https://fallow.tools/docs/rules/namespace-escape/",
               "defaultConfiguration": {
@@ -231,7 +231,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/unresolved-import/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -270,7 +270,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/duplicate-export/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -374,7 +374,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/boundary-violation/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -387,7 +387,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/boundary-coverage/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -400,7 +400,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/boundary-call-violation/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -500,7 +500,7 @@ expression: redact_sarif_version(&json_str)
                 "text": "Known reachable callers omit an optional prop consumed inside its component"
               },
               "fullDescription": {
-                "text": "An optional component prop is read inside the component, yet none of its inspected reachable callers ever pass it. Each finding includes the declaration, framework, whether a default exists, and caller locations. Supports React, Preact, Solid, Qwik, Vue, Svelte, Astro, Angular, Lit, and Ember. Components with unknown prop spreads, dynamic or escaped references, ambiguous bindings, incomplete signatures, or public API exports are skipped. Opt-in: enable `absent-component-props` explicitly (defaults to `off`). Review defaults and API intent manually, since static analysis cannot prove runtime unreachability."
+                "text": "An optional component prop is read inside the component, yet none of its inspected reachable callers ever pass it. Each finding includes the declaration, framework, whether a default exists, and caller locations. Supports React, Preact, Solid, Qwik, Vue, Svelte, Astro, Angular, Lit, and Ember. Components with unknown prop spreads, dynamic or escaped references, ambiguous bindings, incomplete signatures, or public API exports are skipped. Opt-in: enable `absent-component-prop` explicitly (defaults to `off`). Review defaults and API intent manually, since static analysis cannot prove runtime unreachability."
               },
               "helpUri": "https://fallow.tools/docs/rules/absent-component-prop/",
               "defaultConfiguration": {
@@ -513,7 +513,7 @@ expression: redact_sarif_version(&json_str)
                 "text": "Each visible call passes a function parameter in the same way"
               },
               "fullDescription": {
-                "text": "A parameter of a module-scope function receives the same literal at every visible call (`identical-argument`), or an optional parameter is never passed (`never-passed`). Each finding reports the constant value, call count, call sites, and how many conditions test that parameter (highlighting branches that cannot run). Opt-in: enable `constant-parameters` explicitly (defaults to `off`). Reported only when every caller is statically visible and at least two calls exist. Skipped for public API and entry-point exports, plugin-referenced exports, dynamic imports, CommonJS, escaped namespaces, functions passed as values or invoked via `call`, `apply`, or `bind`, template hosts, direct `eval`, classic scripts, framework auto-imports, open contracts (`arguments`, overloads, reassigned bindings, decorators, generators), and modules with parse errors that could import the function. Recursive self-calls forwarding an optional parameter prevent `never-passed`. For object-pattern parameters, fallow checks each option key independently (never set, or always set to the same literal). Reassigned parameters, rest parameters, array patterns, and object patterns with a default other than `{}` are skipped. Default mode includes test callers; `--production` counts only production callers. Review manually, because static analysis cannot rule out external callers."
+                "text": "A parameter of a module-scope function receives the same literal at every visible call (`identical-argument`), or an optional parameter is never passed (`never-passed`). Each finding reports the constant value, call count, call sites, and how many conditions test that parameter (highlighting branches that cannot run). Opt-in: enable `constant-parameter` explicitly (defaults to `off`). Reported only when every caller is statically visible and at least two calls exist. Skipped for public API and entry-point exports, plugin-referenced exports, dynamic imports, CommonJS, escaped namespaces, functions passed as values or invoked via `call`, `apply`, or `bind`, template hosts, direct `eval`, classic scripts, framework auto-imports, open contracts (`arguments`, overloads, reassigned bindings, decorators, generators), and modules with parse errors that could import the function. Recursive self-calls forwarding an optional parameter prevent `never-passed`. For object-pattern parameters, fallow checks each option key independently (never set, or always set to the same literal). Reassigned parameters, rest parameters, array patterns, and object patterns with a default other than `{}` are skipped. Default mode includes test callers; `--production` counts only production callers. Review manually, because static analysis cannot rule out external callers."
               },
               "helpUri": "https://fallow.tools/docs/rules/constant-parameter/",
               "defaultConfiguration": {
@@ -647,7 +647,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/route-collision/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -660,13 +660,13 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/dynamic-segment-name-conflict/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
               "id": "fallow/stale-suppression",
               "shortDescription": {
-                "text": "Suppression comment or tag no longer matches any issue"
+                "text": "Suppression comment or tag no longer matches any finding"
               },
               "fullDescription": {
                 "text": "A `fallow-ignore-next-line`, `fallow-ignore-file`, or `@expected-unused` suppression that does not match any active finding. The underlying problem was resolved, leaving an unused comment behind. Remove it."
@@ -725,7 +725,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/unresolved-catalog-reference/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -751,7 +751,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/misconfigured-dependency-override/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -987,7 +987,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/unused-enum-member",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Enum member 'Status.Deprecated' is never referenced"
           },
@@ -1011,7 +1011,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/unused-class-member",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Class member 'UserService.legacyMethod' is never referenced"
           },
@@ -1059,7 +1059,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/unresolved-import",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Import './missing-module' could not be resolved"
           },
@@ -1107,7 +1107,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/duplicate-export",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Export 'Config' appears in multiple modules"
           },
@@ -1131,7 +1131,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/duplicate-export",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Export 'Config' appears in multiple modules"
           },
@@ -1419,7 +1419,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/unresolved-catalog-reference",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Package 'old-react' is referenced via `catalog:react17` but catalog 'react17' does not declare it (available in: react18)"
           },
@@ -1467,7 +1467,7 @@ expression: redact_sarif_version(&json_str)
         },
         {
           "ruleId": "fallow/misconfigured-dependency-override",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "Override `@types/react@<<18` -> `18.0.0` is malformed: override key cannot be parsed"
           },

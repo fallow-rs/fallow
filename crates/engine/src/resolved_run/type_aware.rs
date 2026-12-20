@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
-    CommandKind, EnvProblem, EnvSnapshot, EnvVar, TypeAwareConfig, TypeAwareInputs,
+    CommandKind, EnvProblem, EnvSnapshot, EnvVar, Surface, TypeAwareConfig, TypeAwareInputs,
     TypeAwareRequire, bool_env_value,
 };
 use fallow_types::sourced::{Given, Scope, Source, Sourced};
@@ -28,6 +28,73 @@ pub struct TypeAwareSettings {
     pub require: Sourced<TypeAwareRequire>,
 }
 
+impl TypeAwareSettings {
+    /// Validate only the projects this analysis will use. An inherited list
+    /// stays dormant while analysis is off.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error for an explicit list with analysis disabled
+    /// or for a missing tsconfig in the selected list.
+    pub fn validate_projects(&self, root: &Path, surface: Surface) -> Result<(), String> {
+        let projects = self.projects.value();
+        let Some(first) = projects.first() else {
+            return Ok(());
+        };
+        let (field, switch) = match surface {
+            Surface::Cli => ("--type-aware-project", "--type-aware"),
+            Surface::Mcp => ("type_aware_projects", "type_aware: true"),
+            Surface::Node => ("typeAware.projects", "typeAware.enabled: true"),
+            Surface::Api => (
+                "analysis.type_aware.projects",
+                "analysis.type_aware.enabled",
+            ),
+            Surface::Lsp => ("fallow.typeAware.projects", "fallow.typeAware.enabled"),
+        };
+        if !self.enabled.value() {
+            if matches!(self.projects.source(), Source::Given { .. }) {
+                return Err(format!(
+                    "{field} {} has no effect, because type-aware analysis is off for this run. Set {switch}, FALLOW_TYPE_AWARE=1, or typeAware.enabled in the config.",
+                    first.display()
+                ));
+            }
+            return Ok(());
+        }
+        let config;
+        let source = match self.projects.source() {
+            Source::Given { .. } => field,
+            Source::Environment { name } => name,
+            Source::ConfigFile { file, key } => {
+                config = format!("{key} in {}", file.display());
+                &config
+            }
+            _ => "typeAware.projects",
+        };
+        validate_project_paths(root, projects, source)
+    }
+}
+
+/// Check literal tsconfig paths, including explicit CLI paths supplied
+/// before the command decides whether it will run an analysis.
+///
+/// # Errors
+///
+/// Names the source and first missing entry, relative to the project root
+/// or at its absolute path.
+pub fn validate_project_paths(
+    root: &Path,
+    projects: &[PathBuf],
+    source: &str,
+) -> Result<(), String> {
+    if let Some(path) = projects.iter().find(|path| !root.join(path).exists()) {
+        return Err(format!(
+            "The project '{}' selected by {source} does not exist. Correct the path or remove the entry.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// The type-aware settings of one run, with the first variable whose value
 /// the run cannot use.
 #[derive(Debug, Clone)]
@@ -44,6 +111,69 @@ impl TypeAwareDecision {
             Some((var, problem)) => Err(env_error(var, problem)),
             None => Ok(&self.settings),
         }
+    }
+}
+
+impl super::ResolvedRun {
+    /// Check explicit settings against the passes that will actually run.
+    /// Return whether a pass reads them. A baseline prune can select fewer
+    /// passes than its configured plan.
+    ///
+    /// # Errors
+    ///
+    /// An explicit project or policy requires enablement first. Without a
+    /// reader, inherited settings (including invalid variables) stay dormant.
+    pub fn validate_type_aware_selection(
+        &self,
+        dead_code: bool,
+        health: bool,
+    ) -> Result<bool, String> {
+        use fallow_types::sourced::Origin;
+        let command = super::resolve::run_command(self.command());
+        if command.reads_type_aware(dead_code, health) {
+            return Ok(true);
+        }
+        let inputs = self.type_aware_inputs();
+        let Some(origin) = inputs
+            .projects
+            .as_ref()
+            .map(|p| p.origin)
+            .or_else(|| inputs.require.map(|p| p.origin))
+            .or_else(|| inputs.enabled.map(|p| p.origin))
+        else {
+            return Ok(false);
+        };
+        let field = match origin {
+            Origin::Flag(name)
+            | Origin::ToolParam(name)
+            | Origin::ApiOption(name)
+            | Origin::NodeOption(name)
+            | Origin::EditorSetting(name) => name,
+        };
+        let settings = &self.type_aware.settings;
+        if !settings.enabled.value() {
+            if inputs.projects.is_some() {
+                self.validate_type_aware_projects(settings)?;
+            }
+            if inputs.require.is_some() {
+                let switch = match self.surface() {
+                    Surface::Cli => "--type-aware",
+                    Surface::Mcp => "type_aware: true",
+                    _ => "typeAware.enabled: true",
+                };
+                return Err(format!(
+                    "{field} requires {switch}, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config"
+                ));
+            }
+        }
+        let reason = match self.command() {
+            CommandKind::BaselinesPrune => "this prune runs only the duplication analysis",
+            CommandKind::Audit => "this audit skips the dead-code analysis",
+            _ => "this run skips the dead-code and health analyses",
+        };
+        Err(format!(
+            "{field} has no effect, because {reason}. Remove the option or include an analysis that uses it."
+        ))
     }
 }
 
@@ -148,7 +278,10 @@ pub(super) fn decision(
     let require = match (&given.require, env_require) {
         (Some(given), _) => given_value(given),
         (None, Some(require)) => sourced(require, environment(EnvVar::TypeAwareRequire)),
-        (None, None) if config.section.require != TypeAwareRequire::BestEffort => {
+        (None, None)
+            if config.section.require_explicit
+                || config.section.require != TypeAwareRequire::BestEffort =>
+        {
             sourced(config.section.require, config_key("typeAware.require"))
         }
         (None, None) => sourced(

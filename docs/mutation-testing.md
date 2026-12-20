@@ -6,6 +6,39 @@ source, runs the project tests against each mutant, and reports which mutants
 no test detects. Fallow stays an evidence engine: it reports facts and
 read-only next steps. It never writes a test and never proposes a code change.
 
+## Runner and extension
+
+The default CLI build enables the `mutation` feature of `fallow-type-aware`
+and `fallow-engine`. The engine selects and instruments the source.
+The TypeScript client calls the runner and supplies the companion for
+`--typecheck`. The `fallow-mutation` library is the independent AST mutator.
+
+Build the standalone executable with
+`cargo build --release -p fallow-mutation-runner --bin fallow-mutation`.
+A CLI built with `--no-default-features` looks beside its own executable for
+a `*.fallow-extension.json` manifest. The manifest must name
+`fallow-mutation`, reserve the command `mutation`, and bind the relative
+executable path and SHA-256 digest. Sign `ExtensionManifest::canonical_payload()`
+with the Fallow Ed25519 release key. Encode the signature as 128 lowercase
+hex digits.
+The host checks the installation directory, files, signature and digest
+before it starts the extension. A missing or invalid installation exits 2.
+The host passes the executable search path to the extension for Git and
+the project test runtime.
+
+The private pipes use Wire v1. The host sends `Hello`, waits for `Ready`,
+then sends one `Request` with an id and an explicit operation. The options
+include an absolute project root. The extension returns a `Response` with the
+same id and either a document and exit code or a programmatic error. For a
+large response it sends the result as a checked binary stream first. The
+host sends `Cancel` to stop the session, including during a test.
+
+The extension supports plans, runs, claims, laws, verification of changed
+tests and preparation of `test-run`. Saved report commands, rechecks,
+comparisons and survivor type checks require the in-process feature.
+Audit, health and CI report rendering can read mutation evidence in either
+build.
+
 ## Command surface
 
 | Invocation | Runs project code | Output kind |
@@ -96,8 +129,8 @@ read-only next steps. It never writes a test and never proposes a code change.
   disk. A project plugin that returns code for such a request gets no copy, so
   a mutant is not active in that code.
 - Spans, lines, columns and diff ranges use the coordinates of the whole
-  file. A mutant id depends on the text of its function, not on the offset of
-  the block, so an edit of the template keeps the ids.
+  file. An edit that moves a script block without changing its code or
+  its order among the blocks keeps the mutant IDs.
 - The prelude goes into each block with module scope (the Vue `<script>`, the
   Svelte module script). When a component has no such block, each block gets
   its own prelude.
@@ -129,7 +162,7 @@ read-only next steps. It never writes a test and never proposes a code change.
   and framework-config rules. A sink in a component template does not run when
   the module loads, so it does not prune the top-level mutants.
 - `mutation.include` and `mutation.ignore` filter source files for mutation
-  planning without changing discovery for `check`, `health`, or `dupes`. Both
+  planning without changing discovery for `dead-code`, `health`, or `duplication`. Both
   keys accept project-root-relative globs validated with the shared path-glob
   rules (a single `*` stays within one path segment; `**` crosses directories).
   - Top-level `ignorePatterns` and built-in ignores run first during discovery.
@@ -475,7 +508,8 @@ or relational mutant, so it adds little test-strength signal for its run time.
 ## Safety boundary
 
 - Only `fallow mutation` without `--plan` runs code. Project config cannot
-  start a run. The MCP server exposes the plan and inspect only.
+  start a run. The MCP tool `mutation` has the kinds `plan`, `inspect` and
+  `tasks` only. None of them starts a run.
 - The run refuses a dirty git worktree unless `--allow-dirty` is set. After the
   run, it compares the worktree with the start state and reports each changed
   path.
@@ -653,7 +687,7 @@ so the run measured nothing.
 - This check uses the statuses before `--verdicts`. An `equivalent`
   verdict for a survivor does not change the exit code to `2`. The
   `--min-score` check uses the statuses after the verdicts.
-- `fallow_api::mutation::baseline_blocked_run_error` gives the same error
+- `fallow_mutation_runner::mutation::baseline_blocked_run_error` gives the same error
   to a caller of the programmatic API. MCP does not run mutants.
 
 ## Mutant limit
@@ -684,9 +718,9 @@ shows as `pending`.
 
 A run gets the runner version from the `ready` response of the companion.
 It stops with `FALLOW_MUTATION_RUNNER_UNSUPPORTED` when the version is
-outside the range of `crates/api/mutation-runner-protocol.json`. `--plan` and
+outside the range of `crates/mutation-runner/mutation-runner-protocol.json`. `--plan` and
 `fallow doctor` start no companion. They read the `package.json` of the
-installed Vitest (`crates/api/src/mutation/runner_version.rs`). The lookup
+installed Vitest (`crates/mutation-runner/src/mutation/runner_version.rs`). The lookup
 follows the Node resolution of the companion: the `node_modules` directory of
 the project root, then the `node_modules` directory of each ancestor. It runs
 no project code.
@@ -968,7 +1002,7 @@ from project code, so keep the report local when the inputs are private.
   `duplicate-test-ids` names the IDs, and the human output shows it as a
   warning. The run does not stop, and the verdicts of the other tests stay
   valid. Give each test a unique title to remove the warning.
-- The `low-signal-tests` rule gives each finding the test ID of this rule,
+- The `low-signal-test` rule gives each finding the test ID of this rule,
   from the source (`crates/core/src/analyze/low_signal_test_ids.rs`). The
   fixture `tools/mutation-runner/test/fixtures/vitest-basic/names/low-signal-ids.json`
   holds the IDs of a real Vitest run. The runner tests and the fallow-core
@@ -1396,8 +1430,7 @@ exception (see [Timeouts](#timeouts)).
 - The retry of a `timeout` waits twice as long, and it doubles
   `loop_budget_ms`. Host load often lasts into the retry, and a real
   infinite loop still times out.
-- The watchdog stops the companion, so no control run measures the host
-  after a watchdog timeout. Before the retry of such a timeout, the retry
+- The watchdog stops the companion. Before the retry, the retry
   companion runs the same tests with no active mutant (issue #5561). This
   control run can wait up to 8 times the doubled watchdog wait, but not past
   the `--time-budget` deadline. Its tests passed in the dry run, so it does
@@ -1415,9 +1448,18 @@ exception (see [Timeouts](#timeouts)).
     and keeps the doubled window.
   - The retry of a watchdog timeout runs as one job, also when the runner
     can split it over idle workers.
-  - A real hang on a quiet host costs one more control run. On a loaded
-    host, the retry window of a hang grows with the load, at most to 8 times
-    the doubled window.
+  - If the retry also gives no result, Fallow runs the same tests without
+    the mutant. A pass confirms the timeout. If the control fails or cannot
+    run, the mutant stays `pending` with `pending_reason` set to
+    `clock-unconfirmed`. It does not enter the score or the cache.
+- A worker failure gets one retry in an isolated worker. A test failure
+  takes precedence over a worker failure. If the worker fails again,
+  Fallow runs the tests without the mutant. If they pass, the mutant is
+  `killed` with `failure_kind` set to `crash`. This kill counts in the
+  score. Fallow excludes it from the result cache and the journal.
+  If the control fails or cannot run, the mutant gets `runtime_error`
+  with code `runner-host-failure`. The run is partial. This error alone
+  does not change the exit code.
 - An assertion `killed` result gets no retry. In repeated runs under host
   load, assertion kills stayed stable, and a retry of every kill doubles the
   run time. Under recent host load or timeouts (or after a slow run), a
@@ -1492,7 +1534,7 @@ exception (see [Timeouts](#timeouts)).
 - A retried mutant result has an `attempts` array: the first run, then the
   retry. Each entry has the `status` and the `duration_ms` of that run
   alone. A `killed` entry has `killed_by` and a `failure_kind`
-  (`assertion`, `error` or `timeout`). A `timeout` entry has the
+  (`assertion`, `error`, `crash` or `timeout`). A `timeout` entry has the
   `failure_kind` `timeout`. A `runtime_error` entry has a `detail` with the
   first line of the reason. An entry has `watchdog: true` when the
   watchdog stopped that run before the runner gave a result. A test
@@ -1501,9 +1543,7 @@ exception (see [Timeouts](#timeouts)).
   comparison uses the field.
 - When the watchdog stopped a `timeout` mutant in each run, also in the
   retry with the doubled or measured window, the human output gives a `Watchdog:` line
-  with the count. A hang or high host load can cause this, and the run
-  cannot tell them apart. Run the mutants again with a lower
-  `--concurrency`, or on a host with less load, to confirm them. `timeout`
+  with the count. The control passed without the mutant. `timeout`
   and `killed` both count as detected, so the score does not change
   (issue #5561).
 - A real infinite loop through instrumented code gets no retry when its
@@ -2403,7 +2443,7 @@ itself, so the next mutant run gets the same process.
   of the project test script. The API reads the `package.json` scripts at
   the root: the `test` script first, then the other scripts in name order.
   The first `node ... --test` command gives the flags
-  (`crates/api/src/mutation/node_args.rs`). The init request carries them
+  (`crates/mutation-runner/src/mutation/node_args.rs`). The init request carries them
   in `options.node_args`, each flag with a value as two entries.
 - These flags pass: `--experimental-transform-types`,
   `--experimental-strip-types`, `--no-experimental-strip-types`,
@@ -2858,8 +2898,8 @@ invalidate a stored result. Each cache entry records this limit in
 - A failed write of the file adds a `cache-write-failed` error and keeps the
   run result.
 - The scheduler talks to the cache through the `ResultLookup` trait in
-  `crates/api/src/mutation/scheduler`. The key and the file live in
-  `crates/api/src/mutation/result_cache`.
+  `crates/mutation-runner/src/mutation/scheduler`. The key and the file live in
+  `crates/mutation-runner/src/mutation/result_cache`.
 
 ## Dry-run cache
 
@@ -2931,8 +2971,8 @@ equal to the result of a `--no-cache` run.
   test file, and at most 20000 entries. A file that does not parse, or that
   has another format version, gives an empty cache.
 - The scheduler talks to the store through the `DryRunLookup` trait in
-  `crates/api/src/mutation/scheduler/dry_store.rs`. The key and the file live
-  in `crates/api/src/mutation/dry_run_cache`.
+  `crates/mutation-runner/src/mutation/scheduler/dry_store.rs`. The key and the file live
+  in `crates/mutation-runner/src/mutation/dry_run_cache`.
 
 ## Test run facts
 
@@ -3085,7 +3125,7 @@ wrapper with the scope of the mutation step:
 ```yaml
 # GitHub Actions
 - run: npm ci
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     mutation: true
     mutation-test-command: npx vitest run
@@ -3395,6 +3435,24 @@ step sets variables that change which code runs, give the mutation step the
 same variables.
 
 The cost of the probes in the test step is not measured yet (#5595).
+
+## Reach audit
+
+Use `fallow mutation --reach-audit src/math.ts` when a test loads a module
+through a path that Fallow cannot resolve, such as `import(path)`. The
+default dry run can miss the test and report `no_coverage`. The audit keeps
+the same mutation scope and runs each test file that the runner lists for
+the selected projects. It bypasses reach selection, saved test-run facts
+and the dry-run cache. The result cache still applies to mutant runs.
+Use `--no-cache` to measure those runs again.
+
+The JSON report lists the test files in `reach_audit.test_files`. Each
+entry in `reach_audit.unplanned_edges` pairs a `test_file` with a source
+`file` and lists the IDs of the `mutants` that the test file hit. A hit
+during module load identifies a test file only when the runner reports
+it for that file alone. Each affected mutant has `unplanned-reach` in
+`reliability_notes`. The note does not change the status or score.
+Without the flag, the report omits `reach_audit`.
 
 ## Reach selection
 
@@ -3841,8 +3899,8 @@ reports a wrong drop. Run it in a scheduled job.
 
 The probes live in `crates/mutation/src/reach.rs`, the plan part in
 `crates/engine/src/mutation/probes.rs`, the record and the rule in
-`crates/api/src/mutation/dry_run_cache/reach/mod.rs`, and the scheduler part in
-`crates/api/src/mutation/scheduler/reach_select.rs`.
+`crates/mutation-runner/src/mutation/dry_run_cache/reach/mod.rs`, and the scheduler part in
+`crates/mutation-runner/src/mutation/scheduler/reach_select.rs`.
 
 ## Outcome journal and resume
 
@@ -3944,9 +4002,9 @@ The lifecycle of the journal:
 - Two concurrent runs on one project write the same journal file, so the
   journal of one run can replace the journal of the other.
 - The scheduler talks to the journal through the `OutcomeJournal` trait in
-  `crates/api/src/mutation/scheduler`. The file lives in
-  `crates/api/src/mutation/journal`. The CLI removes a finished journal
-  through `fallow_api::mutation::remove_finished_mutation_journal`. MCP does
+  `crates/mutation-runner/src/mutation/scheduler`. The file lives in
+  `crates/mutation-runner/src/mutation/journal`. The CLI removes a finished journal
+  through `fallow_mutation_runner::mutation::remove_finished_mutation_journal`. MCP does
   not run mutants, so it has no resume option.
 
 ## Run directory
@@ -4081,7 +4139,7 @@ are not checked, so the cost grows with the number of survivors only.
 - `--plan --typecheck` exits with code 2, because a plan has no survivors.
   The config key has no effect on a plan.
 - The protocol operation is `mutant-typecheck` in
-  `crates/api/type-aware-protocol.json`. It is a one-shot request; a semantic
+  `crates/engine/type-aware-protocol.json`. It is a one-shot request; a semantic
   session refuses it.
 
 ## Constant parameter hint
@@ -4130,6 +4188,58 @@ gets no hint.
 - The human report and `fallow mutation tasks` show one line under a hinted
   survivor.
 
+## Mutant ID epochs
+
+The integer `id_epoch` identifies the rules that produce a mutant ID.
+New reports and plans use epoch 2. A report, plan or verdict document
+without this field also uses epoch 1. The epoch is independent of
+`schema_version`. Copy the epoch and the review keys from the same report
+when you write a verdict document.
+
+### What keeps an ID stable in epoch 2
+
+An operator mutant has a 16-digit lowercase hexadecimal ID. Fallow hashes
+the project-relative path, the chain of enclosing names, the anchor
+fingerprint, the edited token range within the anchor, the operator, the
+edit recipe and an occurrence number. The anchor is the innermost function,
+a field or property for its initializer, or the top-level statement.
+Names distinguish bindings, methods, getters, setters, fields and static
+members. An anonymous default export gets a default segment. Other anonymous
+functions and computed keys add no name.
+
+Whitespace and ordinary comments can move a mutant without changing its ID.
+Fallow keeps literal content, type annotations, directives, JSX pragmas and
+the syntax tree structure. A line break that changes automatic semicolon
+insertion can therefore change IDs. Copied operands use the same fingerprint
+rules. Inserted text, including base text in a `reverted-change` edit, uses
+its exact bytes. Padding and statement guards added during emission have no
+effect. Authored edits retain their own byte-based identity.
+
+Equal inputs get occurrence numbers starting at zero in source order across
+all script blocks of the file. Assignment precedes filtering, so selecting
+only the second of two equal statements gives it the same ID as a full run.
+A collision between distinct inputs stops planning with exit code 2.
+
+### Reading earlier results
+
+Fallow discards earlier result and dry-run caches. A journal from another
+epoch cannot resume. Start a run without `--resume` to replace it.
+
+If the saved epoch differs from the current epoch, CI summaries and human
+output can still show the saved results. Tasks and inspect packets keep the
+saved epoch and omit the code and cached witness values. Inspect returns
+`status: stale` and `stale_reason: id-epoch-mismatch`.
+
+Export, replay, `--compare`, `--recheck` and `--verdicts` require the current
+epoch. A mismatch exits with code 2 and `FALLOW_MUTATION_ID_EPOCH_MISMATCH`.
+Run `fallow mutation --format json` to get a new report. Check the new IDs
+before you use them in a verdict document.
+
+Each mutant ID must be unique in a plan or saved report. When two runs
+share an ID, `--compare` requires the same file and operator in both rows.
+A duplicate ID in the saved report or an inconsistent pair exits with
+code 2 and `FALLOW_MUTATION_REPORT_INVALID`.
+
 ## Verdicts for equivalent mutants
 
 A verdict document replaces an inline suppression comment:
@@ -4137,16 +4247,15 @@ A verdict document replaces an inline suppression comment:
 ```json
 {
   "schema_version": "1",
+  "id_epoch": 2,
   "verdicts": [
-    { "review_key": "3fc446a8dd3213b8", "verdict": "equivalent", "note": "same result for each input" }
+    { "review_key": "af2c40e2af23f131", "verdict": "equivalent", "note": "same result for each input" }
   ]
 }
 ```
 
-- `review_key` is the `mutant_id`. The id hashes the path, the text of the
-  enclosing function, the span in that function, the operator and the
-  replacement. It stays the same until the function changes, so a separate
-  `review_key` field would carry no extra information.
+- `review_key` is the `mutant_id` from the report. Use the same `id_epoch`
+  as that report.
 - For an authored mutant (`--mutants`), `review_key` is the entry `id` or the
   `mutant_id` of its result. The effects are the same, and a verdict for a
   `does_not_apply` entry is `deferred`. The verdict changes only the
@@ -4158,8 +4267,8 @@ A verdict document replaces an inline suppression comment:
   document can serve many scoped runs.
 - A malformed document, an empty `review_key` or a duplicate `review_key` stops
   the command with exit code 2 before any test runs. Unknown fields are
-  refused. The check is `fallow_api::validate_mutation_verdicts`.
-- The join is `fallow_api::apply_mutation_verdicts`. The report records the
+  refused. The check is `fallow_mutation_runner::validate_mutation_verdicts`.
+- The join is `fallow_mutation_runner::apply_mutation_verdicts`. The report records the
   document digest and each list under `verdicts`. A run without `--verdicts`
   has no `verdicts` key.
 - Version 1 still runs the mutants that a verdict marks. The join happens after
@@ -4188,7 +4297,7 @@ A verdict document replaces an inline suppression comment:
   unknown field, an empty or repeated `id`, an empty `find`, a `source` that
   is absolute or leaves the root, and a `source_sha256` that is not 64 hex
   digits exit 2 with `FALLOW_MUTATION_AUTHORED_INVALID`. The check is
-  `fallow_api::parse_authored_mutants`.
+  `fallow_mutation_runner::parse_authored_mutants`.
 - The plan binds each edit to its file. `find` must occur exactly once,
   also when two matches overlap (`aa` occurs twice in `aaa`), and the
   patched file must parse. Otherwise the entry is `does_not_apply` with the
@@ -4285,16 +4394,15 @@ A verdict document replaces an inline suppression comment:
   same bytes. The report never holds the `find` or `replace` text.
   `authored.counts` gives `total`, `detected`, `survived`,
   `does_not_apply` and `other`.
-- `fallow_api::validate_authored_mutants` applies the document rules to
-  entries that an API caller builds, and a run applies it too. The API plan
-  refuses authored entries.
+- The runner applies the same document rules to entries that a Rust caller
+  builds. The API plan refuses authored entries.
 - `--mutants` conflicts with `--plan`.
 
 ### Tasks, inspect and recheck of authored mutants
 
 The report holds no text of an authored edit. The readers take the authored
 mutants document of the run with `--mutants <file>`
-(`crates/cli/src/mutation_authored_saved.rs`):
+(`crates/mutation-runner/src/mutation_authored_saved.rs`).
 
 - A document entry is the patch of the report only when its
   `patch_sha256` is the digest of the report entry. The code needs the
@@ -4366,7 +4474,7 @@ judge the authority. It decides only facts that a run shows.
   the root (also through a symbolic link), a missing test file, a ref that
   is not a commit, a patch that does not apply, and a patch that changes the
   test file exit 2 with `FALLOW_MUTATION_CLAIMS_INVALID`. The check is
-  `fallow_api::validate_mutation_claims`, and the document schema is
+  `fallow_mutation_runner::validate_mutation_claims`, and the document schema is
   `MutationClaimsInput`.
 - The command needs a git repository. It accepts a dirty worktree, because a
   new claim test is often not committed.
@@ -4575,7 +4683,7 @@ inputs. It decides only what the calls show.
   argument can hold, a path that leaves the root, a missing target
   or challenge file, and a challenge entry that gives no mutant exit 2 with
   `FALLOW_MUTATION_LAWS_INVALID`. The check is
-  `fallow_api::validate_mutation_laws`, and the document schema is
+  `fallow_mutation_runner::validate_mutation_laws`, and the document schema is
   `MutationLawsInput`.
 
 Each observation is one replay request of the runner companion: the export
@@ -4755,7 +4863,7 @@ mutant after a review.
 ### Replay contract
 
 The runner companion owns the replay contract. Its version is
-`replay.contract_version` in `crates/api/mutation-runner-protocol.json`, and
+`replay.contract_version` in `crates/mutation-runner/mutation-runner-protocol.json`, and
 the output gives it as `replay.contract_version`. Version 1 has these rules:
 
 - The API sends one `replay` request with the file, the export, the mutant
@@ -4931,7 +5039,7 @@ for each task:
 
 The header says that one test can cover several items, and that an item that
 no input can detect can be skipped. The markdown output puts the two lines in
-a fenced block. The MCP tool `mutation_tasks` returns the JSON batch. It runs
+a fenced block. The MCP tool `mutation` with kind `tasks` returns the JSON batch. It runs
 no mutants.
 
 ### Witnesses
@@ -4959,8 +5067,8 @@ contract). A stale task, and a task whose cache entry expired, keeps the
 reference and the command, but no value. A saved witness with a verdict
 that the reader does not know reads as absent. The human output shows the input and both results. The markdown
 output can go into a PR comment, so it shows only that a recorded input
-shows a difference, and the command. The MCP tool `mutation_tasks` gives
-the JSON packets, and its guide `fallow://tools/mutation_tasks` explains
+shows a difference, and the command. The MCP tool `mutation` with kind
+`tasks` gives the JSON packets, and its guide `fallow://tools/mutation` explains
 the field. A verdict other than `witness` never means that the mutant is
 equivalent.
 
@@ -5028,8 +5136,8 @@ changes a status, the score or the exit code.
   code. A mutant that changes the state of a later evaluation can behave
   differently in a mutant run, so a cause is a hint, not a proof.
 
-Each `killed` mutant also has `failure_kind`: `assertion`, `error` or
-`timeout`, from the run that decided its status. A kill by `error` (a
+The deciding run gives a killed mutant its `failure_kind`. The values
+are `assertion`, `error`, `crash` and `timeout`. A kill by `error` (a
 thrown error that is not an assertion, also at module load) can come from a
 crash of the changed code and not from a check of its result.
 `summary.killed_by_error` counts these mutants. They still count as killed
@@ -5301,8 +5409,8 @@ reads files only. It runs no test.
   interval is 5 seconds on a terminal and 15 seconds in captured output.
 - `--format json` and `--quiet` print no progress lines. Stdout never gets
   a progress line.
-- `fallow_api::run_mutation_with_progress` sends the same phases as
-  `fallow_api::MutationProgress` events to a caller of the programmatic
+- `fallow_type_aware::run_mutation_with_progress` sends the same phases as
+  `fallow_mutation_runner::MutationProgress` events to a caller of the programmatic
   API.
 
 ## Human output
@@ -5414,7 +5522,7 @@ reads files only. It runs no test.
     [Baseline failures](#baseline-failures)).
 - `mutantsPerLine` and `functionScope` are config keys of the shared API, so
   the CLI and the MCP tools select the same mutants for one project. The
-  `mutation_plan` tool also takes `mutants_per_line` and `function_scope`.
+  MCP tool `mutation` with kind `plan` also takes `mutants_per_line` and `function_scope`.
   The score ignores a `pending` mutant, so `--min-score` judges only the
   mutants that the run executed. A run of
   selected mutant ids (`--recheck`) never samples and never widens, whatever
@@ -5441,7 +5549,7 @@ reads files only. It runs no test.
   Defaults to `false`. `--ignore-static` and `--no-ignore-static` override it.
   `--recheck` ignores it, and `--plan` refuses both flags.
 - `include` and `ignore` are project-root-relative glob lists that narrow
-  mutation runs without changing `check`, `health`, or `dupes`. `include`
+  mutation runs without changing `dead-code`, `health`, or `duplication`. `include`
   filters `--all` and changed-code runs when non-empty; explicit positional
   CLI paths override `include`. `ignore` excludes matching files from `--all`,
   changed-code, and explicit path runs and takes precedence over `include`.
@@ -6117,18 +6225,20 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Mutant sites and instrumentation | `crates/mutation` |
 | Component script blocks | `crates/mutation/src/blocks.rs`, `crates/engine/src/mutation/layout.rs` |
 | Selection, test map, prune and rank | `crates/engine/src/mutation` |
-| Runner protocol, companion, scheduler, report, verdict join, survivor type check, outcome journal | `crates/api/src/mutation` |
-| Type check request and response | `crates/api/src/type_aware/mutant_typecheck.rs` |
+| Runner protocol, companion, scheduler, report, verdict join, survivor type check, outcome journal | `crates/mutation-runner/src/mutation` |
+| Type check request and response | `crates/type-aware/src/type_aware/mutant_typecheck.rs` |
 | Type check in the companion | `tools/type-aware-sidecar/src/mutant-typecheck.mjs` |
 | Envelopes | `crates/output/src/mutation.rs` |
 | Config section | `crates/config/src/config/mutation.rs` |
-| CLI adapter, human output, inspect | `crates/cli/src/mutation_cli.rs`, `mutation_human.rs`, `mutation_inspect.rs` |
+| Saved report reader | `crates/engine/src/programmatic/mutation_report.rs` |
+| Inspect and tasks | `crates/mutation-runner/src/runtime/mutation_report.rs`, `crates/mutation-runner/src/mutation_inspect.rs`, `crates/mutation-runner/src/mutation_tasks.rs` |
+| CLI adapter and human output | `crates/cli/src/mutation_cli.rs`, `mutation_human.rs`, `mutation_tasks.rs` |
 | Health join | `crates/cli/src/health/mutation_report.rs`, `crates/output/src/health_mutation.rs` |
-| MCP plan and inspect tools | `crates/mcp/src/tools/mutation.rs` |
+| MCP tool `mutation` | `crates/mcp/src/tools/mutation.rs` |
 | Node companion and runner adapters | `tools/mutation-runner` |
-| Runner selection | `crates/api/src/mutation/runner_select.rs` |
+| Runner selection | `crates/mutation-runner/src/mutation/runner_select.rs` |
 | Score gate entry | `crates/cli/src/gates.rs` (`mutation_gate_outcomes`) |
-| Rule `fallow/mutation-survived` | `crates/api/src/explain.rs` (`MUTATION_RULES`) |
+| Rule `fallow/mutation-survived` | `crates/output/src/explain/mod.rs` (`MUTATION_RULES`) |
 | CI section, decision row and survivor text | `crates/output/src/mutation_ci.rs` |
 | Report reader for `report --mutation-report` | `crates/cli/src/report/mutation_evidence.rs` |
 | Join of the mutation evidence to the render | `crates/cli/src/cli_report.rs` |

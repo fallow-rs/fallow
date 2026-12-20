@@ -197,6 +197,11 @@ jobs:
             exit 1
           fi
 
+      # Trusted publishing cannot create a crate. Without this check, the
+      # publish loop stops at a new name after it published other crates.
+      - name: Verify that each release crate exists on crates.io
+        run: node scripts/check-release-crates.mjs
+
       # Pull requests run only part of CI. The other checks run on push to
       # main, so a green PR does not prove a green release commit. This gate
       # waits for every push run on the release SHA and fails when a required
@@ -280,13 +285,13 @@ jobs:
               fi
               printf '%s\n' "$out"
               # Already on the registry (idempotent re-run) -> not an error.
-              if printf '%s' "$out" | grep -qiE 'already (been )?uploaded|already exists'; then
+              if grep -qiE 'already (been )?uploaded|already exists' <<< "$out"; then
                 echo "::notice::${crate}: already published, skipping"
                 return 0
               fi
               # crates.io index lag for a just-published dependency, or a clear
               # network-transient error -> wait and retry.
-              if [ "$attempt" -lt "$max_attempts" ] && printf '%s' "$out" | grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|50[234] |Service Unavailable|Gateway Time-?out|timed out|error sending request'; then
+              if [ "$attempt" -lt "$max_attempts" ] && grep -qiE 'failed to select a version for the requirement|candidate versions found which did|429 Too Many Requests|50[234] |Service Unavailable|Gateway Time-?out|timed out|error sending request' <<< "$out"; then
                 echo "::warning::${crate}: transient publish error (attempt ${attempt}/${max_attempts}); retrying in 30s"
                 sleep 30
                 attempt=$((attempt + 1))
@@ -298,7 +303,7 @@ jobs:
             done
           }
           first=1
-          for crate in fallow-report-protocol fallow-types fallow-io fallow-process fallow-config fallow-output fallow-extract fallow-graph fallow-security fallow-mutation fallow-core fallow-engine fallow-api fallow-license fallow-v8-coverage fallow-cli fallow-mcp; do
+          for crate in fallow-report-protocol fallow-types fallow-io fallow-process fallow-config fallow-output fallow-extract fallow-graph fallow-security fallow-mutation fallow-core fallow-engine fallow-mutation-runner fallow-type-aware fallow-similar fallow-license fallow-v8-coverage fallow-viz fallow-connect fallow-coverage-runner fallow-cli fallow-mcp; do
             # Settle delay between crates so a dependent crate usually finds its
             # dependency already indexed; the retry loop is the real guarantee.
             if [ "$first" = 0 ]; then sleep 30; fi
@@ -1494,7 +1499,7 @@ jobs:
             npm-payload/fallow-similar-code${{ matrix.ext }}.mldsa65.sig
 
   # One type-aware bundle per Node platform: the companion, the pinned
-  # `typescript` package and its platform package. `fallow type-aware setup`
+  # `typescript` package and its platform package. `fallow setup type-aware setup`
   # downloads it for a binary that did not come from npm. This job holds no
   # credentials. The script downloads the npm tarballs that
   # tools/type-aware-sidecar/package-lock.json pins, checks their integrity,
@@ -1526,7 +1531,7 @@ jobs:
           set -euo pipefail
           mkdir smoke
           tar -xzf unsigned-type-aware/fallow-type-aware-linux-x64.tar.gz -C smoke
-          protocol="$(node -p 'require("./crates/api/type-aware-protocol.json").wire_protocol_version')"
+          protocol="$(node -p 'require("./crates/engine/type-aware-protocol.json").wire_protocol_version')"
           printf '{"protocol_version":%s,"operation":"status"}' "$protocol" \
             | smoke/fallow-type-aware > status.json
           node --input-type=module - "$protocol" <<'NODE'
@@ -1889,7 +1894,7 @@ jobs:
           retention-days: 7
           include-hidden-files: false
 
-      # The rolling v1/v3 action tags are pushed by the maintainer's release
+      # The rolling major action tags are pushed by the maintainer's release
       # workflow, not from here: GITHUB_TOKEN can never update a ref whose diff
       # touches .github/workflows/ (GitHub requires the workflows permission,
       # which GITHUB_TOKEN cannot be granted), so the in-workflow push failed
@@ -1897,7 +1902,7 @@ jobs:
 
   # The Dockerfile pins ARG FALLOW_VERSION plus two per-arch sha256 digests by
   # hand. These are refreshed by the maintainer's release workflow, not from
-  # here. Like the crates/napi lockfile catch-up and the rolling v1/v3 tags,
+  # here. Like the crates/napi lockfile catch-up and the rolling major tags,
   # the pin depends on the musl
   # binaries the `build` matrix compiles and `release-assets` stages, which only exist
   # after the publish this workflow performs. The maintainer workflow downloads
@@ -2105,7 +2110,7 @@ jobs:
       # Bundle the JSON schema into the fallow npm package so consumers
       # can reference it from `node_modules/fallow/schema.json`. Without
       # this, users either pin to a remote URL that drifts from the
-      # installed CLI version, or have to run `fallow config-schema`
+      # installed CLI version, or have to run `fallow schema config`
       # themselves and refresh on every upgrade. See
       # https://github.com/fallow-rs/fallow/issues/275.
       - name: Bundle schema.json into fallow package

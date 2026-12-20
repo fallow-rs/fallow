@@ -3,12 +3,13 @@
 import * as vscode from "vscode";
 import {
   buildCleanAnalysisSummary,
-  countCheckIssues,
+  countCheckFindings,
   countDuplicationGroups,
 } from "./analysis-utils.js";
 import { runBaselineCommand } from "./baselineCommand.js";
 import { shouldAcceptLspAnalysisComplete } from "./analysisNotification.js";
 import { startClient, stopClient, restartClient } from "./client.js";
+import { selectBinaries } from "./binarySession.js";
 import { cancelReleaseRetry } from "./download.js";
 import { enableFeature } from "./enableFeature.js";
 import { openSettingsSearch } from "./openSettings.js";
@@ -25,7 +26,7 @@ import {
   getMutedDiagnosticCategories,
   getComplexityBreakdownEnabled,
   getComplexityAfterText,
-  getIssueTypes,
+  getRules,
   onConfigChange,
 } from "./config.js";
 import { ComplexityDecorationController } from "./complexityDecorations.js";
@@ -86,7 +87,7 @@ import { auditScopeSummary, gatingCount } from "./audit-utils.js";
 import { OPEN_FILE_COMMAND, openFileCommandHandler } from "./openFileCommand.js";
 import type { AnalysisCompleteParams } from "./statusBar.js";
 import { alignWithSidebarCount } from "./statusBar-utils.js";
-import { DeadCodeTreeProvider, DuplicatesTreeProvider } from "./treeView.js";
+import { DeadCodeTreeProvider, DuplicationTreeProvider } from "./treeView.js";
 import {
   applyWorkspaceVisibility,
   clearWorkspaceScope,
@@ -103,7 +104,7 @@ import type {
   AuditOutput,
   FallowAnalysisScope,
   FallowCheckResult,
-  FallowDupesResult,
+  FallowDuplicationResult,
   HealthOutput,
   RuntimeCoverageReport,
   SecurityOutput,
@@ -137,7 +138,7 @@ let lastCheckResult: FallowCheckResult | null = null;
 // True once a sidebar CLI run has finished. `lastCheckResult` stays null when
 // that run printed nothing, so it cannot tell whether the sidebar has a count.
 let sidebarAnalysisCompleted = false;
-let lastDupesResult: FallowDupesResult | null = null;
+let lastDuplicationResult: FallowDuplicationResult | null = null;
 let lastAnalysisScope: FallowAnalysisScope | null = null;
 let lastHealthResult: HealthOutput | null = null;
 let lastCoverageReport: RuntimeCoverageReport | null = null;
@@ -163,10 +164,38 @@ export interface ExtensionApi {
   readonly runSecurityAnalysis: typeof runSecurityAnalysis;
 }
 
-export const activate = async (context: vscode.ExtensionContext): Promise<ExtensionApi> => {
+export const activate = async (
+  context: vscode.ExtensionContext,
+): Promise<ExtensionApi | undefined> => {
   configureBundledTypeAwareCompanion(context.extensionPath);
   outputChannel = vscode.window.createOutputChannel("Fallow", { log: true });
   context.subscriptions.push(outputChannel);
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("fallow.showOutput", () => {
+      outputChannel.show();
+    }),
+  );
+
+  const selected = await selectBinaries(context, outputChannel);
+  if (!selected) {
+    // A managed release retry can offer Restart even when activation stopped.
+    context.subscriptions.push(
+      vscode.commands.registerCommand("fallow.restart", () =>
+        vscode.commands.executeCommand("workbench.action.reloadWindow"),
+      ),
+    );
+    // Contributed commands remain visible in menus. Point them to the
+    // activation diagnostic without starting features or repeating the toast.
+    for (const { command } of context.extension.packageJSON.contributes.commands) {
+      if (command !== "fallow.showOutput" && command !== "fallow.restart") {
+        context.subscriptions.push(
+          vscode.commands.registerCommand(command, () => outputChannel.show()),
+        );
+      }
+    }
+    return undefined;
+  }
 
   // One status bar item carries the analysis, health, audit, license,
   // workspace and findings-visibility state. Its click menu runs the existing
@@ -241,7 +270,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     if (sidebarAnalysisCompleted && resolveActiveWorkspaceScope(context) !== "") {
       return;
     }
-    updateStatusBarFromLsp(alignWithSidebarCount(params, getIssueTypes()));
+    updateStatusBarFromLsp(alignWithSidebarCount(params, getRules()));
   };
 
   const syncFindingsVisibility = (): void => {
@@ -254,7 +283,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   context.subscriptions.push(diagnosticFilter.onDidChange(syncFindingsVisibility));
 
   const deadCodeProvider = new DeadCodeTreeProvider();
-  const duplicatesProvider = new DuplicatesTreeProvider();
+  const duplicationProvider = new DuplicationTreeProvider();
   const healthProvider = new HealthTreeProvider();
 
   // Expose the health-enabled state to `viewsWelcome` / `menus` `when` clauses.
@@ -284,7 +313,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // pushed where they are created below.)
   context.subscriptions.push(
     deadCodeProvider,
-    duplicatesProvider,
+    duplicationProvider,
     healthProvider,
     securityProvider,
     coverageProvider,
@@ -308,7 +337,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     }
     workspaceVisibilityProbed = true;
     void (async (): Promise<void> => {
-      const output = await runWorkspaces(context, false, outputChannel, true);
+      const output = await runWorkspaces(false, outputChannel, true);
       applyWorkspaceVisibility(context, output);
     })();
   };
@@ -320,7 +349,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   interface CliAnalysisRunOptions extends CliAnalysisTriggerOptions {
     /**
      * A refresh after an LSP run: progress in the window status area, no
-     * "found N issues" notification, and the failure backoff of automatic
+     * "found N findings" notification, and the failure backoff of automatic
      * runs.
      */
     readonly quiet?: boolean;
@@ -339,13 +368,13 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
       },
       async () => {
         try {
-          const { check, dupes, scope } = await runAnalysis(context, outputChannel, {
+          const { check, duplication, scope } = await runAnalysis(context, outputChannel, {
             force: options.force === true && !quiet,
             silent: quiet,
           });
           lastCheckResult = check;
           sidebarAnalysisCompleted = true;
-          lastDupesResult = dupes;
+          lastDuplicationResult = duplication;
           lastAnalysisScope = scope;
           updateViews();
           probeWorkspaceVisibility();
@@ -354,13 +383,13 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
             return true;
           }
 
-          const issueCount = countCheckIssues(check);
-          const duplicateGroupCount = countDuplicationGroups(dupes);
+          const findingCount = countCheckFindings(check);
+          const duplicateGroupCount = countDuplicationGroups(duplication);
 
-          if (issueCount > 0) {
+          if (findingCount > 0) {
             void vscode.window
               .showInformationMessage(
-                `Fallow: found ${issueCount} issue${issueCount === 1 ? "" : "s"}. Open the Fallow sidebar to explore.`,
+                `Fallow: found ${findingCount} finding${findingCount === 1 ? "" : "s"}. Open the Fallow sidebar to explore.`,
                 "Open Sidebar",
               )
               .then((choice) => {
@@ -377,12 +406,12 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
               )
               .then((choice) => {
                 if (choice === "Open Sidebar") {
-                  void vscode.commands.executeCommand("fallow.duplicates.focus");
+                  void vscode.commands.executeCommand("fallow.duplication.focus");
                 }
                 return undefined;
               });
           } else {
-            const summary = buildCleanAnalysisSummary(check, dupes);
+            const summary = buildCleanAnalysisSummary(check, duplication);
             outputChannel.appendLine(summary.outputLines.join("\n"));
             void vscode.window
               .showInformationMessage(summary.notification, "Open Output")
@@ -409,7 +438,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // Concurrency guard: the lazy view-visibility trigger, workspace scope
   // changes, config-change re-analysis, and explicit re-analyze / post-fix
   // runs can all fire while another run is in flight. Without a guard they
-  // race on `lastCheckResult` / `lastDupesResult` (last-writer-wins). The
+  // race on `lastCheckResult` / `lastDuplicationResult` (last-writer-wins). The
   // view-visibility trigger dedups onto the in-flight run; a `force` run
   // (explicit, scope change, or config change) arriving mid-run re-runs once
   // afterward so the results reflect the latest scope and config.
@@ -500,7 +529,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // git-churn hotspot walk, and opening the editor never starts health work
   // (#902).
   //
-  // A null report is a completed run (no workspace, empty output, older CLI),
+  // A null report is a completed run (no workspace, empty output),
   // so a later reveal does not spawn again or repeat the toast. A transient
   // failure makes `runHealthAnalysis` throw, and a later reveal tries again.
   const healthLoader = createLazyView<HealthOutput | null>({
@@ -511,7 +540,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     reloadStaleWhen: ({ revealed }) => revealed,
     run: async () => ({
       kind: "loaded",
-      value: await runHealthAnalysis(context, outputChannel),
+      value: await runHealthAnalysis(context),
     }),
     apply: applyHealth,
     reset: () => applyHealth(null),
@@ -521,8 +550,8 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     treeDataProvider: deadCodeProvider,
   });
   deadCodeProvider.setView(deadCodeView);
-  const duplicatesView = vscode.window.createTreeView("fallow.duplicates", {
-    treeDataProvider: duplicatesProvider,
+  const duplicationView = vscode.window.createTreeView("fallow.duplication", {
+    treeDataProvider: duplicationProvider,
   });
   const healthView = vscode.window.createTreeView("fallow.health", {
     treeDataProvider: healthProvider,
@@ -533,7 +562,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   const coverageView = vscode.window.createTreeView("fallow.runtimeCoverage", {
     treeDataProvider: coverageProvider,
   });
-  context.subscriptions.push(deadCodeView, duplicatesView, healthView, securityView, coverageView);
+  context.subscriptions.push(deadCodeView, duplicationView, healthView, securityView, coverageView);
 
   // Run `fallow security` and update the Security Candidates view. Findings are
   // UNVERIFIED candidates (#903), so the toast says so and never uses
@@ -542,7 +571,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // nothing and the dead-code sidebar latency path stays untouched (#902).
   //
   // `fallow.hasAnalyzedSecurity` paints the "No security candidates found"
-  // all-clear. Only a completed scan sets it. A failed scan or an older CLI
+  // all-clear. Only a completed scan sets it. A failed scan
   // leaves the view and the welcome as they are: a false clean bill is the
   // worst failure of a security surface. A non-retryable failure counts as a
   // completed attempt, so a later reveal does not warn again.
@@ -559,7 +588,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
           cancellable: false,
         },
         async () => {
-          const result = await runSecurityAnalysis(context, outputChannel);
+          const result = await runSecurityAnalysis(context);
           if (result.ok) {
             return { kind: "loaded", value: result.data };
           }
@@ -609,7 +638,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     if (!sidebarAnalysisCompleted) {
       return;
     }
-    if (!(deadCodeView.visible || duplicatesView.visible)) {
+    if (!(deadCodeView.visible || duplicationView.visible)) {
       sidebarStale = true;
       return;
     }
@@ -643,7 +672,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     }),
   );
   context.subscriptions.push(
-    duplicatesView.onDidChangeVisibility((e) => {
+    duplicationView.onDidChangeVisibility((e) => {
       if (e.visible) {
         onViewVisible();
       }
@@ -660,8 +689,8 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
 
   const updateViews = (): void => {
     deadCodeProvider.update(lastCheckResult);
-    duplicatesProvider.update(lastDupesResult);
-    updateStatusBar(lastCheckResult, lastDupesResult, lastAnalysisScope);
+    duplicationProvider.update(lastDuplicationResult);
+    updateStatusBar(lastCheckResult, lastDuplicationResult, lastAnalysisScope);
   };
 
   const runCliAnalysisCommand = async (): Promise<void> => {
@@ -723,7 +752,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
 
   // Runtime coverage is loaded ONLY on explicit command (or lazily on first
   // view visibility when a capture path is already configured). It is fully
-  // decoupled from the always-on dead-code/dupes pipeline and the LSP (#902):
+  // decoupled from the always-on dead-code/duplication pipeline and the LSP (#902):
   // never wired into triggerCliAnalysis, runAnalysis, the analysisComplete
   // notification, or REANALYSIS_CONFIG_KEYS. A user who never touches coverage
   // pays zero cost.
@@ -736,7 +765,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     // key that holds the path would change during the first load.
     inputKey: () => "",
     reloadStaleWhen: () => false,
-    // Leaves the shared status bar (dead-code/dupes counts) untouched:
+    // Leaves the shared status bar (dead-code/duplication counts) untouched:
     // runtime coverage is an independent surface (#902). The progress
     // notification is enough feedback for the load itself.
     run: async () => {
@@ -746,7 +775,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
           title: "Fallow: Loading runtime coverage...",
           cancellable: false,
         },
-        () => runCoverageAnalysis(context, outputChannel),
+        () => runCoverageAnalysis(),
       );
       // A null report means cancelled, no path or failure. The run showed its
       // own toast, and the view keeps its content.
@@ -826,7 +855,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     vscode.commands.registerCommand("fallow.selectWorkspace", async () => {
       await showWorkspacePicker(
         context,
-        (forceRefresh) => runWorkspaces(context, forceRefresh, outputChannel),
+        (forceRefresh) => runWorkspaces(forceRefresh, outputChannel),
         onWorkspaceScopeChange,
       );
     }),
@@ -890,7 +919,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
       },
       async () => {
         try {
-          const audit = await runAudit(context, outputChannel);
+          const audit = await runAudit(context);
           // A null result with no error means the run was skipped (already in
           // flight or no workspace). Prefer restoring the prior verdict; with no
           // prior verdict, reset to the idle "click to audit" state rather than
@@ -945,25 +974,19 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
     },
   });
 
-  context.subscriptions.push(
-    vscode.commands.registerCommand("fallow.fix", () =>
-      applyFixes(context, async () => {
-        // Restart LSP to force fresh analysis. The fix modified files on disk
-        // bypassing VS Code's editor, so did_save never fires for those files.
-        // The window progress covers the gap between the fix summary and the
-        // analysis notification.
-        await vscode.window.withProgress(
-          { location: vscode.ProgressLocation.Window, title: "Fallow: restarting" },
-          () => restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete),
-        );
-        cliAnalysisRan = await triggerCliAnalysis({ force: true });
-      }),
-    ),
-  );
+  const refreshAfterFix = async (): Promise<void> => {
+    // The CLI writes to disk, so the language server receives no editor save event.
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Window, title: "Fallow: restarting" },
+      () => restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete),
+    );
+    cliAnalysisRan = await triggerCliAnalysis({ force: true });
+  };
 
   context.subscriptions.push(
+    vscode.commands.registerCommand("fallow.fix", () => applyFixes(context, refreshAfterFix)),
     vscode.commands.registerCommand("fallow.fixDryRun", async () => {
-      await runFix(context, true);
+      await runFix(context, true, refreshAfterFix);
     }),
   );
 
@@ -989,12 +1012,6 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
       );
       await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
       void vscode.window.setStatusBarMessage("Fallow: showing all findings", 4000);
-    }),
-  );
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand("fallow.showOutput", () => {
-      outputChannel.show();
     }),
   );
 
@@ -1025,22 +1042,22 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // All are one-shot CLI invocations; none touch the analysis path.
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.activate", () =>
-      activateLicenseCommand(context, outputChannel),
+      activateLicenseCommand(outputChannel),
     ),
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.status", () =>
-      licenseStatusCommand(context, outputChannel),
+      licenseStatusCommand(outputChannel),
     ),
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.refresh", () =>
-      refreshLicenseCommand(context, outputChannel),
+      refreshLicenseCommand(outputChannel),
     ),
   );
   context.subscriptions.push(
     vscode.commands.registerCommand("fallow.license.deactivate", () =>
-      deactivateLicenseCommand(context, outputChannel),
+      deactivateLicenseCommand(outputChannel),
     ),
   );
 
@@ -1102,7 +1119,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
         // Keep the workspace state of the status bar item in sync with a
         // pinned-default setting change.
         // The workspaceState override (if any) still wins inside the picker. The
-        // dead-code/dupes sidebar + status bar re-run is handled by the
+        // dead-code/duplication sidebar + status bar re-run is handled by the
         // REANALYSIS_CONFIG_KEYS path below (`fallow.workspace` is a member), so
         // a workspace change both refreshes the label and re-analyzes.
         refreshWorkspacePicker(context);
@@ -1182,7 +1199,13 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // so it is registered on every client instance (including post-restart ones),
   // not once on the initial client; see client.ts. Otherwise a config-change
   // restart would freeze the status bar.
-  const client = await startClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+  const client = await startClient(
+    context,
+    outputChannel,
+    diagnosticFilter,
+    onAnalysisComplete,
+    selected,
+  );
   if (client) {
     context.subscriptions.push({ dispose: () => void stopClient(outputChannel) });
   }
@@ -1191,7 +1214,7 @@ export const activate = async (context: vscode.ExtensionContext): Promise<Extens
   // default false). Fire-and-forget so it never blocks activation or sidebar
   // reveal (#902); the indicator updates asynchronously when it resolves.
   if (licenseIndicatorEnabled && getLicenseRefreshOnStartup()) {
-    void refreshLicenseStatus(context, outputChannel);
+    void refreshLicenseStatus(outputChannel);
   }
 
   // Show walkthrough on first install

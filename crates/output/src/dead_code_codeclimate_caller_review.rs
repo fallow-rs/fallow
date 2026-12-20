@@ -1,14 +1,14 @@
-//! CodeClimate issues for findings that list the inspected callers.
+//! CodeClimate findings for findings that list the inspected callers.
 
 use std::path::Path;
 
-use crate::{CodeClimateIssue, CodeClimateIssueInput, codeclimate_fingerprint_hash};
+use crate::{CodeClimateFinding, CodeClimateFindingInput, codeclimate_fingerprint_hash};
 use fallow_config::Severity;
 
-use super::{cc_path, dead_code_issue, finding_codeclimate};
+use super::{cc_path, dead_code_finding, finding_codeclimate};
 
-pub(super) fn push_absent_component_prop_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_absent_component_prop_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::AbsentComponentPropFinding],
     root: &Path,
     severity: Severity,
@@ -26,11 +26,11 @@ pub(super) fn push_absent_component_prop_issues(
             "Optional prop '{}.{}' is absent from inspected callers. {}",
             prop.component_name, prop.prop_name, prop.explanation
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding.finding_id.as_deref(),
             finding.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/absent-component-prop",
                 description: &description,
                 severity: finding_codeclimate(finding, severity),
@@ -43,8 +43,8 @@ pub(super) fn push_absent_component_prop_issues(
     }
 }
 
-pub(super) fn push_constant_parameter_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_constant_parameter_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::results::ConstantParameterFinding],
     root: &Path,
     severity: Severity,
@@ -65,11 +65,11 @@ pub(super) fn push_constant_parameter_issues(
             parameter.summary(),
             parameter.explanation
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding.finding_id.as_deref(),
             finding.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/constant-parameter",
                 description: &description,
                 severity: finding_codeclimate(finding, severity),

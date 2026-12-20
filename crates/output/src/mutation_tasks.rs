@@ -11,14 +11,7 @@ use crate::mutation::{
 use crate::mutation_replay::MutationTaskWitness;
 use crate::root_envelopes::serialize_named_json_output;
 
-/// Version singleton for the open tasks of a mutation report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationTasksSchemaVersion {
-    /// The first version.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(MutationTasksSchemaVersion);
 
 /// One open task: a `survived` or `no_coverage` mutant of a saved report.
 /// A task holds no source text other than the source lines of the mutant.
@@ -121,6 +114,8 @@ pub struct MutationTasksScope {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationTasksOutput {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationTasksSchemaVersion,
     /// The Fallow version.

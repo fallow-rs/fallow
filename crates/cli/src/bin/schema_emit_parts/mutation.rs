@@ -9,6 +9,8 @@ use fallow_output::{
 /// The mutation definitions owned by the schema emitter.
 pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationReport",
+    "MutationReachAudit",
+    "MutationUnplannedEdge",
     "MutationPlanOutput",
     "MutationInspectOutput",
     "MutationTasksOutput",
@@ -80,7 +82,7 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationBaselineFailure",
     "MutationSkippedFile",
     "MutationWorktreeCheck",
-    "MutationRunIssue",
+    "MutationRunFinding",
     "MutationTimings",
     "MutationPlanFile",
     "MutationVerdictJoin",

@@ -146,15 +146,8 @@ mod tests {
     /// severity, so the migration wrote nothing from the fields of the config.
     fn assert_only_default_severity(config: &serde_json::Map<String, serde_json::Value>) {
         assert_eq!(config.keys().collect::<Vec<_>>(), ["rules"], "{config:?}");
-        assert_eq!(
-            config["rules"],
-            serde_json::json!({
-                "unused-dev-dependencies": "error",
-                "unused-namespace-members": "error",
-                "unlisted-binaries": "error",
-                "duplicate-export-aliases": "error",
-                "unused-catalog-entries": "error"
-            })
+        super::super::knip_severity_tests::assert_default_severities(
+            config["rules"].as_object().unwrap(),
         );
     }
 
@@ -220,7 +213,7 @@ mod tests {
             config["circularDependencies"],
             serde_json::json!({"allow": [["src/a.ts", "src/b.ts"]]})
         );
-        assert_eq!(config["rules"]["circular-dependencies"], "warn");
+        assert_eq!(config["rules"]["circular-dependency"], "warn");
     }
 
     #[test]
@@ -249,15 +242,15 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-catalog-entries").unwrap(), "warn");
-        assert_eq!(rules.get("unresolved-catalog-references").unwrap(), "off");
+        assert_eq!(rules.get("unused-catalog-entry").unwrap(), "warn");
+        assert_eq!(rules.get("unresolved-catalog-reference").unwrap(), "off");
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
-    /// `unused-catalog-entries` is a project-level rule: fallow ignores a
+    /// `unused-catalog-entry` is a project-level rule: fallow ignores a
     /// per-file override of it. A file-scoped `catalog` in `ignoreIssues`
     /// therefore gets a warning, not an override that does nothing.
-    /// `unresolved-catalog-references` is reported per `package.json` file,
+    /// `unresolved-catalog-reference` is reported per `package.json` file,
     /// so a file override of it stays.
     #[test]
     fn migrate_knip_ignore_issues_catalog_warns_instead_of_override() {
@@ -278,7 +271,7 @@ mod tests {
             overrides,
             [serde_json::json!({
                 "files": ["apps/*/package.json"],
-                "rules": {"unresolved-catalog-references": "off"}
+                "rules": {"unresolved-catalog-reference": "off"}
             })],
             "{overrides:?}"
         );
@@ -294,7 +287,7 @@ mod tests {
             catalog
                 .suggestion
                 .as_deref()
-                .is_some_and(|s| s.contains("unused-catalog-entries")),
+                .is_some_and(|s| s.contains("unused-catalog-entry")),
             "{catalog:?}"
         );
     }
@@ -534,14 +527,14 @@ mod tests {
                 {
                     "files": ["apps/server/**/*.graphql.ts"],
                     "rules": {
-                        "unused-exports": "off",
-                        "unused-types": "off",
-                        "unused-namespace-members": "off"
+                        "unused-export": "off",
+                        "unused-type": "off",
+                        "unused-namespace-member": "off"
                     }
                 },
                 {
                     "files": ["packages/*/src/_generated/**"],
-                    "rules": {"unused-files": "off", "unused-class-members": "off"}
+                    "rules": {"unused-file": "off", "unused-class-member": "off"}
                 }
             ])
         );
@@ -576,14 +569,14 @@ mod tests {
             &serde_json::json!([
                 {
                     "files": ["src/ui/*.tsx"],
-                    "rules": {"unused-exports": "off", "unused-namespace-members": "off"}
+                    "rules": {"unused-export": "off", "unused-namespace-member": "off"}
                 }
             ])
         );
         assert_eq!(
             config
                 .get("rules")
-                .and_then(|rules| rules.get("unused-namespace-members")),
+                .and_then(|rules| rules.get("unused-namespace-member")),
             Some(&serde_json::json!("off"))
         );
         assert_eq!(
@@ -595,12 +588,12 @@ mod tests {
             ]
         );
         assert!(
-            warnings[0].message.contains("`unused-exports`"),
+            warnings[0].message.contains("`unused-export`"),
             "{:?}",
             warnings[0]
         );
         assert!(
-            warnings[2].message.contains("`unused-exports`"),
+            warnings[2].message.contains("`unused-export`"),
             "{:?}",
             warnings[2]
         );
@@ -634,7 +627,7 @@ mod tests {
         assert_eq!(
             config
                 .get("rules")
-                .and_then(|rules| rules.get("unused-namespace-members")),
+                .and_then(|rules| rules.get("unused-namespace-member")),
             Some(&serde_json::json!("off"))
         );
     }
@@ -654,7 +647,7 @@ mod tests {
             &serde_json::json!([
                 {
                     "files": ["src/ui/*.tsx"],
-                    "rules": {"duplicate-export-aliases": "off"}
+                    "rules": {"duplicate-export-alias": "off"}
                 }
             ])
         );
@@ -887,8 +880,8 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(!rules.contains_key("unused-files"));
-        assert_eq!(rules.get("unused-exports").unwrap(), "warn");
+        assert!(!rules.contains_key("unused-file"));
+        assert_eq!(rules.get("unused-export").unwrap(), "warn");
     }
 
     #[test]
@@ -952,17 +945,17 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "error");
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "warn");
-        assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "off");
-        assert_eq!(rules.get("unused-exports").unwrap(), "error");
-        assert_eq!(rules.get("unused-types").unwrap(), "warn");
-        assert_eq!(rules.get("unused-enum-members").unwrap(), "error");
-        assert_eq!(rules.get("unused-class-members").unwrap(), "warn");
-        assert_eq!(rules.get("unlisted-dependencies").unwrap(), "error");
-        assert_eq!(rules.get("unresolved-imports").unwrap(), "warn");
-        assert_eq!(rules.get("duplicate-exports").unwrap(), "off");
-        assert_eq!(rules.get("duplicate-export-aliases").unwrap(), "off");
+        assert_eq!(rules.get("unused-file").unwrap(), "error");
+        assert_eq!(rules.get("unused-dependency").unwrap(), "warn");
+        assert_eq!(rules.get("unused-dev-dependency").unwrap(), "off");
+        assert_eq!(rules.get("unused-export").unwrap(), "error");
+        assert_eq!(rules.get("unused-type").unwrap(), "warn");
+        assert_eq!(rules.get("unused-enum-member").unwrap(), "error");
+        assert_eq!(rules.get("unused-class-member").unwrap(), "warn");
+        assert_eq!(rules.get("unlisted-dependency").unwrap(), "error");
+        assert_eq!(rules.get("unresolved-import").unwrap(), "warn");
+        assert_eq!(rules.get("duplicate-export").unwrap(), "off");
+        assert_eq!(rules.get("duplicate-export-alias").unwrap(), "off");
         assert!(warnings.is_empty());
     }
 
@@ -1061,7 +1054,7 @@ mod tests {
             &serde_json::json!(["eas", "xcrun*", "plutil"])
         );
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unlisted-binaries").unwrap(), "off");
+        assert_eq!(rules.get("unlisted-binary").unwrap(), "off");
         assert_eq!(
             warning_fields(&warnings),
             ["workspaces.apps/mobile.ignoreBinaries"]
@@ -1116,9 +1109,9 @@ mod tests {
         );
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "warn");
-        assert_eq!(rules.get("unused-exports").unwrap(), "error");
-        assert_eq!(rules.get("unused-types").unwrap(), "off");
+        assert_eq!(rules.get("unused-file").unwrap(), "warn");
+        assert_eq!(rules.get("unused-export").unwrap(), "error");
+        assert_eq!(rules.get("unused-type").unwrap(), "off");
 
         let warning_fields: Vec<&str> = warnings.iter().map(|w| w.field.as_str()).collect();
         assert!(warning_fields.contains(&"ignoreDependencies"));
@@ -1151,7 +1144,7 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "off");
+        assert_eq!(rules.get("unused-file").unwrap(), "off");
     }
 
     #[test]
@@ -1195,7 +1188,7 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "off");
+        assert_eq!(rules.get("unused-file").unwrap(), "off");
     }
 
     fn warning_for<'a>(warnings: &'a [MigrationWarning], field: &str) -> &'a MigrationWarning {
@@ -1274,7 +1267,7 @@ mod tests {
             Some(&serde_json::json!({
                 "deadCode": true,
                 "health": true,
-                "dupes": true,
+                "duplication": true,
                 "ignore": ["scripts/**"]
             })),
             "the boolean form becomes the object form with the same modes"
@@ -1397,9 +1390,9 @@ mod tests {
         migrate_knip(&knip, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(!rules.contains_key("unused-files"));
-        assert_eq!(rules.get("unused-exports").unwrap(), "off");
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "off");
+        assert!(!rules.contains_key("unused-file"));
+        assert_eq!(rules.get("unused-export").unwrap(), "off");
+        assert_eq!(rules.get("unused-dependency").unwrap(), "off");
     }
 
     #[test]

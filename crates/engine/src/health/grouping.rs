@@ -6,6 +6,7 @@
 //! how `--workspace` already scopes a single subset (`SubsetFilter::Paths`
 //! is the underlying primitive in both cases).
 
+use crate::health::HealthExecutionFlags;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,7 +18,7 @@ use super::{
     compute_vital_signs_and_counts,
 };
 use crate::vital_signs;
-use crate::{discover::FileId, duplicates::DuplicationReport, source::ModuleInfo};
+use crate::{discover::FileId, duplication::DuplicationReport, source::ModuleInfo};
 use fallow_output::{
     ComplexityViolation, FileHealthScore, FindingSeverity, GroupTrendStatus, HealthActionsMeta,
     HealthFinding, HealthGroup, HealthGrouping, HealthScore, HotspotEntry, HotspotFinding,
@@ -33,6 +34,16 @@ struct GroupBucket {
     paths: FxHashSet<PathBuf>,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthGroupingInput`].
+    pub(super) struct HealthGroupingInputFlags {
+        SCORE_REQUESTED,
+        NEEDS_FILE_SCORES,
+        NEEDS_HOTSPOTS,
+        SHOW_VITAL_SIGNS,
+    }
+}
+
 pub(super) struct HealthGroupingInput<'a> {
     pub modules: &'a [ModuleInfo],
     pub file_paths: &'a FxHashMap<FileId, &'a PathBuf>,
@@ -40,16 +51,14 @@ pub(super) struct HealthGroupingInput<'a> {
     pub file_scores: &'a [FileHealthScore],
     /// Findings after the baseline filter and before `--top`.
     pub findings: &'a [ComplexityViolation],
+    pub threshold_findings: &'a [fallow_output::InvalidThresholdOverrideFinding],
     /// Ranked hotspots before `--top`.
     pub hotspots: &'a [HotspotEntry],
     pub large_functions: &'a [LargeFunctionEntry],
     /// Refactoring targets before `--top`.
     pub targets: &'a [RefactoringTarget],
-    pub score_requested: bool,
-    pub dupes_report: Option<&'a DuplicationReport>,
-    pub needs_file_scores: bool,
-    pub needs_hotspots: bool,
-    pub show_vital_signs: bool,
+    pub(super) flags: HealthGroupingInputFlags,
+    pub duplication_report: Option<&'a DuplicationReport>,
     pub action_ctx: &'a fallow_output::HealthActionContext,
     /// `--group` selector patterns.
     pub group_filter: Option<&'a [String]>,
@@ -59,30 +68,32 @@ pub(super) struct HealthGroupingInput<'a> {
     pub lists: GroupListSections,
 }
 
-/// The per-file lists that a group carries.
-///
-/// A group omits each list that the project report omits, so a score-only
-/// run does not show group findings under a project section without them.
-/// The counts of a group (severities, hotspots) do not change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct GroupListSections {
-    pub findings: bool,
-    pub file_scores: bool,
-    pub hotspots: bool,
-    pub large_functions: bool,
-    pub targets: bool,
+fallow_types::flag_set! {
+    /// The per-file lists that a group carries.
+    ///
+    /// A group omits each list that the project report omits, so a score-only
+    /// run does not show group findings under a project section without them.
+    /// The counts of a group (severities, hotspots) do not change.
+    pub(super) struct GroupListSections {
+        FINDINGS,
+        FILE_SCORES,
+        HOTSPOTS,
+        LARGE_FUNCTIONS,
+        TARGETS,
+    }
 }
 
 impl GroupListSections {
     /// The same gates that `assembly.rs` applies to the project lists.
     pub(super) const fn from_options(opts: &super::HealthOptions<'_>) -> Self {
-        Self {
-            findings: opts.complexity,
-            file_scores: !opts.score_only_output && opts.file_scores,
-            hotspots: opts.hotspots,
-            large_functions: !opts.score_only_output,
-            targets: !opts.score_only_output,
-        }
+        fallow_types::flag_set!(GroupListSections {
+            FINDINGS: opts.flags.contains(HealthExecutionFlags::COMPLEXITY),
+            FILE_SCORES: !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT)
+                && opts.flags.contains(HealthExecutionFlags::FILE_SCORES),
+            HOTSPOTS: opts.flags.contains(HealthExecutionFlags::HOTSPOTS),
+            LARGE_FUNCTIONS: !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT),
+            TARGETS: !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT),
+        })
     }
 }
 
@@ -300,6 +311,8 @@ fn build_group(
     let subset = SubsetFilter::Paths(&paths);
 
     let mut group_findings = filter_group_items(input.findings, &paths, |finding| &finding.path);
+    let mut threshold_findings =
+        filter_group_items(input.threshold_findings, &paths, |finding| &finding.path);
     let mut group_file_scores = filter_group_items(input.file_scores, &paths, |score| &score.path);
     let mut group_hotspots = filter_group_items(input.hotspots, &paths, |hotspot| &hotspot.path);
     let mut group_targets = filter_group_items(input.targets, &paths, |target| &target.path);
@@ -309,7 +322,8 @@ fn build_group(
     let (vital_signs, counts) =
         compute_group_vital_signs(input, &paths, &subset, &group_file_scores, &group_hotspots);
     let health_score = input
-        .score_requested
+        .flags
+        .contains(HealthGroupingInputFlags::SCORE_REQUESTED)
         .then(|| vital_signs::compute_health_score(&vital_signs, total_files));
 
     let (severity_critical_count, severity_high_count, severity_moderate_count) =
@@ -317,19 +331,21 @@ fn build_group(
     let hotspot_count = group_hotspots.len();
     if let Some(top) = input.top {
         group_findings.truncate(top);
+        threshold_findings.truncate(top);
         group_file_scores.truncate(top);
         group_hotspots.truncate(top);
         group_targets.truncate(top);
     }
     let large_functions_omitted =
         super::assembly::truncate_to_top(&mut group_large_functions, input.top)
-            .filter(|_| input.lists.large_functions);
+            .filter(|_| input.lists.contains(GroupListSections::LARGE_FUNCTIONS));
 
     let functions_above_threshold = group_findings.len();
     omit_hidden_lists(
         input.lists,
         &mut GroupLists {
             findings: &mut group_findings,
+            threshold_findings: &mut threshold_findings,
             file_scores: &mut group_file_scores,
             hotspots: &mut group_hotspots,
             large_functions: &mut group_large_functions,
@@ -361,11 +377,15 @@ fn build_group(
         severity_moderate_count,
         hotspot_count,
         coverage_source_consistency,
-        vital_signs: input.show_vital_signs.then_some(vital_signs),
+        vital_signs: input
+            .flags
+            .contains(HealthGroupingInputFlags::SHOW_VITAL_SIGNS)
+            .then_some(vital_signs),
         health_score,
         trend: None,
         trend_status: None,
         findings: wrap_group_findings(group_findings, input),
+        threshold_findings,
         file_scores: group_file_scores,
         hotspots: wrap_group_hotspots(group_hotspots, project_root),
         large_functions: group_large_functions,
@@ -382,6 +402,7 @@ fn build_group(
 /// The per-file lists of one group, after `--top`.
 struct GroupLists<'a> {
     findings: &'a mut Vec<ComplexityViolation>,
+    threshold_findings: &'a mut Vec<fallow_output::InvalidThresholdOverrideFinding>,
     file_scores: &'a mut Vec<FileHealthScore>,
     hotspots: &'a mut Vec<HotspotEntry>,
     large_functions: &'a mut Vec<LargeFunctionEntry>,
@@ -391,19 +412,20 @@ struct GroupLists<'a> {
 /// Empty each list that the project report does not show. Runs after the
 /// counts and the vital signs, which read the full lists.
 fn omit_hidden_lists(sections: GroupListSections, lists: &mut GroupLists<'_>) {
-    if !sections.findings {
+    if !sections.contains(GroupListSections::FINDINGS) {
         lists.findings.clear();
+        lists.threshold_findings.clear();
     }
-    if !sections.file_scores {
+    if !sections.contains(GroupListSections::FILE_SCORES) {
         lists.file_scores.clear();
     }
-    if !sections.hotspots {
+    if !sections.contains(GroupListSections::HOTSPOTS) {
         lists.hotspots.clear();
     }
-    if !sections.large_functions {
+    if !sections.contains(GroupListSections::LARGE_FUNCTIONS) {
         lists.large_functions.clear();
     }
-    if !sections.targets {
+    if !sections.contains(GroupListSections::TARGETS) {
         lists.targets.clear();
     }
 }
@@ -442,9 +464,13 @@ fn compute_group_vital_signs(
         score_output: input.score_output,
         modules: input.modules,
         file_paths: input.file_paths,
-        needs_file_scores: input.needs_file_scores,
+        needs_file_scores: input
+            .flags
+            .contains(HealthGroupingInputFlags::NEEDS_FILE_SCORES),
         file_scores_slice: group_file_scores,
-        needs_hotspots: input.needs_hotspots,
+        needs_hotspots: input
+            .flags
+            .contains(HealthGroupingInputFlags::NEEDS_HOTSPOTS),
         hotspots: group_hotspots,
         total_files: paths.len(),
         subset,
@@ -460,16 +486,16 @@ fn apply_group_duplication_metrics(
     vital_signs: &mut VitalSigns,
     counts: &mut VitalSignsCounts,
 ) {
-    let Some(report) = input.dupes_report else {
+    let Some(report) = input.duplication_report else {
         return;
     };
     let stats = group_clone_coverage(report, paths).into_stats(
-        crate::duplicates::CorpusTotals {
+        crate::duplication::CorpusTotals {
             files: paths.len(),
             lines: total_lines_for_paths(input, paths),
             tokens: report.stats.total_tokens,
         },
-        crate::duplicates::CarriedCounters::default(),
+        crate::duplication::CarriedCounters::default(),
     );
     apply_duplication_metrics(vital_signs, counts, &stats);
 }
@@ -485,7 +511,7 @@ const MIN_CLONE_INSTANCES: usize = 2;
 /// group counts only its own instances, so it counts only its own lines. A
 /// clone that spans two groups thus lowers the score of each group, and the
 /// group `duplicated_lines` sum to the project value when the groups
-/// partition the files. `dupes --group-by` uses a different rule: it assigns
+/// partition the files. `duplication --group-by` uses a different rule: it assigns
 /// each clone group to the owner with the most instances.
 ///
 /// The `duplicated_tokens` of the result has no meaning for a health group.
@@ -493,8 +519,8 @@ const MIN_CLONE_INSTANCES: usize = 2;
 fn group_clone_coverage<'a>(
     report: &'a DuplicationReport,
     paths: &FxHashSet<PathBuf>,
-) -> crate::duplicates::CloneCoverage<'a> {
-    let mut coverage = crate::duplicates::CloneCoverage::default();
+) -> crate::duplication::CloneCoverage<'a> {
+    let mut coverage = crate::duplication::CloneCoverage::default();
     for group in &report.clone_groups {
         if group.instances.len() < MIN_CLONE_INSTANCES {
             continue;
@@ -684,7 +710,7 @@ fn absent_group_status(selection: &StoredSelection, key: &str) -> GroupTrendStat
 
 #[cfg(test)]
 mod tests {
-    use fallow_types::duplicates::{CloneGroup, CloneInstance};
+    use fallow_types::duplication::{CloneGroup, CloneInstance};
 
     use super::*;
 
@@ -771,13 +797,13 @@ mod tests {
             token_count: 40,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }
     }
 
     #[test]
     fn group_coverage_counts_only_the_lines_inside_the_group() {
-        use crate::duplicates::{CarriedCounters, CorpusTotals};
+        use crate::duplication::{CarriedCounters, CorpusTotals};
 
         let report = DuplicationReport {
             clone_groups: vec![clone_group(vec![
@@ -805,7 +831,7 @@ mod tests {
 
     #[test]
     fn group_coverage_merges_overlapping_clones_and_skips_single_instances() {
-        use crate::duplicates::{CarriedCounters, CorpusTotals};
+        use crate::duplication::{CarriedCounters, CorpusTotals};
 
         let report = DuplicationReport {
             clone_groups: vec![

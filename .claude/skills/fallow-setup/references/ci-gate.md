@@ -17,12 +17,12 @@ Start with the changed-code gate. `fallow audit` uses `--gate new-only` by defau
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: audit
 ```
 
-The Action installs the Fallow version that `package.json` names. To start in report-only mode, add `fail-on-issues: false`. Remove it when the team accepts the gate.
+The `version` input of the Action defaults to `^4`. The version in `package.json` does not select the CLI version. To start in report-only mode, add `report-only: true`. Remove it when the team accepts the gate.
 
 ## GitLab CI
 
@@ -36,7 +36,7 @@ fallow:
     FALLOW_COMMAND: "audit"
 ```
 
-Replace `<version>` with the installed Fallow version. When the runners cannot reach `raw.githubusercontent.com`, run `fallow ci-template gitlab --vendor` and include the vendored files locally.
+Replace `<version>` with the installed Fallow version. When the runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor` and include the vendored files locally.
 
 ## Other CI providers
 
@@ -55,7 +55,7 @@ A whole-project gate on an existing project often reports a large backlog on the
 ```bash
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
 fallow health --format json --quiet --save-baseline fallow-baselines/health.json
-fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json
+fallow duplication --format json --quiet --save-baseline fallow-baselines/duplication.json
 ```
 
-Commit the baseline files. Pass each file to the matching command with `--baseline <path>`. On bare `fallow`, `--baseline` holds the dead-code baseline only: pass the health and duplication files with `--health-baseline` and `--dupes-baseline`. The GitHub Action takes them as the `baseline`, `health-baseline` and `dupes-baseline` inputs, and the GitLab template as `FALLOW_BASELINE`, `FALLOW_HEALTH_BASELINE` and `FALLOW_DUPES_BASELINE`. `fallow audit` uses `--dead-code-baseline`, `--health-baseline`, and `--dupes-baseline` instead. `--fail-on-baseline-growth` makes a committed baseline shrink-only. After a fix, `fallow baselines prune` removes entries that match no current finding and tightens downgraded health severity buckets, so `--fail-on-stale-baseline` stays green. Point `baselines.deadCode`, `baselines.health` and `baselines.dupes` in the config at the files. Then every command reads its baseline without a flag, and one `fallow baselines prune` prunes all three. `--no-baseline` turns the config baselines off for one run. Tell the user how many findings the baseline contains, and suggest that the team removes them by category.
+Commit the baseline files. Pass each file to the matching command with `--baseline <path>`. On bare `fallow`, `--baseline` holds the dead-code baseline only: set `baselines.health` and `baselines.duplication` in the config for the other two files. The GitHub Action takes one baseline file as the `baseline` input, and the GitLab template as `FALLOW_BASELINE`. `fallow audit` uses `--dead-code-baseline`, `--health-baseline`, and `--duplication-baseline` instead. `--fail-on-baseline-growth` makes a committed baseline shrink-only. After a fix, `fallow config baselines prune` removes entries that match no current finding and tightens downgraded health severity buckets, so `--fail-on-stale-baseline` stays green. Point `baselines.dead_code`, `baselines.health` and `baselines.duplication` in the config at the files. Then every command reads its baseline without a flag, and one `fallow config baselines prune` prunes all three. `--no-baseline` turns the config baselines off for one run. Tell the user how many findings the baseline contains, and suggest that the team removes them by category.

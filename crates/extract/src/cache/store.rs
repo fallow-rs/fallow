@@ -107,7 +107,7 @@ pub(super) fn working_set_eviction_message(
 
 /// Cached module information stored on disk.
 ///
-/// Entries are keyed on the ROOT-RELATIVE, forward-slash-normalised path, and
+/// Keys are root-relative paths with directory separators written as `/`, and
 /// the root is recorded once in the header. Absolute keys made the blob
 /// unusable anywhere but the directory that wrote it: a container job, a
 /// matrix over roots, a GitLab shell executor, or a plain `cp -Rp` to a
@@ -515,20 +515,17 @@ impl CacheStore {
         LAST_WORKING_SET_EVICTED_COUNT.with(Cell::get)
     }
 
-    /// Key `path` the way entries are stored: root-relative where possible,
-    /// forward-slash normalised.
+    /// Use a root-relative key where possible. Convert Windows separators
+    /// to slashes, preserving literal backslashes on Unix.
     ///
     /// A path outside the root keeps its own normalised spelling. It is still
     /// stable within one root, which is all a lookup needs, and no root-
     /// relative spelling of it exists to prefer.
     fn key_for<'a>(&self, path: &'a Path) -> Cow<'a, str> {
-        if let Some(text) = path.to_str()
-            && !text.contains('\\')
-        {
-            return Cow::Borrowed(self.relative_key(text));
+        match normalized_path(path) {
+            Cow::Borrowed(text) => Cow::Borrowed(self.relative_key(text)),
+            Cow::Owned(text) => Cow::Owned(self.relative_key(&text).to_owned()),
         }
-        let text = path.to_string_lossy().replace('\\', "/");
-        Cow::Owned(self.relative_key(&text).to_owned())
     }
 
     fn relative_key<'a>(&self, text: &'a str) -> &'a str {
@@ -538,18 +535,6 @@ impl CacheStore {
         text.strip_prefix(&self.root)
             .and_then(|rest| rest.strip_prefix('/'))
             .unwrap_or(text)
-    }
-
-    /// Rebuild the absolute path an entry key refers to under the current root.
-    fn path_for_key(&self, key: &str) -> std::path::PathBuf {
-        if self.root.is_empty() {
-            return std::path::PathBuf::from(key);
-        }
-        let candidate = Path::new(key);
-        if candidate.is_absolute() {
-            return candidate.to_path_buf();
-        }
-        Path::new(&self.root).join(key)
     }
 
     /// Look up a cached module by path and content hash.
@@ -657,12 +642,8 @@ impl CacheStore {
     /// files, `--root` narrows to a subtree, and `ignorePatterns` differs per
     /// command. Evicting whatever the current scope did not walk meant one
     /// `--production` run threw away the entries for every test file, and the
-    /// next full run reparsed them from cold. Entries are keyed by absolute
-    /// path, so the check is one `symlink_metadata` per undiscovered entry
-    /// (`symlink_metadata`, not `metadata`, so a broken symlink still counts as
-    /// present rather than being evicted as missing). Size is not this
-    /// method's concern: `evict_lru_to_target` remains the only guard on how
-    /// large the blob may grow.
+    /// next full run reparsed them from cold. A broken symlink also counts
+    /// as present, so the existence check uses `symlink_metadata`.
     pub fn retain_paths(&mut self, files: &[fallow_types::discover::DiscoveredFile]) -> bool {
         use rustc_hash::FxHashSet;
         let current_keys: FxHashSet<String> = files
@@ -670,22 +651,30 @@ impl CacheStore {
             .map(|f| self.key_for(&f.path).into_owned())
             .collect();
         let before = self.entries.len();
-        let retained: FxHashSet<String> = self
-            .entries
-            .keys()
-            .filter(|key| {
-                current_keys.contains(*key)
-                    || std::fs::symlink_metadata(self.path_for_key(key)).is_ok()
-            })
-            .cloned()
-            .collect();
-        self.entries.retain(|key, _| retained.contains(key));
+        let root = Path::new(&self.root);
         let now = super::conversion::current_unix_seconds();
-        for key in &current_keys {
-            if let Some(entry) = self.entries.get_mut(key) {
+        let mut folded = None;
+        self.entries.retain(|key, entry| {
+            if current_keys.contains(key) {
                 entry.last_seen_secs = now;
+                return true;
             }
-        }
+            let path = root.join(key);
+            if std::fs::symlink_metadata(&path).is_err() {
+                return false;
+            }
+            // On case-insensitive volumes the old spelling still resolves
+            // after a rename. Check the directory only for possible aliases.
+            let spellings = folded.get_or_insert_with(|| {
+                current_keys
+                    .iter()
+                    .map(|k| (k.to_lowercase(), k))
+                    .collect::<FxHashMap<_, _>>()
+            });
+            spellings
+                .get(&key.to_lowercase())
+                .is_none_or(|current| has_exact_spelling(&path, &root.join(current)))
+        });
         self.entries.len() != before
     }
 
@@ -787,15 +776,39 @@ pub(super) fn estimated_eviction_budget(
     budget.min(usize::MAX as u128) as usize
 }
 
+// Distinct files can differ only in case on a case-sensitive volume.
+// Keep the cached spelling if both names exist or the directory is unreadable.
+fn has_exact_spelling(path: &Path, current: &Path) -> bool {
+    path.ancestors().zip(current.ancestors()).all(|(old, new)| {
+        let (Some(name), Some(parent)) = (old.file_name(), old.parent()) else {
+            return true;
+        };
+        new.file_name() == Some(name)
+            || std::fs::read_dir(parent).map_or(true, |mut entries| {
+                entries.any(|entry| entry.map_or(true, |entry| entry.file_name() == name))
+            })
+    })
+}
+
+// A backslash is an ordinary filename character on Unix (#6825).
+fn normalized_path(path: &Path) -> Cow<'_, str> {
+    let text = path.to_string_lossy();
+    if cfg!(windows) && text.contains('\\') {
+        Cow::Owned(text.replace('\\', "/"))
+    } else {
+        text
+    }
+}
+
 /// Normalise a project root for storage and prefix stripping: forward slashes,
 /// no trailing separator. An empty root disables stripping, which is what a
 /// default-constructed store gets.
 fn normalise_root(root: &Path) -> String {
-    let text = root.to_string_lossy().replace('\\', "/");
-    match text.strip_suffix('/') {
-        Some(trimmed) => trimmed.to_owned(),
-        None => text,
+    let mut text = normalized_path(root).into_owned();
+    if text.ends_with('/') {
+        text.pop();
     }
+    text
 }
 
 impl Default for CacheStore {

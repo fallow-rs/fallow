@@ -47,6 +47,14 @@ pub fn generate(template: Template, seed: u64) -> Project {
         ),
     );
 
+    // No pattern declares these packages, so each one gives a diagnostic.
+    for tool in ["lint", "build-info", "release"] {
+        project.file(
+            format!("tools/{tool}/package.json"),
+            format!(r#"{{"name":"{tool}","private":true}}"#),
+        );
+    }
+
     for lib in 0..libs {
         library(&mut project, &mut rng, lib, libs);
     }
@@ -201,7 +209,7 @@ fn complex_function(name: &str, count: usize) -> String {
     body
 }
 
-/// The same block in each library, so `dupes` reports one clone group.
+/// The same block in each library, so `duplication` reports one clone group.
 fn duplicated_block(lib: usize) -> String {
     format!(
         "export function copy{lib}(items: number[]): number {{\n  let sum = 0;\n  for (const item of items) {{\n    if (item % 2 === 0) {{\n      sum += item * 3;\n    }} else {{\n      sum -= item + 7;\n    }}\n    if (sum > 1000) {{\n      sum = sum % 997;\n    }}\n  }}\n  const scaled = sum * 11 + items.length;\n  return scaled > 0 ? scaled : -scaled;\n}}\n"

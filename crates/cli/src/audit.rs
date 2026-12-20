@@ -3,27 +3,29 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use fallow_config::{AuditGate, AuditWorsened, OutputFormat, PlannedAnalysis, WorkspaceDiagnostic};
+use fallow_config::{AuditGate, AuditWorsened, OutputFormat, WorkspaceDiagnostic};
 use fallow_engine::resolved_run::ResolvedRun;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub use fallow_api::{AuditAttribution, AuditSummary, AuditVerdict};
+pub use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 #[cfg(test)]
 use crate::base_worktree::git_rev_parse;
 use crate::base_worktree::{BaseWorktree, sweep_reusable_caches_for_audit};
 use crate::check::CheckResult;
-use crate::dupes::DupesResult;
+use crate::duplication::DuplicationResult;
 use crate::error::emit_input_error;
 use crate::exit_codes::exit_invalid_input;
 use crate::health::HealthResult;
 
-pub use fallow_api::audit_run::{AuditKeySnapshot, DupeDemotionDiffSource, branching_keys};
+pub use fallow_engine::audit::audit_run::{
+    AuditKeySnapshot, DupeDemotionDiffSource, branching_keys,
+};
 
 /// Full audit result containing verdict, summary, and sub-results.
 pub struct AuditResult {
     pub verdict: AuditVerdict,
-    /// The switch of `--fail-on-warnings` when it turned a `warn` verdict into `fail`.
+    /// The switch of `--fail-on-findings` when it turned a `warn` verdict into `fail`.
     pub failed_on_warnings: Option<&'static str>,
     /// The `guardrail-weakening` gate. `None` when no flag or config key
     /// armed it.
@@ -55,13 +57,13 @@ pub struct AuditResult {
     /// Abbreviated merge base of `base_ref` and `HEAD`, where the compared range
     /// starts. Not serialized; only the scope line prints it.
     pub base_sha: Option<String>,
-    /// See [`base_ref::shallow_clone_base_is_head`].
+    /// See [`fallow_engine::repo_refs::ResolvedAuditBase::is_head_of_shallow_clone`].
     pub shallow_clone_without_base: bool,
     pub head_sha: Option<String>,
     pub output: OutputFormat,
     pub performance: bool,
     pub check: Option<CheckResult>,
-    pub dupes: Option<DupesResult>,
+    pub duplication: Option<DuplicationResult>,
     pub health: Option<HealthResult>,
     pub elapsed: Duration,
     /// Review-brief data, populated only on the brief path. The deltas are
@@ -69,21 +71,21 @@ pub struct AuditResult {
     /// computed from git over the changed files. `None` off the brief path.
     pub review_deltas: Option<crate::audit_brief::ReviewDeltas>,
     pub weakening_signals: Vec<weakening::WeakeningSignal>,
-    /// Diff-risk findings of the audit rules (`weakened-tests`,
+    /// Diff-risk findings of the audit rules (`weakened-test`,
     /// `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
     /// `added-dependency`). Computed on every audit, not only the brief path.
     pub diff_risk: fallow_output::DiffRiskReport,
     /// New workspace packages and new internal workspace dependencies of the
     /// change. Advisory, computed on every audit from the changed manifests.
     pub workspace_changes: fallow_output::WorkspaceChangesReport,
-    pub routing: Option<routing::RoutingFacts>,
+    pub routing: Option<fallow_output::RoutingFacts>,
     /// Owner-group reach of the change, computed from the CODEOWNERS file.
     /// Populated only on the brief path when a CODEOWNERS file exists.
     pub ownership: Option<fallow_output::OwnershipFacts>,
     /// Decision surface (the apex): the ranked, capped, signal_id-anchored set
     /// of consequential structural decisions, each framed as a judgment question.
     /// Populated only on the brief path; `None` otherwise.
-    pub decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
+    pub decision_surface: Option<fallow_output::DecisionSurface>,
     /// Deterministic graph-snapshot hash: a stable hash of the relevant HEAD
     /// graph + diff state (the six key sets plus the resolved base ref + head
     /// sha). Pinned into the walkthrough guide digest so a stale agent JSON
@@ -105,48 +107,97 @@ pub struct AuditResult {
     pub critical_entries: Option<fallow_output::CriticalEntriesReport>,
 }
 
+impl AuditResult {
+    /// The metadata of the type-aware pass, when this run executed one.
+    pub fn type_aware_meta(&self) -> Option<&fallow_types::envelope::TypeAwareMeta> {
+        self.check.as_ref()?.type_aware_meta.as_ref()
+    }
+}
+
+fallow_types::flag_set! {
+    /// Flags for [`AuditOptions`].
+    pub(crate) struct AuditFlags {
+        NO_CACHE,
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        PRODUCTION,
+        EXPLAIN,
+        EXPLAIN_SKIPPED,
+        PERFORMANCE,
+        /// Whether `--fail-on-stale-baseline` was passed.
+        ///
+        /// The gate itself cannot fire here: audit analyzes the files that changed
+        /// against its base ref, so every sub-pass is change-scoped and a
+        /// whole-project baseline would look stale for reasons that are not rot.
+        /// Audit reads the flag only to say so once, in
+        /// `notes::note_stale_baseline_gate_inert`, instead of accepting it silently.
+        FAIL_ON_STALE_BASELINE,
+        /// The file-length check (`health.maxFileLines`) is on in the config.
+        FILE_LINES_CHECK,
+        /// Gate complexity findings in test files (`audit.gateTestFiles`).
+        GATE_TEST_FILES,
+        /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
+        INCLUDE_ENTRY_EXPORTS,
+        /// Keep the export and member findings of unused files (`--show-cascade`).
+        SHOW_CASCADE,
+        /// `--fail-on-parse-error`, forwarded to the dead-code and health
+        /// sub-passes. The audit applies the `parse-error` gate once over both.
+        FAIL_ON_PARSE_ERROR,
+        /// Run styling analytics (CSS + CSS-in-JS) in the health sub-pass so styling
+        /// signals surface in the audit output. Default on; `--no-css` disables.
+        /// Descriptive + verdict-neutral (never affects the audit verdict / exit code).
+        CSS,
+        /// Run the project-wide CSS pass and narrow cross-file findings back to
+        /// changed anchors. Default on for audit; `--no-css-deep` disables.
+        CSS_DEEP,
+        /// Render the deterministic, always-exit-0 review brief (`fallow audit
+        /// --brief` / `fallow audit --brief`) instead of the gating audit report. The
+        /// audit analysis still runs and the verdict is still computed and carried
+        /// informationally; it just never drives the exit code on this path.
+        BRIEF,
+        /// Emit the agent-contract walkthrough GUIDE (digest + schema + graph-
+        /// snapshot pin) instead of the brief body. Implies `brief`. Always exit 0.
+        WALKTHROUGH_GUIDE,
+        /// Render the existing walkthrough guide as a staged human or markdown tour.
+        /// Implies `brief`. Always exit 0.
+        WALKTHROUGH,
+        /// Expand the Cleared panel in the human or markdown walkthrough tour.
+        SHOW_CLEARED,
+        /// Expand the de-prioritized units in the human focus map ("show me what
+        /// you de-prioritized"). The `deprioritized` list is ALWAYS in the JSON
+        /// regardless; this only re-expands the human render (collapse-by-default).
+        /// Only consulted on the brief path.
+        SHOW_DEPRIORITIZED,
+    }
+}
+
 pub struct AuditOptions<'a> {
     pub root: &'a std::path::Path,
     pub config_path: &'a Option<std::path::PathBuf>,
     pub cache_dir: &'a std::path::Path,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub(crate) flags: AuditFlags,
     pub threads: usize,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
     pub changed_since: Option<&'a str>,
-    pub production: bool,
     pub production_dead_code: Option<bool>,
     pub production_health: Option<bool>,
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
     pub workspace: Option<&'a [String]>,
     pub changed_workspaces: Option<&'a str>,
-    pub explain: bool,
-    pub explain_skipped: bool,
-    pub performance: bool,
     pub group_by: Option<crate::GroupBy>,
     /// Baseline file for dead-code analysis (as produced by `fallow dead-code --save-baseline`).
     pub dead_code_baseline: Option<&'a std::path::Path>,
     /// Baseline file for health analysis (as produced by `fallow health --save-baseline`).
     pub health_baseline: Option<&'a std::path::Path>,
-    /// Baseline file for duplication analysis (as produced by `fallow dupes --save-baseline`).
-    pub dupes_baseline: Option<&'a std::path::Path>,
+    /// Baseline file for duplication analysis (as produced by `fallow duplication --save-baseline`).
+    pub duplication_baseline: Option<&'a std::path::Path>,
     /// How the health baseline is matched against current findings.
     pub health_baseline_mode: fallow_engine::baseline::HealthBaselineMode,
-    /// Whether `--fail-on-stale-baseline` was passed.
-    ///
-    /// The gate itself cannot fire here: audit analyzes the files that changed
-    /// against its base ref, so every sub-pass is change-scoped and a
-    /// whole-project baseline would look stale for reasons that are not rot.
-    /// Audit reads the flag only to say so once, in
-    /// `notes::note_stale_baseline_gate_inert`, instead of accepting it silently.
-    pub fail_on_stale_baseline: bool,
     /// Maximum CRAP score threshold (overrides `health.maxCrap` from config).
     /// Functions meeting or exceeding this score cause audit to fail.
     pub max_crap: Option<f64>,
-    /// The file-length check (`health.maxFileLines`) is on in the config.
-    pub file_lines_check: bool,
     /// Istanbul or raw V8 coverage input for accurate CRAP scoring in the health sub-pass.
     pub coverage: Option<&'a std::path::Path>,
     /// Prefix to strip from Istanbul source paths before rebasing to `root`.
@@ -156,30 +207,14 @@ pub struct AuditOptions<'a> {
     /// (`--worsened` / `audit.worsened`).
     pub worsened: AuditWorsened,
     /// Fail the verdict on a counted `warn` finding
-    /// (`--fail-on-warnings` / `audit.failOnWarnings`).
-    pub fail_on_warnings: FailOnWarnings,
+    /// (`--fail-on-findings` / `audit.failOnFindings`).
+    pub fail_on_findings: FailOnFindings,
     /// The weakening kinds that fail the run
     /// (`--fail-on-weakening` / `audit.failOnWeakening`). Off on the brief.
     pub fail_on_weakening: WeakeningGate,
-    /// Gate complexity findings in test files (`audit.gateTestFiles`).
-    pub gate_test_files: bool,
-    /// Report unused exports in entry files (forwarded to the dead-code sub-pass).
-    pub include_entry_exports: bool,
-    /// Keep the export and member findings of unused files (`--show-cascade`).
-    pub show_cascade: bool,
-    /// `--fail-on-parse-error`, forwarded to the dead-code and health
-    /// sub-passes. The audit applies the `parse-error` gate once over both.
-    pub fail_on_parse_error: bool,
-    /// The sub-analyses to run on head and base, from `--only`, `--skip` and
+    /// The sub-analyses to run on head and base, from `--only-analyses`, `--skip-analyses` and
     /// the `audit.*` config. The brief path always runs all of them.
     pub analyses: AuditAnalysisSelection,
-    /// Run styling analytics (CSS + CSS-in-JS) in the health sub-pass so styling
-    /// signals surface in the audit output. Default on; `--no-css` disables.
-    /// Descriptive + verdict-neutral (never affects the audit verdict / exit code).
-    pub css: bool,
-    /// Run the project-wide CSS pass and narrow cross-file findings back to
-    /// changed anchors. Default on for audit; `--no-css-deep` disables.
-    pub css_deep: bool,
     /// Runtime coverage input (V8 directory, V8 JSON, or
     /// Istanbul coverage map). Forwarded into the embedded health pass so
     /// audit surfaces the `hot-path-touched` verdict alongside dead-code
@@ -190,34 +225,16 @@ pub struct AuditOptions<'a> {
     pub min_invocations_hot: u64,
     /// Parsed `--mutation-report` file for the brief. `None`: not measured.
     pub mutation_report: Option<&'a crate::audit_focus::mutation::AuditMutationReport>,
-    /// Render the deterministic, always-exit-0 review brief (`fallow audit
-    /// --brief` / `fallow review`) instead of the gating audit report. The
-    /// audit analysis still runs and the verdict is still computed and carried
-    /// informationally; it just never drives the exit code on this path.
-    pub brief: bool,
     /// Decision-surface cap (the working-memory limit). Default 4; clamped to
     /// [3, 5] (4 plus or minus 1) by the extractor. Only consulted on the brief
     /// path.
     pub max_decisions: usize,
-    /// Emit the agent-contract walkthrough GUIDE (digest + schema + graph-
-    /// snapshot pin) instead of the brief body. Implies `brief`. Always exit 0.
-    pub walkthrough_guide: bool,
-    /// Render the existing walkthrough guide as a staged human or markdown tour.
-    /// Implies `brief`. Always exit 0.
-    pub walkthrough: bool,
     /// Changed files to record as viewed in the local walkthrough state ledger
     /// before rendering the tour. Empty off the walkthrough path.
     pub mark_viewed: &'a [std::path::PathBuf],
-    /// Expand the Cleared panel in the human or markdown walkthrough tour.
-    pub show_cleared: bool,
     /// Path to an agent's judgment JSON to POST-VALIDATE against the live
     /// graph. Implies `brief`. Always exit 0. `None` off the walkthrough path.
     pub walkthrough_file: Option<&'a std::path::Path>,
-    /// Expand the de-prioritized units in the human focus map ("show me what
-    /// you de-prioritized"). The `deprioritized` list is ALWAYS in the JSON
-    /// regardless; this only re-expands the human render (collapse-by-default).
-    /// Only consulted on the brief path.
-    pub show_deprioritized: bool,
     /// Positional `[PATH]` scope: root-joined absolute file or directory inside
     /// the root. Narrows the changed-file universe before base focus, head
     /// analyses, attribution, and verdict, so the whole audit reads as the
@@ -228,16 +245,16 @@ pub struct AuditOptions<'a> {
     pub critical_entries: &'a [String],
 }
 
-#[path = "audit_fail_on_warnings.rs"]
-mod fail_on_warnings;
-pub use fail_on_warnings::FailOnWarnings;
+#[path = "audit_fail_on_findings.rs"]
+mod fail_on_findings;
+pub use fail_on_findings::FailOnFindings;
 #[path = "audit_empty_result.rs"]
 mod empty_result;
 use empty_result::empty_audit_result;
 
 #[path = "audit_selection.rs"]
 mod selection;
-pub use selection::AuditAnalysisSelection;
+pub use selection::{AuditAnalysisSelection, AuditAnalysisSelectionFlags};
 
 #[derive(Clone, Copy, Default)]
 pub struct AuditTypeAwareOptions<'a> {
@@ -283,7 +300,7 @@ mod snapshot_hash;
 #[path = "audit_test_fixture.rs"]
 pub mod test_fixture;
 
-use base_ref::resolve_base_ref;
+use base_ref::{audit_changed_files, resolve_base_ref};
 pub use cache::sweep_base_snapshot_cache;
 #[cfg(test)]
 use cache::{
@@ -295,7 +312,7 @@ use cache::{
     AuditBaseSnapshotCacheKey, audit_base_snapshot_cache_key, audit_ignore_workspaces,
     audit_workspace_patterns, load_cached_base_snapshot, save_cached_base_snapshot, sorted_keys,
 };
-use fallow_api::audit_run::{AuditShas, RepositoryAudit, RepositoryOutcome};
+use fallow_engine::repo_refs::short_head_sha;
 use snapshot_hash::compute_graph_snapshot_hash;
 
 #[cfg(test)]
@@ -310,7 +327,7 @@ use crate::base_worktree::{
     reusable_worktree_sha_path, sweep_orphan_audit_worktrees_in,
 };
 
-pub use fallow_api::audit_keys as keys;
+pub use fallow_engine::audit::audit_keys as keys;
 
 #[path = "audit_backend.rs"]
 mod backend;
@@ -337,10 +354,10 @@ mod base_run;
 use base_run::BaseRunInputs;
 #[path = "audit_dead_code.rs"]
 mod dead_code;
-use dead_code::{CheckPass, run_audit_check_and_dupes, validate_audit_type_aware_options};
+use dead_code::{CheckPass, run_audit_check_and_duplication, validate_audit_type_aware_options};
 #[path = "audit_in_memory_base.rs"]
 mod in_memory_base;
-use in_memory_base::run_audit_head_analyses;
+use in_memory_base::{HeadPass, run_audit_head_analyses};
 #[path = "audit_runs.rs"]
 pub mod runs;
 
@@ -350,14 +367,18 @@ pub mod manifest_deltas;
 pub mod routing;
 
 use crate::report::ci::diff_filter::shared_diff;
-use fallow_api::audit_run::{
-    AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
-    BaseCheckout, DeadCodeView, SharedDiff,
+use fallow_engine::audit::audit_run::{
+    AuditAnalyses, AuditAnalysesView, AuditManifestDeltas, AuditRun, AuditRunInput, BaseCheckout,
+    DeadCodeView, SharedDiff,
 };
 
-struct HeadAnalyses {
+// Move one pointer through each audit branch and Rayon join. Moving the
+// reports by value generates long sequences of stack loads and stores.
+type HeadAnalyses = Box<AuditReports>;
+
+struct AuditReports {
     check: Option<CheckResult>,
-    dupes: Option<DupesResult>,
+    duplication: Option<DuplicationResult>,
     health: Option<HealthResult>,
     /// The HEAD diff evidence of the brief pass, which the brief data reuses.
     brief_diff_evidence: Option<BriefDiffEvidence>,
@@ -369,7 +390,7 @@ impl AuditAnalyses for HeadAnalyses {
     fn view(&self) -> AuditAnalysesView<'_> {
         let mut view = analyses_view(
             self.check.as_ref(),
-            self.dupes.as_ref(),
+            self.duplication.as_ref(),
             self.health.as_ref(),
         );
         if let Some(dead_code) = view.dead_code.as_mut() {
@@ -380,6 +401,14 @@ impl AuditAnalyses for HeadAnalyses {
 
     fn dead_code_results_mut(&mut self) -> Option<&mut fallow_types::results::AnalysisResults> {
         self.check.as_mut().map(|check| &mut check.results)
+    }
+
+    fn range_marker_problems_mut(
+        &mut self,
+    ) -> &mut [fallow_types::duplication::RangeMarkerFinding] {
+        self.duplication.as_mut().map_or(&mut [], |d| {
+            &mut std::sync::Arc::make_mut(&mut d.report).range_marker_problems
+        })
     }
 
     fn health_report_mut(&mut self) -> Option<&mut fallow_output::HealthReport> {
@@ -406,7 +435,7 @@ impl AuditAnalyses for HeadAnalyses {
 /// The audit view of the CLI analysis results.
 fn analyses_view<'a>(
     check: Option<&'a CheckResult>,
-    dupes: Option<&'a DupesResult>,
+    duplication: Option<&'a DuplicationResult>,
     health: Option<&'a HealthResult>,
 ) -> AuditAnalysesView<'a> {
     AuditAnalysesView {
@@ -424,7 +453,7 @@ fn analyses_view<'a>(
             unscoped_keys: check.unscoped_base_keys.as_ref(),
             critical_entries: check.critical_entries.as_ref(),
         }),
-        duplication: dupes.map(DupesResult::audit_view),
+        duplication: duplication.map(DuplicationResult::audit_view),
         health: health.map(HealthResult::audit_view),
     }
 }
@@ -435,10 +464,8 @@ impl BaseCheckout for BaseWorktree {
     }
 }
 
-/// The CLI runners of `fallow audit`: `execute_check`, `execute_dupes` and
-/// `execute_health_in`, with baselines, type-aware analysis, runtime coverage,
-/// the reusable base worktree and the base-snapshot cache.
-struct CliAuditBackend<'a> {
+/// Retained reports, base cache and worktree inputs for a CLI audit.
+struct AuditArtifacts<'a> {
     opts: &'a AuditOptions<'a>,
     /// The resolved run of the head side.
     head: &'a ResolvedRun,
@@ -448,17 +475,18 @@ struct CliAuditBackend<'a> {
     host_root: &'a Path,
     type_aware: AuditTypeAwareOptions<'a>,
     base_ref: &'a str,
-    /// Loaded on first use, so an audit without changes reads no config.
-    workspace_patterns: OnceLock<Vec<String>>,
     /// Resolved on first use, so an audit without changes reads no config.
     base_run: OnceLock<BaseRunInputs>,
 }
 
-impl CliAuditBackend<'_> {
+impl AuditArtifacts<'_> {
     /// The `workspaces.patterns` that the base checkout and its cache key use.
     fn config_workspace_patterns(&self) -> &[String] {
-        self.workspace_patterns
-            .get_or_init(|| audit_workspace_patterns(self.opts))
+        self.head
+            .config()
+            .workspaces
+            .as_ref()
+            .map_or(&[][..], |settings| &settings.patterns)
     }
 
     fn base_run(&self) -> &BaseRunInputs {
@@ -489,7 +517,7 @@ fn run_audit_base_analyses(
     head: &ResolvedRun,
     type_aware: AuditTypeAwareOptions<'_>,
     roots: BaseAnalysisRoots<'_>,
-    focus: Option<&FxHashSet<PathBuf>>,
+    side: fallow_engine::programmatic::AuditPass<'_>,
 ) -> Result<HeadAnalyses, ExitCode> {
     let base_root = roots.base;
     // The head and base passes run at the same time, so the base pass gets
@@ -497,23 +525,27 @@ fn run_audit_base_analyses(
     let base_cache_dir = worktree_cache::cache_dir(base_root);
     let _base_parse_cache = worktree_cache::lend_to_base(opts, roots.host, base_root);
     let base_opts = base_run.options(opts, base_root, &base_run.config_path, &base_cache_dir);
-    let run = runs::worktree_run(head, base_root, opts, "--base")?;
-    let share_dead_code_parse_with_health =
-        opts.analyses.health && run.production_modes().dead_code_matches_health();
+    let run = side.run;
+    let focus = side.files.focus();
+    let share_dead_code_parse_with_health = side
+        .plan
+        .contains(fallow_engine::programmatic::CombinedPlan::SHARE_HEALTH);
     let pass = CheckPass {
-        run: &run,
+        run,
         changed_since: None,
         changed_files: focus,
-        retain_modules_for_health: share_dead_code_parse_with_health || opts.brief,
-        public_api_signatures: opts.brief,
+        retain_modules_for_health: share_dead_code_parse_with_health
+            || opts.flags.contains(AuditFlags::BRIEF),
+        public_api_signatures: opts.flags.contains(AuditFlags::BRIEF),
         snapshot: fallow_config::AnalysisSnapshot::Base,
         handover: crate::check::RunHandover::default(),
-        delta_dupes: None,
+        delta_duplication: None,
     };
-    let (mut check, dupes) = run_audit_check_and_dupes(&base_opts, type_aware, pass, true)?;
+    let (mut check, duplication) =
+        run_audit_check_and_duplication(&base_opts, type_aware, pass, side.plan)?;
     // The public-export set of the base graph is brief-only. The pass keeps
     // the graph for it, as the base options turn the brief off.
-    if opts.brief
+    if opts.flags.contains(AuditFlags::BRIEF)
         && let Some(check) = check.as_mut()
     {
         check.public_api_keys = Some(review_deltas::public_api_keys_from_check(
@@ -532,7 +564,7 @@ fn run_audit_base_analyses(
     } else {
         None
     };
-    let health = run_audit_health(&base_opts, &run, None, None, shared_parse, true)?;
+    let health = run_audit_health(&base_opts, run, None, None, shared_parse, true)?;
     if let Some(check) = check.as_mut() {
         check.shared_parse = None;
     }
@@ -547,13 +579,13 @@ fn run_audit_base_analyses(
             focus,
             base_check: check.as_ref(),
         });
-    Ok(HeadAnalyses {
+    Ok(Box::new(AuditReports {
         check,
-        dupes,
+        duplication,
         health,
         brief_diff_evidence: None,
         own_config_unused_code,
-    })
+    }))
 }
 
 struct AuditResultParts {
@@ -575,16 +607,16 @@ struct AuditResultParts {
     output: OutputFormat,
     performance: bool,
     check: Option<CheckResult>,
-    dupes: Option<DupesResult>,
+    duplication: Option<DuplicationResult>,
     health: Option<HealthResult>,
     elapsed: Duration,
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
     weakening_signals: Vec<weakening::WeakeningSignal>,
     diff_risk: fallow_output::DiffRiskReport,
     workspace_changes: fallow_output::WorkspaceChangesReport,
-    routing: Option<routing::RoutingFacts>,
+    routing: Option<fallow_output::RoutingFacts>,
     ownership: Option<fallow_output::OwnershipFacts>,
-    decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
+    decision_surface: Option<fallow_output::DecisionSurface>,
     graph_snapshot_hash: Option<String>,
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
@@ -595,9 +627,9 @@ struct AuditResultParts {
 struct AuditBriefData {
     review_deltas: Option<crate::audit_brief::ReviewDeltas>,
     weakening_signals: Vec<weakening::WeakeningSignal>,
-    routing: Option<routing::RoutingFacts>,
+    routing: Option<fallow_output::RoutingFacts>,
     ownership: Option<fallow_output::OwnershipFacts>,
-    decision_surface: Option<crate::audit_decision_surface::DecisionSurface>,
+    decision_surface: Option<fallow_output::DecisionSurface>,
     graph_snapshot_hash: Option<String>,
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
@@ -607,7 +639,7 @@ struct AuditBriefDataInput<'a> {
     opts: &'a AuditOptions<'a>,
     rule_packs: Option<&'a fallow_config::ResolvedConfig>,
     check: Option<&'a CheckResult>,
-    dupes: Option<&'a DupesResult>,
+    duplication: Option<&'a DuplicationResult>,
     health: Option<&'a HealthResult>,
     base_snapshot: Option<&'a AuditKeySnapshot>,
     changed_files: &'a FxHashSet<PathBuf>,
@@ -668,24 +700,11 @@ fn compute_brief_impact_closure(
     fallow_engine::module_graph::impact_closure_for_changed_paths(graph, root, changed_files)
 }
 
-/// Scope note on every co-change gap fact.
-const CO_CHANGE_GAP_NOTE: &str = "history evidence, not a proof that the partner must change";
-
-/// Compute the co-change gaps for the review brief: changed files whose
-/// hidden change-coupling partner is not in the diff.
-///
-/// Reads the churn pass on `check.brief_churn`, which routing also reads, and
-/// the retained graph for the static edges. Applies `health.ignore` and the
-/// workspace filter like the `change_coupling` health section. Empty off the
-/// brief path, without a commit history, and on a shallow clone, whose
-/// history cannot show coupling.
 fn compute_brief_co_change_gaps(
     opts: &AuditOptions<'_>,
     check: &CheckResult,
     changed_files: &FxHashSet<PathBuf>,
 ) -> Vec<fallow_output::CoChangeGapFact> {
-    use fallow_engine::change_coupling as coupling;
-
     let root = opts.root;
     let Some(graph) = check
         .shared_parse
@@ -695,15 +714,6 @@ fn compute_brief_co_change_gaps(
     else {
         return Vec::new();
     };
-    let Some(churn) = check.brief_churn.as_ref() else {
-        return Vec::new();
-    };
-    if churn.shallow_clone {
-        return Vec::new();
-    }
-    let links = coupling::StaticLinkIndex::from_retained_graph(graph);
-    let settings = coupling::ChangeCouplingSettings::from(&check.config.health.change_coupling);
-    let mut analysis = coupling::analyze_change_history(&churn.commits, &links, &settings);
     // The check already reported an invalid workspace selection.
     let ws_roots = fallow_engine::workspace_scope::resolve_workspace_scope(
         root,
@@ -714,32 +724,14 @@ fn compute_brief_co_change_gaps(
     )
     .ok()
     .flatten();
-    let ignore_set = coupling::health_ignore_set(&check.config.health.ignore);
-    let scope = coupling::PairScope {
+    fallow_engine::programmatic::brief::co_change_gaps(
         root,
-        ignore_set: &ignore_set,
-        ws_roots: ws_roots.as_ref(),
-        diff_index: None,
-    };
-    analysis
-        .hidden_pairs
-        .retain(|pair| scope.contains(&pair.path_a, &pair.path_b));
-    let relative = |path: &std::path::Path| {
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
-    };
-    coupling::co_change_gaps(&analysis, changed_files)
-        .into_iter()
-        .map(|gap| fallow_output::CoChangeGapFact {
-            changed_file: relative(&gap.changed),
-            partner_file: relative(&gap.partner),
-            shared_revisions: gap.shared_revisions,
-            degree: gap.degree,
-            note: CO_CHANGE_GAP_NOTE.to_owned(),
-        })
-        .collect()
+        &check.config,
+        Some(graph),
+        check.brief_churn.as_ref(),
+        ws_roots.as_ref(),
+        changed_files,
+    )
 }
 
 /// Compute the partition + order for the review brief's stage 2 from the
@@ -866,38 +858,47 @@ fn compute_brief_test_reach(
 /// diff. The brief labels an export `new` only when its name is not among
 /// them. A renamed file is read at its path before the rename. `None` when
 /// the project has no tests, because the brief then lists no rows.
-fn compute_brief_test_reach_base_exports(
-    root: &std::path::Path,
-    base_ref: &str,
-    reach: &fallow_engine::module_graph::TestReachPaths,
-    diff_index: &fallow_output::DiffIndex,
-) -> Option<FxHashMap<String, FxHashSet<String>>> {
-    if !reach.has_tests {
-        return None;
-    }
-    let mut files: Vec<(String, String)> = Vec::new();
-    for export in &reach.exports {
-        // The rows keep the file order of the graph, so the rows of one file
-        // are adjacent.
-        if files.last().is_some_and(|(head, _)| *head == export.file) {
-            continue;
-        }
-        let base = diff_index
-            .old_path_for_root_relative(&export.file)
-            .map_or_else(|| export.file.clone(), std::borrow::Cow::into_owned);
-        files.push((export.file.clone(), base));
-    }
-    Some(fallow_api::audit_run::export_names_at_base(
-        root, base_ref, &files,
-    ))
-}
+use fallow_engine::programmatic::brief::compute_brief_test_reach_base_exports;
 
-/// Run the audit pipeline: resolve base ref, run analyses, compute verdict.
 /// Run the audit of `opts` with the run that its options resolve.
 #[cfg(test)]
 fn execute_audit(opts: &AuditOptions<'_>) -> Result<AuditResult, ExitCode> {
     let head = runs::options_run(opts)?;
-    execute_audit_for_host(opts, AuditTypeAwareOptions::default(), opts.root, &head)
+    fallow_engine::thread_pool::in_audit_pool(|| {
+        execute_audit_for_host(opts, AuditTypeAwareOptions::default(), opts.root, &head)
+    })
+}
+
+/// An empty diff skips all analysis passes. Check the requested inputs
+/// here because those passes normally read the baseline sections.
+fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCode> {
+    use fallow_engine::baseline::{BaselineFile, BaselineKind};
+
+    for (kind, path) in [
+        (BaselineKind::DeadCode, opts.dead_code_baseline),
+        (BaselineKind::Health, opts.health_baseline),
+        (BaselineKind::Duplication, opts.duplication_baseline),
+    ] {
+        let Some(path) = path else { continue };
+        let content =
+            fallow_engine::saved_file::read_saved_file(opts.root, path).map_err(|error| {
+                emit_input_error(&format!("failed to read baseline: {error}"), opts.output)
+            })?;
+        let file =
+            BaselineFile::parse(&content).map_err(|error| emit_input_error(&error, opts.output))?;
+        let present = match kind {
+            BaselineKind::DeadCode => file.dead_code.is_some(),
+            BaselineKind::Health => file.health.is_some(),
+            BaselineKind::Duplication => file.duplication.is_some(),
+        };
+        if !present {
+            return Err(emit_input_error(
+                &format!("no {} section in the baseline", kind.as_str()),
+                opts.output,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Run the audit of `opts.root` with the resolved run `head`. `host_root` is
@@ -911,66 +912,61 @@ fn execute_audit_for_host(
 ) -> Result<AuditResult, ExitCode> {
     let _single_error = crate::error::SingleError::start();
     // The base cache stores the installed files that the run reads.
-    let _installed_reads =
-        (!opts.no_cache).then(fallow_engine::installed_reads::InstalledReadRecording::start);
+    let _installed_reads = (!opts.flags.contains(AuditFlags::NO_CACHE))
+        .then(fallow_engine::installed_reads::InstalledReadRecording::start);
     let start = Instant::now();
 
     let base = resolve_base_ref(opts)?;
-    let request = RepositoryAudit {
-        root: opts.root,
-        base: &base,
-        scope: opts.scope.as_deref(),
-        walkthrough_file: opts.walkthrough_file,
-        cache_dir: opts.cache_dir,
-        gate: opts.gate,
-        worsened: opts.worsened,
-        fail_on_warnings: opts.fail_on_warnings.is_on(),
-        gate_test_files: opts.gate_test_files,
-        compare_line_counts: opts.file_lines_check,
+
+    let mut changed_files = audit_changed_files(opts, &base.git_ref)?;
+    if let Some(walkthrough_file) = opts.walkthrough_file
+        && let Ok(walkthrough_file) = dunce::canonicalize(walkthrough_file)
+    {
+        changed_files.remove(&walkthrough_file);
+    }
+    if let Some(scope) = opts.scope.as_deref() {
+        changed_files.retain(|file| crate::scope_path::scope_covers(scope, file));
+    }
+    let changed_files_count = changed_files.len();
+
+    let staged = (host_root != opts.root)
+        .then(|| runs::staged_run(head, opts.root, opts))
+        .transpose()?;
+    let active_head = staged.as_ref().unwrap_or(head);
+    validate_audit_type_aware_options(opts, type_aware, active_head)?;
+    if changed_files.is_empty() {
+        validate_empty_audit_baselines(opts)?;
+        return Ok(empty_audit_result(base, opts, start.elapsed()));
+    }
+    let rule_packs = weakening::rule_pack_config(active_head);
+    let host = AuditArtifacts {
+        opts,
+        head: active_head,
+        host_root,
+        type_aware,
+        base_ref: &base.git_ref,
+        base_run: OnceLock::new(),
     };
-    let mut staged = None;
-    let slot = &mut staged;
-    let base_ref = &base.git_ref;
-    let RepositoryOutcome { run, shas } = request.execute(
-        move || {
-            *slot = (host_root != opts.root)
-                .then(|| runs::staged_run(head, opts.root, opts))
-                .transpose()?;
-            let head = slot.as_ref().unwrap_or(head);
-            validate_audit_type_aware_options(opts, type_aware, head)?;
-            Ok(CliAuditBackend {
-                opts,
-                head,
-                host_root,
-                type_aware,
-                base_ref,
-                workspace_patterns: OnceLock::new(),
-                base_run: OnceLock::new(),
-            })
-        },
-        |err| base_ref::diff_error(opts, base_ref, &err),
-    )?;
-    let base_ref = base.git_ref;
-    let base_description = base.description;
-    let Some(run) = run else {
-        return Ok(empty_audit_result(
-            base_ref,
-            base_description,
-            opts,
-            shas,
-            start.elapsed(),
-        ));
+    let options = opts.engine_options();
+    let audit = fallow_engine::programmatic::run_audit(host.prepared(
+        &options,
+        changed_files,
+        &base.inherited_refs,
+    ))?;
+    let Some(run) = audit.comparison else {
+        return Ok(empty_audit_result(base, opts, start.elapsed()));
     };
-    let changed_files_count = run.changed_files.len();
-    let rule_packs = weakening::rule_pack_config(staged.as_ref().unwrap_or(head));
     Ok(finish_audit_result(
         AuditFinishInput {
             opts,
             rule_packs,
             changed_files_count,
-            base_ref,
-            base_description,
-            shas,
+            base_ref: base.git_ref,
+            base_description: base.description,
+            shas: AuditShas {
+                base_sha: audit.base_sha,
+                head_sha: audit.head_sha,
+            },
             start,
         },
         run,
@@ -990,6 +986,46 @@ struct AuditFinishInput<'a> {
     start: Instant,
 }
 
+struct AuditShas {
+    base_sha: Option<String>,
+    head_sha: Option<String>,
+}
+
+fn print_audit_warnings(
+    opts: &AuditOptions<'_>,
+    outcome: &fallow_engine::audit::audit_run::AuditOutcome,
+) {
+    if let Some(message) = outcome.attribution.worsened_diagnostic
+        && !matches!(opts.output, fallow_config::OutputFormat::Json)
+    {
+        eprintln!("{message}");
+    }
+    if !matches!(opts.output, fallow_config::OutputFormat::Human)
+        || opts.flags.contains(AuditFlags::QUIET)
+    {
+        return;
+    }
+    let skipped = outcome
+        .base_snapshot
+        .as_ref()
+        .and_then(AuditKeySnapshot::skipped_projects_warning);
+    for warning in [
+        skipped.as_deref(),
+        outcome.type_aware_degrade_warning.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        eprintln!(
+            "{}",
+            crate::report::human_status_line(
+                crate::report::HumanStatus::Warning,
+                format_args!("Type-aware: {warning}")
+            )
+        );
+    }
+}
+
 /// Build the final `AuditResult` from a completed audit run: report a degraded
 /// type-aware comparison, compute the review-brief data, and keep every part
 /// the renderers read.
@@ -1004,30 +1040,19 @@ fn finish_audit_result(
         changed_files,
         outcome,
     } = run;
-    if let Some(warning) = outcome.type_aware_degrade_warning.as_deref()
-        && matches!(opts.output, fallow_config::OutputFormat::Human)
-        && !opts.quiet
-    {
-        eprintln!(
-            "{}",
-            crate::report::human_status_line(
-                crate::report::HumanStatus::Warning,
-                format_args!("Type-aware: {warning}")
-            )
-        );
-    }
+    print_audit_warnings(opts, &outcome);
     let summary = outcome.summary;
-    crate::telemetry::note_final_result_count(
-        summary.dead_code_issues + summary.complexity_findings + summary.duplication_clone_groups,
-    );
+    let findings =
+        summary.dead_code_findings + summary.complexity_findings + summary.duplication_clone_groups;
+    crate::run_facts::observe(|facts| facts.note_final_result_count(findings));
     let AuditShas { base_sha, head_sha } = input.shas;
-    let HeadAnalyses {
+    let AuditReports {
         check,
-        dupes,
+        duplication,
         health,
         brief_diff_evidence,
         own_config_unused_code: _,
-    } = analyses;
+    } = *analyses;
     let critical_entries = critical_entries::report(
         opts,
         check.as_ref(),
@@ -1038,7 +1063,7 @@ fn finish_audit_result(
         opts,
         rule_packs: input.rule_packs,
         check: check.as_ref(),
-        dupes: dupes.as_ref(),
+        duplication: duplication.as_ref(),
         health: health.as_ref(),
         base_snapshot: outcome.base_snapshot.as_ref(),
         changed_files: &changed_files,
@@ -1064,7 +1089,7 @@ fn finish_audit_result(
         weakening_gate,
         failed_on_warnings: outcome
             .failed_on_warnings
-            .then(|| opts.fail_on_warnings.switch())
+            .then(|| opts.fail_on_findings.switch())
             .flatten(),
         summary,
         attribution: outcome.attribution,
@@ -1079,9 +1104,9 @@ fn finish_audit_result(
         base_sha,
         head_sha,
         output: opts.output,
-        performance: opts.performance,
+        performance: opts.flags.contains(AuditFlags::PERFORMANCE),
         check,
-        dupes,
+        duplication,
         health,
         elapsed: input.start.elapsed(),
         review_deltas: brief.review_deltas,
@@ -1099,7 +1124,7 @@ fn finish_audit_result(
 }
 
 fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
-    if !input.opts.brief {
+    if !input.opts.flags.contains(AuditFlags::BRIEF) {
         return AuditBriefData::default();
     }
 
@@ -1113,9 +1138,9 @@ fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
 
 struct AuditBriefExternalData {
     security_step_signals: Vec<weakening::WeakeningSignal>,
-    routing: Option<routing::RoutingFacts>,
+    routing: Option<fallow_output::RoutingFacts>,
     diff_evidence: BriefDiffEvidence,
-    dependency_anchors: Vec<crate::audit_decision_surface::DependencyAnchor>,
+    dependency_anchors: Vec<fallow_engine::programmatic::decision_surface::DependencyAnchor>,
     workspace_packages_added: Vec<String>,
 }
 
@@ -1172,16 +1197,15 @@ pub fn create_audit_review_benchmark_corpus(
     let run = runs::options_run(&opts)?;
     let mut head = run_audit_head_analyses(
         &opts,
-        &run,
+        HeadPass::new(&opts, &run, &changed_files),
         AuditTypeAwareOptions::default(),
         None,
-        &changed_files,
     )?;
 
     // The benchmark targets review assembly. Keeping the duplication and health
     // domains empty prevents their optional diff and snapshot side effects from
     // entering the timed path while dead-code attribution remains scalable.
-    head.dupes = None;
+    head.duplication = None;
     head.health = None;
     if let Some(check) = head.check.as_mut() {
         check.public_api_keys = Some(
@@ -1265,22 +1289,29 @@ pub fn benchmark_audit_analyses(
     let cache_dir = head_root.join(".fallow-cache-benchmark");
     let mut opts = audit_review_benchmark_options(head_root, &config_path, &cache_dir, threads);
     // The review brief has its own benchmark and reads git history.
-    opts.brief = false;
-    let focus = fallow_api::audit_run::base_focus_files(&changed_files, &[]);
+    opts.flags = opts.flags.without(AuditFlags::BRIEF);
+    let focus = fallow_engine::audit::audit_run::base_focus_files(&changed_files, &[]);
     // Production canonicalizes the base root, because a session
     // canonicalizes its root and a focus set under a symbolic link would
     // match no finding.
     let base_root = dunce::canonicalize(base_root).unwrap_or_else(|_| base_root.to_path_buf());
     let base_root = base_root.as_path();
-    let base_focus = fallow_api::audit_run::remap_focus_files(&focus, head_root, base_root);
+    let base_focus =
+        fallow_engine::audit::audit_run::remap_focus_files(&focus, head_root, base_root);
     let run = runs::options_run(&opts)?;
     let base_run = BaseRunInputs::resolve(&opts);
-    let (head, base) = rayon::join(
+    let (head, base) = crate::run_facts::join(
         || {
             let type_aware = AuditTypeAwareOptions::default();
-            run_audit_head_analyses(&opts, &run, type_aware, None, &changed_files)
+            run_audit_head_analyses(
+                &opts,
+                HeadPass::new(&opts, &run, &changed_files),
+                type_aware,
+                None,
+            )
         },
         || {
+            let base = runs::worktree_run(&run, base_root, &opts, "--base")?;
             run_audit_base_analyses(
                 &opts,
                 &base_run,
@@ -1291,7 +1322,12 @@ pub fn benchmark_audit_analyses(
                     base: base_root,
                     base_ref: None,
                 },
-                base_focus.as_ref(),
+                fallow_engine::programmatic::AuditPass::new(
+                    &opts.engine_options(),
+                    &base,
+                    fallow_engine::programmatic::AuditFiles::Base(base_focus.as_ref()),
+                    opts.flags.contains(AuditFlags::BRIEF),
+                ),
             )
         },
     );
@@ -1305,9 +1341,9 @@ pub fn benchmark_audit_analyses(
     let run = attribute_preloaded_run(&opts, head, base_snapshot, changed_files);
     let clone_group_count = run
         .analyses
-        .dupes
+        .duplication
         .as_ref()
-        .map_or(0, |dupes| dupes.report.clone_groups.len());
+        .map_or(0, |duplication| duplication.report.clone_groups.len());
     let health_finding_count = run
         .analyses
         .health
@@ -1379,13 +1415,14 @@ fn benchmark_audit_review_brief_started_at(
     // They must not change the rendered size between two runs of one corpus.
     result.elapsed = Duration::ZERO;
     let output = crate::audit_brief::build_brief_json(&result, result.diff_index.as_ref())?;
-    let value = fallow_output::serialize_review_brief_json_output(output, None)
-        .map_err(|_| exit_invalid_input())?;
+    let value =
+        fallow_output::serialize_review_brief_json_output(output, result.type_aware_meta(), None)
+            .map_err(|_| exit_invalid_input())?;
     if value.get("kind").and_then(serde_json::Value::as_str) != Some("audit-brief") {
         return Err(exit_invalid_input());
     }
     let rendered = crate::json_style::JsonStyle::Compact
-        .serialize(&value)
+        .serialize_report(value)
         .map_err(|_| exit_invalid_input())?;
     let benchmark_result = AuditReviewBenchmarkResult {
         introduced_count: result.attribution.dead_code_introduced,
@@ -1399,13 +1436,13 @@ fn benchmark_audit_review_brief_started_at(
     };
     let changed_files: FxHashSet<PathBuf> = result.changed_files.drain(..).collect();
     corpus.state = Some(AuditReviewBenchmarkState {
-        head: HeadAnalyses {
+        head: Box::new(AuditReports {
             check: result.check.take(),
-            dupes: result.dupes.take(),
+            duplication: result.duplication.take(),
             health: result.health.take(),
             brief_diff_evidence: None,
             own_config_unused_code: None,
-        },
+        }),
         base_snapshot: result.base_snapshot.take().ok_or_else(exit_invalid_input)?,
         changed_files,
         external: AuditBriefExternalData {
@@ -1432,7 +1469,7 @@ fn compute_audit_brief_data_with_lookups(
     preloaded: Option<AuditBriefExternalData>,
     head_source: &dyn Fn(&str) -> Option<String>,
 ) -> AuditBriefData {
-    if !input.opts.brief {
+    if !input.opts.flags.contains(AuditFlags::BRIEF) {
         return AuditBriefData::default();
     }
 
@@ -1519,7 +1556,7 @@ fn compute_audit_brief_data_with_lookups(
     // Graph-snapshot hash pins key sets, resolved base, head sha, and anchors.
     let graph_snapshot_hash = Some(compute_graph_snapshot_hash(
         input.check,
-        input.dupes,
+        input.duplication,
         input.health,
         input.base_ref,
         input.head_sha,
@@ -1551,7 +1588,7 @@ fn compute_audit_brief_data_with_lookups(
 /// head sources for suppression checks, the rename map for review memory, and
 /// the dependency candidates read from the changed manifests.
 struct DecisionSurfaceLookups<'a> {
-    dependency_anchors: &'a [crate::audit_decision_surface::DependencyAnchor],
+    dependency_anchors: &'a [fallow_engine::programmatic::decision_surface::DependencyAnchor],
     head_source: &'a dyn Fn(&str) -> Option<String>,
     rename_old_path: &'a dyn Fn(&str) -> Option<String>,
     in_diff: &'a dyn Fn(&str) -> bool,
@@ -1561,15 +1598,15 @@ fn compute_decision_surface_with_lookups(
     opts: &AuditOptions<'_>,
     check: Option<&CheckResult>,
     review_deltas: Option<&crate::audit_brief::ReviewDeltas>,
-    routing: Option<&routing::RoutingFacts>,
+    routing: Option<&fallow_output::RoutingFacts>,
     lookups: &DecisionSurfaceLookups<'_>,
-) -> crate::audit_decision_surface::DecisionSurface {
-    use crate::audit_decision_surface::{
+) -> fallow_output::DecisionSurface {
+    use fallow_engine::programmatic::decision_surface::{
         CoordinationAnchor, DecisionInputs, extract_decision_surface,
     };
 
     let (Some(check), Some(deltas)) = (check, review_deltas) else {
-        return crate::audit_decision_surface::DecisionSurface::default();
+        return fallow_output::DecisionSurface::default();
     };
     let root = &check.config.root;
 
@@ -1584,7 +1621,7 @@ fn compute_decision_surface_with_lookups(
         .unwrap_or_default();
     let affected_not_shown = closure.map_or(0, |c| c.affected_not_shown.len() as u64);
 
-    let empty_routing = routing::RoutingFacts::default();
+    let empty_routing = fallow_output::RoutingFacts::default();
     let routing = routing.unwrap_or(&empty_routing);
 
     // Resolve a contract symbol's 1-based declaration line from the per-file
@@ -1637,8 +1674,8 @@ fn decision_boundary_anchors(
     check: &CheckResult,
     deltas: &crate::audit_brief::ReviewDeltas,
     root: &std::path::Path,
-) -> Vec<crate::audit_decision_surface::BoundaryAnchor> {
-    use crate::audit_decision_surface::BoundaryAnchor;
+) -> Vec<fallow_engine::programmatic::decision_surface::BoundaryAnchor> {
+    use fallow_engine::programmatic::decision_surface::BoundaryAnchor;
 
     let mut boundary_anchors: Vec<BoundaryAnchor> = Vec::new();
     let mut seen_pairs: FxHashSet<String> = FxHashSet::default();
@@ -1649,7 +1686,10 @@ fn decision_boundary_anchors(
         }
         boundary_anchors.push(BoundaryAnchor {
             zone_pair_key: key,
-            from_file: keys::relative_key_path(&finding.violation.from_path, root),
+            from_file: fallow_engine::module_graph::relative_key_path(
+                &finding.violation.from_path,
+                root,
+            ),
             from_zone: finding.violation.from_zone.clone(),
             to_zone: finding.violation.to_zone.clone(),
             line: finding.violation.line,
@@ -1679,7 +1719,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         output: parts.output,
         performance: parts.performance,
         check: parts.check,
-        dupes: parts.dupes,
+        duplication: parts.duplication,
         health: parts.health.map(HealthResult::with_listed_findings_gate),
         elapsed: parts.elapsed,
         review_deltas: parts.review_deltas,
@@ -1741,8 +1781,12 @@ pub fn run_audit_with_type_aware(
     match execute_audit_for_host(&resolved_opts, type_aware, host_root, head) {
         Ok(mut result) => {
             let _ = record_audit_impact(opts, host_root, gate_marker, &result);
+            notes::record_incomplete_comparison(opts, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
-            notes::print_run_notes(opts, type_aware, &result, head);
+            notes::print_run_notes(opts, &result, head);
+            if crate::requests::comparison_failed() {
+                return exit_invalid_input();
+            }
             if report_exit != ExitCode::SUCCESS {
                 return report_exit;
             }
@@ -1755,19 +1799,35 @@ pub fn run_audit_with_type_aware(
 /// The exit code of the `--type-aware-require` gate: the gate failure code
 /// when the type-aware analysis is less complete than the run requires.
 fn type_aware_require_exit(result: &AuditResult) -> ExitCode {
-    ExitCode::from(crate::exit_codes::gate_failed_exit_code(
-        fallow_output::GateName::TypeAwareRequire,
-        audit_type_aware_completeness_failed(result),
-    ))
+    ExitCode::from(type_aware_require_code(result.type_aware_meta()))
 }
 
-fn audit_type_aware_completeness_failed(result: &AuditResult) -> bool {
-    type_aware_meta_completeness_failed(
-        result
-            .check
-            .as_ref()
-            .and_then(|check| check.type_aware_meta.as_ref()),
+/// The exit code of an advisory audit report, such as the brief. Only the
+/// `--type-aware-require` gate fails it.
+pub fn type_aware_require_code(meta: Option<&fallow_types::envelope::TypeAwareMeta>) -> u8 {
+    crate::exit_codes::gate_failed_exit_code(
+        fallow_output::GateName::TypeAwareRequire,
+        type_aware_meta_completeness_failed(meta),
     )
+}
+
+/// Print one advisory JSON report that carries the exit code of the run. A
+/// report that does not serialize prints nothing, because the brief never
+/// fails on it.
+///
+/// The result says only whether the report rendered, because `--json-file`
+/// reads it that way. The caller returns the gate code from
+/// [`type_aware_require_exit`].
+pub fn emit_advisory_json(
+    report: Result<serde_json::Value, serde_json::Error>,
+    kind: &str,
+    style: crate::json_style::JsonStyle,
+    type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
+) -> ExitCode {
+    report.map_or(ExitCode::SUCCESS, |mut value| {
+        value["exit_code"] = type_aware_require_code(type_aware).into();
+        crate::report::emit_report_json(value, kind, style)
+    })
 }
 
 fn type_aware_meta_completeness_failed(
@@ -1781,30 +1841,36 @@ fn print_audit_command_result(
     result: &mut AuditResult,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if opts.walkthrough_guide {
+    if opts.flags.contains(AuditFlags::WALKTHROUGH_GUIDE) {
         return crate::audit_brief::print_walkthrough_guide_result(result, json_style);
     }
-    if opts.walkthrough {
+    if opts.flags.contains(AuditFlags::WALKTHROUGH) {
         return crate::audit_brief::print_walkthrough_human_result(
             result,
             opts.root,
             opts.cache_dir,
             opts.mark_viewed,
-            opts.show_cleared,
-            opts.quiet,
+            opts.flags.contains(AuditFlags::SHOW_CLEARED),
+            opts.flags.contains(AuditFlags::QUIET),
             json_style,
         );
     }
     if let Some(path) = opts.walkthrough_file {
         return crate::audit_brief::print_walkthrough_file_result(result, path, json_style);
     }
-    if opts.brief {
+    if opts.flags.contains(AuditFlags::BRIEF) {
+        if matches!(json_style, crate::json_style::JsonStyle::Summary { .. })
+            && matches!(result.output, fallow_config::OutputFormat::Human)
+        {
+            output::print_audit_summary(result);
+            return ExitCode::SUCCESS;
+        }
         return crate::audit_brief::print_brief_result(
             result,
             result.diff_index.as_ref(),
-            opts.quiet,
-            opts.explain,
-            opts.show_deprioritized,
+            opts.flags.contains(AuditFlags::QUIET),
+            opts.flags.contains(AuditFlags::EXPLAIN),
+            opts.flags.contains(AuditFlags::SHOW_DEPRIORITIZED),
             json_style,
         );
     }

@@ -45,11 +45,12 @@ impl Client {
         let server = FallowMcp {
             binary: fallow_binary(),
             cargo_fallow: "cargo-fallow".to_string(),
-            tool_router: FallowMcp::tool_router(),
+            tool_router: FallowMcp::public_router(),
             confirm_timeout,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
             roots: crate::root_scope::RootGuard::with_allow_any(allow_any_root),
+            scope: crate::scope::ServerScope::all(),
         };
         let (client, server_io) = tokio::io::duplex(1024 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);
@@ -158,8 +159,24 @@ pub(super) fn library(root: &Path) -> String {
     std::fs::read_to_string(root.join("src/lib.ts")).expect("read library")
 }
 
-fn arguments(root: &Path) -> Value {
+pub(super) fn arguments(root: &Path) -> Value {
+    let output = std::process::Command::new(fallow_binary())
+        .args([
+            "fix",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-create-config",
+            "--no-cache",
+            "--root",
+        ])
+        .arg(root)
+        .output()
+        .expect("preview");
+    let plan: Value = serde_json::from_slice(&output.stdout).expect("preview report");
     json!({
+        "plan":plan,
         "root": root.to_string_lossy(),
         "no_cache": true,
         "no_create_config": true
@@ -351,6 +368,31 @@ async fn apply_without_a_form(client: &mut Client, request: Value) -> Value {
         "{response}"
     );
     response
+}
+
+#[tokio::test]
+async fn approved_apply_disables_the_cache_even_if_the_client_enables_it() {
+    for no_cache in [None, Some(false)] {
+        let (_dir, root) = project();
+        let mut client = Client::start();
+        client.initialize(form_capabilities()).await;
+        let mut request = call(2, &root);
+        let args = request["params"]["arguments"].as_object_mut().unwrap();
+        args.remove("no_cache");
+        if let Some(value) = no_cache {
+            args.insert("no_cache".into(), json!(value));
+        }
+        client.send(request).await;
+        let form = client.next(2).await;
+        assert_eq!(form["method"], "elicitation/create", "{form}");
+        assert!(library(&root).contains(UNUSED_EXPORT));
+        client
+            .send(json!({ "jsonrpc": "2.0", "id": form["id"], "result": accept() }))
+            .await;
+        let response = client.next(2).await;
+        assert_eq!(body(&response)["total_fixed"], 1, "{response}");
+        assert!(!library(&root).contains(UNUSED_EXPORT));
+    }
 }
 
 #[tokio::test]

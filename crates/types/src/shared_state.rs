@@ -1,5 +1,6 @@
 //! Opt-in syntactic shared-state inventory, independent of counted findings.
 
+use crate::sort_rows;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -197,13 +198,13 @@ pub(crate) fn merge_inventory(
     target.complete &= other.complete;
     target.truncated |= other.truncated;
     target.imported_writes.extend(other.imported_writes);
-    target
-        .imported_writes
-        .sort_by(|left, right| left.id.cmp(&right.id));
+    sort_rows(&mut target.imported_writes, |left, right| {
+        left.id.cmp(&right.id)
+    });
     target.imported_writes.dedup();
     // Different project roots do not establish a shared global runtime.
     target.globals.extend(other.globals);
-    target.globals.sort_by(|left, right| left.id.cmp(&right.id));
+    sort_rows(&mut target.globals, |left, right| left.id.cmp(&right.id));
     target.globals.dedup();
 }
 

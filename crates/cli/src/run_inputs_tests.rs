@@ -1,6 +1,6 @@
 //! The mapping of [`command_run_inputs`] from a parsed command line to the
 //! fields of `RunInputs` that the run parity cases do not set: the
-//! per-analysis production flags, `--only` and `--skip`, `--brief`, and the
+//! per-analysis production flags, `--only-analyses` and `--skip-analyses`, `--brief`, and the
 //! config and setting flags.
 
 use std::path::PathBuf;
@@ -24,12 +24,12 @@ const fn flag<T>(value: T, name: &'static str) -> Given<T> {
     }
 }
 
-/// The per-analysis production inputs as `[dead_code, health, dupes]`.
+/// The per-analysis production inputs as `[dead_code, health, duplication]`.
 fn per_analysis(inputs: &RunInputs) -> [Option<Given<bool>>; 3] {
     [
         inputs.production_dead_code,
         inputs.production_health,
-        inputs.production_dupes,
+        inputs.production_duplication,
     ]
 }
 
@@ -45,8 +45,8 @@ fn each_per_analysis_production_flag_sets_its_own_analysis() {
             [None, Some(flag(true, "--production-health")), None],
         ),
         (
-            "--production-dupes",
-            [None, None, Some(flag(true, "--production-dupes"))],
+            "--production-duplication",
+            [None, None, Some(flag(true, "--production-duplication"))],
         ),
     ];
     for (name, expected) in cases {
@@ -84,26 +84,26 @@ fn only_and_skip_select_the_analyses_of_the_bare_run_and_of_audit() {
     use PlannedAnalysis::{DeadCode, Duplication, Health};
     let cases: [(&[&str], SelectionInput); 6] = [
         (
-            &["fallow", "--only", "dupes"],
-            lists(&[Duplication], &[], "--only"),
+            &["fallow", "--only-analyses", "duplication"],
+            lists(&[Duplication], &[], "--only-analyses"),
         ),
         (
-            &["fallow", "--skip", "health"],
-            lists(&[], &[Health], "--skip"),
+            &["fallow", "--skip-analyses", "health"],
+            lists(&[], &[Health], "--skip-analyses"),
         ),
         (
-            &["fallow", "--only", "architecture"],
-            lists(&[DeadCode], &[], "--only"),
+            &["fallow", "--only-analyses", "architecture"],
+            lists(&[DeadCode], &[], "--only-analyses"),
         ),
         (
-            &["fallow", "audit", "--only", "health"],
-            lists(&[Health], &[], "--only"),
+            &["fallow", "audit", "--only-analyses", "health"],
+            lists(&[Health], &[], "--only-analyses"),
         ),
         (
-            &["fallow", "audit", "--skip", "dupes"],
-            lists(&[], &[Duplication], "--skip"),
+            &["fallow", "audit", "--skip-analyses", "duplication"],
+            lists(&[], &[Duplication], "--skip-analyses"),
         ),
-        (&["fallow", "audit"], lists(&[], &[], "--skip")),
+        (&["fallow", "audit"], lists(&[], &[], "--skip-analyses")),
     ];
     for (argv, expected) in cases {
         assert_eq!(inputs(argv).selection, expected, "{argv:?}");
@@ -116,7 +116,6 @@ fn the_audit_brief_names_every_analysis() {
     let every = lists(&[DeadCode, Duplication, Health], &[], "--brief");
     for argv in [
         ["fallow", "audit", "--brief"].as_slice(),
-        &["fallow", "audit", "--brief", "--skip", "dupes"],
         &["fallow", "audit", "--walkthrough-guide"],
     ] {
         assert_eq!(inputs(argv).selection, every, "{argv:?}");
@@ -170,7 +169,7 @@ fn the_config_and_setting_flags_reach_the_run_inputs() {
 
 #[test]
 fn workspaces_resolves_the_run_of_list() {
-    let workspaces = inputs(&["fallow", "workspaces", "--no-production"]);
+    let workspaces = inputs(&["fallow", "project", "workspaces", "--no-production"]);
     assert_eq!(workspaces.command, fallow_config::CommandKind::List);
     assert_eq!(workspaces.production, Some(flag(false, "--no-production")));
 }
@@ -184,7 +183,7 @@ fn include_entry_exports_reaches_every_analysis_config() {
     std::fs::write(dir.path().join("package.json"), "{}").expect("package.json");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"production": {"deadCode": false, "health": true, "dupes": true}}"#,
+        r#"{"production": {"deadCode": false, "health": true, "duplication": true}}"#,
     )
     .expect("config");
     let root = dir.path().to_string_lossy().into_owned();
@@ -198,7 +197,7 @@ fn include_entry_exports_reaches_every_analysis_config() {
     ] {
         let runnable = crate::cli_production::runnable(&run, analysis).expect("analysis runs");
         assert!(
-            runnable.config().include_entry_exports,
+            runnable.config().include_entry_exports(),
             "{analysis:?} config keeps the flag"
         );
     }
@@ -208,6 +207,7 @@ fn include_entry_exports_reaches_every_analysis_config() {
 fn a_fix_that_writes_edits_turns_the_cache_off() {
     for argv in [
         &["fallow", "fix", "--yes"][..],
+        &["fallow", "fix", "--plan", "plan.json"][..],
         &["fallow", "fix"][..],
         &["fallow", "fix", "--yes", "src"][..],
     ] {
@@ -264,7 +264,7 @@ fn upload_production_flag_overrides_the_config() {
             let runnable = crate::cli_production::runnable(&run, PlannedAnalysis::DeadCode)
                 .expect("dead code");
             assert_eq!(
-                runnable.config().production,
+                runnable.config().production(),
                 expected,
                 "{upload} {flag_arg}"
             );

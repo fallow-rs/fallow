@@ -14,8 +14,7 @@ set -euo pipefail
 #                     result in the comment, the review, the annotations and
 #                     the job summary.
 # Env contract: see the step env blocks in action.yml. The scope step exports
-# FALLOW_DIFF_FILE, FALLOW_SCOPE_CHANGED_SINCE, FALLOW_ARTIFACTS_DIR and
-# HAS_MUTATION_REPORT through $GITHUB_ENV.
+# FALLOW_DIFF_FILE, FALLOW_SCOPE_CHANGED_SINCE, FALLOW_ARTIFACTS_DIR through $GITHUB_ENV.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../ci/scripts/mutation_common.sh
@@ -74,51 +73,13 @@ select_changed_scope() {
   fi
 }
 
-# An older CLI has no `fallow mutation`. Its usage line then does not name the
-# command.
-has_mutation_command() {
-  local help
-  help=$(fallow mutation --help 2> /dev/null) || return 1
-  grep -q 'fallow mutation' <<< "$help"
-}
-
-# True when the CLI has the `--reach-selection` flag of `fallow mutation`.
-has_reach_selection_flag() {
-  local help
-  # Capture first: `grep -q` can close the pipe early, and with pipefail the
-  # SIGPIPE of the writer reads as no match.
-  help=$(fallow mutation --help 2> /dev/null) || return 1
-  grep -q -- '--reach-selection' <<< "$help"
-}
-
 # The reach selection keeps its record in the cache. A fork pull request
 # restores the cache but never saves it, so it would pay for the record on
-# each run and never use it. The selection is then off. A CLI without the
-# flag has no selection by default.
+# each run and never use it. The selection is then off.
 select_reach_selection() {
-  if is_fork_pr && has_reach_selection_flag; then
+  if is_fork_pr; then
     export FALLOW_MUTATION_REACH_SELECTION=off
   fi
-}
-
-# Writes the result files of a CLI without the mutation command: a tool
-# failure with a fixed-text error envelope that names the version.
-write_missing_command_result() {
-  local out=$1 version name message
-  for name in fallow-mutation.json fallow-mutation-status.json fallow-mutation-stderr.log \
-      fallow-mutation-tasks.json fallow-mutation-section.md; do
-    rm -f "${out}/${name}"
-  done
-  mkdir -p "$out"
-  version=$(fallow --version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
-  if [ -n "$version" ]; then
-    message="fallow ${version} has no mutation command."
-  else
-    message="This fallow version has no mutation command."
-  fi
-  message="${message} Use fallow ${MUTATION_REPORT_VERSION} or later."
-  fallow_mutation_write_fallback_envelope "$out/fallow-mutation.json" FALLOW_MUTATION_UNAVAILABLE "$message"
-  fallow_mutation_write_status "$out/fallow-mutation-status.json" tool-failed "" ""
 }
 
 # Prints the completion status of a mutation report, or nothing.
@@ -146,16 +107,11 @@ run_step() {
   export FALLOW_MUTATION_REFUSE_REASON
 
   local rc=0
-  if [ -z "$FALLOW_MUTATION_REFUSE_REASON" ] && ! has_mutation_command; then
-    write_missing_command_result "$out"
-    rc=2
-  else
-    if [ -z "$FALLOW_MUTATION_REFUSE_REASON" ]; then
-      select_changed_scope
-      select_reach_selection
-    fi
-    fallow_mutation_main || rc=$?
+  if [ -z "$FALLOW_MUTATION_REFUSE_REASON" ]; then
+    select_changed_scope
+    select_reach_selection
   fi
+  fallow_mutation_main || rc=$?
 
   local outcome
   outcome=$(jq -r '.outcome // ""' "$status" 2> /dev/null || true)
@@ -179,7 +135,7 @@ run_step() {
   set_output score "$score"
   set_output status "$status"
   set_output results "$results"
-  set_output report_rendered "${HAS_MUTATION_REPORT:-false}"
+  set_output report_rendered true
   set_env FALLOW_MUTATION_RESULTS_FILE "$results"
   set_env FALLOW_MUTATION_STATUS_FILE "$status"
   set_env FALLOW_MUTATION_NOT_RUN "$reason"
@@ -260,7 +216,7 @@ gate_step() {
       else
         gate_error "The mutation score${score:+ of ${score}%} is below the minimum (outcome gate-failed, exit code ${exit_code:-1})."
       fi
-      exit 1
+      exit "${exit_code:-2}"
       ;;
     refused)
       gate_error "Mutation testing did not run (outcome refused${reason:+, ${reason}}). Mutation testing runs only for the pull_request, push, schedule, workflow_dispatch and merge_group events."

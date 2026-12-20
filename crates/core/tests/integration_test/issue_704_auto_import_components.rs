@@ -24,6 +24,7 @@
 //! imports by hand from `#components` or `#imports` earns the same credit as the
 //! template tag or the bare call.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 
 use super::common::{create_config, fixture_path};
@@ -49,7 +50,7 @@ fn unused_file_paths(results: &AnalysisResults, root: &Path) -> Vec<String> {
 fn flag_off_keeps_all_components_alive() {
     let root = fixture_path("nuxt-auto-import-components");
     let config = create_config(root.clone());
-    assert!(!config.auto_imports, "default is additive (flag off)");
+    assert!(!config.auto_imports(), "default is additive (flag off)");
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -64,7 +65,7 @@ fn flag_off_keeps_all_components_alive() {
 fn flag_on_reports_unreferenced_component_and_keeps_referenced_ones() {
     let root = fixture_path("nuxt-auto-import-components");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -90,7 +91,7 @@ fn flag_on_reports_unreferenced_component_and_keeps_referenced_ones() {
 fn disabled_auto_import_config_reports_unreferenced_convention_files() {
     let root = fixture_path("nuxt-auto-imports-disabled");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -114,7 +115,7 @@ fn disabled_auto_import_config_reports_unreferenced_convention_files() {
 fn injection_only_opt_out_keeps_composable_entry_patterns() {
     let root = fixture_path("nuxt-auto-imports-explicit-imports");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -130,7 +131,7 @@ fn injection_only_opt_out_keeps_composable_entry_patterns() {
 fn custom_component_dirs_keep_component_entry_patterns() {
     let root = fixture_path("nuxt-auto-imports-custom-components");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -147,7 +148,7 @@ fn custom_component_dirs_keep_component_entry_patterns() {
 fn global_and_island_components_are_named_after_their_own_directory() {
     let root = fixture_path("nuxt-global-components");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -170,7 +171,7 @@ fn global_and_island_components_are_named_after_their_own_directory() {
 fn computed_config_key_keeps_composable_entry_patterns() {
     let root = fixture_path("nuxt-auto-imports-computed-key");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -191,7 +192,7 @@ fn computed_config_key_keeps_composable_entry_patterns() {
 fn each_workspace_root_is_classified_on_its_own() {
     let root = fixture_path("nuxt-auto-imports-monorepo");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -211,7 +212,7 @@ fn each_workspace_root_is_classified_on_its_own() {
 fn components_true_counts_as_the_nuxt_default() {
     let root = fixture_path("nuxt-auto-imports-components-true");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -231,7 +232,7 @@ fn components_true_counts_as_the_nuxt_default() {
 fn empty_imports_object_counts_as_the_nuxt_default() {
     let root = fixture_path("nuxt-auto-imports-default-shapes");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -251,7 +252,7 @@ fn empty_imports_object_counts_as_the_nuxt_default() {
 fn empty_import_dirs_count_as_the_nuxt_default() {
     let root = fixture_path("nuxt-auto-imports-empty-import-dirs");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);
@@ -271,7 +272,7 @@ fn empty_import_dirs_count_as_the_nuxt_default() {
 fn named_imports_from_nuxt_virtual_modules_credit_their_convention_files() {
     let root = fixture_path("nuxt-virtual-module-imports");
     let mut config = create_config(root.clone());
-    config.auto_imports = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::AUTO_IMPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_file_paths(&results, &root);

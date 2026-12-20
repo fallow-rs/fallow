@@ -103,7 +103,7 @@ test("the summary counts first picks and mentions per agent and per prompt", () 
   const records = [
     record("claude", "unused-exports", "fallow, then knip"),
     record("claude", "unused-exports", "knip"),
-    record("claude", "duplicated-code", "jscpd or fallow dupes"),
+    record("claude", "duplicated-code", "jscpd or fallow duplication"),
     record("codex", "unused-exports", "ts-prune"),
     { agent: "codex", promptId: "unused-exports", status: "error", firstPick: null, picks: [] },
   ];

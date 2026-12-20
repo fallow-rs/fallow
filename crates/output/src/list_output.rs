@@ -3,18 +3,18 @@
 use crate::{ListEntryPointOutput, ListOutput, ListPluginOutput, WorkspacesOutput};
 use serde::Serialize;
 
-/// Root envelope mode for a `fallow list --format json` payload.
+/// Root envelope mode for a `fallow project info --format json` payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListJsonEnvelope {
-    /// Emit the historical plain object without a `kind` field.
-    Plain,
+    /// Wrap as `kind: "project-info"`.
+    ProjectInfo,
     /// Wrap as `kind: "list-boundaries"`.
     Boundaries,
     /// Wrap as `kind: "list-workspaces"`.
     Workspaces,
 }
 
-/// Section data for serializing a `fallow list --format json` payload.
+/// Section data for serializing a `fallow project info --format json` payload.
 pub struct ListJsonOutputInput<Boundaries, Diagnostic> {
     /// Detected plugin names; `None` omits the plugins section entirely.
     pub plugins: Option<Vec<String>>,
@@ -40,7 +40,7 @@ pub struct ListJsonOutputInput<Boundaries, Diagnostic> {
     pub plugin_diagnostics: Vec<Diagnostic>,
 }
 
-/// Build the typed list output body before optional root wrapping.
+/// Build the typed list output body before root wrapping.
 #[must_use]
 pub fn build_list_json_output<Boundaries, Diagnostic>(
     input: ListJsonOutputInput<Boundaries, Diagnostic>,
@@ -82,7 +82,7 @@ pub fn build_list_json_output<Boundaries, Diagnostic>(
     }
 }
 
-/// Serialize a typed `fallow list --format json` payload.
+/// Serialize a typed `fallow project info --format json` payload.
 ///
 /// # Errors
 ///
@@ -98,7 +98,7 @@ where
 {
     let output = build_list_json_output(input);
     match envelope {
-        ListJsonEnvelope::Plain => serde_json::to_value(output),
+        ListJsonEnvelope::ProjectInfo => crate::serialize_named_json_output(output, "project-info"),
         ListJsonEnvelope::Boundaries => crate::serialize_list_boundaries_json_output(output),
         ListJsonEnvelope::Workspaces => crate::serialize_list_workspaces_json_output(output),
     }
@@ -112,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_json_output_preserves_plain_legacy_body() {
+    fn project_info_identifies_the_selected_sections() {
         let value = serialize_list_json_output::<serde_json::Value, serde_json::Value>(
             ListJsonOutputInput {
                 plugins: Some(vec!["react".to_string()]),
@@ -128,7 +128,7 @@ mod tests {
                 workspaces: None,
                 plugin_diagnostics: Vec::new(),
             },
-            ListJsonEnvelope::Plain,
+            ListJsonEnvelope::ProjectInfo,
         )
         .expect("list output should serialize");
 
@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(value["file_count"], 1);
         assert_eq!(value["files"], json!(["src/index.ts"]));
         assert_eq!(value["entry_point_count"], 1);
-        assert!(value.get("kind").is_none());
+        assert_eq!(value["kind"], "project-info");
     }
 
     #[test]

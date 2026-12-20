@@ -44,7 +44,9 @@ pub struct Finding {
 /// The findings of a dead-code report in the JSON of the CLI, MCP or the
 /// Node bindings.
 pub fn dead_code(report: &Value) -> BTreeSet<Finding> {
-    let object = report.as_object().expect("a dead-code report is an object");
+    let mut model = report.clone();
+    fallow_output::wire::read_report(&mut model).expect("valid dead-code report");
+    let object = model.as_object().expect("a dead-code report is an object");
     let mut findings = BTreeSet::new();
     for (category, value) in object {
         if NOT_FINDINGS.contains(&category.as_str()) || category.starts_with('_') {
@@ -143,11 +145,15 @@ pub struct Duplication {
     pub families: Vec<Family>,
 }
 
-/// The facts of a duplication report: `dupes`, `find_dupes`, the
+/// The facts of a duplication report: `duplication`, `find_duplication`, the
 /// `duplication` section of `audit`, or the Node bindings.
 pub fn duplication(report: &Value) -> Duplication {
     Duplication {
-        groups: array(report, "clone_groups").iter().map(group).collect(),
+        groups: array(report, "findings")
+            .iter()
+            .filter(|row| row["rule"] == "code-duplication")
+            .map(|row| group(&row["details"]))
+            .collect(),
         families: array(report, "clone_families")
             .iter()
             .map(|family| Family {

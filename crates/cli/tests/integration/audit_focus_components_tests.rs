@@ -256,31 +256,3 @@ fn churn_counts_for_a_source_file_and_not_for_a_test_file() {
     let test = unit(&brief, "test/main.test.ts");
     assert!(test["score"].get("churn").is_none(), "{test:#}");
 }
-
-#[test]
-fn the_gating_audit_does_not_read_the_mutation_report() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    project(dir.path(), LABEL_EDITED);
-    let path = dir.path().join("not-a-report.json");
-    fs::write(&path, "{}").expect("write file");
-    let output = run_fallow_raw(&[
-        "audit",
-        "--root",
-        dir.path().to_str().expect("utf-8 root"),
-        "--base",
-        "main~1",
-        "--no-cache",
-        "--format",
-        "json",
-        "--mutation-report",
-        path.to_str().expect("utf-8"),
-    ]);
-    assert_ne!(output.code, 2, "stdout: {}", output.stdout);
-    assert!(
-        output
-            .stderr
-            .contains("--mutation-report has no effect without --brief"),
-        "stderr: {}",
-        output.stderr
-    );
-}

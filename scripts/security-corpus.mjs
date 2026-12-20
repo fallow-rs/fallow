@@ -450,6 +450,22 @@ export const compactFinding = (finding) => ({
   evidence: finding.evidence,
 });
 
+/**
+ * The findings of a `fallow security` report. A v3 binary, as the baseline of
+ * a comparison, lists them in `security_findings`. Throws on another shape.
+ */
+export const securityReportFindings = (report) => {
+  if (report?.kind !== "security") {
+    throw new Error(`the fallow report has kind ${report?.kind}, expected security`);
+  }
+  const rows =
+    report.protocol_version === 1
+      ? report.findings?.map(({ details, finding_id }) => ({ ...details, finding_id }))
+      : report.security_findings;
+  if (!Array.isArray(rows)) throw new Error("the security report has no findings array");
+  return rows;
+};
+
 const runFallow = (fallowBin, cwd, timeoutSecs) => {
   const result = run(fallowBin, ["security", "--format", "json", "--surface", "--quiet"], {
     cwd,
@@ -461,7 +477,7 @@ const runFallow = (fallowBin, cwd, timeoutSecs) => {
   const report = JSON.parse(result.stdout);
   return {
     ok: true,
-    findings: (report.security_findings ?? []).map(compactFinding),
+    findings: securityReportFindings(report).map(compactFinding),
     attackSurface: report.attack_surface?.length ?? 0,
     unresolvedEdgeFiles: report.unresolved_edge_files ?? 0,
     unresolvedCalleeSites: report.unresolved_callee_sites ?? 0,

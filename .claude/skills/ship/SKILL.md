@@ -22,17 +22,19 @@ request, also follow [the serial merge reference](references/serial-merge.md).
 2. Confirm that the branch and the diff match the reviewed scope.
 3. Run `node scripts/ship-rebase.mjs --pr <number> --if-needed --push`, also
    for one pull request. Do not rebase by hand: a failed manual
-   `rebase --continue` leaves commits on a detached HEAD. The required
-   checks of `main` do not require an up-to-date branch. With
-   `--if-needed`, the script rebases only when the merge into `main`
-   conflicts, when the branch and `main` both change a generated file, or
-   when the merge loses a version bump of the branch. Otherwise it prints
-   the merge command for the current head, and no new CI run is necessary.
-   The checks of the pull request then ran against an older `main`. A
-   change on `main` that breaks the branch without a text conflict shows
-   only in the merged-commit wait and the merged-tree inspection. After a
-   rebase, the script compares the result with a merge and checks each
-   version constant.
+   `rebase --continue` leaves commits on a detached HEAD. The base branch
+   is the base of the pull request, for example `main` or `v4`. The
+   script reads it with `gh` and rebases onto `origin/<base branch>`.
+   The required checks of the base branch do not require an up-to-date
+   branch. With `--if-needed`, the script rebases only when the merge into
+   the base branch conflicts, when the branch and the base branch both
+   change a generated file, or when the merge loses a version bump of the
+   branch. Otherwise it prints the merge command for the current head, and
+   no new CI run is necessary. The checks of the pull request then ran
+   against an older base branch. A change on the base branch that breaks
+   the branch without a text conflict shows only in the merged-commit wait
+   and the merged-tree inspection. After a rebase, the script compares the
+   result with a merge and checks each version constant.
 4. When GitHub rejects a push with a server error (for example HTTP 500
    or `fatal error in commit_refs`) after the pre-push hooks passed,
    retry once with `HK=0 git push`. The hooks already passed for the same
@@ -69,37 +71,39 @@ request, also follow [the serial merge reference](references/serial-merge.md).
    own push that you reviewed, run the command again with the new head.
    When all required checks already passed, the same command merges at
    once. `--admin` does not skip a required check, because the branch
-   protection of `main` applies to administrators too. A pull request that
-   lands on `main` after the `--if-needed` run can make the same version
-   bump. Git merges two equal edits without a conflict, so step 10 checks
-   the version constants of the merge.
+   protection of the base branch applies to administrators too. A pull
+   request that lands on the base branch after the `--if-needed` run can
+   make the same version bump. Git merges two equal edits without a
+   conflict, so step 10 checks the version constants of the merge.
 9. Monitor the merged commit until required CI completes. Use
-   `node scripts/ship-wait-checks.mjs --commit <full sha> --follow-main`.
-   Do not give `--min-checks`: path filters decide which workflows a push
+   `node scripts/ship-wait-checks.mjs --commit <full sha> --follow <base branch>`.
+   `--follow-main` is the same as `--follow main`. Do not give
+   `--min-checks`: path filters decide which workflows a push
    starts, so the run count of another push is not the count of this
    commit. The script takes the runs that GitHub created for the commit,
    and stops when all of them are complete for a short time. A newer push
-   to `main` cancels the runs of the merged commit. With `--follow-main`,
-   the script then waits for the newest commit of `origin/main` that
-   contains the merged commit, and prints one line for each move. On a busy `main`, new
-   pushes can cancel each long run, and the wait can time out with pending
+   to the base branch cancels the runs of the merged commit. With
+   `--follow`, the script then waits for the newest commit of
+   `origin/<base branch>` that contains the merged commit, and prints one
+   line for each move. On a busy base branch, new pushes can cancel each long run, and the wait can time out with pending
    runs. Then do not start the same wait again. For each workflow without a
    pass, watch its newest in-progress run on a commit that contains the
    merged commit (`gh run watch <run id> --exit-status`). Before you retry a
    failed job, confirm that the branch contains the current base
-   (`git merge-base --is-ancestor origin/main HEAD`). A second identical
+   (`git merge-base --is-ancestor origin/<base branch> HEAD`). A second identical
    failure is a defect, not a flake: diagnose it instead of a third retry.
    The script compares each failed run with the same workflow on the
    commits before the merged commit. A run that also failed there gets the
-   line `FAIL (also on main <sha>)`. When all failed runs failed before,
+   line `FAIL (also on <base branch> <sha>)`. When all failed runs failed before,
    the script stops with exit code 4: the failure does not come from your
    merge, so do not report it as yours. Exit code 1 means that at least
    one failure is new.
 10. Inspect the merged tree for conflict markers and generated drift. Then
     run `git diff <reviewed head> <merge commit>`. Then run
     `node scripts/check-version-bumps.mjs --base <merge commit>^ --head <reviewed head>`.
-    A failure means that `main` made the same version bump before the merge.
-    Set the constant above the value of `main` in a follow-up pull request.
+    A failure means that the base branch made the same version bump before
+    the merge. Set the constant above the value of the base branch in a
+    follow-up pull request.
     A pull request that merged
     after your last rebase shows there, also when it did not conflict. Read
     each hunk in a file that your pull request changed. Such a merge can make

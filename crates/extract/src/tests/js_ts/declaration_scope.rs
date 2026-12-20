@@ -145,7 +145,7 @@ fn type_reference_imports(source: &str) -> Vec<(String, String)> {
         .imports
         .iter()
         .filter(|import| {
-            import.is_type_only && matches!(import.imported_name, ImportedName::SideEffect)
+            import.is_type_only && matches!(import.imported_name(), ImportedName::SideEffect)
         })
         .map(|import| {
             let text = &source[import.source_span.start as usize..import.source_span.end as usize];

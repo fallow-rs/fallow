@@ -45,7 +45,7 @@ pub fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -58,7 +58,6 @@ pub fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -73,6 +72,7 @@ pub fn create_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
@@ -110,7 +110,7 @@ pub fn create_production_config(root: PathBuf) -> fallow_config::ResolvedConfig 
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -123,7 +123,6 @@ pub fn create_production_config(root: PathBuf) -> fallow_config::ResolvedConfig 
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -138,6 +137,7 @@ pub fn create_production_config(root: PathBuf) -> fallow_config::ResolvedConfig 
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
@@ -221,7 +221,7 @@ pub fn create_config_with_cache(
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -234,7 +234,6 @@ pub fn create_config_with_cache(
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -249,6 +248,7 @@ pub fn create_config_with_cache(
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, false, true, None); // no_cache = false to enable caching
@@ -291,7 +291,7 @@ where
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -304,7 +304,6 @@ where
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -319,6 +318,7 @@ where
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
@@ -364,7 +364,7 @@ pub fn create_config_with_overrides(
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -377,7 +377,6 @@ pub fn create_config_with_overrides(
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides,
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -392,6 +391,7 @@ pub fn create_config_with_overrides(
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
@@ -430,7 +430,7 @@ pub fn create_config_with_ignore_decorators(
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -443,7 +443,6 @@ pub fn create_config_with_ignore_decorators(
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -458,6 +457,7 @@ pub fn create_config_with_ignore_decorators(
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
@@ -519,4 +519,15 @@ pub fn artifacts(
 ) -> fallow_engine::EngineResult<fallow_engine::dead_code::DeadCodeAnalysisArtifacts> {
     fallow_engine::session::AnalysisSession::from_resolved_config(config.clone())?
         .analyze_dead_code_with_artifacts(complexity, graph)
+}
+
+pub fn enable_security_group(rules: &mut RulesConfig, name: &str) {
+    for rule in fallow_types::rules::rule_group(name)
+        .expect("security group")
+        .iter()
+    {
+        if !rule.requires_explicit_enable() {
+            rules.security.set(rule, fallow_config::Severity::Warn);
+        }
+    }
 }

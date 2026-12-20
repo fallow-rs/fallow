@@ -7,9 +7,9 @@ import { test } from "node:test";
 import { checkClosures, packageNames } from "./check-dep-closures.mjs";
 
 const treeWith =
-  (trees, minimal = {}) =>
+  (trees, minimal = {}, direct = {}) =>
   (crate, flags) =>
-    `${crate} v1.0.0 (/repo/crates/root)\n${(flags.length ? minimal : trees)[crate] ?? ""}`;
+    `${crate} v1.0.0 (/repo/crates/root)\n${(flags.includes("--depth") ? direct : flags.length ? minimal : trees)[crate] ?? ""}`;
 
 test("normal trees allow the root itself and packages with similar names", () => {
   const tree = treeWith({
@@ -37,7 +37,8 @@ test("report transitive dependencies once per root and enforce leaf independence
 test("default consumers exclude schema derives and minimal roots exclude transports", () => {
   const tree = treeWith(
     {
-      "fallow-api": "schemars v1.0.0",
+      "fallow-type-aware": "schemars v1.0.0",
+      "fallow-similar": "ureq v3.0.0",
       "fallow-cli": "ureq v3.0.0\nschemars_derive v1.0.0",
       "fallow-lsp": "schemars_derive v1.0.0",
       "fallow-node": "schemars v1.0.0",
@@ -49,7 +50,8 @@ test("default consumers exclude schema derives and minimal roots exclude transpo
     },
   );
   assert.deepEqual(checkClosures(tree), [
-    "fallow-api depends on schemars",
+    "fallow-type-aware depends on schemars",
+    "fallow-similar depends on ureq",
     "fallow-cli depends on schemars_derive",
     "fallow-lsp depends on schemars_derive",
     "fallow-node depends on schemars",
@@ -58,6 +60,30 @@ test("default consumers exclude schema derives and minimal roots exclude transpo
     "fallow-cli --no-default-features depends on fallow-license",
     "fallow-cli --no-default-features depends on tokio",
     "fallow-cli --no-default-features depends on oxc_coverage_instrument",
+  ]);
+});
+
+test("the minimal CLI allows Ed25519 for Wire v1 and excludes ring and ML-DSA", () => {
+  const tree = treeWith(
+    { "fallow-process": "ed25519-dalek v3.0.0" },
+    { "fallow-cli": "ed25519-dalek v3.0.0\nring v0.17.14\nml-dsa v0.1.0" },
+  );
+  assert.deepEqual(checkClosures(tree), [
+    "fallow-process depends on ed25519-dalek",
+    "fallow-cli --no-default-features depends on ring",
+    "fallow-cli --no-default-features depends on ml-dsa",
+  ]);
+});
+
+test("minimal CLI builds exclude mutation and the AST mutator stays independent", () => {
+  const tree = treeWith(
+    { "fallow-mutation": "fallow-config v1.0.0" },
+    { "fallow-cli": "fallow-mutation v1.0.0\nfallow-mutation-runner v1.0.0" },
+  );
+  assert.deepEqual(checkClosures(tree), [
+    "fallow-mutation depends on fallow-config",
+    "fallow-cli --no-default-features depends on fallow-mutation",
+    "fallow-cli --no-default-features depends on fallow-mutation-runner",
   ]);
 });
 

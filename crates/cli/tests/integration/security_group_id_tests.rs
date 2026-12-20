@@ -70,7 +70,7 @@ fn write_project(root: &Path) {
     write(
         root,
         "app/components/supp.tsx",
-        "// fallow-ignore-file security-client-server-leak\nexport function Supp() {\n\treturn <p />\n}\n\nexport { getConfig } from '../utils/config.server'\n",
+        "// fallow-ignore-file server-leaks\nexport function Supp() {\n\treturn <p />\n}\n\nexport { getConfig } from '../utils/config.server'\n",
     );
     for name in ["a", "b", "c"] {
         write(
@@ -104,10 +104,10 @@ fn security_json(root: &Path) -> (String, Vec<serde_json::Value>) {
     let output = run_fallow_in_root(
         "security",
         root,
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let findings = parse_json(&output)["security_findings"]
+    let findings = crate::common::parse_analysis(&output)["security_findings"]
         .as_array()
         .expect("findings array")
         .clone();
@@ -245,7 +245,7 @@ fn survivors_applies_a_group_verdict_to_each_member() {
     assert!(retained.contains_key(id("s2", "finding_id").as_str().expect("finding id")));
 }
 
-const MARKER: &str = "// fallow-ignore-file security-client-server-leak\n";
+const MARKER: &str = "// fallow-ignore-file server-leaks\n";
 
 fn write_client_project(root: &Path, files: &[(&str, &str)]) {
     write(
@@ -280,9 +280,9 @@ fn suppression_in_shared_module_keeps_the_blind_spot_count() {
         let output = run_fallow_in_root(
             "security",
             project.path(),
-            &["--no-cache", "--format", "json", "--quiet"],
+            &["--candidates", "--no-cache", "--format", "json", "--quiet"],
         );
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         (
             json["security_findings"]
                 .as_array()
@@ -318,7 +318,7 @@ fn shared_module_suppression_without_a_runnable_secret_is_stale() {
             ),
             (
                 ".fallowrc.json",
-                r#"{ "rules": { "security-client-server-leak": "warn", "stale-suppressions": "warn" } }"#,
+                r#"{ "rules": { "server-leaks": "warn", "stale-suppression": "warn" } }"#,
             ),
         ],
     );
@@ -327,7 +327,7 @@ fn shared_module_suppression_without_a_runnable_secret_is_stale() {
         project.path(),
         &["--no-cache", "--format", "json", "--quiet"],
     );
-    let stale = parse_json(&output)["stale_suppressions"].clone();
+    let stale = crate::common::parse_analysis(&output)["stale_suppressions"].clone();
     // The client file never runs `key()`, so the marker hides no candidate.
     assert!(
         stale
@@ -364,9 +364,9 @@ fn shared_module_suppression_with_a_self_import_terminates() {
     let output = run_fallow_in_root(
         "security",
         project.path(),
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let findings = parse_json(&output)["security_findings"].clone();
+    let findings = crate::common::parse_analysis(&output)["security_findings"].clone();
     assert_eq!(findings, serde_json::json!([]), "findings: {findings}");
 }

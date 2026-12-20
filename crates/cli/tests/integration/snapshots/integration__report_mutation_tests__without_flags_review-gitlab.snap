@@ -4,28 +4,34 @@ expression: body
 ---
 {
   "kind": "review-envelope",
-  "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v3: eb166478f71b48c1 -->",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: eb166478f71b48c1 -->",
   "summary": {
-    "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v3: eb166478f71b48c1 -->",
+    "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: eb166478f71b48c1 -->",
     "fingerprint": "eb166478f71b48c1"
   },
   "comments": [
     {
-      "body": "**error** [`fallow/unused-export`](https://fallow.tools/docs/rules/unused-export/): Export `isSenior` is never imported by other modules\n\n**Fix:** Remove the export, or keep it when it is public API.\n\n```suggestion:-0+0\nfunction isSenior(age: number): boolean {\n```\n\n<!-- fallow-fingerprint:v3: 61a33f11cb50d50e -->",
+      "body": "**error** [`fallow/unused-export`](https://fallow.tools/docs/rules/unused-export/): Export `isSenior` is never imported by other modules\n\n**Fix:** Remove the export, or keep it when it is public API.\n\n```suggestion:-0+0\nfunction isSenior(age: number): boolean {\n```\n\n<!-- fallow-fingerprint:v4: 61a33f11cb50d50e -->",
       "position": {
         "position_type": "text",
         "old_path": "src/age.ts",
         "new_path": "src/age.ts",
         "new_line": 5
       },
-      "fingerprint": "61a33f11cb50d50e",
-      "legacy_fingerprint": "7c61df017aab5b28"
+      "fingerprint": "61a33f11cb50d50e"
     }
   ],
-  "marker_regex": "^<!-- fallow-fingerprint:v[23]: ((?:[a-z]+:)?[0-9a-f]{16}) -->\\s*$",
+  "marker_regex": "^<!-- fallow-fingerprint:v4: ((?:[a-z]+:)?[0-9a-f]{16}) -->\\s*$",
   "marker_regex_flags": "m",
   "meta": {
     "schema": "fallow-review-envelope/v3",
     "provider": "gitlab"
+  },
+  "exit_code": 0,
+  "type_aware": {
+    "enabled": false,
+    "version": null
   }
 }

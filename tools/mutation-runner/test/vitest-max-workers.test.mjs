@@ -60,7 +60,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
         setEnv: { VITEST_MAX_WORKERS: INHERITED_MAX_WORKERS, FALLOW_POOL_LOG: logPath },
       });
       let nextId = 1;
-      const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+      const request = (message) => companion.request({ id: nextId++, ...message });
       const ready = await request({
         type: "init",
         root: fixture.root,

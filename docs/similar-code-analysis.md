@@ -1,8 +1,8 @@
 # Similar-code analysis
 
 `fallow similar-code` is an opt-in, local semantic discovery workflow for
-JavaScript and TypeScript functions. It complements the deterministic `dupes`
-detector. `dupes` finds copied structure and near clones, while `similar-code`
+JavaScript and TypeScript functions. It complements the deterministic `duplication`
+detector. `duplication` finds copied structure and near clones, while `similar-code`
 finds functions that may express the same intent even when names, syntax, and
 control flow differ.
 
@@ -217,7 +217,7 @@ MCP exposes two read-only tools:
   `candidate`, `completion`, and `diagnostics`, then returns its inspect packet.
 
 The `fallow://schema/similar-code-snapshot` resource serves
-`crates/api/similar-code-snapshot-schema.json`. `npm run generate:contracts`
+`crates/mcp/similar-code-snapshot-schema.json`. `npm run generate:contracts`
 regenerates the file from the `schema` derive, and a schema-emit test fails when
 the file is stale. The MCP server therefore builds without the `schema` feature.
 
@@ -244,7 +244,7 @@ into a finding. If setup is missing, ask the user to run
 tests, callers, and side effects before it authors a verdict. It should abstain
 with `needs-human-review` when the evidence is insufficient.
 
-The Node API exposes `detectSimilarCode(options)` and a precise
+The Node API exposes `similarCode(options)` and a precise
 `SimilarCodeReport` declaration for generation provenance, completion, skips,
 diagnostics, and candidate actions. The npm loader resolves the
 exact companion package, verifies its detached Ed25519 signature and embedded
@@ -275,19 +275,16 @@ Clear derived project vectors without removing the user-level model:
 npx fallow similar-code cache clear --yes
 ```
 
-In a Git repository, this command clears the shared store, so it also removes
-the vectors of the sibling worktrees. It also removes the store of this
-checkout that earlier releases wrote under the root-path namespace. A run that
-finds such an older store moves its entries into the shared store and then
-removes the older store. A sibling worktree that has not run since the upgrade
-still has its older store, and its next run moves those entries into the
-shared store.
+Fallow 4 stores vectors separately from 3.x, and `cache clear` removes both
+versions for the repository and the current checkout. The repository store
+is shared by sibling worktrees. If you initialize Git after the first run,
+the next save moves the checkout vectors into the repository store.
 
 ## Trust and privacy boundary
 
 The companion is native Rust built with Candle. It uses the pinned
 `jinaai/jina-embeddings-v2-base-code` revision declared in
-`crates/api/similar-code-protocol.json`. Setup verifies exact artifact sizes and
+`crates/similar/similar-code-protocol.json`. Setup verifies exact artifact sizes and
 SHA-256 digests. Analysis runs with network-related environment removed and an
 offline marker set. Source fragments are sent only to the local companion over
 bounded stdio and are not persisted. The persistent cache contains vectors
@@ -322,11 +319,11 @@ Ownership is split as follows:
   extraction and source digests.
 - `crates/engine/src/similar_code.rs` owns provider-neutral validation,
   admission, comparison, stable identities, and ranking.
-- `crates/api/src/similar_code/` owns trusted companion discovery, protocol,
+- `crates/similar/src/similar_code/` owns trusted companion discovery, protocol,
   vector persistence, and local transport.
-- `crates/api/src/runtime/similar_code.rs` owns orchestration, scope, inspect
+- `crates/similar/src/similar_code/runtime.rs` owns orchestration, scope, inspect
   enrichment, and verdict joining.
-- `crates/api/src/runtime/similar_code_runtime.rs` owns the runtime check of
+- `crates/mutation-runner/src/runtime/similar_code_runtime.rs` owns the runtime check of
   equivalence claims.
 - `crates/output/src/similar_code.rs` owns independent public envelopes.
 - `tools/similar-code-sidecar/` owns model setup and Candle inference.
@@ -347,7 +344,7 @@ computed methods, and other unsupported syntax stay outside version 1. Their
 omission is reported through extraction skips and partial completion rather
 than treated as proof that no similar code exists.
 
-Version 1 intentionally does not run from bare `fallow`, `audit`, `dupes`,
+Version 1 intentionally does not run from bare `fallow`, `audit`, `duplication`,
 GitHub Action gates, GitLab gates, SARIF, LSP, VS Code, or auto-fix. Those
 surfaces require measured precision and a separate product decision. It also
 does not accept third-party models or remote inference. Expanding either

@@ -1,32 +1,25 @@
+use super::emit_report_json;
+use crate::report::grouping::{OwnershipResolver, ResultGroup};
 use crate::{exit_codes::exit_invalid_input, report::sink::outln};
-use std::path::Path;
-use std::process::ExitCode;
-use std::time::Duration;
-
-use fallow_api::{
-    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput, DuplicationGrouping,
-    GroupedCheckJsonOutputInput,
+use fallow_config::WorkspaceDiagnostic;
+use fallow_engine::duplication::EngineCloneMetadata;
+use fallow_output::duplication_output::DuplicationGrouping;
+use fallow_output::json_output::{
+    CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput,
+    GroupedCheckJsonOutputInput, serialize_grouped_check_json,
 };
-use fallow_types::duplicates::DuplicationReport;
+#[cfg(test)]
+use fallow_output::strip_root_prefix;
+use fallow_output::{GroupByMode, runtime_output::health_report_render_model};
+use fallow_types::duplication::DuplicationReport;
+use fallow_types::envelope::{BaselineCategoryDelta, BaselineDeltas, BaselineMatch};
 #[cfg(test)]
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::results::AnalysisResults;
-
-#[cfg(test)]
-use fallow_output::strip_root_prefix;
-use fallow_types::envelope::{
-    BaselineCategoryDelta, BaselineDeltas, BaselineMatch, RegressionResult, RegressionStatus,
-    RegressionToleranceKind,
-};
-
-use super::emit_report_json;
-use crate::json_style::JsonStyle;
-use crate::report::grouping::{OwnershipResolver, ResultGroup};
-use fallow_config::WorkspaceDiagnostic;
-use fallow_output::GroupByMode;
+use std::{path::Path, process::ExitCode, time::Duration};
 
 pub(super) struct PrintJsonInput<'a> {
-    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(super) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     pub(super) results: &'a AnalysisResults,
     pub(super) root: &'a Path,
     pub(super) elapsed: Duration,
@@ -45,20 +38,11 @@ pub(super) struct PrintJsonInput<'a> {
     pub(super) envelope: fallow_output::CheckEnvelope,
 }
 
-pub(super) fn print_json(input: &PrintJsonInput<'_>) -> ExitCode {
-    match render_json(input) {
-        Ok(output) => {
-            outln!("{output}");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("Error: failed to serialize results: {e}");
-            exit_invalid_input()
-        }
-    }
-}
-
-pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_json::Error> {
+fn with_check_doc<T>(
+    input: &PrintJsonInput<'_>,
+    f: impl FnOnce(CheckJsonOutputInput<'_>) -> T,
+) -> T {
+    let run_id = crate::output_runtime::telemetry_analysis_run_id();
     let extras = CheckJsonExtraOutputs {
         package_baselines: input.package_baselines.to_vec(),
         finding_id_query: input.finding_id_query.clone(),
@@ -71,8 +55,7 @@ pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_js
             crate::requests::request_outcomes(),
         )
     };
-    let run_id = crate::output_runtime::telemetry_analysis_run_id();
-    let document = CheckJsonOutputInput {
+    f(CheckJsonOutputInput {
         envelope: input.envelope,
         results: input.results,
         root: input.root,
@@ -83,18 +66,26 @@ pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_js
         workspace_diagnostics: input.workspace_diagnostics.to_vec(),
         next_steps: check_steps(input.results, input.root, input.envelope),
         telemetry_analysis_run_id: run_id.as_deref(),
-    };
-    let (pretty, lean) = match input.json_style {
-        JsonStyle::Compact => (false, false),
-        JsonStyle::Pretty => (true, false),
-        JsonStyle::Lean(style) => (style.pretty, true),
-    };
-    fallow_api::json_output::render_check_json(document, pretty, lean)
+    })
+}
+
+pub(super) fn print_json(input: &PrintJsonInput<'_>) -> ExitCode {
+    if let Err(e) = with_check_doc(input, |doc| {
+        crate::report::sink::write_streamed_line(|w| input.json_style.write_check(w, doc))
+    }) {
+        eprintln!("Error: failed to serialize results: {e}");
+        return exit_invalid_input();
+    }
+    ExitCode::SUCCESS
+}
+
+pub(super) fn render_json(input: &PrintJsonInput<'_>) -> Result<String, serde_json::Error> {
+    with_check_doc(input, |doc| input.json_style.serialize_check(doc))
 }
 
 #[must_use]
 pub(super) struct PrintGroupedJsonInput<'a> {
-    pub(super) package_baselines: &'a [fallow_api::PackageBaselineStatus],
+    pub(super) package_baselines: &'a [fallow_output::PackageBaselineStatus],
     pub(super) groups: &'a [ResultGroup],
     pub(super) original: &'a AnalysisResults,
     pub(super) root: &'a Path,
@@ -114,7 +105,7 @@ pub(super) struct PrintGroupedJsonInput<'a> {
 }
 
 pub(super) fn print_grouped_json(input: &PrintGroupedJsonInput<'_>) -> ExitCode {
-    let output = match fallow_api::serialize_grouped_check_json(GroupedCheckJsonOutputInput {
+    let output = match serialize_grouped_check_json(GroupedCheckJsonOutputInput {
         envelope: input.envelope,
         package_baselines: input.package_baselines.to_vec(),
         gate_outcomes: input.gate_outcomes.clone(),
@@ -145,7 +136,7 @@ pub(super) fn print_grouped_json(input: &PrintGroupedJsonInput<'_>) -> ExitCode 
         }
     };
 
-    emit_report_json(&output, "JSON", input.json_style)
+    emit_report_json(output, "JSON", input.json_style)
 }
 
 fn check_output_meta(
@@ -172,10 +163,7 @@ fn check_output_meta(
     Some(meta)
 }
 
-#[path = "json_type_aware_meta.rs"]
-mod json_type_aware_meta;
-
-use json_type_aware_meta::add_type_aware_explanations;
+use fallow_output::add_type_aware_explanations;
 
 #[cfg(test)]
 fn api_check_json_document(
@@ -209,7 +197,7 @@ pub(super) fn api_check_json_document_with_config_fixable_meta_and_extras(
     workspace_diagnostics: &[WorkspaceDiagnostic],
     envelope: fallow_output::CheckEnvelope,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    fallow_api::serialize_check_json(CheckJsonOutputInput {
+    fallow_output::json_output::check_render_model(CheckJsonOutputInput {
         envelope,
         results,
         root,
@@ -253,7 +241,7 @@ pub fn api_check_json_payload_with_config_fixable(
     analysis_diagnostics: &[WorkspaceDiagnostic],
     baseline_staleness: Option<fallow_output::BaselineStaleness>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    fallow_api::serialize_check_json_payload(CheckJsonPayloadInput {
+    fallow_output::json_output::serialize_check_json_payload(CheckJsonPayloadInput {
         results,
         root,
         elapsed,
@@ -308,65 +296,7 @@ pub fn check_json_extras_with_verdicts(
     }
 }
 
-#[must_use]
-pub fn regression_output(outcome: &crate::regression::RegressionOutcome) -> RegressionResult {
-    match outcome {
-        crate::regression::RegressionOutcome::Pass {
-            baseline_total,
-            current_total,
-        } => {
-            let baseline_total = crate::count_delta::count_to_i64(*baseline_total);
-            let current_total = crate::count_delta::count_to_i64(*current_total);
-            RegressionResult {
-                status: RegressionStatus::Pass,
-                baseline_total: Some(baseline_total),
-                current_total: Some(current_total),
-                delta: Some(current_total - baseline_total),
-                tolerance: None,
-                tolerance_kind: None,
-                exceeded: false,
-                reason: None,
-            }
-        }
-        crate::regression::RegressionOutcome::Exceeded {
-            baseline_total,
-            current_total,
-            tolerance,
-            ..
-        } => {
-            let baseline_total = crate::count_delta::count_to_i64(*baseline_total);
-            let current_total = crate::count_delta::count_to_i64(*current_total);
-            let (tolerance, tolerance_kind) = match tolerance {
-                crate::regression::Tolerance::Percentage(percent) => {
-                    (*percent, RegressionToleranceKind::Percentage)
-                }
-                crate::regression::Tolerance::Absolute(count) => {
-                    (*count as f64, RegressionToleranceKind::Absolute)
-                }
-            };
-            RegressionResult {
-                status: RegressionStatus::Exceeded,
-                baseline_total: Some(baseline_total),
-                current_total: Some(current_total),
-                delta: Some(current_total - baseline_total),
-                tolerance: Some(tolerance),
-                tolerance_kind: Some(tolerance_kind),
-                exceeded: true,
-                reason: None,
-            }
-        }
-        crate::regression::RegressionOutcome::Skipped { reason } => RegressionResult {
-            status: RegressionStatus::Skipped,
-            baseline_total: None,
-            current_total: None,
-            delta: None,
-            tolerance: None,
-            tolerance_kind: None,
-            exceeded: false,
-            reason: Some((*reason).to_string()),
-        },
-    }
-}
+pub use fallow_engine::programmatic::gates::regression_output;
 
 pub fn build_baseline_deltas_output<'a>(
     total_delta: i64,
@@ -403,7 +333,7 @@ pub(super) fn api_health_json_document(
     gate_outcomes: Option<fallow_output::GateOutcomes>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let loaded_baseline = crate::report::suggestions::loaded_health_baseline();
-    let output = fallow_api::serialize_health_report_json(fallow_api::HealthJsonReportInput {
+    health_report_render_model(fallow_output::runtime_output::HealthJsonReportInput {
         gate_outcomes,
         request_outcomes: crate::requests::request_outcomes(),
         report: report.clone(),
@@ -425,8 +355,7 @@ pub(super) fn api_health_json_document(
             ),
         ),
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    })?;
-    Ok(output)
+    })
 }
 
 #[expect(
@@ -444,7 +373,7 @@ pub(super) fn api_grouped_health_json_document(
     gate_outcomes: Option<fallow_output::GateOutcomes>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let loaded_baseline = crate::report::suggestions::loaded_health_baseline();
-    fallow_api::serialize_health_report_json(fallow_api::HealthJsonReportInput {
+    health_report_render_model(fallow_output::runtime_output::HealthJsonReportInput {
         gate_outcomes,
         request_outcomes: crate::requests::request_outcomes(),
         report: report.clone(),
@@ -492,7 +421,7 @@ pub(super) fn print_health_json(
         workspace_diagnostics,
         gate_outcomes,
     ) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
+        Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
             eprintln!("Error: failed to serialize health report: {e}");
             exit_invalid_input()
@@ -525,7 +454,7 @@ pub(super) fn print_grouped_health_json(
         workspace_diagnostics,
         gate_outcomes,
     ) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
+        Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
             eprintln!("Error: failed to serialize grouped health report: {e}");
             exit_invalid_input()
@@ -533,7 +462,7 @@ pub(super) fn print_grouped_health_json(
     }
 }
 
-pub(super) use super::dupes_json::{
+pub(super) use super::duplication_json::{
     DuplicationJsonRender, api_duplication_json_document, api_grouped_duplication_json_document,
     print_duplication_json,
 };
@@ -553,7 +482,7 @@ fn group_by_mode_from_label(label: &str) -> GroupByMode {
 )]
 pub(super) fn print_grouped_duplication_json(
     report: &DuplicationReport,
-    grouping: &DuplicationGrouping,
+    grouping: &DuplicationGrouping<EngineCloneMetadata>,
     root: &Path,
     elapsed: Duration,
     render: &DuplicationJsonRender<'_>,
@@ -568,7 +497,7 @@ pub(super) fn print_grouped_duplication_json(
         render,
         workspace_diagnostics,
     ) {
-        Ok(output) => emit_report_json(&output, "JSON", json_style),
+        Ok(output) => emit_report_json(output, "JSON", json_style),
         Err(e) => {
             eprintln!("Error: failed to serialize grouped duplication report: {e}");
             exit_invalid_input()
@@ -594,7 +523,7 @@ pub(super) fn print_trace_json<T: serde::Serialize>(
             std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
         }
     };
-    match json_style.serialize(&value) {
+    match json_style.serialize_report(value) {
         Ok(json) => outln!("{json}"),
         Err(e) => {
             eprintln!("Error: failed to serialize trace output: {e}");
@@ -605,128 +534,6 @@ pub(super) fn print_trace_json<T: serde::Serialize>(
             std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
         }
     }
-}
-
-pub(super) fn print_semantic_trace_json<T: serde::Serialize>(
-    value: &T,
-    explain: bool,
-    json_style: crate::json_style::JsonStyle,
-) {
-    let mut value = match fallow_output::serialize_trace_json_output(
-        value,
-        crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    ) {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("Error: failed to build semantic trace output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    };
-    attach_semantic_explain_meta(&mut value, explain);
-    match json_style.serialize(&value) {
-        Ok(json) => outln!("{json}"),
-        Err(e) => {
-            eprintln!("Error: failed to serialize semantic trace output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    }
-}
-
-pub(super) fn print_semantic_impact_json<T: serde::Serialize>(
-    value: &T,
-    explain: bool,
-    json_style: crate::json_style::JsonStyle,
-) {
-    let mut value = match fallow_output::serialize_named_json_output(value, "impact") {
-        Ok(value) => value,
-        Err(e) => {
-            eprintln!("Error: failed to build impact output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    };
-    attach_semantic_explain_meta(&mut value, explain);
-    match json_style.serialize(&value) {
-        Ok(json) => outln!("{json}"),
-        Err(e) => {
-            eprintln!("Error: failed to serialize impact output: {e}");
-            #[expect(
-                clippy::exit,
-                reason = "fatal serialization error requires immediate exit"
-            )]
-            std::process::exit(i32::from(fallow_output::exit_code::EXIT_INVALID_INPUT));
-        }
-    }
-}
-
-fn attach_semantic_explain_meta(value: &mut serde_json::Value, explain: bool) {
-    if !explain {
-        return;
-    }
-    let Some(root) = value.as_object_mut() else {
-        return;
-    };
-    let meta = root
-        .entry("_meta")
-        .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
-    let Some(meta) = meta.as_object_mut() else {
-        return;
-    };
-    meta.entry("docs").or_insert_with(|| {
-        serde_json::Value::String("https://fallow.tools/docs/analysis/type-aware/".to_string())
-    });
-    meta.entry("field_definitions").or_insert_with(|| {
-        serde_json::json!({
-            "semantic": "Authoritative checker-backed evidence. When present, trust semantic.identity, semantic.status, and semantic.references over the syntactic root trace fields. The proof covers only the lane named by semantic.target.namespace, so when the root trace lists a reference the proof does not, the root evidence is wider rather than stale.",
-            "semantic.identity": "Compatibility identity for the selected effective TypeScript projects and semantic capabilities.",
-            "semantic.status": "Whether checker-backed evidence is complete, partial, or unavailable.",
-            "semantic.references": "Bounded exact TypeScript checker references for the requested module export or class member.",
-            "identity": "Compatibility identity for this exact-symbol semantic impact query.",
-            "status": "Whether exact-symbol impact evidence is complete, partial, or unavailable.",
-            "direct_consumers": "Files that import or re-export this exact module export.",
-            "affected_files": "Transitively affected project files derived from the exact consumer graph.",
-            "targeted_tests": "Test entry points with a proven dependency path to the exact symbol."
-        })
-    });
-    meta.entry("metrics").or_insert_with(|| {
-        serde_json::json!({
-            "semantic.total_reference_count": {
-                "name": "Exact reference count",
-                "description": "Checker-resolved references before evidence bounding.",
-                "range": "[0, infinity)",
-                "interpretation": "Zero is meaningful only when semantic.status is complete."
-            },
-            "total_direct_consumer_count": {
-                "name": "Direct consumer count",
-                "description": "Exact module consumers before evidence bounding.",
-                "range": "[0, infinity)",
-                "interpretation": "Higher means a wider immediate change surface."
-            },
-            "total_affected_file_count": {
-                "name": "Affected file count",
-                "description": "Transitive exact-symbol impact files before evidence bounding.",
-                "range": "[0, infinity)",
-                "interpretation": "Higher means a wider downstream change surface."
-            },
-            "total_targeted_test_count": {
-                "name": "Targeted test count",
-                "description": "Tests with a proven dependency path to the exact symbol.",
-                "range": "[0, infinity)",
-                "interpretation": "Use these tests first, then retain the normal project verification gates."
-            }
-        })
-    });
 }
 
 #[cfg(test)]
@@ -862,10 +669,10 @@ mod tests {
         let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
 
         assert_eq!(output["kind"], "dead-code");
-        assert_eq!(output["schema_version"], 13);
+        assert_eq!(output["schema_version"], 1);
         assert!(output["version"].is_string());
         assert_eq!(output["elapsed_ms"], 123);
-        assert_eq!(output["total_issues"], 0);
+        assert_eq!(output["total_findings"], 0);
     }
 
     #[test]
@@ -1089,18 +896,18 @@ mod tests {
         assert_eq!(keys[1], "schema_version");
         assert_eq!(keys[2], "version");
         assert_eq!(keys[3], "elapsed_ms");
-        assert_eq!(keys[4], "total_issues");
+        assert_eq!(keys[4], "total_findings");
     }
 
     #[test]
-    fn json_total_issues_matches_results() {
+    fn json_total_findings_matches_results() {
         let root = PathBuf::from("/project");
         let results = sample_results(&root);
-        let total = results.total_issues();
+        let total = results.total_findings();
         let elapsed = Duration::from_millis(0);
         let output = api_check_json_document(&results, &root, elapsed).expect("should serialize");
 
-        assert_eq!(output["total_issues"], total);
+        assert_eq!(output["total_findings"], total);
     }
 
     #[test]
@@ -1701,7 +1508,7 @@ mod tests {
             }
         });
 
-        attach_semantic_explain_meta(&mut output, true);
+        fallow_output::attach_semantic_explain_meta(&mut output, true);
 
         assert_eq!(output["_meta"]["telemetry"]["analysis_run_id"], "run-1");
         let semantic_definition = output["_meta"]["field_definitions"]["semantic"]
@@ -1978,12 +1785,12 @@ mod tests {
     }
 
     #[test]
-    fn json_all_issue_types_have_actions() {
+    fn json_all_rules_have_actions() {
         let root = PathBuf::from("/project");
         let results = sample_results(&root);
         let output = api_check_json_document(&results, &root, Duration::ZERO).unwrap();
 
-        let issue_keys = [
+        let finding_keys = [
             "unused_files",
             "unused_exports",
             "unused_types",
@@ -2001,7 +1808,7 @@ mod tests {
             "circular_dependencies",
         ];
 
-        for key in &issue_keys {
+        for key in &finding_keys {
             let arr = output[key].as_array().unwrap();
             if !arr.is_empty() {
                 let actions = arr[0]["actions"].as_array();

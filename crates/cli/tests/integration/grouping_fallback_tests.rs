@@ -30,7 +30,7 @@ const DROPPING_FORMATS: [&str; 8] = [
 ];
 
 /// Health renders a per-group table in these two formats, so it does not drop
-/// grouping there. Dupes still drops it.
+/// grouping there. Duplication still drops it.
 const HEALTH_GROUPED_TEXT_FORMATS: [&str; 2] = ["markdown", "github-summary"];
 
 /// The four formats whose rendered body can carry the fact.
@@ -87,7 +87,7 @@ fn run_grouped(command: &str, root: &str, format: &str) -> CommandOutput {
 fn every_format_that_drops_grouping_says_so_on_stderr() {
     let project = project();
     let root = root_arg(&project);
-    for command in ["health", "dupes"] {
+    for command in ["health", "duplication"] {
         for format in DROPPING_FORMATS {
             if command == "health" && HEALTH_GROUPED_TEXT_FORMATS.contains(&format) {
                 continue;
@@ -114,7 +114,7 @@ fn a_format_that_carries_grouping_prints_no_note() {
     let project = project();
     let root = root_arg(&project);
     for format in ["json", "sarif", "codeclimate"] {
-        for command in ["health", "dupes"] {
+        for command in ["health", "duplication"] {
             let out = run_grouped(command, root, format);
             assert!(
                 !out.stderr.contains("--group-by"),
@@ -149,7 +149,7 @@ fn a_format_that_carries_grouping_prints_no_note() {
 fn the_rendered_body_states_the_requested_grouping() {
     let project = project();
     let root = root_arg(&project);
-    for command in ["health", "dupes"] {
+    for command in ["health", "duplication"] {
         for format in BODY_FORMATS {
             let out = run_grouped(command, root, format);
             assert!(

@@ -167,7 +167,7 @@ pub struct UnusedDependencyOverride {
 
 /// Why a dependency-override entry is misconfigured. The active package
 /// manager may fail at install time or silently no-op on these entries;
-/// surfacing them statically catches the issue first.
+/// surfacing them statically catches the finding first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]

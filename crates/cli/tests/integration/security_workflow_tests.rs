@@ -58,12 +58,16 @@ fn security_same_line_sinks_keep_distinct_ids_across_formats_and_verdicts() {
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let json = parse_json(&output);
-    let findings = json["security_findings"]
-        .as_array()
-        .expect("findings array");
+    let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(findings.len(), 2);
-    assert_eq!(findings[0]["line"], findings[1]["line"]);
-    assert_ne!(findings[0]["col"], findings[1]["col"]);
+    assert_eq!(
+        findings[0]["location"]["line"],
+        findings[1]["location"]["line"]
+    );
+    assert_ne!(
+        findings[0]["location"]["col"],
+        findings[1]["location"]["col"]
+    );
     assert_ne!(findings[0]["finding_id"], findings[1]["finding_id"]);
 
     let scoped = run_fallow(
@@ -72,10 +76,7 @@ fn security_same_line_sinks_keep_distinct_ids_across_formats_and_verdicts() {
         &["--format", "json", "--file", "index.ts"],
     );
     assert_eq!(scoped.code, 0, "stderr: {}", scoped.stderr);
-    assert_eq!(
-        parse_json(&scoped)["security_findings"],
-        json["security_findings"]
-    );
+    assert_eq!(parse_json(&scoped)["findings"], json["findings"]);
 
     let sarif_output = run_fallow(
         "security",
@@ -89,7 +90,7 @@ fn security_same_line_sinks_keep_distinct_ids_across_formats_and_verdicts() {
         .expect("SARIF results");
     assert_eq!(results.len(), findings.len());
     for finding in findings {
-        let column = finding["col"].as_u64().expect("finding column") + 1;
+        let column = finding["location"]["col"].as_u64().expect("finding column") + 1;
         let result = results
             .iter()
             .find(|result| {
@@ -475,14 +476,14 @@ fn security_survivors_rejects_hidden_parent_flags() {
         &candidates,
         "--verdicts",
         &verdicts,
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
 
     assert_eq!(output.code, 2);
     assert!(
         output
             .stderr
-            .contains("--fail-on-issues is not valid with `fallow security survivors`.")
+            .contains("--fail-on-findings is not valid with `fallow security survivors`.")
     );
 }
 
@@ -493,7 +494,7 @@ fn security_survivors_rejects_unsupported_parent_flags() {
     let sarif = dir.path().join("out.sarif").to_string_lossy().to_string();
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec!["--ci"], "--ci"),
-        (vec!["--fail-on-issues"], "--fail-on-issues"),
+        (vec!["--fail-on-findings"], "--fail-on-findings"),
         (vec!["--sarif-file", &sarif], "--sarif-file"),
         (vec!["--summary"], "--summary"),
         (vec!["--explain"], "--explain"),
@@ -505,6 +506,7 @@ fn security_survivors_rejects_unsupported_parent_flags() {
         (vec!["--file", "src/a.ts"], "--file"),
         (vec!["--gate", "new"], "--gate"),
         (vec!["--surface"], "--surface"),
+        (vec!["--candidates"], "--candidates"),
     ];
 
     for (flag_args, expected_flag) in cases {
@@ -591,7 +593,7 @@ fn security_survivors_parse_errors_honor_json_format() {
 fn security_blind_spots_rejects_unsupported_parent_flags() {
     let cases: Vec<(Vec<&str>, &str)> = vec![
         (vec!["--ci"], "--ci"),
-        (vec!["--fail-on-issues"], "--fail-on-issues"),
+        (vec!["--fail-on-findings"], "--fail-on-findings"),
         (
             vec!["--sarif-file", "/tmp/fallow-blind-spots.sarif"],
             "--sarif-file",
@@ -605,6 +607,7 @@ fn security_blind_spots_rejects_unsupported_parent_flags() {
         (vec!["--min-invocations-hot", "1"], "--min-invocations-hot"),
         (vec!["--gate", "new"], "--gate"),
         (vec!["--surface"], "--surface"),
+        (vec!["--candidates"], "--candidates"),
     ];
 
     for (flag_args, expected_flag) in cases {
@@ -635,10 +638,10 @@ fn security_findings_in(root: &std::path::Path) -> (String, Vec<serde_json::Valu
     let output = run_fallow_in_root(
         "security",
         root,
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let findings = parse_json(&output)["security_findings"]
+    let findings = crate::common::parse_analysis(&output)["security_findings"]
         .as_array()
         .expect("findings array")
         .clone();
@@ -791,4 +794,95 @@ fn security_stable_finding_id_hashes_the_assigned_value() {
     let work = tempfile::tempdir().expect("work dir");
     let stale = run_survivors(work.path(), &only_html_json, &[&safe_id]);
     assert_eq!(stale.code, 2, "stdout: {}", stale.stdout);
+}
+
+#[test]
+fn security_defaults_require_measured_precision_or_a_source_trace() {
+    let dir = tempfile::tempdir().expect("project");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"sample","main":"index.js"}"#,
+    )
+    .expect("package");
+    std::fs::write(
+        root.join("index.js"),
+        r#"export function render(req, html) {
+  const value = req.query.value;
+  document.body.innerHTML = html;
+  document.body.innerHTML = value;
+  window.postMessage(value, "*");
+}"#,
+    )
+    .expect("source");
+    let scan = |extra: &[&str]| {
+        let mut args = vec!["--format", "json", "--quiet"];
+        args.extend_from_slice(extra);
+        let output = run_fallow_in_root("security", root, &args);
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        let mut findings = parse_json(&output)["findings"]
+            .as_array()
+            .expect("findings")
+            .clone();
+        findings.sort_by_key(|row| row["location"]["line"].as_u64());
+        findings
+    };
+    let all = scan(&["--candidates"]);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0]["details"]["category"], "dangerous-html");
+    assert_eq!(all[1]["details"]["source_backed"], true);
+    assert_eq!(all[2]["details"]["category"], "postmessage-wildcard-origin");
+    assert_eq!(scan(&[]), all[1..]);
+
+    let config = root.join(".fallowrc.json");
+    std::fs::write(
+        &config,
+        r#"{"rules":{"security-sinks":"off","dangerous-html":"warn"},"security":{"candidates":["dangerous-html"]}}"#,
+    )
+    .expect("include");
+    assert_eq!(scan(&[]), all[..2]);
+    assert_eq!(scan(&["--candidates"]), all[..2]);
+    std::fs::write(&config, r#"{"rules":{"dangerous-html":"off"}}"#).expect("exclude");
+    assert_eq!(scan(&[]), all[2..]);
+    assert_eq!(scan(&["--candidates"]), all[2..]);
+}
+
+#[test]
+fn security_sink_include_keeps_the_client_boundary_gate() {
+    let project = crate::common::copy_fixture("security-client-server-leak");
+    let config = project.path().join(".fallowrc.json");
+    std::fs::write(
+        &config,
+        r#"{"rules":{"security-sinks":"off","dangerous-html":"warn"},"security":{"candidates":["dangerous-html"]}}"#,
+    )
+    .expect("config");
+    let scan = || {
+        let output = run_fallow_in_root(
+            "security",
+            project.path(),
+            &["--format", "json", "--quiet", "--fail-on-findings"],
+        );
+        assert_eq!(output.code, 1, "{}", output.stdout);
+        parse_json(&output)["findings"]
+            .as_array()
+            .expect("findings")
+            .clone()
+    };
+    assert!(
+        scan()
+            .iter()
+            .any(|row| row["details"]["category"] == "client-server-leak")
+    );
+    std::fs::write(
+        &config,
+        r#"{"rules":{"security-sinks":"off","server-leaks":"off","server-only-import":"warn"},"security":{"candidates":["server-only-import"]}}"#,
+    )
+    .expect("config");
+    let findings = scan();
+    assert!(!findings.is_empty());
+    assert!(
+        findings
+            .iter()
+            .all(|row| row["details"]["category"] == "server-only-import")
+    );
 }

@@ -8,50 +8,17 @@
 //! grouping-resolver construction, the runtime coverage sidecar seam,
 //! telemetry recording, exit-code gating, and human / machine rendering.
 
-#[cfg(feature = "coverage")]
-pub mod coverage;
-#[cfg(feature = "coverage")]
-mod coverage_callers;
-#[cfg(feature = "coverage")]
-mod coverage_inputs;
-#[cfg(feature = "coverage")]
-mod coverage_license;
-#[cfg(feature = "coverage")]
-mod coverage_rows;
-#[cfg(feature = "coverage")]
-mod coverage_sidecar;
+use crate::report::ReportContextFlags;
+use fallow_config::ResolvedConfigFlags;
+use fallow_engine::health::HealthExecutionFlags;
+use fallow_engine::health::HealthGateFlags;
 pub mod mutation_report;
-#[cfg(feature = "coverage")]
-pub mod optimization_target;
-#[cfg(feature = "coverage")]
-mod runtime_static_signals;
 mod stale_threshold_override;
 
 /// Lowest per-call cost on the cognitive basis. A function with cognitive
 /// complexity 0 still does work on each call, as a straight-line function
 /// gives `inner_iterations_per_call` 1.0 on the measured basis.
 pub const MIN_COGNITIVE_COST: u16 = 1;
-
-#[cfg(not(feature = "coverage"))]
-pub mod coverage {
-    pub fn prepare_options(
-        _: &std::path::Path,
-        _: u64,
-        _: Option<u32>,
-        _: Option<f64>,
-        output: fallow_config::OutputFormat,
-    ) -> Result<fallow_engine::health::RuntimeCoverageOptions, std::process::ExitCode> {
-        Err(crate::error::coverage_required(output))
-    }
-}
-
-#[cfg(not(feature = "coverage"))]
-fn runtime_coverage_seam(
-    _: &fallow_engine::health::RuntimeCoverageOptions,
-    _: RuntimeCoverageSeamInput<'_>,
-) -> Result<fallow_output::RuntimeCoverageReport, u8> {
-    Err(crate::exit_codes::INVALID_INPUT.get())
-}
 
 /// Health scoring helpers, re-exported from the engine for CLI consumers that
 /// still address them through `crate::health::scoring`.
@@ -60,13 +27,10 @@ pub use fallow_engine::health::scoring;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use crate::report::colorize::Colorize;
 use fallow_config::OutputFormat;
 use fallow_engine::health::{
-    HealthDeltaMode, HealthError, HealthExecutionOptions, HealthGateOptions, HealthGroupResolver,
-    HealthPipelineInputs, HealthScopeInputs, HealthSeams, HealthSharedParseData, HealthSort,
-    PathGroup, RuntimeCoverageSeamInput, execute_health_inner_with_baseline,
-    execute_health_inner_with_delta, validate_health_churn_file,
+    HealthDeltaMode, HealthError, HealthExecutionOptions, HealthGateOptions, HealthPipelineInputs,
+    HealthScopeInputs, HealthSeams, HealthSharedParseData, HealthSort, validate_health_churn_file,
 };
 use fallow_engine::resolved_run::Runnable;
 
@@ -109,22 +73,17 @@ pub struct TypeAwareHealthOptions<'a> {
     pub require: Option<fallow_config::TypeAwareRequire>,
 }
 
-impl HealthGroupResolver for OwnershipResolver {
-    fn mode_label(&self) -> &'static str {
-        OwnershipResolver::mode_label(self)
-    }
-
-    fn group_of<'a>(&'a self, rel_path: &'a std::path::Path) -> PathGroup<'a> {
-        OwnershipResolver::group_of(self, rel_path)
-    }
-}
-
 /// Resolve the diff index for a health run: an explicit `--diff-file` index
 /// wins, otherwise the process-shared diff cache when the caller opted in.
 fn health_diff_index<'a>(opts: &HealthOptions<'a>) -> Option<&'a fallow_output::DiffIndex> {
     match opts.diff_index {
         Some(index) => Some(index),
-        None if opts.use_shared_diff_index => crate::report::ci::diff_filter::shared_diff_index(),
+        None if opts
+            .flags
+            .contains(HealthExecutionFlags::USE_SHARED_DIFF_INDEX) =>
+        {
+            crate::report::ci::diff_filter::shared_diff_index()
+        }
         None => None,
     }
 }
@@ -148,58 +107,31 @@ fn build_health_group_resolver(
 /// telemetry the other commands record; lives in the CLI because the telemetry
 /// sinks are process-global CLI state.
 fn record_health_telemetry(report: &fallow_output::HealthReport, coverage_gaps_has_findings: bool) {
-    if coverage_gaps_has_findings && report.findings.is_empty() {
-        crate::telemetry::note_findings_present(true);
+    let count = report.findings.len() + report.threshold_findings.len();
+    if coverage_gaps_has_findings && count == 0 {
+        crate::run_facts::observe(|facts| facts.note_findings_present(true));
     } else {
-        crate::telemetry::note_result_count(report.findings.len());
+        crate::run_facts::observe(|facts| facts.note_result_count(count));
     }
-    crate::telemetry::note_analysis_scale(
-        Some(report.summary.files_analyzed),
-        Some(report.summary.functions_analyzed),
-    );
+    crate::run_facts::observe(|facts| {
+        facts.note_analysis_scale(
+            Some(report.summary.files_analyzed),
+            Some(report.summary.functions_analyzed),
+        );
+    });
 }
 
 /// Build the engine seam callbacks: the runtime coverage sidecar adapter and
 /// the graph-structure telemetry hook.
 fn health_seams<'a>() -> HealthSeams<'a> {
     HealthSeams {
-        runtime_coverage_analyzer: &runtime_coverage_seam,
+        runtime_coverage_provider: Some(&crate::ext_dispatch::ExtensionCoverageProvider),
         note_graph_structure: &|module_count, edge_count| {
-            crate::telemetry::note_graph_structure_counts(module_count, edge_count);
+            crate::run_facts::observe(|facts| {
+                facts.note_graph_structure_counts(module_count, edge_count);
+            });
         },
     }
-}
-
-#[cfg(feature = "coverage")]
-/// Adapt the engine's runtime coverage seam input to the CLI coverage module,
-/// which owns the closed-source sidecar (license verification, subprocess
-/// spawning, signal handling).
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "by-value input matches the engine RuntimeCoverageAnalyzer seam signature"
-)]
-fn runtime_coverage_seam(
-    options: &fallow_engine::health::RuntimeCoverageOptions,
-    input: RuntimeCoverageSeamInput<'_>,
-) -> Result<fallow_output::RuntimeCoverageReport, u8> {
-    coverage::analyze(
-        options,
-        &coverage::RuntimeCoverageAnalysisInput {
-            root: input.root,
-            modules: input.modules,
-            analysis_output: input.analysis_output,
-            istanbul_coverage: input.istanbul_coverage,
-            file_paths: input.file_paths,
-            ignore_set: input.ignore_set,
-            changed_files: input.changed_files,
-            ws_roots: input.ws_roots,
-            top: input.top,
-            codeowners_path: input.codeowners_path,
-            quiet: input.quiet,
-            output: input.output,
-            test_reach: input.test_reach,
-        },
-    )
 }
 
 /// Resolve the command-neutral scope inputs the engine needs: changed files,
@@ -264,6 +196,7 @@ pub fn load_health_config_in(
     run: Runnable<'_>,
 ) -> Result<(fallow_config::ResolvedConfig, f64), ExitCode> {
     if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
+        opts.root,
         opts.save_baseline,
         fallow_engine::baseline::BaselineKind::Health,
         opts.output,
@@ -275,11 +208,22 @@ pub fn load_health_config_in(
     validate_health_churn_file(opts).map_err(|e| health_err_to_exit(e, opts.output))?;
     let t = Instant::now();
     let mut config = run.config().clone();
-    if opts.gates.fail_on_parse_error {
-        config.fail_on_parse_error = true;
+    if opts
+        .gates
+        .flags
+        .contains(HealthGateFlags::FAIL_ON_PARSE_ERROR)
+    {
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::FAIL_ON_PARSE_ERROR);
     }
-    if opts.shallow_directories {
-        config.call_facts_requested = true;
+    if opts
+        .flags
+        .contains(HealthExecutionFlags::SHALLOW_DIRECTORIES)
+    {
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::CALL_FACTS_REQUESTED);
     }
     let config_ms = t.elapsed().as_secs_f64() * 1000.0;
     Ok((config, config_ms))
@@ -289,13 +233,13 @@ pub fn load_health_config_in(
 ///
 /// Skips file discovery and parsing (saves ~1.9s on 21K-file projects).
 /// `pre_computed_duplication` is a duplication report over the project files
-/// with the duplicates config. Health uses it in place of its own duplicate
+/// with the duplication config. Health uses it in place of its own duplicate
 /// detection when the health scope holds every file, and runs the scoped
 /// detection otherwise. `run` is the health analysis of a resolved run.
 pub fn execute_health_with_shared_parse_in(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     run: Runnable<'_>,
 ) -> Result<HealthResult, ExitCode> {
     let (config, config_ms) = load_health_config_in(opts, run)?;
@@ -313,7 +257,7 @@ pub fn execute_health_with_shared_parse_in(
 pub fn execute_health_with_shared_parse_and_delta_in<'a>(
     opts: &HealthOptions<'a>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     run: Runnable<'_>,
     delta_mode: Option<HealthDeltaMode<'a>>,
 ) -> Result<HealthResult, ExitCode> {
@@ -333,7 +277,7 @@ pub fn execute_health_with_shared_parse_and_delta_in<'a>(
 pub fn execute_health_with_shared_parse_and_config(
     opts: &HealthOptions<'_>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
 ) -> Result<HealthResult, ExitCode> {
@@ -350,7 +294,7 @@ pub fn execute_health_with_shared_parse_and_config(
 fn execute_health_with_shared_parse_and_config_with_delta<'a>(
     opts: &HealthOptions<'a>,
     shared: HealthSharedParseData,
-    pre_computed_duplication: Option<fallow_engine::duplicates::DuplicationReport>,
+    pre_computed_duplication: Option<std::sync::Arc<fallow_engine::duplication::DuplicationReport>>,
     config: fallow_config::ResolvedConfig,
     config_ms: f64,
     delta_mode: Option<HealthDeltaMode<'a>>,
@@ -380,11 +324,13 @@ fn execute_health_with_shared_parse_and_config_with_delta<'a>(
         workspaces,
         workspace_diagnostics,
     };
-    let result = if let Some(mode) = delta_mode {
-        execute_health_inner_with_delta(opts, pipeline_input, scope_inputs, &seams, Some(mode))
-    } else {
-        execute_health_inner_with_baseline(opts, pipeline_input, scope_inputs, &seams)
-    };
+    let result = fallow_engine::programmatic::execute_health_pipeline(
+        opts,
+        pipeline_input,
+        scope_inputs,
+        &seams,
+        delta_mode,
+    );
     // Release HEAD's `Arc<[ModuleInfo]>` synchronously when capturing delta so
     // `AuditDeadCodeDeltaState` gets exclusive ownership for zero-copy in-place
     // base module patching.
@@ -433,106 +379,15 @@ fn execute_health_with_config_and_seams(
     config_ms: f64,
     seams: &HealthSeams<'_>,
 ) -> Result<HealthResult, ExitCode> {
-    let t = Instant::now();
-    let adjustments = fallow_engine::resolved_run::SessionAdjustments {
-        fail_on_parse_error: config.fail_on_parse_error,
-        call_facts_requested: config.call_facts_requested,
-        ..Default::default()
-    };
-    drop(config);
-    let session = run.open_session_adjusted(adjustments);
-    let discover_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let parts = session.parsed_parts_uncached(true);
-    let pre_computed_analysis =
-        fallow_engine::health::should_precompute_dead_code_analysis(opts, session.config())
-            .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
-            .transpose()
-            .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
-    let config = parts.config;
-    let files = parts.files;
-    let modules = parts.modules;
-    let workspaces = parts.workspaces;
-    let mut workspace_diagnostics = if pre_computed_analysis.is_some() {
-        session.current_workspace_diagnostics()
-    } else {
-        parts.workspace_diagnostics
-    };
-    workspace_diagnostics.extend(fallow_engine::ignore_list_notes::health_ignore_diagnostics(
-        &config, &files,
-    ));
-    let parse_ms = parts.parse_ms;
-    let parse_cpu_ms = parts.parse_cpu_ms;
-
-    let scope_inputs = build_health_scope_inputs(opts, &config, &files)?;
-    execute_health_inner_with_baseline(
-        opts,
-        HealthPipelineInputs {
-            config,
-            files,
-            modules: modules.into(),
-            config_ms,
-            discover_ms,
-            parse_ms,
-            parse_cpu_ms,
-            shared_parse: false,
-            dead_code_results: None,
-            styling_artifacts: None,
-            pre_computed_analysis,
-            pre_computed_duplication: None,
-            workspaces,
-            workspace_diagnostics,
-        },
-        scope_inputs,
-        seams,
-    )
-    .map(|(analysis, saved_baseline_mode)| HealthResult {
-        analysis,
-        saved_baseline_mode,
-    })
-    .map_err(|e| health_err_to_exit(e, opts.output))
-}
-
-#[cfg(feature = "coverage")]
-pub fn benchmark_execute_health_with_response(
-    opts: &HealthOptions<'_>,
-    run: Runnable<'_>,
-    response_bytes: &[u8],
-    request_len: &std::cell::Cell<usize>,
-) -> Result<fallow_engine::health::HealthAnalysisResult<OwnershipResolver>, ExitCode> {
-    let analyzer = |options: &fallow_engine::health::RuntimeCoverageOptions,
-                    input: RuntimeCoverageSeamInput<'_>| {
-        coverage::analyze_with_transport(
-            options,
-            &coverage::RuntimeCoverageAnalysisInput {
-                root: input.root,
-                modules: input.modules,
-                analysis_output: input.analysis_output,
-                istanbul_coverage: input.istanbul_coverage,
-                file_paths: input.file_paths,
-                ignore_set: input.ignore_set,
-                changed_files: input.changed_files,
-                ws_roots: input.ws_roots,
-                top: input.top,
-                codeowners_path: input.codeowners_path,
-                quiet: input.quiet,
-                output: input.output,
-                test_reach: input.test_reach,
-            },
-            |request, _quiet, output| {
-                let (response, len) =
-                    coverage::in_process_response_transport(request, response_bytes, output)?;
-                request_len.set(len);
-                Ok(response)
-            },
-        )
-    };
-    let seams = HealthSeams {
-        runtime_coverage_analyzer: &analyzer,
-        note_graph_structure: &|_module_count, _edge_count| {},
-    };
-    let (config, config_ms) = load_health_config_in(opts, run)?;
-    execute_health_with_config_and_seams(opts, config, run, config_ms, &seams)
-        .map(|result| result.analysis)
+    let input = fallow_engine::programmatic::prepare_health_pipeline(opts, config, run, config_ms)
+        .map_err(|e| emit_input_error(&format!("analysis failed: {e}"), opts.output))?;
+    let scope_inputs = build_health_scope_inputs(opts, &input.config, &input.files)?;
+    fallow_engine::programmatic::execute_health_pipeline(opts, input, scope_inputs, seams, None)
+        .map(|(analysis, saved_baseline_mode)| HealthResult {
+            analysis,
+            saved_baseline_mode,
+        })
+        .map_err(|e| health_err_to_exit(e, opts.output))
 }
 
 /// Run `fallow health` and print the report. `run` is the health analysis
@@ -570,7 +425,7 @@ pub fn run_health(
         }
         let projects = resolved_type_aware.projects;
         let require = resolved_type_aware.require;
-        match fallow_api::analyze_type_coupling(opts.root, &config, &projects) {
+        match fallow_type_aware::analyze_type_coupling(opts.root, &config, &projects) {
             Ok(outcome) => Some(outcome),
             Err(error) => {
                 match crate::type_aware_degrade::degrade_or_fail(
@@ -579,7 +434,7 @@ pub fn run_health(
                         error: &error.to_string(),
                         failure_label: "Type-aware coupling failed",
                         require,
-                        quiet: opts.quiet,
+                        quiet: opts.flags.contains(HealthExecutionFlags::QUIET),
                         output: opts.output,
                         refinable_lowered: false,
                     },
@@ -596,7 +451,12 @@ pub fn run_health(
     let mut execution_opts = opts.clone();
     // The standalone run owns the unmatched-coverage gate, so the config key
     // arms it here and not in `audit` or the combined run.
-    execution_opts.gates.fail_on_unmatched_coverage |= config.health.fail_on_unmatched_coverage;
+    if config.health.fail_on_unmatched_coverage {
+        execution_opts
+            .gates
+            .flags
+            .insert(HealthGateFlags::FAIL_ON_UNMATCHED_COVERAGE);
+    }
     if let Some(identity) = semantic
         .as_ref()
         .and_then(|outcome| outcome.type_aware.meta.identity.clone())
@@ -623,26 +483,37 @@ pub fn run_health(
     print_run_notes(&result, opts, json_style);
     report_loaded_baseline(&mut result, opts.baseline);
     if let Some(grouping) = result.grouping.as_ref() {
-        crate::requests::record_group_filter(grouping, opts.quiet);
+        crate::requests::record_group_filter(
+            grouping,
+            opts.flags.contains(HealthExecutionFlags::QUIET),
+        );
     }
-    let gates = standalone_gate_options(opts, &result);
+    let gates = fallow_engine::programmatic::gates::health::standalone_gate_options(
+        &opts.gates,
+        &result.analysis,
+    );
     print_health_result(
         &result,
         HealthPrintOptions {
-            quiet: opts.quiet,
-            explain: opts.explain,
+            flags: standalone_print_flags(opts),
             gates,
             baseline_path: opts.baseline,
-            summary: opts.summary,
-            summary_heading: true,
-            show_explain_tip: true,
             type_aware_scope: None,
-            skip_score_and_trend: false,
-            css_requested: opts.css,
             json_style,
-            exit_reason: true,
         },
     )
+}
+
+fn standalone_print_flags(opts: &HealthOptions<'_>) -> HealthPrintFlags {
+    fallow_types::flag_set!(HealthPrintFlags {
+        QUIET: opts.flags.contains(HealthExecutionFlags::QUIET),
+        EXPLAIN: opts.flags.contains(HealthExecutionFlags::EXPLAIN),
+        SUMMARY: opts.flags.contains(HealthExecutionFlags::SUMMARY),
+        SUMMARY_HEADING: true,
+        SHOW_EXPLAIN_TIP: true,
+        CSS_REQUESTED: opts.flags.contains(HealthExecutionFlags::CSS),
+        EXIT_REASON: true,
+    })
 }
 
 /// The gate options of a standalone run, with the config keys resolved.
@@ -653,22 +524,6 @@ pub fn run_health(
 /// `--fail-on-parse-error` flag and the `failOnParseError` key. The
 /// stale-threshold-override flags win over the
 /// `health.failOnStaleThresholdOverride` key.
-fn standalone_gate_options(
-    opts: &HealthOptions<'_>,
-    result: &HealthResult,
-) -> fallow_engine::health::HealthGateOptions {
-    fallow_engine::health::HealthGateOptions {
-        fail_on_parse_error: result.config.fail_on_parse_error,
-        stale_threshold_override: opts
-            .gates
-            .stale_threshold_override
-            .or(result.config.health.fail_on_stale_threshold_override),
-        fail_on_unmatched_coverage: opts.gates.fail_on_unmatched_coverage
-            || result.config.health.fail_on_unmatched_coverage,
-        ..opts.gates
-    }
-}
-
 pub struct ResolvedTypeAwareHealthOptions {
     pub enabled: bool,
     pub projects: Vec<std::path::PathBuf>,
@@ -694,7 +549,7 @@ pub fn resolve_type_aware_health_options(
             config_override: None,
             projects: options.projects,
             require: options.require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &config.type_aware,
         &config.root,
@@ -727,27 +582,20 @@ impl std::ops::DerefMut for HealthResult {
 }
 
 impl HealthResult {
-    /// Count the blocking findings again from the listed findings.
+    /// Count the blocking findings from the findings this result still lists.
     ///
-    /// The audit lowers the gate severity of some findings after the analysis
-    /// (test files, estimated CRAP under `new-only`), and its runs list every
-    /// finding. Without the new count, the status line of its complexity
-    /// section shows a failure for findings that cannot fail the verdict.
+    /// `audit` lowers gate severities after health analysis, so it calls this
+    /// to keep the findings gate aligned with its adjusted list.
     #[must_use]
     pub fn with_listed_findings_gate(mut self) -> Self {
-        self.analysis.findings_gate = fallow_engine::health::HealthFindingsGate::from_findings(
-            self.analysis
-                .report
-                .findings
-                .iter()
-                .map(|finding| &finding.violation),
-        );
+        self.analysis.findings_gate =
+            fallow_engine::health::HealthFindingsGate::from_findings(self.report.findings.iter());
         self
     }
 
     /// The view of this result that the audit attribution reads.
-    pub fn audit_view(&self) -> fallow_api::audit_run::HealthView<'_> {
-        fallow_api::audit_run::HealthView {
+    pub fn audit_view(&self) -> fallow_engine::audit::audit_run::HealthView<'_> {
+        fallow_engine::audit::audit_run::HealthView {
             report: &self.report,
             root: &self.config.root,
             config: &self.config,
@@ -757,17 +605,36 @@ impl HealthResult {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthPrintOptions`].
+    pub(crate) struct HealthPrintFlags {
+        QUIET,
+        EXPLAIN,
+        SUMMARY,
+        SUMMARY_HEADING,
+        SHOW_EXPLAIN_TIP,
+        SKIP_SCORE_AND_TREND,
+        /// Whether `--css` was requested. Forwarded to the human renderer so an empty
+        /// CSS result (no import-reachable stylesheet) is explained rather than
+        /// silently omitted. Defaults `false` for callers that do not request CSS.
+        CSS_REQUESTED,
+        /// Print the stderr line that names the gates behind a non-zero exit. False
+        /// when the caller owns the exit code, as `audit` does, or prints one line
+        /// for all its sections, as the bare run does.
+        EXIT_REASON,
+    }
+}
+
 /// Print health results and return appropriate exit code.
 ///
-/// When called from combined mode (`fallow --score` / `fallow --trend`),
+/// When the combined report includes a score or trend,
 /// `skip_score_and_trend` MUST be `true`: the orientation header already
 /// renders both blocks and rendering them a second time here would duplicate
 /// the lines. Standalone `fallow health` invocations pass `false`.
 ///
 /// Exit-code gating (when `report_only` is `false`): the score gate
-/// (`--min-score`), the findings gate (`--min-severity`, or the default gate
-/// of `default_findings_gate_count` when no gate flag is set), the
-/// runtime-coverage gate, the opt-in stale-baseline
+/// (`--min-score`), the findings gate (`--min-severity`, or every blocking
+/// finding otherwise), the runtime-coverage gate, the opt-in stale-baseline
 /// gate (`--fail-on-stale-baseline`) and the coverage-gap gate are
 /// OR-combined. `report_only` short-circuits all of them to
 /// `ExitCode::SUCCESS` after rendering. Combined and audit callers pass
@@ -780,30 +647,27 @@ impl HealthResult {
 /// computing the score would get a permissive `ExitCode::SUCCESS`.
 #[derive(Clone, Copy)]
 pub struct HealthPrintOptions<'a> {
-    pub quiet: bool,
-    pub explain: bool,
+    /// Flags for this request.
+    pub(crate) flags: HealthPrintFlags,
     pub gates: HealthGateOptions,
     /// Loaded `--baseline` path, so the stale-baseline gate can name the file
     /// to re-save. `None` when no baseline was loaded, which makes the gate
     /// inert.
     pub baseline_path: Option<&'a std::path::Path>,
-    pub summary: bool,
-    pub summary_heading: bool,
-    pub show_explain_tip: bool,
     pub type_aware_scope: Option<&'static str>,
-    pub skip_score_and_trend: bool,
-    /// Whether `--css` was requested. Forwarded to the human renderer so an empty
-    /// CSS result (no import-reachable stylesheet) is explained rather than
-    /// silently omitted. Defaults `false` for callers that do not request CSS.
-    pub css_requested: bool,
     pub json_style: crate::json_style::JsonStyle,
-    /// Print the stderr line that names the gates behind a non-zero exit. False
-    /// when the caller owns the exit code, as `audit` does, or prints one line
-    /// for all its sections, as the bare run does.
-    pub exit_reason: bool,
 }
 
 pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_>) -> ExitCode {
+    if options.baseline_path.is_some() {
+        crate::baseline_gate::record_unjudged_health(
+            result,
+            options
+                .gates
+                .flags
+                .contains(HealthGateFlags::FAIL_ON_STALE_BASELINE),
+        );
+    }
     let mut ctx = health_report_context(result, options);
     report::write_json_file(&mut ctx, |ctx| {
         report::print_health_report(
@@ -825,31 +689,28 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
         return report_code;
     }
 
-    // `--report-only` keeps every gate advisory except type-aware completeness,
-    // which the envelope always states as enforced.
-    let type_aware_code = crate::exit_codes::gate_failed_exit_code(
-        fallow_output::GateName::TypeAwareRequire,
-        type_aware_completeness_incomplete(result),
-    );
-    let code = if options.gates.report_only {
+    let code = fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref());
+    if options.gates.flags.contains(HealthGateFlags::REPORT_ONLY) {
         note_stale_baseline_gate_stood_down(result, options);
-        type_aware_code
     } else {
-        health_exit_code(result, options).max(type_aware_code)
-    };
-    if code == 0 {
-        if !options.gates.report_only {
-            maybe_print_score_gate_note(result, options);
-        }
-    } else if options.exit_reason {
-        crate::gates::print_exit_reason(&crate::gates::ExitReason {
-            gates: health_gate_outcomes(result, options).as_ref(),
-            code,
-            fail_on_issues: options.gates.fail_on_issues,
-            quiet: options.quiet,
-            output: result.config.output,
-            own_lines: &[],
-        });
+        print_health_gate_notes(result, options, ctx.gate_outcomes.as_ref());
+    }
+    if code != 0 && options.flags.contains(HealthPrintFlags::EXIT_REASON) {
+        let list_hint = unlisted_findings_list_hint(result, ctx.gate_outcomes.as_ref());
+        crate::gates::print_exit_reason_with_hint(
+            &crate::gates::ExitReason {
+                gates: ctx.gate_outcomes.as_ref(),
+                code,
+                fail_on_findings: options
+                    .gates
+                    .flags
+                    .contains(HealthGateFlags::FAIL_ON_FINDINGS),
+                quiet: options.flags.contains(HealthPrintFlags::QUIET),
+                output: result.config.output,
+                own_lines: &[],
+            },
+            list_hint,
+        );
     }
     crate::exit_codes::run_exit_code([code])
 }
@@ -870,25 +731,28 @@ fn health_report_context<'a>(
         rules: &result.config.rules,
         workspace_diagnostics: &result.workspace_diagnostics,
         elapsed: result.elapsed,
-        quiet: options.quiet,
-        explain: options.explain,
+        flags: fallow_types::flag_set!(ReportContextFlags {
+            QUIET: options.flags.contains(HealthPrintFlags::QUIET),
+            EXPLAIN: options.flags.contains(HealthPrintFlags::EXPLAIN),
+            SUMMARY: options.flags.contains(HealthPrintFlags::SUMMARY),
+            SUMMARY_HEADING: options.flags.contains(HealthPrintFlags::SUMMARY_HEADING),
+            SHOW_EXPLAIN_TIP: options.flags.contains(HealthPrintFlags::SHOW_EXPLAIN_TIP),
+            SKIP_SCORE_AND_TREND: options
+                .flags
+                .contains(HealthPrintFlags::SKIP_SCORE_AND_TREND),
+            CSS_REQUESTED: options.flags.contains(HealthPrintFlags::CSS_REQUESTED),
+            INCLUDE_FRAGMENTS: true,
+        }),
         type_aware: result.type_aware_meta.as_ref(),
         type_aware_scope: options.type_aware_scope,
         group_by: None,
         top: None,
-        summary: options.summary,
-        summary_heading: options.summary_heading,
-        show_explain_tip: options.show_explain_tip,
         baseline_matched: None,
         baseline_staleness: None,
         finding_id_query: None,
         gate_outcomes: health_gate_outcomes(result, options),
-        config_fixable: false,
         failed_parse_files: 0,
-        skip_score_and_trend: options.skip_score_and_trend,
-        css_requested: options.css_requested,
         json_style: options.json_style,
-        include_fragments: true,
         architecture_layout: report::ArchitectureLayout::Embedded,
     }
 }
@@ -899,46 +763,10 @@ fn health_gate_outcomes(
     result: &HealthResult,
     options: HealthPrintOptions<'_>,
 ) -> Option<fallow_output::GateOutcomes> {
-    crate::gates::health_gate_outcomes(&crate::gates::HealthGateInputs {
-        report_only: options.gates.report_only,
-        min_score: options.gates.min_score.map(|threshold| {
-            (
-                threshold,
-                result.report.health_score.as_ref().map(|score| score.score),
-            )
-        }),
-        min_severity: options
-            .gates
-            .min_severity
-            .map(|floor| (floor, result.findings_gate.blocking_at_or_above(floor))),
-        coverage_gaps: result
-            .should_fail_on_coverage_gaps
-            .then_some(result.coverage_gaps_has_error_findings),
-        runtime_coverage: result
-            .report
-            .runtime_coverage
-            .is_some()
-            .then(|| has_failing_runtime_coverage(result)),
-        baseline_staleness: result.report.summary.baseline_staleness.as_ref(),
-        fail_on_stale_baseline: options.gates.fail_on_stale_baseline,
-        blocking_findings: default_findings_gate_count(result, options),
-        type_aware_meta: result.type_aware_meta.as_ref(),
-        parse_error: health_parse_error_outcome(result, options),
-        stale_threshold_override: health_stale_threshold_override_outcome(result, options),
-        unmatched_coverage: unmatched_coverage_outcome(result, options),
-    })
-}
-
-/// The `stale-threshold-override` gate of a health run, `None` unless the
-/// gate is armed. Built with `enforced: true`; the gate builder clamps it
-/// under `--report-only`.
-fn health_stale_threshold_override_outcome(
-    result: &HealthResult,
-    options: HealthPrintOptions<'_>,
-) -> Option<fallow_output::GateOutcome> {
-    let level = stale_threshold_override_level(options);
-    let verdict = level.and_then(|level| stale_threshold_override::result_verdict(result, level));
-    stale_threshold_override::outcome(level, verdict.as_ref(), true)
+    crate::gates::health_gate_outcomes(&fallow_engine::programmatic::gates::health::inputs(
+        &result.analysis,
+        &options.gates,
+    ))
 }
 
 fn stale_threshold_override_level(
@@ -971,52 +799,26 @@ fn stale_threshold_override_gate_failed(
     !verdict.offenders.is_empty()
 }
 
-/// The unmatched-coverage gate of a health run, `None` unless it is armed.
-/// Built with `enforced: true`; the gate builder clamps it under
-/// `--report-only`. Without a coverage map, the gate fails and compares no
-/// number.
-fn unmatched_coverage_outcome(
-    result: &HealthResult,
-    options: HealthPrintOptions<'_>,
-) -> Option<fallow_output::GateOutcome> {
-    use fallow_output::{GateOutcome, GateStatus};
-
-    if !options.gates.fail_on_unmatched_coverage {
-        return None;
-    }
-    // The engine fills `crap_unmatched` whenever the gate is armed and a
-    // coverage map is loaded, so an absent list means that no map was loaded.
-    if result.report.crap_unmatched.is_none() {
-        return Some(GateOutcome::new(GateStatus::Fail, true));
-    }
-    let unmatched = gated_unmatched_functions(&result.report).count();
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a function count never approaches the f64 integer limit"
-    )]
-    let observed = unmatched as f64;
-    Some(GateOutcome::measured(
-        crate::gates::status_of(unmatched > 0),
-        true,
-        observed,
-        0.0,
-    ))
-}
-
 /// Whether the unmatched-coverage gate fails the run. Prints the reason to
 /// stderr in the human format.
 fn unmatched_coverage_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> bool {
-    let failed = unmatched_coverage_outcome(result, options)
-        .as_ref()
-        .is_some_and(fallow_output::GateOutcome::fails_run);
+    let failed = fallow_engine::programmatic::gates::health::unmatched_coverage_outcome(
+        &result.analysis,
+        &options.gates,
+    )
+    .as_ref()
+    .is_some_and(fallow_output::GateOutcome::fails_run);
     if failed
-        && !options.quiet
+        && !options.flags.contains(HealthPrintFlags::QUIET)
         && matches!(result.config.output, fallow_config::OutputFormat::Human)
     {
         let reason = if result.report.crap_unmatched.is_none() {
             "no coverage map was loaded".to_owned()
         } else {
-            let count = gated_unmatched_functions(&result.report).count();
+            let count = fallow_engine::programmatic::gates::health::gated_unmatched_functions(
+                &result.report,
+            )
+            .count();
             let noun = if count == 1 { "function" } else { "functions" };
             format!("the coverage map does not match {count} {noun} at the CRAP threshold")
         };
@@ -1031,89 +833,113 @@ fn unmatched_coverage_gate_failed(result: &HealthResult, options: HealthPrintOpt
     failed
 }
 
-/// The `crap_unmatched` entries that the unmatched-coverage gate counts. An
-/// Angular template unit can never match a coverage map, so it does not count.
-fn gated_unmatched_functions(
-    report: &fallow_output::HealthReport,
-) -> impl Iterator<Item = &fallow_output::CrapUnmatchedFunction> {
-    report
-        .crap_unmatched
-        .iter()
-        .flatten()
-        .filter(|function| function.reason != fallow_output::CrapUnmatchedReason::TemplateInherited)
-}
-
-/// The `parse-error` gate of a health run, `None` unless this print owns the
-/// gate and the gate is armed. Built with `enforced: true`; the gate builder
-/// clamps it under `--report-only`.
-fn health_parse_error_outcome(
+/// Print all applicable diagnostics, including when another gate already failed.
+fn print_health_gate_notes(
     result: &HealthResult,
     options: HealthPrintOptions<'_>,
-) -> Option<fallow_output::GateOutcome> {
-    crate::gates::parse_error_outcome(
-        options.gates.fail_on_parse_error,
-        true,
-        &crate::gates::parse_degraded_files(&result.config.root, &result.workspace_diagnostics),
-    )
-}
-
-/// The exit code of every health exit gate, with each gate evaluated before
-/// the codes are combined so that none of them can swallow another's stderr
-/// line.
-///
-/// The baseline gate is why this is not a short-circuiting chain: the score and
-/// findings gates have their condition in the human report and in the
-/// exit-reason line, a stale baseline has it nowhere, so a run that already
-/// fails the findings gate would exit 1 with nothing about the baseline the
-/// user explicitly gated on.
-fn health_exit_code(result: &HealthResult, options: HealthPrintOptions<'_>) -> u8 {
-    use crate::exit_codes::gate_failed_exit_code;
+    gates: Option<&fallow_output::GateOutcomes>,
+) {
     use fallow_output::GateName;
-
-    let findings_gate = if options.gates.min_severity.is_some() {
-        GateName::HealthMinSeverity
-    } else {
-        GateName::HealthFindings
+    let failed = |name| {
+        gates
+            .and_then(|rows| rows.get(&name))
+            .filter(|row| row.fails_run())
     };
-    let parse_error = health_parse_error_outcome(result, options);
-    let parse_error_failed = parse_error
-        .as_ref()
-        .is_some_and(fallow_output::GateOutcome::fails_run);
-    if let Some(outcome) = parse_error.as_ref().filter(|_| parse_error_failed) {
+    if let Some(outcome) = failed(GateName::ParseError) {
         crate::gates::print_parse_error_gate_failure(&outcome.files);
     }
-    [
-        gate_failed_exit_code(GateName::HealthMinScore, score_gate_failed(result, options)),
-        gate_failed_exit_code(findings_gate, findings_gate_failed(result, options)),
-        gate_failed_exit_code(
-            GateName::HealthRuntimeCoverage,
-            has_failing_runtime_coverage(result),
-        ),
-        gate_failed_exit_code(
-            GateName::StaleBaseline,
-            crate::baseline_gate::health_gate_failed(
-                result,
-                options.baseline_path,
-                options.gates.fail_on_stale_baseline,
-            ),
-        ),
-        gate_failed_exit_code(
-            GateName::HealthCoverageGaps,
-            result.should_fail_on_coverage_gaps && result.coverage_gaps_has_error_findings,
-        ),
-        gate_failed_exit_code(GateName::ParseError, parse_error_failed),
-        gate_failed_exit_code(
-            GateName::StaleThresholdOverride,
-            stale_threshold_override_gate_failed(result, options),
-        ),
-        gate_failed_exit_code(
-            GateName::HealthUnmatchedCoverage,
-            unmatched_coverage_gate_failed(result, options),
-        ),
-    ]
-    .into_iter()
-    .max()
-    .unwrap_or(0)
+    if failed(GateName::HealthMinScore).is_some()
+        && !options.flags.contains(HealthPrintFlags::QUIET)
+        && matches!(result.config.output, OutputFormat::Human)
+        && let (Some(hs), Some(threshold)) = (&result.report.health_score, options.gates.min_score)
+    {
+        eprintln!(
+            "Health score {:.1} ({}) is below minimum threshold {:.0}",
+            hs.score, hs.grade, threshold
+        );
+    }
+    if !options.flags.contains(HealthPrintFlags::QUIET)
+        && matches!(result.config.output, OutputFormat::Human)
+        && !result
+            .report
+            .findings
+            .iter()
+            .any(|finding| finding.blocks())
+    {
+        if let (Some(outcome), Some(floor)) = (
+            failed(GateName::HealthMinSeverity),
+            options.gates.min_severity,
+        ) {
+            let count = result.findings_gate.blocking_at_or_above(floor);
+            let noun = if count == 1 { "finding" } else { "findings" };
+            let label = outcome.threshold_label.as_deref().unwrap_or("threshold");
+            eprintln!(
+                "{}",
+                crate::report::human_status_line(
+                    crate::report::HumanStatus::Failure,
+                    format_args!(
+                        "Gate health-min-severity failed ({count} blocking {noun} at or above \
+                         {label} not listed). Run `fallow health --complexity` to list them, or \
+                         pass `--report-only`."
+                    )
+                )
+            );
+        } else if failed(GateName::HealthFindings).is_some()
+            && result.findings_gate.blocking() > 0
+            && !result
+                .report
+                .threshold_findings
+                .iter()
+                .any(|row| row.blocks())
+        {
+            let count = result.findings_gate.blocking();
+            let noun = if count == 1 { "finding" } else { "findings" };
+            eprintln!(
+                "{}",
+                crate::report::human_status_line(
+                    crate::report::HumanStatus::Failure,
+                    format_args!(
+                        "Gate health-findings failed ({count} blocking {noun} not listed). Run \
+                         `fallow health --complexity` to list them, or pass `--report-only`."
+                    )
+                )
+            );
+        }
+    }
+    crate::baseline_gate::health_gate_failed(
+        result,
+        options.baseline_path,
+        options
+            .gates
+            .flags
+            .contains(HealthGateFlags::FAIL_ON_STALE_BASELINE),
+    );
+    stale_threshold_override_gate_failed(result, options);
+    unmatched_coverage_gate_failed(result, options);
+}
+
+/// Hint for non-human or `--quiet` failing runs when health findings failed
+/// a gate without any finding row being listed.
+fn unlisted_findings_list_hint(
+    result: &HealthResult,
+    gates: Option<&fallow_output::GateOutcomes>,
+) -> Option<&'static str> {
+    use fallow_output::GateName;
+    if (!result.report.findings.is_empty() || !result.report.threshold_findings.is_empty())
+        && !matches!(result.config.output, OutputFormat::Badge)
+    {
+        return None;
+    }
+    let gates = gates?;
+    let severity_failed = gates
+        .get(&GateName::HealthMinSeverity)
+        .is_some_and(fallow_output::GateOutcome::fails_run);
+    let findings_failed = gates
+        .get(&GateName::HealthFindings)
+        .is_some_and(fallow_output::GateOutcome::fails_run)
+        && result.findings_gate.blocking() > 0;
+    (severity_failed || findings_failed)
+        .then_some("Run `fallow health --complexity` to list the findings.")
 }
 
 /// Say what this run made of the loaded baseline, and record it for the
@@ -1139,7 +965,7 @@ fn print_run_notes(
     report::config_pattern_text::print_section_stderr_notes(
         &result.workspace_diagnostics,
         opts.output,
-        opts.quiet,
+        opts.flags.contains(HealthExecutionFlags::QUIET),
     );
     warn_measured_crap_coverage_without_map(result, opts);
 }
@@ -1153,7 +979,10 @@ fn warn_measured_crap_coverage_without_map(result: &HealthResult, opts: &HealthO
         .unwrap_or(result.config.health.crap_coverage)
         == fallow_config::CrapCoverage::Measured;
     // The engine sets `summary.crap_coverage` only when a map is loaded.
-    if !measured || opts.quiet || result.report.summary.crap_coverage.is_some() {
+    if !measured
+        || opts.flags.contains(HealthExecutionFlags::QUIET)
+        || result.report.summary.crap_coverage.is_some()
+    {
         return;
     }
     eprintln!(
@@ -1191,7 +1020,7 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
 /// Split from [`report_loaded_baseline`] because `fallow audit` needs the note
 /// and must not get the `recheck-baseline` record beside it: the audit envelope
 /// is not health's, so a `fallow health` next step on it would point at the
-/// wrong report. `dupes` and `dead-code` reach their notes through their own
+/// wrong report. `duplication` and `dead-code` reach their notes through their own
 /// load sites, which audit shares.
 ///
 /// `flag` is the argument that carried the path: `--health-baseline` on an audit
@@ -1205,42 +1034,16 @@ fn report_loaded_baseline(result: &mut HealthResult, baseline_path: Option<&std:
 pub fn annotate_loaded_health_baseline(
     result: &mut HealthResult,
     baseline_path: Option<&std::path::Path>,
-    flag: &str,
+    _flag: &str,
 ) {
-    let Some(path) = baseline_path else {
+    if baseline_path.is_none() {
         return;
-    };
+    }
     let Some(staleness) = result.report.summary.baseline_staleness.as_mut() else {
         return;
     };
     staleness.source =
         crate::config_baselines::recorded_source(fallow_engine::baseline::BaselineKind::Health);
-    if !staleness.unrecognised_format {
-        return;
-    }
-    let saved_by = saved_by_another_command(path);
-    staleness.saved_by = saved_by.map(fallow_engine::baseline::BaselineKind::as_str);
-    crate::baseline_gate::note_unrecognised_baseline(
-        Some(path),
-        true,
-        saved_by,
-        fallow_engine::baseline::BaselineKind::Health,
-        flag,
-    );
-}
-
-/// The known command that saved a baseline file, when it is not `health`.
-/// `None` for a file that names no known writer, which includes every baseline
-/// saved before `kind` existed, and for a file that can no longer be read.
-fn saved_by_another_command(
-    path: &std::path::Path,
-) -> Option<fallow_engine::baseline::BaselineKind> {
-    let content = std::fs::read_to_string(path).ok()?;
-    fallow_engine::baseline::classify_baseline_file(
-        &content,
-        fallow_engine::baseline::BaselineKind::Health,
-    )
-    .saved_by()
 }
 
 /// Say that `--report-only` suppressed the gate, so a job that passes both
@@ -1259,136 +1062,23 @@ fn note_stale_baseline_gate_stood_down(result: &HealthResult, options: HealthPri
     if staleness.baseline_entries == 0 && !staleness.unrecognised_format {
         return;
     }
-    crate::baseline_gate::note_stood_down(
-        options.baseline_path,
-        options.gates.fail_on_stale_baseline,
-        "--report-only never fails a run",
-    );
-}
-
-fn score_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> bool {
-    let Some(threshold) = options.gates.min_score else {
-        return false;
-    };
-    let Some(ref hs) = result.report.health_score else {
-        return false;
-    };
-    if hs.score >= threshold {
-        return false;
-    }
-
-    // The exit-reason line states this gate under `--quiet` and in the machine
-    // formats, so this line is for the human report only.
-    if !options.quiet && matches!(result.config.output, fallow_config::OutputFormat::Human) {
-        eprintln!(
-            "Health score {:.1} ({}) is below minimum threshold {:.0}",
-            hs.score, hs.grade, threshold
-        );
-    }
-    true
-}
-
-fn findings_gate_failed(result: &HealthResult, options: HealthPrintOptions<'_>) -> bool {
-    if let Some(min_sev) = options.gates.min_severity {
-        result.findings_gate.blocking_at_or_above(min_sev) > 0
-    } else if options.gates.min_score.is_none() {
-        default_findings_gate_count(result, options).is_some_and(|blocking| blocking > 0)
-    } else {
-        false
-    }
-}
-
-/// The count that the default `health-findings` gate judges on a standalone
-/// run, or `None` when the run does not arm the gate.
-///
-/// `--fail-on-issues` and `--ci` arm the gate for every complexity finding,
-/// whatever the run lists. Without them, the gate judges what the run lists:
-/// the complexity findings when the `complexity` section is in the report,
-/// and the styling findings when the `css` section is. A run that lists
-/// neither, for example `--score`, `--hotspots` or `--format badge`, asked
-/// for a view and not for a verdict on the findings, so it exits 0 and its
-/// gate entry is `skipped`.
-///
-/// `--top` never changes the count: an armed gate reads the engine count,
-/// which covers the findings that the cut removed.
-fn default_findings_gate_count(
-    result: &HealthResult,
-    options: HealthPrintOptions<'_>,
-) -> Option<usize> {
-    use fallow_output::HealthSection;
-
-    // A report without `sections` comes from a caller that built it without
-    // a section selection, so it lists every finding it holds.
-    let lists = |section| {
-        result
-            .report
-            .sections
-            .as_ref()
-            .is_none_or(|sections| sections.contains(&section))
-    };
-    let judges_complexity = options.gates.fail_on_issues || lists(HealthSection::Complexity);
-    if !judges_complexity && !lists(HealthSection::Css) {
-        return None;
-    }
-    let complexity = if judges_complexity {
-        result.findings_gate.blocking()
-    } else {
-        0
-    };
-    Some(complexity + blocking_styling_findings(result))
-}
-
-fn blocking_styling_findings(result: &HealthResult) -> usize {
-    result
-        .report
-        .styling_findings
-        .iter()
-        .filter(|finding| finding.blocks())
-        .count()
-}
-
-/// Total blocking findings for the `health-findings` gate: complexity findings
-/// whose `complexity-*` rule resolves to `error`, plus styling findings whose
-/// `css-*` rule resolves to `error`.
-///
-/// The complexity count is `findings_gate` of the engine result, which covers
-/// every finding of the run. `report.findings` holds only the listed rows:
-/// `--top` cuts it, and a run that does not show the complexity section
-/// leaves it empty.
-pub fn blocking_findings_count(result: &HealthResult) -> usize {
-    result.findings_gate.blocking() + blocking_styling_findings(result)
-}
-
-fn has_failing_runtime_coverage(result: &HealthResult) -> bool {
-    // Signals cover every finding left after the baseline, before `--top`.
-    result
-        .report
-        .runtime_coverage
-        .as_ref()
-        .is_some_and(|report| {
-            report
-                .signals
-                .contains(&fallow_output::RuntimeCoverageSignal::ColdCodeDetected)
-        })
-}
-
-fn maybe_print_score_gate_note(result: &HealthResult, options: HealthPrintOptions<'_>) {
-    if options.gates.min_score.is_none()
-        || options.gates.min_severity.is_some()
-        || options.quiet
-        || (result.report.findings.is_empty() && result.report.styling_findings.is_empty())
-        || !matches!(result.config.output, OutputFormat::Human)
+    if staleness.change_scoped
+        && options
+            .gates
+            .flags
+            .contains(HealthGateFlags::FAIL_ON_STALE_BASELINE)
     {
+        crate::baseline_gate::health_gate_failed(result, options.baseline_path, true);
         return;
     }
-
-    {
-        eprintln!(
-            "{}",
-            "Findings above are informational: --min-score gates on the score, not on findings."
-                .dimmed()
-        );
-    }
+    crate::baseline_gate::note_stood_down(
+        options.baseline_path,
+        options
+            .gates
+            .flags
+            .contains(HealthGateFlags::FAIL_ON_STALE_BASELINE),
+        "--report-only never fails a run",
+    );
 }
 
 #[cfg(test)]
@@ -1396,6 +1086,7 @@ mod tests {
     use super::*;
     use crate::exit_codes::exit_gate_failed;
     use fallow_config::{FallowConfig, OutputFormat};
+    use fallow_engine::health::HealthGateFlags;
     use fallow_output::{ComplexityViolation, ExceededThreshold, FindingSeverity};
     use std::path::PathBuf;
     use std::time::Duration;
@@ -1528,9 +1219,8 @@ mod tests {
         findings: Vec<fallow_output::HealthFinding>,
         score: Option<fallow_output::HealthScore>,
     ) -> HealthResult {
-        let findings_gate = fallow_engine::health::HealthFindingsGate::from_findings(
-            findings.iter().map(|finding| &finding.violation),
-        );
+        let findings_gate =
+            fallow_engine::health::HealthFindingsGate::from_findings(findings.iter());
         let analysis = fallow_engine::health::HealthAnalysisResult {
             branching_by_file: fallow_engine::health::BranchingByFile::default(),
             split_facts_by_file: fallow_engine::health::SplitFactsByFile::default(),
@@ -1579,27 +1269,22 @@ mod tests {
         print_health_result(
             result,
             HealthPrintOptions {
-                quiet: true,
-                explain: false,
+                flags: fallow_types::flag_set!(HealthPrintFlags {
+                    QUIET: true,
+                    SUMMARY_HEADING: true,
+                    SHOW_EXPLAIN_TIP: true,
+                    EXIT_REASON: true,
+                }),
                 gates: HealthGateOptions {
                     min_score,
                     min_severity,
-                    report_only,
-                    fail_on_stale_baseline: false,
-                    fail_on_parse_error: false,
+                    flags: HealthGateFlags::empty()
+                        .with_value(HealthGateFlags::REPORT_ONLY, report_only),
                     stale_threshold_override: None,
-                    fail_on_issues: false,
-                    fail_on_unmatched_coverage: false,
                 },
                 baseline_path: None,
-                summary: false,
-                summary_heading: true,
-                show_explain_tip: true,
                 type_aware_scope: None,
-                skip_score_and_trend: false,
-                css_requested: false,
                 json_style: crate::json_style::JsonStyle::Compact,
-                exit_reason: true,
             },
         )
     }
@@ -1617,12 +1302,14 @@ mod tests {
     }
 
     #[test]
-    fn min_score_zero_never_fails_even_with_findings() {
+    fn min_score_zero_still_fails_on_blocking_findings() {
         let result = fx_gate_result(vec![moderate_finding()], Some(fx_health_score(50.0, "D")));
         assert_eq!(
             gate_exit(&result, Some(0.0), None, false),
-            ExitCode::SUCCESS
+            exit_gate_failed()
         );
+        let clean = fx_gate_result(vec![], Some(fx_health_score(50.0, "D")));
+        assert_eq!(gate_exit(&clean, Some(0.0), None, false), ExitCode::SUCCESS);
     }
 
     #[test]
@@ -1766,18 +1453,14 @@ mod tests {
             print_health_result(
                 &result,
                 HealthPrintOptions {
-                    quiet: true,
-                    explain: false,
+                    flags: HealthPrintFlags::QUIET
+                        .with(HealthPrintFlags::SUMMARY_HEADING)
+                        .with(HealthPrintFlags::SHOW_EXPLAIN_TIP)
+                        .with(HealthPrintFlags::EXIT_REASON),
                     gates: HealthGateOptions::default(),
                     baseline_path: None,
-                    summary: false,
-                    summary_heading: true,
-                    show_explain_tip: true,
                     type_aware_scope: None,
-                    skip_score_and_trend: false,
-                    css_requested: false,
                     json_style: crate::json_style::JsonStyle::Compact,
-                    exit_reason: true,
                 },
             ),
             exit_gate_failed(),
@@ -1807,28 +1490,25 @@ mod tests {
     }
 
     /// The type-aware completeness gate is part of the health exit path, so
-    /// the exit-reason line names it when it is the only failed gate. It also
-    /// fails a `--report-only` run, which keeps every other gate advisory.
+    /// the exit-reason line names it when it is the only failed gate.
     #[test]
     fn a_failed_type_aware_completeness_gate_fails_the_health_print() {
         let mut result = fx_gate_result(vec![], Some(fx_health_score(100.0, "A")));
         result.type_aware_meta = Some(incomplete_required_type_aware_meta());
         assert_eq!(gate_exit(&result, None, None, false), exit_gate_failed());
-        assert_eq!(gate_exit(&result, None, None, true), exit_gate_failed());
+        assert_eq!(gate_exit(&result, None, None, true), ExitCode::SUCCESS);
 
         let options = HealthPrintOptions {
-            quiet: true,
-            explain: false,
+            flags: fallow_types::flag_set!(HealthPrintFlags {
+                QUIET: true,
+                SUMMARY_HEADING: true,
+                SHOW_EXPLAIN_TIP: true,
+                EXIT_REASON: true,
+            }),
             gates: HealthGateOptions::default(),
             baseline_path: None,
-            summary: false,
-            summary_heading: true,
-            show_explain_tip: true,
             type_aware_scope: None,
-            skip_score_and_trend: false,
-            css_requested: false,
             json_style: crate::json_style::JsonStyle::Compact,
-            exit_reason: true,
         };
         let line = crate::report::gate_outcome_text::exit_reason_line(
             health_gate_outcomes(&result, options).as_ref(),
@@ -1847,18 +1527,16 @@ mod tests {
         let mut result = fx_gate_result(vec![], Some(fx_health_score(100.0, "A")));
         result.type_aware_meta = Some(incomplete_required_type_aware_meta());
         let options = HealthPrintOptions {
-            quiet: true,
-            explain: false,
+            flags: fallow_types::flag_set!(HealthPrintFlags {
+                QUIET: true,
+                SUMMARY_HEADING: true,
+                SHOW_EXPLAIN_TIP: true,
+                EXIT_REASON: true,
+            }),
             gates: HealthGateOptions::default(),
             baseline_path: None,
-            summary: false,
-            summary_heading: true,
-            show_explain_tip: true,
             type_aware_scope: None,
-            skip_score_and_trend: false,
-            css_requested: false,
             json_style: crate::json_style::JsonStyle::Compact,
-            exit_reason: true,
         };
         let gates = serde_json::to_value(health_gate_outcomes(&result, options))
             .expect("gate outcomes serialize");

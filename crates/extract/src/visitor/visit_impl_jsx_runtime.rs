@@ -55,7 +55,7 @@ impl ModuleInfoExtractor {
     /// (`<source>/jsx-dev-runtime`) is not recorded: a build can omit it, and
     /// a missing relative dev runtime would be a false unresolved import.
     pub(super) fn record_jsx_import_source_pragma(&mut self, program: &Program<'_>) {
-        if !self.has_jsx {
+        if !self.flags.contains(crate::visitor::VisitorFlags::HAS_JSX) {
             return;
         }
         let source_text = program.source_text;
@@ -85,24 +85,23 @@ impl ModuleInfoExtractor {
         let Some((value, comment_span)) = import_source else {
             // Without a file pragma, the bundler or test config selects the
             // runtime source. The resolver adds that edge from a plugin rule.
-            self.jsx_runtime_from_config = true;
+            self.flags = self
+                .flags
+                .with(crate::visitor::VisitorFlags::JSX_RUNTIME_FROM_CONFIG);
             return;
         };
         let source = jsx_runtime_specifier(value.value);
         let value_end = value.start + u32::try_from(value.value.len()).unwrap_or(0);
         let source_span = Span::new(value.start, value_end);
         for binding in JSX_RUNTIME_BINDINGS {
-            self.imports.push(ImportInfo {
-                source: source.clone(),
-                imported_name: ImportedName::Named(binding.to_string()),
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: comment_span,
-                source_span,
-                statement_span: oxc_span::Span::default(),
-            });
+            self.push_import(
+                ImportInfo::new(
+                    source.clone(),
+                    ImportedName::Named(binding.to_string()),
+                    String::new(),
+                )
+                .with_spans(comment_span, source_span, oxc_span::Span::default()),
+            );
         }
     }
 }

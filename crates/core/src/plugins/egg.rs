@@ -132,7 +132,13 @@ impl Plugin for EggPlugin {
         pkg.egg.as_ref().map(egg_block_packages).unwrap_or_default()
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
         let Some(file_name) = config_path.file_name().and_then(OsStr::to_str) else {
             return result;
@@ -145,7 +151,7 @@ impl Plugin for EggPlugin {
         }
         let is_plugin_config = file_name.starts_with("plugin.");
         if is_plugin_config {
-            let packages = plugin_config_packages(source, config_path);
+            let packages = plugin_config_packages(ast);
             if !packages.is_empty() {
                 let owner = owning_manifest(unit_dir, root);
                 result
@@ -498,8 +504,8 @@ fn read_manifest(root: &Path, path: &Path) -> Option<serde_json::Value> {
 /// The package names that a `config/plugin.*` file assigns to a `package`
 /// key. The walk covers `exports.x = {...}`, `module.exports = {...}` and
 /// `export default {...}`, also with a `satisfies` or `as` wrapper.
-fn plugin_config_packages(source: &str, path: &Path) -> Vec<String> {
-    config_parser::extract_from_source(source, path, |program| {
+fn plugin_config_packages(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+    ast.read(|program| {
         let mut collector = PackageValueCollector::default();
         collector.visit_program(program);
         Some(collector.packages)
@@ -537,7 +543,9 @@ mod tests {
     use super::*;
 
     fn packages(source: &str, file: &str) -> Vec<String> {
-        plugin_config_packages(source, Path::new(file))
+        config_parser::ParsedConfigAst::with(source, Path::new(file), |ast| {
+            plugin_config_packages(ast)
+        })
     }
 
     #[test]
@@ -826,7 +834,7 @@ mod tests {
         let source = "module.exports = { redis: { enable: true, package: '@eggjs/redis' } };";
         write(&config, source);
 
-        let result = EggPlugin.resolve_config(&config, source, root);
+        let result = EggPlugin.resolve_fixture(&config, source, root);
         let owner = root.join("package.json");
         assert!(
             result
@@ -872,7 +880,7 @@ mod tests {
         let plugin = root.join("config/plugin.js");
         let source = "exports.tracer = { package: '@eggjs/tracer' };";
         write(&plugin, source);
-        let result = EggPlugin.resolve_config(&plugin, source, root);
+        let result = EggPlugin.resolve_fixture(&plugin, source, root);
         assert!(result.entry_patterns.is_empty());
         assert_eq!(
             result.package_referenced_dependencies,
@@ -880,7 +888,7 @@ mod tests {
         );
 
         let local = root.join("config/plugin.local.js");
-        let result = EggPlugin.resolve_config(&local, source, root);
+        let result = EggPlugin.resolve_fixture(&local, source, root);
         assert!(result.entry_patterns.is_empty());
         assert_eq!(result.package_referenced_dependencies.len(), 1);
     }
@@ -901,7 +909,7 @@ mod tests {
         let config = root.join("config/config.default.ts");
         write(&config, "export default {};");
         let owner = root.join("package.json");
-        let unit = EggPlugin.resolve_config(&config, "export default {};", root);
+        let unit = EggPlugin.resolve_fixture(&config, "export default {};", root);
         assert!(unit.entry_patterns.is_empty());
         assert_eq!(
             unit.package_referenced_dependencies,

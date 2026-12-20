@@ -40,7 +40,7 @@ pub fn file_path(uri: &Uri) -> Option<PathBuf> {
 
 /// The hash of the text of a buffer, comparable with the hashes of a run.
 pub fn buffer_hash(text: &str) -> u64 {
-    fallow_api::editor_source_hash(text)
+    crate::editor::editor_source_hash(text)
 }
 
 /// The hash of the content of the file at `path`, as the analysis hashes a
@@ -230,6 +230,19 @@ impl RunEvidence {
     /// blocking I/O. Call it after the analysis and before
     /// [`Self::content`].
     pub fn read_unparsed<'a>(&mut self, keys: impl Iterator<Item = &'a Uri>) {
+        self.read_unparsed_with(keys, disk_hash, |path| {
+            std::fs::metadata(path)
+                .ok()
+                .map(|metadata| SourceFingerprint::from_metadata(&metadata))
+        });
+    }
+
+    pub(super) fn read_unparsed_with<'a>(
+        &mut self,
+        keys: impl Iterator<Item = &'a Uri>,
+        hash_file: impl Fn(&Path) -> Option<u64>,
+        fingerprint: impl Fn(&Path) -> Option<SourceFingerprint>,
+    ) {
         for key in keys {
             if self.end.contains_key(key) {
                 continue;
@@ -240,12 +253,11 @@ impl RunEvidence {
             if self.parsed.contains_key(&path) {
                 continue;
             }
-            // The timestamps first: a write between the two reads then shows
-            // in the content, or leaves timestamps that are not settled.
-            let settled_before_run = std::fs::metadata(&path).is_ok_and(|metadata| {
-                SourceFingerprint::from_metadata(&metadata).is_settled_before(self.started_ns)
-            });
-            if let Some(hash) = disk_hash(&path) {
+            if let Some(hash) = hash_file(&path) {
+                // A write between reads must leave an unsettled timestamp.
+                // Older timestamps cannot vouch for newer content.
+                let settled_before_run = fingerprint(&path)
+                    .is_some_and(|stamp| stamp.is_settled_before(self.started_ns));
                 self.end.insert(
                     key.clone(),
                     EndRead {

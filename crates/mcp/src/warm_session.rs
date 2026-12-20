@@ -2,15 +2,13 @@
 //!
 //! Each typed tool call builds a new analysis session. The server installs one
 //! store of parsed modules for the process, so a call on an unchanged project
-//! takes its modules from memory and does no parse work. The CLI subprocess
-//! calls and the subprocess-backed Code Mode calls run in their own process
-//! and do not use the store. The Code Mode host calls with an API backing run
-//! in the server process and share the store.
+//! takes its modules from memory and does no parse work. Code Mode
+//! calls use the same store when the host runs an analysis in process.
 
 use std::ffi::OsString;
 use std::sync::Arc;
 
-use fallow_api::warm_parse::{self, WarmParseLimits, WarmParseStore};
+use fallow_engine::warm_parse::{self, WarmParseLimits, WarmParseStore};
 
 /// Set this variable to `0`, `false`, `off` or `no` to turn the store off.
 pub const WARM_SESSION_ENV: &str = "FALLOW_MCP_WARM_SESSION";

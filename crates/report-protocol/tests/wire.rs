@@ -109,10 +109,10 @@ fn an_empty_gate_map_collapses_to_absent() {
 }
 
 #[test]
-fn an_error_document_without_code_or_help_writes_three_members() {
+fn an_error_document_includes_the_protocol_header_and_omits_absent_options() {
     assert_eq!(
         to_json(&ErrorOutput::new("boom", 2)),
-        r#"{"error":true,"message":"boom","exit_code":2}"#
+        r#"{"protocol_version":1,"schema_version":1,"type_aware":{"enabled":false,"version":null},"error":true,"message":"boom","exit_code":2}"#
     );
 }
 
@@ -123,7 +123,7 @@ fn an_error_document_with_code_and_help_writes_them_last() {
         .with_help(Some("try again".to_owned()));
     assert_eq!(
         to_json(&error),
-        r#"{"error":true,"message":"boom","exit_code":2,"code":"FALLOW_BOOM","help":"try again"}"#
+        r#"{"protocol_version":1,"schema_version":1,"type_aware":{"enabled":false,"version":null},"error":true,"message":"boom","exit_code":2,"code":"FALLOW_BOOM","help":"try again"}"#
     );
 }
 

@@ -23,7 +23,7 @@ fn run(command: &str, rule: &str, level: &str, format: &str) -> CommandOutput {
     let config = config_dir.path().join(".fallowrc.json");
     std::fs::write(
         &config,
-        format!(r#"{{"rules":{{"{rule}":"{level}","unused-dependencies":"off"}}}}"#),
+        format!(r#"{{"rules":{{"{rule}":"{level}","unused-dependency":"off"}}}}"#),
     )
     .expect("write config");
     let root = fixture_path(rule);
@@ -43,7 +43,7 @@ fn run(command: &str, rule: &str, level: &str, format: &str) -> CommandOutput {
     let output = run_fallow_raw(&args);
     assert_eq!(
         output.code,
-        i32::from(command == "dead-code" && level == "error"),
+        i32::from(level == "error"),
         "`{command}` with {rule}={level} --format {format} must match the enforced exit policy\nstdout:\n{}\nstderr:\n{}",
         output.stdout,
         output.stderr

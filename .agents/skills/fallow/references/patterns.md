@@ -35,26 +35,26 @@ Complete codebase hygiene audit.
 fallow dead-code --format json --quiet
 ```
 
-### Step 2: Review issue counts
+### Step 2: Review finding counts
 
-Parse `total_issues` and individual arrays (`unused_files`, `unused_exports`, etc.) to understand the scope.
+Read `total_findings` and `summary.by_rule` to understand the scope. The `findings` array holds one row for each finding.
 
 ### Step 3: Find duplication
 
 ```bash
-fallow dupes --format json --quiet
+fallow duplication --format json --quiet
 ```
 
 ### Step 4: Preview auto-fix
 
 ```bash
-fallow fix --dry-run --format json --quiet
+fallow fix --dry-run --format json --quiet > plan.json
 ```
 
 ### Step 5: Apply fixes (after user confirmation)
 
 ```bash
-fallow fix --yes --format json --quiet
+fallow fix --plan plan.json --format json --quiet
 ```
 
 ### Step 6: Verify
@@ -72,12 +72,12 @@ Report dead-code findings in files changed by a pull request.
 ### Step 1: Analyze changed files
 
 ```bash
-fallow dead-code --format json --quiet --changed-since main --fail-on-issues
+fallow dead-code --format json --quiet --changed-since main --fail-on-findings
 ```
 
-With `--fail-on-issues`, reported warn-severity and error-severity findings exit 1. Existing findings in changed files can also fail this check. Use `fallow audit --gate new-only` when the gate should fail only on introduced findings.
+With `--fail-on-findings`, reported warn-severity and error-severity findings exit 1. Existing findings in changed files can also fail this check. Use `fallow audit --gate new-only` when the gate should fail only on introduced findings.
 
-### Step 2: If issues found, show specifics
+### Step 2: If findings found, show specifics
 
 ```bash
 fallow dead-code --format json --quiet --changed-since main
@@ -93,7 +93,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 
 ```yaml
 - name: Dead code check
-  run: npx fallow dead-code --fail-on-issues --quiet
+  run: npx fallow dead-code --fail-on-findings --quiet
 ```
 
 ### GitHub Actions: With SARIF Upload
@@ -101,7 +101,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 ```yaml
 - name: Fallow analysis
   run: npx fallow dead-code --ci > fallow.sarif
-  continue-on-error: true  # --ci sets --fail-on-issues; continue to upload SARIF even if issues found
+  continue-on-error: true  # --ci sets --fail-on-findings; continue to upload SARIF even if findings found
 
 - name: Upload SARIF
   uses: github/codeql-action/upload-sarif@v3
@@ -112,19 +112,19 @@ Parse the JSON to list reported files and exports. This command does not disting
 ### GitHub Actions: Using the Official Action
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: dead-code
-    fail-on-issues: true
+    findings-gate: true
     changed-since: main
 ```
 
 ### GitHub Actions: Security Delta Gate
 
-Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `issues` output counts only matching gate candidates. PR comment and review renderers skip security envelopes.
+Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `findings` output counts only matching gate candidates. PR comment and review renderers skip security envelopes.
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: security
     security-gate: new   # or newly-reachable (needs a base ref via changed-since or PR auto-scoping)
@@ -135,7 +135,7 @@ GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new
 ### GitHub Actions: With Health Score
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     score: true
     changed-since: main
@@ -146,19 +146,19 @@ Computes a health score (0-100 with letter grade) in combined mode and enables t
 ### GitHub Actions: Severity-Aware PR Quality Gate (Audit)
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: audit
     gate: new-only        # default; fails only on findings introduced by this PR
-    fail-on-issues: true
+    findings-gate: true
 ```
 
-Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-exports: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail on every finding in changed files.
+Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-export: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail also on the error-severity findings in changed files that the PR did not introduce. Under both gates, a warning fails the job only with `fail-on-findings: true`.
 
-The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.issues` holds the introduced count under `gate: new-only` and the total count under `gate: all`.
+The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.findings` holds the total count under both gates, with inherited findings and warnings. With `gate: new-only`, the `attribution` object in the JSON report gives the introduced and the inherited counts when fallow compared the run with the base. With `gate: all`, fallow does not make this comparison, and these counts are 0.
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   id: fallow
   with:
     command: audit
@@ -175,7 +175,7 @@ Three additional outputs surface silent failures in the action's PR comment / re
 The official action supports inline PR annotations via GitHub workflow commands. This does not require Advanced Security (unlike SARIF upload) and works on any GitHub plan.
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: dead-code
     changed-since: main
@@ -183,20 +183,20 @@ The official action supports inline PR annotations via GitHub workflow commands.
     max-annotations: 50   # default: 50, limits annotation count
 ```
 
-Annotations appear as inline warnings on the PR diff. They work with all commands (`dead-code`, `dupes`, `health`, and the default combined mode). The `max-annotations` input prevents annotation flooding on large projects.
+Annotations appear as inline warnings on the PR diff. They work with all commands (`dead-code`, `duplication`, `health`, and the default combined mode). The `max-annotations` input prevents annotation flooding on large projects.
 
 ### GitHub Actions: PR-Scoped Check
 
 ```yaml
 - name: Check for new dead code
-  run: npx fallow dead-code --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }} --fail-on-issues
+  run: npx fallow dead-code --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }} --fail-on-findings
 ```
 
 ### GitHub Actions: Duplication Gate
 
 ```yaml
 - name: Duplication check
-  run: npx fallow dupes --format json --quiet --threshold 5 --mode mild
+  run: npx fallow duplication --format json --quiet --threshold 5 --mode exact
 ```
 
 Fails if overall duplication exceeds 5%.
@@ -205,7 +205,7 @@ Fails if overall duplication exceeds 5%.
 
 ```yaml
 - name: Check duplication in changed files
-  run: npx fallow dupes --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }}
+  run: npx fallow duplication --format json --quiet --changed-since ${{ github.event.pull_request.base.sha }}
 ```
 
 Only reports duplication in files modified by the PR.
@@ -220,12 +220,12 @@ fallow:
   extends: .fallow
   variables:
     FALLOW_COMMAND: "dead-code"
-    FALLOW_FAIL_ON_ISSUES: "true"
+    FALLOW_FINDINGS_GATE: "true"
 ```
 
 Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
 
-If runners cannot reach `raw.githubusercontent.com`, run `fallow ci-template gitlab --vendor`, commit the generated `ci/` and `action/` files, and use GitLab's local include syntax:
+If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` and `action/` files, and use GitLab's local include syntax:
 
 ```yaml
 include:
@@ -246,7 +246,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
 ```
 
-Posts a summary comment on the MR with issue counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, so only issues from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
+Posts a summary comment on the MR with finding counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, so only findings from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
 
 ### GitLab CI: With Inline Code Review Comments
 
@@ -277,7 +277,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
     FALLOW_REVIEW: "true"
     FALLOW_REVIEW_GUIDANCE: "true"
-    FALLOW_FAIL_ON_ISSUES: "true"
+    FALLOW_FINDINGS_GATE: "true"
 ```
 
 Posts both a summary comment and inline review comments on the MR. `FALLOW_SUMMARY_SCOPE: "diff"` and `FALLOW_PR_COMMENT_LAYOUT` only affect the sticky summary; inline review comments remain anchored to diff lines. The template auto-detects the package manager (npm/pnpm/yarn) from lockfiles, so review comments show the correct commands for the project (e.g., `pnpm remove` instead of `npm uninstall`).
@@ -304,7 +304,7 @@ Computes the health score and compares against saved snapshots. The MR comment i
 fallow:
   image: node:20-slim
   script:
-    - npx fallow dead-code --fail-on-issues --quiet --format json > fallow-results.json
+    - npx fallow dead-code --fail-on-findings --quiet --format json > fallow-results.json
   artifacts:
     paths:
       - fallow-results.json
@@ -329,29 +329,29 @@ git add fallow-baselines/dead-code.json
 git commit -m "chore: add fallow baseline"
 ```
 
-### Step 3: CI only fails on NEW issues
+### Step 3: CI only fails on NEW findings
 
 ```bash
-fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
+fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-findings
 ```
 
 ### Step 4: Gradually fix and prune the baseline
 
-As you fix existing issues or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
+As you fix existing findings or lower the severity of baselined health findings, update the baseline with prune. Prune removes entries that match no current finding, tightens downgraded health severity buckets, and never adds an entry, so a new finding stays visible:
 
 ```bash
-fallow baselines prune --only dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
+fallow config baselines prune --only-analyses dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
 ```
 
-With `baselines.deadCode`, `baselines.health` and `baselines.dupes` in the config, every command reads its baseline without a flag, and `fallow baselines prune` prunes all three files in one run. Pass `--only <dead-code|health|dupes>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
+With `baselines.dead_code`, `baselines.health` and `baselines.duplication` in the config, every command reads its baseline without a flag, and `fallow config baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|duplication>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow setup hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
 
 ### Duplication baseline
 
 Same pattern works for duplication:
 
 ```bash
-fallow dupes --format json --quiet --save-baseline fallow-baselines/dupes.json
-fallow dupes --format json --quiet --baseline fallow-baselines/dupes.json --threshold 5
+fallow duplication --format json --quiet --save-baseline fallow-baselines/duplication.json --threshold 5
+fallow duplication --format json --quiet --baseline fallow-baselines/duplication.json --threshold 5
 ```
 
 ---
@@ -372,21 +372,21 @@ Fallow auto-detects workspaces from `package.json` workspaces or `pnpm-workspace
 fallow dead-code --format json --quiet --workspace my-package
 ```
 
-Full cross-workspace graph is built (so imports between packages are resolved), but only issues in `my-package` are reported.
+Full cross-workspace graph is built (so imports between packages are resolved), but only findings in `my-package` are reported.
 
 ### Per-package CI
 
 Run analysis for each workspace package separately:
 
 ```bash
-fallow dead-code --format json --quiet --workspace package-a --fail-on-issues
-fallow dead-code --format json --quiet --workspace package-b --fail-on-issues
+fallow dead-code --format json --quiet --workspace package-a --fail-on-findings
+fallow dead-code --format json --quiet --workspace package-b --fail-on-findings
 ```
 
 ### List all discovered files across workspaces
 
 ```bash
-fallow list --files --format json --quiet
+fallow project info --files --format json --quiet
 ```
 
 ---
@@ -398,7 +398,7 @@ Enforce a maximum duplication percentage.
 ### Step 1: Measure current duplication
 
 ```bash
-fallow dupes --format json --quiet
+fallow duplication --format json --quiet
 ```
 
 Check `duplication_percentage` in the JSON output.
@@ -408,7 +408,7 @@ Check `duplication_percentage` in the JSON output.
 If current duplication is 3.8%, set threshold to 5%:
 
 ```bash
-fallow dupes --format json --quiet --threshold 5
+fallow duplication --format json --quiet --threshold 5
 ```
 
 Exits with code 1 if duplication exceeds 5%.
@@ -422,7 +422,7 @@ As you reduce duplication, lower the threshold.
 To ignore duplication within the same directory (local helpers, similar test files):
 
 ```bash
-fallow dupes --format json --quiet --threshold 5 --skip-local
+fallow duplication --format json --quiet --threshold 5 --skip-local
 ```
 
 ---
@@ -450,7 +450,7 @@ Creates `.fallowrc.json` with mapped settings:
   are preserved; multi-source findings stay visible unless every source owner
   matches)
 - knip `ignoreDependencies` → fallow `ignoreDependencies` (a regex such as `@org/.+` becomes the glob `@org/*` when the glob matches the same packages; other regexes are skipped with a warning)
-- knip `ignoreExportsUsedInFile` → fallow `ignoreExportsUsedInFile` (boolean and `{ type, interface }` object form both supported; fallow groups type aliases and interfaces under one issue, so the two type-kind fields behave identically)
+- knip `ignoreExportsUsedInFile` → fallow `ignoreExportsUsedInFile` (boolean and `{ type, interface }` object form both supported; fallow groups type aliases and interfaces under one finding, so the two type-kind fields behave identically)
 - Unmappable fields generate warnings with suggestions
 
 ### Step 3: Compare results
@@ -486,25 +486,24 @@ fallow migrate
 ```
 
 Maps jscpd settings:
-- `minTokens` → `duplicates.minTokens`
-- `minLines` → `duplicates.minLines`
-- `threshold` → `duplicates.threshold`
-- `mode` → `duplicates.mode`
+- `minTokens` → `duplication.minTokens`
+- `minLines` → `duplication.minLines`
+- `threshold` → `duplication.threshold`
+- `mode` → `duplication.mode`
 
 ### Step 3: Compare results
 
 ```bash
-fallow dupes --format json --quiet
+fallow duplication --format json --quiet
 ```
 
 ### Detection mode mapping
 
 | jscpd | fallow |
 |-------|--------|
-| Default (exact tokens) | `strict` |
-| n/a | `mild` (fallow default, syntax normalized) |
-| n/a | `weak` (literal normalization) |
-| n/a | `semantic` (variable rename detection) |
+| Default (exact tokens) | `exact` (default) |
+| n/a | `structural` (local renames) |
+| n/a | `loose` (all names and literals) |
 
 ---
 
@@ -513,16 +512,12 @@ fallow dupes --format json --quiet
 ### Step 1: Dry-run first
 
 ```bash
-fallow fix --dry-run --format json --quiet
+fallow fix --dry-run --format json --quiet > plan.json
 ```
 
 ### Step 2: Review each proposed change
 
-Parse the JSON `changes` array. Each entry shows:
-- `path`: file to be modified
-- `action`: what will happen (`remove_export`, `remove_dependency`)
-- `name`: the symbol or dependency being removed
-- `line`: the line number
+Review the `fixes` array and the exact edits in `plan.files`. Check the target paths and each replacement. Keep the saved preview private.
 
 ### Step 3: Confirm with user before applying
 
@@ -531,7 +526,7 @@ Show the proposed changes. Wait for user confirmation.
 ### Step 4: Apply
 
 ```bash
-fallow fix --yes --format json --quiet
+fallow fix --plan plan.json --format json --quiet
 ```
 
 ### Step 5: Verify
@@ -633,7 +628,7 @@ Cross-reference dead code with duplication findings to find high-priority cleanu
 ### Step 1: Run combined analysis
 
 ```bash
-fallow dead-code --format json --quiet --include-dupes
+fallow dead-code --format json --quiet --include-duplication
 ```
 
 This adds duplication context to dead code findings, identifying clone instances that exist in unused files or overlap with unused exports.
@@ -720,7 +715,7 @@ fallow dead-code --format sarif --quiet > fallow.sarif
 fallow dead-code --ci > fallow.sarif
 ```
 
-The `--ci` flag is equivalent to `--format sarif --fail-on-issues --quiet`. Exit code 1 means findings exist. Capture that status, let the SARIF upload step run, then reapply the captured status in a final gate step. Do not discard every outcome, because validation and execution failures need to remain distinguishable from findings.
+The `--ci` flag is equivalent to `--format sarif --fail-on-findings --quiet`. Exit code 1 means findings exist. Capture that status, let the SARIF upload step run, then reapply the captured status in a final gate step. Do not discard every outcome, because validation and execution failures need to remain distinguishable from findings.
 
 ---
 
@@ -746,13 +741,13 @@ Because Claude receives stderr as tool feedback on a blocked `PreToolUse` call, 
 Install it automatically:
 
 ```bash
-fallow hooks install --target agent
+fallow setup hooks install --target agent
 ```
 
 Remove it later with:
 
 ```bash
-fallow hooks uninstall --target agent
+fallow setup hooks uninstall --target agent
 ```
 
 Manual files:
@@ -780,7 +775,7 @@ Manual files:
 
 ### `.claude/hooks/fallow-gate.sh`
 
-Prefer `fallow hooks install --target agent` to install this file. The script is written and maintained by fallow itself; the canonical source is [`crates/cli/src/setup_hooks/fallow-gate.sh`](https://github.com/fallow-rs/fallow/blob/main/crates/cli/src/setup_hooks/fallow-gate.sh).
+Prefer `fallow setup hooks install --target agent` to install this file. The script is written and maintained by fallow itself; the canonical source is [`crates/cli/src/setup_hooks/fallow-gate.sh`](https://github.com/fallow-rs/fallow/blob/main/crates/cli/src/setup_hooks/fallow-gate.sh).
 
 Behavior you can rely on:
 - The handler runs only the script under `$CLAUDE_PROJECT_DIR`, never a `.claude/hooks/fallow-gate.sh` that a nested repository, submodule or package supplies. It walks up from the session directory and checks for a `.git` entry before it reaches `$CLAUDE_PROJECT_DIR`. When it reaches that directory, it runs the script there, so a session in a package directory audits the install root. When a nested worktree or repository comes first, it runs the same script from the session directory.
@@ -793,15 +788,15 @@ Behavior you can rely on:
 - Removes PATH entries before it runs the first program: each empty or relative entry, each entry with a `node_modules` component in any letter case, and each entry below the tree of the process directory or of the install root. After it reads the session directory, it also removes each entry below the session tree and below the git top level of the session. Before git runs in a target of the git write, it removes the entries below the tree of each target. A target tree that is exactly `$HOME` removes only `$HOME` itself. So `git`, `jq` and the other helpers resolve only through the remaining entries.
 - Blocks the command when the target trees remove a program that the gate found without them: the git, the fallow on PATH (when no recorded fallow exists), or the jq that reads the audit report (when no fallow reader exists). The block message names the target.
 - Reads the hook input with a shell reader that decodes every JSON string escape. A hook input over 8192 characters (1024 characters under bash below version 4), or one that the shell reader cannot decode, needs another reader by its absolute path: the fallow that the install recorded (or the launcher of the install root), then jq, then the fallow on PATH. Yarn and `npx` never read the hook input. Before that reader runs, the gate removes from PATH the tree of each `cwd` value of the hook input. When the reader lies in the session tree, the gate blocks the command. When no such reader exists, the gate blocks a command that can be a git commit or push and allows any other command.
-- Resolves each `cd` physically (`cd -P`), and the handlers run the script at the resolved path. The JSON reader for the audit report uses the same order as the audit runner. Every `git` call of the gate passes `-c safe.bareRepository=explicit`, so a directory with the shape of a bare repository cannot name another work tree. A missing JSON reader or audit runner causes a stderr skip notice, or a block under `FALLOW_GATE_STRICT=1`. Check `fallow agent status --format json --quiet` after setup for missing or unverified runtimes. Approve project trust and the hook in the harness before you rely on the gate.
-- Enforces a version floor via `FALLOW_GATE_MIN_VERSION`. The installed gate script holds the default floor (currently `2.85.0`). Fallow maintainers raise that default by hand; `fallow hooks install` does not set it to the installed version. Binaries below the floor are blocked with an upgrade hint. Set the env var to the empty string to disable the check.
+- Resolves each `cd` physically (`cd -P`), and the handlers run the script at the resolved path. The JSON reader for the audit report uses the same order as the audit runner. Every `git` call of the gate passes `-c safe.bareRepository=explicit`, so a directory with the shape of a bare repository cannot name another work tree. A missing JSON reader or audit runner causes a stderr skip notice, or a block under `FALLOW_GATE_STRICT=1`. Check `fallow setup agent status --format json --quiet` after setup for missing or unverified runtimes. Approve project trust and the hook in the harness before you rely on the gate.
+- Enforces a version floor via `FALLOW_GATE_MIN_VERSION`. The installed gate script holds the default floor (currently `2.85.0`). Fallow maintainers raise that default by hand; `fallow setup hooks install` does not set it to the installed version. Binaries below the floor are blocked with an upgrade hint. Set the env var to the empty string to disable the check.
 - Runs `fallow audit --format json --quiet --explain --gate-marker agent`. On verdict=`fail`, it writes a short block message to stderr: the line `fallow-gate: blocked by fallow <version> at <binary>`, the verdict, one line for each finding that caused the block (`<kind> <path>:<line> <name>`, at most 50 lines), and the path of the full JSON report. Under the default `gate = "new-only"` the listed findings are the ones with `introduced: true`; under `gate = "all"` they are all findings that are not warnings. The full report goes to `.fallow/gate-report.json` in the audited tree, or to `FALLOW_GATE_REPORT` when set (a relative path resolves against the audited tree). The gate does not write the report through a link in the audited tree, also for an absolute `FALLOW_GATE_REPORT`; it names a temporary copy instead. Set `FALLOW_GATE_OUTPUT=json` to write the full JSON envelope to stderr instead, preceded by `fallow-gate: blocked by fallow <version> at <binary>` so the responsible binary is always identifiable. The gate marker lets local Impact record blocked-then-cleared agent gate events when Impact is enabled.
-- On runtime error (`{"error": true, ...}`) or unexpected non-zero exit, fails open with a stderr notice; warn verdicts pass through silently.
-- Fails open by default when it cannot run the audit of a git commit or push. Each such notice has a second line that names `FALLOW_GATE_STRICT=1`. Set `FALLOW_GATE_STRICT=1` to block instead (exit 2). To turn on strict mode for each user of a repository, run `fallow agent install --strict` and commit the gate script. A reinstall keeps that value until `--no-strict`. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. Strict mode covers these cases after the gate knows that the command is a git commit or push: no fallow binary, no JSON reader and no jq, an audit report that the gate cannot read, an audit runtime error, an unexpected non-zero audit exit, and a working directory that no longer exists. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install blocks in strict mode. In a repository with no commit, the audit finds no base branch, so strict mode blocks the first commit. Strict mode does not change a hook input that the gate cannot read.
+- A `fail` verdict blocks the command regardless of the exit code of `fallow audit`. A `warn` verdict allows the command.
+- Fails open by default when it cannot run the audit of a git commit or push. Each such notice has a second line that names `FALLOW_GATE_STRICT=1`. Set `FALLOW_GATE_STRICT=1` to block instead (exit 2). To turn on strict mode for each user of a repository, run `fallow setup agent install --strict` and commit the gate script. A reinstall keeps that value until `--no-strict`. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. Strict mode covers these cases after the gate knows that the command is a git commit or push: no fallow binary, no JSON reader and no jq, an audit report that the gate cannot read, an audit runtime error, an unexpected non-zero audit exit, and a working directory that no longer exists. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install blocks in strict mode. In a repository with no commit, the audit finds no base branch, so strict mode blocks the first commit. Strict mode does not change a hook input that the gate cannot read.
 
 ### `.codex/hooks.json`
 
-Codex reads the same PreToolUse shape and runs the same gate script from `.codex/hooks/fallow-gate.sh`. Codex runs hook commands from the session directory and sets no project directory variable. The handler finds the install root at run time: the git top level of the session directory, from `git rev-parse --show-cdup` (git runs with `safe.bareRepository=explicit`) plus the path of the install root below it, which `fallow agent install` writes. Outside a git work tree the top level is the session directory. The handler runs only the script of that root, from that root, so each clone and linked worktree keeps the gate. It exits 0 without a gate when the top level is inside the work tree of another repository (a nested repository; a work tree at `$HOME` does not count), or when the walk from the session directory finds a `.git` entry before the install root. A linked worktree that the outer repository lists in `git worktree list` is its own checkout and keeps the gate. A submodule or another repository nested in a work tree gets no Codex gate: install the gate in the outer repository. `fallow agent install` and `fallow agent status` print a warning for such an install root. `fallow agent status` reports a fallow handler that differs from this form as `stale`:
+Codex reads the same PreToolUse shape and runs the same gate script from `.codex/hooks/fallow-gate.sh`. Codex runs hook commands from the session directory and sets no project directory variable. The handler finds the install root at run time: the git top level of the session directory, from `git rev-parse --show-cdup` (git runs with `safe.bareRepository=explicit`) plus the path of the install root below it, which `fallow setup agent install` writes. Outside a git work tree the top level is the session directory. The handler runs only the script of that root, from that root, so each clone and linked worktree keeps the gate. It exits 0 without a gate when the top level is inside the work tree of another repository (a nested repository; a work tree at `$HOME` does not count), or when the walk from the session directory finds a `.git` entry before the install root. A linked worktree that the outer repository lists in `git worktree list` is its own checkout and keeps the gate. A submodule or another repository nested in a work tree gets no Codex gate: install the gate in the outer repository. `fallow setup agent install` and `fallow setup agent status` print a warning for such an install root. `fallow setup agent status` reports a fallow handler that differs from this form as `stale`:
 
 ```json
 {
@@ -812,7 +807,7 @@ Codex reads the same PreToolUse shape and runs the same gate script from `.codex
         "hooks": [
           {
             "type": "command",
-            "command": "<the handler command that fallow agent install writes>"
+            "command": "<the handler command that fallow setup agent install writes>"
           }
         ]
       }
@@ -826,24 +821,30 @@ Codex loads project hooks only when the project `.codex/` layer is trusted, and 
 Excerpt of the `AGENTS.md` routing block (written for Codex, also read by other agents; the template is `crates/cli/src/setup_hooks/agents_block.md`). The block follows the installed gate. With `--strict`, or a strict gate script from an earlier install, it says that a runtime error blocks the commit or push. Otherwise it says that a runtime error does not block. The `audit.gate` hint uses the syntax of the fallow config file of the project:
 
 ```md
-Fallow checks the changed code before each `git commit` and `git push`. In Claude Code and Codex, a PreToolUse hook from `fallow agent install` runs this check and blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push.
+Fallow checks the changed code before each `git commit` and `git push`. `fallow setup agent install` adds a `PreToolUse` hook for Claude Code and Codex and a `beforeShellExecution` hook for Grok Build (formerly Cursor). Each hook blocks the command when the verdict is `fail`. When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent` before each commit and push.
 ```
 
-Keep `fallow audit` in CI alongside this local gate. The hooks run only for Claude Code and Codex, not for human pushes or other agents, so they are a reinforcement layer rather than a replacement for server-side enforcement.
+Keep `fallow audit` in CI alongside this local gate. The hooks cover Claude Code, Codex, and Grok Build. Human pushes can still bypass them.
+
+### `.cursor/hooks.json`
+
+Run `fallow setup hooks install --target agent --agent grok` for Grok Build. The project hook runs `.cursor/hooks/fallow-gate.sh` from the workspace. With `--user`, the hook runs `./hooks/fallow-gate.sh` from `~/.cursor`. Both read `command` and `cwd` from the event. The hook returns `allow` for commands other than Git commits and pushes.
+
+The three agent hooks use the same audit rules. A valid `fail` verdict blocks the command even if the audit exits with code 2. Grok Build receives `deny` with the verdict, findings and report path in `agent_message`. Grok Build always receives this short message, even with `FALLOW_GATE_OUTPUT=json`. Other verdicts allow the command. If the audit cannot give a verdict, the hook prints a diagnostic and allows the command by default. This includes a missing binary, an error report, a timeout or unreadable output. Install with `--strict` or set `FALLOW_GATE_STRICT=1` to block the command in these cases.
 
 ### Remove the hook
 
 ```bash
-fallow hooks uninstall --target agent
+fallow setup hooks uninstall --target agent
 ```
 
-Removes the fallow-gate handler from `.claude/settings.json` and `.codex/hooks.json` (preserving any other handlers in the same matcher group, and deleting `.codex/hooks.json` when nothing else is left in it), deletes each `fallow-gate.sh` that still carries the `# Generated by fallow setup-hooks.` marker, and strips the managed block from `AGENTS.md`. Idempotent: a second run reports `unchanged` / `not present` and exits 0.
+Removes the fallow-gate handler from `.claude/settings.json`, `.cursor/hooks.json`, and `.codex/hooks.json` (preserving any other handlers in the same matcher group, and deleting `.codex/hooks.json` or `.cursor/hooks.json` when no other settings remain), deletes each `fallow-gate.sh` that still carries the `# Generated by fallow setup-hooks.` marker, and strips the managed block from `AGENTS.md`. Idempotent: a second run reports `unchanged` / `not present` and exits 0.
 
 Use `--force` to remove a hook script that the user has edited (the marker is no longer present). Use `--dry-run` to preview without touching files.
 
-### Distinguish from `fallow hooks install --target git`
+### Distinguish from `fallow setup hooks install --target git`
 
-`fallow hooks install --target git` is a different target: it scaffolds a shell-level Git pre-commit hook under `.git/hooks/` that runs `fallow` on changed files. That is the *human* enforcement path. `fallow hooks install --target agent` is the *agent* enforcement path, targeting `.claude/`, `.codex/`, and `AGENTS.md`. Both can live in the same repo: git hooks catch human commits, the agent gate catches agent commits.
+`fallow setup hooks install --target git` is a different target: it scaffolds a shell-level Git pre-commit hook under `.git/hooks/` that runs `fallow` on changed files. That is the *human* enforcement path. `fallow setup hooks install --target agent` is the *agent* enforcement path, targeting `.claude/`, `.codex/`, `.cursor/`, and `AGENTS.md`. Both can live in the same repo: git hooks catch human commits, the agent gate catches agent commits.
 
 ---
 
@@ -854,7 +855,7 @@ Detail for the short workflows in `SKILL.md`.
 ### Constant parameters
 
 ```bash
-fallow dead-code --constant-parameters --production --format json --quiet
+fallow dead-code --only-rules constant-parameter --production --format json --quiet
 ```
 
 The opt-in rule reports a function parameter that each visible call passes the same value (`identical-argument`), or an optional parameter that no call passes (`never-passed`). The same value is the same literal, or the same `const` with a literal initializer or enum member (`value.kind` is `binding`). A finding with `option_key` is about one key of an object-pattern parameter, such as `retries` in `{ retries = 3 }`. It reports only when it sees each caller, and it never reports a function that a test file declares. Start with findings where `condition_reads` is above 0: a condition tests the constant, so a branch cannot run. Read the `inspected_call_sites` and the intent before a change. Keep a deliberate option, a test seam, or a parameter that matches a sibling API. `--production` drops test callers. With `--type-aware`, the rule also reports `unused-default` (each call passes a value whose type excludes `undefined`, so the default never applies) and reads the methods of exported classes (`function_name` is `Class.method`). These findings carry `evidence: "type-aware"`: a type does not prove a run-time value, so check that no `any` value or cast reaches the parameter. There is no auto-fix.
@@ -865,7 +866,7 @@ The opt-in rule reports a function parameter that each visible call passes the s
 fallow flags --retirement --format json --quiet
 ```
 
-Reports environment-variable gates (`process.env.FEATURE_*`), SDK calls from common flag providers, and config-object patterns, with flag locations, detection confidence, and a cross-reference against dead code. `--top N` limits the list. `--retirement` adds a `retirement` object with one row per flag, the reasons it can be retired (`single-read-site`, `test-only`, `literal-constant`, `identical-branches`, `empty-branch`, `guards-dead-code`, `defined-never-read`), and its age from git (`--flag-age blame|pickaxe|off`; blame gives a lower bound). Filter with `--reason <CODE>` and `--min-age <DAYS>`, order with `--sort age|sites|name`. `--flag-state <FILE>` reads an offline vendor export in one vendor-neutral schema and adds `fully-rolled-out`, `archived-in-vendor`, `missing-in-vendor` and `vendor-only`. With `--retirement`, `--save-regression-baseline <PATH>` and `--fail-on-regression --regression-baseline <PATH>` gate on `distinct_flags` (plus each `--reason` count), and the opt-in `--max-flag-age <DAYS>` fails on old flags. Every format works: compact prints `flag-retire:<reason>:<path>:<line>:<name>`, SARIF adds the rule `fallow/flag-retirement-candidate`, CodeClimate adds `fallow/flag-retirement`. The report is advisory: every action has `auto_fixable: false`, and a person decides what to remove.
+Reports environment-variable gates (`process.env.FEATURE_*`), SDK calls from common flag providers, and config-object patterns, with flag locations, detection confidence, and a cross-reference against dead code. `--top N` limits the list. `--retirement` adds a `retirement` object with one row per flag, the reasons it can be retired (`single-read-site`, `test-only`, `literal-constant`, `identical-branches`, `empty-branch`, `guards-dead-code`, `defined-never-read`), and its age from git (`--flag-age blame|pickaxe|off`; blame gives a lower bound). Filter with `--reason <CODE>` and `--min-age <DAYS>`, order with `--sort age|sites|name`. `--flag-state <FILE>` reads an offline vendor export in one vendor-neutral schema and adds `fully-rolled-out`, `archived-in-vendor`, `missing-in-vendor` and `vendor-only`. With `--retirement`, `--save-regression-baseline <PATH>` and `--fail-on-regression --regression-baseline <PATH>` gate on `distinct_flags` (plus each `--reason` count), and the opt-in `--max-flag-age <DAYS>` fails on old flags. Every format works: compact prints `flag-retire:<reason>:<path>:<line>:<name>`, and SARIF and CodeClimate both use `fallow/flag-retirement-candidate`. The report is advisory: every action has `auto_fixable: false`, and a person decides what to remove.
 
 ### Per-owner health
 
@@ -879,10 +880,14 @@ Caveat for root-only path aliases: in monorepos where TypeScript path aliases (e
 
 ### Baseline flags
 
-`--save-regression-baseline` / `--regression-baseline` / `--fail-on-regression` / `--tolerance` are count-based gates for `dead-code`, `architecture`, bare combined mode, and `flags --retirement` (a flags baseline needs a PATH; without `--retirement` the options have no effect on `flags` and it warns). `--save-baseline` / `--baseline` are identity-based (track finding identity, fail on new). On bare `fallow` they hold the dead-code baseline only; pass health and duplication baselines with `--health-baseline` / `--dupes-baseline`. `audit` rejects the global baseline flags and uses `--dead-code-baseline` / `--health-baseline` / `--dupes-baseline` instead.
+`--save-regression-baseline` / `--regression-baseline` / `--fail-on-regression` / `--tolerance` are count-based gates for `dead-code`, `architecture`, bare combined mode, and `flags --retirement` (a flags baseline needs a PATH; without `--retirement` the options have no effect on `flags` and it warns). `--save-baseline` / `--baseline` are identity-based (track finding identity, fail on new). On bare `fallow` they hold the dead-code baseline only; set `baselines.health` and `baselines.duplication` in the config. `audit` rejects the global baseline flags and uses `--dead-code-baseline` / `--health-baseline` / `--duplication-baseline` instead.
 
-With no path, `--save-regression-baseline` updates `regression.baseline` in the discovered fallow config, or creates `.fallowrc.json` when none exists. Pass a path only when a standalone baseline file is preferred.
+Save counts to a separate file with `--save-regression-baseline counts.json`. Use `--regression-baseline counts.json` for the comparison.
+
+The paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication` can name one v4 file. Each save updates the selected analysis. Architecture shares the dead-code keys. Health compares function identities. If the analysis settings differ, the comparison exits with code 2. Run with the saved settings or save a new baseline after review.
+
+Run `fallow migrate --from old.json` to print the converted baseline. Check the settings before you use it. If the old file lacks identities, save a new baseline from the original project revision.
 
 ### Impact history
 
-`fallow impact enable` is a one-time, user-owned local action; the agent-facing lines are read steps. History is stored per-project in the user's private config dir (never inside the repo, so no `.fallow/` or `.gitignore` changes); `fallow impact default on` enables it for every project at once. The JSON report is read-only and is empty in CI (fallow never records there). The statusline uses only comparable whole-project scans for its trend; legacy changed-file history is labeled explicitly and shown without a trend.
+`fallow project impact enable` is a one-time, user-owned local action; the agent-facing lines are read steps. History is stored per-project in the user's private config dir (never inside the repo, so no `.fallow/` or `.gitignore` changes); `fallow project impact default on` enables it for every project at once. The JSON report is read-only and is empty in CI (fallow never records there). The statusline uses only comparable whole-project scans for its trend; legacy changed-file history is labeled explicitly and shown without a trend.

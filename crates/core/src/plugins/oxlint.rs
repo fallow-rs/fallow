@@ -51,20 +51,20 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     script_config_binaries: ENABLERS,
-    resolve_config(config_path, source, root) {
-        resolve_oxlint_config(config_path, source, root, root)
+    resolve_config(ast, root) {
+        resolve_oxlint_config(ast, root, root)
     },
-    resolve_config_in_project(config_path, source, root, project_root) {
-        resolve_oxlint_config(config_path, source, root, project_root)
+    resolve_config_in_project(ast, root, project_root) {
+        resolve_oxlint_config(ast, root, project_root)
     },
 }
 
 fn resolve_oxlint_config(
-    config_path: &Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     project_root: &Path,
 ) -> PluginResult {
+    let config_path = ast.path;
     let parse_path = if is_module_config(config_path)
         || config_path
             .extension()
@@ -76,7 +76,7 @@ fn resolve_oxlint_config(
         // JSONC, including custom `--config` names such as `.oxlintrc.custom`.
         Path::new(".oxlintrc.jsonc")
     };
-    config_parser::with_config_ast(source, parse_path, |ast| {
+    let read = |ast: &config_parser::ParsedConfigAst<'_, '_>| {
         let mut result = PluginResult::default();
 
         let imports = ast.imports();
@@ -91,8 +91,12 @@ fn resolve_oxlint_config(
             .extend(extract_ultracite_selected_js_plugin_dependencies(ast));
 
         result
-    })
-    .unwrap_or_default()
+    };
+    if parse_path == config_path {
+        read(ast)
+    } else {
+        config_parser::ParsedConfigAst::with(ast.source, parse_path, read)
+    }
 }
 
 fn is_module_config(path: &Path) -> bool {
@@ -111,14 +115,11 @@ fn is_module_config(path: &Path) -> bool {
 /// `["lint"]` for the `lint` block of a Vite+ config.
 pub(super) fn credit_oxlint_config(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     base: &[&str],
 ) {
-    config_parser::with_config_ast(source, config_path, |ast| {
-        credit_parsed_config(result, ast, config_path, root, root, base);
-    });
+    credit_parsed_config(result, ast, ast.path, root, root, base);
 }
 
 fn credit_parsed_config(
@@ -198,7 +199,10 @@ impl PresetReader<'_, '_> {
             let preset = if file == self.primary_path && text == self.primary.source {
                 read_config(self.primary, &[])
             } else {
-                config_parser::with_config_ast(&text, &file, |ast| read_config(ast, &[])).flatten()
+                config_parser::ParsedConfigAst::with(&text, &file, |ast| {
+                    ast.query(|ast| read_config(ast, &[]))
+                })
+                .flatten()
             };
             let Some((specifiers, nested)) = preset else {
                 continue;
@@ -696,7 +700,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new(".oxlintrc.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".oxlintrc.json"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-plugin-testing-library".to_string()));
@@ -719,7 +723,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new(".oxlintrc.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".oxlintrc.json"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-plugin-testing-library".to_string()));
@@ -739,7 +743,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxlint.config.ts"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-plugin-testing-library".to_string()));
@@ -764,7 +768,7 @@ mod tests {
             }
         "#;
         let plugin = OxlintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/.oxlintrc.json"),
             source,
             Path::new("/project"),
@@ -799,7 +803,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxlint.config.ts"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-plugin-github".to_string()));
@@ -822,7 +826,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxlint.config.ts"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(!deps.contains(&"eslint-plugin-github".to_string()));
@@ -843,7 +847,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxlint.config.ts"), source, Path::new("/project"));
 
         assert!(
             !result
@@ -873,7 +877,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxlint.config.ts"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(!deps.contains(&"eslint-plugin-github".to_string()));
@@ -896,7 +900,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("oxlint.config.ts"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-plugin-github".to_string()));
@@ -921,8 +925,11 @@ mod tests {
             "#,
         ] {
             let plugin = OxlintPlugin;
-            let result =
-                plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            let result = plugin.resolve_fixture(
+                Path::new("oxlint.config.ts"),
+                source,
+                Path::new("/project"),
+            );
 
             assert!(
                 !result
@@ -953,8 +960,11 @@ mod tests {
             "#,
         ] {
             let plugin = OxlintPlugin;
-            let result =
-                plugin.resolve_config(Path::new("oxlint.config.ts"), source, Path::new("/project"));
+            let result = plugin.resolve_fixture(
+                Path::new("oxlint.config.ts"),
+                source,
+                Path::new("/project"),
+            );
 
             assert!(
                 !result
@@ -976,7 +986,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new(".oxlintrc.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".oxlintrc.json"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"eslint-plugin-testing-library".to_string()));
@@ -995,7 +1005,7 @@ mod tests {
             }
         "#;
         let plugin = OxlintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/config/.oxlintrc.json"),
             source,
             Path::new("/project"),
@@ -1037,7 +1047,7 @@ mod tests {
         "#;
         let plugin = OxlintPlugin;
         let result =
-            plugin.resolve_config(Path::new(".oxlintrc.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".oxlintrc.json"), source, Path::new("/project"));
 
         assert!(result.referenced_dependencies.is_empty());
     }
@@ -1045,7 +1055,7 @@ mod tests {
     fn resolve_project_config(root: &Path, source: &str) -> PluginResult {
         let config_path = root.join("oxlint.config.ts");
         write_file(&config_path, source);
-        OxlintPlugin.resolve_config(&config_path, source, root)
+        OxlintPlugin.resolve_fixture(&config_path, source, root)
     }
 
     #[test]
@@ -1158,7 +1168,7 @@ mod tests {
             }
         "#;
         let plugin = OxlintPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/.oxlintrc.json"),
             source,
             Path::new("/project"),
@@ -1199,7 +1209,7 @@ mod tests {
         let source = r#"{ "jsPlugins": ["../other/plugin", "../other/missing"] }"#;
         let config_path = root.join(".oxlintrc.json");
         write_file(&config_path, source);
-        let result = OxlintPlugin.resolve_config(&config_path, source, &root);
+        let result = OxlintPlugin.resolve_fixture(&config_path, source, &root);
         assert_eq!(
             result.setup_files,
             [
@@ -1225,7 +1235,7 @@ mod tests {
             r#"{ "jsPlugins": ["./linked/plugin", "./linked/missing", "./plugins/local"] }"#;
         let config_path = root.join(".oxlintrc.json");
         write_file(&config_path, source);
-        let result = OxlintPlugin.resolve_config(&config_path, source, &root);
+        let result = OxlintPlugin.resolve_fixture(&config_path, source, &root);
         assert_eq!(
             result.setup_files,
             [
@@ -1268,8 +1278,7 @@ mod tests {
             source,
         );
 
-        let result =
-            OxlintPlugin.resolve_config_in_project(&config_path, source, &package, &project);
+        let result = OxlintPlugin.resolve_project_fixture(&config_path, source, &package, &project);
 
         assert!(
             result

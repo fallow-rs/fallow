@@ -96,6 +96,76 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
     collect_low_signal_tests(env, out);
 }
 
+pub(super) fn collect_prop_drilling(env: &Value, out: &mut Vec<Annotation>) {
+    for item in arr(env, "prop_drilling_chains") {
+        if s(item, "effective_severity") != "error" {
+            continue;
+        }
+        let Some(source) = arr(item, "hops").next() else {
+            continue;
+        };
+        push(
+            out,
+            Rule::PropDrilling.report_id(),
+            AnnotationLevel::Error,
+            (
+                s(source, "file"),
+                Anchor {
+                    line: Some(u(source, "line")),
+                    col: None,
+                    ..no_anchor(item)
+                },
+            ),
+            "Prop drilling".to_owned(),
+            format!(
+                "Prop '{}' is forwarded unchanged through {} components. Review composition, colocation or context, or suppress the source prop declaration.",
+                s(item, "prop"),
+                u(item, "depth")
+            ),
+        );
+    }
+}
+
+pub(super) fn collect_component_shapes(env: &Value, out: &mut Vec<Annotation>) {
+    for (collection, title) in [
+        ("thin_wrappers", "Thin wrapper"),
+        ("duplicate_prop_shapes", "Duplicate prop shape"),
+    ] {
+        let rule =
+            rule_for_result_key(collection).unwrap_or_else(|| panic!("no rule for {collection}"));
+        for item in arr(env, collection).filter(|item| s(item, "effective_severity") == "error") {
+            let description = if collection == "thin_wrappers" {
+                format!(
+                    "Component '{}' only forwards its props to '{}'. Inline it at its call sites.",
+                    s(item, "component"),
+                    s(item, "child_component")
+                )
+            } else {
+                format!(
+                    "Component '{}' shares its prop shape with {} components. Use one shared Props type.",
+                    s(item, "component"),
+                    u(item, "group_size").saturating_sub(1)
+                )
+            };
+            push(
+                out,
+                rule.report_id(),
+                AnnotationLevel::Error,
+                (
+                    s(item, "file"),
+                    Anchor {
+                        line: Some(u(item, "line")),
+                        col: None,
+                        ..no_anchor(item)
+                    },
+                ),
+                title.to_owned(),
+                description,
+            );
+        }
+    }
+}
+
 fn collect_test_only_exports(env: &Value, out: &mut Vec<Annotation>) {
     push_each(
         out,
@@ -134,8 +204,7 @@ fn collect_low_signal_tests(env: &Value, out: &mut Vec<Annotation>) {
     );
 }
 
-/// The text of `TestOnlyExport::message` for a JSON finding. The jq filter
-/// `annotations-check.jq` builds the same text.
+/// The text of `TestOnlyExport::message` for a JSON finding.
 fn test_only_export_message(it: &Value) -> String {
     let importers = &it["test_importers"];
     let count = importers["files"].as_array().map_or(0, Vec::len)
@@ -152,8 +221,7 @@ fn test_only_export_message(it: &Value) -> String {
     )
 }
 
-/// The text of `NamespaceEscape::message` for a JSON finding. The jq filter
-/// `annotations-check.jq` builds the same text.
+/// The text of `NamespaceEscape::message` for a JSON finding.
 fn namespace_escape_message(it: &Value) -> String {
     let reason = it
         .get("reason")

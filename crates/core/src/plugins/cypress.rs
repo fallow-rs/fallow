@@ -10,7 +10,6 @@
 //!
 //! See issue #195 (Case E).
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["cypress"];
@@ -34,28 +33,20 @@ define_plugin!(
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
 
-        let imports = config_parser::extract_imports(source, config_path);
+        let imports = ast.imports();
         for imp in &imports {
             let dep = crate::resolve::extract_package_name(imp);
             result.referenced_dependencies.push(dep);
         }
 
         for section in ["e2e", "component"] {
-            let spec_patterns = config_parser::extract_config_string_or_array(
-                source,
-                config_path,
-                &[section, "specPattern"],
-            );
+            let spec_patterns = ast.string_or_array(&[section, "specPattern"]);
             result.extend_entry_patterns(spec_patterns);
 
-            let support_file = config_parser::extract_config_string_or_array(
-                source,
-                config_path,
-                &[section, "supportFile"],
-            );
+            let support_file = ast.string_or_array(&[section, "supportFile"]);
             result.extend_entry_patterns(support_file);
         }
 

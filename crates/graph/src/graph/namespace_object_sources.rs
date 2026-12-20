@@ -20,17 +20,21 @@ pub(super) fn exposed_star_sources<'a>(
     whole_object: bool,
 ) -> impl Iterator<Item = (FileId, bool)> + 'a {
     module.re_exports.iter().filter_map(move |re| {
-        if re.exported_name == "*" {
-            return (re.imported_name == "*").then_some((re.source_file, false));
+        if re.exports_star() {
+            return (re.imports_star()).then_some((re.source_file, false));
         }
-        if !whole_object && re.exported_name == "default" {
+        if !whole_object && re.exported_name == super::symbols::SymId::DEFAULT {
             return None;
         }
-        if re.imported_name == "*" {
+        if re.imports_star() {
             return Some((re.source_file, true));
         }
-        forwarded_namespace_source(graph, module.file_id, &re.exported_name)
-            .map(|source| (source, true))
+        forwarded_namespace_source(
+            graph,
+            module.file_id,
+            graph.edges.arena.get(re.exported_name),
+        )
+        .map(|source| (source, true))
     })
 }
 

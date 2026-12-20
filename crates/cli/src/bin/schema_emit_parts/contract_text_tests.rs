@@ -186,7 +186,7 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
         for (section, skipped) in [
             ("dead_code", "dead_code_skipped"),
             ("duplication", "duplication_skipped"),
-            ("complexity", "complexity_skipped"),
+            ("health", "complexity_skipped"),
         ] {
             let text = property_description(&document, envelope, section)
                 .split_whitespace()
@@ -216,7 +216,7 @@ fn audit_section_texts_give_the_empty_change_set_rule() {
 
 /// A `summary.*_skipped` flag is absent on an empty change set without a
 /// skip, although no analysis ran. Each flag text must give this rule, and
-/// the duplication text must name `duplicates.enabled`, which also skips it.
+/// the duplication text must name `duplication.enabled`, which also skips it.
 #[test]
 fn audit_skip_flag_texts_give_the_empty_change_set_rule() {
     let document = committed_document();
@@ -231,7 +231,7 @@ fn audit_skip_flag_texts_give_the_empty_change_set_rule() {
             .collect::<Vec<_>>()
             .join(" ");
         let names_config = flag != "duplication_skipped"
-            || text.contains("`duplicates.enabled = false` also skips it, unless");
+            || text.contains("`duplication.enabled = false` also skips it, unless");
         let gives_rule = text.contains("also when `changed_files_count` is 0")
             && text.contains("Omitted when false.");
         if !gives_rule || !names_config || text.contains("Omitted when the sub-analysis ran") {

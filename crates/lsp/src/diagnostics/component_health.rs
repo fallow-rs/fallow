@@ -14,7 +14,7 @@ use ls_types::{
     Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString, Uri,
 };
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 
 use super::{doc_link_for_code, finding_data};
 use crate::position::{PositionMapper, line_range_from_byte_col};
@@ -207,7 +207,7 @@ fn push_duplicate_prop_shape_diagnostics(
 mod tests {
     use std::path::PathBuf;
 
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         DuplicatePropShape, DuplicatePropShapeFinding, DuplicatePropShapeMember, PropDrillHop,
         PropDrillingChain, PropDrillingChainFinding,
     };
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn other_component_signals_stay_hints_even_with_saved_errors() {
-        use fallow_api::editor_results::{ThinWrapper, ThinWrapperFinding};
+        use crate::editor::editor_results::{ThinWrapper, ThinWrapperFinding};
         let mut wrapper = ThinWrapperFinding::with_actions(ThinWrapper {
             file: root().join("Wrapper.tsx"),
             line: 3,

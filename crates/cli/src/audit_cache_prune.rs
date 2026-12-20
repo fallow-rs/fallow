@@ -1,4 +1,4 @@
-//! `fallow audit-cache prune`: run the audit cache GC policy on demand and
+//! `fallow config cache prune`: run the audit cache GC policy on demand and
 //! report every considered entry.
 //!
 //! The decision logic is [`sweep_reusable_caches_with_report`], the same code
@@ -94,7 +94,7 @@ pub fn run_audit_cache_prune(opts: &AuditCachePruneOptions<'_>) -> ExitCode {
     let counts = PruneCounts::tally(&report.entries);
     if matches!(opts.output, fallow_config::OutputFormat::Json) {
         // `--quiet` never suppresses the JSON envelope (`emit_report_json`
-        // precedent shared with `audit-cache remove`).
+        // precedent shared with `config cache clear`).
         return emit_prune_json(opts, &scan_root, &limits, &report.entries, &counts);
     }
     if !opts.quiet {
@@ -210,7 +210,7 @@ fn emit_prune_json(
     let value = serde_json::json!({
         "kind": "audit-cache-prune",
         "schema_version": 1,
-        "command": "audit-cache prune",
+        "command": "cache prune",
         "root": opts.root,
         "scan_root": scan_root,
         "dry_run": opts.dry_run,
@@ -228,7 +228,7 @@ fn emit_prune_json(
         "complete": counts.complete(),
         "reclaimed_bytes": counts.reclaimed_bytes,
     });
-    report::emit_report_json(&value, "audit cache prune", opts.json_style)
+    report::emit_report_json(value, "audit cache prune", opts.json_style)
 }
 
 fn print_prune_human(
@@ -280,7 +280,7 @@ fn print_prune_human(
             "entries"
         };
         println!(
-            "  kept {} {plural_entries} owned by other live projects; run `fallow audit-cache remove --root <path> --yes` in a project to clear its own cache",
+            "  kept {} {plural_entries} owned by other live projects; run `fallow config cache clear --root <path> --yes` in a project to clear its own cache",
             counts.owner_live,
         );
     }

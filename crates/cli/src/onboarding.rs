@@ -1,5 +1,5 @@
 //! Agent onboarding surface shared by the capability manifest (`fallow schema`)
-//! and the `fallow recommend` command.
+//! and the `fallow setup recommend` command.
 //!
 //! Two catalogs live here so both surfaces read the SAME data and can never
 //! drift: the built-in boundary presets and the curated taste-choice catalog.
@@ -8,7 +8,7 @@
 //!
 //! - `auto`: decided from detection and applied silently. Auto decisions are NOT
 //!   in this catalog because they are not choices the user is offered; they are
-//!   emitted per-project by `fallow recommend`.
+//!   emitted per-project by `fallow setup recommend`.
 //! - `default` (this catalog, `Tier::Default`): fallow ships a defensible default,
 //!   disclosed and overridable, carrying a quantified rationale. NOT asked on a
 //!   first run unless the project already declares a matching tool to migrate.
@@ -16,6 +16,7 @@
 //!   symmetric tradeoffs and NO recommended answer baked into the question. These
 //!   are the ~2-3 choices surfaced on a first run.
 
+use crate::init::ProjectInfoFlags;
 use fallow_config::BoundaryPreset;
 
 /// Which decision tier a subjective knob belongs to.
@@ -91,13 +92,12 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         first_run: true,
         framework_gated: false,
         config_paths: &[
-            "rules.unused-dev-dependencies",
-            "rules.unused-optional-dependencies",
-            "rules.stale-suppressions",
+            "rules.unused-dev-dependency",
+            "rules.unused-optional-dependency",
+            "rules.stale-suppression",
         ],
-        default_summary: "These rules default to warn: reported, never failing CI. The \
-                          structural rules (unused files/exports/deps, circular deps, \
-                          unresolved imports, boundary violations) already default to error.",
+        default_summary: "These rules default to warn. Unused files, exports, types and dependencies, \
+                          unlisted dependencies and circular dependencies default to error.",
         options: &[
             TasteOption {
                 label: "Advisory",
@@ -121,7 +121,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         tier: Tier::Taste,
         first_run: true,
         framework_gated: false,
-        config_paths: &["rules.private-type-leaks"],
+        config_paths: &["rules.private-type-leak"],
         default_summary: "Off by default: it is a lower-confidence API-hygiene check, so \
                           fallow does not enable it unless you opt in.",
         options: &[
@@ -133,24 +133,24 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
             },
             TasteOption {
                 label: "Enable (warn)",
-                effect: "Set rules.private-type-leaks to warn.",
+                effect: "Set rules.private-type-leak to warn.",
                 tradeoff: "Catches public signatures that reference private types; can be \
                            noisy on libraries with intentional internal-type re-use.",
             },
         ],
     },
     TasteChoice {
-        id: "dupes-sensitivity",
-        header: "Dupes",
+        id: "duplication-sensitivity",
+        header: "Duplication",
         prompt: "Code-duplication sensitivity (how large and how repeated a clone must be \
                  before it is reported).",
         tier: Tier::Default,
         first_run: false,
         framework_gated: false,
         config_paths: &[
-            "duplicates.mode",
-            "duplicates.minTokens",
-            "duplicates.minOccurrences",
+            "duplication.mode",
+            "duplication.minTokens",
+            "duplication.minOccurrences",
         ],
         default_summary: "mild mode, minTokens 50, minOccurrences 2: reports moderately \
                           sized clones that appear at least twice. Raise minOccurrences to 3 \
@@ -215,7 +215,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         options: &[],
     },
     TasteChoice {
-        id: "coverage-gaps",
+        id: "coverage-gap",
         header: "Cov gaps",
         prompt: "Coverage-gap detection (runtime files/exports with no test dependency path).",
         tier: Tier::Default,
@@ -235,7 +235,7 @@ pub const TASTE_CHOICES: &[TasteChoice] = &[
         tier: Tier::Default,
         first_run: false,
         framework_gated: false,
-        config_paths: &["rules.security-client-server-leak", "rules.security-sink"],
+        config_paths: &["rules.server-leaks", "rules.security-sinks"],
         default_summary: "Off by default: candidates are unverified and high-noise, so \
                           enabling security is a deliberate decision, not a first-run default. \
                           Run fallow security to explore candidates without changing config.",
@@ -291,7 +291,7 @@ pub fn taste_choices_schema() -> serde_json::Value {
 }
 
 // ---------------------------------------------------------------------------
-// `fallow recommend`: project-tailored config recommendation
+// `fallow setup recommend`: project-tailored config recommendation
 // ---------------------------------------------------------------------------
 
 use std::path::Path;
@@ -373,7 +373,7 @@ pub struct Recommendation {
 }
 
 impl Recommendation {
-    /// The recommendation as the `fallow recommend --format json` envelope.
+    /// The recommendation as the `fallow setup recommend --format json` envelope.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         let decisions: Vec<serde_json::Value> = self
@@ -397,63 +397,17 @@ impl Recommendation {
             "decisions": decisions,
             "note": "proposed_config is the safe, detection-derived baseline; resolve every \
                      taste decision with the user before finalizing. For the full set of valid \
-                     config keys and their shapes, run `fallow config-schema`. Zero config is a \
+                     config keys and their shapes, run `fallow schema config`. Zero config is a \
                      valid stop: fallow's defaults are strong, so writing no config at all is \
                      fully supported.",
-            "config_schema_command": "fallow config-schema",
+            "config_schema_command": "fallow schema config",
         })
     }
 }
 
-/// The entry-point glob extensions for a project.
-fn entry_extensions(info: &ProjectInfo) -> &'static str {
-    if info.has_typescript {
-        "{ts,tsx,js,jsx}"
-    } else {
-        "{js,jsx,mjs}"
-    }
-}
-
-/// Local schema path for npm consumers: version-aligned with the installed
-/// `fallow` package, works offline, and does not trigger VS Code's
-/// untrusted-remote-schema prompt (issue #1794). Only emitted when
-/// `ProjectInfo::has_local_schema` confirms the file actually exists.
-pub const LOCAL_SCHEMA_PATH: &str = "./node_modules/fallow/schema.json";
-
-/// Remote schema fallback for installs with no local `node_modules/fallow`
-/// (cargo, homebrew, or a bare binary).
-pub const REMOTE_SCHEMA_URL: &str =
-    "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json";
-
-/// Build the safe, detection-derived proposed config (pure; no filesystem).
-///
-/// Only settings fallow can decide with confidence go here: entry points (the
-/// `src/index`/`src/main` convention), workspace packages for a monorepo, and a
-/// Storybook ignore. Framework rule severities are deliberately NOT written:
-/// fallow's detectors self-gate on the framework, so the rules auto-activate at
-/// their defaults when the framework is present, and writing them would risk a
-/// wrong uniform assumption on a heterogeneous monorepo (panel finding).
-pub fn proposed_config_value(info: &ProjectInfo) -> serde_json::Value {
-    let ext = entry_extensions(info);
-    let schema_url = if info.has_local_schema {
-        LOCAL_SCHEMA_PATH
-    } else {
-        REMOTE_SCHEMA_URL
-    };
-    let mut config = serde_json::json!({
-        "$schema": schema_url,
-        "entry": [format!("src/index.{ext}"), format!("src/main.{ext}")],
-    });
-    if info.is_monorepo && !info.workspace_patterns.is_empty() {
-        // The loader's WorkspaceConfig field is `patterns`; `packages` is
-        // silently dropped (unknown keys are ignored), so scoping would be lost.
-        config["workspaces"] = serde_json::json!({ "patterns": info.workspace_patterns });
-    }
-    if info.has_storybook {
-        config["ignorePatterns"] = serde_json::json!([".storybook/**"]);
-    }
-    config
-}
+pub use fallow_engine::programmatic::runtime::config_seed::{
+    LOCAL_SCHEMA_PATH, REMOTE_SCHEMA_URL, proposed_config_value,
+};
 
 /// The `AskUserQuestion`-shaped payload for a taste choice.
 fn taste_question_json(choice: &TasteChoice) -> serde_json::Value {
@@ -489,7 +443,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
         .map(|(label, _)| *label)
         .collect();
     let ui_count = UI_FRAMEWORKS.iter().filter(|f| present.contains(f)).count();
-    let heterogeneous = info.is_monorepo && ui_count > 1;
+    let heterogeneous = info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && ui_count > 1;
 
     let proposed_config = proposed_config_value(info);
     let mut decisions = Vec::new();
@@ -505,7 +459,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
         kind: DecisionKind::Auto,
         question: None,
     });
-    if info.is_monorepo && !info.workspace_patterns.is_empty() {
+    if info.flags.contains(ProjectInfoFlags::IS_MONOREPO) && !info.workspace_patterns.is_empty() {
         decisions.push(Decision {
             setting: "workspaces.patterns".to_owned(),
             value: serde_json::json!(info.workspace_patterns),
@@ -517,7 +471,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
             question: None,
         });
     }
-    if info.has_storybook {
+    if info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK) {
         decisions.push(Decision {
             setting: "ignorePatterns".to_owned(),
             value: serde_json::json!([".storybook/**"]),
@@ -526,7 +480,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
             question: None,
         });
     }
-    if info.has_typescript {
+    if info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT) {
         decisions.push(Decision {
             setting: "typeAware.enabled".to_owned(),
             value: serde_json::Value::Null,
@@ -596,16 +550,16 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
     }
 
     let detected = serde_json::json!({
-        "is_monorepo": info.is_monorepo,
+        "is_monorepo": info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
         "workspace_tool": info.workspace_tool,
         "workspace_patterns": info.workspace_patterns,
-        "has_typescript": info.has_typescript,
+        "has_typescript": info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT),
         "test_framework": info.test_framework,
-        "test_framework_ambiguous": info.test_framework_ambiguous,
+        "test_framework_ambiguous": info.flags.contains(ProjectInfoFlags::TEST_FRAMEWORK_AMBIGUOUS),
         "ui_framework": info.ui_framework,
         "frameworks_present": present,
         "heterogeneous_frameworks": heterogeneous,
-        "has_storybook": info.has_storybook,
+        "has_storybook": info.flags.contains(ProjectInfoFlags::HAS_STORYBOOK),
         "package_manager": info.package_manager,
     });
 
@@ -616,7 +570,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
     }
 }
 
-/// Run `fallow recommend`: emit a project-tailored config recommendation.
+/// Run `fallow setup recommend`: emit a project-tailored config recommendation.
 ///
 /// Read-only and always exits 0 (advisory). JSON is the machine contract; human
 /// output is a concise summary that ends by naming the taste questions to ask.
@@ -670,7 +624,7 @@ fn render_recommendation_json(
     recommendation: &Recommendation,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(&recommendation.to_json())
+    json_style.serialize_report(recommendation.to_json())
 }
 
 /// Concise human summary of a recommendation.
@@ -740,13 +694,14 @@ fn recommendation_human_report(rec: &Recommendation) -> String {
     );
     let _ = writeln!(
         out,
-        "\nTip: run `fallow recommend --format json` for the full structured decision set: the detected project shape, every decision's auto/default/taste tier and rationale, and the multiple-choice options behind each taste question."
+        "\nTip: run `fallow setup recommend --format json` for the full structured decision set: the detected project shape, every decision's auto/default/taste tier and rationale, and the multiple-choice options behind each taste question."
     );
     out
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::init::ProjectInfoFlags;
     use fallow_config::KNOWN_RULE_NAMES;
 
     use super::*;
@@ -866,31 +821,27 @@ mod tests {
 
     fn ts_lib_info() -> ProjectInfo {
         ProjectInfo {
-            is_monorepo: false,
+            flags: ProjectInfoFlags::HAS_TYPESCRIPT,
             workspace_patterns: Vec::new(),
             workspace_tool: None,
-            has_typescript: true,
             test_framework: Some("Vitest".to_owned()),
             ui_framework: None,
-            has_storybook: false,
             package_manager: Some("pnpm".to_owned()),
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         }
     }
 
     fn next_monorepo_info() -> ProjectInfo {
         ProjectInfo {
-            is_monorepo: true,
+            flags: fallow_types::flag_set!(ProjectInfoFlags {
+                IS_MONOREPO: true,
+                HAS_TYPESCRIPT: true,
+                HAS_STORYBOOK: true,
+            }),
             workspace_patterns: vec!["apps/*".to_owned(), "packages/*".to_owned()],
             workspace_tool: Some("pnpm".to_owned()),
-            has_typescript: true,
             test_framework: Some("Vitest".to_owned()),
             ui_framework: Some("React".to_owned()),
-            has_storybook: true,
             package_manager: Some("pnpm".to_owned()),
-            test_framework_ambiguous: false,
-            has_local_schema: false,
         }
     }
 
@@ -898,7 +849,11 @@ mod tests {
         let info = crate::init::detect_project(root);
         let root_pkg = fallow_config::PackageJson::load(&root.join("package.json")).ok();
         let dependencies =
-            crate::init::collect_dependency_names(root, root_pkg.as_ref(), info.is_monorepo);
+            fallow_engine::programmatic::runtime::config_seed::collect_dependency_names(
+                root,
+                root_pkg.as_ref(),
+                info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
+            );
         build_recommendation_from(&info, &dependencies)
     }
 
@@ -939,7 +894,9 @@ mod tests {
                 .unwrap_or_else(|e| {
                     panic!("proposed_config must deserialize into FallowConfig: {config:#} -> {e}")
                 });
-            if info.is_monorepo && !info.workspace_patterns.is_empty() {
+            if info.flags.contains(ProjectInfoFlags::IS_MONOREPO)
+                && !info.workspace_patterns.is_empty()
+            {
                 assert_eq!(
                     parsed.workspaces.map(|w| w.patterns).unwrap_or_default(),
                     info.workspace_patterns,
@@ -955,7 +912,7 @@ mod tests {
     #[test]
     fn proposed_config_schema_prefers_local_when_available() {
         let mut info = ts_lib_info();
-        info.has_local_schema = true;
+        info.flags = info.flags.with(ProjectInfoFlags::HAS_LOCAL_SCHEMA);
         let config = proposed_config_value(&info);
         assert_eq!(config["$schema"], LOCAL_SCHEMA_PATH);
     }
@@ -966,7 +923,7 @@ mod tests {
     #[test]
     fn proposed_config_schema_falls_back_to_remote_without_local() {
         let mut info = ts_lib_info();
-        info.has_local_schema = false;
+        info.flags = info.flags.without(ProjectInfoFlags::HAS_LOCAL_SCHEMA);
         let config = proposed_config_value(&info);
         assert_eq!(config["$schema"], REMOTE_SCHEMA_URL);
     }
@@ -1207,7 +1164,7 @@ mod tests {
     fn recommendation_human_report_points_to_json_for_full_detail() {
         let report = recommendation_human_report(&build_recommendation_from(&ts_lib_info(), &[]));
         assert!(
-            report.contains("fallow recommend --format json"),
+            report.contains("fallow setup recommend --format json"),
             "the human recommend summary must point to --format json for the full decision set"
         );
         // The concise human view still shows the zero-config stop.
@@ -1243,7 +1200,7 @@ mod tests {
         assert!(report.contains(TYPE_AWARE_GUIDE_URL));
 
         let mut javascript = ts_lib_info();
-        javascript.has_typescript = false;
+        javascript.flags = javascript.flags.without(ProjectInfoFlags::HAS_TYPESCRIPT);
         let js_rec = build_recommendation_from(&javascript, &[]);
         assert!(
             !js_rec.to_json()["decisions"]

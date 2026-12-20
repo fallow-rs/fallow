@@ -139,7 +139,7 @@ cargo +nightly fuzz run -O -a fuzz_extract /tmp/fuzz-extract fuzz/corpus/fuzz_ex
 
 ```bash
 cargo run --bin fallow -- dead-code       # Unused code analysis
-cargo run --bin fallow -- dupes           # Duplication detection
+cargo run --bin fallow -- duplication           # Duplication detection
 cargo run --bin fallow -- health          # Complexity metrics
 cargo run --bin fallow -- fix --dry-run   # Auto-fix preview
 cargo run --bin fallow -- list --plugins  # Show detected plugins
@@ -150,7 +150,7 @@ cargo run --bin fallow -- list --plugins  # Show detected plugins
 ```bash
 cargo bench --bench analysis                                    # Criterion benchmarks
 cd benchmarks && npm run generate && npm run bench              # Dead code, end to end
-cd benchmarks && npm run generate:dupes && npm run bench:dupes  # Duplication, end to end
+cd benchmarks && npm run generate:duplication && npm run bench:duplication  # Duplication, end to end
 cd benchmarks && npm run generate:circular && npm run bench:circular  # Circular dependencies, end to end
 ```
 
@@ -168,17 +168,22 @@ The workspace follows the ownership boundaries in
 | `crates/extract/` | Parser-facing facts for JavaScript, TypeScript, framework files, MDX, and CSS. |
 | `crates/graph/` | Module graph construction, import resolution, dependency traversal, cycles, and impact facts. |
 | `crates/security/` | Shared security matcher catalogue and candidate helpers. |
-| `crates/core/` | Internal detector backend used by `fallow-engine` for private detector phases. Product adapters use the workspace facade instead. |
+| `crates/core/` | Internal detector backend used by `fallow-engine` for private detector phases. |
 | `crates/mutation/` | Mutant site discovery and mutation-switching instrumentation used by the mutation engine. |
+| `crates/mutation-runner/` | Mutation test scheduling, the result cache, the JavaScript companion and the `fallow-mutation` Wire v1 extension. |
 | `crates/engine/` | Analysis sessions, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `crates/report-protocol/` | Language-neutral report contract: the error envelope, gate outcomes, and exit codes. |
 | `crates/output/` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
-| `crates/api/` | Workspace Rust facade and programmatic workflow adapters. Its crate API is not an external semver contract. |
+| `crates/type-aware/` | TypeScript companion client and optional mutation test integration. |
+| `crates/similar/` | Similar-code companion client and protocol. |
+| `crates/viz/` | HTML, DOT and Mermaid renderer, browser assets and the Wire v1 extension. |
+| `crates/connect/` | Network commands, cloud clients, telemetry delivery, and the signed interactive extension. |
+| `crates/coverage-runner/` | Runtime coverage, sidecar verification, and cloud inspection. |
 | `crates/cli/` | CLI protocol adapter, command dispatch, terminal interaction, and protocol-specific serialization. |
 | `crates/lsp/` | LSP adapter for diagnostics, code actions, hover, and code lens. |
 | `crates/mcp/` | MCP adapter exposing fallow as typed tools for AI agents. |
 | `crates/multicall/` | Unpublished binary crate bundling the CLI, LSP, and MCP servers into the single `fallow` binary shipped by the npm platform packages. |
-| `crates/napi/` | NAPI adapter and Node.js bindings over the workspace Rust facade. |
+| `crates/napi/` | NAPI adapter and Node.js bindings for programmatic runs. |
 | `crates/license/` | Offline signed-license verification used by licensed CLI capabilities. |
 | `crates/v8-coverage/` | V8 coverage parsing and source-offset mapping. |
 | `crates/benchmarks/` | CodSpeed and Criterion benchmark suites for the Rust workspace. |
@@ -191,10 +196,10 @@ The workspace follows the ownership boundaries in
 
 Dependency direction is deliberate. Foundation and analysis crates do not
 depend on protocol adapters. `fallow-core` remains an internal detector backend
-behind `fallow-engine`; `fallow-output` shapes reusable contracts without
-starting analysis; `fallow-api` provides the workspace Rust facade. The CLI,
-LSP, MCP, and NAPI adapters translate their protocol options and call
-`fallow-api` or `fallow-engine` rather than calling `fallow-core` directly.
+behind `fallow-engine`. The CLI, LSP, MCP, and Node.js adapters call
+`fallow_engine::programmatic` for typed analysis. Each adapter
+imports shared types and formatters from the crate that owns them.
+`fallow-output` builds reports and cannot start analysis.
 
 ## Adding a framework plugin
 
@@ -289,7 +294,7 @@ The schema covers two layers, with different ownership rules:
 
 ### Layer 1: types derived from Rust
 
-Rust-owned schema types live across `crates/types/src/` (analysis and base payloads), `crates/output/src/` (health, action, utility, and envelope wire shapes), `crates/report-protocol/src/` (the error envelope and gate outcomes), `crates/api/src/` (programmatic and attribution wrappers), and `crates/config/src/` (configuration inputs). The types, output, and API crates gate their `JsonSchema` derives behind a `schema` feature; config derives `JsonSchema` unconditionally because it also owns the configuration schema. The authoritative output-contract inventory is `derived_definition_names()` plus the corresponding registrations and imports in `crates/cli/src/bin/schema_emit.rs`.
+The `schema` feature enables schema generation in the types, output, report protocol, config and engine crates. The engine checks that the output schema covers its clone metadata. The authoritative output-contract inventory is `derived_definition_names()` plus the corresponding registrations and imports in `crates/cli/src/bin/schema_emit.rs`.
 
 The CLI's `schema-emit` feature enables the feature-gated derives through `fallow-cli/schema` and includes config's always-available schema types, so a single `cargo run -p fallow-cli --features schema-emit --bin fallow-schema-emit` covers the whole tree.
 
@@ -315,7 +320,7 @@ The following metadata and registration rules apply to `docs/output-schema.json`
 - **Definition exceptions**: `HAND_MAINTAINED_ALLOW_LIST` inside `drift_tests` in `crates/cli/src/bin/schema_emit.rs` is empty. `CloneFamilyAction`, `CloneGroupAction`, and `CoverageAnalyzeOutput` are derived from Rust. The strict drift gate rejects any committed definition that is absent from the derived schema.
 - **Root registration**: `HAND_MAINTAINED_ROOT_ENVELOPES` contains `ErrorOutput`, the derived JSON failure document. It has no `kind` discriminator and uses `error: true` instead. The `hand_maintained_root_envelopes_appear_in_root_one_of` drift test checks that it remains in the root `oneOf`.
 
-The `committed_property_refs_match_derived_property_refs` drift test catches `$ref`-value drift between derived and committed property shapes (e.g. if a future change repoints `CombinedOutput.dupes` away from `DuplicationReport`); this is a check, not a hand-maintained section.
+The `committed_property_refs_match_derived_property_refs` drift test catches `$ref`-value drift between derived and committed property shapes (e.g. if a future change repoints `CombinedOutput.duplication` away from `DuplicationReport`); this is a check, not a hand-maintained section.
 
 The document-root `oneOf` is generated by `rewrite_document_root_one_of` in `crates/cli/src/bin/schema_emit.rs`. Its object-analysis branch is the typed `FallowOutput` enum in `crates/output/src/root_envelopes.rs`. Hand edits to the root `oneOf` are overwritten on regeneration. The root union is `[FallowOutput, CodeClimateOutput, ...HAND_MAINTAINED_ROOT_ENVELOPES]`. `CodeClimateOutput` uses `#[serde(transparent)]` to serialize as a bare JSON array, as required by Code Climate and GitLab Code Quality. It stays outside `FallowOutput`, whose `#[serde(tag = "kind")]` variants serialize as objects.
 
@@ -413,7 +418,7 @@ These rules apply to every pull request:
 
 A maintainer can close a pull request when the author cannot explain it. A maintainer can also finish a useful pull request in its branch and merge it.
 
-Issues that an agent helped to write are welcome. Read the issue before you post it, and keep the exact command and output. When an agent used fallow and misread the output, the flags or the docs, tell us in the issue form. These reports show where the CLI, JSON or MCP contract is unclear. Maintainers mark them with the `type:agent-ux` label.
+Findings that an agent helped to write are welcome. Read the issue before you post it, and keep the exact command and output. When an agent used fallow and misread the output, the flags or the docs, tell us in the issue form. These reports show where the CLI, JSON or MCP contract is unclear. Maintainers mark them with the `type:agent-ux` label.
 
 ## Reporting issues
 

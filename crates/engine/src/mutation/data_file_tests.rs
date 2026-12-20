@@ -49,9 +49,14 @@ fn data_project() -> (tempfile::TempDir, PathBuf) {
 
 fn data_plan(root: &Path) -> MutationPlan {
     let session = session(root);
-    let request = MutationPlanRequest {
-        probes: true,
-        ..MutationPlanRequest::new(MutationScope::All)
+    let request = {
+        let base = MutationPlanRequest::new(MutationScope::All);
+        MutationPlanRequest {
+            flags: base
+                .flags
+                .with(crate::mutation::MutationPlanRequestFlags::PROBES),
+            ..base
+        }
     };
     plan_mutations_for_session(&session, &request).expect("plan")
 }

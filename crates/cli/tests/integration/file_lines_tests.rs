@@ -13,7 +13,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 /// A module with `lines` physical lines and a final newline.
 fn module_of(lines: usize) -> String {
@@ -59,7 +59,7 @@ fn health_json(dir: &Path, extra: &[&str]) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn file_findings(json: &serde_json::Value) -> Vec<&serde_json::Value> {
@@ -100,7 +100,7 @@ fn flag_reports_each_file_over_the_limit() {
     assert_eq!(finding["line"], 1);
     assert_eq!(finding["line_count"], 12);
     assert_eq!(finding["max_file_lines"], 10);
-    assert_eq!(finding["effective_severity"], "error");
+    assert_eq!(finding["effective_severity"], "warn");
     assert_eq!(json["summary"]["max_file_lines_threshold"], 10);
 }
 
@@ -141,7 +141,7 @@ fn config_limit_and_override_apply() {
 fn rule_warn_reports_without_failure() {
     let config = r#"{
         "entry": ["src/*.js"],
-        "rules": {"complexity-file-lines": "warn"},
+        "rules": {"long-file": "warn"},
         "health": {"maxFileLines": 10}
     }"#;
     let tmp = project(config, &[("src/big.js", module_of(20))]);
@@ -173,7 +173,7 @@ fn override_with_functions_rejects_max_file_lines() {
 
 /// A repository with `base` on `main` and `head` committed on a `head` branch.
 fn audit_fixture(base: &[(&str, String)], head: &[(&str, String)]) -> TempDir {
-    let config = r#"{"entry": ["src/*.js"], "health": {"maxFileLines": 20}}"#;
+    let config = r#"{"entry": ["src/*.js"], "rules": {"long-file": "error"}, "health": {"maxFileLines": 20}}"#;
     let tmp = project(config, base);
     let dir = tmp.path();
     git(dir, &["init", "-b", "main"]);
@@ -199,8 +199,8 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         "--quiet",
         "--no-cache",
         "--no-css",
-        "--skip",
-        "dupes",
+        "--skip-analyses",
+        "duplication",
     ];
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);
@@ -210,7 +210,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         output.stdout,
         output.stderr
     );
-    (output.code, parse_json(&output))
+    (output.code, parse_analysis(&output))
 }
 
 fn audit_file_finding<'a>(json: &'a serde_json::Value, path: &str) -> &'a serde_json::Value {
@@ -260,8 +260,67 @@ fn audit_reports_a_grown_long_file_as_worsened() {
     assert_eq!(finding["worsened_metrics"][0]["head"], 40);
     assert_eq!(code, 0, "worsened gives warn by default");
 
-    let (code, _) = audit_json(tmp.path(), &["--worsened", "error"]);
+    let (code, json) = audit_json(tmp.path(), &["--worsened", "error"]);
     assert_eq!(code, 1, "--worsened error fails the audit");
+    assert_eq!(
+        audit_file_finding(&json, "src/big.js")["anchor_source"],
+        "base"
+    );
+    assert_eq!(
+        json.to_string()
+            .matches("fallow health --save-baseline")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn long_file_budget_counts_small_changes_and_prune_only_lowers_it() {
+    let file = "src/big.js";
+    let tmp = audit_fixture(&[(file, module_of(34))], &[(file, module_of(38))]);
+    let root = tmp.path();
+    let path = root.join("health.json");
+    let baseline = path.to_str().unwrap();
+    let write = |lines| fs::write(root.join(file), module_of(lines)).unwrap();
+    let saved_lines = || {
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved["health"]["anchors"]["src/big.js\0<file>"]["lines"]
+            .as_u64()
+            .unwrap()
+    };
+    write(30);
+    health_json(root, &["--save-baseline", baseline]);
+    assert_eq!(saved_lines(), 30);
+    let args = ["--health-baseline", baseline, "--worsened", "error"];
+    write(35);
+    assert_eq!(audit_json(root, &args).0, 0);
+    write(38);
+    let (code, json) = audit_json(root, &args);
+    let finding = audit_file_finding(&json, file);
+    assert_eq!(code, 1, "{json:#}");
+    assert_eq!(finding["attribution"], "worsened");
+    assert_eq!(finding["anchor_source"], "baseline");
+    assert!(json["attribution"].get("worsened_diagnostic").is_none());
+    assert_eq!(finding["anchor"]["lines"], 30);
+    assert_eq!(finding["tolerance"]["lines"], 5);
+    assert_eq!(finding["worsened_metrics"][0]["base"], 34);
+    for lines in [28, 38] {
+        write(lines);
+        let result = run_fallow_raw(&[
+            "config",
+            "baselines",
+            "prune",
+            "--root",
+            root.to_str().unwrap(),
+            "--only-analyses",
+            "health",
+            "--health-baseline",
+            baseline,
+            "--quiet",
+        ]);
+        assert_eq!(result.code, 0, "{}", result.stderr);
+        assert_eq!(saved_lines(), 28);
+    }
 }
 
 #[test]

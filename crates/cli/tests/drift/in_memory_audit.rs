@@ -4,7 +4,7 @@
 //! When every changed file is a modified JS/TS source file (no file adds,
 //! deletes, renames or manifest edits), CLI `fallow audit` computes the base
 //! snapshot in memory without checking out a git worktree
-//! (`crates/cli/src/audit_in_memory_base.rs`). `fallow_api::run_audit` and the
+//! (`crates/cli/src/audit_in_memory_base.rs`). `fallow_engine::programmatic::run_audit` and the
 //! typed MCP `audit` tool always check out the base commit in a worktree.
 //! Driving both paths over rich edit-only mutations therefore acts as a
 //! differential oracle between the in-memory delta replay and the full
@@ -115,16 +115,23 @@ fn edit_only_strategy() -> impl Strategy<Value = EditOnlyModel> {
         )
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`EditFileDef`].
+    struct EditFileDefFlags {
+        ENTRY_IMPORTED,
+        SUPPRESS_FILE,
+        HAS_DUPLICATE,
+        DUPLICATE_EXTRA_LINE,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct EditFileDef {
     id: usize,
     package: usize,
-    entry_imported: bool,
-    suppress_file: bool,
+    flags: EditFileDefFlags,
     exports: Vec<ExportSpec>,
     imports: Vec<(usize, usize)>,
-    has_duplicate: bool,
-    duplicate_extra_line: bool,
     complex_branches: usize,
     appended_exports: usize,
 }
@@ -186,7 +193,10 @@ impl EditOnlyModel {
             }
             EditOp::ToggleEntryImport(raw) => {
                 let file = &mut head.files[raw % count];
-                file.entry_imported = !file.entry_imported;
+                file.flags = file.flags.with_value(
+                    EditFileDefFlags::ENTRY_IMPORTED,
+                    !file.flags.contains(EditFileDefFlags::ENTRY_IMPORTED),
+                );
             }
         }
     }
@@ -202,8 +212,11 @@ impl EditOnlyModel {
             second % count
         };
         let file = &mut head.files[target];
-        if file.has_duplicate {
-            file.duplicate_extra_line = !file.duplicate_extra_line;
+        if file.flags.contains(EditFileDefFlags::HAS_DUPLICATE) {
+            file.flags = file.flags.with_value(
+                EditFileDefFlags::DUPLICATE_EXTRA_LINE,
+                !file.flags.contains(EditFileDefFlags::DUPLICATE_EXTRA_LINE),
+            );
         }
     }
 
@@ -218,12 +231,11 @@ impl EditOnlyModel {
             .map(|(id, spec)| EditFileDef {
                 id,
                 package: package_of(id),
-                entry_imported: spec.entry_imported,
-                suppress_file: spec.suppress_file,
+                flags: EditFileDefFlags::empty()
+                    .with_value(EditFileDefFlags::ENTRY_IMPORTED, spec.entry_imported)
+                    .with_value(EditFileDefFlags::SUPPRESS_FILE, spec.suppress_file),
                 exports: spec.exports.clone(),
                 imports: Vec::new(),
-                has_duplicate: false,
-                duplicate_extra_line: false,
                 complex_branches: 0,
                 appended_exports: 0,
             })
@@ -246,8 +258,8 @@ impl EditOnlyModel {
         if let Some((first, second)) = self.duplicate {
             let (first, second) = (first % count, second % count);
             if first != second {
-                files[first].has_duplicate = true;
-                files[second].has_duplicate = true;
+                files[first].flags = files[first].flags.with(EditFileDefFlags::HAS_DUPLICATE);
+                files[second].flags = files[second].flags.with(EditFileDefFlags::HAS_DUPLICATE);
             }
         }
         if let Some(block) = &self.complex {
@@ -300,11 +312,9 @@ fn render_edit_state(state: &EditState) -> BTreeMap<String, String> {
             ),
         );
         let mut entry = String::from("// entry\n");
-        for file in state
-            .files
-            .iter()
-            .filter(|file| file.entry_imported && file.package == package)
-        {
+        for file in state.files.iter().filter(|file| {
+            file.flags.contains(EditFileDefFlags::ENTRY_IMPORTED) && file.package == package
+        }) {
             let _ = writeln!(entry, "import \"./f{}\";", file.id);
         }
         entry.push_str("export {};\n");
@@ -322,7 +332,7 @@ fn render_edit_state(state: &EditState) -> BTreeMap<String, String> {
 }
 
 fn render_edit_file(state: &EditState, file: &EditFileDef) -> String {
-    let mut out = if file.suppress_file {
+    let mut out = if file.flags.contains(EditFileDefFlags::SUPPRESS_FILE) {
         "// fallow-ignore-file unused-file\n".to_string()
     } else {
         "// drift edit fixture\n".to_string()
@@ -360,7 +370,7 @@ fn render_edit_file(state: &EditState, file: &EditFileDef) -> String {
             let _ = writeln!(out, "export const {name} = {};", file.id * 10 + index);
         }
     }
-    if file.has_duplicate {
+    if file.flags.contains(EditFileDefFlags::HAS_DUPLICATE) {
         out.push_str(
             "function compute(values: number[]): number {\n\
              \x20 let total = 0;\n\
@@ -374,7 +384,7 @@ fn render_edit_file(state: &EditState, file: &EditFileDef) -> String {
              \x20   }\n\
              \x20 }\n",
         );
-        if file.duplicate_extra_line {
+        if file.flags.contains(EditFileDefFlags::DUPLICATE_EXTRA_LINE) {
             out.push_str("  total += 1;\n");
         }
         out.push_str(
@@ -442,7 +452,7 @@ fn count_audit_snapshots_under(temp_dir: &Path) -> usize {
 }
 
 /// I16: on edit-only JS/TS diffs (eligible for the CLI's in-memory base
-/// replay), CLI `audit`, MCP Typed `audit` and `fallow_api::run_audit` agree
+/// replay), CLI `audit`, MCP Typed `audit` and `fallow_engine::programmatic::run_audit` agree
 /// on every introduced finding, every inherited finding and the verdict.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
@@ -494,7 +504,7 @@ fn i16_in_memory_audit_base_matches_worktree_audit() {
                 })),
             ),
             (
-                "fallow_api (worktree)".to_string(),
+                "fallow_engine (worktree)".to_string(),
                 audit_keys(&api_audit(&project.root)),
             ),
         ];
@@ -606,7 +616,7 @@ fn i16_control_edit_only_audit_covers_all_three_domains() {
             })),
         ),
         (
-            "fallow_api (worktree)".to_string(),
+            "fallow_engine (worktree)".to_string(),
             audit_keys(&api_audit(&project.root)),
         ),
     ];

@@ -1,210 +1,72 @@
-use crate::nearest::nearest_name;
 use crate::params::AnalyzeParams;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use fallow_api::{
-    AnalysisOptions, DeadCodeFilters, DeadCodeOptions, run_boundary_violations,
-    run_circular_dependencies, run_dead_code, serialize_boundary_violations_programmatic_json,
-    serialize_circular_dependencies_programmatic_json, serialize_dead_code_programmatic_json,
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
+    DeadCodeOptions, run_dead_code, serialize_dead_code_programmatic_json,
 };
+use fallow_types::finding_filter_set::Selection;
+use fallow_types::rules::{RuleSet, RuleSurface};
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::{
-    ISSUE_TYPE_FLAGS,
     api_runtime::{
         call_cancellation, run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{
-        baseline_requested, grouped_requested, regression_requested, type_aware_requested,
-    },
-    push_baseline, push_global, push_no_baseline, push_regression, push_remote_extends, push_scope,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, typed_validation_error_body,
+    typed_validation_error_body,
 };
-use fallow_api::run::EnvSnapshot;
+use fallow_engine::programmatic::run::EnvSnapshot;
 
-/// Run `analyze` through the typed API when parameters map cleanly to the
-/// programmatic contract, falling back to the CLI for CLI-only surfaces.
-pub async fn run_analyze(binary: &str, params: AnalyzeParams) -> Result<CallToolResult, McpError> {
-    if !requires_cli_fallback(&params) {
-        let family = analyze_family(&params);
-        let cancellation = call_cancellation();
-        let options = match dead_code_options_from_params(
-            &params,
-            Some(Arc::clone(&cancellation)),
-            EnvSnapshot::capture(),
-        ) {
-            Ok(options) => options,
-            Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-        };
-        let result = run_api_blocking("analyze", cancellation, move || match family {
-            AnalyzeFamily::Boundary => run_boundary_violations(&options)
-                .and_then(serialize_boundary_violations_programmatic_json),
-            AnalyzeFamily::Circular => run_circular_dependencies(&options)
-                .and_then(serialize_circular_dependencies_programmatic_json),
-            AnalyzeFamily::DeadCode => {
-                run_dead_code(&options).and_then(serialize_dead_code_programmatic_json)
-            }
-        })
-        .await?;
-        if let Some(result) = typed_tool_result("analyze", result) {
-            return Ok(result);
-        }
-    }
-
-    match build_analyze_args(&params) {
-        Ok(args) => run_tool(binary, "analyze", &args).await,
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+pub async fn run_analyze(params: AnalyzeParams) -> Result<CallToolResult, McpError> {
+    let cancellation = call_cancellation();
+    let options = match dead_code_options_from_params(
+        &params,
+        Some(Arc::clone(&cancellation)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    };
+    let result = run_api_blocking("analyze", cancellation, move || {
+        run_dead_code(&options).and_then(serialize_dead_code_programmatic_json)
+    })
+    .await?;
+    Ok(typed_tool_result("analyze", result))
 }
 
-/// Build CLI arguments for the `analyze` tool.
-/// Returns `Err(message)` if an invalid issue type is provided.
-pub fn build_analyze_args(params: &AnalyzeParams) -> Result<Vec<String>, String> {
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    super::push_type_aware(
-        &mut args,
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require,
-    );
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    if params.no_package_baselines == Some(true) {
-        args.push("--no-package-baselines".to_string());
-    }
-
-    push_analyze_issue_type_flags(&mut args, params)?;
-    push_baseline(
-        &mut args,
-        params.baseline.as_deref(),
-        params.save_baseline.as_deref(),
-    );
-    push_no_baseline(&mut args, params.no_baseline);
-    push_regression(
-        &mut args,
-        params.fail_on_regression,
-        params.tolerance.as_deref(),
-        params.regression_baseline.as_deref(),
-        params.save_regression_baseline.as_deref(),
-    );
-    if let Some(ref gb) = params.group_by {
-        args.extend(["--group-by".to_string(), gb.clone()]);
-    }
-    if let Some(ref files) = params.file {
-        for f in files {
-            args.extend(["--file".to_string(), f.clone()]);
-        }
-    }
-    for id in params.finding_ids.as_deref().unwrap_or_default() {
-        args.extend(["--finding-id".to_string(), id.clone()]);
-    }
-    if params.include_entry_exports == Some(true) {
-        args.push("--include-entry-exports".to_string());
-    }
-    if params.show_cascade == Some(true) {
-        args.push("--show-cascade".to_string());
-    }
-
-    Ok(args)
+pub(super) fn run_changed_api_value(
+    params: &AnalyzeParams,
+    cancellation: Option<Arc<AtomicBool>>,
+) -> Result<Option<serde_json::Value>, String> {
+    let options = dead_code_options_from_params(params, cancellation, EnvSnapshot::capture())?;
+    super::api_runtime::typed_api_value(
+        run_dead_code(&options).and_then(serialize_dead_code_programmatic_json),
+    )
 }
 
-/// Whether the call runs type-aware analysis: its parameters ask for it, or
-/// `FALLOW_TYPE_AWARE` or the project config turns it on while the
-/// parameters leave the choice open. The typed route refuses the second case,
-/// so the call then runs the type-aware CLI. The check can read the project
-/// config file, so call it on a blocking thread.
+/// Whether the explicit switch, environment or local config enables semantic
+/// analysis. Run the config check on a blocking thread.
 ///
 /// The check never fetches a remote `extends`, so the decision stays fast and
 /// offline. A config that needs one does not load here, and the call stays
 /// synchronous.
 pub fn analyze_runs_type_aware(params: &AnalyzeParams) -> bool {
-    analyze_requests_type_aware(params)
+    params.type_aware == Some(true)
         || dead_code_options_from_params(params, None, EnvSnapshot::capture()).is_ok_and(
             |options| {
                 let analysis = AnalysisOptions {
                     allow_remote_extends: false,
                     ..options.analysis
                 };
-                fallow_api::layers_turn_on_type_aware(&analysis)
+                fallow_engine::programmatic::layers_turn_on_type_aware(&analysis)
             },
         )
-}
-
-/// Whether the call asks for type-aware analysis through its parameters.
-fn analyze_requests_type_aware(params: &AnalyzeParams) -> bool {
-    type_aware_requested(
-        params.type_aware,
-        params.type_aware_projects.as_deref(),
-        params.type_aware_require.as_ref(),
-    )
-}
-
-fn requires_cli_fallback(params: &AnalyzeParams) -> bool {
-    analyze_requests_type_aware(params)
-        || baseline_requested(params.baseline.as_deref(), params.save_baseline.as_deref())
-        || regression_requested(
-            params.fail_on_regression,
-            params.tolerance.as_deref(),
-            params.regression_baseline.as_deref(),
-            params.save_regression_baseline.as_deref(),
-        )
-        || grouped_requested(params.group_by.as_deref())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AnalyzeFamily {
-    DeadCode,
-    Circular,
-    Boundary,
-}
-
-fn analyze_family(params: &AnalyzeParams) -> AnalyzeFamily {
-    // A finding-id query must see every issue family, so the narrow family
-    // runners never answer it.
-    if params
-        .finding_ids
-        .as_ref()
-        .is_some_and(|ids| !ids.is_empty())
-    {
-        return AnalyzeFamily::DeadCode;
-    }
-    if params.boundary_violations == Some(true)
-        && params
-            .issue_types
-            .as_ref()
-            .is_none_or(|types| types.iter().all(|issue| issue == "boundary-violations"))
-    {
-        return AnalyzeFamily::Boundary;
-    }
-    // The circular runner keeps only file-level cycles. Re-export cycles and
-    // package cycles go through the dead-code runner, which keeps each
-    // selected issue type.
-    if params.issue_types.as_ref().is_some_and(|types| {
-        !types.is_empty() && types.iter().all(|issue| issue == "circular-deps")
-    }) {
-        return AnalyzeFamily::Circular;
-    }
-    AnalyzeFamily::DeadCode
 }
 
 pub(super) fn dead_code_options_from_params(
@@ -212,6 +74,18 @@ pub(super) fn dead_code_options_from_params(
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<DeadCodeOptions, String> {
+    let mut gates =
+        fallow_engine::programmatic::GateOptions::report(params.group_by.as_deref(), false)
+            .map_err(super::validation_error_body)?;
+    params.findings.apply(&mut gates);
+    gates.baselines.dead_code = super::api_runtime::non_empty_path(params.baseline.as_deref());
+    gates
+        .regression(
+            params.fail_on_regression.unwrap_or(false),
+            super::api_runtime::non_empty_path(params.regression_baseline.as_deref()),
+            params.tolerance.as_deref(),
+        )
+        .map_err(super::validation_error_body)?;
     let call = typed_call(
         TypedTool::Analyze,
         shared_params!(params),
@@ -222,16 +96,27 @@ pub(super) fn dead_code_options_from_params(
     Ok(DeadCodeOptions {
         finding_ids: params.finding_ids.clone().unwrap_or_default(),
         analysis: AnalysisOptions {
+            gates,
+            changed_since: params.changed_since.clone(),
             no_package_baselines: params.no_package_baselines.unwrap_or(false),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
-            type_aware: typed_type_aware(params.type_aware),
+            type_aware_require_explicit: params.type_aware_require.is_some(),
+            type_aware: typed_type_aware(
+                params.type_aware,
+                params.type_aware_projects.as_deref(),
+                params.type_aware_require,
+            ),
             no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
-        filters: filters_from_params(params)?,
+        selection: selection(
+            params.only_rules.as_deref(),
+            params.skip_rules.as_deref(),
+            RuleSurface::DeadCode,
+        )?,
         files: params
-            .file
+            .files
             .as_deref()
             .unwrap_or_default()
             .iter()
@@ -243,69 +128,23 @@ pub(super) fn dead_code_options_from_params(
     })
 }
 
-fn filters_from_params(params: &AnalyzeParams) -> Result<DeadCodeFilters, String> {
-    let mut filters = DeadCodeFilters::default();
-    if params.boundary_violations == Some(true) {
-        filters.boundary_violations = true;
-    }
-    let Some(issue_types) = params.issue_types.as_ref() else {
-        return Ok(filters);
-    };
-    for issue_type in issue_types {
-        apply_issue_type_filter(&mut filters, issue_type)?;
-    }
-    Ok(filters)
-}
-
-fn apply_issue_type_filter(filters: &mut DeadCodeFilters, issue_type: &str) -> Result<(), String> {
-    if !filters.enable_registry_selector(issue_type) {
-        return Err(unknown_issue_type_error(issue_type));
-    }
-    Ok(())
-}
-
-/// Refusal for an issue-type selector the `analyze` tool does not accept.
-///
-/// Edit distance catches typos. The affinity score catches names that spell
-/// out an abbreviation, such as `unused-dependencies`.
-fn unknown_issue_type_error(issue_type: &str) -> String {
-    let names = ISSUE_TYPE_FLAGS.iter().map(|&(name, _)| name);
-    let suggestion = nearest_name(issue_type, names.clone())
-        .map_or_else(String::new, |nearest| format!(" Did you mean '{nearest}'?"));
-    let valid = names.collect::<Vec<_>>().join(", ");
-    typed_validation_error_body(
-        format!("Unknown issue type '{issue_type}'.{suggestion} Valid values: {valid}"),
-        "unknown_issue_type",
-        "Pass a registered issue type from `fallow://issue-types`, or omit \
-         `issue_types` to analyze every one.",
-        "analyze.issue_types",
-    )
-}
-
-/// Push the `--boundary-violations` convenience flag and validated
-/// per-issue-type flags for the `analyze` tool.
-fn push_analyze_issue_type_flags(
-    args: &mut Vec<String>,
-    params: &AnalyzeParams,
-) -> Result<(), String> {
-    let types_has_boundaries = params
-        .issue_types
-        .as_ref()
-        .is_some_and(|types| types.iter().any(|t| t == "boundary-violations"));
-    if params.boundary_violations == Some(true) && !types_has_boundaries {
-        args.push("--boundary-violations".to_string());
-    }
-    let Some(ref types) = params.issue_types else {
-        return Ok(());
-    };
-    for t in types {
-        if let Some(&(_, flag)) = ISSUE_TYPE_FLAGS.iter().find(|&&(name, _)| name == t) {
-            args.push(flag.to_string());
-        } else {
-            return Err(unknown_issue_type_error(t));
-        }
-    }
-    Ok(())
+pub(super) fn selection(
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+    surface: RuleSurface,
+) -> Result<Selection<RuleSet>, String> {
+    fallow_types::mcp_manifest::rule_selection(only, skip, surface).map_err(|message| {
+        typed_validation_error_body(
+            message,
+            "FALLOW_MCP_INVALID_ARGUMENT",
+            "Use a report code or rule group.",
+            if only.is_some() {
+                "analyze.only_rules"
+            } else {
+                "analyze.skip_rules"
+            },
+        )
+    })
 }
 
 #[cfg(test)]
@@ -315,144 +154,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn constant_parameter_selection_matches_typed_and_fallback_paths() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["constant-parameters".to_string()]),
-            ..AnalyzeParams::default()
-        };
-        let options =
-            dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.constant_parameters);
-        assert!(!options.filters.absent_component_props);
-        let fallback_params = AnalyzeParams {
-            group_by: Some("directory".to_string()),
-            ..params
-        };
-        let args = build_analyze_args(&fallback_params).expect("args");
-        assert!(args.iter().any(|arg| arg == "--constant-parameters"));
-    }
-
-    #[test]
-    fn namespace_escape_selection_matches_typed_and_fallback_paths() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["namespace-escapes".to_string()]),
-            ..AnalyzeParams::default()
-        };
-        let options =
-            dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.namespace_escapes);
-        assert!(!options.filters.constant_parameters);
-        let fallback_params = AnalyzeParams {
-            group_by: Some("directory".to_string()),
-            ..params
-        };
-        let args = build_analyze_args(&fallback_params).expect("args");
-        assert!(args.iter().any(|arg| arg == "--namespace-escapes"));
-    }
-
-    #[test]
-    fn test_only_export_selection_matches_typed_and_fallback_paths() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["test-only-exports".to_string()]),
-            ..AnalyzeParams::default()
-        };
-        let options =
-            dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.test_only_exports);
-        assert!(!options.filters.namespace_escapes);
-        let fallback_params = AnalyzeParams {
-            group_by: Some("directory".to_string()),
-            ..params
-        };
-        let args = build_analyze_args(&fallback_params).expect("args");
-        assert!(args.iter().any(|arg| arg == "--test-only-exports"));
-    }
-
-    #[test]
-    fn low_signal_test_selection_matches_typed_and_fallback_paths() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["low-signal-tests".to_string()]),
-            ..AnalyzeParams::default()
-        };
-        let options =
-            dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.low_signal_tests);
-        assert!(!options.filters.test_only_exports);
-        let fallback_params = AnalyzeParams {
-            group_by: Some("directory".to_string()),
-            ..params
-        };
-        let args = build_analyze_args(&fallback_params).expect("args");
-        assert!(args.iter().any(|arg| arg == "--low-signal-tests"));
-    }
-
-    #[test]
-    fn absent_component_prop_selection_matches_typed_and_fallback_paths() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["absent-component-props".to_string()]),
-            ..AnalyzeParams::default()
-        };
-        let options =
-            dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
-        assert!(options.filters.absent_component_props);
-        assert!(!options.filters.unused_component_props);
-        assert!(!requires_cli_fallback(&params));
-        let fallback_params = AnalyzeParams {
-            group_by: Some("directory".to_string()),
-            ..params
-        };
-        assert!(requires_cli_fallback(&fallback_params));
-        let args = build_analyze_args(&fallback_params).expect("args");
-        assert!(args.iter().any(|arg| arg == "--absent-component-props"));
-        assert!(!args.iter().any(|arg| arg == "--unused-component-props"));
-    }
-
-    /// MCP `issue_types` maps each architecture issue type to the `dead-code`
-    /// option, because the `analyze` tool runs `fallow dead-code`, which does
-    /// not accept the `fallow architecture` flags.
-    #[test]
-    fn architecture_issue_types_map_to_dead_code_options() {
-        for (issue_type, flag) in [
-            ("circular-deps", "--circular-deps"),
-            ("re-export-cycles", "--re-export-cycles"),
-            ("package-cycles", "--package-cycles"),
-            ("boundary-violations", "--boundary-violations"),
-            ("policy-violations", "--policy-violations"),
-        ] {
+    fn dead_code_rule_codes_and_groups_reach_the_options() {
+        for (name, rules) in RuleSurface::DeadCode.names() {
             let params = AnalyzeParams {
-                issue_types: Some(vec![issue_type.to_string()]),
-                ..AnalyzeParams::default()
+                only_rules: Some(vec![name.to_owned()]),
+                ..Default::default()
             };
-            let args = build_analyze_args(&params).expect("args");
-            assert!(args.iter().any(|arg| arg == flag), "{issue_type}: {args:?}");
-            for current in ["--cycles", "--boundaries", "--policy"] {
-                assert!(
-                    !args.iter().any(|arg| arg == current),
-                    "{issue_type}: {args:?}"
-                );
-            }
+            let options =
+                dead_code_options_from_params(&params, None, EnvSnapshot::none()).expect(name);
+            assert_eq!(options.selection, Selection::Only(rules), "{name}");
         }
     }
 
     #[test]
-    fn finding_ids_reach_both_paths_and_force_the_full_family() {
+    fn finding_ids_reach_the_options() {
         let id = "dc1:unused-export:0123456789abcdef";
         let params = AnalyzeParams {
-            issue_types: Some(vec!["circular-deps".to_string()]),
             finding_ids: Some(vec![id.to_string()]),
             ..AnalyzeParams::default()
         };
 
-        assert_eq!(analyze_family(&params), AnalyzeFamily::DeadCode);
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert_eq!(options.finding_ids, vec![id.to_string()]);
-        let args = build_analyze_args(&params).expect("args");
-        assert!(
-            args.windows(2)
-                .any(|pair| pair[0] == "--finding-id" && pair[1] == id),
-            "{args:?}"
-        );
     }
 
     #[test]
@@ -462,18 +186,14 @@ mod tests {
             config: Some(String::new()),
             production: Some(true),
             workspace: Some("apps/web".to_string()),
-            issue_types: Some(vec![
-                "unused-exports".to_string(),
-                "circular-deps".to_string(),
-            ]),
-            file: Some(vec!["src/index.ts".to_string()]),
+            only_rules: Some(vec!["unused-export".to_string(), "unused-file".to_string()]),
+            files: Some(vec!["src/index.ts".to_string()]),
             include_entry_exports: Some(true),
             no_cache: Some(true),
             threads: Some(2),
             ..AnalyzeParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options =
             dead_code_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert!(options.analysis.root.is_none());
@@ -486,172 +206,62 @@ mod tests {
         assert_eq!(options.analysis.production_override, Some(true));
         assert!(options.analysis.no_cache);
         assert_eq!(options.analysis.threads, Some(2));
-        assert!(options.filters.unused_exports);
-        assert!(options.filters.circular_deps);
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(fallow_types::rules::Rule::UnusedExport)
+        );
+        assert!(
+            options
+                .selection
+                .explicit()
+                .contains(fallow_types::rules::Rule::UnusedFile)
+        );
         assert_eq!(options.files, vec![PathBuf::from("src/index.ts")]);
         assert!(options.include_entry_exports);
     }
 
     #[test]
-    fn analyze_family_uses_typed_family_runners_for_narrow_requests() {
-        assert_eq!(
-            analyze_family(&AnalyzeParams {
-                issue_types: Some(vec!["circular-deps".to_string()]),
-                ..AnalyzeParams::default()
-            }),
-            AnalyzeFamily::Circular
-        );
-        assert_eq!(
-            analyze_family(&AnalyzeParams {
-                issue_types: Some(vec!["re-export-cycles".to_string()]),
-                ..AnalyzeParams::default()
-            }),
-            AnalyzeFamily::DeadCode
-        );
-        assert_eq!(
-            analyze_family(&AnalyzeParams {
-                issue_types: Some(vec![
-                    "circular-deps".to_string(),
-                    "package-cycles".to_string(),
-                ]),
-                ..AnalyzeParams::default()
-            }),
-            AnalyzeFamily::DeadCode
-        );
-        assert_eq!(
-            analyze_family(&AnalyzeParams {
-                boundary_violations: Some(true),
-                ..AnalyzeParams::default()
-            }),
-            AnalyzeFamily::Boundary
-        );
-        assert_eq!(
-            analyze_family(&AnalyzeParams {
-                issue_types: Some(vec![
-                    "unused-exports".to_string(),
-                    "circular-deps".to_string(),
-                ]),
-                ..AnalyzeParams::default()
-            }),
-            AnalyzeFamily::DeadCode
-        );
-    }
-
-    #[test]
-    fn near_miss_issue_type_names_the_selector_the_caller_meant() {
+    fn unknown_rule_refusal_carries_the_typed_error_fields() {
         let params = AnalyzeParams {
-            issue_types: Some(vec!["unused-exort".to_string()]),
+            only_rules: Some(vec!["not-real".to_string()]),
             ..AnalyzeParams::default()
         };
 
         let err = dead_code_options_from_params(&params, None, EnvSnapshot::capture())
-            .expect_err("invalid issue type");
-        assert!(
-            err.contains("Did you mean 'unused-exports'?"),
-            "near-miss selector should name the intended one: {err}"
-        );
-    }
-
-    /// `unused-dependencies` is the long form of `unused-deps`, seven edits
-    /// away, so the typo matcher cannot reach it. It is also the selector an
-    /// agent is most likely to guess, so it must name the abbreviation instead
-    /// of a bare dump of the whole vocabulary.
-    #[test]
-    fn long_form_issue_type_names_the_abbreviation_fallow_registers() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["unused-dependencies".to_string()]),
-            ..AnalyzeParams::default()
-        };
-
-        let err = dead_code_options_from_params(&params, None, EnvSnapshot::capture())
-            .expect_err("invalid issue type");
-        assert!(
-            err.contains("Did you mean 'unused-deps'?"),
-            "the highest-traffic near miss must name the selector it meant: {err}"
-        );
-    }
-
-    /// Every other fallow refusal carries a stable `code`; matching this one
-    /// on its prose is the only thing an agent could do before.
-    #[test]
-    fn unknown_issue_type_refusal_carries_the_typed_error_fields() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["not-real".to_string()]),
-            ..AnalyzeParams::default()
-        };
-
-        let err = dead_code_options_from_params(&params, None, EnvSnapshot::capture())
-            .expect_err("invalid issue type");
+            .expect_err("invalid rule");
         let body: serde_json::Value = serde_json::from_str(&err).expect("refusal body is JSON");
         assert_eq!(body["error"], true);
         assert_eq!(body["exit_code"], 2);
-        assert_eq!(body["code"], "unknown_issue_type");
-        assert_eq!(body["context"], "analyze.issue_types");
+        assert_eq!(body["code"], "FALLOW_MCP_INVALID_ARGUMENT");
+        assert_eq!(body["context"], "analyze.only_rules");
         assert!(body["help"].as_str().is_some_and(|help| !help.is_empty()));
     }
 
-    #[test]
-    fn novel_issue_type_stays_silent_rather_than_guessing() {
-        let params = AnalyzeParams {
-            issue_types: Some(vec!["teleport".to_string()]),
+    #[tokio::test]
+    async fn unused_deps_reports_hidden_findings_on_the_typed_path() {
+        let project = tempfile::tempdir().expect("project");
+        std::fs::write(
+            project.path().join("package.json"),
+            r#"{"name":"fixture","main":"index.ts","devDependencies":{"left-pad":"1"}}"#,
+        )
+        .expect("manifest");
+        std::fs::write(project.path().join("index.ts"), "import 'left-pad';").expect("entry");
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            only_rules: Some(vec!["unused-deps".into()]),
+            no_cache: Some(true),
             ..AnalyzeParams::default()
+        })
+        .await
+        .expect("typed result");
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("expected text content");
         };
-
-        let err = dead_code_options_from_params(&params, None, EnvSnapshot::capture())
-            .expect_err("invalid issue type");
-        assert!(
-            !err.contains("Did you mean"),
-            "a completely novel selector must not get a misleading suggestion: {err}"
-        );
-    }
-
-    #[test]
-    fn api_path_accepts_every_registry_issue_type() {
-        for (issue_type, _) in ISSUE_TYPE_FLAGS.iter() {
-            let params = AnalyzeParams {
-                issue_types: Some(vec![(*issue_type).to_string()]),
-                ..AnalyzeParams::default()
-            };
-
-            dead_code_options_from_params(&params, None, EnvSnapshot::capture())
-                .unwrap_or_else(|err| panic!("{issue_type} should map through API path: {err}"));
-        }
-    }
-
-    #[test]
-    fn cli_fallback_keeps_cli_only_analyze_surfaces() {
-        for params in [
-            AnalyzeParams {
-                baseline: Some("baseline.json".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                save_baseline: Some("baseline.json".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                fail_on_regression: Some(true),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                tolerance: Some("2%".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                regression_baseline: Some("regression.json".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                save_regression_baseline: Some("regression.json".to_string()),
-                ..AnalyzeParams::default()
-            },
-            AnalyzeParams {
-                group_by: Some("owner".to_string()),
-                ..AnalyzeParams::default()
-            },
-        ] {
-            assert!(requires_cli_fallback(&params));
-        }
+        let report: serde_json::Value = serde_json::from_str(&text.text).expect("json");
+        assert_eq!(report["total_findings"], 0);
+        assert_eq!(report["misplaced_dependencies_hidden"], 1);
     }
 
     #[tokio::test]
@@ -678,28 +288,25 @@ mod tests {
             no_cache: Some(true),
             ..AnalyzeParams::default()
         };
-        let default_result = run_analyze("unused-binary-on-api-path", params)
-            .await
-            .expect("default result");
+        let default_result = run_analyze(params).await.expect("default result");
         let ContentBlock::Text(default_text) = &default_result.content[0] else {
             panic!("text")
         };
         let default_json: serde_json::Value =
             serde_json::from_str(&default_text.text).expect("json");
         assert!(
-            default_json
-                .get("absent_component_props")
-                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty))
+            default_json["findings"]
+                .as_array()
+                .expect("findings")
+                .iter()
+                .all(|row| row["rule"] != "absent-component-prop")
         );
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                issue_types: Some(vec!["absent-component-props".to_string()]),
-                ..AnalyzeParams::default()
-            },
-        )
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            only_rules: Some(vec!["absent-component-prop".to_string()]),
+            ..AnalyzeParams::default()
+        })
         .await
         .expect("result");
         assert_eq!(result.is_error, Some(false));
@@ -707,14 +314,15 @@ mod tests {
             panic!("text")
         };
         let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
-        let findings = json["absent_component_props"]
-            .as_array()
-            .expect("candidate array");
+        let findings = json["findings"].as_array().expect("candidate array");
         assert_eq!(findings.len(), 1, "{json}");
         let finding = &findings[0];
-        assert_eq!(finding["prop_name"], "highlight");
-        assert_eq!(finding["path"], "Card.tsx");
-        assert_eq!(finding["inspected_call_sites"][0]["path"], "App.tsx");
+        assert_eq!(finding["details"]["prop_name"], "highlight");
+        assert_eq!(finding["location"]["path"], "Card.tsx");
+        assert_eq!(
+            finding["details"]["inspected_call_sites"][0]["path"],
+            "App.tsx"
+        );
         assert!(
             finding["finding_id"]
                 .as_str()
@@ -741,15 +349,12 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                issue_types: Some(vec!["unused-exports".to_string()]),
-                no_cache: Some(true),
-                ..AnalyzeParams::default()
-            },
-        )
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            only_rules: Some(vec!["unused-export".to_string()]),
+            no_cache: Some(true),
+            ..AnalyzeParams::default()
+        })
         .await
         .expect("api result");
 
@@ -760,42 +365,7 @@ mod tests {
         };
         let json: serde_json::Value = serde_json::from_str(text).expect("json");
         assert_eq!(json["kind"], "dead-code");
-        assert!(json["unused_exports"].is_array());
-    }
-
-    #[tokio::test]
-    async fn run_analyze_circular_only_uses_api_family_path_without_cli_binary() {
-        let project = tempfile::tempdir().expect("project");
-        std::fs::write(
-            project.path().join("package.json"),
-            r#"{"name":"fixture","type":"module","main":"src/a.ts"}"#,
-        )
-        .expect("write package");
-        std::fs::create_dir(project.path().join("src")).expect("create src");
-        std::fs::write(project.path().join("src/a.ts"), "import './b';\n").expect("write a");
-        std::fs::write(project.path().join("src/b.ts"), "import './a';\n").expect("write b");
-
-        let result = run_analyze(
-            "unused-binary-on-api-path",
-            AnalyzeParams {
-                root: Some(project.path().display().to_string()),
-                issue_types: Some(vec!["circular-deps".to_string()]),
-                no_cache: Some(true),
-                ..AnalyzeParams::default()
-            },
-        )
-        .await
-        .expect("api result");
-
-        assert_eq!(result.is_error, Some(false));
-        let text = match &result.content[0] {
-            ContentBlock::Text(text) => &text.text,
-            _ => panic!("expected text content"),
-        };
-        let json: serde_json::Value = serde_json::from_str(text).expect("json");
-        assert_eq!(json["kind"], "dead-code");
-        assert!(json["circular_dependencies"].is_array());
-        assert_eq!(json["unused_exports"].as_array().map(Vec::len), Some(0));
+        assert!(json["findings"].is_array());
     }
 
     fn requested_rule_off_project() -> tempfile::TempDir {
@@ -812,87 +382,58 @@ mod tests {
         std::fs::write(project.path().join("src/b.ts"), "import './a';\n").expect("write b");
         std::fs::write(
             project.path().join(".fallowrc.json"),
-            r#"{"rules":{"unused-dependencies":"off","circular-dependencies":"off",
-                "boundary-violation":"off"}}"#,
+            r#"{"rules":{"unused-dependency":"off","circular-dependency":"off",
+                "boundary-violation":"off","test-only-export":"off","missing-suppression-reason":"off"}}"#,
         )
         .expect("write config");
         project
     }
 
-    /// MCP drops stderr on an envelope path, so the fact must reach the root
-    /// `warnings` array and the entry on each typed family.
+    /// The caller needs the diagnostic in the report because MCP discards stderr.
     #[tokio::test]
-    async fn typed_families_report_a_requested_rule_that_is_off() {
+    async fn typed_route_reports_a_requested_rule_that_is_off() {
         let project = requested_rule_off_project();
-        let root = Some(project.path().display().to_string());
-        let cases = [
-            (
-                AnalyzeParams {
-                    issue_types: Some(vec!["unused-deps".to_string()]),
-                    ..AnalyzeParams::default()
-                },
-                "unused-dependencies",
-                "--unused-deps",
-            ),
-            (
-                AnalyzeParams {
-                    issue_types: Some(vec!["circular-deps".to_string()]),
-                    ..AnalyzeParams::default()
-                },
-                "circular-dependencies",
-                "--circular-deps",
-            ),
-            (
-                AnalyzeParams {
-                    boundary_violations: Some(true),
-                    ..AnalyzeParams::default()
-                },
-                "boundary-violation",
-                "--boundary-violations",
-            ),
-        ];
-        for (params, rule, flag) in cases {
-            let result = run_analyze(
-                "unused-binary-on-api-path",
-                AnalyzeParams {
-                    root: root.clone(),
-                    no_cache: Some(true),
-                    ..params
-                },
-            )
-            .await
-            .expect("api result");
-            assert_eq!(result.is_error, Some(false));
-            let ContentBlock::Text(text) = &result.content[0] else {
-                panic!("expected text content");
-            };
-            let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
-            let entries: Vec<&serde_json::Value> = json["workspace_diagnostics"]
-                .as_array()
-                .expect("diagnostics")
+        let result = run_analyze(AnalyzeParams {
+            root: Some(project.path().display().to_string()),
+            only_rules: Some(vec![
+                "unused-deps".to_string(),
+                "test-only-export".to_string(),
+                "suppressions".to_string(),
+            ]),
+            no_cache: Some(true),
+            ..AnalyzeParams::default()
+        })
+        .await
+        .expect("api result");
+        assert_eq!(result.is_error, Some(false));
+        let ContentBlock::Text(text) = &result.content[0] else {
+            panic!("expected text content");
+        };
+        let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
+        let entries: Vec<_> = json["workspace_diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .filter(|entry| entry["kind"] == "requested-rule-off")
+            .collect();
+        assert_eq!(entries.len(), 2, "{json}");
+        assert!(
+            entries
                 .iter()
-                .filter(|entry| entry["kind"] == "requested-rule-off")
-                .collect();
-            assert_eq!(entries.len(), 1, "{rule}: {json}");
-            assert_eq!(entries[0]["rule"], rule);
-            assert_eq!(entries[0]["flag"], flag);
-            assert_eq!(
-                json["warnings"],
-                serde_json::json!([format!(
-                    "Requested checks did not run because their rules are off in config: {rule} \
-                     ({flag}). A zero count for these rules measures nothing."
-                )])
-            );
-        }
+                .any(|entry| entry["rule"] == "test-only-export"
+                    && entry["flag"] == "--only-rules test-only-export")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["rule"] == "unused-dependency"
+                    && entry["flag"] == "--only-rules unused-deps")
+        );
     }
 
-    /// `typeAware.enabled` in config makes `fallow dead-code` type-aware. The
-    /// typed route cannot run that, so the tool runs the CLI for every family.
     #[tokio::test]
-    async fn config_type_aware_falls_back_to_the_cli() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, write_type_aware_config,
-        };
+    async fn configured_type_aware_runs_in_process() {
+        use super::super::api_runtime::{assert_report, write_type_aware_config};
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("package.json"),
@@ -904,69 +445,145 @@ mod tests {
             .expect("write source");
         write_type_aware_config(project.path(), r#"{"typeAware":{"enabled":true}}"#);
 
-        for issue_types in [None, Some(vec!["circular-deps".to_string()])] {
+        for only_rules in [None, Some(vec!["unused-file".to_string()])] {
             let params = AnalyzeParams {
                 root: Some(project.path().display().to_string()),
-                issue_types,
+                only_rules,
                 no_cache: Some(true),
                 ..AnalyzeParams::default()
             };
-            assert!(!requires_cli_fallback(&params));
-            assert_cli_fallback_ran(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+            assert_report(run_analyze(params).await, "dead-code");
         }
 
-        // `type_aware: false` keeps the run syntactic on both routes.
+        // `type_aware: false` keeps the run syntactic.
         let off = || AnalyzeParams {
             root: Some(project.path().display().to_string()),
             no_cache: Some(true),
             type_aware: Some(false),
             ..AnalyzeParams::default()
         };
-        let result = run_analyze(MISSING_FALLBACK_BINARY, off())
-            .await
-            .expect("the typed route answers");
+        let result = run_analyze(off()).await.expect("the typed route answers");
         assert_eq!(result.is_error, Some(false));
-        let args = build_analyze_args(&off()).expect("analyze args");
-        assert!(args.contains(&"--no-type-aware".to_string()), "{args:?}");
-        assert!(!args.contains(&"--type-aware".to_string()), "{args:?}");
+        let options = dead_code_options_from_params(&off(), None, EnvSnapshot::none())
+            .expect("analyze options");
+        assert_eq!(options.analysis.type_aware.enabled, Some(false));
     }
 
-    /// `baselines.deadCode` makes `fallow dead-code` hide the findings of
+    #[tokio::test]
+    async fn issue_6708_automatic_plugins_use_the_config_directory() {
+        use super::super::api_runtime::typed_result_json;
+        let top = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+            .join("../../tests/fixtures/config-ancestor-plugins")
+            .canonicalize()
+            .unwrap();
+        let app = top.join("packages/app");
+        for (root, expected) in [
+            (&top, "packages/app/local-only.ts"),
+            (&app, "local-only.ts"),
+        ] {
+            let params = AnalyzeParams {
+                root: Some(root.display().to_string()),
+                no_cache: Some(true),
+                ..AnalyzeParams::default()
+            };
+            let report = typed_result_json(run_analyze(params).await);
+            let unused: Vec<_> = report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|finding| finding["rule"] == "unused-file")
+                .map(|finding| &finding["location"]["path"])
+                .collect();
+            assert_eq!(unused, [expected], "{report}");
+            let warnings: Vec<_> = report["workspace_diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| item["kind"] == "plugin-files-ignored")
+                .collect();
+            assert_eq!(warnings.len(), usize::from(root == &app), "{report}");
+            if let Some(warning) = warnings.first() {
+                assert_eq!(
+                    warning["files"],
+                    serde_json::json!([
+                        "packages/app/.fallow/plugins/old.json",
+                        "packages/app/fallow-plugin-local.json"
+                    ])
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn issue_6708_ancestor_globs_match_the_same_files_in_both_roots() {
+        use super::super::api_runtime::typed_result_json;
+        let project = tempfile::tempdir().unwrap();
+        let top = project.path();
+        let app = top.join("packages/app");
+        std::fs::create_dir_all(app.join("src/generated")).unwrap();
+        std::fs::create_dir(top.join(".git")).unwrap();
+        std::fs::write(
+            app.join("package.json"),
+            r#"{"name":"app","main":"index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(app.join("index.ts"), "export {};").unwrap();
+        std::fs::write(app.join("src/generated/a.ts"), "export const a = 1;").unwrap();
+        for (glob, count) in [
+            ("packages/app/src/generated/**", 0),
+            ("src/generated/**", 1),
+        ] {
+            std::fs::write(
+                top.join(".fallowrc.json"),
+                serde_json::json!({"ignorePatterns":[glob]}).to_string(),
+            )
+            .unwrap();
+            for root in [top, &app] {
+                let params = AnalyzeParams {
+                    root: Some(root.display().to_string()),
+                    no_cache: Some(true),
+                    ..AnalyzeParams::default()
+                };
+                let report = typed_result_json(run_analyze(params).await);
+                assert_eq!(report["summary"]["unused_files"], count, "{report}");
+            }
+        }
+    }
+
+    /// `baselines.dead_code` makes `fallow dead-code` hide the findings of
     /// that file. The typed route applies it too for every family, so the
     /// tool needs no CLI.
     #[tokio::test]
     async fn config_dead_code_baseline_stays_on_the_typed_route() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, baselines_config_project, typed_result_json,
-        };
-        let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
+        use super::super::api_runtime::{baselines_config_project, typed_result_json};
+        let project = baselines_config_project(r#"{"dead_code":"d.json"}"#);
 
-        for issue_types in [None, Some(vec!["circular-deps".to_string()])] {
+        for only_rules in [None, Some(vec!["unused-file".to_string()])] {
             let params = AnalyzeParams {
                 root: Some(project.path().display().to_string()),
-                issue_types,
+                only_rules,
                 no_cache: Some(true),
                 ..AnalyzeParams::default()
             };
-            let json = typed_result_json(run_analyze(MISSING_FALLBACK_BINARY, params).await);
+            let json = typed_result_json(run_analyze(params).await);
             assert_eq!(json["baseline_staleness"]["source"], "config", "{json}");
         }
     }
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `analyze` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "analyze",
             &serde_json::json!({}),
-            |params: AnalyzeParams| build_analyze_args(&params).expect("argv"),
-            |params: AnalyzeParams| {
-                dead_code_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &AnalyzeParams| {
+                dead_code_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

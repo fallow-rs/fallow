@@ -1,4 +1,4 @@
-//! `fallow trace-error`: resolve a runtime stack trace's frames against the
+//! `fallow trace error`: resolve a runtime stack trace's frames against the
 //! project graph.
 //!
 //! Two independent halves, kept apart so each is testable on its own:

@@ -12,7 +12,7 @@ use super::common::{create_config, fixture_path};
 fn package_augmentation_credits_the_augmented_interface() {
     let root = fixture_path("issue-6547-package-augmentation");
     let mut config = create_config(root);
-    config.include_entry_exports = true;
+    config.force_include_entry_exports();
     let results = crate::run(&config).expect("analysis should succeed");
 
     let lib_names = |findings: Vec<(String, String)>| -> Vec<String> {

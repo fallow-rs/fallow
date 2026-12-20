@@ -3,7 +3,6 @@
 //! Detects Tsup projects and marks config files as always used.
 //! Parses tsup config to extract referenced dependencies.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["tsup"];
@@ -21,11 +20,12 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "tsup",
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
-        let entries = config_parser::extract_config_array_or_object_string_or_array(source, config_path, &["entry"]);
+        let entries = ast.array_or_object_string_or_array(&["entry"]);
         result.extend_config_dir_entry_patterns(entries, config_path, root);
 
         result
@@ -46,7 +46,7 @@ mod tests {
             };
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -64,7 +64,7 @@ mod tests {
             });
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -86,7 +86,7 @@ mod tests {
             };
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -103,7 +103,7 @@ mod tests {
             });
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -120,7 +120,7 @@ mod tests {
             });
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -136,7 +136,7 @@ mod tests {
             };
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/packages/lib/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -165,7 +165,7 @@ mod tests {
             };
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/packages/lib/tsup.config.ts"),
             source,
             Path::new("/project/packages/lib"),
@@ -184,7 +184,7 @@ mod tests {
             ]);
         "#;
         let plugin = TsupPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/tsup.config.ts"),
             source,
             Path::new("/project"),
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn resolve_config_json_entry_object_map() {
         let source = r#"{ "entry": { "index": "src/index.ts", "cli": "src/cli.ts" } }"#;
-        let result = TsupPlugin.resolve_config(
+        let result = TsupPlugin.resolve_fixture(
             Path::new("/project/tsup.config.json"),
             source,
             Path::new("/project"),

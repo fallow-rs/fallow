@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::health_thresholds_footer;
 use crate::report::github::num;
 
-/// Port of the footer branch of `summary-health.jq`. A positive-only capture
+/// A positive-only capture
 /// has null tracked and unhit totals, so it shows the positive evidence only.
 pub(super) fn health_runtime_footer(
     env: &Value,

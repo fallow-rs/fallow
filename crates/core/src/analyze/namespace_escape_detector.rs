@@ -8,7 +8,7 @@ use fallow_types::results::{
 };
 
 use crate::graph::NamespaceEscapeReason;
-use crate::suppress::IssueKind;
+use crate::suppress::Rule;
 
 use super::unused_exports::{UnusedExportInput, find_namespace_escape_candidates};
 use super::{DeadCodeDetectorInput, byte_offset_to_line_col};
@@ -38,11 +38,10 @@ pub(super) fn run_namespace_escape_detector(
                 candidate.consumer,
                 candidate.import_start,
             );
-            if input.suppressions.is_suppressed(
-                candidate.consumer,
-                line,
-                IssueKind::NamespaceEscape,
-            ) {
+            if input
+                .suppressions
+                .is_suppressed(candidate.consumer, line, Rule::NamespaceEscape)
+            {
                 return None;
             }
             let path = graph
@@ -64,7 +63,7 @@ pub(super) fn run_namespace_escape_detector(
             ))
         })
         .collect();
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         (&a.escape.path, a.escape.line, a.escape.col).cmp(&(
             &b.escape.path,
             b.escape.line,

@@ -1,5 +1,7 @@
 //! Health findings pipeline assembly.
 
+use crate::health::HealthExecutionFlags;
+use crate::health::HealthGateFlags;
 use std::time::Instant;
 
 use fallow_config::{ResolvedConfig, Severity};
@@ -31,7 +33,7 @@ pub(super) struct HealthFindingsData {
     pub(super) sev_critical: usize,
     pub(super) sev_high: usize,
     pub(super) sev_moderate: usize,
-    /// The blocking findings after the baseline and before `--top`.
+    /// Blocking complexity findings after the baseline and before `--top`.
     pub(super) findings_gate: crate::results::HealthFindingsGate,
     pub(super) loaded_baseline: Option<HealthBaselineData>,
     pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
@@ -100,6 +102,7 @@ pub(super) fn prepare_health_findings(
         unmatched_crap_collector(input),
     )
     .map(|functions| unmatched_in_diff(functions, input));
+    filter_suppressed_dimensions(&mut collected.findings, input);
     let HealthFindingFinalizeResult {
         total_above_threshold,
         sev_critical,
@@ -128,10 +131,23 @@ pub(super) fn prepare_health_findings(
         whole_project,
         input.enforce_crap && input.score_output.is_some(),
     );
-    let mut threshold_overrides = threshold_state_tracker.into_rows();
+    let promote = input
+        .opts
+        .gates
+        .flags
+        .contains(HealthGateFlags::FAIL_ON_FINDINGS);
+    let mut threshold_overrides = threshold_state_tracker.into_rows(|path, line| {
+        if input.diff_index.is_some_and(|diff| {
+            !super::filters::unit_overlaps_diff(diff, &input.config.root, (path, line, 1))
+        }) {
+            return None;
+        }
+        let rules = input.config.resolve_rules_for_path(path);
+        effective_severity(rules.invalid_threshold_override, promote)
+    });
     // Production mode drops test, story and dev files before analysis, so an
     // entry for such a file reads `no_match` on a project where it is in use.
-    threshold_overrides.judged = whole_project && !input.config.production;
+    threshold_overrides.judged = whole_project && !input.config.production();
 
     Ok(HealthFindingsData {
         findings: collected.findings,
@@ -185,7 +201,12 @@ fn unmatched_crap_collector(input: HealthFindingsInput<'_>) -> UnmatchedCrapColl
         .crap_coverage
         .unwrap_or(input.config.health.crap_coverage)
         == fallow_config::CrapCoverage::Measured;
-    let report = measured_only || input.opts.gates.fail_on_unmatched_coverage;
+    let report = measured_only
+        || input
+            .opts
+            .gates
+            .flags
+            .contains(HealthGateFlags::FAIL_ON_UNMATCHED_COVERAGE);
     UnmatchedCrapCollector {
         measured_only,
         functions: report.then(Vec::new),
@@ -207,7 +228,10 @@ fn collect_health_findings(
         ws_roots: input.ws_roots,
         threshold_resolver,
         threshold_state_tracker,
-        complexity_breakdown: input.opts.complexity_breakdown,
+        complexity_breakdown: input
+            .opts
+            .flags
+            .contains(HealthExecutionFlags::COMPLEXITY_BREAKDOWN),
     };
     let (mut findings, files_analyzed, total_functions) =
         collect_findings_with_resolver(&mut collect_input);
@@ -268,7 +292,9 @@ fn apply_optional_crap_findings(
             ws_roots: ctx.ws_roots,
             per_function_crap: &score_out.per_function_crap,
             template_inherit_provenance: &score_out.template_inherit_provenance,
-            complexity_breakdown: opts.complexity_breakdown,
+            complexity_breakdown: opts
+                .flags
+                .contains(HealthExecutionFlags::COMPLEXITY_BREAKDOWN),
             threshold_resolver: ctx.threshold_resolver,
             threshold_state_tracker: ctx.threshold_state_tracker,
             unmatched,
@@ -415,7 +441,7 @@ fn should_emit_no_match_threshold_overrides(
 /// so their baseline entries match nothing on a project nobody touched. The
 /// resolved config carries the effective flag whether it came from the CLI or
 /// from the project config, which is the same reading `dead-code` takes in
-/// `baseline_scope_reasons` and `dupes` in
+/// `baseline_scope_reasons` and `duplication` in
 /// `duplication_comparison_scope_reasons`.
 ///
 /// Coarser than the dead-code side by construction. This runs after the flags
@@ -430,7 +456,7 @@ fn baseline_scope_reasons(input: &HealthFindingsInput<'_>) -> fallow_output::Bas
         .insert_if(input.diff_index.is_some(), ScopeReason::Diff)
         .insert_if(input.changed_files.is_some(), ScopeReason::ChangedFiles)
         .insert_if(input.ws_roots.is_some(), ScopeReason::Workspace)
-        .insert_if(input.config.production, ScopeReason::Production)
+        .insert_if(input.config.production(), ScopeReason::Production)
 }
 
 struct HealthFindingFinalizeResult {
@@ -462,7 +488,11 @@ fn finalize_health_findings(
     annotate_outstanding_dimensions(threshold_state_tracker, findings);
     // The rules drop the findings whose kinds are all `off` before the counts,
     // the baseline and `--top`.
-    apply_complexity_rules(findings, config, opts.gates.fail_on_issues);
+    apply_complexity_rules(
+        findings,
+        config,
+        opts.gates.flags.contains(HealthGateFlags::FAIL_ON_FINDINGS),
+    );
     if let Some(diff_index) = diff_index {
         filter_complexity_findings_by_diff(findings, diff_index, &config.root);
     }
@@ -473,7 +503,11 @@ fn finalize_health_findings(
         apply_health_baseline(opts, config, findings, scope_reasons)?;
     // The gate counts every finding that the baseline does not accept.
     // `--top` only limits the listed rows, so it runs after the count.
-    let findings_gate = crate::results::HealthFindingsGate::from_findings(findings.iter());
+    let findings_gate = crate::results::HealthFindingsGate::from_violations(
+        findings.iter(),
+        config,
+        opts.gates.flags.contains(HealthGateFlags::FAIL_ON_FINDINGS),
+    );
     let group_findings = super::grouping::untruncated_for_groups(opts, findings);
     if let Some(top) = opts.top {
         findings.truncate(top);
@@ -490,44 +524,91 @@ fn finalize_health_findings(
     })
 }
 
-/// Apply the `complexity-*` rules to the findings.
+fn filter_suppressed_dimensions(
+    findings: &mut Vec<ComplexityViolation>,
+    input: HealthFindingsInput<'_>,
+) {
+    let by_path: rustc_hash::FxHashMap<_, _> = input
+        .modules
+        .iter()
+        .filter(|m| !m.suppressions.is_empty())
+        .filter_map(|m| Some((input.file_paths.get(&m.file_id)?.as_path(), &m.suppressions)))
+        .collect();
+    if by_path.is_empty() {
+        return;
+    }
+    findings.retain_mut(|finding| {
+        let Some(markers) = by_path.get(finding.path.as_path()) else {
+            return true;
+        };
+        let line = finding.line;
+        retain_dimensions(finding, |rule| {
+            !crate::suppress::is_suppressed(markers, line, rule)
+        })
+    });
+}
+
+fn retain_dimensions(
+    finding: &mut ComplexityViolation,
+    keep: impl Fn(fallow_types::rules::Rule) -> bool,
+) -> bool {
+    use fallow_types::rules::Rule;
+    let exceeded = finding.exceeded;
+    if exceeded.is_file_lines() {
+        return keep(Rule::LongFile);
+    }
+    let cyc = exceeded.includes_cyclomatic() && keep(Rule::HighCyclomaticComplexity);
+    let cog = exceeded.includes_cognitive() && keep(Rule::HighCognitiveComplexity);
+    let crap = exceeded.includes_crap() && keep(Rule::HighCrapScore);
+    if !cyc && !cog && !crap {
+        return false;
+    }
+    finding.exceeded = fallow_output::ExceededThreshold::from_bools(cyc, cog, crap);
+    true
+}
+
+/// Resolve enabled dimensions before ranking each function once.
 ///
 /// The thresholds decide if a finding exists. The rules decide if it blocks.
 /// The most severe rule of the kinds in `exceeded` gives the gate severity,
 /// with `overrides[].rules` resolved for the path of the finding. A finding
-/// whose contributing kinds are all `off` is dropped. `fail_on_issues`
-/// raises a `warn` finding to `error`, as `--fail-on-issues` does for
+/// whose contributing kinds are all `off` is dropped. `fail_on_findings`
+/// raises a `warn` finding to `error`, as `--fail-on-findings` does for
 /// dead-code findings.
 fn apply_complexity_rules(
     findings: &mut Vec<ComplexityViolation>,
     config: &ResolvedConfig,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
 ) {
     findings.retain_mut(|finding| {
+        let rules = config.resolve_rules_for_path(&finding.path);
+        if !retain_dimensions(finding, |rule| {
+            rules.severity_for_kind(rule) != Severity::Off
+        }) {
+            return false;
+        }
         let exceeded = finding.exceeded;
-        let severity_of = |rules: &fallow_config::RulesConfig| {
-            if exceeded.is_file_lines() {
-                return rules.complexity_file_lines;
-            }
+        let severity = if exceeded.is_file_lines() {
+            rules.complexity_file_lines
+        } else {
             rules.complexity_severity(
                 exceeded.includes_cyclomatic(),
                 exceeded.includes_cognitive(),
                 exceeded.includes_crap(),
             )
         };
-        let severity = if config.overrides.is_empty() {
-            severity_of(&config.rules)
-        } else {
-            severity_of(&config.resolve_rules_for_path(&finding.path))
-        };
-        finding.effective_severity = match severity {
-            Severity::Error => Some(EffectiveSeverity::Error),
-            Severity::Warn if fail_on_issues => Some(EffectiveSeverity::Error),
-            Severity::Warn => Some(EffectiveSeverity::Warn),
-            Severity::Off => None,
-        };
-        severity != Severity::Off
+        finding.effective_severity = effective_severity(severity, fail_on_findings);
+        finding.effective_severity.is_some()
     });
+}
+
+fn effective_severity(severity: Severity, fail_on_findings: bool) -> Option<EffectiveSeverity> {
+    match severity {
+        Severity::Error => Some(EffectiveSeverity::Error),
+        Severity::Warn if fail_on_findings => Some(EffectiveSeverity::Error),
+        Severity::Warn => Some(EffectiveSeverity::Warn),
+        Severity::Off => None,
+    }
 }
 
 fn count_finding_severities(findings: &[ComplexityViolation]) -> (usize, usize, usize) {
@@ -547,6 +628,22 @@ type LoadedBaselineParts = (
     Option<fallow_output::BaselineStaleness>,
 );
 
+fn baseline_settings(
+    opts: &HealthOptions<'_>,
+    config: &ResolvedConfig,
+) -> crate::baseline::BaselineSettings {
+    let mut health = config.health.clone();
+    if let Some(coverage) = opts.coverage_inputs.crap_coverage {
+        health.crap_coverage = coverage;
+    }
+    crate::baseline::BaselineSettings::health(
+        &health,
+        opts.thresholds,
+        config.production(),
+        &opts.analysis_identity,
+    )
+}
+
 fn apply_health_baseline(
     opts: &HealthOptions<'_>,
     config: &ResolvedConfig,
@@ -558,8 +655,8 @@ fn apply_health_baseline(
             load_path,
             findings,
             &config.root,
-            opts.quiet,
-            opts.baseline_mode,
+            opts.flags,
+            &baseline_settings(opts, config),
             scope_reasons,
         )?;
         (Some(loaded.data), Some(loaded.staleness))
@@ -585,10 +682,8 @@ pub(super) fn save_health_baseline_if_requested(
             targets,
             config_root: &config.root,
             cache_dir: &config.cache_dir,
-            quiet: opts.quiet,
-            mode: opts.baseline_mode,
-            mode_explicit: opts.baseline_mode_explicit,
-            production: config.production,
+            quiet: opts.flags.contains(HealthExecutionFlags::QUIET),
+            settings: baseline_settings(opts, config),
         })?;
     }
     Ok(())

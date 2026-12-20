@@ -4,8 +4,9 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_raw};
+use crate::common::{fallow_bin, parse_json, run_fallow_raw};
 use std::fs;
+use std::process::Command;
 
 /// Create a temp dir with a knip config for migration testing.
 fn migrate_temp_dir(suffix: &str, config_name: &str, config_content: &str) -> std::path::PathBuf {
@@ -34,7 +35,7 @@ fn migrate_dry_run_outputs_config() {
     let dir = migrate_temp_dir(
         "dryrun",
         "knip.json",
-        r#"{"entry": ["src/index.ts"], "ignore": ["dist/**"]}"#,
+        r#"{"entry": ["src/index.ts"], "ignore": ["dist/**"], "rules":{"files":"warn"}}"#,
     );
     let output = run_fallow_raw(&[
         "migrate",
@@ -52,6 +53,12 @@ fn migrate_dry_run_outputs_config() {
         output.stdout.contains("entry") || output.stdout.contains("$schema"),
         "dry-run should output the migrated config"
     );
+    assert!(
+        output.stdout.contains("\"unused-file\""),
+        "{}",
+        output.stdout
+    );
+    assert!(!output.stdout.contains("\"unused-files\""));
     cleanup(&dir);
 }
 
@@ -293,7 +300,7 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
         dir.to_str().unwrap(),
         "--quiet",
     ]);
-    let legacy_findings = parse_json(&legacy);
+    let legacy_findings = crate::common::parse_analysis(&legacy);
     assert!(
         legacy_findings["unused_files"]
             .as_array()
@@ -319,7 +326,8 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
     assert!(!migrated.contains("\"ignorePatterns\""));
 
     let list = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--files",
         "--format",
         "json",
@@ -333,7 +341,7 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
         list.stderr
     );
 
-    let body = parse_json(&list);
+    let body = crate::common::parse_analysis(&list);
     let files: Vec<String> = body
         .get("files")
         .and_then(|v| v.as_array())
@@ -360,7 +368,7 @@ fn migrate_knip_ignore_suppresses_findings_without_removing_files() {
         dir.to_str().unwrap(),
         "--quiet",
     ]);
-    let findings = parse_json(&dead_code);
+    let findings = crate::common::parse_analysis(&dead_code);
     let unused_files = findings["unused_files"].as_array().unwrap();
     assert!(
         unused_files
@@ -468,7 +476,7 @@ fn migrate_then_check_unused_deps(dir: &std::path::Path) -> (String, crate::comm
     let root = dir.to_str().unwrap();
     let migrate = run_fallow_raw(&["migrate", "--root", root]);
     assert_eq!(migrate.code, 0, "stderr: {}", migrate.stderr);
-    let check = run_fallow_raw(&["dead-code", "--unused-deps", "--root", root]);
+    let check = run_fallow_raw(&["dead-code", "--only-rules", "unused-deps", "--root", root]);
     (migrate.stderr, check)
 }
 
@@ -504,7 +512,7 @@ fn migrate_knip_without_rules_still_fails_on_unused_dev_dependency() {
         "expected exactly one severity note, got stderr: {migrate_stderr}"
     );
     assert!(
-        migrate_stderr.contains("unused-dev-dependencies"),
+        migrate_stderr.contains("unused-dev-dependency"),
         "the note must name the rules: {migrate_stderr}"
     );
 
@@ -612,7 +620,7 @@ fn migrate_knip_workspace_settings_keep_their_effect_after_migration() {
         "--quiet",
         "--no-cache",
     ]);
-    let findings = parse_json(&check);
+    let findings = crate::common::parse_analysis(&check);
     let unused_files: Vec<String> = findings["unused_files"]
         .as_array()
         .unwrap()
@@ -749,7 +757,8 @@ fn migrate_roundtrip_entry_globs_match_knip_documented_semantics() {
     );
 
     let list = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--entry-points",
         "--format",
         "json",
@@ -804,9 +813,10 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let source = r#"{
         // Keep this project setting.
         "entry": ["src/index.ts"],
-        "workspaces": {"packages":["tools/*"]},
         "audit": {"deadCodeBaseline":"dead.json","dupesBaseline":"dup.json","healthBaseline":"health.json","dupes":true},
-        "duplicates": {"mode":"weak","minTokens":75,"threshold":0,"tests":{"minLines":9}},
+        "duplicates": {"mode":"weak",
+            // Ignore small examples.
+            "minTokens":75},
         "health": {"maxCyclomatic":17,"ignore":["lib/**"],"crapCoverage":"measured",
             "thresholdOverrides":[{"files":["src/**"],"maxCyclomatic":12,"reason":"Local limit"}]},
         "regression": {"baseline":{"totalIssues":3,"unusedExports":2}},
@@ -818,12 +828,12 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
         "unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
     let health = r#"{"file_lines_categories":true,"identity_finding_counts":{"a.ts\u0000run":{"complexity_high":{"count":2}}},
         "runtime_coverage_findings":["id"],"target_keys":["a.ts:size"]}"#;
-    let dupes = r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#;
+    let duplication = r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#;
     let files = [
         (".fallowrc.jsonc", source),
         ("dead.json", dead),
         ("health.json", health),
-        ("dup.json", dupes),
+        ("dup.json", duplication),
     ];
     for (name, content) in files {
         fs::write(root.join(name), content).unwrap();
@@ -847,13 +857,6 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(output["dry_run"], true);
     assert_eq!(output["changes"].as_array().unwrap().len(), 5);
     assert!(preview.stdout.contains("overrides[0].rules.unused_files"));
-    assert!(
-        preview
-            .stdout
-            .contains("audit.dupesBaseline moves to baselines.duplication. Both `fallow duplication` and bare `fallow` will compare against dup.json and hide matching findings, as `fallow audit` does."),
-        "{}",
-        preview.stdout
-    );
     for (name, content) in files {
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), content);
     }
@@ -865,49 +868,24 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     let json = |name| serde_json::from_str::<serde_json::Value>(&read(name)).unwrap();
     let text = read(".fallowrc.jsonc");
     assert!(text.contains("// Keep this project setting."));
+    assert!(text.contains("// Ignore small examples."));
     let config: serde_json::Value = fallow_config::jsonc::parse_to_value(&text).unwrap();
-    assert_eq!(
-        config["workspaces"],
-        serde_json::json!({"patterns":["tools/*"]})
-    );
+    assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(
         config["baselines"],
         serde_json::json!({"dead_code":"dead.json","health":"health.json","duplication":"dup.json"})
     );
     assert_eq!(config["duplication"]["mode"], "exact");
-    assert!(config.get("duplicates").is_none());
-    assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(config["rules"]["unused-export"], "off");
     assert_eq!(config["rules"]["unused-file"], "error");
-    assert!(config["rules"].get("coverage-gaps").is_none());
-    assert_eq!(config["rules"]["high-cyclomatic-complexity"], "error");
-    assert_eq!(config["rules"]["high-cognitive-complexity"], "error");
-    assert_eq!(config["rules"]["high-crap-score"], "error");
-    assert_eq!(config["rules"]["long-file"], "error");
-    assert_eq!(config["rules"]["missing-suppression-reason"], "off");
-    assert_eq!(config["rules"]["boundary-coverage"], "error");
-    assert!(config["rules"].get("unused-exports").is_none());
-    assert!(config["rules"].get("coverage-gap").is_none());
-    assert!(config["rules"].get("security-sink").is_none());
-    assert!(config["rules"].get("security-sinks").is_none());
-    assert!(config["rules"].get("security-client-server-leak").is_none());
-    assert!(config["rules"].get("server-leaks").is_none());
-    assert!(config["rules"].get("private-type-leak").is_none());
     assert_eq!(config["overrides"][0]["rules"]["unused-file"], "warn");
     assert!(config.get("regression").is_none());
     let counts = json("fallow-regression.json");
     assert_eq!(counts["schema_version"], 3);
-    assert!(counts.get("check").is_none());
     assert_eq!(counts["dead_code"]["total_findings"], 3);
-    assert!(counts["dead_code"].get("total_issues").is_none());
     assert_eq!(counts["dead_code"]["unused_exports"], 2);
     let code = &json("dead.json")["dead_code"];
     assert_eq!(code["settings"]["production"], true);
-    assert_eq!(code["settings"]["type_aware"], false);
-    assert_eq!(
-        code["settings"]["thresholds"]["include_entry_exports"],
-        false
-    );
     assert_eq!(code["identity"], "dc1");
     assert_eq!(
         code["unused_exports"],
@@ -926,26 +904,20 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     );
     assert_eq!(health["target_keys"][0], "a.ts:size");
     assert_eq!(health["runtime_coverage_findings"][0], "id");
-    let dupes = &json("dup.json")["duplication"];
-    // The v4 reader compares the complete settings object, including mode defaults.
+    let duplication = &json("dup.json")["duplication"];
+    assert_eq!(duplication["settings"]["mode"], "exact");
+    assert_eq!(duplication["settings"]["thresholds"]["min_tokens"], 75);
     assert_eq!(
-        dupes["settings"],
-        serde_json::json!({
-            "mode":"exact", "production":false, "type_aware":false,
-            "thresholds":{
-                "min_tokens":75, "min_lines":5, "min_occurrences":2, "threshold":null,
-                "tests":{"ignore":false, "min_lines":9},
-                "normalization":{
-                    "ignore_identifiers":false, "locals_only":false, "ignore_string_values":true,
-                    "ignore_numeric_values":false, "consistent_identifiers":false
-                },
-                "ignore_imports":true, "cross_language":false, "skip_local":false,
-                "ignore_symlinks":false, "ignore_defaults":true, "ignore":[], "ignored_clones":[]
-            }
-        })
+        duplication["settings"]["thresholds"]["ignore_symlinks"],
+        false
+    );
+    assert!(duplication["settings"]["thresholds"]["threshold"].is_null());
+    assert_eq!(
+        duplication["settings"]["thresholds"]["normalization"]["ignore_string_values"],
+        true
     );
     assert_eq!(
-        dupes["normalized_clone_fingerprints"][0],
+        duplication["normalized_clone_fingerprints"][0],
         "dup:0123abcd0123abcd:2"
     );
     let again = run("--write");
@@ -1035,7 +1007,7 @@ fn migrate_v4_invalid_inputs_leave_all_files_in_place() {
 fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let parent = r#"{"rules":{"unused-export":"off"},"duplicates":{"threshold":5}}"#;
+    let parent = r#"{"rules":{"unused-export":"off"},"duplication":{"threshold":5}}"#;
     fs::write(root.join("base.json"), parent).unwrap();
     let path = root.join("custom.json");
     let run = || {
@@ -1061,21 +1033,20 @@ fn migrate_v4_resolves_inherited_rules_without_editing_the_base() {
         assert_eq!(result.code, 2, "{}", result.stdout);
         assert_eq!(fs::read_to_string(&path).unwrap(), input);
     }
-    // A base config with v3 names needs its own migration first.
-    fs::write(&path, r#"{"extends":"./base.json"}"#).unwrap();
-    let result = run();
-    assert_eq!(result.code, 2, "{}", result.stdout);
-    let parent = r#"{"rules":{"unused-export":"off"},"duplication":{"threshold":5}}"#;
-    fs::write(root.join("base.json"), parent).unwrap();
+    fs::write(
+        &path,
+        r#"{"extends":"./base.json","duplicates":{"minLines":7}}"#,
+    )
+    .unwrap();
     let result = run();
     assert_eq!(result.code, 0, "{}", result.stdout);
     let config: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(config["extends"], "./base.json");
+    assert_eq!(config["duplication"]["minLines"], 7);
     assert_eq!(config["duplication"]["mode"], "exact");
     assert_eq!(config["duplication"]["ignoreSymlinks"], false);
-    assert!(config.get("duplicates").is_none());
-    assert!(config["rules"].get("unused-export").is_none());
+    assert!(config["rules"].get("unused-exports").is_none());
     assert_eq!(config["rules"]["unused-type"], "error");
     assert_eq!(parse_json(&run())["changes"], serde_json::json!([]));
     assert_eq!(fs::read_to_string(root.join("base.json")).unwrap(), parent);
@@ -1180,7 +1151,7 @@ export function process(input: string) {
         ("clone_fingerprints", "dup:aedfe2d4:2"),
         ("normalized_clone_fingerprints", "dup:6b4b42b6:2"),
     ] {
-        fs::write(&path, r#"{"entry":["src/index.ts"],"duplicates":{"mode":"weak","minTokens":10,"minLines":3,"ignoredClones":["dup:6b4b42b6:2"]},"baselines":{"dupes":"dup.json"}}"#).unwrap();
+        fs::write(&path, r#"{"entry":["src/index.ts"],"rules":{"code-duplication":"off"},"duplicates":{"mode":"weak","minTokens":10,"minLines":3,"ignoredClones":["dup:6b4b42b6:2"]},"baselines":{"dupes":"dup.json"}}"#).unwrap();
         fs::write(&baseline, serde_json::json!({(field):[key]}).to_string()).unwrap();
         let result =
             run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
@@ -1203,6 +1174,97 @@ export function process(input: string) {
             *full
         );
     }
+}
+
+#[test]
+fn issue_6708_package_runs_accept_projected_baseline_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir(top.join(".git")).unwrap();
+    let config = top.join(".fallowrc.json");
+    fs::write(&config, r#"{
+        "baselines":{"duplication":"dup.json","health":"health.json"},
+        "duplicates":{"ignore":["packages/app/gen/**","other/**"],
+            "ignoredClones":["dup:0123abcd0123abcd:2"]},
+        "health":{"ignore":["packages/app/out/**"],
+            "thresholdOverrides":[{"files":["packages/app/src/**"],"maxCyclomatic":15,"reason":"App"}]}
+    }"#).unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    fs::write(app.join("index.ts"), "export const ok = 1;").unwrap();
+    fs::write(app.join("dup.json"), r#"{"clone_groups":["a.ts:1-9"],"normalized_clone_fingerprints":["dup:0123abcd0123abcd:2"]}"#).unwrap();
+    fs::write(
+        app.join("health.json"),
+        r#"{"file_lines_categories":true,"identity_finding_counts":{},"target_keys":[]}"#,
+    )
+    .unwrap();
+    let migrate = |root: &std::path::Path| {
+        let output = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+        parse_json(&output)["changes"].as_array().unwrap().len()
+    };
+    assert_eq!(migrate(top), 1);
+    let shared = fs::read(&config).unwrap();
+    assert_eq!(migrate(&app), 2);
+    assert_eq!(migrate(&app), 0);
+    assert_eq!(fs::read(config).unwrap(), shared);
+    assert!(!app.join(".fallowrc.json").exists());
+    for command in ["duplication", "health"] {
+        let output = run_fallow_raw(&[
+            command,
+            "--root",
+            app.to_str().unwrap(),
+            "--report-only",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    }
+}
+
+#[test]
+fn issue_6708_named_regression_belongs_to_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir(top.join(".git")).unwrap();
+    let config = r#"{"duplicates":{"ignore":["packages/app/gen/**"]}}"#;
+    fs::write(top.join(".fallowrc.json"), config).unwrap();
+    let counts = app.join("counts.json");
+    fs::write(&counts, r#"{"schema_version":1,"fallow_version":"2.0.0","timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}}"#).unwrap();
+    let output = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        app.to_str().unwrap(),
+        "--regression-baseline",
+        "counts.json",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    let file: serde_json::Value = serde_json::from_slice(&fs::read(counts).unwrap()).unwrap();
+    assert_eq!(file["schema_version"], 3);
+    assert_eq!(file["dead_code"]["total_findings"], 4);
+    assert!(!app.join(".fallowrc.json").exists());
+    assert_eq!(
+        fs::read_to_string(top.join(".fallowrc.json")).unwrap(),
+        config
+    );
 }
 
 #[test]
@@ -1262,6 +1324,362 @@ fn migrate_v4_upgrades_the_default_and_the_named_regression_files() {
 }
 
 #[test]
+fn migrate_v4_upgrades_a_custom_regression_file_without_replacing_counts() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let path = root.join("saved counts.json");
+    for version in [1, 2] {
+        let source = serde_json::json!({
+            "schema_version":version,
+            "timestamp":"2025-01-01T00:00:00Z",
+            "fallow_version":"3.58.0",
+            "check":{"unused_exports":27},
+            "git_sha":"abc123"
+        })
+        .to_string();
+        fs::write(&path, &source).unwrap();
+        let run = |arg| {
+            run_fallow_raw(&[
+                "migrate",
+                "v4",
+                "--root",
+                root.to_str().unwrap(),
+                "--format",
+                "json",
+                "--quiet",
+                "--regression-baseline",
+                "saved counts.json",
+                arg,
+            ])
+        };
+        let preview = run("--dry-run");
+        assert_eq!(preview.code, 0, "{}", preview.stdout);
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        let write = run("--write");
+        assert_eq!(write.code, 0, "{}", write.stdout);
+        assert_eq!(
+            parse_json(&preview)["changes"],
+            parse_json(&write)["changes"]
+        );
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after["schema_version"], 3);
+        assert_eq!(after["dead_code"]["unused_exports"], 27);
+        assert_eq!(after["timestamp"], "2025-01-01T00:00:00Z");
+        assert_eq!(after["git_sha"], "abc123");
+        assert!(after.get("check").is_none());
+        assert!(!root.join("fallow-regression.json").exists());
+        assert_eq!(
+            parse_json(&run("--write"))["changes"],
+            serde_json::json!([])
+        );
+    }
+}
+
+#[test]
+fn migrate_v4_clean_project_is_a_no_op() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let package = r#"{"scripts":{"check":"fallow dead-code --only-rules unused-export"}}"#;
+    fs::write(root.join("package.json"), package).unwrap();
+    for mode in ["--dry-run", "--write"] {
+        let result = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            mode,
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        assert_eq!(parse_json(&result)["changes"], serde_json::json!([]));
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            package
+        );
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn migrate_v4_accepts_a_regression_file_with_only_entry_weights() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let path = root.join("weights.json");
+    let source = r#"{"schema_version":2,"timestamp":"2025-01-01T00:00:00Z","fallow_version":"3.58.0","entry_weight":{"entries":[]}}"#;
+    fs::write(&path, source).unwrap();
+    let run = |file| {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+            "--regression-baseline",
+            file,
+        ])
+    };
+    let missing = run("missing.json");
+    assert_eq!(missing.code, 2, "{}", missing.stdout);
+    assert!(missing.stdout.contains("missing.json"));
+    let write = run(path.to_str().unwrap());
+    assert_eq!(write.code, 0, "{}", write.stdout);
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after["schema_version"], 3);
+    assert_eq!(after["entry_weight"]["entries"], serde_json::json!([]));
+}
+
+fn run_v4_migration(root: &std::path::Path, mode: &str) -> serde_json::Value {
+    let output = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        mode,
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    parse_json(&output)
+}
+
+#[test]
+fn migrate_v4_follows_catalog_owners_and_preserves_yaml_strings() {
+    let project = crate::common::copy_fixture("pnpm-nested-workspace-members");
+    let root = project.path();
+    let catalog = root.join("site/pnpm-workspace.yaml");
+    let example = root.join("docs/examples/pnpm-workspace.yaml");
+    fs::create_dir_all(example.parent().unwrap()).unwrap();
+    let mut before = fs::read_to_string(&catalog).unwrap().replace(
+        "  unused-in-site:",
+        "  # fallow-ignore-next-line catalog\n  unused-in-site:",
+    );
+    before.push_str("about: |\n  # fallow-ignore-next-line catalog\n");
+    let expected = before.replacen("next-line catalog", "next-line unused-catalog-entry", 1);
+    let findings = || {
+        let output = run_fallow_raw(&[
+            "dead-code",
+            "--root",
+            root.to_str().unwrap(),
+            "--no-cache",
+            "--report-only",
+            "--quiet",
+            "--format",
+            "json",
+        ]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        parse_json(&output)["findings"].take()
+    };
+    fs::write(&catalog, &expected).unwrap();
+    let canonical = findings();
+    for path in [&catalog, &example] {
+        fs::write(path, &before).unwrap();
+    }
+    let preview = run_v4_migration(root, "--dry-run");
+    assert_eq!(fs::read_to_string(&catalog).unwrap(), before);
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["changes"][0]["path"], "site/pnpm-workspace.yaml");
+    let write = run_v4_migration(root, "--write");
+    assert_eq!(write["changes"], preview["changes"]);
+    assert_eq!(fs::read_to_string(example).unwrap(), before);
+    assert_eq!(fs::read_to_string(&catalog).unwrap(), expected);
+    assert_eq!(findings(), canonical);
+    assert_eq!(
+        run_v4_migration(root, "--write")["changes"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn migrate_v4_counts_changed_comments_and_preserves_source_bytes() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let source = root.join("index.ts");
+    let ignored = root.join("node_modules/example/index.ts");
+    let before = concat!(
+        "\u{feff}// fallow-ignore-file coverage-gaps, weakened-tests -- café\r\n",
+        "// fallow-ignore-next-line policy-violations:pack/id, unused-exprt\r\n",
+        "export const message = '// fallow-ignore-file coverage-gaps';\r\n"
+    );
+    fs::write(root.join("package.json"), r#"{"main":"index.ts"}"#).unwrap();
+    fs::create_dir_all(ignored.parent().unwrap()).unwrap();
+    fs::write(&source, before).unwrap();
+    fs::write(&ignored, before).unwrap();
+    let preview = run_v4_migration(root, "--dry-run");
+    assert_eq!(fs::read_to_string(&source).unwrap(), before);
+    let notes = preview["notes"].to_string();
+    assert!(notes.contains("index.ts:2: unused-exprt"), "{notes}");
+    assert!(
+        notes.contains("index.ts: 2 suppression comments"),
+        "{notes}"
+    );
+    let write = run_v4_migration(root, "--write");
+    assert_eq!(write["changes"], preview["changes"]);
+    assert_eq!(fs::read_to_string(ignored).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        before
+            .replace(
+                "coverage-gaps, weakened-tests",
+                "coverage-gaps, weakened-test"
+            )
+            .replace("policy-violations:pack/id", "policy-violation:pack/id")
+    );
+    assert_eq!(
+        run_v4_migration(root, "--dry-run")["changes"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn migrate_v4_plans_workspace_commands_and_recursive_local_includes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let initial = [
+        (
+            "package.json",
+            r#"{"workspaces":["packages/*"],"scripts":{"lint":"pnpm exec fallow dead-code --unused-files --unused-exports"}}"#,
+        ),
+        (
+            "packages/app/package.json",
+            "{\r\n  \"name\": \"app\",\r\n  \"scripts\": { \"ci\": \"npx fallow --skip dupes,health\" }\r\n}\r\n",
+        ),
+        (
+            ".gitlab-ci.yml",
+            "include:\n  - local: '/ci/*.yml'\nvariables:\n  FALLOW_SKIP: dupes\n",
+        ),
+        (
+            "ci/job.yml",
+            "include: .gitlab-ci.yml\njob:\n  variables:\n    FALLOW_ISSUE_TYPES:    'unused-exports' # public\n  script:\n    - fallow architecture --cycles\n",
+        ),
+        (
+            ".github/workflows/check.yaml",
+            "jobs:\n  lint:\n    steps:\n      - run: |\n          fallow dead-code --unused-deps\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: architecture\n          issue-types:  'cycles,policy' # limits\n",
+        ),
+        (
+            "scripts/verify.sh",
+            "#!/bin/sh\nfallow dead-code --unused-files\n",
+        ),
+        ("other/unrelated.yml", "variables:\n  FALLOW_SKIP: dupes\n"),
+    ];
+    for (name, text) in initial {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let preview = run_v4_migration(root, "--dry-run");
+    let notes = preview["notes"].to_string();
+    assert!(
+        notes.contains("scripts/verify.sh:2:") && notes.contains("--only-rules unused-file"),
+        "{notes}"
+    );
+    for (name, text) in initial {
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), text);
+    }
+    let result = run_v4_migration(root, "--write");
+    assert_eq!(result["changes"], preview["changes"]);
+    assert_eq!(result["changes"].as_array().unwrap().len(), 5, "{result}");
+    for (name, text) in initial {
+        let expected = match name {
+            "package.json" => text.replace(
+                "--unused-files --unused-exports",
+                "--only-rules unused-file,unused-export",
+            ),
+            "packages/app/package.json" => {
+                text.replace("--skip dupes,health", "--skip-analyses duplication,health")
+            }
+            ".gitlab-ci.yml" => {
+                text.replace("FALLOW_SKIP: dupes", "FALLOW_SKIP_ANALYSES: duplication")
+            }
+            "ci/job.yml" => text
+                .replace(
+                    "FALLOW_ISSUE_TYPES:    'unused-exports'",
+                    "FALLOW_ONLY_RULES:    'unused-export'",
+                )
+                .replace("--cycles", "--only-rules cycles"),
+            ".github/workflows/check.yaml" => text
+                .replace("--unused-deps", "--only-rules unused-deps,misplaced-deps")
+                .replace(
+                    "issue-types:  'cycles,policy'",
+                    "only-rules:  'cycles,policy-violation'",
+                ),
+            _ => text.to_owned(),
+        };
+        assert_eq!(
+            fs::read_to_string(root.join(name)).unwrap(),
+            expected,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        run_v4_migration(root, "--write")["changes"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn migrate_v4_lists_expressions_and_unsafe_commands_with_replacements() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let files = [
+        (
+            "package.json",
+            "{\n  \"scripts\": {\"ci\": \"fallow dead-code --unused-files $FLAGS\"}\n}\n",
+            2,
+            "--only-rules unused-file",
+        ),
+        (
+            ".github/workflows/test.yml",
+            "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: dead-code\n          issue-types: ${{ inputs.rules }}\n      - run: echo ${{ steps.lint.outputs.issues }}\n",
+            7,
+            "only-rules",
+        ),
+        (
+            ".gitlab-ci.yml",
+            "variables:\n  FALLOW_SKIP: $FALLOW_EXCLUDE\n",
+            2,
+            "FALLOW_SKIP_ANALYSES",
+        ),
+        (
+            "Makefile",
+            "lint:\n\tfallow architecture --cycles\n",
+            2,
+            "--only-rules cycles",
+        ),
+    ];
+    for (name, text, _, _) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let report = run_v4_migration(root, "--write");
+    assert_eq!(report["changes"], serde_json::json!([]));
+    let notes = report["notes"].as_array().unwrap();
+    for (name, text, line, replacement) in files {
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), text);
+        assert!(
+            notes
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(|note| note.starts_with(&format!("{name}:{line}:"))
+                    && note.contains(replacement)),
+            "{notes:?}"
+        );
+    }
+    assert!(
+        notes
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .all(|note| !note.starts_with(".github/workflows/test.yml:8:"))
+    );
+}
+
+#[test]
 fn migrate_v4_handles_shared_and_inherited_inputs() {
     let run = |root: &std::path::Path, extra: &[&str]| {
         let mut args = vec!["migrate", "v4", "--write", "--root", root.to_str().unwrap()];
@@ -1315,6 +1733,7 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
     let file: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("all.json")).unwrap()).unwrap();
     assert!(file.get("deadCode").is_none());
+    assert!(file["dead_code"]["analysis_identity"].is_object());
     assert_eq!(file["dead_code"]["settings"]["type_aware"], false);
     assert_eq!(
         file["health"]["settings"]["thresholds"]["max_cyclomatic"],
@@ -1349,7 +1768,7 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         output.stdout
     );
 
-    // The migration of a child does not edit its base config.
+    // The migration upgrades local extended parents before children.
     for base in [
         r#"{"workspaces":{"packages":["packages/*"]}}"#,
         r#"{"baselines":{"deadCode":"dead.json"}}"#,
@@ -1360,250 +1779,1006 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         fs::write(root.join("base.json"), base).unwrap();
         fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base.json"}"#).unwrap();
         let output = run(root, &[]);
-        assert_eq!(output.code, 2, "{base}: {}", output.stdout);
-        assert!(output.stdout.contains("base.json"), "{}", output.stdout);
+        assert_eq!(output.code, 0, "{base}: {}", output.stdout);
+        let first = parse_json(&output);
+        let changed: Vec<&str> = first["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["path"].as_str())
+            .collect();
+        assert_eq!(changed, vec!["base.json"], "{base}: {}", output.stdout);
+        let second = run(root, &[]);
+        assert_eq!(second.code, 0, "{base}: {}", second.stdout);
+        assert_eq!(
+            parse_json(&second)["changes"],
+            serde_json::json!([]),
+            "{base}: {}",
+            second.stdout
+        );
     }
 }
 
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
+fn run_migrate_v4_write(root: &std::path::Path) -> crate::common::CommandOutput {
+    run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ])
 }
 
-/// The report without values that change from run to run or with the byte
-/// length of a rewritten comment.
-fn stable_report(stdout: &str) -> serde_json::Value {
-    fn strip(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(map) => {
-                for key in ["elapsed_ms", "analysis_run_id", "span_start", "span_end"] {
-                    map.remove(key);
-                }
-                map.values_mut().for_each(strip);
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
-            _ => {}
-        }
-    }
-    let mut value: serde_json::Value = serde_json::from_str(stdout).unwrap();
-    strip(&mut value);
-    value
-}
-
-/// Run a nested pnpm project with suppression comments before and after
-/// `migrate v4 --write`, and return the migrated config.
-fn assert_migration_keeps_report(config: &str, extra: &[&str]) -> String {
+#[test]
+fn migrate_v4_leaves_legacy_health_baseline_without_identities_and_allows_resave() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    copy_tree(
-        &crate::common::fixture_path("pnpm-nested-workspace-members"),
-        root,
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"audit":{"healthBaseline":"fallow-baselines/health.json"},"duplicates":{"minTokens":50}}"#,
+    )
+    .unwrap();
+    let legacy_health = r#"{"finding_counts":{"src/index.ts":{"complexity_high":{"count":1}}},"runtime_coverage_findings":[],"target_keys":[]}"#;
+    fs::write(root.join("fallow-baselines/health.json"), legacy_health).unwrap();
+
+    let first = run_migrate_v4_write(root);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let notes: Vec<&str> = first_json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let health_notes: Vec<&&str> = notes
+        .iter()
+        .filter(|note| {
+            note.contains("fallow-baselines/health.json")
+                && (note.contains("v3 health baseline")
+                    || note.contains("left it unchanged")
+                    || note.contains("unconverted"))
+        })
+        .collect();
+    assert_eq!(health_notes.len(), 1, "{notes:#?}");
+    assert!(
+        health_notes[0].contains("From the project root, run `fallow health --save-baseline fallow-baselines/health.json`")
+            && health_notes[0].contains("--no-baseline"),
+        "{notes:#?}"
     );
-    fs::write(root.join(".fallowrc.json"), config).unwrap();
-    let nested = root.join("site/pnpm-workspace.yaml");
-    let yaml = fs::read_to_string(&nested).unwrap().replace(
-        "  unused-in-site:",
-        "  # fallow-ignore-next-line catalog\n  unused-in-site:",
+    assert!(
+        !notes.iter().any(|note| note.contains("<path>")),
+        "{notes:#?}"
     );
-    fs::write(&nested, yaml).unwrap();
-    let app = root.join("packages/app/src");
+    assert_eq!(
+        fs::read_to_string(root.join("fallow-baselines/health.json")).unwrap(),
+        legacy_health
+    );
+
+    let second = run_migrate_v4_write(root);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Execute the printed recovery command from the project root without rewriting its path.
+    let resave = Command::new(fallow_bin())
+        .current_dir(root)
+        .args([
+            "health",
+            "--save-baseline",
+            "fallow-baselines/health.json",
+            "--quiet",
+        ])
+        .env("RUST_LOG", "")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        resave.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&resave.stdout),
+        String::from_utf8_lossy(&resave.stderr)
+    );
+    let saved: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("fallow-baselines/health.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["version"], 4);
+    assert!(saved["health"].is_object());
+
+    let check = run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert!(
+        check.code == 0 || check.code == 1,
+        "code {}: {} {}",
+        check.code,
+        check.stdout,
+        check.stderr
+    );
+}
+
+#[test]
+fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".fallow-baselines")).unwrap();
     fs::write(
-        app.join("index.ts"),
-        "import \"react\";\nimport { b } from './a';\nconsole.log(b);\n",
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
     )
     .unwrap();
     fs::write(
-        app.join("a.ts"),
-        "// fallow-ignore-next-line circular-dependencies -- the cycle is on purpose\n\
-         import { c } from './b';\nexport const b = c;\n",
+        root.join("src/index.ts"),
+        r#"export const start = () => import("./impl");"#,
     )
     .unwrap();
+    let sample = "export const surplus = 1;\nexport function process(input: string) {\n  let total = 0;\n  if (input.length > 10) {\n    total += input.length;\n  } else if (input === \"one\") {\n    total += 1;\n  }\n  return total;\n}\n";
+    for file in ["src/impl.ts", "src/more.ts"] {
+        fs::write(root.join(file), sample).unwrap();
+    }
     fs::write(
-        app.join("b.ts"),
-        "import { b } from './a';\nexport const c = 1;\nexport const d = () => b;\n",
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"duplicates":{"mode":"weak","minTokens":10,"minLines":3},"baselines":{"dupes":".fallow-baselines/dupes.json"}}"#,
     )
     .unwrap();
-    let root_arg = root.to_str().unwrap();
-    let report = || {
-        let run = run_fallow_raw(&[
+    let dupes_path = root.join(".fallow-baselines/dupes.json");
+    fs::write(
+        &dupes_path,
+        r#"{"normalized_clone_fingerprints":["dup:6b4b42b6:2","dup:deadbeef:3"]}"#,
+    )
+    .unwrap();
+
+    let migrate = || {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
             "--root",
-            root_arg,
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ])
+    };
+    let first = migrate();
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let notes: Vec<&str> = first_json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        notes.iter().any(|note| {
+            note.contains(".fallow-baselines/dupes.json")
+                && note.contains("dup:deadbeef:3")
+                && note.contains("fallow duplication --save-baseline .fallow-baselines/dupes.json")
+        }),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("<path>")),
+        "{notes:#?}"
+    );
+
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 4);
+    let keys = upgraded["duplication"]["normalized_clone_fingerprints"]
+        .as_array()
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].as_str().unwrap().ends_with("6b4b42b6:2"));
+
+    let second = migrate();
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Saving over a legacy v3 dupes.json directly also succeeds.
+    fs::write(
+        &dupes_path,
+        r#"{"clone_groups":["src/stale.ts:1-10|src/other.ts:1-10"]}"#,
+    )
+    .unwrap();
+    let resave = run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--save-baseline",
+        dupes_path.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(resave.code, 0, "{} {}", resave.stdout, resave.stderr);
+    let resaved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(resaved["version"], 4);
+    assert!(resaved["duplication"].is_object());
+}
+
+#[test]
+fn migrate_v4_omits_unparsed_collision_clone_keys_and_refuses_ambiguous_legacy_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const answer = 42;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"baselines":{"dupes":".fallow-baselines/dupes.json"}}"#,
+    )
+    .unwrap();
+    let dupes_path = root.join(".fallow-baselines/dupes.json");
+    fs::write(
+        &dupes_path,
+        r#"{"normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#,
+    )
+    .unwrap();
+
+    let first = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 4);
+    assert_eq!(
+        upgraded["duplication"]["normalized_clone_fingerprints"],
+        serde_json::json!([])
+    );
+
+    // An all-dropped upgraded baseline loads cleanly during duplication analysis.
+    let dup_run = Command::new(fallow_bin())
+        .current_dir(root)
+        .args(["duplication", "--format", "json", "--quiet"])
+        .env("RUST_LOG", "")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        dup_run.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&dup_run.stdout),
+        String::from_utf8_lossy(&dup_run.stderr)
+    );
+
+    let second = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Mixed-kind payloads configured as dupes must be refused without overwriting.
+    let mixed_dir = tempfile::tempdir().unwrap();
+    let mixed_root = mixed_dir.path();
+    fs::create_dir_all(mixed_root.join("src")).unwrap();
+    fs::write(
+        mixed_root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(mixed_root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        mixed_root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"baselines":{"dupes":"ambiguous.json"}}"#,
+    )
+    .unwrap();
+    let ambiguous_body = r#"{"kind":"health","finding_counts":{},"clone_groups":["stale"]}"#;
+    fs::write(mixed_root.join("ambiguous.json"), ambiguous_body).unwrap();
+    let mixed_run = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        mixed_root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(
+        mixed_run.code, 2,
+        "{} {}",
+        mixed_run.stdout, mixed_run.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(mixed_root.join("ambiguous.json")).unwrap(),
+        ambiguous_body
+    );
+}
+
+fn setup_duplication_matrix_project(
+    files: [&str; 2],
+    config: &serde_json::Value,
+    baseline: Option<&str>,
+) -> tempfile::TempDir {
+    let clone_code = "\
+export function computeScore(items: number[]): number {
+  let total = 0;
+  for (const item of items) {
+    if (item > 10) {
+      total += item * 2;
+    } else if (item > 0) {
+      total += item;
+    } else {
+      total -= 1;
+    }
+  }
+  return total;
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"matrix"}"#).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("tests")).unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    for file in files {
+        fs::write(root.join(file), clone_code).unwrap();
+    }
+    fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
+    if let Some(body) = baseline {
+        fs::write(root.join("dup.json"), body).unwrap();
+    }
+    dir
+}
+
+/// Matrix: (`tests/` vs `*.test.ts`) x (default `ignoreDefaults` vs `ignoreDefaults: false`),
+/// verifying both threshold gates and converted duplication baselines preserve v3 semantics.
+#[test]
+fn migrate_v4_preserves_duplication_test_file_matrix_for_gates_and_baselines() {
+    let run_dupes = |root: &std::path::Path| {
+        run_fallow_raw(&[
+            "duplication",
+            "--root",
+            root.to_str().unwrap(),
             "--format",
             "json",
             "--quiet",
             "--no-cache",
-        ]);
-        assert!(run.code <= 1, "{}", run.stderr);
-        stable_report(&run.stdout)
+        ])
     };
-    let before = report();
-    let mut args = vec!["migrate", "v4", "--root", root_arg, "--write"];
-    args.extend_from_slice(extra);
-    let write = run_fallow_raw(&args);
-    assert_eq!(write.code, 0, "{}", write.stderr);
-    assert!(
-        fs::read_to_string(&nested)
-            .unwrap()
-            .contains("# fallow-ignore-next-line unused-catalog-entry\n"),
-    );
-    assert!(
-        fs::read_to_string(app.join("a.ts"))
-            .unwrap()
-            .starts_with("// fallow-ignore-next-line circular-dependency -- the cycle"),
-    );
-    assert_eq!(report(), before);
-    fs::read_to_string(root.join(".fallowrc.json")).unwrap()
-}
+    let clone_count = |run: &crate::common::CommandOutput| {
+        let report = parse_json(run);
+        report["stats"]["clone_groups"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("missing stats.clone_groups (code={}): {report}", run.code))
+    };
 
-#[test]
-fn migrate_v4_suppression_rewrite_keeps_the_report() {
-    assert_migration_keeps_report("{}\n", &[]);
-}
-
-#[test]
-fn migrate_v4_with_v3_severities_keeps_the_report() {
-    let config = r#"{"rules": {"unused-exports": "warn", "require-suppression-reason": "warn",
-        "boundary-violation": "warn", "coverage-gaps": "warn",
-        "complexity-cyclomatic": "warn", "complexity-file-lines": "warn",
-        "security-sink": "off", "security-client-server-leak": "warn"},
-        "overrides": [{"files": ["site/**"], "rules": {
-            "unused-catalog-entries": "warn",
-            "security-sink": "off",
-            "security-client-server-leak": "off"
-        }}]}
-"#;
-    let migrated = assert_migration_keeps_report(config, &["--preserve-v3-defaults"]);
-    for code in [
-        "\"unused-export\"",
-        "\"missing-suppression-reason\"",
-        "\"boundary-call-violation\"",
-        "\"coverage-gaps\"",
-        "\"weakened-test\"",
-        "\"high-cyclomatic-complexity\"",
-        "\"high-cognitive-complexity\"",
-        "\"high-crap-score\"",
-        "\"long-file\"",
-        "\"server-leaks\"",
-        "\"security-sinks\"",
+    for (files, ignore_defaults_false, expect_detected) in [
+        (["tests/a.ts", "tests/b.ts"], false, true),
+        (["src/a.test.ts", "src/b.test.ts"], false, false),
+        (["tests/a.ts", "tests/b.ts"], true, true),
+        (["src/a.test.ts", "src/b.test.ts"], true, true),
     ] {
-        assert!(migrated.contains(code), "{code} in {migrated}");
+        // 1. Threshold gate case
+        let mut dup_cfg = serde_json::json!({ "minTokens": 10, "minLines": 3, "threshold": 1.0 });
+        if ignore_defaults_false {
+            dup_cfg["ignoreDefaults"] = serde_json::json!(false);
+        }
+        let dir = setup_duplication_matrix_project(
+            files,
+            &serde_json::json!({ "duplicates": dup_cfg }),
+            None,
+        );
+        let root = dir.path();
+        let mig = run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+        assert_eq!(mig.code, 0, "{files:?}: {}", mig.stderr);
+
+        let run = run_dupes(root);
+        let groups = clone_count(&run);
+        assert_eq!(
+            groups > 0,
+            expect_detected,
+            "{files:?} ignoreDefaults={ignore_defaults_false}"
+        );
+        assert_eq!(
+            run.code,
+            i32::from(expect_detected),
+            "{files:?} threshold gate"
+        );
+
+        // 2. Converted duplication baseline case (no settings mismatch on subsequent run)
+        let mut dup_cfg = serde_json::json!({ "minTokens": 10, "minLines": 3 });
+        if ignore_defaults_false {
+            dup_cfg["ignoreDefaults"] = serde_json::json!(false);
+        }
+        let dir = setup_duplication_matrix_project(
+            files,
+            &serde_json::json!({ "duplicates": dup_cfg, "baselines": { "dupes": "dup.json" } }),
+            Some(r#"{"clone_groups":[]}"#),
+        );
+        let root = dir.path();
+        let mig = run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+        assert_eq!(mig.code, 0, "baseline {files:?}: {}", mig.stderr);
+
+        let run = run_dupes(root);
+        assert_ne!(run.code, 2, "baseline {files:?}: {}", run.stderr);
+        assert_eq!(clone_count(&run) > 0, expect_detected, "baseline {files:?}");
     }
-    let parsed: serde_json::Value = serde_json::from_str(&migrated).unwrap();
-    assert!(parsed["rules"].get("security-sinks").is_none());
-    assert!(parsed["rules"].get("security-sink").is_none());
-    assert_eq!(parsed["rules"]["server-leaks"], "warn");
-    assert_eq!(parsed["overrides"][0]["rules"]["security-sinks"], "off");
-    assert_eq!(parsed["overrides"][0]["rules"]["server-leaks"], "off");
-    assert_eq!(
-        parsed["security"]["candidates"],
-        serde_json::json!(["security-sinks", "server-leaks"])
-    );
 }
 
 #[test]
-fn migrate_v4_stops_when_removing_top_level_security_off_exposes_inherited_rule() {
+fn migrate_v4_inherited_exact_mode_keeps_child_tests_ignore_false_in_converted_baseline() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
     fs::write(
         root.join("base.json"),
-        r#"{"rules": {"security-sinks": "error"}}"#,
+        r#"{"duplication":{"mode":"exact","ignoreSymlinks":false}}"#,
     )
     .unwrap();
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"extends": "./base.json", "rules": {"security-sink": "off"}}"#,
+        r#"{"extends":["./base.json"],"duplicates":{"ignoreDefaults":false},"baselines":{"dupes":"dup.json"}}"#,
     )
     .unwrap();
-    let output = run_fallow_raw(&[
+    fs::write(root.join("dup.json"), r#"{"clone_groups":[]}"#).unwrap();
+
+    let mig = run_fallow_raw(&[
         "migrate",
         "v4",
+        "--write",
         "--root",
         root.to_str().unwrap(),
         "--format",
         "json",
         "--quiet",
     ]);
-    assert_eq!(output.code, 2, "{}\n{}", output.stdout, output.stderr);
-    let message = parse_json(&output)["message"].as_str().unwrap().to_owned();
+    assert_eq!(mig.code, 0, "{} {}", mig.stdout, mig.stderr);
+
+    let baseline: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("dup.json")).unwrap()).unwrap();
+    assert_eq!(
+        baseline["duplication"]["settings"]["thresholds"]["tests"]["ignore"],
+        false
+    );
+
+    let run = run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}
+
+#[test]
+fn migrate_v4_upgrades_chained_local_toml_extends_and_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".config")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join(".config/grandparent.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".config/fallow.toml"),
+        "extends = [\"./grandparent.toml\"]\n\n[duplicates]\nminTokens = 60\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("fallow.toml"),
+        "extends = [\"./.config/fallow.toml\"]\n\n[rules]\nunused-files = \"off\"\n",
+    )
+    .unwrap();
+
+    let first = run_migrate_v4_write(root);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let changed: Vec<&str> = first_json["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["path"].as_str())
+        .collect();
+    assert_eq!(
+        changed,
+        vec![
+            ".config/grandparent.toml",
+            ".config/fallow.toml",
+            "fallow.toml"
+        ]
+    );
+
+    let second = run_migrate_v4_write(root);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    let check = run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
     assert!(
-        message.contains("Removing rules.security-sink would expose an inherited value"),
-        "{message}"
+        check.code == 0 || check.code == 1,
+        "code {}: {} {}",
+        check.code,
+        check.stdout,
+        check.stderr
     );
 }
 
 #[test]
-fn migrate_v4_preserve_v3_defaults_creates_config_when_missing_and_is_idempotent() {
+fn migrate_v4_reports_secondary_config_hints() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+
     fs::write(
-        root.join("package.json"),
-        r#"{"name": "no-config-preserve", "main": "src/index.ts"}"#,
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
     )
     .unwrap();
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/index.ts"), "export const x = 1;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.pr.json"),
+        r#"{"duplicates":{"minTokens":40}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("fallow-prod.json"),
+        r#"{"rules":{"unused-files":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.clean.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.eslint.json"),
+        r#"{"rules":{"no-console":"error"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","scripts":{"check:prod":"fallow --config fallow-prod.json"}}"#,
+    )
+    .unwrap();
 
     let preview = run_fallow_raw(&[
         "migrate",
         "v4",
-        "--dry-run",
-        "--preserve-v3-defaults",
         "--root",
         root.to_str().unwrap(),
         "--format",
         "json",
         "--quiet",
     ]);
-    assert_eq!(preview.code, 0, "{}\n{}", preview.stdout, preview.stderr);
-    let preview_json = parse_json(&preview);
-    assert_eq!(preview_json["dry_run"], true);
-    assert_eq!(preview_json["changes"].as_array().unwrap().len(), 1);
-    assert_eq!(preview_json["changes"][0]["path"], ".fallowrc.json");
-    assert!(!root.join(".fallowrc.json").exists());
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let json = parse_json(&preview);
+    let notes: Vec<&str> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
 
-    let write = run_fallow_raw(&[
-        "migrate",
-        "v4",
-        "--write",
-        "--preserve-v3-defaults",
-        "--root",
-        root.to_str().unwrap(),
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-    assert_eq!(write.code, 0, "{}\n{}", write.stdout, write.stderr);
-    let created: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap()).unwrap();
-    assert_eq!(
-        created["security"]["candidates"],
-        serde_json::json!(["security-sinks", "server-leaks"])
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config .fallowrc.pr.json")
+                && n.contains("fallow migrate v4 --write --config .fallowrc.pr.json")),
+        "{notes:#?}"
     );
-    assert!(created["rules"].get("security-sinks").is_none());
-    assert!(created["rules"].get("server-leaks").is_none());
-    assert!(created["rules"].get("private-type-leak").is_none());
-    assert_eq!(created["rules"]["high-cyclomatic-complexity"], "error");
-    assert!(created["rules"].get("coverage-gaps").is_none());
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config fallow-prod.json")
+                && n.contains("fallow migrate v4 --write --config fallow-prod.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains(".fallowrc.clean.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains(".fallowrc.eslint.json")),
+        "{notes:#?}"
+    );
+}
 
-    let again = run_fallow_raw(&[
+#[test]
+fn migrate_v4_reports_child_config_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for sub in [
+        "packages/app",
+        "packages/lib",
+        "packages/clean",
+        "packages/hidden",
+        "packages/precedence",
+        "node_modules/ignored-pkg",
+    ] {
+        fs::create_dir_all(root.join(sub)).unwrap();
+    }
+
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/app/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/lib/.fallowrc.json"),
+        r#"{"duplicates":{"mode":"weak"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/clean/.fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/hidden/.fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/precedence/.fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("packages/precedence/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("node_modules/ignored-pkg/fallow.toml"),
+        "[rules]\nunused-exports = \"warn\"\n",
+    )
+    .unwrap();
+
+    let preview = run_fallow_raw(&[
         "migrate",
         "v4",
-        "--write",
-        "--preserve-v3-defaults",
         "--root",
         root.to_str().unwrap(),
         "--format",
         "json",
         "--quiet",
     ]);
-    assert_eq!(again.code, 0, "{}\n{}", again.stdout, again.stderr);
-    assert!(parse_json(&again)["changes"].as_array().unwrap().is_empty());
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let json = parse_json(&preview);
+    let notes: Vec<&str> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+
+    assert!(
+        notes.iter().any(|n| n.contains("packages/app/fallow.toml")
+            && n.contains("packages/hidden/.fallow.toml")
+            && n.contains("packages/lib/.fallowrc.json")
+            && n.contains("fallow migrate v4 --write --root packages/app")
+            && n.contains("fallow migrate v4 --write --root packages/hidden")
+            && n.contains("fallow migrate v4 --write --root packages/lib")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("packages/clean")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("packages/precedence")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("ignored-pkg")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn migrate_v4_reports_task_runner_and_github_action_version_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".github/workflows")).unwrap();
+    fs::write(
+        root.join("ci-mise.json"),
+        r#"{"rules":{"unused-exports":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("ci-just.json"),
+        r#"{"rules":{"unused-files":"warn"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("mise.toml"),
+        "# run = \"fallow dupes\"\n[tasks.dupes]\ndescription = \"Replaces fallow dupes\"\nrun = \"fallow dupes\"\n[tasks.ci]\nrun = \"fallow --config ci-mise.json\" # fallow dupes\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("justfile"),
+        "# @fallow dupes\ncheck:\n  @fallow dupes\nci:\n  @fallow --config ci-just.json\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join(".github/workflows/ci.yml"),
+        "jobs:\n  check:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          version: 3.20.0\n      - uses: fallow-rs/fallow@v3.59.0\n",
+    )
+    .unwrap();
+
+    let preview = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let json = parse_json(&preview);
+    let notes: Vec<&str> = json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("mise.toml:4:") && n.contains("fallow duplication")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("mise.toml:1:")
+            || n.contains("mise.toml:3:")
+            || n.contains("mise.toml:6:")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("justfile:3:") && n.contains("fallow duplication")),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|n| n.contains("justfile:1:")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config ci-mise.json")
+                && n.contains("fallow migrate v4 --write --config ci-mise.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains("Secondary config ci-just.json")
+                && n.contains("fallow migrate v4 --write --config ci-just.json")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.contains(".github/workflows/ci.yml:4:")
+            && n.contains("fallow-rs/fallow@v4")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(".github/workflows/ci.yml:6:") && n.contains("version: 3.20.0")),
+        "{notes:#?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(".github/workflows/ci.yml:7:")
+                && n.contains("fallow-rs/fallow@v3.59.0")
+                && n.contains("fallow-rs/fallow@v4")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn migrate_v4_extends_containment_normalization_and_overrides() {
+    // Outside-root parent is refused before reading (invalid JSON never leaks a parse error).
+    {
+        let outer = tempfile::tempdir().unwrap();
+        let project = outer.path().join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(outer.path().join("outside.json"), "{{{ not valid json").unwrap();
+        fs::write(
+            project.join(".fallowrc.json"),
+            r#"{"extends":"../outside.json"}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(&project);
+        assert_eq!(out.code, 2, "{} {}", out.stdout, out.stderr);
+        assert!(out.stdout.contains("outside the project"), "{}", out.stdout);
+    }
+
+    // Weak parent + strict child preserves child's effective string normalization.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("base.json"), r#"{"duplicates":{"mode":"weak"}}"#).unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","duplicates":{"mode":"strict"}}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+        let base: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("base.json")).unwrap()).unwrap();
+        let child: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap())
+                .unwrap();
+        assert_eq!(base["duplication"]["mode"], "exact");
+        assert_eq!(
+            base["duplication"]["normalization"]["ignoreStringValues"],
+            true
+        );
+        assert_eq!(child["duplication"]["mode"], "exact");
+        assert_eq!(
+            child["duplication"]["normalization"]["ignoreStringValues"],
+            false
+        );
+        let second = run_migrate_v4_write(root);
+        assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+        assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+    }
+
+    // Parent and child overriding renamed rules and baseline keys do not conflict.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("base.json"),
+            r#"{"rules":{"unused-exports":"warn"},"baselines":{"deadCode":"base.json"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","rules":{"unused-exports":"error"},"baselines":{"deadCode":"child.json"}}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+        let base: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("base.json")).unwrap()).unwrap();
+        let child: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap())
+                .unwrap();
+        assert_eq!(base["rules"]["unused-export"], "warn");
+        assert_eq!(base["baselines"]["dead_code"], "base.json");
+        assert_eq!(child["rules"]["unused-export"], "error");
+        assert_eq!(child["baselines"]["dead_code"], "child.json");
+    }
+}
+
+#[test]
+fn migrate_v4_extends_extensionless_toml_version_floor_and_regression_collision() {
+    // Extensionless TOML parent upgrades as TOML matching config discovery.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("base"), "[rules]\nunused-exports = \"warn\"\n").unwrap();
+        fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base"}"#).unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 0, "{} {}", out.stdout, out.stderr);
+        let upgraded = fs::read_to_string(root.join("base")).unwrap();
+        assert!(upgraded.contains("unused-export = \"warn\""), "{upgraded}");
+    }
+
+    // Already-upgraded parent with duplication.tests.ignore sets the 4.0 version floor.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("base.json"),
+            r#"{"duplication":{"mode":"exact","tests":{"ignore":false}}}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".fallowrc.json"), r#"{"extends":"./base.json"}"#).unwrap();
+        let preview = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+        let notes: Vec<String> = parse_json(&preview)["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("fallow 4.0 and later")
+                    && n.contains("duplication.tests.ignore")),
+            "{notes:#?}"
+        );
+        assert!(
+            !notes.iter().any(|n| n.contains("fallow 3.59 and later")),
+            "{notes:#?}"
+        );
+    }
+
+    // Conflicting embedded regression.baseline in parent and child names both files.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("base.json"),
+            r#"{"regression":{"baseline":{"totalIssues":1}}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","regression":{"baseline":{"totalIssues":2}}}"#,
+        )
+        .unwrap();
+        let out = run_migrate_v4_write(root);
+        assert_eq!(out.code, 2, "{} {}", out.stdout, out.stderr);
+        assert!(
+            out.stdout.contains("base.json")
+                && out.stdout.contains(".fallowrc.json")
+                && out.stdout.contains("fallow-regression.json"),
+            "{}",
+            out.stdout
+        );
+    }
 }

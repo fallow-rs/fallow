@@ -18,7 +18,7 @@ use crate::results::{
     DuplicateExport, DuplicateLocation, ExportUsage, PrivateTypeLeak, ReferenceLocation,
     StaleSuppression, SuppressionOrigin, UnusedExport,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use crate::plugins::{ConfigExportCredit, is_export_ignored};
 
@@ -228,7 +228,7 @@ fn matchers_for_module<'a>(
 }
 
 fn local_export_binding_name(export: &ExportInfo) -> Option<&str> {
-    export.local_name.as_deref().or(match &export.name {
+    export.local_name().or(match &export.name {
         ExportName::Named(name) => Some(name.as_str()),
         ExportName::Default => None,
     })
@@ -501,7 +501,7 @@ pub fn find_unused_exports(
             )
         })
     });
-    let test_side = (!config.production && has_expected_unused)
+    let test_side = (!config.production() && has_expected_unused)
         .then(|| crate::test_side::test_side_files(graph, config));
     with_unused_export_context(
         input,
@@ -546,7 +546,7 @@ fn with_unused_export_context<'a, R>(
     let plugin_matchers = compile_plugin_matchers(plugin_result);
     let config_export_credit = ConfigExportCredit::new(
         plugin_result,
-        config.include_entry_exports || config.workspace_settings.any_include_entry_exports(),
+        config.include_entry_exports() || config.workspace_settings.any_include_entry_exports(),
     );
     let ignore_exports_used_in_file = match references {
         ReferenceView::Without(_) => config.ignore_exports_used_in_file.for_test_only_exports(),
@@ -625,7 +625,7 @@ fn find_unused_exports_for_module(
     let re_export_names: FxHashSet<&str> = module
         .re_exports
         .iter()
-        .map(|re| re.exported_name.as_str())
+        .map(|re| re.exported_name(ctx.graph))
         .collect();
 
     let config_credited_exports =
@@ -770,10 +770,10 @@ fn unused_export_for_module(
     let (line, col) =
         byte_offset_to_line_col(ctx.line_offsets_by_file, module.file_id, export.span.start);
     let is_type = export.is_type_only || is_schema;
-    let issue_kind = if is_type {
-        IssueKind::UnusedType
+    let finding_kind = if is_type {
+        Rule::UnusedType
     } else {
-        IssueKind::UnusedExport
+        Rule::UnusedExport
     };
     let is_re_export = match_ctx.re_export_names.contains(export_str);
     let rule_active = if is_type {
@@ -787,8 +787,8 @@ fn unused_export_for_module(
         ctx.suppressions.suppress_refinable_candidate(
             module.file_id,
             line,
-            issue_kind,
-            is_schema.then_some(IssueKind::UnusedExport),
+            finding_kind,
+            is_schema.then_some(Rule::UnusedExport),
             || {
                 let unused = build_unused_export(
                     module,
@@ -807,12 +807,12 @@ fn unused_export_for_module(
         )
     } else {
         ctx.suppressions
-            .is_suppressed(module.file_id, line, issue_kind)
+            .is_suppressed(module.file_id, line, finding_kind)
             || (is_schema
                 && ctx.suppressions.is_suppressed_by_compat_kind(
                     module.file_id,
                     line,
-                    IssueKind::UnusedExport,
+                    Rule::UnusedExport,
                 ))
     };
     if suppressed {
@@ -1069,10 +1069,7 @@ fn collect_module_private_type_leaks(
     for export in module_info.exports.iter() {
         match &export.name {
             ExportName::Named(exported_name) => {
-                let local = export
-                    .local_name
-                    .as_deref()
-                    .unwrap_or(exported_name.as_str());
+                let local = export.local_name().unwrap_or(exported_name.as_str());
                 exported_names.insert(local);
             }
             ExportName::Default => {
@@ -1105,7 +1102,7 @@ fn collect_module_private_type_leaks(
             module_info.file_id,
             reference.span.start,
         );
-        if suppressions.is_suppressed(module_info.file_id, line, IssueKind::PrivateTypeLeak) {
+        if suppressions.is_suppressed(module_info.file_id, line, Rule::PrivateTypeLeak) {
             continue;
         }
         leaks.push(PrivateTypeLeak {
@@ -1149,7 +1146,7 @@ fn collect_dynamic_reexport_sources(
                 continue;
             };
 
-            let ImportedName::Named(name) = &dynamic_import.info.imported_name else {
+            let ImportedName::Named(name) = dynamic_import.info.imported_name() else {
                 continue;
             };
             if !wrapper_exports
@@ -1166,7 +1163,7 @@ fn collect_dynamic_reexport_sources(
             re_export_sources
                 .entry(wrapper_idx)
                 .or_default()
-                .entry(name.clone())
+                .entry(name.to_owned())
                 .or_default()
                 .insert(source_idx);
         }
@@ -1428,7 +1425,7 @@ fn collect_module_duplicate_export_locations(
     }
     if input
         .suppressions
-        .is_file_suppressed(input.module.file_id, IssueKind::DuplicateExport)
+        .is_file_suppressed(input.module.file_id, Rule::DuplicateExport)
     {
         return;
     }

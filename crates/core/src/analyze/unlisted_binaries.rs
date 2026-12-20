@@ -1,6 +1,7 @@
 //! Binaries that package.json scripts or process calls run, but that no
 //! installed or listed package provides (`unlisted-binaries`).
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use fallow_config::{PackageJson, ResolvedConfig};
@@ -9,6 +10,7 @@ use fallow_types::extract::ModuleInfo;
 use fallow_types::results::{BinaryUseSite, UnlistedBinary};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::workspace_index::WorkspaceRootIndex;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::scripts;
 
@@ -399,7 +401,7 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
     let mut binaries: Vec<UnlistedBinary> = found
         .into_iter()
         .map(|(binary_name, mut used_in)| {
-            used_in.sort_by(|a, b| {
+            sort_rows(&mut used_in, |a, b| {
                 a.path
                     .cmp(&b.path)
                     .then(a.line.cmp(&b.line))
@@ -418,7 +420,7 @@ pub fn find_unlisted_binaries(input: UnlistedBinaryInput<'_>) -> Vec<UnlistedBin
             }
         })
         .collect();
-    binaries.sort_by(|a, b| a.binary_name.cmp(&b.binary_name));
+    sort_rows(&mut binaries, |a, b| a.binary_name.cmp(&b.binary_name));
     binaries
 }
 
@@ -499,7 +501,7 @@ fn collect_script_uses(
     let Some(all_scripts) = manifest.pkg.scripts.as_ref() else {
         return;
     };
-    let scripts_to_check = if config.production {
+    let scripts_to_check = if config.production() {
         scripts::filter_production_scripts(all_scripts)
     } else {
         all_scripts.clone()
@@ -534,9 +536,7 @@ fn collect_source_uses(
     manifests: &[Manifest<'_>],
     record: &mut impl FnMut(&str, &Path, BinaryUseSite),
 ) {
-    let mut package_dirs: Vec<&Path> = manifests.iter().map(|m| m.dir.as_path()).collect();
-    // The deepest directory that contains a file owns it.
-    package_dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    let package_index = WorkspaceRootIndex::from_roots(manifests.iter().map(|m| m.dir.as_path()));
     for module in input.modules {
         if module.command_invocations().is_empty() {
             continue;
@@ -544,10 +544,8 @@ fn collect_source_uses(
         let Some(node) = input.graph.module(module.file_id) else {
             continue;
         };
-        let package_dir = package_dirs
-            .iter()
-            .copied()
-            .find(|dir| node.path.starts_with(dir))
+        let package_dir = package_index
+            .deepest_ancestor(&node.path)
             .unwrap_or(input.config.root.as_path());
         for invocation in module.command_invocations() {
             let (line, col) = byte_offset_to_line_col(

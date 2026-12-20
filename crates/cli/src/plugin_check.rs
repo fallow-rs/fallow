@@ -1,4 +1,4 @@
-//! `fallow plugin-check`: a read-only dry-run that surfaces, as structured JSON,
+//! `fallow config plugins`: a read-only dry-run that surfaces, as structured JSON,
 //! what each external plugin actually does, so an agent authoring a
 //! `fallow-plugin-*.jsonc` can verify it (write -> run -> observe -> fix)
 //! without parsing stderr `tracing::warn!` noise.
@@ -43,12 +43,6 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
         Ok(run) => run,
         Err(code) => return code,
     };
-    crate::cli_startup::warn_production_env(
-        dispatch.run_inputs,
-        &run,
-        dispatch.quiet,
-        "plugin-check",
-    );
     let doc = match build_plugin_check_doc(dispatch.root, &run) {
         Ok(doc) => doc,
         Err(e) => return emit_input_error(&e, output),
@@ -57,7 +51,7 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
         print_human(&doc);
         return ExitCode::SUCCESS;
     }
-    match render_plugin_check_json(&doc, json_style) {
+    match render_plugin_check_json(doc, json_style) {
         Ok(json) => {
             println!("{json}");
             ExitCode::SUCCESS
@@ -71,10 +65,10 @@ pub fn run_plugin_check(dispatch: &crate::DispatchContext<'_>) -> ExitCode {
 }
 
 fn render_plugin_check_json(
-    doc: &Value,
+    doc: Value,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(doc)
+    json_style.serialize_report(doc)
 }
 
 /// Build the `plugin-check` JSON document (pure, no output side effects).
@@ -158,7 +152,7 @@ fn plugin_packages(
             &ws.root,
             root,
             &root_dependencies,
-            config.production,
+            config.production(),
         );
         packages.push(PluginPackage {
             label: ws
@@ -741,9 +735,9 @@ mod tests {
     #[test]
     fn plugin_check_json_respects_explicit_style() {
         let doc = json!({"kind": "plugin-check", "plugins": []});
-        let compact = render_plugin_check_json(&doc, crate::json_style::JsonStyle::Compact)
+        let compact = render_plugin_check_json(doc.clone(), crate::json_style::JsonStyle::Compact)
             .expect("compact plugin-check should serialize");
-        let pretty = render_plugin_check_json(&doc, crate::json_style::JsonStyle::Pretty)
+        let pretty = render_plugin_check_json(doc, crate::json_style::JsonStyle::Pretty)
             .expect("pretty plugin-check should serialize");
 
         assert!(

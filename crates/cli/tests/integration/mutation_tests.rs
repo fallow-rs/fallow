@@ -53,6 +53,10 @@ fn plan_json_lists_unreached_mutants_and_runs_no_code() {
         value["counts"]["no_coverage"].as_u64().unwrap() > 0,
         "{value}"
     );
+    assert_eq!(
+        value.as_object_mut().unwrap().shift_remove("id_epoch"),
+        Some(serde_json::json!(2))
+    );
     value["elapsed_ms"] = serde_json::json!(0);
     value["version"] = serde_json::Value::String("[version]".to_owned());
     insta::assert_snapshot!(serde_json::to_string_pretty(&value).unwrap());
@@ -279,6 +283,15 @@ fn min_coverage_fails_on_unreached_mutants_via_flag_and_config() {
     assert_eq!(gate["observed"], 0.0, "{value}");
     assert_eq!(gate["threshold"], 50.0, "{value}");
 
+    let (advisory, report) = json_mutation(
+        project.path(),
+        &["--all", "--min-coverage", "50", "--report-only"],
+    );
+    assert_eq!(advisory.code, 0, "{report}");
+    let gate = &report["gate_outcomes"]["mutation-min-coverage"];
+    assert_eq!(gate["status"], "fail", "{report}");
+    assert_eq!(gate["enforced"], false, "{report}");
+
     let (passed, pass_value) = json_mutation(project.path(), &["--all", "--min-coverage", "0"]);
     assert_eq!(passed.code, 0, "{pass_value}");
     assert_eq!(
@@ -420,6 +433,78 @@ fn inspect_reads_the_report_of_the_last_run_when_no_report_is_named() {
 }
 
 #[test]
+fn id_epoch_limits_joins_but_keeps_historical_results_readable() {
+    let project = untested_project();
+    let root = project.path();
+    // The epoch 1 relational mutant of isPositive in src/math.ts.
+    let id = "a95119edeb1e9ac4".to_owned();
+    let mut report = serde_json::json!({
+        "kind": "mutation", "schema_version": 1, "id_epoch": 1,
+        "completion": {"status": "complete", "reasons": []},
+        "mutants": [{
+            "mutant_id": id, "file": "src/math.ts", "line": 6, "column": 12,
+            "span": [131, 132], "operator": "relational-operator", "function": "isPositive",
+            "status": "no_coverage", "change": {"from": ">", "to": "!="}
+        }]
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("report.json");
+    let path = saved.to_str().unwrap();
+    fs::write(&saved, report.to_string()).unwrap();
+
+    let (output, packet) = json_mutation(root, &["inspect", &id, "--report", path]);
+    assert_eq!(output.code, 0, "{packet}");
+    assert_eq!(packet["id_epoch"], 1);
+    assert_eq!(packet["status"], "stale");
+    assert_eq!(packet["stale_reason"], "id-epoch-mismatch");
+    assert!(packet["code"].is_null());
+    let (output, batch) = json_mutation(root, &["tasks", "--report", path]);
+    assert_eq!(output.code, 0, "{batch}");
+    assert_eq!(batch["id_epoch"], 1);
+    assert_eq!(batch["tasks"][0]["stale_reason"], "id-epoch-mismatch");
+    let human = mutation(root, &["tasks", "--report", path]);
+    assert_eq!(human.code, 0, "{}", human.stderr);
+    assert!(human.stdout.contains(&id), "{}", human.stdout);
+    assert!(human.stdout.contains("ID epoch"), "{}", human.stdout);
+
+    let verdicts = dir.path().join("verdicts.json");
+    fs::write(
+        &verdicts,
+        serde_json::json!({
+            "schema_version": "1", "id_epoch": 1,
+            "verdicts": [{"review_key": id, "verdict": "equivalent"}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for args in [
+        &["export", "--report", path][..],
+        &["inspect", &id, "--report", path, "--replay"],
+        &["--all", "--compare", path],
+        &["--recheck", "--report", path],
+        &["--all", "--verdicts", verdicts.to_str().unwrap()],
+    ] {
+        let (output, error) = json_mutation(root, args);
+        assert_eq!(output.code, 2, "{args:?} {error}");
+        assert_eq!(
+            error["code"], "FALLOW_MUTATION_ID_EPOCH_MISMATCH",
+            "{args:?} {error}"
+        );
+        let message = error["message"].as_str().unwrap();
+        for part in ["epoch 1", "epoch 2", "fallow mutation --format json"] {
+            assert!(message.contains(part), "{args:?} {message}");
+        }
+    }
+
+    report.as_object_mut().unwrap().shift_remove("id_epoch");
+    fs::write(&saved, report.to_string()).unwrap();
+    let (output, packet) = json_mutation(root, &["inspect", &id, "--report", path]);
+    assert_eq!(output.code, 0, "{packet}");
+    assert_eq!(packet["id_epoch"], 1);
+    assert_eq!(packet["stale_reason"], "id-epoch-mismatch");
+}
+
+#[test]
 fn equivalent_verdicts_leave_the_score_and_report_unmatched_keys() {
     let project = untested_project();
     let (_, before) = json_mutation(project.path(), &["--all"]);
@@ -444,7 +529,7 @@ fn equivalent_verdicts_leave_the_score_and_report_unmatched_keys() {
     let verdict_path = project.path().join("verdicts.json");
     fs::write(
         &verdict_path,
-        serde_json::to_string(&serde_json::json!({ "schema_version": "1", "verdicts": verdicts }))
+        serde_json::to_string(&serde_json::json!({ "schema_version": "1", "id_epoch": before["id_epoch"], "verdicts": verdicts }))
             .unwrap(),
     )
     .expect("verdicts");
@@ -581,7 +666,7 @@ fn tasks_list_the_open_mutants_of_the_last_run_in_json_text_and_markdown() {
     let (output, batch) = json_mutation(project.path(), &["tasks"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert_eq!(batch["kind"], "mutation-tasks");
-    assert_eq!(batch["schema_version"], "1");
+    assert_eq!(batch["schema_version"], 1);
     assert_eq!(batch["summary"]["tasks"], open);
     let add = batch["tasks"]
         .as_array()
@@ -1484,6 +1569,7 @@ mod end_to_end {
             &verdict_path,
             serde_json::to_string(&serde_json::json!({
                 "schema_version": "1",
+                "id_epoch": checked["id_epoch"],
                 "verdicts": [{ "review_key": mutant["mutant_id"], "verdict": "equivalent" }],
             }))
             .expect("verdict json"),

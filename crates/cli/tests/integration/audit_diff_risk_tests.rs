@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 use tempfile::TempDir;
 
 /// A small project with one source file, one test file and a committed base.
@@ -44,7 +44,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> (i32, serde_json::Value) {
         args.extend_from_slice(&["--format", "json"]);
     }
     let output = run_fallow_raw(&args);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     (output.code, json)
 }
 
@@ -105,7 +105,7 @@ fn skip_marker_suppression_and_test_branch_are_introduced_warnings() {
         rule_lines(&json),
         vec![
             rule(
-                "weakened-tests",
+                "weakened-test",
                 Some("skip-only"),
                 "src/index.test.ts",
                 Some(3)
@@ -131,7 +131,7 @@ fn skip_marker_suppression_and_test_branch_are_introduced_warnings() {
 #[test]
 fn error_severity_fails_and_off_hides() {
     let tmp = fixture(Some(
-        r#"{"rules": {"weakened-tests": "error", "test-only-branch": "off"}}"#,
+        r#"{"rules": {"weakened-test": "error", "test-only-branch": "off"}}"#,
     ));
     let dir = tmp.path();
     fs::write(
@@ -151,7 +151,7 @@ fn error_severity_fails_and_off_hides() {
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("skip-only"),
             "src/index.test.ts",
             Some(3)
@@ -185,7 +185,7 @@ fn moved_tests_do_not_report_but_a_deleted_test_file_does() {
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("removed-tests"),
             "src/index.test.ts",
             None
@@ -221,13 +221,13 @@ fn assertion_drop_and_lowered_threshold_report() {
         rule_lines(&json),
         vec![
             rule(
-                "weakened-tests",
+                "weakened-test",
                 Some("assertion-drop"),
                 "src/index.test.ts",
                 None
             ),
             rule(
-                "weakened-tests",
+                "weakened-test",
                 Some("coverage-threshold"),
                 "vitest.config.ts",
                 Some(1)
@@ -303,7 +303,7 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
     assert_eq!(code, 1, "unapproved lodash must still fail CI: {json}");
     let found = findings(&json);
     assert_eq!(found.len(), 1, "only lodash should be reported: {json}");
@@ -317,13 +317,13 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
         "expected lodash finding, got: {json}"
     );
 
-    // Health-only and dupes-only runs (under both new-only and all gates) must
+    // Health-only and duplication-only runs (under both new-only and all gates) must
     // enforce added-dependency for unapproved lodash while honoring approved zod.
     for extra in [
-        &["--only", "health", "--no-baseline"][..],
-        &["--only", "health", "--gate", "all", "--no-baseline"][..],
-        &["--only", "dupes", "--no-baseline"][..],
-        &["--only", "dupes", "--gate", "all", "--no-baseline"][..],
+        &["--only-analyses=health", "--no-baseline"][..],
+        &["--only-analyses=health", "--gate=all", "--no-baseline"][..],
+        &["--only-analyses=duplication", "--no-baseline"][..],
+        &["--only-analyses=duplication", "--gate=all", "--no-baseline"][..],
     ] {
         let (code, json) = audit_json(dir, extra);
         assert_eq!(code, 1, "lodash must fail under {extra:?}: {json}");
@@ -349,13 +349,13 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
     assert_eq!(code, 0, "approved zod alone must pass: {json}");
     assert_eq!(json["verdict"], "pass", "expected pass verdict: {json}");
     assert!(findings(&json).is_empty(), "expected no findings: {json}");
 
     // Health-only runs must also honor audit.approvedDependencies.
-    let (code, json) = audit_json(dir, &["--only", "health", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "health", "--no-baseline"]);
     assert_eq!(code, 0, "health-only run must honor approval: {json}");
     assert_eq!(json["verdict"], "pass", "expected pass verdict: {json}");
     assert!(findings(&json).is_empty(), "expected no findings: {json}");
@@ -373,7 +373,7 @@ fn approved_dependency_allows_reviewed_package_while_blocking_other_additions() 
     )
     .unwrap();
 
-    let (code, json) = audit_json(dir, &["--only", "architecture", "--no-baseline"]);
+    let (code, json) = audit_json(dir, &["--only-analyses", "architecture", "--no-baseline"]);
     assert_eq!(code, 1, "wrong section and manifest must fail: {json}");
     let found = findings(&json);
     assert_eq!(
@@ -445,7 +445,7 @@ fn sarif_carries_diff_risk_rule_ids() {
         .iter()
         .find(|run| run["automationDetails"]["id"] == "fallow/audit/diff-risk/")
         .expect("diff-risk SARIF run");
-    assert_eq!(run["results"][0]["ruleId"], "fallow/weakened-tests");
+    assert_eq!(run["results"][0]["ruleId"], "fallow/weakened-test");
     assert_eq!(run["results"][0]["level"], "warning");
     assert_eq!(
         run["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"],
@@ -453,7 +453,7 @@ fn sarif_carries_diff_risk_rule_ids() {
     );
     assert_eq!(
         run["tool"]["driver"]["rules"][0]["id"],
-        "fallow/weakened-tests"
+        "fallow/weakened-test"
     );
 }
 
@@ -483,11 +483,11 @@ fn compact_prints_diff_risk_records_in_the_compact_grammar() {
     let lines: Vec<&str> = output
         .stdout
         .lines()
-        .filter(|line| line.starts_with("weakened-tests:"))
+        .filter(|line| line.starts_with("weakened-test:"))
         .collect();
     assert_eq!(
         lines,
-        vec!["weakened-tests:src/index.test.ts:3:it.skip,severity=warn,kind=skip-only"],
+        vec!["weakened-test:src/index.test.ts:3:it.skip,severity=warn,kind=skip-only"],
         "stdout: {}",
         output.stdout
     );
@@ -507,7 +507,7 @@ fn added_fallow_ignore_exposes_kinds_reason_and_reasonless_security_flag() {
     let dir = tmp.path();
     fs::write(
         dir.join("src/index.ts"),
-        "// fallow-ignore-next-line security-sink\nexport const a = 1;\n// fallow-ignore-next-line security-sink -- the value is a constant\nexport const b = 2;\n// fallow-ignore-next-line unused-export\nexport const c = 3;\n// @ts-ignore\nexport const price = (n: number): number => n * 2;\n",
+        "// fallow-ignore-next-line security-sinks\nexport const a = 1;\n// fallow-ignore-next-line security-sinks -- the value is a constant\nexport const b = 2;\n// fallow-ignore-next-line unused-export\nexport const c = 3;\n// @ts-ignore\nexport const price = (n: number): number => n * 2;\n",
     )
     .unwrap();
 
@@ -526,7 +526,7 @@ fn added_fallow_ignore_exposes_kinds_reason_and_reasonless_security_flag() {
     let reasonless = by_line(1);
     assert_eq!(
         reasonless["suppression"]["kinds"],
-        serde_json::json!(["security-sink"])
+        serde_json::json!(["security-sinks"])
     );
     assert!(
         reasonless["suppression"]["reason"].is_null(),
@@ -563,13 +563,13 @@ fn review_brief_names_a_reasonless_security_suppression() {
     let dir = tmp.path();
     fs::write(
         dir.join("src/index.ts"),
-        "// fallow-ignore-next-line security-client-server-leak\nexport const price = (n: number): number => n * 2;\n",
+        "// fallow-ignore-file server-leaks\nexport const price = (n: number): number => n * 2;\n",
     )
     .unwrap();
     commit_all(dir, "head");
 
     let output = run_fallow_raw(&[
-        "review",
+        "audit",
         "--root",
         dir.to_str().unwrap(),
         "--base",
@@ -580,13 +580,12 @@ fn review_brief_names_a_reasonless_security_suppression() {
         "--quiet",
     ]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let brief = parse_json(&output);
+    let brief = parse_analysis(&output);
     let weakening = brief["weakening"].as_array().expect("weakening array");
     assert!(
         weakening.iter().any(|signal| {
             signal["kind"] == "suppression-added"
-                && signal["evidence"]
-                    == "fallow-ignore added (security-client-server-leak, no reason)"
+                && signal["evidence"] == "fallow-ignore added (server-leaks, no reason)"
         }),
         "{weakening:?}"
     );
@@ -595,12 +594,12 @@ fn review_brief_names_a_reasonless_security_suppression() {
 #[test]
 fn turning_off_weakened_tests_reports_at_the_base_severity() {
     let tmp = fixture(Some(
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     ));
     let dir = tmp.path();
     fs::write(
         dir.join(".fallowrc.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"off\"\n  }\n}\n",
     )
     .unwrap();
     fs::write(
@@ -615,14 +614,14 @@ fn turning_off_weakened_tests_reports_at_the_base_severity() {
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("rule-severity"),
             ".fallowrc.json",
             Some(3)
         )]
     );
     let found = findings(&json);
-    assert_eq!(found[0]["evidence"], "weakened-tests: error -> off");
+    assert_eq!(found[0]["evidence"], "weakened-test: error -> off");
     assert_eq!(found[0]["severity"], "error");
     assert_eq!(found[0]["actions"], serde_json::json!([]));
 }
@@ -633,20 +632,20 @@ fn a_head_comment_does_not_hide_a_lowered_weakened_tests_rule() {
     let dir = tmp.path();
     fs::write(
         dir.join(".fallowrc.jsonc"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     )
     .unwrap();
     commit_all(dir, "config");
     fs::write(
         dir.join(".fallowrc.jsonc"),
-        "// fallow-ignore-file weakened-tests\n{\n  \"rules\": {\n    \"weakened-tests\": \"warn\"\n  }\n}\n",
+        "// fallow-ignore-file weakened-test\n{\n  \"rules\": {\n    \"weakened-test\": \"warn\"\n  }\n}\n",
     )
     .unwrap();
     let (_, json) = audit_json(dir, &[]);
     assert_eq!(
         rule_lines(&json),
         vec![rule(
-            "weakened-tests",
+            "weakened-test",
             Some("rule-severity"),
             ".fallowrc.jsonc",
             Some(4)
@@ -695,12 +694,12 @@ fn config_finding(
 fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
     let tmp = extends_fixture(
         r#"{"extends": "./fallow.base.json"}"#,
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     );
     let dir = tmp.path();
     fs::write(
         dir.join("fallow.base.json"),
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"off\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"off\"\n  }\n}\n",
     )
     .unwrap();
     fs::write(dir.join("src/index.test.ts"), SKIPPED_TEST).unwrap();
@@ -711,7 +710,7 @@ fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
             "rule-severity",
             "fallow.base.json",
             Some(3),
-            "weakened-tests: error -> off"
+            "weakened-test: error -> off"
         )],
         "{json}"
     );
@@ -722,7 +721,7 @@ fn a_lower_severity_in_an_extended_file_reports_on_that_file() {
 #[test]
 fn new_ignore_entries_report_at_the_base_weakened_tests_severity() {
     let tmp = fixture(Some(
-        "{\n  \"rules\": {\n    \"weakened-tests\": \"error\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"weakened-test\": \"error\"\n  }\n}\n",
     ));
     let dir = tmp.path();
     fs::write(

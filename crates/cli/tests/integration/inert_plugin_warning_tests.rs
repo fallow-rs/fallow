@@ -13,16 +13,16 @@
 
 use std::process::Command;
 
-use crate::common::{CommandOutput, fallow_bin, parse_json, scrub_analysis_env};
+use crate::common::{CommandOutput, fallow_bin, parse_analysis, scrub_analysis_env};
 use tempfile::TempDir;
 
 const WARNING: &str = "plugin 'tools': no detection or enablers declared, so the plugin can \
-                       never activate. Add one of them, then run `fallow plugin-check`.";
+                       never activate. Add one of them, then run `fallow config plugins`.";
 const REASON: &str = "no detection or enablers declared, so the plugin can never activate";
 
 const NO_PLUGIN: &str =
-    r#"{"entry":["src/index.js"],"rules":{"dev-dependencies-in-production":"error"}}"#;
-const INERT: &str = r#"{"entry":["src/index.js"],"rules":{"dev-dependencies-in-production":"error"},
+    r#"{"entry":["src/index.js"],"rules":{"dev-dependency-in-production":"error"}}"#;
+const INERT: &str = r#"{"entry":["src/index.js"],"rules":{"dev-dependency-in-production":"error"},
     "framework":[{"name":"tools","entryPoints":["tools/**/*.js"]}]}"#;
 const EMPTY_ENABLERS: &str = r#"{"entry":["src/index.js"],"framework":[
     {"name":"tools","enablers":[],"entryPoints":["tools/**/*.js"]}]}"#;
@@ -32,11 +32,11 @@ const UNMET_DETECTION: &str = r#"{"entry":["src/index.js"],"framework":[
     {"name":"tools","detection":{"type":"dependency","package":"not-installed"},
      "entryPoints":["tools/**/*.js"]}]}"#;
 const SUPPORT_ENTRY: &str = r#"{"entry":["src/index.js"],
-    "rules":{"dev-dependencies-in-production":"error"},
+    "rules":{"dev-dependency-in-production":"error"},
     "framework":[{"name":"tools","detection":{"type":"fileExists","pattern":"tools/**/*.js"},
      "entryPoints":["tools/**/*.js"],"entryPointRole":"support"}]}"#;
 const SUPPORT_ENTRY_AND_ENTRY_GLOB: &str = r#"{"entry":["src/index.js","tools/*.js"],
-    "rules":{"dev-dependencies-in-production":"error"},
+    "rules":{"dev-dependency-in-production":"error"},
     "framework":[{"name":"tools","detection":{"type":"fileExists","pattern":"tools/**/*.js"},
      "entryPoints":["tools/**/*.js"],"entryPointRole":"support"}]}"#;
 
@@ -100,7 +100,7 @@ fn assert_warns_once(output: &CommandOutput) {
 }
 
 fn names(output: &CommandOutput, section: &str, field: &str) -> Vec<String> {
-    let json = parse_json(output);
+    let json = parse_analysis(output);
     let items = json[section]
         .as_array()
         .unwrap_or_else(|| panic!("{section} is not an array: {json}"));
@@ -180,8 +180,12 @@ fn warning_changes_no_finding_and_no_exit_code() {
 
 #[test]
 fn plugin_check_reports_the_same_reason() {
-    let output = run(&project(INERT), &["plugin-check", "--format", "json"], &[]);
-    let json = parse_json(&output);
+    let output = run(
+        &project(INERT),
+        &["config", "plugins", "--format", "json"],
+        &[],
+    );
+    let json = parse_analysis(&output);
     let plugin = &json["plugins"][0];
     assert_eq!(plugin["active"], false);
     assert_eq!(plugin["activation_requirement"], REASON);

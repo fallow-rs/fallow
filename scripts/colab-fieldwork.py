@@ -48,7 +48,7 @@ KNIP_QUERIES: tuple[tuple[str, str], ...] = (
 FALLOW_CONFIGS = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
 KNIP_CONFIGS = ("knip.json", "knip.jsonc", "knip.ts", "knip.config.ts", "knip.config.js", "knip.config.mjs")
 
-NON_ISSUE_LIST_KEYS = frozenset(
+NON_FINDING_LIST_KEYS = frozenset(
     {
         "entry_points",
         "workspace_diagnostics",
@@ -449,20 +449,99 @@ def run_json_cmd(cmd: list[str], timeout: int = 120) -> tuple[int, dict[str, Any
     return rc, data, raw_stderr.strip()[:600], elapsed
 
 
-def issue_list_keys(data: dict[str, Any]) -> list[str]:
-    """Return every list-valued issue category key in a fallow dead-code payload."""
-    return sorted(
-        k for k, v in data.items()
-        if isinstance(v, list) and k not in NON_ISSUE_LIST_KEYS and not k.startswith("_")
-    )
+# v3 report keys whose v4 rule ID is not the plain singular.
+IRREGULAR_V3_KEYS = {
+    "boundary_coverage_violations": "boundary-coverage",
+    "deprecated_exports_in_use": "deprecated-export-in-use",
+    "dev_dependencies_in_production": "dev-dependency-in-production",
+}
 
 
-def item_label(category: str, item: Any) -> str:
+def rule_from_v3_key(key: str) -> str:
+    """Return the v4 rule ID for a v3 report key, for example `unused_dependencies`."""
+    if key in IRREGULAR_V3_KEYS:
+        return IRREGULAR_V3_KEYS[key]
+    rule = key.replace("_", "-")
+    if rule.endswith("ies"):
+        return f"{rule[:-3]}y"
+    if rule.endswith("ases"):
+        return rule[:-2]
+    return rule.removesuffix("s")
+
+
+def v3_findings(data: dict[str, Any]) -> dict[str, list[Any]]:
+    """Group the per-rule arrays of a v3 report by v4 rule ID."""
+    findings = {
+        rule_from_v3_key(key): value
+        for key, value in data.items()
+        if isinstance(value, list)
+        and value
+        and key not in NON_FINDING_LIST_KEYS
+        and not key.startswith("_")
+    }
+    listed = sum(len(items) for items in findings.values())
+    if listed != data["total_issues"]:
+        raise ValueError(f"the v3 report lists {listed} findings, but its total is {data['total_issues']}")
+    return findings
+
+
+def v4_findings(data: Any, kind: str) -> dict[str, list[Any]]:
+    """Group the rows of a v4 report by rule."""
+    rows = data.get("findings") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or data.get("kind") != kind or data.get("protocol_version") != 1:
+        raise ValueError(f"the {kind} report has an unknown shape")
+    findings: dict[str, list[Any]] = {}
+    for row in rows:
+        findings.setdefault(row["rule"], []).append(row["details"])
+    summary = data.get("summary") or {}
+    counts = {rule: len(items) for rule, items in findings.items()}
+    if summary.get("total_findings") != len(rows) or summary.get("by_rule") != counts:
+        raise ValueError(f"the {kind} report has findings that differ from its summary")
+    return findings
+
+
+def dead_code_findings(data: dict[str, Any] | None) -> dict[str, list[Any]] | None:
+    """Group the findings of a `run_dead_code` report by rule.
+
+    A baseline binary can be a v3 release, so this reads both report shapes.
+    Returns None without a report or for a fallow error. Raises ValueError for
+    another shape, because it must not count as a report without findings.
+    """
+    if not data or data.get("error"):
+        return None
+    if "protocol_version" not in data and isinstance(data.get("total_issues"), int):
+        return v3_findings(data)
+    return v4_findings(data, "dead-code") | v4_findings(data.get("architecture"), "architecture")
+
+
+def run_dead_code(
+    binary: Path, repo_dir: Path, threads: int, *extra: str
+) -> tuple[int, dict[str, Any] | None, str, int]:
+    """Run dead-code, and for a v4 binary also architecture.
+
+    A v3 dead-code report includes cycles and boundaries. v4 reports them with
+    `fallow architecture`, so its report goes into `architecture` of the result.
+    """
+
+    def run(command: str) -> tuple[int, dict[str, Any] | None, str, int]:
+        options = ["--format", "json", "--quiet", "--no-cache", "--threads", str(threads)]
+        return run_json_cmd([str(binary), command, "--root", str(repo_dir), *extra, *options], timeout=120)
+
+    rc, data, err, ms = run("dead-code")
+    if not data or data.get("error") or "protocol_version" not in data:
+        return rc, data, err, ms
+    arch_rc, arch_data, arch_err, arch_ms = run("architecture")
+    if not arch_data or arch_data.get("error"):
+        return arch_rc, arch_data, arch_err, ms + arch_ms
+    return max(rc, arch_rc), {**data, "architecture": arch_data}, err or arch_err, ms + arch_ms
+
+
+def item_label(rule: str, item: Any) -> str:
     if isinstance(item, str):
         return item
     if not isinstance(item, dict):
         return str(item)[:120]
-    if category in ("circular_dependencies", "re_export_cycles", "package_cycles"):
+    if rule in ("circular-dependency", "re-export-cycle", "package-cycle"):
         files = item.get("files") or item.get("packages")
         if isinstance(files, list) and files:
             return " -> ".join(str(f) for f in files[:4])
@@ -483,15 +562,13 @@ def item_label(category: str, item: Any) -> str:
 
 
 def summarize_dead_code(data: dict[str, Any] | None) -> dict[str, Any]:
-    if not data:
+    findings = dead_code_findings(data)
+    if data is None or findings is None:
         return {"parsed": False}
-    counts: dict[str, int] = {}
-    samples: dict[str, list[str]] = {}
-    for cat in issue_list_keys(data):
-        arr = data.get(cat)
-        if isinstance(arr, list) and arr:
-            counts[cat] = len(arr)
-            samples[cat] = [item_label(cat, x) for x in arr[:12]]
+    counts = {rule: len(items) for rule, items in sorted(findings.items())}
+    samples = {
+        rule: [item_label(rule, x) for x in items[:12]] for rule, items in sorted(findings.items())
+    }
     diags = data.get("workspace_diagnostics") or []
     degraded_codes: list[str] = []
     if isinstance(diags, list):
@@ -502,7 +579,7 @@ def summarize_dead_code(data: dict[str, Any] | None) -> dict[str, Any]:
                     degraded_codes.append(code)
     return {
         "parsed": True,
-        "total_issues": data.get("total_issues", sum(counts.values())),
+        "total_findings": sum(counts.values()),
         "elapsed_ms": data.get("elapsed_ms"),
         "counts": counts,
         "samples": samples,
@@ -517,17 +594,19 @@ def diff_dead_code(
     right: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     """Compute items present in right but absent from left, and vice versa."""
-    if not left or not right:
+    left_findings = dead_code_findings(left)
+    right_findings = dead_code_findings(right)
+    if left_findings is None or right_findings is None:
         return None
     added_counts: dict[str, int] = {}
     added_samples: dict[str, list[str]] = {}
     removed_counts: dict[str, int] = {}
     removed_samples: dict[str, list[str]] = {}
 
-    all_cats = sorted(set(issue_list_keys(left)) | set(issue_list_keys(right)))
+    all_cats = sorted(left_findings.keys() | right_findings.keys())
     for cat in all_cats:
-        left_items = [item_label(cat, x) for x in (left.get(cat) or [])]
-        right_items = [item_label(cat, x) for x in (right.get(cat) or [])]
+        left_items = [item_label(cat, x) for x in left_findings.get(cat, [])]
+        right_items = [item_label(cat, x) for x in right_findings.get(cat, [])]
         left_set = set(left_items)
         right_set = set(right_items)
         only_right = [x for x in right_items if x not in left_set]
@@ -628,7 +707,7 @@ def run_knip_probe(knip_bin: Path, repo_dir: Path, timeout: int = 90) -> dict[st
         "ok": True,
         "rc": rc,
         "wall_ms": ms,
-        "total_issues": sum(counts.values()),
+        "total_findings": sum(counts.values()),
         "counts": dict(counts),
     }
 
@@ -698,12 +777,12 @@ def scan_repo_fallow(
         record["fallow_config"] = extract_fallow_config_info(repo_dir)
         record["knip_config"] = extract_knip_config_info(repo_dir)
 
-        # 1. Project metadata via fallow list
+        # 1. Project metadata via fallow project info
         list_rc, list_data, list_err, _ = run_json_cmd(
-            [str(candidate_bin), "list", "--root", str(repo_dir), "--format", "json", "--quiet", "--no-cache"],
+            [str(candidate_bin), "project", "info", "--root", str(repo_dir), "--format", "json", "--quiet", "--no-cache"],
             timeout=60,
         )
-        if list_data:
+        if list_data and list_data.get("kind") == "project-info":
             plugins = list_data.get("plugins") or []
             plugin_names = [
                 p.get("name", str(p)) if isinstance(p, dict) else str(p)
@@ -719,21 +798,7 @@ def scan_repo_fallow(
             record["list_error"] = {"rc": list_rc, "stderr": list_err}
 
         # 2. Primary candidate dead-code run (as-is)
-        rc, data, err, ms = run_json_cmd(
-            [
-                str(candidate_bin),
-                "dead-code",
-                "--root",
-                str(repo_dir),
-                "--format",
-                "json",
-                "--quiet",
-                "--no-cache",
-                "--threads",
-                str(threads),
-            ],
-            timeout=120,
-        )
+        rc, data, err, ms = run_dead_code(candidate_bin, repo_dir, threads)
         record["as_is"] = {
             "rc": rc,
             "wall_ms": ms,
@@ -743,21 +808,7 @@ def scan_repo_fallow(
 
         # 3. Optional baseline A/B comparison
         if baseline_bin is not None:
-            b_rc, b_data, b_err, b_ms = run_json_cmd(
-                [
-                    str(baseline_bin),
-                    "dead-code",
-                    "--root",
-                    str(repo_dir),
-                    "--format",
-                    "json",
-                    "--quiet",
-                    "--no-cache",
-                    "--threads",
-                    str(threads),
-                ],
-                timeout=120,
-            )
+            b_rc, b_data, b_err, b_ms = run_dead_code(baseline_bin, repo_dir, threads)
             record["baseline"] = {
                 "rc": b_rc,
                 "wall_ms": b_ms,
@@ -773,6 +824,7 @@ def scan_repo_fallow(
             _, sup_data, _, _ = run_json_cmd(
                 [
                     str(candidate_bin),
+                    "project",
                     "suppressions",
                     "--root",
                     str(repo_dir),
@@ -783,26 +835,10 @@ def scan_repo_fallow(
                 ],
                 timeout=60,
             )
-            if sup_data:
+            if sup_data and sup_data.get("kind") == "suppression-inventory":
                 record["suppressions"] = sup_data.get("summary") or {}
 
-            z_rc, z_data, z_err, z_ms = run_json_cmd(
-                [
-                    str(candidate_bin),
-                    "dead-code",
-                    "--root",
-                    str(repo_dir),
-                    "--config",
-                    str(empty_cfg),
-                    "--format",
-                    "json",
-                    "--quiet",
-                    "--no-cache",
-                    "--threads",
-                    str(threads),
-                ],
-                timeout=120,
-            )
+            z_rc, z_data, z_err, z_ms = run_dead_code(candidate_bin, repo_dir, threads, "--config", str(empty_cfg))
             record["zero_config"] = {
                 "rc": z_rc,
                 "wall_ms": z_ms,
@@ -812,7 +848,7 @@ def scan_repo_fallow(
             delta = diff_dead_code(data, z_data)
             if delta is not None:
                 record["workaround_effect"] = {
-                    "extra_issues_without_config": delta["added_total"],
+                    "extra_findings_without_config": delta["added_total"],
                     "delta_counts": delta["added_counts"],
                     "samples": delta["added_samples"],
                 }
@@ -926,8 +962,8 @@ def build_report(
             ]
             for r in sorted(changed, key=lambda x: -(x["ab_diff"]["added_total"] + x["ab_diff"]["removed_total"])):
                 ab = r["ab_diff"]
-                b_tot = (r.get("baseline") or {}).get("total_issues", "-")
-                c_tot = (r.get("as_is") or {}).get("total_issues", "-")
+                b_tot = (r.get("baseline") or {}).get("total_findings", "-")
+                c_tot = (r.get("as_is") or {}).get("total_findings", "-")
                 deltas = [f"-{k}:{v}" for k, v in ab["removed_counts"].items()] + [
                     f"+{k}:{v}" for k, v in ab["added_counts"].items()
                 ]
@@ -945,16 +981,16 @@ def build_report(
         ]
         for r in sorted(
             fallow_cohort,
-            key=lambda x: (x.get("workaround_effect") or {}).get("extra_issues_without_config", -1),
+            key=lambda x: (x.get("workaround_effect") or {}).get("extra_findings_without_config", -1),
             reverse=True,
         ):
             fc = r.get("fallow_config") or {}
             proj = r.get("project") or {}
             as_is = r.get("as_is") or {}
-            as_tot = as_is.get("total_issues", "-")
+            as_tot = as_is.get("total_findings", "-")
             deg = "yes" if as_is.get("degraded") else "no"
-            z_tot = (r.get("zero_config") or {}).get("total_issues", "-")
-            extra = (r.get("workaround_effect") or {}).get("extra_issues_without_config", "-")
+            z_tot = (r.get("zero_config") or {}).get("total_findings", "-")
+            extra = (r.get("workaround_effect") or {}).get("extra_findings_without_config", "-")
             wk = ", ".join(fc.get("workaround_keys") or []) or "-"
             sup = r.get("suppressions") or {}
             sup_cnt = sup.get("total", sup.get("count", 0)) if isinstance(sup, dict) else 0
@@ -965,13 +1001,13 @@ def build_report(
 
         active_wa = [
             r for r in fallow_cohort
-            if (r.get("workaround_effect") or {}).get("extra_issues_without_config", 0) > 0
+            if (r.get("workaround_effect") or {}).get("extra_findings_without_config", 0) > 0
         ]
         if active_wa:
             lines += ["### Active Workarounds Still Triggered on Candidate", ""]
-            for r in sorted(active_wa, key=lambda x: -x["workaround_effect"]["extra_issues_without_config"]):
+            for r in sorted(active_wa, key=lambda x: -x["workaround_effect"]["extra_findings_without_config"]):
                 we = r["workaround_effect"]
-                lines.append(f"- **`{r['repo']}`** (+{we['extra_issues_without_config']} without config; `{we['delta_counts']}`)")
+                lines.append(f"- **`{r['repo']}`** (+{we['extra_findings_without_config']} without config; `{we['delta_counts']}`)")
                 for cat, samps in (we.get("samples") or {}).items():
                     lines.append(f"  - `{cat}`: {', '.join(f'`{s}`' for s in samps[:5])}")
             lines.append("")
@@ -979,7 +1015,7 @@ def build_report(
         obsolete = [
             r for r in fallow_cohort
             if (r.get("fallow_config") or {}).get("workaround_keys")
-            and (r.get("workaround_effect") or {}).get("extra_issues_without_config") == 0
+            and (r.get("workaround_effect") or {}).get("extra_findings_without_config") == 0
         ]
         if obsolete:
             lines += ["### Repos Whose Config Workarounds Suppressed 0 Findings", ""]
@@ -1001,7 +1037,7 @@ def build_report(
                 "| Repo | Files | Degraded | Plugins | Knip config | Fallow | Top Fallow categories |",
                 "| --- | ---: | --- | --- | --- | ---: | --- |",
             ]
-        for r in sorted(knip_cohort, key=lambda x: (x.get("as_is") or {}).get("total_issues", 0), reverse=True):
+        for r in sorted(knip_cohort, key=lambda x: (x.get("as_is") or {}).get("total_findings", 0), reverse=True):
             proj = r.get("project") or {}
             kc = r.get("knip_config") or {}
             as_is = r.get("as_is") or {}
@@ -1011,13 +1047,13 @@ def build_report(
             plugins = ", ".join((proj.get("plugins") or [])[:5]) or "-"
             if has_knip_runs:
                 kr = r.get("knip_run") or {}
-                k_val = kr.get("total_issues", "err") if kr else "-"
+                k_val = kr.get("total_findings", "err") if kr else "-"
                 lines.append(
-                    f"| `{r['repo']}` | {proj.get('files', '-')} | {deg} | {plugins} | `{kc.get('file', '-')}` | {as_is.get('total_issues', '-')} | {k_val} | {top_cats} |"
+                    f"| `{r['repo']}` | {proj.get('files', '-')} | {deg} | {plugins} | `{kc.get('file', '-')}` | {as_is.get('total_findings', '-')} | {k_val} | {top_cats} |"
                 )
             else:
                 lines.append(
-                    f"| `{r['repo']}` | {proj.get('files', '-')} | {deg} | {plugins} | `{kc.get('file', '-')}` | {as_is.get('total_issues', '-')} | {top_cats} |"
+                    f"| `{r['repo']}` | {proj.get('files', '-')} | {deg} | {plugins} | `{kc.get('file', '-')}` | {as_is.get('total_findings', '-')} | {top_cats} |"
                 )
         lines.append("")
 
@@ -1031,17 +1067,17 @@ def build_report(
     for r in ok:
         if r.get("cohort") == "knip":
             samples = (r.get("as_is") or {}).get("samples") or {}
-            tot = (r.get("as_is") or {}).get("total_issues")
+            tot = (r.get("as_is") or {}).get("total_findings")
         else:
             samples = (r.get("workaround_effect") or {}).get("samples") or {}
-            tot = (r.get("workaround_effect") or {}).get("extra_issues_without_config")
+            tot = (r.get("workaround_effect") or {}).get("extra_findings_without_config")
 
         repo_deps = {
             extract_symbol_tail(d)
             for d in (
-                samples.get("unused_dependencies", [])
-                + samples.get("unused_dev_dependencies", [])
-                + samples.get("unused_optional_dependencies", [])
+                samples.get("unused-dependency", [])
+                + samples.get("unused-dev-dependency", [])
+                + samples.get("unused-optional-dependency", [])
             )
         }
         for dep in repo_deps:
@@ -1049,16 +1085,16 @@ def build_report(
 
         repo_unlisted = {
             extract_symbol_tail(d)
-            for d in (samples.get("unlisted_dependencies", []) + samples.get("unlisted_binaries", []))
+            for d in (samples.get("unlisted-dependency", []) + samples.get("unlisted-binary", []))
         }
         for dep in repo_unlisted:
             unlisted_counter[dep] += 1
 
-        repo_unresolved = {extract_symbol_tail(u) for u in samples.get("unresolved_imports", [])}
+        repo_unresolved = {extract_symbol_tail(u) for u in samples.get("unresolved-import", [])}
         for spec in repo_unresolved:
             unresolved_counter[spec] += 1
 
-        repo_file_pats = {normalize_pattern(x) for x in samples.get("unused_files", [])}
+        repo_file_pats = {normalize_pattern(x) for x in samples.get("unused-file", [])}
         for pat in repo_file_pats:
             file_pat_counter[pat] += 1
 
@@ -1069,27 +1105,27 @@ def build_report(
     lines += [
         "## Cross-Repo Recurring Signals (Candidate False-Positive Queue)",
         "",
-        "Counts below are deduplicated per repository (at most +1 per repo). Note that repos scanned without `node_modules` can inflate `unresolved_imports` and dependency counts.",
+        "Counts below are deduplicated per repository (at most +1 per repo). Note that repos scanned without `node_modules` can inflate `unresolved-import` and dependency counts.",
         "",
     ]
     if file_pat_counter:
         lines.append(
-            "- **Recurring `unused_files` patterns (repo count):** "
+            "- **Recurring `unused-file` patterns (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in file_pat_counter.most_common(12))
         )
     if dep_counter:
         lines.append(
-            "- **Recurring `unused_*_dependencies` (repo count):** "
+            "- **Recurring `unused-*dependency` (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in dep_counter.most_common(15))
         )
     if unresolved_counter:
         lines.append(
-            "- **Recurring `unresolved_imports` specifiers (repo count):** "
+            "- **Recurring `unresolved-import` specifiers (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in unresolved_counter.most_common(12))
         )
     if unlisted_counter:
         lines.append(
-            "- **Recurring `unlisted_dependencies/binaries` (repo count):** "
+            "- **Recurring `unlisted-dependency` and `unlisted-binary` (repo count):** "
             + ", ".join(f"`{k}` ({v})" for k, v in unlisted_counter.most_common(12))
         )
     if plugin_totals:
@@ -1195,8 +1231,8 @@ def run_worker(args: argparse.Namespace) -> int:
                 knip_queue.append((res, retained_dir, not bool(entry.get("local_path"))))
             jf.write(json.dumps(res) + "\n")
             jf.flush()
-            tot = (res.get("as_is") or {}).get("total_issues", "-")
-            extra = (res.get("workaround_effect") or {}).get("extra_issues_without_config")
+            tot = (res.get("as_is") or {}).get("total_findings", "-")
+            extra = (res.get("workaround_effect") or {}).get("extra_findings_without_config")
             extra_s = f" (+{extra} stripped)" if extra is not None else ""
             print(f"[{i}/{len(repos)}] {res['cohort']:6s} {res['repo']} -> {res['status']} issues={tot}{extra_s}", flush=True)
 
@@ -1230,7 +1266,7 @@ def run_worker(args: argparse.Namespace) -> int:
                 rec["knip_run"] = run_knip_probe(knip_bin, repo_dir)
                 print(
                     f"[knip {idx}/{len(knip_queue)}] {rec['repo']} -> ok={rec['knip_run'].get('ok')} "
-                    f"issues={rec['knip_run'].get('total_issues', '-')}",
+                    f"issues={rec['knip_run'].get('total_findings', '-')}",
                     flush=True,
                 )
             finally:

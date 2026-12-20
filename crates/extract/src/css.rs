@@ -23,7 +23,7 @@ use crate::css_mask::{
     mask_with_whitespace,
 };
 use crate::css_module_classes::lightningcss_class_set;
-use crate::{ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo, VisibilityTag};
+use crate::{ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact};
 
@@ -1034,19 +1034,7 @@ fn css_class_export(class_name: String, class_match: regex::Match<'_>) -> Export
         reason = "CSS files exceeding u32::MAX bytes are not a realistic input"
     )]
     let span = Span::new(class_match.start() as u32, class_match.end() as u32);
-    ExportInfo {
-        name: ExportName::Named(class_name),
-        local_name: None,
-        is_type_only: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span,
-        members: Vec::new(),
-        is_side_effect_used: false,
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }
+    ExportInfo::new(ExportName::Named(class_name), false, span)
 }
 
 /// Build the import edges and load-kind overrides for a CSS/SCSS source: every
@@ -1069,35 +1057,26 @@ fn build_css_imports(stripped: &str, is_scss: bool) -> (Vec<ImportInfo>, Vec<Sem
                 },
             ));
         }
-        imports.push(ImportInfo {
-            source: css_source.normalized,
-            imported_name: if css_source.is_plugin {
-                ImportedName::Default
-            } else {
-                ImportedName::SideEffect
-            },
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: css_source.span,
-            source_span: css_source.span,
-            statement_span: oxc_span::Span::default(),
-        });
+        imports.push(
+            ImportInfo::new(
+                css_source.normalized,
+                if css_source.is_plugin {
+                    ImportedName::Default
+                } else {
+                    ImportedName::SideEffect
+                },
+                String::new(),
+            )
+            .with_spans(css_source.span, css_source.span, oxc_span::Span::default()),
+        );
     }
 
     if CSS_APPLY_RE.is_match(stripped) || CSS_TAILWIND_RE.is_match(stripped) {
-        imports.push(ImportInfo {
-            source: "tailwindcss".to_string(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::default(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        });
+        imports.push(ImportInfo::new(
+            "tailwindcss".to_string(),
+            ImportedName::SideEffect,
+            String::new(),
+        ));
     }
 
     (imports, semantic_facts)

@@ -12,26 +12,25 @@
     )
 )]
 
+use crate::combined::CombinedFlags;
+use crate::fix::FixFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod analysis_progress;
-#[cfg(feature = "network")]
-mod api;
-#[cfg(feature = "coverage")]
-mod api_retry;
 #[cfg(test)]
 mod architecture_boundaries;
 mod audit;
 mod audit_brief;
 mod audit_cache_prune;
-mod audit_decision_surface;
 mod audit_focus;
 mod audit_walkthrough;
 mod base_worktree;
 mod baselines;
-#[cfg(feature = "network")]
-mod retry_policy;
+#[cfg(test)]
+mod exit_code_tests;
+#[cfg(test)]
+mod http_contract_tests;
 /// Re-exported for integration tests so they hash reusable-cache roots through
 /// the exact production path (`dunce` canonicalization + platform path-identity
 /// bytes) rather than an approximation that diverges on Windows.
@@ -43,10 +42,6 @@ mod baseline_gate;
 mod baseline_growth;
 mod cache_notice;
 mod check;
-#[cfg(feature = "network")]
-mod ci;
-mod ci_input_file;
-mod ci_plan;
 mod ci_template;
 mod claude_code_hint;
 mod cli_agent;
@@ -62,19 +57,12 @@ pub use fallow_engine::codeowners;
 mod combined;
 mod config;
 mod count_delta;
-#[cfg(feature = "coverage")]
-mod coverage;
 mod discovery_note;
 mod dispatch;
 mod doctor;
-mod dupes;
-mod exit_codes;
+mod duplication;
 pub mod explain;
-#[cfg(feature = "network")]
-mod feedback;
-#[cfg(not(feature = "network"))]
-#[path = "feedback/args.rs"]
-mod feedback;
+mod ext_dispatch;
 mod fix;
 mod flags;
 mod flags_retirement_formats;
@@ -86,34 +74,22 @@ mod impact;
 mod init;
 mod inspect;
 mod json_file;
-mod json_style;
-#[cfg(feature = "coverage")]
-mod license;
 mod list;
 mod log_writer;
 mod migrate;
-/// The live CLI integration tests exercise the same migration decisions as the binary.
-#[doc(hidden)]
-pub mod migration_options {
-    use super::migrate::v4::unread::Target;
-    pub use super::migrate::v4::unread::{Migration, canonical};
-
-    /// Classify an option on the command and mode supplied by a live CLI test.
-    #[must_use]
-    pub fn classify(command: &str, args: &[&str], option: &str) -> Option<Migration> {
-        let has = |flag: &str| args.contains(&flag);
-        let target = Target::from_command(command, has)
-            .or_else(|| Target::from_command(command.split_ascii_whitespace().next()?, has))?;
-        target
-            .with_selection(command, args)
-            .classify(option, option == "--fail-on-baseline-growth")
-    }
-}
+#[cfg(feature = "mutation")]
 mod mutation_authored_saved;
+#[cfg(feature = "mutation")]
 mod mutation_cli;
+#[cfg(not(feature = "mutation"))]
+#[path = "mutation_extension.rs"]
+mod mutation_cli;
+#[cfg(feature = "mutation")]
 mod mutation_human;
+#[cfg(feature = "mutation")]
 mod mutation_human_revert;
 mod mutation_inspect;
+#[cfg(feature = "mutation")]
 mod mutation_progress;
 mod mutation_test_run;
 mod onboarding;
@@ -128,17 +104,14 @@ mod regression;
 pub mod report;
 mod requests;
 mod rule_pack;
-mod rule_selection;
+mod rule_selection_args;
 mod run_inputs;
 mod runtime_support;
 mod schema;
 mod scope_path;
 mod security;
 mod security_help;
-mod security_rule_selection;
 mod selector;
-#[path = "coverage/setup_cli.rs"]
-mod setup_cli;
 mod setup_hooks;
 mod signal;
 mod similar_code_cli;
@@ -147,16 +120,14 @@ mod state_file;
 mod subcommand_help;
 mod suppressions;
 mod task_matrix;
-mod telemetry;
+use fallow_output::host::run_facts as telemetry;
 mod trace_chain;
 mod trace_dependency;
 mod trace_error;
 mod trace_path;
 mod type_aware_degrade;
-#[cfg(feature = "network")]
-mod update_check;
 use fallow_engine::vital_signs;
-mod cli_telemetry;
+mod run_facts;
 #[cfg(feature = "viz")]
 mod viz;
 #[cfg(not(feature = "viz"))]
@@ -165,24 +136,20 @@ mod viz;
 mod watch;
 mod write_scope;
 
-use cli_args::{AuditCacheCli, Cli, Command, CoverageCli, RulePackCli};
 pub use cli_args::{AuditGateArg, BaselineModeArg, EffortFilter, EmailModeArg, HealthSeverityCli};
-use dispatch::{ResolvedHealthCoverageInputs, dispatch_subcommand};
-/// Structured error output for CLI and JSON formats.
-pub(crate) mod error;
+use cli_args::{CacheCli, Cli, Command, RulePackCli};
 use cli_format::FormatConfig;
 #[cfg(test)]
 use cli_format::parse_format_arg;
 use cli_impact::ImpactCli;
-use cli_startup::{
-    bare_combined_baseline_subcommand_error_message, bare_coverage_subcommand_error_message,
-    cli_bare_combined_baseline_flag, cli_has_bare_coverage_input, parse_cli_args,
-    run_pre_dispatch_checks, setup_tracing, validate_inputs,
-};
-#[cfg(test)]
-use cli_telemetry::{TelemetryRun, fallback_failure_reason_for, telemetry_workflow_for_command};
-use cli_telemetry::{record_run_epilogue, start_telemetry_run};
+use cli_startup::{parse_cli_args, run_pre_dispatch_checks, setup_tracing, validate_inputs};
+use dispatch::{ResolvedHealthCoverageInputs, dispatch_subcommand};
 use error::{emit_error, emit_input_error};
+pub(crate) use fallow_output::exit_code as exit_codes;
+pub(crate) use fallow_output::host::{error_emit as error, json_style};
+#[cfg(test)]
+use run_facts::{fallback_failure_reason_for, telemetry_workflow_for_command};
+use run_facts::{record_run_epilogue, start_telemetry_run};
 pub(crate) use runtime_support::build_ownership_resolver;
 pub(crate) use runtime_support::{AnalysisKind, GroupBy};
 use security_help::render_security_help;
@@ -227,7 +194,7 @@ fn emit_known_failure(
     output: fallow_config::OutputFormat,
     reason: telemetry::FailureReason,
 ) -> ExitCode {
-    telemetry::note_failure_reason(reason);
+    crate::run_facts::observe(|facts| facts.note_failure_reason(reason));
     emit_error(message, exit_code, output)
 }
 
@@ -238,16 +205,17 @@ fn emit_known_failure_with_style(
     json_style: json_style::JsonStyle,
     reason: telemetry::FailureReason,
 ) -> ExitCode {
-    telemetry::note_failure_reason(reason);
+    crate::run_facts::observe(|facts| facts.note_failure_reason(reason));
     error::emit_error_with_style(message, exit_code, output, json_style)
 }
 
 struct DispatchContext<'a> {
+    run: &'a run_facts::TelemetryRun,
     cli: &'a Cli,
     root: &'a std::path::Path,
     output: fallow_config::OutputFormat,
     quiet: bool,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
     json_style: json_style::JsonStyle,
     threads: usize,
     tolerance: regression::Tolerance,
@@ -285,11 +253,11 @@ impl DispatchContext<'_> {
             tolerance: self.tolerance,
             regression_baseline_file: self.cli.regression_baseline.as_deref(),
             args: self.cli.into(),
-            save_target: match (self.save_regression_file, self.save_to_config) {
-                (Some(path), _) => regression::SaveRegressionTarget::File(path),
-                (None, true) => regression::SaveRegressionTarget::Config,
-                (None, false) => regression::SaveRegressionTarget::None,
-            },
+            save_target: self
+                .save_regression_file
+                .map_or(regression::SaveRegressionTarget::None, |path| {
+                    regression::SaveRegressionTarget::File(path)
+                }),
             scoped,
             quiet: self.quiet,
             output: self.output,
@@ -362,6 +330,7 @@ fn install_spawn_hooks() {
 }
 
 fn install_signal_handlers() {
+    error::set_exit_pending(signal::exit_pending);
     if let Err(err) = signal::install_handlers() {
         use std::io::Write as _;
         let stderr = std::io::stderr();
@@ -370,15 +339,16 @@ fn install_signal_handlers() {
     }
 }
 
-/// Open `path` (creating parent dirs, truncating) and redirect report output
-/// there via the ambient sink, forcing color off so the file carries no ANSI
-/// codes even when attached to a TTY. Returns the error exit code if the file
-/// cannot be created. Backs `--output-file`.
+/// Open `path` (creating parent dirs) and redirect report output there via the
+/// ambient sink, forcing color off so the file carries no ANSI codes even when
+/// attached to a TTY. The file keeps its content until
+/// [`finalize_report_file`]. Returns the error exit code if the file cannot be
+/// created. Backs `--output-file`.
 fn redirect_report_to_file(
     path: &std::path::Path,
     output: fallow_config::OutputFormat,
 ) -> Result<(), ExitCode> {
-    match fallow_engine::write_guard::create_file(
+    match fallow_engine::write_guard::stage_file(
         path,
         fallow_engine::write_guard::WriteTarget::Path,
     ) {
@@ -401,7 +371,7 @@ fn redirect_report_to_file(
     }
 }
 
-/// Flush the report file after rendering and print the stderr confirmation
+/// Commit the report file after rendering and print the stderr confirmation
 /// (suppressed by `--quiet`). Returns the error exit code on a write failure.
 fn finalize_report_file(
     path: &std::path::Path,
@@ -431,7 +401,7 @@ fn finalize_report_file(
 /// A stdout write error other than a closed pipe changes the exit code to 2,
 /// so that a cut-off report never looks like a successful run.
 pub fn run() -> ExitCode {
-    signal::after_pending_exit(signal::wait_for_background_tls(
+    signal::after_pending_exit(ext_dispatch::wait_for_background_tls(
         report::sink::finish_stdout(run_command()),
     ))
 }
@@ -441,45 +411,29 @@ fn dispatch_before_analysis(
     fmt: &FormatConfig,
     rejected_option: Option<&str>,
 ) -> Option<ExitCode> {
-    #[cfg(not(feature = "coverage"))]
-    if matches!(
-        cli.command,
-        Some(
-            Command::Health {
-                runtime_coverage: Some(_),
-                ..
-            } | Command::Audit {
-                runtime_coverage: Some(_),
-                ..
-            } | Command::Security {
-                subcommand: None,
-                runtime_coverage: Some(_),
-                ..
-            }
-        )
-    ) {
-        return Some(error::coverage_required(fmt.output));
-    }
     if let Some(message) = rejected_option {
         return Some(cli_startup::reject_global_option(cli, fmt, message));
+    }
+
+    if let Some(message) = cli_format::json_presentation_error(cli, fmt) {
+        return Some(error::emit_input_error_with_style(
+            message,
+            fmt.output,
+            fmt.json_style,
+        ));
+    }
+
+    // The installed gate reads a byte protocol. No run notice may follow it.
+    if let Some(Command::Hooks(gate)) = &cli.command {
+        return Some(cli_hooks::run_gate(*gate));
     }
 
     if let Some(code) = run_schema_command_if_requested(cli, fmt.json_style) {
         return Some(code);
     }
 
-    if let Some(code) =
-        cli_telemetry::run_telemetry_command_if_requested(cli, fmt.output, fmt.json_style)
-    {
+    if let Some(code) = ext_dispatch::before_analysis(cli, fmt) {
         return Some(code);
-    }
-    #[cfg(not(feature = "network"))]
-    if cli.allow_remote_extends || matches!(cli.command, Some(Command::Feedback(_))) {
-        return Some(error::network_required(fmt.output));
-    }
-    #[cfg(feature = "network")]
-    if let Some(Command::Feedback(args)) = &cli.command {
-        return Some(feedback::run(args, fmt.output, fmt.json_style));
     }
     run_doctor_command_if_requested(cli, fmt)
 }
@@ -499,9 +453,6 @@ fn run_command() -> ExitCode {
         Ok(parsed) => parsed,
         Err(code) => return code,
     };
-    if let Some(message) = cli_format::json_presentation_error(&cli, &fmt) {
-        return error::emit_input_error_with_style(message, fmt.output, fmt.json_style);
-    }
     if let Some(code) = dispatch_before_analysis(&mut cli, &fmt, rejected_option.as_deref()) {
         return code;
     }
@@ -512,54 +463,67 @@ fn run_command() -> ExitCode {
         };
         return cli_impact::render_impact_statusline(&root);
     }
-    let telemetry_run = start_telemetry_run(&cli, &fmt);
+    let mut telemetry_run = start_telemetry_run(&cli, &fmt);
 
-    let (root, threads) = match validate_inputs(&cli, fmt.output, fmt.json_style) {
-        Ok(v) => v,
-        Err(code) => {
-            return record_run_epilogue(telemetry_run, code, None, cli.parent_run.as_deref(), None);
-        }
-    };
+    let (root, threads) =
+        match telemetry_run.collect(|| validate_inputs(&cli, fmt.output, fmt.json_style)) {
+            Ok(v) => v,
+            Err(code) => {
+                return record_run_epilogue(
+                    &telemetry_run,
+                    code,
+                    None,
+                    cli.parent_run.as_deref(),
+                    None,
+                );
+            }
+        };
 
+    telemetry_run.host.root.clone_from(&root);
+    telemetry_run.host.threads = threads;
     let FormatConfig {
         output,
         payload_is_json: _,
         quiet,
-        fail_on_issues,
+        fail_on_findings,
         json_style,
     } = fmt;
 
-    let tolerance =
-        match run_pre_dispatch_checks(&cli, &root, output, json_style, quiet, telemetry_run) {
-            Ok(tolerance) => tolerance,
-            Err(code) => return code,
-        };
+    let tolerance = match telemetry_run
+        .collect(|| run_pre_dispatch_checks(&cli, &root, output, json_style, quiet, &telemetry_run))
+    {
+        Ok(tolerance) => tolerance,
+        Err(code) => return code,
+    };
 
     let env = fallow_config::EnvSnapshot::capture();
     if let Some(note) = write_scope::default_cache_dir_note(&cli, &root, &env) {
         eprintln!("{note}");
-        cli.no_cache = true;
+        cli.global.no_cache = true;
     }
 
     let (save_regression_file, save_to_config) = regression_save_targets(&cli);
     let run_inputs = run_inputs::dispatch_inputs(&cli, env, output, quiet);
 
     // The agent and hooks commands manage the Claude Code setup themselves.
-    // A plugin hint after `agent uninstall` would ask the user to install
+    // A plugin hint after `setup agent uninstall` would ask the user to install
     // again at once, so these commands never write the hint.
     let hint_root = (!matches!(
         cli.command,
-        Some(Command::Agent { .. } | Command::Hooks { .. } | Command::SetupHooks { .. })
+        Some(Command::Setup(
+            crate::cli_args::SetupCli::Agent { .. } | crate::cli_args::SetupCli::Hooks { .. }
+        ))
     ))
     .then_some(root.as_path());
     let command = cli.command.take();
     process_clock::record_startup();
     let dispatch = DispatchContext {
+        run: &telemetry_run,
         cli: &cli,
         root: &root,
         output,
         quiet,
-        fail_on_issues,
+        fail_on_findings,
         json_style,
         threads,
         tolerance,
@@ -567,17 +531,51 @@ fn run_command() -> ExitCode {
         save_to_config,
         run_inputs: run_inputs.as_ref(),
     };
-    let exit_code = match dispatch_and_finalize(&dispatch, command) {
+    let _snapshot_guards = enter_readonly_snapshot_guards(command.as_ref());
+    let exit_code = match dispatch
+        .run
+        .collect(|| dispatch_and_finalize(&dispatch, command))
+    {
         Ok(code) => code,
         Err(code) => return code,
     };
     record_run_epilogue(
-        telemetry_run,
+        &telemetry_run,
         exit_code,
         None,
         cli.parent_run.as_deref(),
         hint_root,
     )
+}
+
+/// Open a snapshot manifest pass and directory-listing scope for one-shot
+/// read-only CLI commands from config load through analysis.
+fn enter_readonly_snapshot_guards(
+    command: Option<&Command>,
+) -> Option<(fallow_config::ManifestReadPass, fallow_engine::ListingScope)> {
+    matches!(
+        command,
+        None | Some(
+            Command::Check(_)
+                | Command::Architecture(_)
+                | Command::Duplication(_)
+                | Command::Health(_)
+                | Command::Flags(_)
+                | Command::Security(_)
+                | Command::Audit(_)
+                | Command::Inspect(_)
+                | Command::Trace(_)
+                | Command::Guard { .. }
+                | Command::Viz(_)
+                | Command::Project(_)
+        )
+    )
+    .then(|| {
+        (
+            fallow_config::begin_snapshot_manifest_read_pass(),
+            fallow_engine::open_listing_scope(),
+        )
+    })
 }
 
 /// Benchmark hook for the production fix dry-run pipeline. This is not a
@@ -591,21 +589,21 @@ pub fn benchmark_fix_dry_run(root: &Path, threads: usize) -> (ExitCode, usize) {
         Err(code) => return (code, 0),
     };
     fix::run_fix_with_count(&fix::FixOptions {
+        plan: None,
         root,
         config_path: &config_path,
         output: fallow_config::OutputFormat::Json,
         json_style: json_style::JsonStyle::Compact,
-        quiet: true,
-        emit_output: false,
-        dry_run: true,
-        yes: false,
+        flags: fallow_types::flag_set!(FixFlags {
+            QUIET: true,
+            DRY_RUN: true,
+            NO_CREATE_CONFIG: true,
+        }),
         run: cli_production::DeadCodeRun::resolved(&run),
-        no_create_config: true,
         type_aware: None,
         type_aware_projects: &[],
         type_aware_require: None,
         scope: fix::FixScope::default(),
-        show_cascade: false,
     })
 }
 
@@ -695,7 +693,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
 #[doc(hidden)]
 pub fn benchmark_dead_code_json(root: &Path, threads: usize) -> (ExitCode, usize, usize) {
     match check::benchmark_dead_code_json(root, threads) {
-        Ok((issue_count, rendered_bytes)) => (ExitCode::SUCCESS, issue_count, rendered_bytes),
+        Ok((finding_count, rendered_bytes)) => (ExitCode::SUCCESS, finding_count, rendered_bytes),
         Err(code) => (code, 0, 0),
     }
 }
@@ -848,39 +846,32 @@ pub fn benchmark_recommend_json(root: &Path) -> (ExitCode, usize, usize, bool, u
     }
 }
 
-/// Benchmark hook for local runtime coverage analysis and compact JSON
-/// rendering with an in-process sidecar response. This is not a supported API.
-#[doc(hidden)]
-#[cfg(feature = "coverage")]
-pub fn benchmark_runtime_coverage_analyze_json(
-    root: &Path,
-    runtime_coverage_path: &Path,
-    response_bytes: &[u8],
-    threads: usize,
-) -> (ExitCode, usize, usize, usize, String) {
-    match coverage::benchmark_local_json(root, runtime_coverage_path, response_bytes, threads) {
-        Ok((finding_count, hot_path_count, request_bytes, rendered)) => (
-            ExitCode::SUCCESS,
-            finding_count,
-            hot_path_count,
-            request_bytes,
-            rendered,
-        ),
-        Err(code) => (code, 0, 0, 0, String::new()),
-    }
-}
-
 /// Status bars refresh frequently, so their local read path bypasses telemetry,
 /// update checks, notices, and every other command epilogue.
 fn is_impact_statusline(cli: &Cli) -> bool {
     matches!(
         cli.command.as_ref(),
-        Some(Command::Impact {
+        Some(Command::Project(crate::cli_args::ProjectCli::Impact {
             subcommand: Some(ImpactCli::Statusline),
             all: false,
             ..
-        })
+        }))
     )
+}
+
+/// The error of a command that has no badge. `--json-file` is written before
+/// stdout, so this error must come first: else the file states a verdict for a
+/// run that ends with exit code 2.
+fn badge_refusal(command: Option<&Command>) -> Option<&'static str> {
+    match command? {
+        Command::Check(_) | Command::Architecture(_) | Command::Duplication(_) => {
+            Some("badge format is only supported for the health command")
+        }
+        Command::Audit(args) if !args.brief => {
+            Some("badge format is not supported for the audit command")
+        }
+        _ => None,
+    }
 }
 
 /// Redirect the rendered report to `--output-file` (ambient sink), dispatch the
@@ -894,15 +885,40 @@ fn dispatch_and_finalize(
     let output = dispatch.output;
     let quiet = dispatch.quiet;
 
+    gates::set_no_findings_gate(cli.no_findings_gate);
+    if matches!(output, fallow_config::OutputFormat::Json)
+        && let Ok(findings) = std::env::var("FALLOW_CI_FINDINGS")
+    {
+        exit_codes::set_ci_gates(exit_codes::CiGates {
+            findings: findings != "false",
+            empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
+        });
+    }
+    if gates::findings_gate_disabled() && dispatch.fail_on_findings {
+        return Err(emit_input_error(
+            "Do not combine --no-findings-gate or findings-gate=false with --fail-on-findings or --ci.",
+            output,
+        ));
+    }
+
     // Set up the report-file sink before dispatch so rendering lands in the file;
     // progress and the confirmation stay on stderr. `fallow mutation` opens the
     // file itself after the run, so the file never makes the worktree dirty.
-    let deferred_output = matches!(command, Some(Command::Mutation { .. }));
+    let deferred_output = matches!(
+        command,
+        Some(Command::Mutation { .. } | Command::Extension(_))
+    );
     let output_file = cli.output_file.as_deref().filter(|_| !deferred_output);
     if let Some(path) = output_file
         && let Err(code) = redirect_report_to_file(path, output)
     {
         return Err(code);
+    }
+    if cli.json_file.is_some()
+        && matches!(output, fallow_config::OutputFormat::Badge)
+        && let Some(message) = badge_refusal(command.as_ref())
+    {
+        return Err(emit_input_error(message, output));
     }
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)
@@ -910,22 +926,21 @@ fn dispatch_and_finalize(
         return Err(emit_input_error(&message, output));
     }
 
-    let exit_code = if command.is_some() && cli_has_bare_coverage_input(cli) {
-        emit_input_error(bare_coverage_subcommand_error_message(), output)
-    } else if command.is_some()
-        && let Some(flag) = cli_bare_combined_baseline_flag(cli)
-    {
-        emit_input_error(
-            &bare_combined_baseline_subcommand_error_message(flag),
-            output,
-        )
-    } else {
-        match command {
-            None => dispatch_bare_command(dispatch),
-            Some(cmd) => dispatch_subcommand(cmd, dispatch),
-        }
+    gates::set_report_only(cli.report_only);
+    let exit_code = match command {
+        None => dispatch_bare_command(dispatch),
+        Some(cmd) => dispatch_subcommand(cmd, dispatch),
     };
 
+    let exit_code = if requests::comparison_failed() {
+        exit_codes::exit_invalid_input()
+    } else if (exit_code == ExitCode::SUCCESS || exit_code == exit_codes::exit_gate_failed())
+        && let Some(verdict) = exit_codes::ci_exit()
+    {
+        verdict
+    } else {
+        exit_code
+    };
     let exit_code = json_file::finish(exit_code);
     if let Some(path) = output_file
         && let Err(code) = finalize_report_file(path, quiet, output)
@@ -989,9 +1004,6 @@ fn run_schema_command_if_requested(
 ) -> Option<ExitCode> {
     match cli.command {
         Some(Command::Schema(args)) => Some(schema::run_schema(args, json_style)),
-        Some(Command::ConfigSchema) => Some(init::run_config_schema(json_style)),
-        Some(Command::PluginSchema) => Some(init::run_plugin_schema(json_style)),
-        Some(Command::RulePackSchema) => Some(init::run_rule_pack_schema(json_style)),
         _ => None,
     }
 }
@@ -1007,7 +1019,6 @@ fn regression_save_targets(cli: &Cli) -> (Option<std::path::PathBuf>, bool) {
 }
 
 fn dispatch_bare_command(dispatch: &DispatchContext<'_>) -> ExitCode {
-    let cli = dispatch.cli;
     let (pending, analyses) = match combined::begin_bare_run(dispatch) {
         Ok(begun) => begun,
         Err(code) => return code,
@@ -1015,8 +1026,7 @@ fn dispatch_bare_command(dispatch: &DispatchContext<'_>) -> ExitCode {
     // Coverage feeds only health scoring, and its resolve validates the
     // winning root. A run without health ignores `health.coverageRoot`.
     let coverage_inputs = if analyses.run_health {
-        let (coverage, root) = (cli.coverage.as_deref(), cli.coverage_root.as_deref());
-        match dispatch.health_coverage_inputs(&pending, coverage, root) {
+        match dispatch.health_coverage_inputs(&pending, None, None) {
             Ok(inputs) => inputs,
             Err(code) => return code,
         }
@@ -1038,7 +1048,7 @@ fn run_bare_combined(
     let output = dispatch.output;
     if cli.fail_on_parse_error && !analyses.run_check && !analyses.run_health {
         return error::emit_input_error_with_style(
-            "--fail-on-parse-error needs the dead-code or health analysis, and this run analyzes neither. Include dead-code or health in --only or --skip, or remove the flag.",
+            "--fail-on-parse-error needs the dead-code or health analysis, and this run analyzes neither. Include dead-code or health in --only-analyses or --skip-analyses, or remove the flag.",
             output,
             dispatch.json_style,
         );
@@ -1076,38 +1086,49 @@ fn run_combined_scoped(
     baselines: &config_baselines::BareRunBaselines,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let (output, quiet, fail_on_issues) =
-        (dispatch.output, dispatch.quiet, dispatch.fail_on_issues);
+    let (output, quiet, fail_on_findings) =
+        (dispatch.output, dispatch.quiet, dispatch.fail_on_findings);
     let scoped_run = scope.is_some();
     let production = run.production_modes();
     let architecture = combined::resolve_architecture_selection(&cli.only, &cli.skip);
-    // A narrowed dead-code section saves narrowed regression counts.
-    let narrowed_report = architecture != check::ArchitectureSelection::All;
+    // A dead-code run can compare the dead-code portion of a mixed baseline.
+    let narrowed_report = architecture == check::ArchitectureSelection::Only;
     combined::run_combined(&combined::CombinedOptions {
         root: dispatch.root,
         config_path: &cli.config,
         output,
         json_style: dispatch.json_style,
-        no_cache: cli.no_cache,
+        flags: fallow_types::flag_set!(CombinedFlags {
+            NO_CACHE: cli.no_cache,
+            QUIET: quiet,
+            ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+            FAIL_ON_FINDINGS: fail_on_findings,
+            NO_PACKAGE_BASELINES: cli.no_package_baselines,
+            HEALTH_BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
+            FAIL_ON_STALE_BASELINE: cli.fail_on_stale_baseline,
+            PRODUCTION: cli.production,
+            EXPLAIN: cli.explain,
+            EXPLAIN_SKIPPED: cli.explain_skipped,
+            PERFORMANCE: cli.performance,
+            SUMMARY: cli.summary,
+            RUN_CHECK: analyses.run_check,
+            RUN_DUPLICATION: analyses.run_duplication,
+            RUN_HEALTH: analyses.run_health,
+            INCLUDE_ENTRY_EXPORTS: cli.include_entry_exports,
+            SHOW_CASCADE: cli.show_cascade,
+            FAIL_ON_PARSE_ERROR: cli.fail_on_parse_error,
+        }),
         threads: dispatch.threads,
-        quiet,
-        allow_remote_extends: cli.allow_remote_extends,
-        fail_on_issues,
         sarif_file: cli.sarif_file.as_deref(),
         changed_since: cli.changed_since.as_deref(),
-        no_package_baselines: cli.no_package_baselines,
-        churn_file: cli.churn_file.as_deref(),
         baseline: baselines.dead_code.as_deref(),
         save_baseline: cli.save_baseline.as_deref(),
-        dupes_baseline: baselines.dupes.as_deref(),
+        duplication_baseline: baselines.duplication.as_deref(),
         health_baseline: baselines.health.as_deref(),
         health_baseline_mode: cli.baseline_mode.unwrap_or_default().into(),
-        health_baseline_mode_explicit: cli.baseline_mode.is_some(),
-        fail_on_stale_baseline: cli.fail_on_stale_baseline,
-        production: cli.production,
         production_dead_code: Some(production.dead_code),
         production_health: Some(production.health),
-        production_dupes: Some(production.dupes),
+        production_duplication: Some(production.duplication),
         run,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
@@ -1115,24 +1136,9 @@ fn run_combined_scoped(
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
-        explain: cli.explain,
-        explain_skipped: cli.explain_skipped,
-        performance: cli.performance,
-        summary: cli.summary,
-        run_check: analyses.run_check,
-        run_dupes: analyses.run_dupes,
-        run_health: analyses.run_health,
         architecture,
-        dupes: cli.dupes_overrides(),
-        score: cli.score || cli.trend || cli.trend_from.is_some(),
-        trend: cli.trend || cli.trend_from.is_some(),
-        trend_from: cli.trend_from.as_deref(),
-        save_snapshot: cli.save_snapshot.as_ref(),
         coverage: coverage_inputs.coverage.as_deref(),
         coverage_root: coverage_inputs.coverage_root.as_deref(),
-        include_entry_exports: cli.include_entry_exports,
-        show_cascade: cli.show_cascade,
-        fail_on_parse_error: cli.fail_on_parse_error,
         scope,
         regression_opts: dispatch.regression_opts(
             cli.changed_since.is_some()
@@ -1149,14 +1155,23 @@ mod tests {
     use clap::Parser;
 
     use super::*;
-    use crate::cli_args::TOP_LEVEL_AFTER_LONG_HELP;
-    use crate::dispatch::{
-        architecture_issue_filters, check_issue_filters, type_aware_status_output,
-    };
+
+    use crate::dispatch::type_aware_status_output;
     use crate::{cli_format::Format, exit_codes::exit_gate_failed};
 
+    #[test]
+    fn the_command_tree_builds_on_a_1_mib_stack() {
+        use clap::CommandFactory;
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| drop(Cli::command()))
+            .expect("spawn command builder")
+            .join()
+            .expect("build the command tree");
+    }
+
     /// Validates that the CLI definition has no flag name collisions, missing
-    /// fields, or other structural errors. Catches issues like a global alias
+    /// fields, or other structural errors. Catches findings like a global alias
     /// `--base` colliding with a subcommand's `--base` flag.
     #[test]
     fn cli_definition_has_no_flag_collisions() {
@@ -1172,11 +1187,12 @@ mod tests {
         let inputs = run_inputs::command_run_inputs(&cli, fallow_config::EnvSnapshot::none());
         let command = cli.command.take().expect("viz command");
         let dispatch = DispatchContext {
+            run: &run_facts::test_run(&cli),
             cli: &cli,
             root: Path::new("."),
             output: fallow_config::OutputFormat::Human,
             quiet: true,
-            fail_on_issues: false,
+            fail_on_findings: false,
             json_style: json_style::JsonStyle::default(),
             threads: 1,
             tolerance: regression::Tolerance::Absolute(0),
@@ -1194,13 +1210,14 @@ mod tests {
     fn impact_statusline_subcommand_parses() {
         use clap::Parser;
 
-        let cli = Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
+        let cli = Cli::try_parse_from(["fallow", "project", "impact", "statusline"])
+            .expect("argv parses");
         assert!(matches!(
             cli.command,
-            Some(Command::Impact {
+            Some(Command::Project(crate::cli_args::ProjectCli::Impact {
                 subcommand: Some(ImpactCli::Statusline),
                 ..
-            })
+            }))
         ));
     }
 
@@ -1208,15 +1225,17 @@ mod tests {
     fn impact_statusline_bypasses_command_epilogue() {
         use clap::Parser;
 
-        let statusline =
-            Cli::try_parse_from(["fallow", "impact", "statusline"]).expect("argv parses");
+        let statusline = Cli::try_parse_from(["fallow", "project", "impact", "statusline"])
+            .expect("argv parses");
         assert!(is_impact_statusline(&statusline));
 
-        let status = Cli::try_parse_from(["fallow", "impact", "status"]).expect("argv parses");
+        let status =
+            Cli::try_parse_from(["fallow", "project", "impact", "status"]).expect("argv parses");
         assert!(!is_impact_statusline(&status));
 
         let all_statusline =
-            Cli::try_parse_from(["fallow", "impact", "--all", "statusline"]).expect("argv parses");
+            Cli::try_parse_from(["fallow", "project", "impact", "--all", "statusline"])
+                .expect("argv parses");
         assert!(!is_impact_statusline(&all_statusline));
     }
 
@@ -1227,7 +1246,7 @@ mod tests {
     fn after_help_lists_every_task_matrix_command() {
         for row in crate::task_matrix::TASK_MATRIX {
             assert!(
-                TOP_LEVEL_AFTER_LONG_HELP.contains(row.command),
+                crate::ext_dispatch::long_help().contains(row.command),
                 "root --help cheat sheet is missing task-matrix command '{}'; \
                  update the top_level_task_cheat_sheet! fragment to match TASK_MATRIX",
                 row.command
@@ -1250,7 +1269,7 @@ mod tests {
                 continue;
             }
             let name = sub.get_name();
-            let listed = TOP_LEVEL_AFTER_LONG_HELP
+            let listed = crate::ext_dispatch::long_help()
                 .lines()
                 .any(|line| line.split_whitespace().next() == Some(name));
             assert!(
@@ -1305,60 +1324,6 @@ mod tests {
         }
     }
 
-    /// `fallow architecture` selects the same issue types as the deprecated
-    /// `dead-code` structure flags, so the two produce the same report.
-    #[test]
-    fn architecture_flags_map_to_the_dead_code_structure_filters() {
-        use clap::Parser;
-
-        let structure = |argv: &[&str]| {
-            let cli = Cli::try_parse_from(argv).expect("argv parses");
-            check_issue_filters(&cli.command.expect("subcommand"))
-        };
-        let architecture =
-            |cycles, boundaries, policy| architecture_issue_filters(cycles, boundaries, policy);
-        assert_eq!(
-            architecture(false, false, false),
-            structure(&[
-                "fallow",
-                "dead-code",
-                "--circular-deps",
-                "--re-export-cycles",
-                "--package-cycles",
-                "--boundary-violations",
-                "--policy-violations",
-            ])
-        );
-        assert_eq!(
-            architecture(true, false, false),
-            structure(&[
-                "fallow",
-                "dead-code",
-                "--circular-deps",
-                "--re-export-cycles",
-                "--package-cycles",
-            ])
-        );
-        assert_eq!(
-            architecture(false, true, false),
-            structure(&["fallow", "dead-code", "--boundary-violations"])
-        );
-        assert_eq!(
-            architecture(false, false, true),
-            structure(&["fallow", "dead-code", "--policy-violations"])
-        );
-        assert!(
-            Cli::try_parse_from([
-                "fallow",
-                "architecture",
-                "--cycles",
-                "--boundaries",
-                "--policy"
-            ])
-            .is_ok()
-        );
-    }
-
     /// The high-value and coarse admin commands each get a distinct telemetry
     /// workflow instead of the `Unknown` catch-all, so command families stay
     /// answerable without uploading raw command lines.
@@ -1368,11 +1333,14 @@ mod tests {
         use fallow_config::OutputFormat;
 
         let distinct = [
-            (vec!["fallow", "impact"], telemetry::Workflow::Impact),
+            (
+                vec!["fallow", "project", "impact"],
+                telemetry::Workflow::Impact,
+            ),
             (vec!["fallow", "security"], telemetry::Workflow::Security),
             (vec!["fallow", "fix"], telemetry::Workflow::Fix),
             (
-                vec!["fallow", "explain", "unused-exports"],
+                vec!["fallow", "explain", "unused-export"],
                 telemetry::Workflow::Explain,
             ),
             (
@@ -1380,11 +1348,11 @@ mod tests {
                 telemetry::Workflow::CodeQualityReview,
             ),
             (
-                vec!["fallow", "list"],
+                vec!["fallow", "project", "info"],
                 telemetry::Workflow::ProjectInventory,
             ),
             (
-                vec!["fallow", "workspaces"],
+                vec!["fallow", "project", "workspaces"],
                 telemetry::Workflow::ProjectInventory,
             ),
             (
@@ -1393,18 +1361,24 @@ mod tests {
             ),
             (vec!["fallow", "init"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "hooks", "install", "--target", "git"],
+                vec!["fallow", "setup", "hooks", "install", "--target", "git"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "config-schema"], telemetry::Workflow::Setup),
-            (vec!["fallow", "plugin-schema"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "rule-pack-schema"],
+                vec!["fallow", "schema", "config"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "config"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "ci-template", "gitlab"],
+                vec!["fallow", "schema", "plugin"],
+                telemetry::Workflow::Setup,
+            ),
+            (
+                vec!["fallow", "schema", "rule-pack"],
+                telemetry::Workflow::Setup,
+            ),
+            (vec!["fallow", "config", "show"], telemetry::Workflow::Setup),
+            (
+                vec!["fallow", "setup", "ci-template", "gitlab"],
                 telemetry::Workflow::Setup,
             ),
             (vec!["fallow", "migrate"], telemetry::Workflow::Setup),
@@ -1412,9 +1386,8 @@ mod tests {
                 vec!["fallow", "telemetry", "status"],
                 telemetry::Workflow::Setup,
             ),
-            (vec!["fallow", "setup-hooks"], telemetry::Workflow::Setup),
             (
-                vec!["fallow", "audit-cache", "remove", "--root", "."],
+                vec!["fallow", "config", "cache", "clear", "--root", "."],
                 telemetry::Workflow::Setup,
             ),
             (
@@ -1422,7 +1395,7 @@ mod tests {
                 telemetry::Workflow::License,
             ),
             (
-                vec!["fallow", "architecture", "--cycles"],
+                vec!["fallow", "architecture", "--only-rules", "cycles"],
                 telemetry::Workflow::Architecture,
             ),
         ];
@@ -1476,70 +1449,6 @@ mod tests {
         );
     }
 
-    /// Every global `--dupes-*` override flag only applies to a duplication
-    /// run. `security`, `doctor` and `similar-code` must reject each one, and
-    /// the security help must hide each one.
-    #[test]
-    fn every_global_dupes_override_is_rejected_where_dupes_does_not_run() {
-        let longs: Vec<String> = <Cli as clap::CommandFactory>::command()
-            .get_arguments()
-            .filter_map(|arg| arg.get_long())
-            .filter(|long| long.starts_with("dupes-") && *long != "dupes-baseline")
-            .map(str::to_owned)
-            .collect();
-        assert!(
-            longs.len() > 1,
-            "expected global --dupes-* flags, got {longs:?}"
-        );
-        let security_help = render_security_help(SecurityHelpTarget::Parent);
-
-        for long in &longs {
-            let flag = format!("--{long}");
-            let takes_value = <Cli as clap::CommandFactory>::command()
-                .get_arguments()
-                .find(|arg| arg.get_long() == Some(long.as_str()))
-                .is_some_and(|arg| arg.get_action().takes_values());
-            let value = if long == "dupes-mode" { "weak" } else { "3" };
-            let argv_for = |command: &[&str]| {
-                let mut argv = vec!["fallow"];
-                argv.extend_from_slice(command);
-                argv.push(flag.as_str());
-                if takes_value {
-                    argv.push(value);
-                }
-                let root = <Cli as clap::CommandFactory>::command();
-                let matches = root
-                    .clone()
-                    .try_get_matches_from(argv)
-                    .expect("global dupes flag parses");
-                global_option_support::rejected_option(
-                    &root,
-                    &matches,
-                    fallow_config::OutputFormat::Human,
-                )
-            };
-
-            assert_eq!(
-                argv_for(&["security"]),
-                Some(format!("{flag} is not valid with `fallow security`."))
-            );
-            assert_eq!(
-                argv_for(&["doctor"]),
-                Some(format!("{flag} is not valid with `fallow doctor`."))
-            );
-            assert_eq!(
-                argv_for(&["similar-code", "status"]),
-                Some(format!(
-                    "{flag} is not valid with this `fallow similar-code` command."
-                ))
-            );
-            assert!(
-                !help_contains_long_flag(&security_help, long),
-                "security help must hide unsupported {flag}:\n{security_help}"
-            );
-        }
-    }
-
     #[test]
     fn security_help_hides_globals_rejected_by_security_validator() {
         let help = render_security_help(SecurityHelpTarget::Parent);
@@ -1552,7 +1461,6 @@ mod tests {
             "group-by",
             "performance",
             "save-regression-baseline",
-            "dupes-mode",
             "include-entry-exports",
             "show-cascade",
             "lean",
@@ -1577,7 +1485,7 @@ mod tests {
             "workspace",
             "changed-workspaces",
             "ci",
-            "fail-on-issues",
+            "fail-on-findings",
             "sarif-file",
             "summary",
             "output-file",
@@ -1660,34 +1568,12 @@ mod tests {
             })
             .collect();
         let programmatic_flags: std::collections::BTreeSet<String> =
-            fallow_api::COMMON_ANALYSIS_OPTION_FLAGS
+            fallow_engine::programmatic::COMMON_ANALYSIS_OPTION_FLAGS
                 .iter()
                 .map(|flag| (*flag).to_owned())
                 .collect();
 
         assert_eq!(programmatic_flags, cli_flags);
-    }
-
-    #[test]
-    fn dead_code_registry_filter_flags_are_exposed_by_clap() {
-        use clap::CommandFactory;
-
-        let cli = Cli::command();
-        let dead_code = cli
-            .get_subcommands()
-            .find(|command| command.get_name() == "dead-code")
-            .expect("dead-code subcommand is registered");
-        let cli_flags: std::collections::BTreeSet<String> = dead_code
-            .get_arguments()
-            .filter_map(|arg| arg.get_long().map(|long| format!("--{long}")))
-            .collect();
-
-        for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
-            assert!(
-                cli_flags.contains(*flag),
-                "registry filter flag {flag} is missing from dead-code clap args"
-            );
-        }
     }
 
     fn help_contains_long_flag(help: &str, long: &str) -> bool {
@@ -1752,19 +1638,13 @@ mod tests {
         s[line_start..line_end].trim().to_owned()
     }
 
-    fn telemetry_run_for_mode(mode: telemetry::AnalysisMode) -> TelemetryRun {
-        TelemetryRun {
-            workflow: telemetry::Workflow::Health,
-            output: fallow_config::OutputFormat::Json,
-            quiet: true,
-            start: std::time::Instant::now(),
-            context: telemetry::WorkflowContext {
-                run_scope: telemetry::RunScope::FullProject,
-                config_shape: telemetry::ConfigShape::Default,
-                output_destination: telemetry::OutputDestination::Stdout,
-                analysis_mode: mode,
-                audit_mode: None,
-            },
+    fn telemetry_run_for_mode(mode: telemetry::AnalysisMode) -> telemetry::WorkflowContext {
+        telemetry::WorkflowContext {
+            run_scope: telemetry::RunScope::FullProject,
+            config_shape: telemetry::ConfigShape::Default,
+            output_destination: telemetry::OutputDestination::Stdout,
+            analysis_mode: mode,
+            audit_mode: None,
         }
     }
 
@@ -1772,8 +1652,8 @@ mod tests {
     fn fallback_failure_reason_skips_success_and_findings() {
         let run = telemetry_run_for_mode(telemetry::AnalysisMode::Static);
 
-        assert_eq!(fallback_failure_reason_for(&run, ExitCode::SUCCESS), None);
-        assert_eq!(fallback_failure_reason_for(&run, exit_gate_failed()), None);
+        assert_eq!(fallback_failure_reason_for(run, ExitCode::SUCCESS), None);
+        assert_eq!(fallback_failure_reason_for(run, exit_gate_failed()), None);
     }
 
     #[test]
@@ -1782,74 +1662,21 @@ mod tests {
         let cloud_run = telemetry_run_for_mode(telemetry::AnalysisMode::ProductionCoverage);
 
         assert_eq!(
-            fallback_failure_reason_for(&static_run, ExitCode::from(exit_codes::NETWORK_EXIT_CODE)),
+            fallback_failure_reason_for(static_run, ExitCode::from(exit_codes::NETWORK_EXIT_CODE)),
             Some(telemetry::FailureReason::Network),
         );
         assert_eq!(
-            fallback_failure_reason_for(&static_run, ExitCode::from(12)),
+            fallback_failure_reason_for(static_run, ExitCode::from(12)),
             Some(telemetry::FailureReason::Auth),
         );
         assert_eq!(
-            fallback_failure_reason_for(&cloud_run, ExitCode::from(3)),
+            fallback_failure_reason_for(cloud_run, ExitCode::from(3)),
             Some(telemetry::FailureReason::Auth),
         );
         assert_eq!(
-            fallback_failure_reason_for(&static_run, exit_codes::exit_invalid_input()),
+            fallback_failure_reason_for(static_run, exit_codes::exit_invalid_input()),
             Some(telemetry::FailureReason::Analysis),
         );
-    }
-
-    #[test]
-    fn bare_coverage_flags_parse_without_subcommand() {
-        let cli = Cli::try_parse_from([
-            "fallow",
-            "--coverage",
-            "coverage/coverage-final.json",
-            "--coverage-root",
-            "/ci/workspace",
-        ])
-        .expect("bare combined coverage flags should parse");
-        assert!(cli.command.is_none());
-        assert_eq!(
-            cli.coverage.as_deref(),
-            Some(std::path::Path::new("coverage/coverage-final.json"))
-        );
-        assert_eq!(
-            cli.coverage_root.as_deref(),
-            Some(std::path::Path::new("/ci/workspace"))
-        );
-    }
-
-    #[test]
-    fn bare_coverage_before_subcommand_is_detectable() {
-        let cli = Cli::try_parse_from([
-            "fallow",
-            "--coverage",
-            "coverage/coverage-final.json",
-            "dead-code",
-        ])
-        .expect("clap should parse pre-subcommand bare coverage for custom rejection");
-        assert!(cli.command.is_some());
-        assert!(cli_has_bare_coverage_input(&cli));
-        let message = bare_coverage_subcommand_error_message();
-        assert!(message.contains("bare combined-mode flags"));
-        assert!(message.contains("fallow health --coverage <coverage-final.json>"));
-    }
-
-    #[test]
-    fn bare_combined_baseline_before_subcommand_is_detectable() {
-        for flag in ["--dupes-baseline", "--health-baseline"] {
-            let cli = Cli::try_parse_from(["fallow", flag, "x.json", "dead-code"])
-                .expect("clap should parse a pre-subcommand combined baseline");
-            assert!(cli.command.is_some());
-            assert_eq!(cli_bare_combined_baseline_flag(&cli), Some(flag));
-            let message = bare_combined_baseline_subcommand_error_message(flag);
-            assert!(message.contains(flag));
-            assert!(message.contains("omit the subcommand"));
-        }
-        let bare = Cli::try_parse_from(["fallow", "--dupes-baseline", "x.json"])
-            .expect("bare combined baseline should parse");
-        assert!(bare.command.is_none());
     }
 
     #[test]
@@ -1865,7 +1692,8 @@ mod tests {
         let cli = Cli::try_parse_from([
             "fallow",
             "dead-code",
-            "--unused-class-members",
+            "--only-rules",
+            "unused-class-member",
             "--type-aware",
             "--type-aware-project",
             "tsconfig.json",
@@ -1881,14 +1709,15 @@ mod tests {
                 PathBuf::from("packages/web/tsconfig.json")
             ]
         );
-        let Some(Command::Check {
-            unused_class_members,
-            ..
-        }) = cli.command
-        else {
+        let Some(Command::Check(args)) = cli.command else {
             panic!("dead-code should parse as the check command");
         };
-        assert!(unused_class_members);
+        assert!(
+            args.selectors
+                .0
+                .explicit()
+                .contains(fallow_types::rules::Rule::UnusedClassMember)
+        );
     }
 
     #[test]
@@ -1919,7 +1748,7 @@ mod tests {
         let root = Path::new("/private/work/project");
         let output = type_aware_status_output(
             root,
-            fallow_api::TypeAwareStatus {
+            fallow_type_aware::TypeAwareStatus {
                 available: false,
                 discovery_source: Some("environment-override"),
                 companion_path: Some(PathBuf::from("/private/tools/fallow-type-aware")),

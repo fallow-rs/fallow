@@ -11,18 +11,18 @@ use fallow_types::inline_threshold::{
     INLINE_THRESHOLD_MARKER, InlineThresholdOverrides, parse_inline_threshold_override,
 };
 pub use fallow_types::suppress::{
-    IssueKind, RangeMarkerProblem, RangeMarkerProblemKind, Suppression, SuppressionScope,
+    RangeMarkerProblem, RangeMarkerProblemKind, Rule, Suppression, SuppressionScope,
     SuppressionTarget, UnknownSuppressionKind, parse_suppression_target,
 };
 
 /// Parsed suppressions plus any tokens that did not resolve to a known kind.
 ///
 /// `unknown_kinds` are tokens from a `// fallow-ignore-*` marker that did
-/// not parse to any `IssueKind`. Known tokens on the same marker are still
+/// not parse to any `Rule`. Known tokens on the same marker are still
 /// recorded as normal `Suppression` entries.
 #[derive(Debug, Default, Clone)]
 pub struct ParsedSuppressions {
-    /// Suppressions for tokens that parsed to a known `IssueKind`.
+    /// Suppressions for tokens that parsed to a known `Rule`.
     pub suppressions: Vec<Suppression>,
     /// Tokens from suppression markers that did not parse.
     pub unknown_kinds: Vec<UnknownSuppressionKind>,
@@ -49,27 +49,35 @@ pub struct LineMarkerAt {
     pub len: u32,
 }
 
-/// The only issue kind that a range marker supports.
-const RANGE_KIND: IssueKind = IssueKind::CodeDuplication;
+/// The only rule that a range marker supports.
+const RANGE_KIND: Rule = Rule::CodeDuplication;
+
+fallow_types::flag_set! {
+    /// Flags for [`RangeMarker`].
+    struct RangeMarkerFlags {
+        /// `true` for `fallow-ignore-start`, `false` for `fallow-ignore-end`.
+        IS_START,
+        /// Whether the marker comment is the only content of its lines. A
+        /// marker that shares its line with code has no effect.
+        OWN_LINE,
+        /// Whether the marker names `code-duplication`.
+        HAS_RANGE_KIND,
+        /// Whether the marker names no kind at all.
+        IS_BLANKET,
+    }
+}
 
 /// A `fallow-ignore-start` or `fallow-ignore-end` marker before pairing.
 #[derive(Debug, Clone)]
 pub struct RangeMarker {
-    /// `true` for `fallow-ignore-start`, `false` for `fallow-ignore-end`.
-    is_start: bool,
+    /// Marker direction, placement and suppression scope.
+    flags: RangeMarkerFlags,
     /// 1-based line of the marker comment.
     pub comment_line: u32,
     /// 1-based line after the end of the marker comment.
     next_line: u32,
     /// Byte offset of the marker text in the source.
     pub offset: u32,
-    /// Whether the marker comment is the only content of its lines. A
-    /// marker that shares its line with code has no effect.
-    own_line: bool,
-    /// Whether the marker names `code-duplication`.
-    has_range_kind: bool,
-    /// Whether the marker names no kind at all.
-    is_blanket: bool,
     /// Kind tokens other than `code-duplication`, verbatim.
     unsupported: Vec<String>,
     /// Human-authored reason after `--`, when present.
@@ -105,15 +113,15 @@ impl ParsedSuppressions {
         markers.sort_by_key(|marker| marker.comment_line);
         let mut open: Option<RangeMarker> = None;
         for marker in markers {
-            if !marker.own_line {
+            if !marker.flags.contains(RangeMarkerFlags::OWN_LINE) {
                 self.push_range_problem(marker.comment_line, RangeMarkerProblemKind::NotOwnLine);
                 continue;
             }
             self.push_kind_problems(&marker);
-            if !marker.has_range_kind {
+            if !marker.flags.contains(RangeMarkerFlags::HAS_RANGE_KIND) {
                 continue;
             }
-            if marker.is_start {
+            if marker.flags.contains(RangeMarkerFlags::IS_START) {
                 if open.is_some() {
                     self.push_range_problem(
                         marker.comment_line,
@@ -198,7 +206,7 @@ impl ParsedSuppressions {
     }
 
     fn push_kind_problems(&mut self, marker: &RangeMarker) {
-        if marker.is_blanket {
+        if marker.flags.contains(RangeMarkerFlags::IS_BLANKET) {
             self.push_range_problem(marker.comment_line, RangeMarkerProblemKind::MissingKind);
         }
         for token in &marker.unsupported {
@@ -330,20 +338,22 @@ fn push_range_marker(parsed: &mut ParsedSuppressions, marker: RangeMarkerAt<'_>)
     let mut has_range_kind = false;
     let mut unsupported = unknown;
     for target in targets {
-        if target == SuppressionTarget::Issue(RANGE_KIND) {
+        if target == SuppressionTarget::Finding(RANGE_KIND) {
             has_range_kind = true;
         } else {
             unsupported.push(target.token());
         }
     }
     parsed.range_markers.push(RangeMarker {
-        is_start: marker.is_start,
+        flags: fallow_types::flag_set!(RangeMarkerFlags {
+            IS_START: marker.is_start,
+            OWN_LINE: marker.own_line,
+            HAS_RANGE_KIND: has_range_kind,
+            IS_BLANKET: rest.is_empty(),
+        }),
         comment_line: marker.comment_line,
         next_line: marker.next_line,
         offset: marker.offset,
-        own_line: marker.own_line,
-        has_range_kind,
-        is_blanket: rest.is_empty(),
         unsupported,
         reason,
     });
@@ -523,10 +533,9 @@ fn trim_decorative_trailing_stars(text: &str) -> &str {
 /// such as `policy-violation:banned-dependencies/@legacy/*` stays intact.
 ///
 /// A block comment holds prose, and a wrapped prose line can start with the
-/// marker word. Such a line is a marker only when each target token before
-/// an optional `-- reason` is a known issue kind or has the issue-kind shape.
-/// A typo such as `unused-exprt` then still gives the unknown-kind warning,
-/// and ` * fallow-ignore-next-line well-known pattern.` is not a marker.
+/// marker word. Accept a single token, a comma list or a list of rule
+/// codes. A sentence such as `fallow-ignore-next-line well-known pattern.`
+/// must stay prose.
 fn match_block_marker(line: &str) -> Option<Marker<'_>> {
     let text = trim_decorative_trailing_stars(line.trim().trim_start_matches('*'));
     let marker = split_marker(text)?;
@@ -536,16 +545,21 @@ fn match_block_marker(line: &str) -> Option<Marker<'_>> {
         // starts with the marker word has none, so it is not a marker.
         return targets.contains('=').then_some(marker);
     }
-    let is_marker = targets
-        .split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|token| !token.is_empty())
-        .all(|token| has_issue_kind_shape(token) || parse_suppression_target(token).is_some());
+    let is_marker = !targets.trim().contains(char::is_whitespace)
+        || (targets.contains(',')
+            && targets
+                .split(',')
+                .all(|part| part.split_whitespace().count() == 1))
+        || targets
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .any(|token| parse_suppression_target(token).is_some())
+        || targets.split_whitespace().all(has_finding_kind_shape);
     is_marker.then_some(marker)
 }
 
 /// True for two or more lowercase ASCII words joined by `-`, like
 /// `unused-export`.
-fn has_issue_kind_shape(token: &str) -> bool {
+fn has_finding_kind_shape(token: &str) -> bool {
     token.contains('-')
         && token
             .split('-')
@@ -806,7 +820,7 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
-        assert!(suppressions[0].issue_kind_target().is_none());
+        assert!(suppressions[0].finding_kind_target().is_none());
     }
 
     #[test]
@@ -816,8 +830,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -828,7 +842,7 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 3); // suppresses line 3 (the export)
-        assert!(suppressions[0].issue_kind_target().is_none());
+        assert!(suppressions[0].finding_kind_target().is_none());
     }
 
     #[test]
@@ -838,8 +852,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].reason.as_deref(), Some("legacy public API"));
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -849,7 +863,7 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
-        assert!(suppressions[0].issue_kind_target().is_none());
+        assert!(suppressions[0].finding_kind_target().is_none());
         assert_eq!(
             suppressions[0].reason.as_deref(),
             Some("generated route map")
@@ -864,13 +878,13 @@ mod tests {
         assert_eq!(suppressions.len(), 2);
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert_eq!(suppressions[1].line, 2);
         assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::Complexity)
+            suppressions[1].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -881,13 +895,13 @@ mod tests {
         assert_eq!(suppressions.len(), 2);
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert_eq!(suppressions[1].line, 2);
         assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::Complexity)
+            suppressions[1].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -912,8 +926,8 @@ mod tests {
         assert_eq!(suppressions.len(), 2);
         assert!(suppressions[0].policy_rule_target().is_some());
         assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[1].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -987,8 +1001,8 @@ mod tests {
             Some("tracked migration")
         );
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert_eq!(parsed.unknown_kinds.len(), 1);
         assert_eq!(parsed.unknown_kinds[0].token, "complexity-typo");
@@ -1045,12 +1059,12 @@ mod tests {
         assert_eq!(suppressions.len(), 2);
 
         assert_eq!(suppressions[0].line, 0);
-        assert!(suppressions[0].issue_kind_target().is_none());
+        assert!(suppressions[0].finding_kind_target().is_none());
 
         assert_eq!(suppressions[1].line, 3);
         assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[1].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -1060,7 +1074,7 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
-        assert!(suppressions[0].issue_kind_target().is_none());
+        assert!(suppressions[0].finding_kind_target().is_none());
     }
 
     #[test]
@@ -1070,8 +1084,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::Complexity)
+            suppressions[0].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -1082,8 +1096,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -1094,8 +1108,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::Complexity)
+            suppressions[0].target_token().as_deref(),
+            Some("complexity")
         );
     }
 
@@ -1106,13 +1120,13 @@ mod tests {
         assert_eq!(suppressions.len(), 2);
         assert_eq!(suppressions[0].line, 2);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert_eq!(suppressions[1].line, 3);
         assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedType)
+            suppressions[1].finding_kind_target(),
+            Some(Rule::UnusedType)
         );
     }
 
@@ -1123,41 +1137,67 @@ mod tests {
         assert_eq!(suppressions.len(), 2);
         assert_eq!(suppressions[0].line, 0);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedFile)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedFile)
         );
         assert_eq!(suppressions[1].line, 3);
         assert_eq!(
-            suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            suppressions[1].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
     #[test]
-    fn parse_suppression_all_issue_kinds() {
+    fn parse_suppression_all_finding_kinds() {
         let kinds = [
-            ("unused-file", IssueKind::UnusedFile),
-            ("unused-export", IssueKind::UnusedExport),
-            ("unused-type", IssueKind::UnusedType),
-            ("unused-dependency", IssueKind::UnusedDependency),
-            ("unused-dev-dependency", IssueKind::UnusedDevDependency),
-            ("unused-enum-member", IssueKind::UnusedEnumMember),
-            ("unused-class-member", IssueKind::UnusedClassMember),
-            ("unresolved-import", IssueKind::UnresolvedImport),
-            ("unlisted-dependency", IssueKind::UnlistedDependency),
-            ("duplicate-export", IssueKind::DuplicateExport),
-            ("duplicate-export-alias", IssueKind::DuplicateExportAlias),
-            ("duplicate-export-aliases", IssueKind::DuplicateExportAlias),
-            ("code-duplication", IssueKind::CodeDuplication),
-            ("circular-dependency", IssueKind::CircularDependency),
-            ("circular-dependencies", IssueKind::CircularDependency),
+            ("unused-file", Rule::UnusedFile),
+            ("unused-export", Rule::UnusedExport),
+            ("unused-type", Rule::UnusedType),
+            ("unused-dependency", Rule::UnusedDependency),
+            ("unused-dev-dependency", Rule::UnusedDevDependency),
+            ("unused-enum-member", Rule::UnusedEnumMember),
+            ("unused-class-member", Rule::UnusedClassMember),
+            ("unresolved-import", Rule::UnresolvedImport),
+            ("unlisted-dependency", Rule::UnlistedDependency),
+            ("duplicate-export", Rule::DuplicateExport),
+            ("duplicate-export-alias", Rule::DuplicateExportAlias),
+            ("code-duplication", Rule::CodeDuplication),
+            ("circular-dependency", Rule::CircularDependency),
         ];
         for (token, expected_kind) in &kinds {
             let source = format!("// fallow-ignore-file {token}\nexport const foo = 1;\n");
             let suppressions = parse_suppressions_from_source(&source).suppressions;
             assert_eq!(suppressions.len(), 1, "Expected 1 suppression for {token}");
-            assert_eq!(suppressions[0].issue_kind_target(), Some(*expected_kind));
+            assert_eq!(suppressions[0].finding_kind_target(), Some(*expected_kind));
         }
+    }
+
+    #[test]
+    fn unknown_single_word_in_a_block_comment_has_a_finding() {
+        let source = "/* fallow-ignore-next-line typo */\nexport const x = 1;";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            assert!(parsed.suppressions.is_empty());
+            assert_eq!(parsed.unknown_kinds.len(), 1);
+            assert_eq!(parsed.unknown_kinds[0].token, "typo");
+        }
+    }
+
+    #[test]
+    fn retired_tokens_do_not_hide_the_valid_target() {
+        let parsed = parse_suppressions_from_source(
+            "/* fallow-ignore-next-line circular-dependencies, unused-export, policy-violations:team/no-log */\nexport const x = 1;",
+        );
+        assert_eq!(parsed.suppressions.len(), 1);
+        assert_eq!(
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
+        );
+        assert_eq!(parsed.unknown_kinds.len(), 2);
+        assert_eq!(parsed.unknown_kinds[0].token, "circular-dependencies");
+        assert_eq!(
+            parsed.unknown_kinds[1].token,
+            "policy-violations:team/no-log"
+        );
     }
 
     #[test]
@@ -1203,8 +1243,8 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 0);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedFile)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedFile)
         );
     }
 
@@ -1226,8 +1266,8 @@ mod tests {
         );
         assert_eq!(parsed.suppressions[0].comment_line, 1);
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert!(
             parsed.unknown_kinds.is_empty(),
@@ -1269,8 +1309,8 @@ mod tests {
         assert_eq!(parsed.suppressions[0].line, 2);
         assert_eq!(parsed.suppressions[0].comment_line, 1);
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert!(parsed.unknown_kinds.is_empty());
     }
@@ -1296,8 +1336,8 @@ mod tests {
         assert_eq!(parsed.suppressions.len(), 1);
         assert_eq!(parsed.suppressions[0].line, 0);
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
     }
 
@@ -1326,13 +1366,13 @@ mod tests {
         assert_eq!(parsed.suppressions.len(), 2);
         assert_eq!(parsed.suppressions[0].line, 0);
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::CodeDuplication)
         );
         assert_eq!(parsed.suppressions[1].line, 3);
         assert_eq!(
-            parsed.suppressions[1].issue_kind_target(),
-            Some(IssueKind::UnusedExport)
+            parsed.suppressions[1].finding_kind_target(),
+            Some(Rule::UnusedExport)
         );
         assert!(parsed.unknown_kinds.is_empty());
     }
@@ -1346,8 +1386,8 @@ mod tests {
         assert_eq!(parsed.suppressions[0].line, 0);
         assert_eq!(parsed.suppressions[0].comment_line, 2);
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::CodeDuplication)
         );
     }
 
@@ -1385,15 +1425,34 @@ mod tests {
     }
 
     #[test]
+    fn jsdoc_distinguishes_comma_lists_from_prose() {
+        let source = "/**\n * fallow-ignore-next-line comments, when present, need a reason.\n */\nexport const foo = 1;\n";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            assert!(parsed.suppressions.is_empty());
+            assert!(parsed.unknown_kinds.is_empty());
+        }
+        let source =
+            "/**\n * fallow-ignore-next-line unused-exports, unknown\n */\nexport const foo = 1;\n";
+        for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
+            let names: Vec<_> = parsed
+                .unknown_kinds
+                .iter()
+                .map(|kind| kind.token.as_str())
+                .collect();
+            assert_eq!(names, ["unused-exports", "unknown"]);
+        }
+    }
+
+    #[test]
     fn jsdoc_marker_reason_prose_does_not_fail_the_target_rule() {
         // The reason text after `--` is prose. Without the `--` split, its
-        // words fail the issue-kind shape and the line is not a marker.
+        // words fail the finding-kind shape and the line is not a marker.
         let source = "/**\n * fallow-ignore-next-line unused-export -- kept for the legacy path, see notes.\n */\nexport const foo = 1;\n";
         for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
             assert_eq!(parsed.suppressions.len(), 1);
             assert_eq!(
-                parsed.suppressions[0].issue_kind_target(),
-                Some(IssueKind::UnusedExport)
+                parsed.suppressions[0].finding_kind_target(),
+                Some(Rule::UnusedExport)
             );
             assert_eq!(
                 parsed.suppressions[0].reason.as_deref(),
@@ -1447,8 +1506,8 @@ mod tests {
         assert_eq!(parsed.suppressions[0].line, 0);
         assert_eq!(parsed.suppressions[0].comment_line, 4);
         assert_eq!(
-            parsed.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            parsed.suppressions[0].finding_kind_target(),
+            Some(Rule::CodeDuplication)
         );
     }
 
@@ -1481,16 +1540,16 @@ mod tests {
     fn jsdoc_block_with_two_marker_lines_records_both() {
         let source = "/**\n * fallow-ignore-file code-duplication\n * fallow-ignore-next-line unused-export\n */\nexport const foo = 1;\n";
         for parsed in [parse_oxc(source), parse_suppressions_from_source(source)] {
-            let found: Vec<(u32, Option<IssueKind>)> = parsed
+            let found: Vec<(u32, Option<Rule>)> = parsed
                 .suppressions
                 .iter()
-                .map(|s| (s.line, s.issue_kind_target()))
+                .map(|s| (s.line, s.finding_kind_target()))
                 .collect();
             assert_eq!(
                 found,
                 vec![
-                    (0, Some(IssueKind::CodeDuplication)),
-                    (5, Some(IssueKind::UnusedExport)),
+                    (0, Some(Rule::CodeDuplication)),
+                    (5, Some(Rule::UnusedExport)),
                 ]
             );
         }
@@ -1516,10 +1575,10 @@ mod tests {
         let suppressions = parse_suppressions_from_source(source).suppressions;
         assert_eq!(suppressions.len(), 1);
         assert_eq!(
-            suppressions[0].issue_kind_target(),
-            Some(IssueKind::DuplicateExport)
+            suppressions[0].finding_kind_target(),
+            Some(Rule::DuplicateExport)
         );
-        assert!(!suppressions[0].matches_issue_kind(2, IssueKind::DuplicateExportAlias));
+        assert!(!suppressions[0].matches_finding_kind(2, Rule::DuplicateExportAlias));
     }
 
     #[test]
@@ -1534,8 +1593,8 @@ mod tests {
             assert_eq!(parsed.suppressions.len(), 3, "{:?}", parsed.suppressions);
             assert_eq!(parsed.suppressions[0].line, 0);
             assert_eq!(
-                parsed.suppressions[1].issue_kind_target(),
-                Some(IssueKind::UnusedExport)
+                parsed.suppressions[1].finding_kind_target(),
+                Some(Rule::UnusedExport)
             );
             assert!(parsed.suppressions[2].matches_policy_rule(
                 5,

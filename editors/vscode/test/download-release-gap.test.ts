@@ -189,6 +189,7 @@ vi.mock("vscode", () => ({
 }));
 
 import {
+  announceReleaseGap,
   cancelReleaseRetry,
   downloadBinary,
   downloadCliBinary,
@@ -279,6 +280,7 @@ describe("downloadBinary while the release is not published", () => {
     expect(mockFiles[lspPath]).toBe(oldBytes);
     expect(mockFiles[cliPath]).toBe(oldBytes);
     expect(errorMessages).toEqual([]);
+    announceReleaseGap();
     expect(infoMessages).toHaveLength(1);
     expect(infoMessages[0]).toMatch(/release v2\.26\.0 is not published yet/u);
     expect(infoMessages[0]).toMatch(/retries in the background/u);
@@ -341,8 +343,10 @@ describe("downloadBinary while the release is not published", () => {
     installOldBinaries();
     await downloadBinary(fakeContext, outputChannel);
     await downloadCliBinary(fakeContext, outputChannel);
+    announceReleaseGap();
     await downloadCliBinary(fakeContext, outputChannel);
 
+    announceReleaseGap();
     expect(infoMessages).toHaveLength(1);
     expect(
       outputLines.filter((line) => line.includes("is not published yet; using the installed")),
@@ -359,6 +363,7 @@ describe("downloadBinary while the release is not published", () => {
     const result = await downloadBinary(fakeContext, outputChannel);
 
     expect(result).toBe(lspPath);
+    announceReleaseGap();
     expect(infoMessages[0]).not.toMatch(/retries in the background/u);
     expect(outputLines.some((line) => line.includes("retrying the release download"))).toBe(false);
     publishedRelease();

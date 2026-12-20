@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::wire::{ControlFrame, Frame, Wire};
-use super::{ExtensionTrustError, PROTOCOL_VERSION, VerifiedExtension};
+use super::{ExtensionEnv, ExtensionTrustError, PROTOCOL_VERSION, VerifiedExtension};
 use crate::ScopedChild;
 
 pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -16,8 +16,10 @@ pub const CANCEL_GRACE: Duration = Duration::from_millis(250);
 pub const STDERR_TAIL_CAP: usize = 64 * 1024;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ClientOptions {
+    /// Only these host variables reach the child.
+    pub env: ExtensionEnv,
     pub handshake_timeout: Duration,
     pub cancel_grace: Duration,
     /// Maximum declared size of each binary stream, in either direction.
@@ -27,6 +29,7 @@ pub struct ClientOptions {
 impl Default for ClientOptions {
     fn default() -> Self {
         Self {
+            env: ExtensionEnv::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             cancel_grace: CANCEL_GRACE,
             max_stream_bytes: 64 * 1024 * 1024,
@@ -97,6 +100,7 @@ impl ExtensionClient {
     ) -> Result<Self, ClientError> {
         let mut command = extension.command(args).map_err(ClientError::Trust)?;
         command
+            .envs(options.env.into_vars())
             .current_dir(extension.root())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

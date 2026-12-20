@@ -408,8 +408,10 @@ pub(super) fn astro_package_bundling(pkg: &PackageJson, root: &Path) -> Producti
 /// non-`"static"` `output`, spread, dynamic key, or unreadable config returns
 /// `ExternalRuntime` so Astro 4 `hybrid`/`server` and Astro 5 adapter-backed
 /// `static` builds stay strict.
-pub(super) fn astro_config_bundling(source: &str, config_path: &Path) -> ProductionOutputBundling {
-    config_parser::with_config_ast(source, config_path, |ast| {
+pub(super) fn astro_config_bundling(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+) -> ProductionOutputBundling {
+    ast.query(|ast| {
         ast.read(|program| {
             let obj = strict_static_config_object(program, &["defineConfig"])?;
             if object_has_spread_or_dynamic_key(obj) {

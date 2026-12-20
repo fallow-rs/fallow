@@ -6,7 +6,7 @@
 //! The `complexity-*` rules decide if a complexity finding blocks.
 //!
 //! The health thresholds decide if a finding exists. The rules
-//! `complexity-cyclomatic`, `complexity-cognitive` and `complexity-crap`
+//! `high-cyclomatic-complexity`, `high-cognitive-complexity` and `high-crap-score`
 //! decide if it fails the run. The most severe rule of the kinds that
 //! contributed wins, and `off` on all contributing kinds drops the finding.
 //! The gate severity sets the level in github-annotations, SARIF and
@@ -54,23 +54,24 @@ const DEFAULT_RULES: &str = r#"{
 
 const CRAP_WARN: &str = r#"{
   "entry": ["src/**/*.ts"],
-  "rules": { "complexity-crap": "warn" },
+  "rules": { "high-crap-score": "warn" },
   "health": { "maxCyclomatic": 50, "maxCognitive": 50, "maxCrap": 10 }
 }
 "#;
 
 const LEGACY_WARN: &str = r#"{
+  "rules": { "high-cyclomatic-complexity": "error" },
   "entry": ["src/**/*.ts"],
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 1000 },
   "overrides": [
-    { "files": ["src/legacy/**"], "rules": { "complexity-cyclomatic": "warn" } }
+    { "files": ["src/legacy/**"], "rules": { "high-cyclomatic-complexity": "warn" } }
   ]
 }
 "#;
 
 const MIXED: &str = r#"{
   "entry": ["src/**/*.ts"],
-  "rules": { "complexity-cyclomatic": "warn", "complexity-crap": "error" },
+  "rules": { "high-cyclomatic-complexity": "warn", "high-crap-score": "error" },
   "health": { "maxCyclomatic": 5, "maxCognitive": 50, "maxCrap": 10 }
 }
 "#;
@@ -78,9 +79,9 @@ const MIXED: &str = r#"{
 const ALL_OFF: &str = r#"{
   "entry": ["src/**/*.ts"],
   "rules": {
-    "complexity-cyclomatic": "off",
-    "complexity-cognitive": "off",
-    "complexity-crap": "off"
+    "high-cyclomatic-complexity": "off",
+    "high-cognitive-complexity": "off",
+    "high-crap-score": "off"
   },
   "health": { "maxCyclomatic": 5, "maxCognitive": 5, "maxCrap": 10 }
 }
@@ -217,27 +218,27 @@ fn health_finding<'a>(findings: &'a Value, path: &str) -> &'a Value {
 }
 
 #[test]
-fn default_rules_give_a_blocking_moderate_finding_an_error_annotation() {
+fn default_rules_give_a_moderate_finding_a_warning_annotation() {
     let dir = audit_project(DEFAULT_RULES, &[(CORE, BRANCHY)]);
     let root = dir.path();
 
     let json = run("audit", root, "json", &[]);
-    let envelope = parse_json(&json);
-    assert_eq!(json.code, 1, "a default complexity rule fails the audit");
-    assert_eq!(envelope["verdict"], "fail");
+    let envelope = crate::common::parse_analysis(&json);
+    assert_eq!(json.code, 0, "a default complexity rule warns");
+    assert_eq!(envelope["verdict"], "warn");
     let finding = health_finding(&envelope["complexity"]["findings"], CORE);
     assert_eq!(finding["severity"], "moderate");
-    assert_eq!(finding["effective_severity"], "error");
+    assert_eq!(finding["effective_severity"], "warn");
 
     let annotations = run("audit", root, "github-annotations", &[]).stdout;
     assert_eq!(
         annotation_level(&annotations, CORE, "High cyclomatic complexity (moderate)"),
-        "error"
+        "warning"
     );
-    let sarif = parse_json(&run("audit", root, "sarif", &[]));
+    let sarif = crate::common::parse_analysis(&run("audit", root, "sarif", &[]));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-cyclomatic-complexity", CORE),
-        "error"
+        "warning"
     );
 }
 
@@ -247,7 +248,7 @@ fn a_warn_crap_rule_reports_without_failing_the_audit_or_health() {
     let root = dir.path();
 
     let json = run("audit", root, "json", &[]);
-    let envelope = parse_json(&json);
+    let envelope = crate::common::parse_analysis(&json);
     assert_eq!(json.code, 0, "a warn finding does not fail the audit");
     assert_eq!(envelope["verdict"], "warn");
     let finding = health_finding(&envelope["complexity"]["findings"], CORE);
@@ -259,12 +260,12 @@ fn a_warn_crap_rule_reports_without_failing_the_audit_or_health() {
         annotation_level(&annotations, CORE, "High CRAP score"),
         "warning"
     );
-    let sarif = parse_json(&run("audit", root, "sarif", &[]));
+    let sarif = crate::common::parse_analysis(&run("audit", root, "sarif", &[]));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-crap-score", CORE),
         "warning"
     );
-    let issues = parse_json(&run("audit", root, "codeclimate", &[]));
+    let issues = crate::common::parse_analysis(&run("audit", root, "codeclimate", &[]));
     assert_eq!(
         codeclimate_severity(&issues, "fallow/high-crap-score", CORE),
         "minor"
@@ -273,7 +274,7 @@ fn a_warn_crap_rule_reports_without_failing_the_audit_or_health() {
     let health = run("health", root, "json", &[]);
     assert_eq!(health.code, 0, "a warn finding does not fail health");
     assert_eq!(
-        health_finding(&parse_json(&health)["findings"], CORE)["effective_severity"],
+        health_finding(&crate::common::parse_analysis(&health)["findings"], CORE)["effective_severity"],
         "warn"
     );
     let gated = run("health", root, "json", &["--min-severity", "moderate"]);
@@ -289,7 +290,7 @@ fn an_override_lowers_one_directory_while_another_stays_error() {
     let root = dir.path();
 
     let health = run("health", root, "json", &[]);
-    let envelope = parse_json(&health);
+    let envelope = crate::common::parse_analysis(&health);
     assert_eq!(health.code, 1, "the core finding stays blocking");
     assert_eq!(
         health_finding(&envelope["findings"], CORE)["effective_severity"],
@@ -319,14 +320,19 @@ fn an_override_lowers_one_directory_while_another_stays_error() {
 }
 
 #[test]
-fn the_most_severe_contributing_rule_wins() {
+fn each_exceeded_rule_keeps_its_severity() {
     let dir = project(MIXED, &[(CORE, RISKY)]);
     let health = run("health", dir.path(), "json", &[]);
-    let envelope = parse_json(&health);
-    let finding = health_finding(&envelope["findings"], CORE);
-
-    assert_eq!(finding["exceeded"], "cyclomatic_crap");
-    assert_eq!(finding["effective_severity"], "error");
+    let envelope = crate::common::parse_analysis(&health);
+    let findings = envelope["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    for (metric, level) in [("cyclomatic", "warn"), ("crap", "error")] {
+        let row = findings
+            .iter()
+            .find(|row| row["exceeded"] == metric)
+            .unwrap();
+        assert_eq!(row["effective_severity"], level);
+    }
     assert_eq!(health.code, 1);
 }
 
@@ -334,7 +340,7 @@ fn the_most_severe_contributing_rule_wins() {
 fn off_on_every_contributing_kind_drops_the_finding() {
     let dir = project(ALL_OFF, &[(CORE, RISKY)]);
     let health = run("health", dir.path(), "json", &[]);
-    let envelope = parse_json(&health);
+    let envelope = crate::common::parse_analysis(&health);
 
     assert_eq!(health.code, 0);
     assert_eq!(
@@ -377,7 +383,7 @@ fn saved_audit_reports_match_the_direct_run() {
 fn saved_json_without_the_field_keeps_the_band_levels() {
     let dir = project(DEFAULT_RULES, &[(CORE, BRANCHY)]);
     let root = dir.path();
-    let mut envelope = parse_json(&run("health", root, "json", &[]));
+    let mut envelope = crate::common::parse_analysis(&run("health", root, "json", &[]));
     for finding in envelope["findings"].as_array_mut().expect("findings") {
         finding
             .as_object_mut()
@@ -393,7 +399,7 @@ fn saved_json_without_the_field_keeps_the_band_levels() {
         annotation_level(&annotations, CORE, "High cyclomatic complexity (moderate)"),
         "warning"
     );
-    let sarif = parse_json(&report_from(root, &saved, "sarif"));
+    let sarif = crate::common::parse_analysis(&report_from(root, &saved, "sarif"));
     assert_eq!(
         sarif_level(&sarif, "fallow/high-cyclomatic-complexity", CORE),
         "note"
@@ -408,9 +414,9 @@ fn an_off_rule_keeps_the_outstanding_dimensions_of_a_threshold_override() {
     let config = r#"{
   "entry": ["src/**/*.ts"],
   "rules": {
-    "complexity-cyclomatic": "off",
-    "complexity-cognitive": "off",
-    "complexity-crap": "off"
+    "high-cyclomatic-complexity": "off",
+    "high-cognitive-complexity": "off",
+    "high-crap-score": "off"
   },
   "health": {
     "maxCyclomatic": 5,

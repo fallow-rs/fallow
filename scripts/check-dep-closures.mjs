@@ -3,6 +3,18 @@ import { pathToFileURL } from "node:url";
 
 const workspaceCrates = "fallow-*";
 const schema = ["schemars", "schemars_derive"];
+const companionRules = [
+  "fallow-cli",
+  "fallow-lsp",
+  "fallow-mcp",
+  "fallow-connect",
+  "fallow-coverage-runner",
+  "ureq",
+  "rustls",
+  "ring",
+  "ml-dsa",
+  ...schema,
+];
 const defaultRules = {
   "fallow-types": ["tempfile", "rustix", "windows-sys"],
   "fallow-io": [workspaceCrates],
@@ -21,22 +33,71 @@ const defaultRules = {
   "fallow-core": ["indicatif", "ureq", "rustls", "schemars"],
   "fallow-engine": ["colored", ...schema],
   "fallow-output": ["schemars", "ureq", "rustls"],
-  "fallow-api": schema,
+  "fallow-coverage-runner": [
+    "fallow-cli",
+    "fallow-type-aware",
+    "fallow-similar",
+    "fallow-lsp",
+    "fallow-mcp",
+  ],
+  "fallow-connect": [
+    "fallow-cli",
+    "fallow-type-aware",
+    "fallow-similar",
+    "fallow-core",
+    "fallow-lsp",
+    "fallow-mcp",
+  ],
+  "fallow-type-aware": companionRules,
+  "fallow-similar": companionRules,
   "fallow-cli": schema,
   "fallow-lsp": schema,
   "fallow-node": schema,
 };
 
+const directRules = {
+  "fallow-cli": [
+    "fallow-license",
+    "fallow-v8-coverage",
+    "fallow-cov-protocol",
+    "oxc_coverage_instrument",
+    "srcmap-sourcemap",
+    "ureq",
+    "rustls",
+  ],
+};
+
 const minimalRules = {
+  "fallow-coverage-runner": [
+    "fallow-cli",
+    "fallow-type-aware",
+    "fallow-similar",
+    "fallow-core",
+    "fallow-lsp",
+    "fallow-mcp",
+  ],
+  "fallow-type-aware": companionRules,
+  "fallow-similar": companionRules,
   "fallow-engine": ["ureq", "rustls", "colored", ...schema],
   "fallow-cli": [
+    "fallow-connect",
+    "fallow-coverage-runner",
+    "semver",
+    "webpki-roots",
+    "rustls-webpki",
+    "aws-lc-rs",
+    "aws-lc-sys",
     "ureq",
     "rustls",
     "http",
     "httpdate",
     "httparse",
-    "ed25519-dalek",
+    // The minimal CLI verifies Wire v1 manifests with pure-Rust ed25519-dalek.
+    // Keep BoringSSL code from ring and post-quantum ml-dsa out of that build.
+    "ring",
     "ml-dsa",
+    "fallow-mutation",
+    "fallow-mutation-runner",
     "fallow-license",
     "fallow-v8-coverage",
     "fallow-cov-protocol",
@@ -87,6 +148,7 @@ function normalTree(crate, flags) {
 export function checkClosures(tree = normalTree) {
   return [
     ...checkRules(tree, defaultRules, []),
+    ...checkRules(tree, directRules, ["--depth", "1"]),
     ...checkRules(tree, minimalRules, ["--no-default-features"]),
   ];
 }

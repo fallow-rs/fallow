@@ -1,9 +1,11 @@
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
-use fallow_api::public_signature_coverage::{
+use fallow_engine::programmatic::public_signature_coverage::{
     EntryPointSignatures, PublicSignatureSide, SignatureGap,
 };
 use fallow_io::path_guard::CacheTarget;
@@ -75,7 +77,7 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// that the base pass reads and the effective type-aware selection, and
 /// it holds no saved-baseline path. A version-23 snapshot of a type-aware
 /// base could serve a syntactic run.
-/// Version 25 keeps the clone groups that `duplicates.ignoredClones` hid at
+/// Version 25 keeps the clone groups that `duplication.ignoredClones` hid at
 /// the base. A version-24 snapshot has no such groups, so an accepted clone
 /// that the change edited in every copy would look introduced.
 /// Version 26 adds a styling key for each file that uses the value of a
@@ -110,16 +112,20 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// could reuse a stale base snapshot.
 /// Version 35 stores the eager closure of each `--critical-entry` selector
 /// (#6140).
-/// Version 36 removes React hook-density and prop-count weight from cognitive
-/// complexity (#6653). A version-35 snapshot holds the old React cognitive
-/// scores for base complexity findings.
-/// Version 37 reads installed packages from the checkout and stores the types
-/// that a base kept because a tsconfig did not load (#6984). A version-36
+/// Version 37 uses `duplication` in the snapshot and the serialized cache key.
+/// Version 38 drops React hook and prop weights from cognitive complexity.
+/// Version 39 stores measured coverage for the CRAP comparison.
+/// Version 40 stores invalid range marker and threshold override keys.
+/// Version 4001 retains missing base projects for the type-aware warning.
+/// Version 4002 reads installed packages from the checkout and stores the types
+/// that a base kept because a tsconfig did not load (#6984). A version-4001
 /// snapshot lacks the findings that an unread installed package hid.
-/// Version 38 stores the installed files that the run read (#7016). A
-/// version-37 snapshot has no such record, so an edit of an installed preset
+/// Version 4003 drops the snapshots of a second base commit that an audit
+/// built from the directory listings and manifests of the first one (#7015).
+/// Version 4004 stores the installed files that the run read (#7016). A
+/// version-4003 snapshot has no such record, so an edit of an installed preset
 /// in place could reuse a stale base snapshot.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u8 = 38;
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -138,7 +144,7 @@ pub(super) struct AuditBaseSnapshotCacheKey {
 
 #[derive(bitcode::Encode, bitcode::Decode)]
 pub(super) struct CachedAuditKeySnapshot {
-    pub(super) version: u8,
+    pub(super) version: u32,
     pub(super) cli_version: String,
     pub(super) key_hash: u64,
     pub(super) base_sha: String,
@@ -151,6 +157,7 @@ pub(super) struct CachedAuditKeySnapshot {
     /// base must not be mistaken for one that made semantic claims.
     pub(super) type_aware_identity: Option<String>,
     pub(super) type_aware_gap_signature: Vec<String>,
+    pub(super) skipped_projects: Vec<String>,
     /// Pre-refinement syntactic dead-code keys of the base pass, `None` when
     /// the base ran without type-aware analysis (then `dead_code` is already
     /// syntactic). Persisted so the degraded attribution path compares true
@@ -167,7 +174,9 @@ pub(super) struct CachedAuditKeySnapshot {
     /// Base complexity findings, sorted by key and line.
     pub(super) health: Vec<CachedComplexityFinding>,
     pub(super) styling: Vec<String>,
-    pub(super) dupes: Vec<String>,
+    pub(super) invalid_thresholds: Vec<String>,
+    pub(super) invalid_markers: Vec<String>,
+    pub(super) duplication: Vec<String>,
     pub(super) boundary_edges: Vec<String>,
     pub(super) cycles: Vec<String>,
     pub(super) public_api: Vec<String>,
@@ -183,7 +192,7 @@ pub(super) struct CachedAuditKeySnapshot {
     pub(super) split_facts: Vec<CachedFileSplitFacts>,
     /// Instance locations of each base clone group, in snapshot order.
     pub(super) dupe_groups: Vec<Vec<CachedCloneSpan>>,
-    /// The base clone groups that `duplicates.ignoredClones` hid, each with
+    /// The base clone groups that `duplication.ignoredClones` hid, each with
     /// the entry that hid it, in snapshot order.
     pub(super) accepted_dupe_groups: Vec<CachedAcceptedCloneGroup>,
     /// Unused-code keys of the base under its own config, sorted.
@@ -293,7 +302,7 @@ fn signature_side_from_cached(cached: Vec<CachedEntryPointSignatures>) -> Public
     }
 }
 
-fn cached_span(span: &fallow_api::diff_risk::clones::CloneSpan) -> CachedCloneSpan {
+fn cached_span(span: &fallow_engine::diff_risk::clones::CloneSpan) -> CachedCloneSpan {
     CachedCloneSpan {
         path: span.path.clone(),
         start_line: span.start_line,
@@ -301,8 +310,8 @@ fn cached_span(span: &fallow_api::diff_risk::clones::CloneSpan) -> CachedCloneSp
     }
 }
 
-fn span_from_cached(span: CachedCloneSpan) -> fallow_api::diff_risk::clones::CloneSpan {
-    fallow_api::diff_risk::clones::CloneSpan {
+fn span_from_cached(span: CachedCloneSpan) -> fallow_engine::diff_risk::clones::CloneSpan {
+    fallow_engine::diff_risk::clones::CloneSpan {
         path: span.path,
         start_line: span.start_line,
         end_line: span.end_line,
@@ -333,6 +342,7 @@ pub(super) struct CachedComplexityFinding {
     pub(super) cyclomatic: u16,
     pub(super) cognitive: u16,
     pub(super) crap: Option<f64>,
+    pub(super) measured_crap: Option<(f64, f64)>,
     pub(super) line_count: u32,
     pub(super) exceeded: [bool; 3],
     /// The entry is a file-length finding (`exceeded: "file_lines"`). Then
@@ -376,6 +386,7 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
     Some(AuditKeySnapshot {
         type_aware_identity,
         type_aware_gap_signature: cached.type_aware_gap_signature,
+        skipped_projects: cached.skipped_projects,
         syntactic_dead_code: cached
             .syntactic_dead_code
             .map(|keys| keys.into_iter().collect()),
@@ -385,7 +396,9 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         assumed_used_types: cached.assumed_used_types.into_iter().collect(),
         health: complexity_from_cached(cached.health)?,
         styling: cached.styling.into_iter().collect(),
-        dupes: cached.dupes.into_iter().collect(),
+        invalid_thresholds: cached.invalid_thresholds.into_iter().collect(),
+        invalid_markers: cached.invalid_markers.into_iter().collect(),
+        duplication: cached.duplication.into_iter().collect(),
         boundary_edges: cached.boundary_edges.into_iter().collect(),
         cycles: cached.cycles.into_iter().collect(),
         public_api: cached.public_api.into_iter().collect(),
@@ -406,24 +419,28 @@ pub(super) fn snapshot_from_cached(cached: CachedAuditKeySnapshot) -> Option<Aud
         dupe_groups: cached
             .dupe_groups
             .into_iter()
-            .map(|instances| fallow_api::diff_risk::clones::BaseCloneGroup {
-                instances: instances
-                    .into_iter()
-                    .map(|span| fallow_api::diff_risk::clones::CloneSpan {
-                        path: span.path,
-                        start_line: span.start_line,
-                        end_line: span.end_line,
-                    })
-                    .collect(),
-            })
+            .map(
+                |instances| fallow_engine::diff_risk::clones::BaseCloneGroup {
+                    instances: instances
+                        .into_iter()
+                        .map(|span| fallow_engine::diff_risk::clones::CloneSpan {
+                            path: span.path,
+                            start_line: span.start_line,
+                            end_line: span.end_line,
+                        })
+                        .collect(),
+                },
+            )
             .collect(),
         accepted_dupe_groups: cached
             .accepted_dupe_groups
             .into_iter()
-            .map(|group| fallow_api::diff_risk::clones::AcceptedCloneGroup {
-                key: group.key,
-                instances: group.instances.into_iter().map(span_from_cached).collect(),
-            })
+            .map(
+                |group| fallow_engine::diff_risk::clones::AcceptedCloneGroup {
+                    key: group.key,
+                    instances: group.instances.into_iter().map(span_from_cached).collect(),
+                },
+            )
             .collect(),
         inherited_health: Vec::new(),
         inherited_public_api_signatures: Vec::new(),
@@ -458,6 +475,7 @@ pub(super) fn cached_from_snapshot(
         base_sha: key.base_sha.clone(),
         type_aware_identity,
         type_aware_gap_signature: snapshot.type_aware_gap_signature.clone(),
+        skipped_projects: snapshot.skipped_projects.clone(),
         syntactic_dead_code: snapshot.syntactic_dead_code.as_ref().map(sorted_keys),
         dead_code: sorted_keys(&snapshot.dead_code),
         unscoped_dead_code: sorted_keys(&snapshot.unscoped_dead_code),
@@ -473,7 +491,9 @@ pub(super) fn cached_from_snapshot(
         },
         health: sorted_complexity(&snapshot.health),
         styling: sorted_keys(&snapshot.styling),
-        dupes: sorted_keys(&snapshot.dupes),
+        invalid_thresholds: sorted_keys(&snapshot.invalid_thresholds),
+        invalid_markers: sorted_keys(&snapshot.invalid_markers),
+        duplication: sorted_keys(&snapshot.duplication),
         boundary_edges: sorted_keys(&snapshot.boundary_edges),
         cycles: sorted_keys(&snapshot.cycles),
         public_api: sorted_keys(&snapshot.public_api),
@@ -534,6 +554,7 @@ fn sorted_complexity(baseline: &ComplexityBaseline) -> Vec<CachedComplexityFindi
                 cyclomatic: metrics.cyclomatic,
                 cognitive: metrics.cognitive,
                 crap: metrics.crap,
+                measured_crap: metrics.measured_crap,
                 line_count: metrics.line_count,
                 exceeded: [
                     metrics.exceeded.includes_cyclomatic(),
@@ -585,6 +606,7 @@ fn complexity_from_cached(rows: Vec<CachedComplexityFinding>) -> Option<Complexi
                 cyclomatic: row.cyclomatic,
                 cognitive: row.cognitive,
                 crap: row.crap,
+                measured_crap: row.measured_crap,
                 line_count: row.line_count,
                 exceeded,
                 severity,
@@ -665,7 +687,7 @@ fn sweep_stale_snapshot_cache_versions(current_dir: &Path) {
         let Some(version) = name
             .to_str()
             .and_then(|n| n.strip_prefix("audit-base-v"))
-            .and_then(|v| v.parse::<u8>().ok())
+            .and_then(|v| v.parse::<u32>().ok())
         else {
             continue;
         };
@@ -788,7 +810,7 @@ fn snapshot_disposition(rank: usize, age: Duration, max_age: Option<Duration>) -
 /// `audit.cacheMaxAgeDays` threshold, measured from the last write or reuse)
 /// or when it is not among the newest [`MAX_AUDIT_BASE_SNAPSHOT_FILES`]
 /// files. `fallow audit` runs this in [`SweepMode::Apply`] after each save,
-/// and `fallow audit-cache prune` runs it in both modes and reports the
+/// and `fallow config cache prune` runs it in both modes and reports the
 /// entries.
 ///
 /// A symlink that leaves the base of `target` on the way to the snapshot
@@ -874,7 +896,7 @@ pub(super) fn save_cached_base_snapshot(
     let max_age = crate::base_worktree::resolve_cache_max_age_with_options(
         opts.root,
         opts.config_path.as_ref(),
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
     );
     let target = CacheTarget::new(host_root, opts.cache_dir);
     sweep_base_snapshot_cache(target, max_age, SweepMode::Apply, SystemTime::now());
@@ -903,7 +925,7 @@ fn normalized_changed_files(root: &Path, changed_files: &FxHashSet<PathBuf>) -> 
 /// same config and reports the error, so this function stays silent.
 pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
     let options = ConfigFileOptions::new(
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
         &fallow_config::EnvSnapshot::capture(),
     );
     loaded_config(opts.root, opts.config_path.as_deref(), options)
@@ -920,7 +942,7 @@ pub(super) fn audit_ignore_workspaces(
     opts: &AuditOptions<'_>,
 ) -> fallow_config::IgnoreWorkspacesMatcher {
     let options = ConfigFileOptions::new(
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
         &fallow_config::EnvSnapshot::capture(),
     );
     loaded_config(opts.root, opts.config_path.as_deref(), options)
@@ -935,13 +957,19 @@ pub(super) fn config_file_fingerprint(
     config_identity(opts).map(|(fingerprint, _)| fingerprint)
 }
 
+// Use the same config serializer as the CLI. The preserve_order feature
+// keeps the field order in the bytes that we hash for the cache.
+fn config_bytes(config: &fallow_config::FallowConfig) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&serde_json::to_value(config)?)
+}
+
 fn config_identity(
     opts: &AuditOptions<'_>,
 ) -> Result<(AuditConfigFingerprint, fallow_config::TypeAwareConfig), ExitCode> {
     let file = load_config_file(
         opts.root,
         opts.config_path.as_deref(),
-        opts.allow_remote_extends,
+        opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
         opts.output,
     )?;
     let section = file.config.type_aware.clone();
@@ -960,7 +988,7 @@ fn config_identity(
             section,
         ));
     };
-    let bytes = serde_json::to_vec(&config).map_err(|e| {
+    let bytes = config_bytes(&config).map_err(|e| {
         emit_input_error(
             &format!("failed to serialize resolved config for audit cache key: {e}"),
             opts.output,
@@ -1028,7 +1056,7 @@ fn type_aware_fingerprint(
         config_override: type_aware.config_default,
         projects: type_aware.projects,
         require: type_aware.require,
-        issue_filters_active: false,
+        finding_filters_active: false,
     };
     let values = crate::check::type_aware_values(Some(head), &request, section, root)?;
     Ok(values.enabled.then(|| AuditTypeAwareFingerprint {
@@ -1121,7 +1149,7 @@ pub(super) fn audit_base_snapshot_cache_key(
         head,
         type_aware,
     } = *request;
-    if opts.no_cache {
+    if opts.flags.contains(AuditFlags::NO_CACHE) {
         return Ok(None);
     }
     let Some(base_sha) = git_rev_parse(opts.root, base_ref) else {
@@ -1155,16 +1183,16 @@ pub(super) fn audit_base_snapshot_cache_key(
         materialized_context,
     )
     .production(
-        base.production,
+        base.flags.contains(AuditFlags::PRODUCTION),
         base.production_dead_code,
         base.production_health,
-        base.production_dupes,
+        base.production_duplication,
     )
     // The base pass reads these two from the head options: only a brief
     // base pass computes the public-export set of the snapshot, and the
     // workspace scope of the head run reaches the base run.
-    .brief(opts.brief)
-    .critical_entries(if opts.brief {
+    .brief(opts.flags.contains(AuditFlags::BRIEF))
+    .critical_entries(if opts.flags.contains(AuditFlags::BRIEF) {
         opts.critical_entries.to_vec()
     } else {
         Vec::new()
@@ -1173,21 +1201,30 @@ pub(super) fn audit_base_snapshot_cache_key(
         base.workspace.map(<[String]>::to_vec),
         opts.changed_workspaces.map(str::to_string),
         base.group_by.map(|g| format!("{g:?}")),
-        base.include_entry_exports,
+        base.flags.contains(AuditFlags::INCLUDE_ENTRY_EXPORTS),
     )
-    .show_cascade(base.show_cascade)
+    .show_cascade(base.flags.contains(AuditFlags::SHOW_CASCADE))
     .health(
         base.max_crap,
         coverage,
         base.coverage_root.map(|p| p.to_string_lossy().to_string()),
     )
     .analyses(
-        base.analyses.dead_code,
-        base.analyses.health,
-        base.analyses.dupes,
+        base.analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
+        base.analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::HEALTH),
+        base.analyses
+            .flags
+            .contains(AuditAnalysisSelectionFlags::DUPLICATION),
         base.analyses.architecture_label(),
     )
-    .styling(base.css, base.css_deep)
+    .styling(
+        base.flags.contains(AuditFlags::CSS),
+        base.flags.contains(AuditFlags::CSS_DEEP),
+    )
     .type_aware(type_aware)
     .type_aware_backend(
         std::env::var("FALLOW_TYPE_AWARE_BACKEND")
@@ -1210,6 +1247,18 @@ pub(super) fn audit_base_snapshot_cache_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_bytes_match_the_audit_cache_key_input() {
+        let config: fallow_config::FallowConfig = serde_json::from_str(
+            r#"{"entry":["z.ts","a.ts"],"duplication":{"threshold":5.5},"minimumVersion":"3.34.0"}"#,
+        )
+        .expect("config");
+        assert_eq!(
+            config_bytes(&config).expect("cache key input"),
+            serde_json::to_vec(&config).expect("direct serialization")
+        );
+    }
 
     /// A coverage input that is a named pipe gets an error fingerprint and
     /// does not wait for a writer.
@@ -1264,6 +1313,7 @@ mod tests {
             cognitive: 4,
             crap: None,
             line_count: 40,
+            measured_crap: None,
             exceeded,
             file_lines: false,
             severity,

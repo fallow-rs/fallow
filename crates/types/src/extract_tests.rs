@@ -302,33 +302,22 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             ..Default::default()
         }
         .into_option(),
-        module_flags: ModuleFlags::default(),
+
         file_id: FileId(7),
-        exports: vec![ExportInfo {
-            name: ExportName::Named("kept".to_string()),
-            local_name: None,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: span(),
-            members: Vec::new(),
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![ExportInfo::new(
+            ExportName::Named("kept".to_string()),
+            false,
+            span(),
+        )]
         .into(),
-        imports: vec![ImportInfo {
-            source: "node:child_process".to_string(),
-            imported_name: ImportedName::Default,
-            local_name: "childProcess".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: span(),
-            source_span: span(),
-            statement_span: oxc_span::Span::default(),
-        }],
+        imports: vec![
+            ImportInfo::new(
+                "node:child_process".to_string(),
+                ImportedName::Default,
+                "childProcess".to_string(),
+            )
+            .with_spans(span(), span(), oxc_span::Span::default()),
+        ],
         re_exports: vec![ReExportInfo {
             source: "./kept".to_string(),
             imported_name: "kept".to_string(),
@@ -373,12 +362,10 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         .into(),
         semantic_facts: std::sync::Arc::default(),
         whole_object_uses: vec!["Status".to_string()].into(),
-        has_cjs_exports: true,
-        has_angular_component_template_url: true,
+        module_flags: crate::extract::ModuleFlags::HAS_CJS_EXPORTS
+            .with(crate::extract::ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
         content_hash: 42,
         parse_error_count: 0,
-        parse_panicked: false,
-        parse_nesting_too_deep: false,
         suppressions: Vec::new(),
         unused_import_bindings: vec!["unused".to_string()],
         type_referenced_import_bindings: vec!["TypeOnly".to_string()],
@@ -767,28 +754,19 @@ fn release_payload_derives_route_loader_data_whole_use() {
 fn release_payload_referenced_bindings_excludes_empty_local_names() {
     let mut m = minimal_module_info();
     m.imports = vec![
-        ImportInfo {
-            source: "./styles.css".to_string(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(), // empty = side-effect import
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: true,
-            span: span(),
-            source_span: span(),
-            statement_span: oxc_span::Span::default(),
-        },
-        ImportInfo {
-            source: "react".to_string(),
-            imported_name: ImportedName::Default,
-            local_name: "React".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: span(),
-            source_span: span(),
-            statement_span: oxc_span::Span::default(),
-        },
+        ImportInfo::new(
+            "./styles.css".to_string(),
+            ImportedName::SideEffect,
+            String::new(),
+        )
+        .with_spans(span(), span(), oxc_span::Span::default())
+        .with_style(true),
+        ImportInfo::new(
+            "react".to_string(),
+            ImportedName::Default,
+            "React".to_string(),
+        )
+        .with_spans(span(), span(), oxc_span::Span::default()),
     ];
     m.unused_import_bindings = vec!["React".to_string()];
     m.release_resolution_payload();
@@ -801,39 +779,21 @@ fn release_payload_referenced_bindings_sorted_and_deduped() {
     let mut m = minimal_module_info();
     // Two imports with the same local name (unusual but possible via re-exports)
     m.imports = vec![
-        ImportInfo {
-            source: "a".to_string(),
-            imported_name: ImportedName::Named("foo".to_string()),
-            local_name: "foo".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: span(),
-            source_span: span(),
-            statement_span: oxc_span::Span::default(),
-        },
-        ImportInfo {
-            source: "b".to_string(),
-            imported_name: ImportedName::Named("bar".to_string()),
-            local_name: "bar".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: span(),
-            source_span: span(),
-            statement_span: oxc_span::Span::default(),
-        },
-        ImportInfo {
-            source: "c".to_string(),
-            imported_name: ImportedName::Named("foo".to_string()),
-            local_name: "foo".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: span(),
-            source_span: span(),
-            statement_span: oxc_span::Span::default(),
-        },
+        ImportInfo::named("a".to_string(), "foo".to_string()).with_spans(
+            span(),
+            span(),
+            oxc_span::Span::default(),
+        ),
+        ImportInfo::named("b".to_string(), "bar".to_string()).with_spans(
+            span(),
+            span(),
+            oxc_span::Span::default(),
+        ),
+        ImportInfo::named("c".to_string(), "foo".to_string()).with_spans(
+            span(),
+            span(),
+            oxc_span::Span::default(),
+        ),
     ];
     m.unused_import_bindings = Vec::new();
     m.release_resolution_payload();
@@ -913,4 +873,48 @@ fn split_facts_of_a_file_drop_a_name_that_repeats_across_script_blocks() {
 
     let names: Vec<&str> = facts.functions.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["run"]);
+}
+
+#[test]
+fn export_json_distinguishes_a_missing_binding_from_a_self_binding() {
+    let mut export = ExportInfo::named("item".into(), true, span());
+    export.mark_deprecated(None);
+    assert_eq!(
+        serde_json::to_string(&export).unwrap(),
+        r#"{"name":{"Named":"item"},"local_name":"item","is_type_only":true,"deprecated":true,"span":{"start":0,"end":1}}"#
+    );
+
+    let mut alias = export.with_local_name(Some("local".into()));
+    alias.mark_side_effect_used();
+    alias.set_expected_unused_reason("public API".into());
+    alias.mark_deprecated(Some("use next".into()));
+    alias.set_super_class("Base".into());
+    assert_eq!(
+        serde_json::to_string(&alias).unwrap(),
+        r#"{"name":{"Named":"item"},"local_name":"local","is_type_only":true,"is_side_effect_used":true,"expected_unused_reason":"public API","deprecated":true,"deprecated_reason":"use next","span":{"start":0,"end":1},"super_class":"Base"}"#
+    );
+    let synthetic = alias.with_local_name(None);
+    assert!(serde_json::to_value(synthetic).unwrap()["local_name"].is_null());
+}
+
+#[test]
+fn named_import_keeps_exact_utf8_boundaries_and_empty_bindings() {
+    for (name, local) in [
+        ("same", "same"),
+        ("café", "alias"),
+        ("value", ""),
+        ("", "renamed"),
+    ] {
+        let import = ImportInfo::new(
+            "./mod".into(),
+            ImportedName::Named(name.into()),
+            local.into(),
+        );
+        assert_eq!(import.imported_name(), ImportedName::Named(name));
+        assert_eq!(import.local_name(), local);
+        assert_eq!(
+            import.explicit_local_name(),
+            (name != local).then_some(local)
+        );
+    }
 }

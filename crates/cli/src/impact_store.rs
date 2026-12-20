@@ -44,7 +44,7 @@ impl NewerStoreSchema {
                 format!(" (newest record by fallow {version})")
             });
         format!(
-            "fallow impact: the store at {} has schema_version {}{writer}, but this build supports up to schema_version {}. The store is unchanged. Upgrade fallow, or use the newer fallow binary, to change or record Impact data for this project.",
+            "fallow project impact: the store at {} has schema_version {}{writer}, but this build supports up to schema_version {}. The store is unchanged. Upgrade fallow, or use the newer fallow binary, to change or record Impact data for this project.",
             self.path.display(),
             self.schema_version,
             STORE_SCHEMA_VERSION,
@@ -187,7 +187,7 @@ pub fn set_global_default(on: bool) -> Result<bool, StoreWriteError> {
 }
 
 /// The per-project store directory (`<config-dir>/fallow/impact/`), for the
-/// `impact --all` human discoverability footer. `None` when no config dir.
+/// `project impact --all` human discoverability footer. `None` when no config dir.
 #[must_use]
 pub fn store_dir() -> Option<PathBuf> {
     impact_config_dir().map(|d| d.join("impact"))
@@ -218,11 +218,11 @@ impl StoreReadError {
         match self {
             Self::Newer { schema, .. } => schema.message(),
             Self::Unreadable { path, source } => format!(
-                "fallow impact: could not read the store at {} ({source}). The store is unchanged. Correct the access to the file and its folder, or run `fallow impact reset` to remove the store.",
+                "fallow project impact: could not read the store at {} ({source}). The store is unchanged. Correct the access to the file and its folder, or run `fallow project impact reset` to remove the store.",
                 path.display()
             ),
             Self::Invalid { path, reason } => format!(
-                "fallow impact: the store at {} does not parse ({reason}). The store is unchanged. Run `fallow impact enable` to replace it, or `fallow impact reset` to remove it.",
+                "fallow project impact: the store at {} does not parse ({reason}). The store is unchanged. Run `fallow project impact enable` to replace it, or `fallow project impact reset` to remove it.",
                 path.display()
             ),
         }
@@ -234,18 +234,64 @@ struct NewerStore {
     best_effort: Option<Box<ImpactStore>>,
 }
 
+/// Import historical counts from private Fallow 3.x stores.
+/// A worktree or frontier path can also be named `total_issues`.
+fn decode_store<T: serde::de::DeserializeOwned>(content: &str) -> Result<T, String> {
+    if !content.contains("total_issues") {
+        return serde_json::from_str(content).map_err(|e| e.to_string());
+    }
+    let mut store: serde_json::Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
+    if store["schema_version"].as_u64().unwrap_or_default() < 4000 {
+        for (key, field) in [
+            ("records", "counts"),
+            ("project_records", "counts"),
+            ("containment", "blocked_counts"),
+        ] {
+            if let Some(records) = store.get_mut(key).and_then(serde_json::Value::as_array_mut) {
+                for record in records {
+                    upgrade_counts(record, field)?;
+                }
+            }
+        }
+        if let Some(pending) = store.get_mut("pending_containment") {
+            upgrade_counts(pending, "blocked_counts")?;
+        }
+        if let Some(pending) = store
+            .get_mut("pending_by_worktree")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            for record in pending.values_mut() {
+                upgrade_counts(record, "blocked_counts")?;
+            }
+        }
+    }
+    serde_json::from_value(store).map_err(|e| e.to_string())
+}
+
+fn upgrade_counts(record: &mut serde_json::Value, field: &str) -> Result<(), String> {
+    if let Some(counts) = record
+        .get_mut(field)
+        .and_then(serde_json::Value::as_object_mut)
+        && let Some(total) = counts.remove("total_issues")
+        && counts.insert("total_findings".into(), total).is_some()
+    {
+        return Err("Conflicting total_issues and total_findings in the Impact store".into());
+    }
+    Ok(())
+}
+
 /// Check the raw schema marker before the typed result is used. A newer schema
 /// can change the shape of a known field, so the typed parse alone cannot tell
 /// a newer store from a corrupt store.
 fn parse_store_text(content: &str, path: &Path) -> Result<Result<ImpactStore, NewerStore>, String> {
-    let typed = serde_json::from_str::<ImpactStore>(content);
+    let typed = decode_store::<ImpactStore>(content);
     if let Some(schema) = newer_schema_in(content, path) {
         return Ok(Err(NewerStore {
             schema,
             best_effort: typed.ok().map(Box::new),
         }));
     }
-    typed.map(Ok).map_err(|err| err.to_string())
+    typed.map(Ok)
 }
 
 /// Read one store file. `Ok(None)` means that the file does not exist. This
@@ -286,7 +332,7 @@ fn legacy_view(root: &Path, store: &Path) -> Existing<ImpactStore> {
         return Existing::Absent;
     }
     let parsed = load_existing_inside(root, &legacy, |content| {
-        serde_json::from_str::<LegacyFlatStore>(content).map_err(|err| err.to_string())
+        decode_store::<LegacyFlatStore>(content)
     });
     match parsed {
         Existing::Absent => Existing::Absent,
@@ -436,10 +482,10 @@ impl StoreWriteError {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::NoConfigDir => "fallow impact: no user config folder resolves (HOME, XDG_CONFIG_HOME or APPDATA is not set). The change was not saved. Set HOME, then run the command again.".to_owned(),
+            Self::NoConfigDir => "fallow project impact: no user config folder resolves (HOME, XDG_CONFIG_HOME or APPDATA is not set). The change was not saved. Set HOME, then run the command again.".to_owned(),
             Self::Read(err) => err.message(),
             Self::Io { path, source } => format!(
-                "fallow impact: could not write {}: {source}. The change was not saved. Check that the folder exists and that you can write to it, then run the command again.",
+                "fallow project impact: could not write {}: {source}. The change was not saved. Check that the folder exists and that you can write to it, then run the command again.",
                 path.display()
             ),
         }
@@ -459,7 +505,7 @@ pub(super) enum Change<T> {
 pub(super) enum OnInvalid {
     /// Stop with [`StoreWriteError::Read`]. Each routine write uses this.
     Stop,
-    /// Start from an empty store. Only `fallow impact enable` uses this.
+    /// Start from an empty store. Only `fallow project impact enable` uses this.
     Replace,
 }
 

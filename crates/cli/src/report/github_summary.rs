@@ -1,19 +1,6 @@
 //! `--format github-summary`: GitHub Actions job-summary markdown, written
 //! by workflows as `fallow ... --format github-summary >> "$GITHUB_STEP_SUMMARY"`.
 //!
-//! Sections, ordering, and truncation caps were first ported from the bundled
-//! action's jq renderers (`action/jq/summary-{check,dupes,health,audit,
-//! security,fix,combined}.jq`). This renderer is now the source of truth for
-//! fallow 3.4.2 and later. The action keeps the jq files as frozen legacy
-//! renderers for older binaries, so new issue kinds go here and not into the
-//! jq files (`summary-fix.jq` still serves `fix` on every version). Deviations
-//! from the jq layer: em dashes in
-//! the jq templates render as plain hyphens (repo style rule), and the
-//! combined view's dupes file links read `GH_REPO` / `GITHUB_REPOSITORY` and
-//! `PR_HEAD_SHA` / `GITHUB_SHA` (the jq layer read only the action-set
-//! `GH_REPO` / `PR_HEAD_SHA`), with the link path prefix coming from the
-//! path-rebase resolution instead of the action-set `PREFIX` env var.
-//!
 //! Like the annotations renderer, this is value-driven over the `--format
 //! json` envelope, which keeps `fallow report --from` output byte-identical
 //! to the direct format run.
@@ -64,10 +51,10 @@ use catalog_sections::check_sections_catalog;
 const DEAD_CODE_DOCS: &str = "https://fallow.tools/docs/explanations/dead-code/";
 const RULES_DOCS: &str = "https://fallow.tools/docs/rules/";
 const HEALTH_DOCS: &str = "https://fallow.tools/docs/explanations/health/";
-const DUPES_DOCS: &str = "https://fallow.tools/docs/explanations/duplication/";
+const DUPLICATION_DOCS: &str = "https://fallow.tools/docs/explanations/duplication/";
 const SUPPRESSION_DOCS: &str = "https://fallow.tools/docs/configuration/suppression/";
 
-/// Environment-derived context for the combined view's dupes file links.
+/// Environment-derived context for the combined view's duplication file links.
 #[derive(Debug, Default, Clone)]
 pub struct LinkContext {
     /// Repo-root path prefix for link targets (empty or `dir/` with a
@@ -161,7 +148,7 @@ pub(crate) fn print_fix_summary(envelope: &Value) -> ExitCode {
 pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext) -> String {
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => render_check_summary(envelope),
-        EnvelopeKind::Dupes => render_dupes_summary(envelope),
+        EnvelopeKind::Duplication => render_duplication_summary(envelope),
         EnvelopeKind::Health => render_health_summary(envelope),
         EnvelopeKind::Audit => render_audit_summary(envelope),
         EnvelopeKind::Security => render_security_summary(envelope),
@@ -171,16 +158,16 @@ pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext)
 }
 
 // ---------------------------------------------------------------------------
-// Shared numeric / path helpers (jq `pct`, `signed`, `rel_path`).
+// Number and path formats.
 // ---------------------------------------------------------------------------
 
-/// jq `pct`: `. * 10 | round / 10`, interpolated without a trailing `.0`.
+/// Round to one decimal place and omit a trailing `.0`.
 fn pct(value: f64) -> String {
     let rounded = (value * 10.0).round() / 10.0;
     fmt_num(&serde_json::json!(rounded))
 }
 
-/// jq `signed`: `+x` for positive, plain for negative, `0.0` for zero.
+/// Show the sign for a nonzero value. Show zero as `0.0`.
 fn signed(value: f64) -> String {
     if value > 0.0 {
         format!("+{}", pct(value))
@@ -199,7 +186,7 @@ fn f_or_zero(value: &Value, key: &str) -> f64 {
     opt_f(value, key).unwrap_or_default()
 }
 
-/// jq `rel_path` (audit/security flavor): shorten only absolute paths to
+/// For audit and security reports, shorten only absolute paths to
 /// their last three segments.
 fn rel_path_absolute_only(path: &str) -> String {
     if path.starts_with('/') {
@@ -209,8 +196,7 @@ fn rel_path_absolute_only(path: &str) -> String {
     }
 }
 
-/// jq `rel_path` (combined flavor): always shorten to the last three
-/// segments.
+/// Keep at most three path segments for a combined report.
 fn last_three_segments(path: &str) -> String {
     let segments: Vec<&str> = path.split('/').collect();
     if segments.len() > 3 {
@@ -220,7 +206,6 @@ fn last_three_segments(path: &str) -> String {
     }
 }
 
-/// jq `plural(n; word)`.
 fn plural_n(n: usize, word: &str) -> String {
     let suffix = if n == 1 { "" } else { "s" };
     format!("{n} {word}{suffix}")
@@ -230,8 +215,7 @@ fn str_or<'v>(value: &'v Value, key: &str, default: &'v str) -> &'v str {
     value.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
-/// `` `path` `` / `` `path:line` `` with the jq truthiness gate: the `:line`
-/// suffix renders whenever `line` is present and non-null (0 included).
+/// Append the line number if present, including zero.
 fn path_line(item: &Value) -> String {
     let path = rel_path_absolute_only(s(item, "path"));
     match item.get("line").filter(|line| !line.is_null()) {
@@ -279,7 +263,7 @@ fn backtick_join(item: &Value, key: &str) -> String {
 }
 
 // Dead-code category table (shared by check summary and combined breakdown).
-// Labels, result keys, and issue codes come from the issue registry.
+// Labels, result keys, and finding codes come from the finding registry.
 
 const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ("Prop drilling", "prop_drilling_chains", "prop-drilling"),
@@ -523,7 +507,7 @@ const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Rule page of an issue code.
+/// Rule page of a finding code.
 fn rule_page(code: &str) -> String {
     format!("{RULES_DOCS}{code}/")
 }
@@ -545,7 +529,7 @@ fn dead_code_category_table(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-check.jq
+// Check summary
 // ---------------------------------------------------------------------------
 
 struct SectionSpec {
@@ -683,17 +667,17 @@ fn package_row(it: &Value) -> String {
 }
 
 fn stale_suppression_description(it: &Value) -> String {
-    let origin = it.get("origin").cloned().unwrap_or(Value::Null);
-    if s(&origin, "type") == "jsdoc_tag" {
-        return format!(
-            "`@expected-unused` on {}",
-            code_cell(&origin, "export_name")
-        );
+    let origin = &it["origin"];
+    if s(origin, "type") == "jsdoc_tag" {
+        return format!("`@expected-unused` on {}", code_cell(origin, "export_name"));
     }
-    if origin.get("kind_known").and_then(Value::as_bool) == Some(false) {
-        return format!("unknown kind {}", code_cell(&origin, "issue_kind"));
-    }
-    match origin.get("issue_kind").and_then(Value::as_str) {
+    match origin["finding_kind"].as_str() {
+        Some(kind) if origin["kind_known"] == false => {
+            let cell = markdown_table_code_span(kind);
+            let hint = fallow_types::suppress::suppression_suggestion(kind);
+            let code = markdown_table_code_span(hint.as_deref().unwrap_or_default());
+            format!("unknown kind {cell}. Did you mean {code}?")
+        }
         Some(kind) => markdown_table_code_span(kind),
         None => "blanket".to_owned(),
     }
@@ -721,9 +705,9 @@ fn check_tips(env: &Value) -> String {
 }
 
 fn render_check_summary(env: &Value) -> String {
-    let total_issues = u(env, "total_issues");
-    if total_issues == 0 {
-        return "## Fallow codebase report\n\n> [!NOTE]\n> **No issues found**".to_owned();
+    let total_findings = u(env, "total_findings");
+    if total_findings == 0 {
+        return "## Fallow codebase report\n\n> [!NOTE]\n> **No findings found**".to_owned();
     }
     let mut sections = String::new();
     for group in [
@@ -738,19 +722,19 @@ fn render_check_summary(env: &Value) -> String {
     }
     sections.push_str(&prop_drilling_section(env));
     sections.push_str(&component_shape_sections(env));
-    let issue_noun = if total_issues == 1 { "issue" } else { "issues" };
+    let suffix = if total_findings == 1 { "" } else { "s" };
     format!(
-        "## Fallow codebase report\n\n> [!WARNING]\n> **{total_issues} {issue_noun}** found\n\n| Category | Count |\n|----------|------:|\n{}\n\n---\n{sections}{}",
+        "## Fallow codebase report\n\n> [!WARNING]\n> **{total_findings} finding{suffix}** found\n\n| Category | Count |\n|----------|------:|\n{}\n\n---\n{sections}{}",
         dead_code_category_table(env),
         check_tips(env),
     )
 }
 
 // ---------------------------------------------------------------------------
-// summary-dupes.jq
+// Duplication summary
 // ---------------------------------------------------------------------------
 
-fn dupes_family_entry(family: &Value) -> String {
+fn duplication_family_entry(family: &Value) -> String {
     let files: Vec<String> = arr(family, "files")
         .filter_map(Value::as_str)
         .map(markdown_code_span)
@@ -877,7 +861,7 @@ fn sorted_clone_families(env: &Value) -> Vec<&Value> {
 ///
 /// `clone_groups_omitted` / `clone_families_omitted` are `0` on an untruncated
 /// run, so this is the plain array length in the common case.
-fn dupes_corpus_total(env: &Value, listed: usize, omitted_key: &str) -> usize {
+fn duplication_corpus_total(env: &Value, listed: usize, omitted_key: &str) -> usize {
     listed.saturating_add(u(env, omitted_key) as usize)
 }
 
@@ -889,7 +873,7 @@ fn dupes_corpus_total(env: &Value, listed: usize, omitted_key: &str) -> usize {
 /// own display limit after, and a reader who acts on the listing needs the
 /// total of both. Empty when the listing is complete, which keeps an
 /// untruncated run's summary byte-identical.
-fn dupes_omission_tail(withheld: usize, capped_by_top: usize, noun: &str) -> String {
+fn duplication_omission_tail(withheld: usize, capped_by_top: usize, noun: &str) -> String {
     if withheld == 0 {
         return String::new();
     }
@@ -901,7 +885,7 @@ fn dupes_omission_tail(withheld: usize, capped_by_top: usize, noun: &str) -> Str
     )
 }
 
-fn dupes_details(env: &Value) -> String {
+fn duplication_details(env: &Value) -> String {
     let families = sorted_clone_families(env);
     if families.is_empty() {
         let groups = sorted_clone_groups(env);
@@ -924,8 +908,8 @@ fn dupes_details(env: &Value) -> String {
         // Subtract what this listing actually rendered, not the display limit:
         // a `--top` below the limit leaves fewer rows than 20, and measuring
         // the withholding against the limit would under-report it.
-        let total = dupes_corpus_total(env, groups.len(), "clone_groups_omitted");
-        let tail = dupes_omission_tail(
+        let total = duplication_corpus_total(env, groups.len(), "clone_groups_omitted");
+        let tail = duplication_omission_tail(
             total.saturating_sub(groups.len().min(20)),
             u(env, "clone_groups_omitted") as usize,
             "groups",
@@ -935,11 +919,11 @@ fn dupes_details(env: &Value) -> String {
         let entries = families
             .iter()
             .take(15)
-            .map(|family| dupes_family_entry(family))
+            .map(|family| duplication_family_entry(family))
             .collect::<Vec<_>>()
             .join("\n");
-        let total = dupes_corpus_total(env, families.len(), "clone_families_omitted");
-        let tail = dupes_omission_tail(
+        let total = duplication_corpus_total(env, families.len(), "clone_families_omitted");
+        let tail = duplication_omission_tail(
             total.saturating_sub(families.len().min(15)),
             u(env, "clone_families_omitted") as usize,
             "families",
@@ -948,9 +932,8 @@ fn dupes_details(env: &Value) -> String {
     }
 }
 
-/// Port of `summary-dupes.jq`.
 #[must_use]
-fn render_dupes_summary(env: &Value) -> String {
+fn render_duplication_summary(env: &Value) -> String {
     let stats = env.get("stats").cloned().unwrap_or(Value::Null);
     if u(&stats, "clone_groups") == 0 {
         return format!(
@@ -970,12 +953,12 @@ fn render_dupes_summary(env: &Value) -> String {
         num(&stats, "duplicated_lines"),
         num(&stats, "total_lines"),
         pct(f_or_zero(&stats, "duplication_percentage")),
-        dupes_details(env),
+        duplication_details(env),
     )
 }
 
 // ---------------------------------------------------------------------------
-// summary-health.jq
+// Health summary
 // ---------------------------------------------------------------------------
 
 fn metric_delta<'v>(score_env: &'v Value, name: &str) -> Option<&'v Value> {
@@ -986,8 +969,7 @@ fn metric_delta<'v>(score_env: &'v Value, name: &str) -> Option<&'v Value> {
         .and_then(|metrics| metrics.iter().find(|metric| s(metric, "name") == name))
 }
 
-/// The `> **Health: ...**` trend header shared by `summary-health.jq` and
-/// `summary-combined.jq`. Empty when no `health_score` block is present.
+/// The health and combined reports show a trend header if `health_score` is present.
 fn health_score_header(score_env: &Value) -> String {
     let Some(score) = score_env
         .get("health_score")
@@ -1231,11 +1213,11 @@ fn complexity_listing(
     summary: &Value,
     complex: usize,
     above: u64,
-) -> fallow_api::ComplexityListing {
+) -> fallow_output::ComplexityListing {
     let staleness = summary
         .get("baseline_staleness")
         .filter(|value| !value.is_null());
-    fallow_api::ComplexityListing {
+    fallow_output::ComplexityListing {
         listed: complex,
         above: usize::try_from(above).unwrap_or(usize::MAX),
         // An envelope from an older fallow has no `sections`.
@@ -1259,7 +1241,7 @@ fn complexity_listing(
 fn render_health_complexity_not_listed(
     summary: &Value,
     above: u64,
-    listing: &fallow_api::ComplexityListing,
+    listing: &fallow_output::ComplexityListing,
 ) -> String {
     format!(
         "## Fallow health report\n\n> [!NOTE]\n> **{above} function{} exceed{} thresholds**\n\n{} functions analyzed (max cyclomatic: {}, max cognitive: {}, max CRAP: {}). {}",
@@ -1372,7 +1354,6 @@ fn render_health_with_runtime(env: &Value, complex: usize) -> String {
     out
 }
 
-/// Port of `summary-health.jq`.
 #[must_use]
 fn render_health_summary(env: &Value) -> String {
     let complex = arr(env, "findings").count();
@@ -1384,7 +1365,7 @@ fn render_health_summary(env: &Value) -> String {
     } else {
         render_health_with_runtime(env, complex)
     };
-    let groups = fallow_api::build_health_groups_markdown(env, "");
+    let groups = fallow_output::build_health_groups_markdown(env, "");
     if groups.is_empty() {
         format!("{}{body}", health_score_header(env))
     } else {
@@ -1393,7 +1374,7 @@ fn render_health_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-audit.jq
+// Audit summary
 // ---------------------------------------------------------------------------
 
 const fn audit_verdict_label(verdict: &str) -> &'static str {
@@ -1498,7 +1479,7 @@ fn audit_row(kind: &'static str, location: String, item: String, finding: &Value
 
 type AuditRowSpec = (&'static str, &'static str, fn(&Value) -> String);
 
-/// jq order positions 2-11: exports, types, leaks, dependencies, members,
+/// Exports, types, leaks, dependencies, members,
 /// unresolved imports.
 const AUDIT_EXPORT_DEP_ROWS: &[AuditRowSpec] = &[
     ("Unused export", "unused_exports", |it| {
@@ -1551,7 +1532,7 @@ const AUDIT_EXPORT_DEP_ROWS: &[AuditRowSpec] = &[
     }),
 ];
 
-/// jq order positions 26-33: component-model kinds.
+/// Component-model kinds.
 const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
     ("Unrendered component", "unrendered_components", |it| {
         format!(
@@ -1627,7 +1608,7 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
     }),
 ];
 
-/// jq order positions 34-42: dependency hygiene, suppressions, catalog.
+/// Dependency hygiene, suppressions, catalog.
 const AUDIT_HYGIENE_ROWS: &[AuditRowSpec] = &[
     ("Type-only dependency", "type_only_dependencies", |it| {
         code_cell(it, "package_name")
@@ -1720,7 +1701,7 @@ fn first_import_site(it: &Value) -> String {
     )
 }
 
-/// jq order positions 16-19: boundary and policy kinds.
+/// Boundary and policy kinds.
 fn audit_rows_boundaries(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "boundary_violations") {
         rows.push(audit_row(
@@ -1768,7 +1749,7 @@ fn audit_rows_boundaries(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     }
 }
 
-/// Rows in `summary-audit.jq`'s `dead_code_rows` declaration order.
+/// Dead-code rows in the order of the audit summary.
 fn audit_dead_code_rows(dead_code: &Value) -> Vec<AuditRow> {
     let mut rows: Vec<AuditRow> = Vec::new();
     for it in arr(dead_code, "unused_files") {
@@ -1787,47 +1768,6 @@ fn audit_dead_code_rows(dead_code: &Value) -> Vec<AuditRow> {
     audit_rows_from_table(dead_code, AUDIT_HYGIENE_ROWS, &mut rows);
     component_health::push_audit_component_health_rows(dead_code, &mut rows);
     rows
-}
-
-fn audit_complexity_section(env: &Value) -> String {
-    let complexity = env.get("complexity").cloned().unwrap_or(Value::Null);
-    let findings = sorted_audit_findings(env, &complexity, "findings");
-    if findings.is_empty() {
-        return String::new();
-    }
-    let rows = findings
-        .iter()
-        .take(15)
-        .map(|it| {
-            format!(
-                "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-                path_line_cell(it),
-                code_cell(it, "name"),
-                complexity_status_label(it),
-                audit_rule_severity(it),
-                markdown_table_text(str_or(it, "severity", "moderate")),
-                num(it, "cyclomatic"),
-                num(it, "cognitive"),
-                markdown_table_text(str_or(it, "coverage_tier", "-")),
-                it.get("crap")
-                    .filter(|crap| !crap.is_null())
-                    .map_or_else(|| "-".to_owned(), fmt_num),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let tail = if findings.len() > 15 {
-        format!(
-            "\n\n> {} more complexity findings in the full audit report",
-            findings.len() - 15,
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|\n{rows}{tail}{}\n\n",
-        audit_coverage_model_note(&complexity),
-    )
 }
 
 /// Point at the coverage root only when the coverage file failed to join.
@@ -2068,8 +2008,16 @@ fn audit_worsened_note(env: &Value, attribution: &Value) -> String {
     } else {
         "they make the verdict at least warn and do not fail it"
     };
+    let reason = if env["complexity"]["findings"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["anchor_source"] == "baseline"))
+    {
+        "exceeded the audit budget"
+    } else {
+        "got worse than the base"
+    };
     format!(
-        "> {} got worse than the base (status `worsened`): {effect}.\n\n",
+        "> {} {reason} (status `worsened`): {effect}.\n\n",
         plural_n(
             usize::try_from(count).unwrap_or(usize::MAX),
             "inherited complexity finding"
@@ -2078,10 +2026,9 @@ fn audit_worsened_note(env: &Value, attribution: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-security.jq
+// Security summary
 // ---------------------------------------------------------------------------
 
-/// Port of `summary-security.jq`.
 #[must_use]
 fn render_security_summary(env: &Value) -> String {
     let findings: Vec<&Value> = arr(env, "security_findings").collect();
@@ -2153,7 +2100,7 @@ fn render_security_summary(env: &Value) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// summary-fix.jq
+// Fix summary
 // ---------------------------------------------------------------------------
 
 /// The entries of one fix type that actually landed (or, in a dry run, would).
@@ -2183,7 +2130,7 @@ fn fix_detail_block(label: &str, entries: &[&Value], row: impl Fn(&Value) -> Str
 }
 
 // ---------------------------------------------------------------------------
-// summary-combined.jq
+// Combined summary
 // ---------------------------------------------------------------------------
 
 fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
@@ -2233,8 +2180,8 @@ fn severity_priority(it: &Value) -> u8 {
     }
 }
 
-/// jq `ranked_health_findings`: stable ascending sort by the priority tuple,
-/// then a full reverse (ties land in reverse input order).
+/// Sort findings by the priority tuple in ascending order,
+/// then reverse the list. This reverses the order of equal entries.
 fn ranked_health_findings(health: &Value) -> Vec<&Value> {
     let mut findings: Vec<&Value> = arr(health, "findings").collect();
     findings.sort_by_key(|it| {
@@ -2255,7 +2202,7 @@ const PROD_FAILING_VERDICTS: &[&str] = &["safe_to_delete", "review_required", "l
 
 struct CombinedCounts {
     check: usize,
-    dupes: usize,
+    duplication: usize,
     complex: usize,
     prod_failing: usize,
     prod_advisory: usize,
@@ -2268,27 +2215,27 @@ impl CombinedCounts {
     }
 
     fn total(&self) -> usize {
-        self.check + self.dupes + self.health()
+        self.check + self.duplication + self.health()
     }
 }
 
 fn combined_counts(env: &Value) -> CombinedCounts {
     let check = env
         .get("check")
-        .map_or(0, |check| u(check, "total_issues") as usize);
+        .map_or(0, |check| u(check, "total_findings") as usize);
     // Visible groups plus what a presentation cap withheld, NOT
     // `stats.clone_groups`. The two differ for two unrelated reasons and only
     // one of them belongs here: a filtered combined run leaves `stats`
     // describing the unfiltered corpus while `clone_groups[]` holds the
-    // actionable set, and counting `stats` there reports issues a reader
+    // actionable set, and counting `stats` there reports findings a reader
     // cannot inspect (issue #1250); a presentation cap such as `--top`
     // truncates the array while `stats` stays right. `clone_groups_omitted`
     // counts only the second, and no combined envelope carries it today
     // because the bare command takes no `--top`.
-    let dupes = env.get("dupes").map_or(0, |dupes| {
-        arr(dupes, "clone_groups")
+    let duplication = env.get("duplication").map_or(0, |duplication| {
+        arr(duplication, "clone_groups")
             .count()
-            .saturating_add(u(dupes, "clone_groups_omitted") as usize)
+            .saturating_add(u(duplication, "clone_groups_omitted") as usize)
     });
     let health = env.get("health").cloned().unwrap_or(Value::Null);
     // After the baseline when one is loaded: the functions it accepts are
@@ -2312,7 +2259,7 @@ fn combined_counts(env: &Value) -> CombinedCounts {
     let hot_paths = arr(&runtime, "hot_paths").count();
     CombinedCounts {
         check,
-        dupes,
+        duplication,
         complex,
         prod_failing,
         prod_advisory,
@@ -2341,7 +2288,7 @@ fn combined_zero_case(env: &Value, counts: &CombinedCounts) -> String {
         .unwrap_or(Value::Null);
     let mut out = format!("{COMBINED_TITLE}> [!NOTE]\n> **Quality gate passed**\n\n");
     if counts.prod_advisory > 0 || counts.hot_paths > 0 {
-        out.push_str("No code issues, no duplication, no blocking health findings");
+        out.push_str("No code findings, no duplication, no blocking health findings");
         if counts.prod_advisory > 0 {
             let _ = write!(
                 out,
@@ -2360,7 +2307,7 @@ fn combined_zero_case(env: &Value, counts: &CombinedCounts) -> String {
         }
         out.push('.');
     } else {
-        out.push_str("No code issues, no duplication, ");
+        out.push_str("No code findings, no duplication, ");
         // A health baseline that accepts functions gets them as context, so
         // the line does not read as a project with no complex functions.
         let accepted = env
@@ -2387,7 +2334,7 @@ fn combined_zero_case(env: &Value, counts: &CombinedCounts) -> String {
     out
 }
 
-/// `4 code issues, 1 clone group, 1 health finding.`: one clause per area
+/// `4 code findings, 1 clone group, 1 health finding.`: one clause per area
 /// that has a finding, in the order of the sections below.
 fn combined_status_line(env: &Value, counts: &CombinedCounts) -> String {
     let noun = |count: usize, singular: &str, plural: &str| {
@@ -2395,10 +2342,10 @@ fn combined_status_line(env: &Value, counts: &CombinedCounts) -> String {
     };
     let mut parts = Vec::new();
     if counts.check > 0 {
-        parts.push(noun(counts.check, "code issue", "code issues"));
+        parts.push(noun(counts.check, "code finding", "code findings"));
     }
-    if counts.dupes > 0 {
-        parts.push(noun(counts.dupes, "clone group", "clone groups"));
+    if counts.duplication > 0 {
+        parts.push(noun(counts.duplication, "clone group", "clone groups"));
     }
     let health = counts.health();
     if health > 0 {
@@ -2427,19 +2374,23 @@ fn combined_check_breakdown(env: &Value, counts: &CombinedCounts) -> String {
     }
     let check = env.get("check").cloned().unwrap_or(Value::Null);
     format!(
-        "<details>\n<summary><strong><a href=\"{DEAD_CODE_DOCS}\">Code issues</a> ({})</strong></summary>\n\n| Category | Count |\n|:---------|------:|\n{}\n\n</details>\n\n",
+        "<details>\n<summary><strong><a href=\"{DEAD_CODE_DOCS}\">Code findings</a> ({})</strong></summary>\n\n| Category | Count |\n|:---------|------:|\n{}\n\n</details>\n\n",
         counts.check,
         dead_code_category_table(&check),
     )
 }
 
-fn combined_dupes_breakdown(env: &Value, counts: &CombinedCounts, links: &LinkContext) -> String {
-    if counts.dupes == 0 {
+fn combined_duplication_breakdown(
+    env: &Value,
+    counts: &CombinedCounts,
+    links: &LinkContext,
+) -> String {
+    if counts.duplication == 0 {
         return String::new();
     }
-    let dupes = env.get("dupes").cloned().unwrap_or(Value::Null);
-    let stats = dupes.get("stats").cloned().unwrap_or(Value::Null);
-    let groups = sorted_clone_groups(&dupes);
+    let duplication = env.get("duplication").cloned().unwrap_or(Value::Null);
+    let stats = duplication.get("stats").cloned().unwrap_or(Value::Null);
+    let groups = sorted_clone_groups(&duplication);
     let files_with_clones = u(&stats, "files_with_clones") as usize;
     let rows = groups
         .iter()
@@ -2464,20 +2415,15 @@ fn combined_dupes_breakdown(env: &Value, counts: &CombinedCounts, links: &LinkCo
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let tail = if counts.dupes > 5 {
-        format!("\n\nThe table shows 5 of {} groups.", counts.dupes)
+    let tail = if counts.duplication > 5 {
+        format!("\n\nThe table shows 5 of {} groups.", counts.duplication)
     } else {
         String::new()
     };
     format!(
-        "<details>\n<summary><strong><a href=\"{DUPES_DOCS}\">Duplication</a> ({} {} in {files_with_clones} {}, {} lines, {}%)</strong></summary>\n\n| Locations | Lines | Tokens |\n|:----------|------:|-------:|\n{rows}{tail}\n\n</details>\n\n",
-        counts.dupes,
-        if counts.dupes == 1 { "group" } else { "groups" },
-        if files_with_clones == 1 {
-            "file"
-        } else {
-            "files"
-        },
+        "<details>\n<summary><strong><a href=\"{DUPLICATION_DOCS}\">Duplication</a> ({} in {}, {} lines, {}%)</strong></summary>\n\n| Locations | Lines | Tokens |\n|:----------|------:|-------:|\n{rows}{tail}\n\n</details>\n\n",
+        plural_n(counts.duplication, "group"),
+        plural_n(files_with_clones, "file"),
         num(&stats, "duplicated_lines"),
         pct(f_or_zero(&stats, "duplication_percentage")),
     )
@@ -2734,7 +2680,6 @@ fn combined_tips(env: &Value) -> String {
 /// The heading of the combined summary: the same title as the sticky comment.
 const COMBINED_TITLE: &str = "## Fallow combined report\n\n";
 
-/// Port of `summary-combined.jq`.
 #[must_use]
 fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
     let counts = combined_counts(env);
@@ -2751,7 +2696,7 @@ fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
         "{header}{COMBINED_TITLE}> [!{alert}]\n> **{verdict}**\n\n{}{}{}{}{}{}{}",
         combined_status_line(env, &counts),
         combined_check_breakdown(env, &counts),
-        combined_dupes_breakdown(env, &counts, links),
+        combined_duplication_breakdown(env, &counts, links),
         combined_complexity_breakdown(env, &counts),
         combined_runtime_breakdown(env, &counts),
         combined_vitals(env),
@@ -2761,7 +2706,9 @@ fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
 
 #[path = "github_summary_audit_rows.rs"]
 mod github_summary_audit_rows;
-use github_summary_audit_rows::{audit_rows_frameworks, audit_rows_graph, clone_row_anchor};
+use github_summary_audit_rows::{
+    audit_complexity_section, audit_rows_frameworks, audit_rows_graph, clone_row_anchor,
+};
 
 #[cfg(test)]
 #[path = "github_summary_tests.rs"]

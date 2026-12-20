@@ -4,7 +4,7 @@
 //! the count of a health status line follow the findings that the reader
 //! sees, so a finding that a baseline hides does not count. `health --css`
 //! counts the styling findings, and an audit with inherited findings in its
-//! changed files says that it found no introduced issues.
+//! changed files says that it found no introduced findings.
 
 use std::fs;
 use std::path::Path;
@@ -15,6 +15,7 @@ use crate::common::{CommandOutput, commit_all, git, run_fallow_in_root, run_fall
 
 const CONFIG: &str = r#"{
   "entry": ["src/index.js"],
+  "rules": { "high-cyclomatic-complexity": "error", "high-cognitive-complexity": "error" },
   "health": { "maxCyclomatic": 5, "maxCognitive": 5, "maxCrap": 999999999 }
 }"#;
 
@@ -130,14 +131,18 @@ fn bare_failed_line_omits_clone_groups_that_do_not_fail_the_run() {
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(
-        output.stdout.contains("Duplicates (1 clone group)"),
+        output.stdout.contains("Duplication (1 clone group)"),
         "the fixture needs a clone group: {}{}",
         output.stdout,
         output.stderr
     );
-    assert!(!failed_line(&output).contains("dupes"), "{}", output.stderr);
+    assert!(
+        !failed_line(&output).contains("duplication"),
+        "{}",
+        output.stderr
+    );
     insta::assert_snapshot!(
-        "bare_failed_line_without_dupes",
+        "bare_failed_line_without_duplication",
         failed_line(&output).to_owned()
     );
 }
@@ -217,15 +222,16 @@ fn bare_failed_line_omits_health_when_the_baseline_hides_every_finding() {
         &["--no-cache", "--save-baseline", &baseline],
     );
     write(dir.path(), "src/unused.js", "export const unused = 1;\n");
+    let mut config: serde_json::Value = serde_json::from_str(CONFIG).expect("config");
+    config["baselines"] = serde_json::json!({"health":"health-baseline.json"});
+    write(dir.path(), ".fallowrc.json", &config.to_string());
 
     let output = run_fallow_raw(&[
         "--root",
         dir.path().to_str().expect("utf-8 path"),
         "--no-cache",
-        "--skip",
-        "dupes",
-        "--health-baseline",
-        &baseline,
+        "--skip-analyses",
+        "duplication",
     ]);
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(
@@ -250,8 +256,15 @@ fn health_css_status_line_counts_styling_findings() {
     );
     let report: serde_json::Value = serde_json::from_str(&json.stdout).expect("json output");
     assert_eq!(
-        report["styling_findings"].as_array().map(Vec::len),
-        Some(2),
+        report["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .filter(|row| row["rule"]
+                .as_str()
+                .is_some_and(|rule| rule.starts_with("css-")))
+            .count(),
+        2,
         "{}",
         json.stdout
     );
@@ -264,7 +277,7 @@ fn health_css_status_line_counts_styling_findings() {
 }
 
 #[test]
-fn audit_with_only_inherited_findings_says_no_introduced_issues() {
+fn audit_with_only_inherited_findings_says_no_introduced_findings() {
     let dir = project();
     let root = dir.path();
     git(root, &["init", "-b", "main"]);
@@ -299,6 +312,10 @@ fn audit_with_only_inherited_findings_says_no_introduced_issues() {
         .lines()
         .find(|line| line.starts_with('\u{2713}') && line.contains("changed file"))
         .unwrap_or_default();
-    assert!(status.contains("No introduced issues"), "{}", output.stderr);
+    assert!(
+        status.contains("No introduced findings"),
+        "{}",
+        output.stderr
+    );
     insta::assert_snapshot!("audit_status_line_with_inherited", redact_elapsed(status));
 }

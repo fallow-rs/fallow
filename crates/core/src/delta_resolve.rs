@@ -160,6 +160,7 @@ impl OwnedDeadCodePreludeParts {
             plugin_result: self.plugin_result,
             plugins_ms: self.plugins_ms,
             scripts_ms: self.scripts_ms,
+            _canonical_dir_pass: fallow_io::canonical_cache::join_canonical_dir_pass(),
         }
     }
 }
@@ -188,7 +189,7 @@ fn build_resolve_input<'a>(
         files: input.files,
         workspaces: input.workspaces,
         discovered_symlinks: input.discovered_symlinks,
-        record_cache_probes: !input.config.no_cache,
+        record_cache_probes: !input.config.no_cache(),
         ..graph_cache_key::plugin_resolve_input(
             input.plugin_result,
             &input.config.root,

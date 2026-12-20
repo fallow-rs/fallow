@@ -1,4 +1,6 @@
 //! Configuration for dead-code and architecture requests.
+use crate::check::CheckFlags;
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_engine::resolved_run::{ResolvedRun, SessionAdjustments, TypeAwareSettings};
@@ -9,15 +11,18 @@ pub(super) fn prepare_check_config(
     opts: &CheckOptions<'_>,
 ) -> Result<SessionAdjustments, ExitCode> {
     let config = opts.run.config();
-    debug_assert!(!opts.include_entry_exports || config.include_entry_exports);
+    debug_assert!(
+        !opts.flags.contains(CheckFlags::INCLUDE_ENTRY_EXPORTS) || config.include_entry_exports()
+    );
     let request = TypeAwareRequest {
         enabled: opts.type_aware,
         config_override: opts.type_aware_config_override,
         projects: opts.type_aware_projects,
         require: opts.type_aware_require,
-        // `--skip-rules` keeps the default rule set, so the type-aware
-        // defaults still apply.
-        issue_filters_active: opts.filters.any_active() && !opts.filters.skips_rules(),
+        finding_filters_active: matches!(
+            opts.filters.selection,
+            fallow_types::finding_filter_set::Selection::Only(_)
+        ),
     };
     let values = type_aware_values(
         Some(opts.run.run()),
@@ -33,11 +38,17 @@ pub(super) fn prepare_check_config(
     Ok(SessionAdjustments {
         rules: Some(rules),
         type_aware: Some(values.into_section(&config.type_aware)),
-        apply_type_aware_defaults: !request.issue_filters_active,
-        shared_state: opts.filters.shared_state,
+        flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
+            APPLY_TYPE_AWARE_DEFAULTS: !request.finding_filters_active,
+            SHARED_STATE: opts
+                .filters
+                .selection
+                .explicit()
+                .includes(Selector::SharedState),
+            SHOW_CASCADE: opts.flags.contains(CheckFlags::SHOW_CASCADE),
+            FAIL_ON_PARSE_ERROR: opts.flags.contains(CheckFlags::FAIL_ON_PARSE_ERROR),
+        }),
         analysis_snapshot: Some(opts.analysis_snapshot),
-        show_cascade: opts.show_cascade,
-        fail_on_parse_error: opts.fail_on_parse_error,
         ..Default::default()
     })
 }
@@ -55,9 +66,9 @@ pub struct TypeAwareRequest<'a> {
     pub projects: &'a [PathBuf],
     /// `--type-aware-require`.
     pub require: Option<fallow_config::TypeAwareRequire>,
-    /// Whether `--<issue-type>` filter flags select the reported issue
+    /// Whether `--<rule>` filter flags select the reported finding
     /// types. See [`ResolvedConfig::apply_type_aware_rule_defaults`].
-    pub issue_filters_active: bool,
+    pub finding_filters_active: bool,
 }
 
 /// The type-aware settings of one command.
@@ -83,6 +94,7 @@ impl TypeAwareValues {
                 .map(|path| path.to_string_lossy().into_owned())
                 .collect(),
             require: self.require,
+            require_explicit: section.require_explicit,
             api_entry_points: section.api_entry_points.clone(),
         }
     }
@@ -122,8 +134,8 @@ impl TypeAwareRequest<'_> {
 /// # Errors
 ///
 /// Returns the message of a `FALLOW_TYPE_AWARE` or
-/// `FALLOW_TYPE_AWARE_REQUIRE` value that the command cannot use, and of a
-/// `--type-aware-project` that has no effect (see [`given_project_error`]).
+/// `FALLOW_TYPE_AWARE_REQUIRE` value that the command cannot use, and of an
+/// explicit list or policy with analysis off or a missing selected tsconfig.
 pub fn type_aware_values(
     run: Option<&ResolvedRun>,
     request: &TypeAwareRequest<'_>,
@@ -137,14 +149,49 @@ pub fn type_aware_values(
         command_settings = command_type_aware_settings(run, request, section)?;
         &command_settings
     };
-    if let Some(message) = given_project_error(request.projects, *settings.enabled.value(), root) {
-        return Err(message);
-    }
+    validate_settings(run, settings, root)?;
     Ok(TypeAwareValues {
         enabled: *settings.enabled.value(),
         projects: settings.projects.value().clone(),
         require: *settings.require.value(),
     })
+}
+
+/// Check the type-aware decisions shown by `config show --resolved` against
+/// the same inputs as the selected analyses.
+pub fn validate_resolved_type_aware_inputs(run: &ResolvedRun) -> Result<(), String> {
+    use fallow_config::PlannedAnalysis;
+    use fallow_engine::resolved_run::AnalysisSlot;
+    let runs = |kind| matches!(run.analysis(kind), AnalysisSlot::Runs(_));
+    if run.validate_type_aware_selection(
+        runs(PlannedAnalysis::DeadCode),
+        runs(PlannedAnalysis::Health),
+    )? {
+        let settings = run.type_aware().map_err(|error| error.message())?;
+        validate_settings(Some(run), settings, run.root().value())?;
+    }
+    Ok(())
+}
+
+fn validate_settings(
+    run: Option<&ResolvedRun>,
+    settings: &TypeAwareSettings,
+    root: &Path,
+) -> Result<(), String> {
+    if let Some(run) = run {
+        run.validate_type_aware_projects(settings)?;
+    } else {
+        settings.validate_projects(root, fallow_config::Surface::Cli)?;
+    }
+    if !settings.enabled.value()
+        && matches!(
+            settings.require.source(),
+            fallow_types::sourced::Source::Given { .. }
+        )
+    {
+        return Err(TYPE_AWARE_REQUIRE_DISABLED_MESSAGE.to_owned());
+    }
+    Ok(())
 }
 
 fn command_type_aware_settings(
@@ -180,7 +227,7 @@ fn command_type_aware_settings(
         fallow_engine::resolved_run::TypeAwareConfigInput {
             section,
             audit: request.config_override,
-            file: None,
+            file: run.and_then(|run| run.config_file().value().as_deref()),
         },
     )
     .map_err(|err| err.message())
@@ -188,32 +235,7 @@ fn command_type_aware_settings(
 
 /// Error message when `--type-aware-require` is passed while effective
 /// type-aware analysis is off.
-pub const TYPE_AWARE_REQUIRE_DISABLED_MESSAGE: &str = "--type-aware-require requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
-
-/// The error of a `--type-aware-project` that has no effect. With type-aware
-/// analysis off for the run, from the flags, the environment and the config,
-/// the run reads no project. With it on, the type-aware run skips a project
-/// that does not exist in silence. `root` resolves a relative path.
-fn given_project_error(projects: &[PathBuf], enabled: bool, root: &Path) -> Option<String> {
-    if projects.is_empty() {
-        return None;
-    }
-    if !enabled {
-        return Some(format!(
-            "--type-aware-project {} has no effect, because type-aware analysis is off for this run. Pass --type-aware, set FALLOW_TYPE_AWARE=1, or set typeAware.enabled in the config.",
-            projects[0].display()
-        ));
-    }
-    projects
-        .iter()
-        .find(|project| !root.join(project).exists())
-        .map(|project| {
-            format!(
-                "--type-aware-project {} does not exist. Pass the path of a tsconfig file, relative to the project root.",
-                project.display()
-            )
-        })
-}
+const TYPE_AWARE_REQUIRE_DISABLED_MESSAGE: &str = "--type-aware-require requires --type-aware, FALLOW_TYPE_AWARE=1, or typeAware.enabled in config";
 
 const fn given<T>(value: T, flag: &'static str) -> fallow_types::sourced::Given<T> {
     fallow_types::sourced::Given {
@@ -239,6 +261,6 @@ pub fn apply_type_aware_overrides_from(
     let values = type_aware_values(run, request, &config.type_aware, &config.root)
         .map_err(|message| emit_input_error(&message, output))?;
     config.type_aware = values.into_section(&config.type_aware);
-    config.apply_type_aware_rule_defaults(request.issue_filters_active);
+    config.apply_type_aware_rule_defaults(request.finding_filters_active);
     Ok(())
 }

@@ -33,7 +33,7 @@ test("global benchmark files select every fast benchmark", () => {
 test("similar-code changes select the similar-code shard", () => {
   assert.deepEqual(names(selectFastTargets(["crates/engine/benches/similar_code.rs"])), [
     "component_engine",
-    "dupes_detect",
+    "duplication_detect",
     "lsp_save_publish",
     "programmatic_stable",
     "similar_code",
@@ -72,7 +72,7 @@ test("LSP changes select the save-to-publish lab", () => {
   assert.deepEqual(names(selectFastTargets(["crates/benchmarks/benches/lsp_save_publish.rs"])), [
     "lsp_save_publish",
   ]);
-  assert.deepEqual(names(selectFastTargets(["crates/api/src/editor.rs"])), [
+  assert.deepEqual(names(selectFastTargets(["crates/lsp/src/editor/mod.rs"])), [
     "lsp_save_publish",
     "programmatic_stable",
   ]);
@@ -113,7 +113,7 @@ test("health ingestion and CRAP scoring changes select engine benchmark coverage
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), [
       "component_engine",
-      "dupes_detect",
+      "duplication_detect",
       "lsp_save_publish",
       "programmatic_stable",
     ]);
@@ -124,7 +124,7 @@ test("stable CLI production changes select the stable programmatic shard", () =>
   for (const file of [
     "crates/cli/src/audit.rs",
     "crates/cli/src/audit_brief.rs",
-    "crates/cli/src/audit_decision_surface.rs",
+    "crates/cli/src/audit_decision_surface_run.rs",
     "crates/cli/src/audit_focus.rs",
     "crates/cli/src/audit_output.rs",
     "crates/cli/src/audit_review_deltas.rs",
@@ -142,7 +142,8 @@ test("stable CLI production changes select the stable programmatic shard", () =>
     "crates/cli/src/output_runtime.rs",
     "crates/cli/src/rule_pack/mod.rs",
     "crates/cli/src/security.rs",
-    "crates/cli/src/viz/mod.rs",
+    "crates/cli/src/viz/command.rs",
+    "crates/viz/src/render.rs",
     "crates/cli/src/watch.rs",
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), ["programmatic_stable"]);
@@ -151,19 +152,30 @@ test("stable CLI production changes select the stable programmatic shard", () =>
 
 test("local runtime coverage analysis changes select the stable programmatic shard", () => {
   for (const file of [
-    "crates/cli/src/coverage/analyze.rs",
-    "crates/cli/src/coverage/mod.rs",
-    "crates/cli/src/health/coverage.rs",
+    "crates/coverage-runner/src/coverage/analyze.rs",
+    "crates/coverage-runner/src/coverage/mod.rs",
+    "crates/coverage-runner/src/health/coverage.rs",
     "crates/cli/src/health/mod.rs",
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), ["programmatic_stable"]);
   }
 });
 
-test("trace API and benchmark changes select the stable programmatic shard", () => {
+test("trace API, companion and benchmark changes select the stable programmatic shard", () => {
   for (const file of [
-    "crates/api/src/runtime/trace.rs",
-    "crates/api/src/runtime_json.rs",
+    "crates/engine/src/programmatic/runtime/trace.rs",
+    "crates/engine/src/programmatic/runtime_json.rs",
+  ]) {
+    assert.deepEqual(names(selectFastTargets([file])), [
+      "component_engine",
+      "duplication_detect",
+      "lsp_save_publish",
+      "programmatic_stable",
+    ]);
+  }
+  for (const file of [
+    "crates/type-aware/src/lib.rs",
+    "crates/similar/src/lib.rs",
     "crates/benchmarks/benches/programmatic_stable.rs",
   ]) {
     assert.deepEqual(names(selectFastTargets([file])), ["programmatic_stable"]);

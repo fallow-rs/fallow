@@ -10,6 +10,7 @@
 //! pair needs 5 shared revisions and a coupling degree of at least 30%, and a
 //! commit that touches more than 30 files is a bulk commit and is skipped.
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -366,7 +367,7 @@ pub fn analyze_change_history(
             degree: (degree * 100.0).round() / 100.0,
         });
     }
-    analysis.hidden_pairs.sort_by(|x, y| {
+    sort_rows(&mut analysis.hidden_pairs, |x, y| {
         y.degree
             .partial_cmp(&x.degree)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -470,7 +471,7 @@ pub fn co_change_gaps(
             })
         })
         .collect();
-    gaps.sort_by(|a, b| {
+    sort_rows(&mut gaps, |a, b| {
         b.degree
             .partial_cmp(&a.degree)
             .unwrap_or(std::cmp::Ordering::Equal)

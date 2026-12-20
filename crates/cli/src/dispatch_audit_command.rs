@@ -2,12 +2,16 @@
 
 use super::*;
 use crate::cli_args::AuditGateRunArgs;
+use crate::dispatch::AuditDispatchArgsFlags;
 
-pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContext<'_>) -> ExitCode {
-    let Command::Audit {
+pub(super) fn dispatch_audit_command(
+    args: crate::cli_args::AuditArgs,
+    dispatch: &DispatchContext<'_>,
+) -> ExitCode {
+    let crate::cli_args::AuditArgs {
         dead_code_baseline,
         health_baseline,
-        dupes_baseline,
+        duplication_baseline,
         max_crap,
         coverage,
         coverage_root,
@@ -18,8 +22,7 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
         no_css_deep,
         gate,
         worsened,
-        fail_on_warnings,
-        no_fail_on_warnings,
+        no_fail_on_findings,
         fail_on_weakening,
         no_fail_on_weakening,
         gate_test_files,
@@ -42,16 +45,13 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
         critical_entry,
         path,
         ..
-    } = command
-    else {
-        unreachable!("audit dispatcher only handles audit commands");
-    };
+    } = args;
 
     // The walkthrough flags imply the brief path (the guide digest + the
     // graph-snapshot pin are brief-path data).
     let brief = brief || walkthrough_guide || walkthrough || walkthrough_file.is_some();
 
-    let critical_entries = match critical_entry_selectors(&critical_entry, brief, dispatch.output) {
+    let critical_entries = match critical_entry_selectors(&critical_entry, dispatch.output) {
         Ok(selectors) => selectors,
         Err(code) => return code,
     };
@@ -65,34 +65,37 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
     let args = AuditDispatchArgs {
         dead_code_baseline,
         health_baseline,
-        dupes_baseline,
+        duplication_baseline,
         max_crap,
         coverage,
         coverage_root,
         only,
         skip,
-        no_css,
-        css_deep,
-        no_css_deep,
+        flags: fallow_types::flag_set!(AuditDispatchArgsFlags {
+            NO_CSS: no_css,
+            NO_FAIL_ON_WEAKENING: no_fail_on_weakening,
+            BRIEF: brief,
+            WALKTHROUGH_GUIDE: walkthrough_guide,
+            WALKTHROUGH: walkthrough,
+            SHOW_CLEARED: show_cleared,
+            SHOW_DEPRIORITIZED: show_deprioritized,
+        }),
+        css_deep: super::FlagOverride::from_switches(css_deep, no_css_deep),
         gate,
         worsened,
-        fail_on_warnings,
-        no_fail_on_warnings,
+        fail_on_findings: super::FlagOverride::from_switches(
+            dispatch.fail_on_findings,
+            no_fail_on_findings,
+        ),
         fail_on_weakening,
-        no_fail_on_weakening,
         gate_test_files: (gate_test_files || no_gate_test_files).then_some(gate_test_files),
         runtime_coverage,
         min_invocations_hot,
         mutation_report,
         gate_marker,
-        brief,
         max_decisions,
-        walkthrough_guide,
         walkthrough_file,
-        walkthrough,
         mark_viewed,
-        show_cleared,
-        show_deprioritized,
         critical_entries,
         scope,
         staged_host: None,
@@ -107,21 +110,13 @@ pub(super) fn dispatch_audit_command(command: Command, dispatch: &DispatchContex
 ///
 /// # Errors
 ///
-/// Gives exit code 2 for a selector outside the review brief, and for an
-/// empty selector.
+/// Gives exit code 2 for an empty selector.
 fn critical_entry_selectors(
     raw: &[String],
-    brief: bool,
     output: fallow_config::OutputFormat,
 ) -> Result<Vec<String>, ExitCode> {
     if raw.is_empty() {
         return Ok(Vec::new());
-    }
-    if !brief {
-        return Err(crate::error::emit_input_error(
-            "--critical-entry needs the review brief: add --brief, or run fallow review",
-            output,
-        ));
     }
     let mut selectors = Vec::with_capacity(raw.len());
     for selector in raw {

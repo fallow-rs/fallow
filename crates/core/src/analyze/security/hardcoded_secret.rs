@@ -12,7 +12,7 @@ use fallow_types::results::{
     SecurityFinding, SecurityFindingKind, SecuritySeverity, TraceHop, TraceHopRole,
 };
 use fallow_types::security_stable_id::SecurityStableIdInput;
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 
 use super::tainted_sink::{TaintedSinkContext, build_actions, is_low_value_anchor};
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -114,23 +114,14 @@ fn collect_module_secret_candidates(
         return;
     }
     let file_id = node.file_id;
-    if ctx
-        .suppressions
-        .is_security_file_suppressed(file_id, IssueKind::SecuritySink, CATEGORY_ID)
-    {
-        return;
-    }
-
     for sink in module.security_sinks() {
         let Some(finding) = build_hardcoded_secret_finding(node, file_id, sink, ctx) else {
             continue;
         };
-        if ctx.suppressions.is_security_suppressed(
-            file_id,
-            finding.line,
-            IssueKind::SecuritySink,
-            CATEGORY_ID,
-        ) {
+        if ctx
+            .suppressions
+            .is_suppressed(file_id, finding.line, Rule::HardcodedSecret)
+        {
             candidates.suppressed.push(finding);
         } else {
             candidates.findings.push(finding);
@@ -206,7 +197,7 @@ fn create_hardcoded_secret_finding(
             role: TraceHopRole::Sink,
             secret_reads: Vec::new(),
         }],
-        actions: build_actions(),
+        actions: build_actions("hardcoded-secret"),
         reachability: None,
         dead_code: None,
         candidate,

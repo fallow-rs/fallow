@@ -1,7 +1,7 @@
 //! Audit brief output contracts.
 
-use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
-use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion};
+use crate::root_envelopes::{attach_telemetry_meta, render_model};
+use fallow_types::envelope::{ElapsedMs, Meta, ToolVersion, TypeAwareMeta};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -9,7 +9,7 @@ use serde_json::Value;
 ///
 /// Version 17 tracks the embedded dead-code contract: `PolicyRuleKind` adds
 /// the value `proof-producer`.
-pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 19;
+pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 1;
 
 /// Maximum number of affected-but-not-in-diff paths sampled into
 /// [`ImpactClosureFacts::affected_not_shown`].
@@ -328,7 +328,9 @@ fn roll_up_by_directory(affected: &[String]) -> (Vec<AffectedDirectory>, usize) 
             count,
         })
         .collect();
-    rows.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.dir.cmp(&b.dir)));
+    fallow_types::sort_rows(&mut rows, |a, b| {
+        b.count.cmp(&a.count).then_with(|| a.dir.cmp(&b.dir))
+    });
     let omitted = rows.len().saturating_sub(AFFECTED_DIR_CAP);
     rows.truncate(AFFECTED_DIR_CAP);
     (rows, omitted)
@@ -691,7 +693,7 @@ pub struct ReviewBriefHeader<Verdict, Summary, Attribution> {
     pub base_snapshot_skipped: Option<bool>,
     /// Per-category audit summary.
     pub summary: Summary,
-    /// Introduced-versus-inherited issue attribution.
+    /// Introduced-versus-inherited finding attribution.
     pub attribution: Attribution,
 }
 
@@ -745,7 +747,7 @@ pub struct ReviewBriefWireOutput<
     pub base_snapshot_skipped: Option<bool>,
     /// Per-category audit summary.
     pub summary: Summary,
-    /// Introduced-versus-inherited issue attribution.
+    /// Introduced-versus-inherited finding attribution.
     pub attribution: Attribution,
     /// Optional metric definitions and local telemetry correlation metadata.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
@@ -889,12 +891,21 @@ where
     })
 }
 
+/// The review documents carry no `_meta.type_aware` evidence, so the root
+/// status comes from the metadata of the pass that the run executed.
 fn serialize_agent_contract_json_output<T: Serialize>(
     output: T,
     kind: &'static str,
+    type_aware: Option<&TypeAwareMeta>,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    let mut value = serialize_named_json_output(output, kind)?;
+    let mut value = render_model(output, kind)?;
+    if let Value::Object(root) = &mut value {
+        root.insert(
+            "type_aware".to_owned(),
+            crate::wire_stream::type_aware_status(type_aware),
+        );
+    }
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }
@@ -906,9 +917,10 @@ fn serialize_agent_contract_json_output<T: Serialize>(
 /// Returns a serde error when the brief output cannot be converted to JSON.
 pub fn serialize_review_brief_json_output<T: Serialize>(
     output: T,
+    type_aware: Option<&TypeAwareMeta>,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    serialize_agent_contract_json_output(output, "audit-brief", analysis_run_id)
+    serialize_agent_contract_json_output(output, "audit-brief", type_aware, analysis_run_id)
 }
 
 /// Serialize the standalone decision-surface envelope.
@@ -919,9 +931,10 @@ pub fn serialize_review_brief_json_output<T: Serialize>(
 /// to JSON.
 pub fn serialize_decision_surface_json_output<T: Serialize>(
     output: T,
+    type_aware: Option<&TypeAwareMeta>,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    serialize_agent_contract_json_output(output, "decision-surface", analysis_run_id)
+    serialize_agent_contract_json_output(output, "decision-surface", type_aware, analysis_run_id)
 }
 
 /// Serialize the review walkthrough guide envelope.
@@ -932,9 +945,15 @@ pub fn serialize_decision_surface_json_output<T: Serialize>(
 /// JSON.
 pub fn serialize_walkthrough_guide_json_output<T: Serialize>(
     output: T,
+    type_aware: Option<&TypeAwareMeta>,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    serialize_agent_contract_json_output(output, "review-walkthrough-guide", analysis_run_id)
+    serialize_agent_contract_json_output(
+        output,
+        "review-walkthrough-guide",
+        type_aware,
+        analysis_run_id,
+    )
 }
 
 /// Serialize the review walkthrough validation envelope.
@@ -945,9 +964,15 @@ pub fn serialize_walkthrough_guide_json_output<T: Serialize>(
 /// to JSON.
 pub fn serialize_walkthrough_validation_json_output<T: Serialize>(
     output: T,
+    type_aware: Option<&TypeAwareMeta>,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    serialize_agent_contract_json_output(output, "review-walkthrough-validation", analysis_run_id)
+    serialize_agent_contract_json_output(
+        output,
+        "review-walkthrough-validation",
+        type_aware,
+        analysis_run_id,
+    )
 }
 
 #[cfg(test)]
@@ -996,7 +1021,7 @@ mod tests {
             head_sha: Some("abc123".to_string()),
             elapsed_ms: ElapsedMs(12),
             base_snapshot_skipped: Some(false),
-            summary: json!({"dead_code_issues": 0}),
+            summary: json!({"dead_code_findings": 0}),
             attribution: json!({"gate": "new_only"}),
         };
 
@@ -1004,7 +1029,7 @@ mod tests {
             brief,
             header,
             ReviewBriefSubtractSections::<Value, Value, Value> {
-                dead_code: Some(json!({"issues": []})),
+                dead_code: Some(json!({"findings": []})),
                 duplication: None,
                 complexity: None,
             },
@@ -1032,9 +1057,9 @@ mod tests {
         assert_eq!(value["command"], "audit-brief");
         assert_eq!(value["verdict"], "fail");
         assert_eq!(value["base_ref"], "main");
-        assert_eq!(value["summary"]["dead_code_issues"], 0);
+        assert_eq!(value["summary"]["dead_code_findings"], 0);
         assert_eq!(value["attribution"]["gate"], "new_only");
-        assert_eq!(value["dead_code"]["issues"], json!([]));
+        assert_eq!(value["dead_code"]["findings"], json!([]));
         assert!(
             value.get("branching").is_none(),
             "absent when no base comparison ran, so the wire shape is unchanged              for a consumer that never had a base snapshot"
@@ -1111,19 +1136,30 @@ mod tests {
     fn review_brief_serializer_owns_root_contract() {
         let value = serialize_review_brief_json_output(
             json!({"command": "audit-brief"}),
+            Some(&TypeAwareMeta {
+                backend_version: Some("7.0.2".to_owned()),
+                ..TypeAwareMeta::default()
+            }),
             Some("run-brief"),
         )
         .expect("brief output should serialize");
 
         assert_eq!(value["kind"], "audit-brief");
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-brief");
+        assert_eq!(
+            crate::wire::into_report(value)["type_aware"],
+            json!({"enabled": true, "version": "7.0.2"})
+        );
     }
 
     #[test]
     fn decision_surface_serializer_owns_root_contract() {
-        let value =
-            serialize_decision_surface_json_output(json!({"decisions": []}), Some("run-decision"))
-                .expect("decision surface should serialize");
+        let value = serialize_decision_surface_json_output(
+            json!({"decisions": []}),
+            None,
+            Some("run-decision"),
+        )
+        .expect("decision surface should serialize");
 
         assert_eq!(value["kind"], "decision-surface");
         assert_eq!(

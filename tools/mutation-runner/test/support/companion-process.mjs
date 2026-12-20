@@ -6,12 +6,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
-import { SESSION_TOKEN_ENV } from "../../src/generated-protocol.mjs";
+import { SESSION_TOKEN_ENV, WIRE_PROTOCOL_VERSION } from "../../src/generated-protocol.mjs";
 
 const COMPANION = fileURLToPath(new URL("../../src/companion.mjs", import.meta.url));
 
 // The API gives each companion a private temp directory and deletes it after
-// the companion ends (`crates/api/src/mutation/companion_temp.rs`). A test
+// the companion ends (`crates/mutation-runner/src/mutation/companion_temp.rs`). A test
 // often kills the companion before `shutdown`, so the adapter never removes
 // its work directory. The same private directory keeps those leftovers out of
 // the system temp directory. A worker of a killed companion can still write
@@ -113,7 +113,7 @@ export const startCompanion = ({
     });
   };
   const sendRaw = (text) => child.stdin.write(`${text}\n`);
-  const send = (message) => sendRaw(JSON.stringify(message));
+  const send = (message) => sendRaw(JSON.stringify({ v: WIRE_PROTOCOL_VERSION, ...message }));
   const requestWithProgress = async (message) => {
     send(message);
     const progress = [];

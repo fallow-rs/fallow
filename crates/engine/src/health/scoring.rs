@@ -122,7 +122,7 @@ struct FileScoreOutputParts<'a> {
 ///
 /// All paths are absolute (matching `AnalysisResults` and `FileHealthScore`).
 #[derive(Clone, Default)]
-pub struct AnalysisCountsSnapshot {
+pub(crate) struct AnalysisCountsSnapshot {
     /// One entry per unused file.
     unused_file_paths: Vec<std::path::PathBuf>,
     /// One entry per unused value or type export, keyed by the file containing
@@ -339,7 +339,7 @@ impl<'a> CrapCeilingLookup<'a> {
         if crate::suppress::is_suppressed(
             self.suppressions,
             function.line,
-            crate::suppress::IssueKind::Complexity,
+            crate::suppress::Rule::HighCrapScore,
         ) {
             signals.suppressed += 1;
             return;
@@ -697,7 +697,7 @@ fn template_owner<'a>(
     }
     let owner_has_component = module_by_id
         .get(&importer_id)
-        .is_some_and(|module| module.has_angular_component_template_url);
+        .is_some_and(|module| module.has_angular_component_template_url());
     owner_has_component.then_some((owner_node, owner_path))
 }
 
@@ -1051,7 +1051,7 @@ impl IstanbulFileCoverage {
     /// The entry point callers outside this module get, because the
     /// private-member rule has to hold for every consumer: gating it at one
     /// call site leaves the next one free to reintroduce the bug.
-    pub fn lookup_function(
+    pub(crate) fn lookup_function(
         &self,
         function: &fallow_types::extract::FunctionComplexity,
     ) -> Option<f64> {
@@ -1502,12 +1502,12 @@ impl IstanbulCoverage {
     }
 
     /// How many files the coverage map describes, joined or not.
-    pub fn file_count(&self) -> usize {
+    pub(crate) fn file_count(&self) -> usize {
         self.files.len()
     }
 
     /// The input format the coverage was read from.
-    pub const fn format(&self) -> fallow_output::CoverageInputFormat {
+    pub(crate) const fn format(&self) -> fallow_output::CoverageInputFormat {
         self.format
     }
 }
@@ -1548,7 +1548,7 @@ fn resolve_crap_coverage<'a>(
 /// project root. Returns the first regular file that resolves inside the root. The audit
 /// base-worktree pass uses the same detection against the head project root, so
 /// auto-detected coverage scores both attribution sides (#2347).
-pub fn auto_detect_coverage(root: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn auto_detect_coverage(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let candidates = [
         root.join("coverage/coverage-final.json"),
         root.join(".nyc_output/coverage-final.json"),
@@ -2607,13 +2607,13 @@ fn accumulate_file_scores(
 fn finalize_file_score_list(
     mut scores: Vec<FileHealthScore>,
     changed_files: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-    max_crap_threshold: f64,
+    limit: f64,
 ) -> Vec<FileHealthScore> {
     if let Some(changed) = changed_files {
         scores.retain(|s| changed.contains(&s.path));
     }
     scores.retain(|s| s.function_count > 0);
-    scores.sort_by(|a, b| compare_file_score_triage(a, b, max_crap_threshold));
+    fallow_types::sort_rows(&mut scores, |a, b| compare_file_score_triage(a, b, limit));
     scores
 }
 
@@ -2870,7 +2870,7 @@ fn compute_file_score_crap(
 
     let is_coverage_suppressed = crate::suppress::is_file_suppressed(
         &module.suppressions,
-        fallow_types::suppress::IssueKind::CoverageGaps,
+        fallow_types::suppress::Rule::UntestedFile,
     );
     let is_test_reachable = ctx.test_coverage.covers_file(node.file_id) || is_coverage_suppressed;
     let resolution = resolve_crap_coverage(

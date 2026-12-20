@@ -1642,7 +1642,10 @@ impl ModuleInfoExtractor {
         params: &FormalParameters<'_>,
     ) -> ParameterSinkBindings {
         let mut bindings = FxHashMap::default();
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return ParameterSinkBindings(bindings);
         }
         for param in &params.items {
@@ -1759,7 +1762,10 @@ impl ModuleInfoExtractor {
         program: &Program<'_>,
     ) {
         walk::walk_program(self, program);
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let mut dropped = vec![false; self.security_sinks.len()];
@@ -1809,7 +1815,10 @@ impl ModuleInfoExtractor {
     /// function declaration is hoisted, so a call before it also runs the
     /// local body.
     fn record_inert_function_declarations(&mut self, statements: &[Statement<'_>]) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         for statement in statements {
@@ -1843,7 +1852,10 @@ impl ModuleInfoExtractor {
     /// list before walking it, so a function declared above the class still
     /// resolves a typed parameter referencing that class.
     fn record_inert_class_declarations(&mut self, statements: &[Statement<'_>]) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         for statement in statements {
@@ -1878,7 +1890,10 @@ impl ModuleInfoExtractor {
     /// Record module-scope non-generic type aliases whose right-hand side is a
     /// pure scalar function type (`type Op = (n: number) => number`).
     fn record_pure_scalar_fn_type_aliases(&mut self, program: &Program<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         for statement in &program.body {

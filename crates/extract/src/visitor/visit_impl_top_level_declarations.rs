@@ -2,6 +2,7 @@
 //! bindings of a variable declarator.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl ModuleInfoExtractor {
     pub(super) fn record_top_level_declaration(&mut self, decl: &Declaration<'_>) {
@@ -116,7 +117,10 @@ impl ModuleInfoExtractor {
                 );
             let members = extract_class_members(class, is_angular, self.heritage_objects());
             self.record_factory_property_class(id);
-            if self.capture_subclass_provenance {
+            if self
+                .flags
+                .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+            {
                 self.record_binding_declaration(id.name.as_str(), id.span);
                 for member in &members {
                     if member.is_instance_returning_static
@@ -471,7 +475,10 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_subclass_member_access(&mut self, object: &Expression<'_>, member: &str) {
-        if !self.capture_subclass_provenance {
+        if !self
+            .flags
+            .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+        {
             return;
         }
         let object = unwrap_static_expr(object);
@@ -580,7 +587,7 @@ impl ModuleInfoExtractor {
         &mut self,
         declarator: &VariableDeclarator<'_>,
     ) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         for id in declarator.id.get_binding_identifiers() {
@@ -602,7 +609,7 @@ impl ModuleInfoExtractor {
         self.record_local_structural_function_from_variable_declarator(declarator, init);
         self.record_factory_return_candidate(declarator, init);
         self.record_initialized_declarator_bindings(decl, declarator, init);
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         self.record_source_returning_helper_from_variable_declarator(decl, declarator, init);

@@ -386,17 +386,8 @@ fn relative_prefix(root: &Path, dir: &Path) -> String {
 fn command_script_edge(raw: &str, span_start: u32, target_id: FileId) -> ResolvedImport {
     let span = Span::new(span_start, span_start);
     ResolvedImport {
-        info: ImportInfo {
-            source: raw.to_string(),
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span,
-            source_span: span,
-            statement_span: span,
-        },
+        info: ImportInfo::new(raw.to_string(), ImportedName::SideEffect, String::new())
+            .with_spans(span, span, span),
         target: ResolveResult::InternalModule(target_id),
     }
 }

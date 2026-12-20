@@ -91,6 +91,10 @@ pub struct GuardPolicyRule {
 pub struct GuardSeverities {
     /// Effective severity of boundary-violation findings.
     pub boundary_violation: String,
+    /// Effective severity for files outside all zones.
+    pub boundary_coverage: String,
+    /// Effective severity for calls that a zone forbids.
+    pub boundary_call_violation: String,
     /// Effective severity of policy-violation findings.
     pub policy_violation: String,
 }
@@ -128,6 +132,8 @@ mod tests {
                 }],
                 severities: GuardSeverities {
                     boundary_violation: "error".to_string(),
+                    boundary_coverage: "off".to_string(),
+                    boundary_call_violation: "warn".to_string(),
                     policy_violation: "warn".to_string(),
                 },
                 notes: vec!["Files outside every zone are unrestricted.".to_string()],

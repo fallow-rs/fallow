@@ -131,17 +131,9 @@ pub fn first_bare_run_option(cli: &Cli) -> Option<&'static str> {
     [
         (cli.production_dead_code, "--production-dead-code"),
         (cli.production_health, "--production-health"),
-        (cli.production_dupes, "--production-dupes"),
-        (!cli.only.is_empty(), "--only"),
-        (!cli.skip.is_empty(), "--skip"),
-        (cli.score, "--score"),
-        (cli.trend, "--trend"),
-        (cli.trend_from.is_some(), "--trend-from"),
-        (cli.save_snapshot.is_some(), "--save-snapshot"),
-        (cli.coverage.is_some(), "--coverage"),
-        (cli.coverage_root.is_some(), "--coverage-root"),
-        (cli.dupes_baseline.is_some(), "--dupes-baseline"),
-        (cli.health_baseline.is_some(), "--health-baseline"),
+        (cli.production_duplication, "--production-duplication"),
+        (!cli.only.is_empty(), "--only-analyses"),
+        (!cli.skip.is_empty(), "--skip-analyses"),
     ]
     .into_iter()
     .find_map(|(used, flag)| used.then_some(flag))
@@ -260,13 +252,8 @@ fn option_consumes_next(arg: &str) -> bool {
             | "--tolerance"
             | "--regression-baseline"
             | "--save-regression-baseline"
-            | "--only"
-            | "--skip"
-            | "--dupes-mode"
-            | "--dupes-threshold"
-            | "--dupes-min-tokens"
-            | "--dupes-min-lines"
-            | "--dupes-min-occurrences"
+            | "--only-analyses"
+            | "--skip-analyses"
             | "--save-snapshot"
             | "--coverage"
             | "--coverage-root"
@@ -321,7 +308,6 @@ Options:
   -w, --workspace <WORKSPACE>             Scope output to selected workspaces
       --changed-workspaces <REF>          Scope output to workspaces touched since this git ref
       --max-file-size <MB>                Skip source files larger than this many megabytes
-      --explain                           Include metric and model interpretation metadata
       --threshold <0..1>                  Minimum cosine similarity retained
       --min-lines <N>                     Minimum source lines per extracted function
       --top <N>                           Cap displayed candidates after comparison
@@ -471,7 +457,7 @@ mod tests {
                 "markdown",
                 "--ci",
                 "--baseline",
-                "--dupes",
+                "--duplication",
             ] {
                 assert!(
                     !help.contains(unsupported),
@@ -505,6 +491,7 @@ mod tests {
                     &root,
                     &matches,
                     fallow_config::OutputFormat::Human,
+                    None,
                 ),
                 Some(format!(
                     "{expected} is not valid with this `fallow similar-code` command."
@@ -523,19 +510,6 @@ mod tests {
     #[test]
     fn rejects_irrelevant_analysis_options_for_each_target() {
         for (argv, expected) in [
-            (
-                vec![
-                    "fallow",
-                    "similar-code",
-                    "review",
-                    "--candidates",
-                    "c.json",
-                    "--verdicts",
-                    "v.json",
-                    "--dupes-near",
-                ],
-                "--dupes-near",
-            ),
             (
                 vec![
                     "fallow",
@@ -569,28 +543,6 @@ mod tests {
                     "2",
                 ],
                 "--threads",
-            ),
-            (
-                vec!["fallow", "--score", "similar-code", "status"],
-                "--score",
-            ),
-            (
-                vec![
-                    "fallow",
-                    "similar-code",
-                    "status",
-                    "--dupes-ignore-symlinks",
-                ],
-                "--dupes-ignore-symlinks",
-            ),
-            (
-                vec![
-                    "fallow",
-                    "similar-code",
-                    "status",
-                    "--dupes-no-ignore-symlinks",
-                ],
-                "--dupes-no-ignore-symlinks",
             ),
             (
                 vec![

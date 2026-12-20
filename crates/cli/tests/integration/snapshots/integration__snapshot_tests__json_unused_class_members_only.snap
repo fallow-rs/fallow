@@ -4,12 +4,13 @@ expression: redact_version(&json_str)
 ---
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
-  "total_issues": 1,
+  "total_findings": 1,
   "summary": {
-    "total_issues": 1,
+    "total_findings": 1,
     "unused_files": 0,
     "unused_exports": 0,
     "unused_types": 0,
@@ -58,25 +59,22 @@ expression: redact_version(&json_str)
     "mixed_client_server_barrels": 0,
     "misplaced_directives": 0,
     "route_collisions": 0,
-    "dynamic_segment_name_conflicts": 0
+    "dynamic_segment_name_conflicts": 0,
+    "by_rule": {
+      "unused-class-member": 1
+    }
   },
-  "unused_files": [],
-  "unused_exports": [],
-  "unused_types": [],
-  "private_type_leaks": [],
-  "deprecated_exports_in_use": [],
-  "unused_dependencies": [],
-  "unused_dev_dependencies": [],
-  "unused_optional_dependencies": [],
-  "unused_enum_members": [],
-  "unused_class_members": [
+  "exit_code": 0,
+  "findings": [
     {
-      "path": "src/service.ts",
-      "parent_name": "UserService",
-      "member_name": "legacyMethod",
-      "kind": "class_method",
-      "line": 42,
-      "col": 4,
+      "rule": "unused-class-member",
+      "finding_id": "f1:unused-class-member:28311b8e2a74166f",
+      "severity": "warn",
+      "location": {
+        "path": "src/service.ts",
+        "line": 42,
+        "col": 4
+      },
       "actions": [
         {
           "type": "remove-class-member",
@@ -90,32 +88,19 @@ expression: redact_version(&json_str)
           "description": "Suppress with an inline comment above the line",
           "comment": "// fallow-ignore-next-line unused-class-member"
         }
-      ]
+      ],
+      "details": {
+        "path": "src/service.ts",
+        "parent_name": "UserService",
+        "member_name": "legacyMethod",
+        "kind": "class_method",
+        "line": 42,
+        "col": 4
+      }
     }
   ],
-  "unresolved_imports": [],
-  "unlisted_dependencies": [],
-  "unlisted_binaries": [],
-  "duplicate_exports": [],
-  "type_only_dependencies": [],
-  "test_only_dependencies": [],
-  "dev_dependencies_in_production": [],
-  "circular_dependencies": [],
-  "re_export_cycles": [],
-  "package_cycles": [],
-  "boundary_violations": [],
-  "boundary_coverage_violations": [],
-  "boundary_call_violations": [],
-  "policy_violations": [],
-  "stale_suppressions": [],
-  "unused_catalog_entries": [],
-  "empty_catalog_groups": [],
-  "unresolved_catalog_references": [],
-  "unused_dependency_overrides": [],
-  "misconfigured_dependency_overrides": [],
-  "invalid_client_exports": [],
-  "mixed_client_server_barrels": [],
-  "misplaced_directives": [],
-  "route_collisions": [],
-  "dynamic_segment_name_conflicts": []
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

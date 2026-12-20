@@ -11,15 +11,15 @@ use serde_json::Value;
     schemars(title = "fallow --format codeclimate / gitlab-codequality")
 )]
 #[serde(transparent)]
-pub struct CodeClimateOutput(pub Vec<CodeClimateIssue>);
+pub struct CodeClimateOutput(pub Vec<CodeClimateFinding>);
 
-/// Single CodeClimate-compatible issue inside [`CodeClimateOutput`].
+/// Single CodeClimate-compatible finding inside [`CodeClimateOutput`].
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct CodeClimateIssue {
+pub struct CodeClimateFinding {
     /// CodeClimate `type` discriminator; always `issue`.
     #[serde(rename = "type")]
-    pub kind: CodeClimateIssueKind,
+    pub kind: CodeClimateFindingKind,
     /// Fallow rule identifier, e.g. `fallow/unused-file`.
     pub check_name: String,
     /// Human-readable finding description.
@@ -28,7 +28,7 @@ pub struct CodeClimateIssue {
     pub categories: Vec<String>,
     /// CodeClimate severity mapped from the configured rule severity.
     pub severity: CodeClimateSeverity,
-    /// Stable finding fingerprint GitLab uses to track issues across pushes.
+    /// Stable finding fingerprint GitLab uses to track findings across pushes.
     pub fingerprint: String,
     /// File and inclusive line range of the finding.
     pub location: CodeClimateLocation,
@@ -44,13 +44,6 @@ pub struct CodeClimateIssue {
     /// output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
-    /// The fingerprint an older Fallow version gave this issue, when it is
-    /// different from `fingerprint`. Never serialized: the CodeClimate wire
-    /// shape does not change. The review layer uses it for one release to
-    /// match review threads that carry the older marker.
-    #[serde(skip)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    pub legacy_fingerprint: Option<String>,
     /// Audit facts that an inline review comment shows. Never serialized:
     /// the CodeClimate wire shape does not change.
     #[serde(skip)]
@@ -58,13 +51,14 @@ pub struct CodeClimateIssue {
     pub audit: Option<crate::AuditReviewContext>,
 }
 
-/// Discriminator value for [`CodeClimateIssue::kind`].
+/// Discriminator value for [`CodeClimateFinding::kind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
-pub enum CodeClimateIssueKind {
+pub enum CodeClimateFindingKind {
     /// The only valid CodeClimate type today.
-    Issue,
+    #[serde(rename = "issue")]
+    Finding,
 }
 
 /// CodeClimate severity scale.
@@ -86,7 +80,7 @@ pub enum CodeClimateSeverity {
     Blocker,
 }
 
-/// Location block inside [`CodeClimateIssue::location`].
+/// Location block inside [`CodeClimateFinding::location`].
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CodeClimateLocation {
@@ -108,13 +102,13 @@ pub struct CodeClimateLines {
     pub end: Option<u32>,
 }
 
-/// Fields needed to build one CodeClimate issue.
+/// Fields needed to build one CodeClimate finding.
 ///
 /// Callers decide what should be reported. This crate owns how that decision is
 /// shaped into the stable CodeClimate / GitLab Code Quality wire contract.
 #[derive(Debug, Clone, Copy)]
-pub struct CodeClimateIssueInput<'a> {
-    /// Fallow rule identifier for the issue's `check_name`.
+pub struct CodeClimateFindingInput<'a> {
+    /// Fallow rule identifier for the finding's `check_name`.
     pub check_name: &'a str,
     /// Human-readable finding description.
     pub description: &'a str,
@@ -149,11 +143,11 @@ pub fn codeclimate_fingerprint_hash(parts: &[&str]) -> String {
     fallow_types::identity::fnv1a64_parts(parts)
 }
 
-/// Build a single CodeClimate issue from a stable contract descriptor.
+/// Build a single CodeClimate finding from a stable contract descriptor.
 #[must_use]
-pub fn build_codeclimate_issue(input: CodeClimateIssueInput<'_>) -> CodeClimateIssue {
-    CodeClimateIssue {
-        kind: CodeClimateIssueKind::Issue,
+pub fn build_codeclimate_finding(input: CodeClimateFindingInput<'_>) -> CodeClimateFinding {
+    CodeClimateFinding {
+        kind: CodeClimateFindingKind::Finding,
         check_name: input.check_name.to_string(),
         description: input.description.to_string(),
         categories: vec![input.category.to_string()],
@@ -169,43 +163,42 @@ pub fn build_codeclimate_issue(input: CodeClimateIssueInput<'_>) -> CodeClimateI
         other_locations: Vec::new(),
         owner: None,
         group: None,
-        legacy_fingerprint: None,
         audit: None,
     }
 }
 
-/// Serialize typed CodeClimate issues to the wire-shape JSON array.
+/// Serialize typed CodeClimate findings to the wire-shape JSON array.
 ///
-/// Infallible: `CodeClimateIssue` contains only strings, integers, arrays, and
+/// Infallible: `CodeClimateFinding` contains only strings, integers, arrays, and
 /// enums serialized as fixed strings.
 ///
 /// # Panics
 ///
-/// Does not panic in practice: every `CodeClimateIssue` field serializes
+/// Does not panic in practice: every `CodeClimateFinding` field serializes
 /// infallibly.
 #[must_use]
 #[expect(
     clippy::expect_used,
-    reason = "CodeClimateIssue contains only infallibly serializable fields"
+    reason = "CodeClimateFinding contains only infallibly serializable fields"
 )]
-pub fn codeclimate_issues_to_value(issues: &[CodeClimateIssue]) -> Value {
-    serde_json::to_value(issues).expect("CodeClimateIssue serializes infallibly")
+pub fn codeclimate_findings_to_value(cc_rows: &[CodeClimateFinding]) -> Value {
+    serde_json::to_value(cc_rows).expect("CodeClimateFinding serializes infallibly")
 }
 
-/// Add a top-level grouped property to each typed CodeClimate issue.
+/// Add a top-level grouped property to each typed CodeClimate finding.
 ///
 /// Grouped CLI outputs use this to attach `owner` or `group` while keeping the
-/// issue array shape and path lookup contract in `fallow-output`.
-pub fn annotate_codeclimate_issues(
-    issues: &mut [CodeClimateIssue],
+/// finding array shape and path lookup contract in `fallow-output`.
+pub fn annotate_codeclimate_findings(
+    cc_rows: &mut [CodeClimateFinding],
     field: CodeClimateAnnotationField,
     mut value_for_path: impl FnMut(&str) -> String,
 ) {
-    for issue in issues {
-        let value = value_for_path(&issue.location.path);
+    for cc_row in cc_rows {
+        let value = value_for_path(&cc_row.location.path);
         match field {
-            CodeClimateAnnotationField::Owner => issue.owner = Some(value),
-            CodeClimateAnnotationField::Group => issue.group = Some(value),
+            CodeClimateAnnotationField::Owner => cc_row.owner = Some(value),
+            CodeClimateAnnotationField::Group => cc_row.group = Some(value),
         }
     }
 }
@@ -215,8 +208,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codeclimate_issue_serializes_spec_shape() {
-        let issue = build_codeclimate_issue(CodeClimateIssueInput {
+    fn codeclimate_finding_serializes_spec_shape() {
+        let cc_row = build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/test",
             description: "description",
             category: "Bug Risk",
@@ -226,7 +219,7 @@ mod tests {
             begin_line: Some(7),
         });
 
-        let value = serde_json::to_value(issue).expect("CodeClimate issue serializes");
+        let value = serde_json::to_value(cc_row).expect("CodeClimate finding serializes");
         assert_eq!(value["type"], "issue");
         assert_eq!(value["severity"], "major");
         assert_eq!(value["location"]["lines"]["begin"], 7);
@@ -235,14 +228,14 @@ mod tests {
     }
 
     #[test]
-    fn codeclimate_issues_to_value_serializes_bare_array() {
-        let value = codeclimate_issues_to_value(&[]);
+    fn codeclimate_findings_to_value_serializes_bare_array() {
+        let value = codeclimate_findings_to_value(&[]);
         assert!(value.is_array());
     }
 
     #[test]
-    fn build_codeclimate_issue_defaults_missing_line_to_one() {
-        let issue = build_codeclimate_issue(CodeClimateIssueInput {
+    fn build_codeclimate_finding_defaults_missing_line_to_one() {
+        let cc_row = build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/test",
             description: "description",
             category: "Bug Risk",
@@ -252,7 +245,7 @@ mod tests {
             begin_line: None,
         });
 
-        assert_eq!(issue.location.lines.begin, 1);
+        assert_eq!(cc_row.location.lines.begin, 1);
     }
 
     /// Pins exact digests. CI review threads and CodeClimate consumers match on
@@ -280,8 +273,8 @@ mod tests {
     }
 
     #[test]
-    fn annotate_codeclimate_issues_adds_owner_from_location_path() {
-        let mut issues = vec![build_codeclimate_issue(CodeClimateIssueInput {
+    fn annotate_codeclimate_findings_adds_owner_from_location_path() {
+        let mut cc_rows = vec![build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/test",
             description: "description",
             category: "Bug Risk",
@@ -291,17 +284,17 @@ mod tests {
             begin_line: Some(3),
         })];
 
-        annotate_codeclimate_issues(&mut issues, CodeClimateAnnotationField::Owner, |path| {
+        annotate_codeclimate_findings(&mut cc_rows, CodeClimateAnnotationField::Owner, |path| {
             format!("team:{path}")
         });
-        let value = codeclimate_issues_to_value(&issues);
+        let value = codeclimate_findings_to_value(&cc_rows);
 
         assert_eq!(value[0]["owner"], "team:src/app.ts");
     }
 
     #[test]
-    fn annotate_codeclimate_issues_adds_group_from_location_path() {
-        let mut issues = vec![build_codeclimate_issue(CodeClimateIssueInput {
+    fn annotate_codeclimate_findings_adds_group_from_location_path() {
+        let mut cc_rows = vec![build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/test",
             description: "description",
             category: "Bug Risk",
@@ -311,10 +304,10 @@ mod tests {
             begin_line: Some(3),
         })];
 
-        annotate_codeclimate_issues(&mut issues, CodeClimateAnnotationField::Group, |path| {
+        annotate_codeclimate_findings(&mut cc_rows, CodeClimateAnnotationField::Group, |path| {
             format!("group:{path}")
         });
-        let value = codeclimate_issues_to_value(&issues);
+        let value = codeclimate_findings_to_value(&cc_rows);
 
         assert_eq!(value[0]["group"], "group:src/app.ts");
         assert!(value[0].get("owner").is_none());

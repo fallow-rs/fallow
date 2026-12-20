@@ -351,7 +351,7 @@ impl ProjectExportSizes {
                 module
                     .exports
                     .iter()
-                    .filter(|export| !export.is_type_only)
+                    .filter(|export| !export.is_type_only())
                     .count()
             } else {
                 0
@@ -1010,7 +1010,7 @@ fn seed_direct_bindings(
     for module in modules {
         let seed_type_fallback = type_fallback_modules.contains(&module.file_id);
         for (slot, export) in module.exports.iter().enumerate() {
-            let lane = if export.is_type_only {
+            let lane = if export.is_type_only() {
                 ResolutionLane::Type
             } else {
                 ResolutionLane::Value
@@ -1327,19 +1327,7 @@ mod tests {
     use fallow_types::extract::{ExportInfo, ReExportInfo, VisibilityTag};
 
     fn value_export(name: &str) -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::default(),
-            members: Vec::new(),
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named(name.to_string(), false, oxc_span::Span::default())
     }
 
     fn re_export(source: FileId, imported: &str, exported: &str) -> ResolvedReExport {
@@ -1490,7 +1478,7 @@ mod tests {
     #[test]
     fn declaration_merge_groups_survive_graph_cache_roundtrip() {
         let mut interface = value_export("Merged");
-        interface.is_type_only = true;
+        interface.set_type_only(true);
         interface.span = oxc_span::Span::new(0, 6);
         let mut namespace = value_export("Merged");
         namespace.span = oxc_span::Span::new(10, 16);
@@ -1603,7 +1591,7 @@ mod tests {
     #[test]
     fn a_real_type_declaration_wins_over_a_value_type_fallback() {
         let mut interface = value_export("User");
-        interface.is_type_only = true;
+        interface.set_type_only(true);
         let modules = vec![
             module(
                 0,
@@ -1646,7 +1634,7 @@ mod tests {
     fn colliding_real_type_declarations_stay_ambiguous() {
         let type_export = |name: &str| {
             let mut export = value_export(name);
-            export.is_type_only = true;
+            export.set_type_only(true);
             export
         };
         let modules = vec![

@@ -1,17 +1,34 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
+assertion_line: 3163
 expression: json_str
 ---
 [
   {
     "type": "issue",
-    "check_name": "fallow/high-complexity",
-    "description": "'processData' has cyclomatic complexity 25 (threshold: 20) and cognitive complexity 30 (threshold: 15)",
+    "check_name": "fallow/high-cyclomatic-complexity",
+    "description": "'processData' has cyclomatic complexity 25 (threshold: 20)",
     "categories": [
       "Complexity"
     ],
     "severity": "major",
-    "fingerprint": "d4ee093a5fdb5d49",
+    "fingerprint": "59b88a1f5ecc2e2a",
+    "location": {
+      "path": "src/complex.ts",
+      "lines": {
+        "begin": 42
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/high-cognitive-complexity",
+    "description": "'processData' has cognitive complexity 30 (threshold: 15)",
+    "categories": [
+      "Complexity"
+    ],
+    "severity": "major",
+    "fingerprint": "4f086cab76f7b078",
     "location": {
       "path": "src/complex.ts",
       "lines": {

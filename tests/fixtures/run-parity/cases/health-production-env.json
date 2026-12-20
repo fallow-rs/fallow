@@ -8,8 +8,10 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "check_health",
-      "params": {}
+      "tool": "analyze",
+      "params": {
+        "kind": "health"
+      }
     },
     "cli": {
       "argv": [
@@ -21,7 +23,10 @@
       "entry": "health"
     },
     "node": {
-      "function": "computeHealth"
+      "function": "analyze",
+      "options": {
+        "kind": "health"
+      }
     },
     "lsp": {
       "initializationOptions": {}

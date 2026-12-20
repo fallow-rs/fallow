@@ -697,7 +697,7 @@ fn value_imports_credit_export_declare_value_declarations() {
     .expect("main.ts");
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.force_include_entry_exports();
     let results = crate::run(&config).expect("analysis should succeed");
 
     let mut unused_exports: Vec<&str> = results

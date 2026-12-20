@@ -466,3 +466,28 @@ fn fast_string_and_comment_skippers_handle_edge_cases() {
     // Escaped CRLF continues a string so brackets inside stay hidden.
     assert_eq!(depth_of("const s = \"a\\\r\n(((\" + (1)"), 1);
 }
+
+/// A `.js` or `.ts` file whose code view treats `/*` inside JSX text as a
+/// comment still nests deeply in JSX mode. `parse_bounded_for_file` must
+/// refuse it before an external caller (such as the duplication tokenizer)
+/// runs a JSX retry parse, and `parse_source_to_module` must not overflow.
+#[test]
+fn parse_bounded_for_file_refuses_deep_jsx_hidden_behind_comment_opener() {
+    let source = format!(
+        "const a = <b>/*</b>;\nexport const x = {}1;\n// */\n",
+        "(".repeat(200_000)
+    );
+    for path in [Path::new("src/deep.js"), Path::new("src/deep.ts")] {
+        assert!(
+            parse_bounded_for_file(path, &source, || ()).is_none(),
+            "parse_bounded_for_file must refuse deep JSX in {}",
+            path.display()
+        );
+        let module = crate::parse_source_to_module(FileId(0), path, &source, 0, false);
+        assert!(
+            module.exports.is_empty(),
+            "parse_source_to_module must not overflow or extract hidden JSX in {}",
+            path.display()
+        );
+    }
+}

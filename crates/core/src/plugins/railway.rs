@@ -37,9 +37,10 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     discovery_hidden_dirs: HIDDEN_DIRS,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
         // The config lives in `.railway/`, so the project directory is the
         // parent of that directory.
@@ -48,7 +49,7 @@ define_plugin! {
             .and_then(Path::parent)
             .unwrap_or(root);
         let local_repositories = local_repositories(project_dir, root);
-        let services = config_parser::extract_from_source(source, config_path, |program| {
+        let services = ast.read(|program| {
             Some(collect_services(program, &local_repositories))
         })
         .unwrap_or_default();
@@ -377,9 +378,11 @@ mod tests {
 
     fn services(source: &str, local: &[&str]) -> Vec<ServiceCommands> {
         let local: Vec<String> = local.iter().map(|repo| (*repo).to_string()).collect();
-        config_parser::extract_from_source(source, Path::new(".railway/railway.ts"), |program| {
-            Some(collect_services(program, &local))
-        })
+        crate::plugins::config_parser::ParsedConfigAst::with(
+            source,
+            Path::new(".railway/railway.ts"),
+            |ast| ast.read(|program| Some(collect_services(program, &local))),
+        )
         .unwrap_or_default()
     }
 

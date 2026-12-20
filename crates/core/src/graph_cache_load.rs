@@ -21,7 +21,7 @@ pub fn try_load_analysis_graph_cache(
     entry_points: &TimedEntryPoints,
     modules: &[extract::ModuleInfo],
 ) -> Result<GraphCacheHit, Option<CacheRejection>> {
-    if input.config.no_cache {
+    if input.config.no_cache() {
         return Err(None);
     }
 
@@ -63,6 +63,7 @@ pub fn try_load_analysis_graph_cache(
             &mut graph,
             &input.config.root,
         );
+        graph.set_no_discovered_symlinks(!input.discovered_symlinks.has_symlinks());
 
         return Ok(GraphCacheHit {
             graph,

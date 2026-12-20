@@ -31,7 +31,11 @@ impl WorkspaceOwners {
     }
 
     /// The owner of the deepest root that is `path` or an ancestor of `path`.
+    ///
+    /// Workspace filters call this function for each path they check. Inlining
+    /// adds about 250 KB to the Linux musl release binary.
     #[must_use]
+    #[inline(never)]
     pub fn owner_of(&self, path: &Path) -> Option<usize> {
         path.ancestors()
             .find_map(|dir| self.index_by_root.get(dir).copied())

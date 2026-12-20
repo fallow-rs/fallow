@@ -10,19 +10,15 @@
 //! dismisses exactly the candidate the user looked at. A file-level action
 //! follows, clearly labeled, deduped to one per kind.
 
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes is a std HashMap"
-)]
-use std::collections::HashMap;
 use std::path::Path;
 
 use ls_types::*;
 use rustc_hash::FxHashSet;
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_api::editor_results::SecurityFindingKind;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+use crate::editor::editor_results::SecurityFindingKind;
 
+use super::line_suppression::{Suppression, cursor_covers, insert_comment, suppress_next_line};
 use crate::diagnostics::security::{security_diagnostic, security_label, security_token};
 use crate::position::PositionMapper;
 
@@ -74,7 +70,7 @@ pub fn build_suppress_security_actions(
         file_lines,
     } = input;
     let mut actions = Vec::new();
-    let mut file_level_tokens: FxHashSet<&'static str> = FxHashSet::default();
+    let mut file_level_tokens: FxHashSet<&str> = FxHashSet::default();
     let mut position_mapper = PositionMapper::default();
 
     for finding in &results.security_findings {
@@ -83,7 +79,7 @@ pub fn build_suppress_security_actions(
         }
 
         let finding_line = finding.line.saturating_sub(1);
-        if finding_line < cursor_range.start.line || finding_line > cursor_range.end.line {
+        if !cursor_covers(cursor_range, finding_line) {
             continue;
         }
 
@@ -94,7 +90,7 @@ pub fn build_suppress_security_actions(
             continue;
         };
 
-        let token = security_token(finding.kind);
+        let token = security_token(finding);
         let label = security_label(finding);
         let linked = security_diagnostic(finding, &mut position_mapper);
 
@@ -102,32 +98,29 @@ pub fn build_suppress_security_actions(
         // line-level suppression). Match the anchor's indentation so the
         // inserted comment sits flush with the code it suppresses.
         if matches!(finding.kind, SecurityFindingKind::TaintedSink) {
-            let indent: String = line_content
-                .chars()
-                .take_while(|c| c.is_whitespace())
-                .collect();
-            actions.push(suppress_action(
-                format!("Dismiss this security candidate on this line ({label})"),
+            actions.push(suppress_next_line(
                 uri,
-                insert_before(
-                    finding_line,
-                    format!("{indent}// fallow-ignore-next-line {token}\n"),
-                ),
-                linked.clone(),
+                finding_line,
+                line_content,
+                token,
+                Suppression {
+                    title: format!("Dismiss this security candidate on this line ({label})"),
+                    diagnostic: linked.clone(),
+                },
             ));
         }
 
-        // File-level: one per distinct kind, inserted at the top of the file.
+        // File-level: one per distinct rule, inserted at the top of the file.
         // Both kinds honor file-level suppression.
         if file_level_tokens.insert(token) {
-            actions.push(suppress_action(
-                format!("Dismiss this security candidate type in this file ({label})"),
+            actions.push(insert_comment(
                 uri,
-                insert_before(
-                    file_comment_line(file_lines),
-                    format!("// fallow-ignore-file {token}\n"),
-                ),
-                linked,
+                file_comment_line(file_lines),
+                format!("// fallow-ignore-file {token}\n"),
+                Suppression {
+                    title: format!("Dismiss this security candidate type in this file ({label})"),
+                    diagnostic: linked,
+                },
             ));
         }
     }
@@ -162,48 +155,12 @@ fn file_comment_line(file_lines: &[&str]) -> u32 {
     )
 }
 
-/// A zero-width insertion `TextEdit` at the start of `line`.
-fn insert_before(line: u32, new_text: String) -> TextEdit {
-    TextEdit {
-        range: Range {
-            start: Position { line, character: 0 },
-            end: Position { line, character: 0 },
-        },
-        new_text,
-    }
-}
-
-/// Wrap a single insertion edit + its linked diagnostic into a quick-fix action.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes is a std HashMap"
-)]
-fn suppress_action(
-    title: String,
-    uri: &Uri,
-    edit: TextEdit,
-    linked: Diagnostic,
-) -> CodeActionOrCommand {
-    let mut changes = HashMap::new();
-    changes.insert(uri.clone(), vec![edit]);
-    CodeActionOrCommand::CodeAction(CodeAction {
-        title,
-        kind: Some(CodeActionKind::QUICKFIX),
-        edit: Some(WorkspaceEdit {
-            changes: Some(changes),
-            ..Default::default()
-        }),
-        diagnostics: Some(vec![linked]),
-        ..Default::default()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use fallow_api::editor_results::{SecurityFinding, SecurityFindingKind, SecuritySeverity};
+    use crate::editor::editor_results::{SecurityFinding, SecurityFindingKind, SecuritySeverity};
 
     fn test_root() -> PathBuf {
         if cfg!(windows) {
@@ -219,7 +176,7 @@ mod tests {
             stable_finding_id: None,
             stable_group_id: None,
             stable_id_input: None,
-            candidate: fallow_api::editor_results::SecurityCandidate::default(),
+            candidate: crate::editor::editor_results::SecurityCandidate::default(),
             taint_flow: None,
             attack_surface: None,
             kind: SecurityFindingKind::TaintedSink,
@@ -246,7 +203,7 @@ mod tests {
             stable_finding_id: None,
             stable_group_id: None,
             stable_id_input: None,
-            candidate: fallow_api::editor_results::SecurityCandidate::default(),
+            candidate: crate::editor::editor_results::SecurityCandidate::default(),
             taint_flow: None,
             attack_surface: None,
             kind: SecurityFindingKind::ClientServerLeak,
@@ -317,11 +274,11 @@ mod tests {
         // Indentation is matched on the line-level insert.
         assert_eq!(
             first_edit_text(&actions[0]),
-            "  // fallow-ignore-next-line security-sink\n"
+            "  // fallow-ignore-next-line dangerous-html\n"
         );
         assert_eq!(
             first_edit_text(&actions[1]),
-            "// fallow-ignore-file security-sink\n"
+            "// fallow-ignore-file dangerous-html\n"
         );
     }
 
@@ -428,7 +385,7 @@ mod tests {
         assert!(!titles.iter().any(|t| t.contains("on this line")));
         assert_eq!(
             first_edit_text(&actions[0]),
-            "// fallow-ignore-file security-client-server-leak\n"
+            "// fallow-ignore-file client-server-leak\n"
         );
     }
 
@@ -461,7 +418,7 @@ mod tests {
             .as_ref()
             .and_then(|e| e.changes.as_ref())
             .expect("edit has changes")[&uri][0];
-        assert_eq!(edit.new_text, "// fallow-ignore-file security-sink\n");
+        assert_eq!(edit.new_text, "// fallow-ignore-file dangerous-html\n");
         assert_eq!(
             edit.range.start,
             Position {

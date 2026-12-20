@@ -30,6 +30,8 @@
 
 use std::path::Path;
 
+use super::workspace_index::WorkspaceRootIndex;
+
 /// File extensions Next.js can treat as a route file. Covers the default
 /// `pageExtensions` (`js`/`jsx`/`ts`/`tsx`), the module variants, and the
 /// content extensions `mdx`/`md`.
@@ -217,18 +219,34 @@ fn join_url(parts: &[&str]) -> String {
 /// marker segment (`(.)` / `(..)` / `(...)`, which intentionally shadows another
 /// URL and so must never be reported as a collision).
 #[must_use]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "convenience slice entry point kept for unit tests alongside indexed lookup"
+    )
+)]
 pub fn classify_route_file<'a>(path: &'a Path, pkg_roots: &[&Path]) -> Option<ClassifiedRoute<'a>> {
-    // Most files are no route file. The file name test is cheap, and the
-    // package root lookup in `app_router_path` walks every root.
-    classify_filename(path.file_name()?.to_str()?)?;
+    let index = WorkspaceRootIndex::from_roots(pkg_roots.iter().copied());
+    classify_route_file_with_index(path, &index)
+}
+
+/// Like [`classify_route_file`], using a prebuilt [`WorkspaceRootIndex`] so
+/// monorepo scans resolve each file's package root in `O(path depth)` probes.
+#[must_use]
+pub(super) fn classify_route_file_with_index<'a>(
+    path: &'a Path,
+    pkg_roots: &WorkspaceRootIndex<'_>,
+) -> Option<ClassifiedRoute<'a>> {
+    // Most files are no route file. The file name test is cheap, so reject
+    // non-route names before probing package root ancestors.
+    let role = classify_filename(path.file_name()?.to_str()?)?;
     let AppRouterPath {
         pkg_root,
         app_root_suffix,
         comps,
         first_seg_idx,
     } = app_router_path(path, pkg_roots)?;
-    let filename = *comps.last()?;
-    let role = classify_filename(filename)?;
 
     // Directory segments strictly between the app-root and the filename.
     let dir_segments = &comps[first_seg_idx..comps.len() - 1];
@@ -266,13 +284,9 @@ struct AppRouterPath<'a, 'r> {
 /// file name below such a dir.
 fn app_router_path<'a, 'r>(
     path: &'a Path,
-    pkg_roots: &[&'r Path],
+    pkg_roots: &WorkspaceRootIndex<'r>,
 ) -> Option<AppRouterPath<'a, 'r>> {
-    let pkg_root = pkg_roots
-        .iter()
-        .copied()
-        .filter(|root| path.starts_with(root))
-        .max_by_key(|root| root.components().count())?;
+    let pkg_root = pkg_roots.deepest_ancestor(path)?;
 
     let rel = path.strip_prefix(pkg_root).ok()?;
     let comps: Vec<&str> = rel
@@ -311,7 +325,24 @@ const ENTRY_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx"];
 /// `<pkgRoot>/src/app`. The compiler matches only the file name, so a file
 /// under a private `_folder` segment is an entry file too.
 #[must_use]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "convenience slice entry point kept for unit tests alongside indexed lookup"
+    )
+)]
 pub fn app_router_entry_stem<'a>(path: &'a Path, pkg_roots: &[&Path]) -> Option<&'a str> {
+    let index = WorkspaceRootIndex::from_roots(pkg_roots.iter().copied());
+    app_router_entry_stem_with_index(path, &index)
+}
+
+/// Like [`app_router_entry_stem`], using a prebuilt [`WorkspaceRootIndex`].
+#[must_use]
+pub(super) fn app_router_entry_stem_with_index<'a>(
+    path: &'a Path,
+    pkg_roots: &WorkspaceRootIndex<'_>,
+) -> Option<&'a str> {
     let (stem, ext) = path.file_name()?.to_str()?.rsplit_once('.')?;
     if !(ENTRY_STEMS.contains(&stem) && ENTRY_EXTENSIONS.contains(&ext)) {
         return None;

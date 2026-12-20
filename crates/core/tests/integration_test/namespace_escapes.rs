@@ -204,7 +204,9 @@ fn entry_re_export_is_reported_only_when_entry_exports_are_checked() {
 
     let mut config = create_config(root.clone());
     config.rules.namespace_escapes = Severity::Warn;
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
     assert_eq!(
         escapes(&root, &results),

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use clap::Parser;
-use fallow_api::mutation::MutantTimeCap;
+use fallow_mutation_runner::mutation::MutantTimeCap;
 
 use super::*;
 

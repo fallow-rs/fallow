@@ -20,13 +20,13 @@ use fallow_config::{
 /// - each `circularDependencies.allow` entry that matched no cycle;
 /// - each `ignoreExports` file glob that matched no file, and each
 ///   `ignoreExports` name that no file of its glob declares;
-/// - each `duplicates.ignore` and `health.ignore` glob that matched no file;
+/// - each `duplication.ignore` and `health.ignore` glob that matched no file;
 /// - each `overrides` rule that cannot change a result of this config;
 /// - each `overrides[].files` glob that matched no project file.
 ///
 /// The `ignoreDependencies` entries need `reports_dependencies`. A surface
 /// passes `reports_dependencies = false` when its run does not report
-/// dependency findings (an issue-type filter without the dependency types, or
+/// dependency findings (a rule filter without the dependency types, or
 /// a file scope), because a dependency entry is then not relevant to what the
 /// run shows. A `--production` run checks fewer files and dependency
 /// sections, so it reports no redundant entry (issue #3824), no unmatched
@@ -53,13 +53,16 @@ pub fn config_pattern_diagnostics(
     config: &ResolvedConfig,
     reports_dependencies: bool,
 ) -> Vec<WorkspaceDiagnostic> {
+    if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
+        return Vec::new();
+    }
     let dependencies_reported = reports_dependencies && dependency_rules_on(&config.rules);
     let dependency_globs = if dependencies_reported {
         config.ignore_dependencies.unmatched_globs()
     } else {
         Vec::new()
     };
-    let checks_redundancy = !config.production;
+    let checks_redundancy = !config.production();
     let redundant_dependencies = if dependencies_reported && checks_redundancy {
         config.ignore_dependencies.redundant_entries()
     } else {
@@ -143,7 +146,7 @@ pub fn config_pattern_diagnostics(
         .collect()
 }
 
-/// The `ignoreExports`, `duplicates.ignore` and `health.ignore` entries that
+/// The `ignoreExports`, `duplication.ignore` and `health.ignore` entries that
 /// matched no file or export of the latest dead-code pass, in that order and
 /// in config order per setting (issue #5167).
 fn unmatched_ignore_list_kinds(config: &ResolvedConfig) -> Vec<WorkspaceDiagnosticKind> {
@@ -174,11 +177,11 @@ fn unmatched_ignore_list_kinds(config: &ResolvedConfig) -> Vec<WorkspaceDiagnost
             export: name.export.to_owned(),
         });
     let duplicates = effect
-        .duplicates_ignore
-        .ineffective(&config.duplicates.ignore)
+        .duplication_ignore
+        .ineffective(&config.duplication.ignore)
         .into_iter()
         .map(
-            |pattern| WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched {
+            |pattern| WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched {
                 pattern: pattern.clone(),
             },
         );

@@ -3,6 +3,7 @@
 //! The drift gate compares normalized derived schemas to the committed file.
 
 use super::*;
+use fallow_engine::duplication::EngineCloneMetadata;
 
 const BACKWARDS_COMPATIBILITY_DOC: &str =
     include_str!("../../../../../docs/backwards-compatibility.md");
@@ -13,9 +14,13 @@ const BACKWARDS_COMPATIBILITY_DOC: &str =
 #[test]
 fn committed_similar_code_snapshot_schema_matches_the_derive() {
     assert_eq!(
-        fallow_api::schemas::similar_code_snapshot_schema().to_string(),
+        serde_json::from_str::<Value>(include_str!(
+            "../../../../mcp/similar-code-snapshot-schema.json"
+        ))
+        .expect("MCP snapshot schema")
+        .to_string(),
         fallow_output::SimilarCodeCandidateSnapshot::json_schema().to_string(),
-        "crates/api/similar-code-snapshot-schema.json is stale. Regenerate it with \
+        "crates/mcp/similar-code-snapshot-schema.json is stale. Regenerate it with \
              `npm run generate:contracts`."
     );
 }
@@ -123,6 +128,7 @@ fn derived_definitions_for_drift() -> Map<String, Value> {
         .expect("audit wire augmentation must succeed in drift checks");
     rewrite_fallow_output_definition(&mut out)
         .expect("FallowOutput postprocess must succeed in drift checks");
+    wire::project(&mut out).expect("wire projection");
     out
 }
 
@@ -158,8 +164,8 @@ fn envelope_schema_versions_are_exact_and_independent() {
         ),
         ("HealthSchemaVersion", fallow_output::HEALTH_SCHEMA_VERSION),
         (
-            "DupesSectionSchemaVersion",
-            fallow_output::DUPES_SCHEMA_VERSION,
+            "DuplicationSectionSchemaVersion",
+            fallow_output::DUPLICATION_SCHEMA_VERSION,
         ),
         ("DoctorSchemaVersion", fallow_output::DOCTOR_SCHEMA_VERSION),
         (
@@ -180,32 +186,16 @@ fn envelope_schema_versions_are_exact_and_independent() {
         );
     }
     assert_eq!(
-        derived
-            .get("DupesSchemaVersion")
-            .and_then(|schema| schema.get("enum")),
-        Some(&serde_json::json!([
-            fallow_output::DUPES_PROGRAMMATIC_SCHEMA_VERSION,
-            fallow_output::DUPES_SCHEMA_VERSION,
-        ])),
-        "DupesSchemaVersion must cover its CLI and programmatic lineages"
+        derived["DuplicationSchemaVersion"]["const"],
+        fallow_output::DUPLICATION_SCHEMA_VERSION
     );
-    let current_string_versions = [
-        ("CoverageAnalyzeSchemaVersion", "4"),
-        ("CrossRepoImpactSchemaVersion", "2"),
-        ("ImpactReportSchemaVersion", "2"),
-        ("SecuritySchemaVersion", "8"),
-    ];
-    for (name, version) in current_string_versions {
-        assert!(
-            derived
-                .get(name)
-                .and_then(|schema| schema.get("oneOf"))
-                .and_then(Value::as_array)
-                .is_some_and(|variants| variants.iter().any(|variant| {
-                    variant.get("const").and_then(Value::as_str) == Some(version)
-                })),
-            "{name} must include current version {version}"
-        );
+    for name in [
+        "CoverageAnalyzeSchemaVersion",
+        "CrossRepoImpactSchemaVersion",
+        "ImpactReportSchemaVersion",
+        "SecuritySchemaVersion",
+    ] {
+        assert_eq!(derived[name]["const"], 1);
     }
     for &(envelope, version_type) in super::version_refs::ENVELOPE_VERSION_REFS {
         let expected_ref = format!("#/definitions/{version_type}");
@@ -229,6 +219,7 @@ fn envelope_schema_versions_are_exact_and_independent() {
 
 /// Each `FallowOutput` variant and the type that it wraps.
 const REGISTERED_VARIANTS: &[(&str, &str)] = &[
+    ("Fix", "FixJsonOutput"),
     ("Audit", "AuditOutput"),
     ("Explain", "ExplainOutput"),
     ("Inspect", "InspectOutput"),
@@ -238,10 +229,11 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
     ("ReviewReconcile", "ReviewReconcileOutput"),
     ("CoverageSetup", "CoverageSetupOutput"),
     ("CoverageAnalyze", "CoverageAnalyzeOutput"),
+    ("ProjectInfo", "ProjectInfoOutput"),
     ("ListBoundaries", "ListBoundariesOutput"),
     ("Workspaces", "WorkspacesOutput"),
     ("Health", "HealthOutput"),
-    ("Dupes", "DupesOutput"),
+    ("Duplication", "DuplicationOutput"),
     ("CheckGrouped", "CheckGroupedOutput"),
     ("ArchitectureGrouped", "ArchitectureGroupedOutput"),
     ("Impact", "ImpactOutput"),
@@ -279,8 +271,9 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
     dead_code,
     reason = "compile-time exhaustiveness guard for the REGISTERED_VARIANTS list; never called at runtime"
 )]
-fn variant_count_is_locked(value: &FallowOutput) -> &'static str {
+fn variant_count_is_locked(value: &FallowOutput<EngineCloneMetadata>) -> &'static str {
     match value {
+        FallowOutput::Fix(_) => "Fix",
         FallowOutput::Audit(_) => "Audit",
         FallowOutput::Explain(_) => "Explain",
         FallowOutput::Inspect(_) => "Inspect",
@@ -290,10 +283,11 @@ fn variant_count_is_locked(value: &FallowOutput) -> &'static str {
         FallowOutput::ReviewReconcile(_) => "ReviewReconcile",
         FallowOutput::CoverageSetup(_) => "CoverageSetup",
         FallowOutput::CoverageAnalyze(_) => "CoverageAnalyze",
+        FallowOutput::ProjectInfo(_) => "ProjectInfo",
         FallowOutput::ListBoundaries(_) => "ListBoundaries",
         FallowOutput::Workspaces(_) => "Workspaces",
         FallowOutput::Health(_) => "Health",
-        FallowOutput::Dupes(_) => "Dupes",
+        FallowOutput::Duplication(_) => "Duplication",
         FallowOutput::CheckGrouped(_) => "CheckGrouped",
         FallowOutput::ArchitectureGrouped(_) => "ArchitectureGrouped",
         FallowOutput::Impact(_) => "Impact",
@@ -638,7 +632,7 @@ fn committed_definitions_match_derived_property_keys() {
     }
     assert!(
         failures.is_empty(),
-        "schema drift detected ({} issue{}):\n\n  - {}\n\nRegenerate the in-scope `definitions` blocks with:\n    cargo run -p fallow-cli --features schema-emit --bin fallow-schema-emit > /tmp/emitted-schema.json\nthen reconcile the relevant entries in `docs/output-schema.json` against the derived shape, or update the Rust source if the schema change was the intended source of truth.",
+        "schema drift detected ({} finding{}):\n\n  - {}\n\nRegenerate the in-scope `definitions` blocks with:\n    cargo run -p fallow-cli --features schema-emit --bin fallow-schema-emit > /tmp/emitted-schema.json\nthen reconcile the relevant entries in `docs/output-schema.json` against the derived shape, or update the Rust source if the schema change was the intended source of truth.",
         failures.len(),
         if failures.len() == 1 { "" } else { "s" },
         failures.join("\n  - "),
@@ -683,7 +677,7 @@ fn committed_property_refs_match_derived_property_refs() {
 
     assert!(
         failures.is_empty(),
-        "schema `$ref` drift detected ({} issue{}):\n\n  - {}\n\nThe wire format produced by the Rust source disagrees with the type the committed schema documents. Either update `docs/output-schema.json` to point at the type the wire actually emits, or change the runtime to produce the documented shape.",
+        "schema `$ref` drift detected ({} finding{}):\n\n  - {}\n\nThe wire format produced by the Rust source disagrees with the type the committed schema documents. Either update `docs/output-schema.json` to point at the type the wire actually emits, or change the runtime to produce the documented shape.",
         failures.len(),
         if failures.len() == 1 { "" } else { "s" },
         failures.join("\n  - "),
@@ -788,13 +782,13 @@ fn committed_definitions_match_derived_structurally() {
     for name in committed.keys() {
         if !derived.contains_key(name) && !prune::is_hand_maintained(name) {
             failures.push(format!(
-                    "orphan in `docs/output-schema.json`: definition `{name}` is not produced by `derived_definitions()`. Run `npm run generate:contracts` to prune the stale entry, or register the type via `subschema_for::<{name}>()` in `derived_definitions`. (If the entry is hand-maintained pending another #384 item, add it to `HAND_MAINTAINED_ALLOW_LIST` in `schema_emit_parts/prune.rs` with a reason linking the issue.)"
+                    "orphan in `docs/output-schema.json`: definition `{name}` is not produced by `derived_definitions()`. Run `npm run generate:contracts` to prune the stale entry, or register the type via `subschema_for::<{name}>()` in `derived_definitions`. (If the entry is hand-maintained pending another #384 item, add it to `HAND_MAINTAINED_ALLOW_LIST` in `schema_emit_parts/prune.rs` with a reason linking the finding.)"
                 ));
         }
     }
     assert!(
         failures.is_empty(),
-        "{} structural drift issue{}:\n\n{}",
+        "{} structural drift finding{}:\n\n{}",
         failures.len(),
         if failures.len() == 1 { "" } else { "s" },
         failures.join("\n\n"),

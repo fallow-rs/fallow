@@ -22,6 +22,7 @@ mod blocks;
 mod collect;
 mod emit;
 mod exports;
+mod fingerprint;
 mod id;
 mod logging_only;
 mod observe;
@@ -29,6 +30,7 @@ mod operator;
 mod outline;
 mod outline_held;
 mod outline_refs;
+mod owner;
 mod reach;
 mod record;
 mod regex;
@@ -41,7 +43,8 @@ use serde::Serialize;
 pub use authored::{AuthoredEdit, authored_mutant_id};
 pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use exports::export_containing;
-pub use operator::{Operator, OperatorTier};
+pub use id::IdEpoch;
+pub use operator::{MutantPolicy, Operator, OperatorTier};
 pub use outline::MEMBER_CALL;
 pub use reach::{Outline, OutlineBody, PROBE_FUNCTION, function_probe, module_probe, probe_key};
 pub use revert::{RevertSkip, RevertSkipReason};
@@ -313,6 +316,17 @@ pub struct Instrumented {
 /// An error from [`instrument`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MutationError {
+    /// Two distinct inputs produced the same file-local ID.
+    IdCollision {
+        /// The conflicting digest.
+        id: MutantId,
+        /// File byte range of the first candidate.
+        first: (u32, u32),
+        /// File byte range of the second candidate.
+        second: (u32, u32),
+        /// Operator of the second candidate.
+        operator: Operator,
+    },
     /// The source text does not parse.
     Parse {
         /// The parser messages.
@@ -334,6 +348,16 @@ pub enum MutationError {
 impl std::fmt::Display for MutationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::IdCollision {
+                id,
+                first,
+                second,
+                operator,
+            } => write!(
+                f,
+                "mutant ID {id} occurs at {first:?} and {second:?} ({})",
+                operator.as_str()
+            ),
             Self::Parse { messages } => {
                 write!(f, "the source does not parse: {}", messages.join("; "))
             }
@@ -405,7 +429,6 @@ pub fn instrument(
     source_type: SourceKind,
     options: &MutationOptions,
 ) -> Result<Instrumented, MutationError> {
-    let mut seen_ids = std::collections::BTreeSet::new();
     let text = TextInput {
         source,
         path,
@@ -414,7 +437,7 @@ pub fn instrument(
         prelude: true,
         probe: None,
     };
-    instrument_text(&text, options, &mut seen_ids).map(|(result, _)| result)
+    instrument_text(&text, options, &mut id::IdTable::default(), 0).map(|(result, _)| result)
 }
 
 /// [`instrument`] with an entry probe at the start of the module and of each
@@ -427,7 +450,6 @@ pub fn instrument_with_probes(
     source_type: SourceKind,
     options: &MutationOptions,
 ) -> Result<(Instrumented, Outline), MutationError> {
-    let mut seen_ids = std::collections::BTreeSet::new();
     let key = probe_key(path);
     let text = TextInput {
         source,
@@ -437,7 +459,7 @@ pub fn instrument_with_probes(
         prelude: true,
         probe: Some(&key),
     };
-    let (result, outline) = instrument_text(&text, options, &mut seen_ids)?;
+    let (result, outline) = instrument_text(&text, options, &mut id::IdTable::default(), 0)?;
     outline
         .map(|outline| (result, outline))
         .ok_or(MutationError::ProbePlacement)
@@ -491,12 +513,12 @@ struct TextInput<'s> {
 }
 
 /// Instruments one text. The spans, lines and columns of the result are
-/// relative to the text. `seen_ids` holds the ids of earlier texts of the
-/// same file, so that each id stays unique in the file.
+/// relative to the text. Collision diagnostics use file offsets.
 fn instrument_text(
     input: &TextInput<'_>,
     options: &MutationOptions,
-    seen_ids: &mut std::collections::BTreeSet<MutantId>,
+    table: &mut id::IdTable,
+    offset: u32,
 ) -> Result<(Instrumented, Option<Outline>), MutationError> {
     let source = input.source;
     let allocator = oxc_allocator::Allocator::default();
@@ -504,57 +526,26 @@ fn instrument_text(
     let mut collected = collect::collect(&parsed.program, source);
     let line_starts = line_starts(source);
     let reverts = add_reverts(input, options, &parsed.program, &mut collected);
-    let protected = input
-        .role
-        .map(|role| blocks::protected_spans(&parsed.program, role))
-        .unwrap_or_default();
+    let ids = table.assign(input.path, offset, &parsed.program, &collected)?;
     // A component block has no module exports to wrap.
     let record = options.record_exports && input.role.is_none();
-    let observers = observe::observers(&parsed.program, options.observe);
     let probed = input
         .probe
         .map(|key| (reach::probes(&parsed.program, source, key), key));
 
-    let mut mutants = Vec::new();
-    let mut emit_sites = Vec::new();
-    let mut last_unary_deletion = None;
-    for site in collected.sites {
-        if protected.excludes(site.span) {
-            continue;
-        }
-        let kept = select_candidates(source, &site, &collected.statement_starts, options);
-        let mut emit_mutants = Vec::with_capacity(kept.len());
-        for candidate in kept {
-            let id = unique_id(input.path, source, &site, &candidate, seen_ids);
-            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion)
-                || options.excluded.contains(&id)
-            {
-                continue;
-            }
-            let (emit_mutant, mutant) = site_mutant(source, &line_starts, &site, candidate, id);
-            emit_mutants.push(emit_mutant);
-            mutants.push(mutant);
-        }
-        if emit_mutants.is_empty() {
-            continue;
-        }
-        emit_sites.push(emit::EmitSite {
-            span: site.span,
-            statement: site.statement,
-            mutants: emit_mutants,
-            observer: observers
-                .get(&site.span)
-                .filter(|_| !site.statement)
-                .copied(),
-        });
-    }
-    let authored = AuthoredInput {
+    let selection = SelectionInput {
         program: &parsed.program,
         text: input,
         options,
         line_starts: &line_starts,
     };
-    add_authored(&authored, seen_ids, &mut mutants, &mut emit_sites);
+    let (mut mutants, mut emit_sites) = select_sites(
+        &selection,
+        collected.sites,
+        &collected.statement_starts,
+        &ids,
+    );
+    add_authored(&selection, table, &mut mutants, &mut emit_sites)?;
     mutants.sort_by_key(|mutant| mutant.span);
     let insertions = text_header(
         &parsed.program,
@@ -601,6 +592,59 @@ fn instrument_text(
         reverts_skipped: reverts.skipped,
     };
     Ok((instrumented, outline))
+}
+
+fn select_sites(
+    input: &SelectionInput<'_, '_>,
+    sites: Vec<collect::Site>,
+    statement_starts: &std::collections::BTreeSet<u32>,
+    mut ids: &[u64],
+) -> (Vec<Mutant>, Vec<emit::EmitSite>) {
+    let source = input.text.source;
+    let options = input.options;
+    let observers = observe::observers(input.program, options.observe);
+    let protected = input
+        .text
+        .role
+        .map(|role| blocks::protected_spans(input.program, role))
+        .unwrap_or_default();
+    let mut mutants = Vec::new();
+    let mut emit_sites = Vec::new();
+    let mut last_unary_deletion = None;
+    for mut site in sites {
+        let (site_ids, rest) = ids.split_at(site.candidates.len());
+        ids = rest;
+        if protected.excludes(site.span) {
+            continue;
+        }
+        let kept = select_candidates(source, &mut site, site_ids, statement_starts, options);
+        let mut emit_mutants = Vec::with_capacity(kept.len());
+        for (candidate, hash) in kept {
+            let id = MutantId(format!("{hash:016x}"));
+            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion)
+                || options.excluded.contains(&id)
+            {
+                continue;
+            }
+            let (emit_mutant, mutant) =
+                site_mutant(source, input.line_starts, &site, candidate, id);
+            emit_mutants.push(emit_mutant);
+            mutants.push(mutant);
+        }
+        if emit_mutants.is_empty() {
+            continue;
+        }
+        emit_sites.push(emit::EmitSite {
+            span: site.span,
+            statement: site.statement,
+            mutants: emit_mutants,
+            observer: observers
+                .get(&site.span)
+                .filter(|_| !site.statement)
+                .copied(),
+        });
+    }
+    (mutants, emit_sites)
 }
 
 /// The emitted form and the reported form of one kept candidate of `site`.
@@ -704,23 +748,35 @@ fn add_reverts(
     let Ok(base_parsed) = parse_input(&allocator, &base_input) else {
         return RevertFacts::default();
     };
-    let found = revert::reverts(program, input.source, &base_parsed.program, base);
+    let found = revert::reverts(
+        program,
+        input.source,
+        &base_parsed.program,
+        base,
+        &mut collected.owners,
+    );
     let mut skipped = found.skipped;
     let mut facts = RevertFacts::default();
     for revert in found.candidates {
-        if !fits(input, revert.region, &revert.replacement) {
+        let candidate = collect::Candidate::new(
+            input.source,
+            Operator::RevertedChange,
+            revert.region,
+            revert.edit,
+            MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
+        );
+        if !fits(input, revert.region, &candidate.replacement) {
             skipped.push((revert.function, RevertSkipReason::BaseDoesNotFit));
             continue;
         }
         facts.base_spans.insert(revert.region, revert.base_span);
-        let candidate = collect::Candidate {
-            operator: Operator::RevertedChange,
-            region: revert.region,
-            replacement: revert.replacement,
-            change: MutantChange::new(MutantChange::FUNCTION_BODY, MutantChange::BASE_BODY),
-            in_logger_call: false,
-        };
-        collected.add_external(revert.region, revert.statement, revert.function, candidate);
+        collected.add_external(
+            revert.region,
+            revert.statement,
+            revert.function,
+            revert.owner,
+            candidate,
+        );
     }
     skipped.sort_by_key(|(function, _)| function.span);
     let line_starts = line_starts(input.source);
@@ -755,7 +811,7 @@ fn fits(input: &TextInput<'_>, region: (u32, u32), replacement: &str) -> bool {
     !semantic.diagnostics.has_errors()
 }
 
-struct AuthoredInput<'a, 'p> {
+struct SelectionInput<'a, 'p> {
     program: &'p oxc_ast::ast::Program<'a>,
     text: &'p TextInput<'p>,
     options: &'p MutationOptions,
@@ -765,7 +821,7 @@ struct AuthoredInput<'a, 'p> {
 /// The host of `edit` (see `authored::choose`), or `None` when the edit has
 /// no host or the patched source does not parse.
 fn patched_host(
-    input: &AuthoredInput<'_, '_>,
+    input: &SelectionInput<'_, '_>,
     hosts: &[authored::Host],
     edit: &AuthoredEdit,
 ) -> Option<authored::Host> {
@@ -795,15 +851,16 @@ fn patched_host(
 /// the emitter needs sites that nest or are disjoint. A host with the span of
 /// an operator site joins that site.
 fn add_authored(
-    input: &AuthoredInput<'_, '_>,
-    seen_ids: &mut std::collections::BTreeSet<MutantId>,
+    input: &SelectionInput<'_, '_>,
+    table: &mut id::IdTable,
     mutants: &mut Vec<Mutant>,
     emit_sites: &mut Vec<emit::EmitSite>,
-) {
+) -> Result<(), MutationError> {
     // A script block ignores the edits: their regions are whole-file offsets.
     if input.text.role.is_some() || input.options.authored.is_empty() {
-        return;
+        return Ok(());
     }
+    let mut authored = rustc_hash::FxHashMap::default();
     let hosts = authored::hosts(input.program);
     for edit in &input.options.authored {
         let Some(host) = patched_host(input, &hosts, edit) else {
@@ -816,8 +873,13 @@ fn add_authored(
         else {
             continue;
         };
-        let id = authored_mutant_id(input.text.path, &edit.key, original, edit);
-        if input.options.excluded.contains(&id) || seen_ids.contains(&id) {
+        let hash = authored::authored_hash(input.text.path, &edit.key, original, edit);
+        if authored.insert(hash, edit) == Some(edit) {
+            continue;
+        }
+        table.register(hash, edit.region, Operator::Authored)?;
+        let id = MutantId(format!("{hash:016x}"));
+        if input.options.excluded.contains(&id) {
             continue;
         }
         let crosses = emit_sites.iter().any(|site| {
@@ -829,7 +891,6 @@ fn add_authored(
         if crosses {
             continue;
         }
-        seen_ids.insert(id.clone());
         let emit_mutant = emit::EmitMutant {
             id: id.0.clone(),
             region: edit.region,
@@ -865,6 +926,7 @@ fn add_authored(
     // The emitter needs the order of the collector: by start, then outer
     // first, then a statement site outside an expression site.
     emit_sites.sort_by_key(|site| (site.span.0, std::cmp::Reverse(site.span.1), !site.statement));
+    Ok(())
 }
 
 /// Parses the text of `input`. A text that is too large or that does not
@@ -1097,14 +1159,15 @@ fn slice(source: &str, span: (u32, u32)) -> &str {
 /// the original text or the same text as an earlier candidate of the site.
 fn select_candidates(
     source: &str,
-    site: &collect::Site,
+    site: &mut collect::Site,
+    ids: &[u64],
     statement_starts: &std::collections::BTreeSet<u32>,
     options: &MutationOptions,
-) -> Vec<collect::Candidate> {
-    let original = slice(source, site.span);
+) -> Vec<(collect::Candidate, u64)> {
+    let multiple = site.candidates.len() > 1;
     let mut texts = std::collections::BTreeSet::new();
     let mut kept = Vec::new();
-    for candidate in &site.candidates {
+    for (candidate, &id) in site.candidates.drain(..).zip(ids) {
         if !options.operators.contains(&candidate.operator) {
             continue;
         }
@@ -1120,28 +1183,35 @@ fn select_candidates(
         if !in_range {
             continue;
         }
-        let replacement = guard_statement_start(source, statement_starts, candidate);
-        let mutated = format!(
-            "{}{}{}",
-            slice(source, (site.span.0, start)),
-            replacement,
-            slice(source, (end, site.span.1)),
+        let replacement = guard_statement_start(
+            source,
+            statement_starts,
+            candidate.region,
+            candidate.replacement,
         );
-        // A `reverted-change` candidate keeps its own mutant when another
-        // operator gives the same text: its result reports a change, not a
-        // weak test, so neither can stand in for the other.
-        let duplicate =
-            candidate.operator != Operator::RevertedChange && !texts.insert(mutated.clone());
-        if mutated == original || duplicate {
+        if replacement == slice(source, candidate.region) {
             continue;
         }
-        kept.push(collect::Candidate {
-            operator: candidate.operator,
-            region: candidate.region,
-            replacement,
-            change: candidate.change,
-            in_logger_call: candidate.in_logger_call,
-        });
+        // Only competing edits need the full site text. A revert always
+        // reports its own result, even if another operator emits that text.
+        if multiple && candidate.operator != Operator::RevertedChange {
+            let mutated = format!(
+                "{}{}{}",
+                slice(source, (site.span.0, start)),
+                replacement,
+                slice(source, (end, site.span.1)),
+            );
+            if !texts.insert(mutated) {
+                continue;
+            }
+        }
+        kept.push((
+            collect::Candidate {
+                replacement,
+                ..candidate
+            },
+            id,
+        ));
     }
     kept
 }
@@ -1189,14 +1259,14 @@ fn starts_with_asi_hazard(text: &str) -> bool {
 fn guard_statement_start(
     source: &str,
     statement_starts: &std::collections::BTreeSet<u32>,
-    candidate: &collect::Candidate,
+    (start, end): (u32, u32),
+    replacement: String,
 ) -> String {
-    let (start, end) = candidate.region;
     let guarded = statement_starts.contains(&start)
-        && starts_with_asi_hazard(&candidate.replacement)
+        && starts_with_asi_hazard(&replacement)
         && !starts_with_asi_hazard(slice(source, (start, end)));
     if !guarded {
-        return candidate.replacement.clone();
+        return replacement;
     }
     // `do!f()` has no space after the keyword; `dovoid` would be a name.
     let joins = source
@@ -1204,35 +1274,7 @@ fn guard_statement_start(
         .get((start as usize).wrapping_sub(1))
         .is_some_and(|&byte| is_identifier_byte(byte));
     let prefix = if joins { " void 0, " } else { "void 0, " };
-    format!("{prefix}{}", candidate.replacement)
-}
-
-fn unique_id(
-    path: &str,
-    source: &str,
-    site: &collect::Site,
-    candidate: &collect::Candidate,
-    seen: &mut std::collections::BTreeSet<MutantId>,
-) -> MutantId {
-    let anchor_start = site.anchor.0;
-    let input = id::IdInput {
-        path,
-        anchor_text: slice(source, site.anchor),
-        relative: (
-            candidate.region.0.saturating_sub(anchor_start),
-            candidate.region.1.saturating_sub(anchor_start),
-        ),
-        operator: candidate.operator,
-        replacement: &candidate.replacement,
-    };
-    let mut occurrence = 0;
-    loop {
-        let id = id::mutant_id(&input, occurrence);
-        if seen.insert(id.clone()) {
-            return id;
-        }
-        occurrence += 1;
-    }
+    format!("{prefix}{replacement}")
 }
 
 fn line_starts(source: &str) -> Vec<u32> {

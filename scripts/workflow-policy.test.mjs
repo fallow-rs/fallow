@@ -163,7 +163,10 @@ test("branch coverage reports weekly on the Fuzz Smoke nightly without gating re
   assert.match(job, /permissions:\n      contents: read/);
   assert.match(job, /persist-credentials: false/);
   assert.match(job, /toolchain: \$\{\{ env\.NIGHTLY_TOOLCHAIN \}\}/);
-  assert.match(job, /cargo \+"\$NIGHTLY_TOOLCHAIN" llvm-cov --workspace --branch --lcov/);
+  assert.match(
+    job,
+    /cargo \+"\$NIGHTLY_TOOLCHAIN" llvm-cov --no-clean --workspace --branch --lcov/,
+  );
   assert.match(job, /\/\^BRF:\/[\s\S]*\/\^BRH:\/[\s\S]*GITHUB_STEP_SUMMARY/);
   assert.doesNotMatch(job, /exit 1|FLOOR=/, "branch coverage only reports and has no floor");
 });
@@ -212,7 +215,10 @@ test("the oracle seeds workflow runs the wide seed range on a schedule, outside 
 
 test("the oracle seeds workflow runs the mutation result cache seeds with the real runners", () => {
   const workflow = readWorkflow(".github/workflows/oracle-seeds.yml");
-  const sequences = readFileSync("crates/api/src/mutation/cache_model/sequences.rs", "utf8");
+  const sequences = readFileSync(
+    "crates/mutation-runner/src/mutation/cache_model/sequences.rs",
+    "utf8",
+  );
   const job = indentedBlock(workflow, "mutation-cache-model-seeds", 2);
 
   assert.match(job, /permissions:\n      contents: read/);
@@ -245,7 +251,10 @@ test("the oracle seeds workflow runs the mutation result cache seeds with the re
 
 test("the oracle seeds workflow runs the reach selection differential seeds", () => {
   const workflow = readWorkflow(".github/workflows/oracle-seeds.yml");
-  const oracle = readFileSync("crates/api/src/mutation/cache_model/reach_differential.rs", "utf8");
+  const oracle = readFileSync(
+    "crates/mutation-runner/src/mutation/cache_model/reach_differential.rs",
+    "utf8",
+  );
   const job = indentedBlock(workflow, "mutation-cache-model-seeds", 2);
   const step = job.slice(
     job.indexOf("Run the wide seed range of the reach selection differential"),
@@ -340,10 +349,15 @@ test("the oracle seeds workflow runs the surface differential seeds with the Nod
   assert.ok(job.includes(`grep -q '${failureText}'`), "the job finds the panic text of the oracle");
   assert.match(job, /panicked at[\s\S]*GITHUB_STEP_SUMMARY/, "a failure prints the failing seed");
   assert.match(job, /exit "\$status"/);
-  assert.doesNotMatch(
-    readWorkflow(".github/workflows/ci.yml"),
-    /FALLOW_SURFACE_SEEDS|FALLOW_SURFACE_NODE_ADDON|seed_sweep_agrees_on_every_surface/,
-    "pull request CI keeps the fixed seeds and adds no Node bindings run",
+  assert.match(job, /npm ci --prefix tools\/type-aware-sidecar/);
+  const ci = readWorkflow(".github/workflows/ci.yml");
+  assert.doesNotMatch(ci, /FALLOW_SURFACE_SEEDS|seed_sweep_agrees_on_every_surface/);
+  assert.doesNotMatch(indentedBlock(ci, "check", 2), /FALLOW_SURFACE_NODE_ADDON/);
+  const napi = indentedBlock(ci, "napi", 2);
+  assert.match(napi, /npm ci --prefix tools\/type-aware-sidecar/);
+  assert.match(
+    napi,
+    /export FALLOW_SURFACE_NODE_ADDON=.*\n\s+cargo test .*surface_differential::reports::/,
   );
 });
 
@@ -394,7 +408,8 @@ test("the oracle seeds workflow runs the platform oracle seeds outside pull requ
   );
 });
 
-test("public skill PR parity uses the exact base while push and candidate checks stay strict", () => {
+test("public skill parity checks the published main contract for v4 and the exact base for main PRs", async () => {
+  const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "skills-vendor", 2);
   const lintJob = indentedBlock(workflow, "check-lint", 2);
@@ -402,13 +417,23 @@ test("public skill PR parity uses the exact base while push and candidate checks
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   const rustPaths = listedPaths(indentedBlock(workflow, "rust", 12));
 
+  const base = job.match(/^ +SKILLS_BASE: \$\{\{ (.+) \}\}$/mu)[1];
+  for (const [ref, base_ref, expected] of [
+    ["refs/heads/main", "", ""],
+    ["refs/heads/v4", "", "refs/heads/main"],
+    ["refs/pull/1/merge", "main", "base-sha"],
+    ["refs/pull/1/merge", "v4", "refs/heads/main"],
+  ]) {
+    const event = { pull_request: { base: { sha: base_ref ? "base-sha" : "" } } };
+    assert.equal(runInNewContext(base, { github: { ref, base_ref, event } }), expected);
+  }
   assert.match(
     job,
-    /name: Check out public base skill contract\n\s+if: github\.event_name == 'pull_request'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
+    /name: Check out public base skill contract\n\s+if: env\.SKILLS_BASE != ''\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ env\.SKILLS_BASE \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
   );
   assert.match(
     job,
-    /working-directory: \$\{\{ github\.event_name == 'pull_request' && '\.fallow-skills-base' \|\| '\.' \}\}/u,
+    /working-directory: \$\{\{ env\.SKILLS_BASE && '\.fallow-skills-base' \|\| '\.' \}\}/u,
   );
   assert.match(job, /run: node scripts\/vendor-skills\.mjs --check/u);
   const headWarning = job.match(
@@ -444,6 +469,41 @@ test("public skill PR parity uses the exact base while push and candidate checks
   assert.ok(rustPaths.includes("npm/fallow/skills/fallow-setup/**"));
   assert.match(lintJob, /run: CI=true npm run generate:contracts:check/u);
   assert.match(jsJob, /run: npm run check:agent-adapters/u);
+});
+
+test("the docs parity steps read main for v4 and for the pull request that merges v4", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const job = indentedBlock(readWorkflow(".github/workflows/ci.yml"), "js-lint", 2);
+  const directory = job.match(/^ +DOCS_CONTRACT_DIR: \$\{\{ (.+) \}\}$/mu)[1];
+  const repository = "fallow-rs/fallow";
+  for (const [ref, base_ref, head_ref, headRepository, expected] of [
+    ["refs/heads/main", "", "", "", "."],
+    ["refs/heads/v4", "", "", "", ".companion/fallow-main"],
+    ["refs/pull/1/merge", "main", "fix/a", repository, "."],
+    ["refs/pull/1/merge", "v4", "fix/a", repository, ".companion/fallow-main"],
+    ["refs/pull/1/merge", "main", "v4", repository, ".companion/fallow-main"],
+    ["refs/pull/1/merge", "main", "v4", "someone/fallow", "."],
+  ]) {
+    const event = { pull_request: { head: { repo: { full_name: headRepository } } } };
+    const github = { ref, base_ref, head_ref, repository, event };
+    assert.equal(runInNewContext(directory, { github }), expected, `${ref} ${head_ref}`);
+  }
+  assert.match(
+    job,
+    /if: env\.DOCS_CONTRACT_DIR != '\.'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+ref: refs\/heads\/main\n\s+path: \.companion\/fallow-main\n/u,
+  );
+  for (const [name, script] of [
+    ["Cross-repository telemetry documentation parity", "check_telemetry_doc_sync\\.py"],
+    ["Audit schema documentation parity", "check-audit-schema-doc-sync\\.mjs"],
+  ]) {
+    assert.match(
+      job,
+      new RegExp(
+        `- name: ${name}\\n\\s+working-directory: \\$\\{\\{ env\\.DOCS_CONTRACT_DIR \\}\\}\\n(?:(?!- name: )[\\s\\S])*?run: [^\\n]*${script}\\n`,
+        "u",
+      ),
+    );
+  }
 });
 
 /** The `run: |` script of the step `name` in `job`, without its indent. */
@@ -667,6 +727,7 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
     /FALLOW_BIN: \$\{\{ github\.workspace \}\}\/target\/debug\/fallow[\s\S]*bash action\/tests\/run\.sh/,
   );
   assert.match(actionJob, /uses: \.\//);
+  assert.match(actionJob, /FALLOW_INSTALL_DRY_RUN: "true"/);
   assert.match(actionJob, /format: json/);
   assert.match(actionJob, /jq empty "\$RESULTS_PATH"/);
   assert.match(aggregateJob, /action-current/);
@@ -686,7 +747,14 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
 
   assert.match(publishedCompatibilityWorkflow, /uses: \.\//);
   assert.match(publishedCompatibilityWorkflow, /FALLOW_SKIP_BINARY_VERIFY: "1"/);
-  assert.doesNotMatch(publishedCompatibilityWorkflow, /cargo build --bin fallow/);
+  assert.match(
+    publishedCompatibilityWorkflow,
+    /if: github\.head_ref == 'v4'\n\s+run: cargo build --bin fallow/,
+  );
+  assert.match(
+    publishedCompatibilityWorkflow,
+    /if: github\.head_ref == 'v4'\n\s+run: \|[^]*?FALLOW_INSTALL_DRY_RUN=true/,
+  );
 });
 
 test("Action PR comment smoke verifies the author that the broker outcome implies", () => {
@@ -946,12 +1014,16 @@ test("regular CI keeps affected checks on Ubuntu", () => {
     "binary_id(fallow-cli::integration) & test(/^exit_code_tests::.*null_device/)",
     "package(fallow-core) & test(symlink)",
     "package(fallow-core) & kind(lib)",
+    "package(fallow-extract) & test(cache::model::)",
     "package(fallow-lsp) & test(windows_initialization_publishes_uri_safe_diagnostics)",
     "package(fallow-mcp) & test(completed_success_cleans_descendant_process_tree)",
     "package(fallow-process) & test(windows_job_object_terminates_descendants_without_taskkill_lookup)",
     "(package(fallow-config) | package(fallow-types) | package(fallow-io)) & kind(lib)",
     "package(fallow-graph) & (test(package_source) | test(resolve_honors_) | test(static_dir_relative_path_safety))",
-    "package(fallow-api) & (test(protocol_path_accepts_windows_verbatim_paths_within_root) | test(discovery_only_accepts_a_sibling_file))",
+    "package(fallow-graph) & test(tsconfig_scope::tests)",
+    "test(regression_flag_scope_tests::schema_two_recovery_from_another_directory)",
+    "package(fallow-type-aware) & test(protocol_path_accepts_windows_verbatim_paths_within_root)",
+    "package(fallow-similar) & test(discovery_only_accepts_a_sibling_file)",
     "(binary_id(fallow-multicall::integration) & test(/^parity::/))",
   ]) {
     assert.ok(windowsRustJob.includes(group), `Windows nextest filter is missing ${group}`);
@@ -959,7 +1031,7 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.match(windowsRustJob, /name: nextest-junit-windows-rust/);
   assert.match(
     windowsRustJob,
-    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-core -p fallow-engine -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-api -p fallow-multicall -p fallow-config -p fallow-process -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
+    /^[ \t]+run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings$/m,
   );
   assert.match(windowsTypeAwareJob, /needs: changes/);
   assert.match(windowsTypeAwareJob, /if: "?needs\.changes\.outputs\.windows-type-aware == 'true'/);
@@ -974,8 +1046,8 @@ test("regular CI keeps affected checks on Ubuntu", () => {
   assert.ok(
     windowsTypeAwarePaths.includes("editors/vscode/scripts/verify-packaged-type-aware.mjs"),
   );
-  assert.ok(windowsTypeAwarePaths.includes("crates/api/src/type_aware/transport/**"));
-  assert.match(windowsTypeAwareJob, /cargo test -p fallow-api type_aware::transport/);
+  assert.ok(windowsTypeAwarePaths.includes("crates/type-aware/src/type_aware/transport/**"));
+  assert.match(windowsTypeAwareJob, /cargo test -p fallow-type-aware type_aware::transport/);
   assert.match(windowsTypeAwareJob, /type-aware-windows-candidate-smoke\.mjs/);
   assert.doesNotMatch(windowsTypeAwareJob, /pnpm package|verify:vsix|FALLOW_EXTENSION_PATH/);
   assert.match(vscodePackageTargetsJob, /package:variants/);
@@ -1049,7 +1121,10 @@ test("release runs Windows correctness and lifecycle verification without creden
     /name: Install type-aware sidecar dependencies[\s\S]*npm ci --prefix tools\/type-aware-sidecar --no-audit --no-fund --ignore-scripts[\s\S]*name: Run workspace tests/,
   );
   assert.match(job, /cargo test --workspace --no-fail-fast --lib --bins --tests --examples/);
-  assert.match(job, /cargo test -p fallow-cli --no-fail-fast --features test-sidecar-key/);
+  assert.match(
+    job,
+    /cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key/,
+  );
   assert.match(job, /cargo clippy --workspace --all-targets -- -D warnings/);
   assert.match(job, /cargo fmt --all -- --check/);
   assert.match(job, /npm run publish:prepare/);
@@ -2293,15 +2368,25 @@ test("coverage workflows pool raw profiles without per-PID files", () => {
   }
 });
 
-test("coverage publication is isolated to trusted events and write permissions", () => {
+test("coverage publication is isolated to trusted events and write permissions", async () => {
+  const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/coverage.yml");
   const publishJob = indentedBlock(workflow, "publish", 2);
 
   assert.match(publishJob, /permissions:\n\s+contents: write/);
   assert.match(publishJob, /needs: coverage/);
-  assert.match(publishJob, /github\.event_name == 'push'/);
-  assert.match(publishJob, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(publishJob, /github\.event_name == 'workflow_dispatch'/);
+  const condition = publishJob.match(/^    if: >-\n((?: {6}.+\n)+)/mu)[1];
+  for (const [event_name, ref, result, expected] of [
+    ["push", "refs/heads/main", "success", true],
+    ["workflow_dispatch", "refs/heads/main", "success", true],
+    ["workflow_dispatch", "refs/heads/v4", "success", false],
+    ["push", "refs/heads/v4", "success", false],
+    ["push", "refs/heads/main", "failure", false],
+    ["schedule", "refs/heads/main", "success", false],
+  ]) {
+    const context = { github: { event_name, ref }, needs: { coverage: { result } } };
+    assert.equal(runInNewContext(condition, context), expected, `${event_name} ${ref} ${result}`);
+  }
   assert.match(publishJob, /BADGE_COLOR: \$\{\{ needs\.coverage\.outputs\.badge_color \}\}/);
   assert.doesNotMatch(publishJob, /store-benchmark|gh-pages/);
   assert.match(publishJob, /name: Update coverage badge/);
@@ -2439,7 +2524,9 @@ test("the release checks the release commit subject that concurrency exempts", (
 test("CI runs the mutation runner tests at the declared runtime floors", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "mutation-runner-floor", 2);
-  const protocol = JSON.parse(readFileSync("crates/api/mutation-runner-protocol.json", "utf8"));
+  const protocol = JSON.parse(
+    readFileSync("crates/mutation-runner/mutation-runner-protocol.json", "utf8"),
+  );
   const runners = new Set(protocol.runners.map((runner) => runner.name));
 
   // The job reads each floor from the protocol, so a floor change needs no
@@ -2507,7 +2594,7 @@ test("CI runs clippy on the similar-code sidecar workspace", () => {
   // build.rs reads the protocol file, so a change there must lint too.
   for (const path of [
     "tools/similar-code-sidecar/**",
-    "crates/api/similar-code-protocol.json",
+    "crates/similar/similar-code-protocol.json",
     "rust-toolchain.toml",
   ]) {
     assert.ok(paths.includes(path), `the similar-code-sidecar filter must list ${path}`);
@@ -2533,7 +2620,7 @@ test("CI runs the cloud login credential store tests with a real Secret Service"
   assert.match(script, /--ignored --exact "\$SECRET_SERVICE_TEST"/u);
   assert.match(script, /unset DBUS_SESSION_BUS_ADDRESS/u);
   for (const path of [
-    "crates/cli/src/coverage/credentials.rs",
+    "crates/connect/src/cloud/credentials.rs",
     "crates/cli/tests/integration/cloud_login_linux_keychain_tests.rs",
     "crates/cli/tests/integration/main.rs",
     "crates/cli/tests/common/**",
@@ -2546,6 +2633,68 @@ test("CI runs the cloud login credential store tests with a real Secret Service"
     /linux-keychain: \$\{\{ steps\.filter\.outputs\.linux-keychain \}\}/u,
   );
   assert.match(indentedBlock(workflow, "ci-ok", 2), /needs: \[[^\n]*\blinux-keychain\b/u);
+});
+
+test("CI replays the caches of the merge base when a pull request changes cached facts", () => {
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const job = indentedBlock(workflow, "cache-replay", 2);
+  const paths = listedPaths(indentedBlock(workflow, "cache-replay", 12));
+
+  // A comparison with the base catches what main cannot catch one commit
+  // later, so the job runs on pull requests only.
+  assert.match(
+    job,
+    /^ {4}if: github\.event_name == 'pull_request' && needs\.changes\.outputs\.cache-replay == 'true'$/mu,
+  );
+  assert.match(job, /^ {4}runs-on: ubuntu-26\.04$/mu);
+  assert.match(job, /persist-credentials: false/u);
+  // The merge base needs the full history of the head and the base.
+  assert.match(job, /ref: \$\{\{ github\.event\.pull_request\.head\.sha \}\}\n\s+fetch-depth: 0/u);
+  assert.match(job, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/u);
+  assert.match(job, /uses: \.\/\.github\/actions\/setup-rust\n\s+with:\n\s+shared-key: check\n/u);
+  assert.doesNotMatch(job, /save-if: 'true'/u);
+  assert.match(job, /node benchmarks\/download-fixtures\.mjs --only fastify,vue-core$/mu);
+  assert.match(
+    job,
+    /node scripts\/compare-binaries\.mjs --cache-replay --base-ref "\$MERGE_BASE"[\s\S]*--project benchmarks\/fixtures\/real-world\/fastify[\s\S]*--project benchmarks\/fixtures\/real-world\/vue-core/u,
+  );
+  // The replay output goes through tee, so the step needs pipefail to fail.
+  assert.match(
+    job,
+    /run: \|\n\s+set -euo pipefail\n\s+mkdir -p target\n\s+node scripts\/compare-binaries\.mjs --cache-replay/u,
+  );
+  assert.match(job, /- name: Upload the replay output\n\s+if: failure\(\)/u);
+  assert.match(job, /- name: Explain the failure\n\s+if: failure\(\)/u);
+  // The filter is exact: a wider filter runs two builds for a change that
+  // the replay cannot judge.
+  assert.deepEqual(paths, [
+    "crates/extract/src/**",
+    "crates/graph/src/**",
+    "crates/types/src/**",
+    "crates/core/src/package_credits.rs",
+    "crates/core/src/plugins/**",
+    "crates/config/src/config/resolution.rs",
+    "scripts/compare-binaries.mjs",
+    "scripts/lib/worktree.mjs",
+  ]);
+  assert.match(job, /^ {4}needs: changes$/mu);
+  assert.doesNotMatch(job, /continue-on-error/u);
+  // A failed merge-base command fails its own step.
+  assert.match(
+    job,
+    /sha=\$\(git merge-base HEAD "\$BASE_SHA"\)\n\s+echo "sha=\$sha" >> "\$GITHUB_OUTPUT"/u,
+  );
+  // Only a STALE line gets the cache version advice.
+  assert.match(job, /if grep -q -E '\^STALE ' target\/cache-replay\.log/u);
+  // Each cache version constant lives under a filtered path.
+  for (const file of ["crates/extract/src/cache/types.rs", "crates/graph/src/cache/mod.rs"]) {
+    assert.ok(matchesListedPath(paths, file), `the cache-replay filter must match ${file}`);
+  }
+  assert.match(
+    indentedBlock(workflow, "outputs", 4),
+    /cache-replay: \$\{\{ steps\.filter\.outputs\.cache-replay \}\}/u,
+  );
+  assert.match(indentedBlock(workflow, "ci-ok", 2), /needs: \[[^\n]*\bcache-replay\b/u);
 });
 
 test("the Linux keychain script fails when a test name matches no test", (t) => {
@@ -2595,7 +2744,7 @@ test("the check job runs the end-to-end mutation tests instead of a skip", () =>
     "tools/mutation-runner/package.json",
     "tools/mutation-runner/package-lock.json",
     "tools/mutation-runner/test/fixtures/vitest-basic/vitest.config.mjs",
-    "crates/api/src/mutation/e2e_tests.rs",
+    "crates/mutation-runner/src/mutation/e2e_tests.rs",
   ]) {
     assert.ok(matchesListedPath(rustPaths, file), `the rust filter must include ${file}`);
   }
@@ -2665,7 +2814,7 @@ const PGO_CONFIG_FLAG = "--config target/pgo-profile/pgo.toml";
 // profile LTO value into the crate symbol names, so a profile override makes
 // the profile match almost no function.
 const PGO_GENERATE_RUSTFLAGS =
-  "rustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no']";
+  "rustflags = ['-Cprofile-generate=/tmp/pgo-raw', '-Clto=off', '-Clinker-plugin-lto=no'%s]";
 const PROFILE_LTO_OVERRIDE = /profile\.release\.lto|CARGO_PROFILE_RELEASE_LTO/u;
 const PGO_RUST_BINARY_PACKAGES = ["fallow-cli", "fallow-lsp", "fallow-mcp", "fallow-multicall"];
 const RELEASE_CONTAINER = /container: rust:1\.97\.1-bullseye@sha256:[0-9a-f]{64}/u;
@@ -2821,6 +2970,14 @@ test("the PGO training action trains one target as the release build needs", () 
     PROFILE_LTO_OVERRIDE,
     "a profile LTO override breaks the profile match",
   );
+  // Without this linker, the profile of a macOS leg has no record for unused
+  // functions, and the profile match check counts each of them.
+  assert.match(
+    action,
+    /\*-apple-darwin\) linker=", '-Clinker=\$\{PWD\}\/\.github\/actions\/pgo-train\/link-keep-unused\.sh'" ;;/u,
+  );
+  // This flag also changes the functions that rustc generates.
+  assert.doesNotMatch(action, /link-dead-code/u);
   assert.match(action, /-p fallow-multicall --config target\/pgo-generate\.toml/u);
   assert.match(action, /scripts\/pgo-train\.sh/u);
   assert.match(action, /download-fixtures\.mjs --only preact,fastify,zod,vue-core,svelte/u);
@@ -3491,6 +3648,11 @@ test("coverage skips prose computation and publishes only successful fresh artif
   assert.match(indentedBlock(workflow, "publish", 2), /needs\.coverage\.result == 'success'/u);
 });
 
+// A job in this list compares the pull request with its base branch, so a push
+// has nothing to compare. The release push skips it. Only this list exempts a
+// job from the release check below.
+const PULL_REQUEST_ONLY_JOBS = ["cache-replay"];
+
 test("main scheduling conditions execute release checks and fail closed", async () => {
   const { runInNewContext } = await import("node:vm");
   const workflow = readWorkflow(".github/workflows/ci.yml");
@@ -3507,6 +3669,7 @@ test("main scheduling conditions execute release checks and fail closed", async 
     if (["changes", "ci-ok"].includes(name)) continue;
     const job = indentedBlock(workflow, name, 2);
     assert.ok(aggregate.includes(name), `${name} failures must reach CI`);
+    if (PULL_REQUEST_ONLY_JOBS.includes(name)) continue;
     const condition = job
       .match(/^    if: (.+)$/mu)?.[1]
       ?.replace(/^"|"$/gu, "")
@@ -3528,6 +3691,52 @@ test("main scheduling conditions execute release checks and fail closed", async 
     true,
     "failed coverage detection runs full even with stale false output",
   );
+});
+
+test("pull-request-only CI jobs run on a filtered pull request and never on a push", async () => {
+  const { runInNewContext } = await import("node:vm");
+  const workflow = readWorkflow(".github/workflows/ci.yml");
+  const aggregate = indentedBlock(workflow, "ci-ok", 2);
+  const releasePush = {
+    event_name: "push",
+    event: { head_commit: { message: "chore: release v1.2.3" } },
+  };
+  const pullRequest = { event_name: "pull_request", event: {} };
+  for (const name of PULL_REQUEST_ONLY_JOBS) {
+    const raw = indentedBlock(workflow, name, 2).match(/^ {4}if: (.+)$/mu)?.[1];
+    assert.ok(raw, `${name} needs a job-level if:`);
+    assert.doesNotMatch(raw, /always\(\)/u, `${name} must not run with always()`);
+    assert.match(aggregate, new RegExp(`needs: \\[[^\\n]*\\b${name}\\b`, "u"));
+    const condition = raw.replace(/^"|"$/gu, "").replace(/\.([\w]+-[\w-]+)/gu, '["$1"]');
+    const evaluate = (github, filter) =>
+      runInNewContext(condition, {
+        github,
+        needs: { changes: { outputs: { [name]: filter, "main-full": "true" } } },
+        startsWith: (value, prefix) => value.startsWith(prefix),
+        always: () => true,
+        cancelled: () => false,
+      });
+    for (const filter of ["true", "false", undefined]) {
+      assert.equal(evaluate(releasePush, filter), false, `${name} must skip the release push`);
+      assert.equal(
+        evaluate({ event_name: "push", event: {} }, filter),
+        false,
+        `${name} must skip a push`,
+      );
+    }
+    assert.equal(
+      evaluate(pullRequest, "true"),
+      true,
+      `${name} must run on a filtered pull request`,
+    );
+    for (const filter of ["false", "", undefined]) {
+      assert.equal(
+        evaluate(pullRequest, filter),
+        false,
+        `${name} must skip an unfiltered pull request`,
+      );
+    }
+  }
 });
 
 test("Miri caches restore on PRs but save only on main", async () => {
@@ -3870,7 +4079,7 @@ const heavySelectorContext = (eventName) => ({
     actor: "maintainer",
     ref: "refs/heads/main",
     event_name: eventName,
-    event: { pull_request: { head: { repo: { full_name: "fallow-rs/fallow" } } } },
+    event: { inputs: {}, pull_request: { head: { repo: { full_name: "fallow-rs/fallow" } } } },
   },
   steps: { filter: { outputs: { rust: "true" } }, policy: { outputs: { "main-full": "true" } } },
   needs: { changes: { outputs: { rust: "true", "main-full": "true" } } },
@@ -3973,19 +4182,23 @@ test("CI aggregate ignores optional selector failure while real Check failure pr
     .split("\n")
     .map((line) => line.slice(10))
     .join("\n");
-  for (const [result, success] of [
-    ["success", true],
-    ["skipped", true],
-    ["failure", false],
-    ["cancelled", false],
-  ]) {
-    const outcomes = names.map((name) => (name === "check" ? result : "success"));
-    const run = spawnSync(
-      "bash",
-      ["-c", script.replace(/\$\{\{ toJSON\(needs\.\*\.result\) \}\}/, JSON.stringify(outcomes))],
-      { encoding: "utf8" },
-    );
-    assert.equal(run.status === 0, success, run.stderr);
+  // A pull-request-only job is skipped on every push, so a skip must pass.
+  for (const job of ["check", ...PULL_REQUEST_ONLY_JOBS]) {
+    assert.ok(names.includes(job), `${job} must reach CI`);
+    for (const [result, success] of [
+      ["success", true],
+      ["skipped", true],
+      ["failure", false],
+      ["cancelled", false],
+    ]) {
+      const outcomes = names.map((name) => (name === job ? result : "success"));
+      const run = spawnSync(
+        "bash",
+        ["-c", script.replace(/\$\{\{ toJSON\(needs\.\*\.result\) \}\}/, JSON.stringify(outcomes))],
+        { encoding: "utf8" },
+      );
+      assert.equal(run.status === 0, success, `${job} ${result}: ${run.stderr}`);
+    }
   }
   const rustPaths = listedPaths(indentedBlock(indentedBlock(workflow, "changes", 2), "rust", 12));
   for (const path of ["scripts/select-heavy-runner.mjs", "scripts/select-heavy-runner.test.mjs"])
@@ -4190,6 +4403,7 @@ test("the Check, Lint and contracts, and Windows jobs run each step exactly once
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const jobs = {
     check: [
+      "Build extensions for the MCP tests",
       "Run tests",
       "Upload test report",
       "Run coverage producer conformance",
@@ -5071,6 +5285,17 @@ test("the pull request title check lints the squash subject", () => {
   assert.match(step, /printf '%s \(#%s\)\\n' "\$subject" "\$PR_NUMBER" \| npm run commitlint/u);
 });
 
+test("Cargo and CI use the default test thread stack", () => {
+  const variable = ["RUST", "MIN", "STACK"].join("_");
+  for (const dir of [".cargo", ".github", "scripts"]) {
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      assert.ok(!readFileSync(path, "utf8").includes(variable), path);
+    }
+  }
+});
+
 test("every Linux release target turns off the eager arena commit of mimalloc", () => {
   // Every release binary uses mimalloc. On Linux its default commits arena
   // memory eagerly, which raised peak RSS by about 150% on musl. A new Linux
@@ -5187,4 +5412,51 @@ test("every --exact Rust test in release-validation.yml exists in its crate", ()
       ),
     /no matching mod missing_module in crates\/cli/u,
   );
+});
+
+test("release callers grant every permission of each called workflow job", () => {
+  function permissions(block, indent, inherited) {
+    const prefix = " ".repeat(indent);
+    const line = block.split("\n").find((row) => row.startsWith(prefix + "permissions:"));
+    if (!line) return inherited;
+    if (line.trim() === "permissions: {}") return {};
+    assert.equal(line.trim(), "permissions:", "use explicit permission blocks");
+    const result = {};
+    for (const row of indentedBlock(block, "permissions", indent).split("\n").slice(1)) {
+      if (isIgnoredLine(row)) continue;
+      const match = row.match(/^\s+([\w-]+): (read|write|none)\s*(?:#.*)?$/u);
+      assert.ok(match, row);
+      result[match[1]] = match[2];
+    }
+    return result;
+  }
+
+  function jobs(source) {
+    const block = indentedBlock(source, "jobs", 0);
+    const defaults = permissions(source, 0, {});
+    return Array.from(block.matchAll(/^  ([\w-]+):$/gmu), ([, name]) => {
+      const job = indentedBlock(block, name, 2);
+      return { name, job, grants: permissions(job, 4, defaults) };
+    });
+  }
+
+  const levels = { none: 0, read: 1, write: 2 };
+  let checked = 0;
+  for (const caller of jobs(readWorkflow(".github/workflows/release.yml"))) {
+    const file = caller.job.match(/^    uses: \.\/(\.github\/workflows\/[\w.-]+\.ya?ml)/mu)?.[1];
+    if (!file) continue;
+    const called = jobs(readWorkflow(file));
+    assert.ok(called.length, file);
+    for (const { name, grants } of called) {
+      for (const [scope, level] of Object.entries(grants)) {
+        const grant = caller.grants[scope] ?? "none";
+        assert.ok(
+          levels[level] <= levels[grant],
+          `${file} job ${name} requests ${scope}: ${level}, caller ${caller.name} grants ${grant}`,
+        );
+      }
+    }
+    checked++;
+  }
+  assert.ok(checked > 0, "release must call validation");
 });

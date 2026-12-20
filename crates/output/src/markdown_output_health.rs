@@ -187,7 +187,7 @@ pub fn build_health_markdown(report: &crate::HealthReport, root: &Path) -> Strin
         && report.coverage_intelligence.is_none()
         && report.threshold_overrides.is_empty()
         && report.inline_threshold_overrides.is_empty()
-        && report.inline_threshold_override_problems.is_empty()
+        && report.threshold_findings.is_empty()
         && report.css_analytics.is_none()
         && report.styling_findings.is_empty()
     {

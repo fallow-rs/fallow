@@ -1,6 +1,7 @@
 //! The dead-code JSON report that the CLI benchmarks render.
 
 use super::*;
+use crate::check::CheckFlags;
 
 pub fn benchmark_dead_code_json(
     root: &std::path::Path,
@@ -10,7 +11,10 @@ pub fn benchmark_dead_code_json(
     let run =
         crate::cli_production::benchmark_run(root, fallow_config::CommandKind::DeadCode, threads)?;
     let dead_code = crate::cli_production::dead_code_runnable(&run, OutputFormat::Json)?;
-    let filters = IssueFilters::default();
+    let filters = FindingFilters {
+        architecture_selection: ArchitectureSelection::Exclude,
+        ..FindingFilters::default()
+    };
     let trace_opts = TraceOptions {
         trace_export: None,
         trace_file: None,
@@ -24,40 +28,28 @@ pub fn benchmark_dead_code_json(
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        quiet: true,
-        fail_on_issues: false,
+        flags: CheckFlags::QUIET.with(CheckFlags::USE_SHARED_DIFF_INDEX),
         filters: &filters,
         changed_since: None,
         changed_files: None,
         change_scope_owner: fallow_engine::change_scope::ChangeScopeOwner::Run,
-        no_package_baselines: false,
         diff_index: None,
-        use_shared_diff_index: true,
         baseline: None,
-        baseline_flag: "--baseline",
-        bare_run: false,
         save_baseline: None,
-        fail_on_stale_baseline: false,
         sarif_file: None,
         run: dead_code,
         workspace: None,
         changed_workspaces: None,
         group_by: None,
-        include_dupes: false,
         type_aware: None,
         type_aware_config_override: None,
         type_aware_projects: &[],
         type_aware_require: None,
         trace_opts: &trace_opts,
-        explain: false,
         top: None,
         file: &[],
         scope: None,
         finding_ids: None,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
-        summary: false,
         regression_opts: RegressionOpts {
             fail_on_regression: false,
             tolerance: crate::regression::Tolerance::Absolute(0),
@@ -68,12 +60,8 @@ pub fn benchmark_dead_code_json(
             quiet: true,
             output: OutputFormat::Json,
         },
-        retain_modules_for_health: false,
-        public_api_signatures: false,
         handover: crate::check::RunHandover::default(),
-        defer_performance: false,
         analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
-        explain_skipped: false,
         surface: CheckSurface::DeadCode,
     })?;
     let rendered = report::render_check_json(&report::CheckJsonRenderInput {
@@ -86,10 +74,12 @@ pub fn benchmark_dead_code_json(
         baseline_matched: result.baseline_matched,
         baseline_staleness: envelope_baseline_staleness(&result),
         gate_outcomes: None,
-        config_fixable: result.config_fixable,
+        config_fixable: result
+            .flags
+            .contains(crate::check::CheckResultFlags::CONFIG_FIXABLE),
         workspace_diagnostics: &result.workspace_diagnostics,
         json_style: crate::json_style::JsonStyle::Compact,
     })
     .map_err(|_| exit_invalid_input())?;
-    Ok((result.results.total_issues(), rendered.len()))
+    Ok((result.results.total_findings(), rendered.len()))
 }

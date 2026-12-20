@@ -659,7 +659,7 @@ fn coverage_gap_note_names_a_mocked_only_export() {
     let root = dir.path();
     write_files(root, &t1_base());
 
-    let output = parse_json(&run_fallow_in_root(
+    let output = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         root,
         &[

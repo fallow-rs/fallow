@@ -14,7 +14,7 @@ import {
   timeSample,
 } from "../scripts/lib/bench-samples.mjs";
 import { readBenchArgs } from "../scripts/lib/options.mjs";
-import { fallowIssueTotal, knipIssueTotal } from "../scripts/lib/report-counts.mjs";
+import { fallowFindingTotal, knipFindingTotal } from "../scripts/lib/report-counts.mjs";
 import { parseJsonReport } from "../scripts/lib/tool-run.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -109,9 +109,9 @@ function firstDiagnosticLine(text) {
   );
 }
 
-const fallowIssueCount = (report) => fallowIssueTotal(report) ?? "?";
+const fallowFindingCount = (report) => fallowFindingTotal(report) ?? "?";
 
-function summarizeBenchmarkRun(result, countIssues) {
+function summarizeBenchmarkRun(result, countFindings) {
   const report = parseJsonReport(result.stdout);
   const outcome = sampleOutcome(result, report);
   if (!outcome.valid) {
@@ -122,7 +122,7 @@ function summarizeBenchmarkRun(result, countIssues) {
       error: detail ? `${outcome.reason}; ${detail}` : outcome.reason,
     };
   }
-  return { valid: true, issues: countIssues(report.value), error: null };
+  return { valid: true, issues: countFindings(report.value), error: null };
 }
 
 function fmtMem(bytes) {
@@ -162,27 +162,27 @@ function benchmarkProject(name, dir) {
 
   const fTimesCold = [],
     kTimes = [];
-  let fIssues = "?",
-    kIssues = "error",
+  let fFindings = "?",
+    kFindings = "error",
     fPeakRss = 0,
     kPeakRss = 0;
   let kErrorReason = null;
 
   for (let i = 0; i < RUNS; i++) {
     const fr = timeRunWithMemory(fallowBin, fArgsCold, dir);
-    const fSummary = summarizeBenchmarkRun(fr, fallowIssueCount);
+    const fSummary = summarizeBenchmarkRun(fr, fallowFindingCount);
     if (!fSummary.valid) throw new Error(`[${name}] fallow cold run failed: ${fSummary.error}`);
     fTimesCold.push(fr.elapsed);
     if (i === 0) {
-      fIssues = fSummary.issues;
+      fFindings = fSummary.issues;
       fPeakRss = fr.peakRssBytes;
     }
     const kr = timeRunWithMemory(knipBin, kArgs, dir);
-    const kSummary = summarizeBenchmarkRun(kr, knipIssueTotal);
+    const kSummary = summarizeBenchmarkRun(kr, knipFindingTotal);
     if (kSummary.valid) {
       kTimes.push(kr.elapsed);
-      if (kIssues === "error") {
-        kIssues = kSummary.issues;
+      if (kFindings === "error") {
+        kFindings = kSummary.issues;
         kPeakRss = kr.peakRssBytes;
       }
     } else if (kErrorReason == null) {
@@ -195,7 +195,7 @@ function benchmarkProject(name, dir) {
   clearFallowCache(dir);
   const fArgsWarm = ["dead-code", "--quiet", "--format", "json"];
   const populate = timeRun(fallowBin, fArgsWarm, dir);
-  const populateSummary = summarizeBenchmarkRun(populate, fallowIssueCount);
+  const populateSummary = summarizeBenchmarkRun(populate, fallowFindingCount);
   if (!populateSummary.valid)
     throw new Error(`[${name}] fallow cache warm-up failed: ${populateSummary.error}`);
   // Warmup runs (same shape as cold path) to settle OS / Spotlight noise
@@ -204,13 +204,13 @@ function benchmarkProject(name, dir) {
   }
   // Benchmark warm runs
   const fTimesWarm = [];
-  let fWarmIssues = "?";
+  let fWarmFindings = "?";
   for (let i = 0; i < RUNS; i++) {
     const fr = timeRun(fallowBin, fArgsWarm, dir);
-    const fSummary = summarizeBenchmarkRun(fr, fallowIssueCount);
+    const fSummary = summarizeBenchmarkRun(fr, fallowFindingCount);
     if (!fSummary.valid) throw new Error(`[${name}] fallow warm run failed: ${fSummary.error}`);
     fTimesWarm.push(fr.elapsed);
-    if (i === 0) fWarmIssues = fSummary.issues;
+    if (i === 0) fWarmFindings = fSummary.issues;
   }
   clearFallowCache(dir);
 
@@ -233,14 +233,14 @@ function benchmarkProject(name, dir) {
       ...timeCells(fsCold),
       Relative: relative,
       Memory: fmtMem(fPeakRss),
-      Issues: fIssues,
+      Findings: fFindings,
     },
     {
       Tool: "fallow (warm)",
       ...timeCells(fsWarm),
       Relative: knipRelative(fsWarm.median),
       Memory: "-",
-      Issues: fWarmIssues,
+      Findings: fWarmFindings,
     },
   ];
   rows.push({
@@ -248,14 +248,14 @@ function benchmarkProject(name, dir) {
     ...timeCells(ks),
     Relative: relative,
     Memory: ks ? fmtMem(kPeakRss) : "--",
-    Issues: kIssues,
+    Findings: kFindings,
   });
   console.table(rows);
   console.log(`  Cache speedup: ${cacheSpeedup.toFixed(2)}x (warm vs cold)`);
   console.log(`  fallow cold: [${fTimesCold.map((t) => t.toFixed(0)).join(", ")}]`);
   console.log(`  fallow warm: [${fTimesWarm.map((t) => t.toFixed(0)).join(", ")}]`);
   console.log(
-    `  knip:        ${kTimes.length > 0 ? `[${kTimes.map((t) => t.toFixed(0)).join(", ")}]` : `[error: ${kErrorReason ?? kIssues}]`}`,
+    `  knip:        ${kTimes.length > 0 ? `[${kTimes.map((t) => t.toFixed(0)).join(", ")}]` : `[error: ${kErrorReason ?? kFindings}]`}`,
   );
   const kFailure = kErrorReason ? ` (first failure: ${kErrorReason})` : "";
   console.log(`  knip runs: ${kRuns.successful}/${kRuns.requested} ok${kFailure}`);
@@ -271,8 +271,8 @@ function benchmarkProject(name, dir) {
     speedupCold,
     speedupWarm,
     cacheSpeedup,
-    fIssues,
-    kIssues,
+    fFindings,
+    kFindings,
     fPeakRss,
     kPeakRss,
     kError: !ks,

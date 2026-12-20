@@ -3,7 +3,12 @@
  * parse / partition / argv / label rules can be unit-tested in isolation
  * (mirrors the `statusBar-utils.ts` / `analysis-utils.ts` split).
  */
-import type { WorkspaceInfo, WorkspacesOutput } from "./types.js";
+import type { WorkspaceInfo, WorkspacesOutput as Report } from "./types.js";
+
+export type WorkspacesOutput = Pick<
+  Report,
+  "workspace_count" | "workspaces" | "workspace_diagnostics"
+>;
 
 /**
  * The synthetic name persisted to `workspaceState` / read from the
@@ -43,7 +48,7 @@ const parseWorkspaceDiagnostics = (value: unknown): WorkspacesOutput["workspace_
 };
 
 /**
- * Parse `fallow workspaces --format json` stdout into the typed envelope.
+ * Parse `fallow project workspaces --format json` stdout into the typed envelope.
  * Returns null on empty input, invalid JSON, or a payload missing the
  * `workspaces` array, so the caller can show an actionable message rather
  * than throw. Malformed individual entries are dropped, not fatal.
@@ -106,7 +111,7 @@ export const partitionWorkspaces = (
  * workspaces list. A single-package repo (or one with no listable workspaces)
  * can never use scoping, so the item omits the workspace entry there. `null`
  * (the list was never probed / unavailable) keeps the entry, so the picker
- * stays reachable on an older CLI that cannot list workspaces. Pure so the rule
+ * stays reachable after a failed workspace query. Pure so the rule
  * is unit-tested without a status bar.
  */
 export const shouldShowWorkspacePicker = (output: WorkspacesOutput | null): boolean => {
@@ -182,13 +187,13 @@ export const buildWorkspaceQuickPickItems = (
 
 /**
  * Disclosure appended to the select/clear toasts. The scope
- * drives the CLI-backed views (Unused Code, Duplicates, Health, Security); the
+ * drives the CLI-backed views (Unused Code, Duplication, Health, Security); the
  * LSP is not yet workspace-scoped, so editor gutter diagnostics stay
  * project-wide. Stated plainly so a scoped developer is not surprised by
  * whole-project squiggles. Health and Security ARE scoped (see #906 C2).
  */
 export const WORKSPACE_SCOPE_DISCLOSURE =
-  "Scopes the Unused Code, Duplicates, Health, and Security views; editor diagnostics remain project-wide for now.";
+  "Scopes the Unused Code, Duplication, Health, and Security views; editor diagnostics remain project-wide for now.";
 
 /**
  * Resolve the effective workspace scope. A per-folder `workspaceState`

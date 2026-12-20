@@ -6,7 +6,6 @@
 //! only the reads that the client can run: top-level code, and the functions
 //! that the imported exports reach.
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -14,7 +13,7 @@ use super::common::{create_config_with_rules, fixture_path};
 fn analyze_fixture() -> AnalysisResults {
     let root = fixture_path("security-client-leak-runnable-reads");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_client_server_leak = Severity::Warn;
+        super::common::enable_security_group(rules, "server-leaks");
     });
     crate::run(&config).expect("analysis should succeed")
 }

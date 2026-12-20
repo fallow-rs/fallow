@@ -15,7 +15,12 @@ readme = "../../README.md"
 [lib]
 doctest = false
 
+[build-dependencies]
+flate2 = { workspace = true }
+
 [dependencies]
+similar = { version = "3", default-features = false, features = ["text"], optional = true }
+flate2 = { workspace = true }
 fallow-config = { workspace = true }
 fallow-io = { workspace = true }
 fallow-types = { workspace = true }
@@ -25,6 +30,10 @@ serde_json = { workspace = true }
 rustc-hash = { workspace = true }
 fallow-report-protocol = { workspace = true }
 schemars = { workspace = true, optional = true }
+colored = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
 
 [dev-dependencies]
 insta = { workspace = true }
@@ -32,6 +41,11 @@ proptest = { workspace = true }
 tempfile = { workspace = true }
 
 [features]
+# Give parallel CLI unit tests separate report writers.
+testing = []
+text-diff = ["dep:similar"]
+# Command hosts opt into terminal styling. Analysis libraries stay color-free.
+host-color = ["dep:colored"]
 schema = ["dep:schemars", "fallow-config/schema", "fallow-types/schema", "fallow-report-protocol/schema"]
 
 [lints]

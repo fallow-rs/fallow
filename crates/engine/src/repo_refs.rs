@@ -3,7 +3,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
@@ -15,7 +15,6 @@ use fallow_types::audit_cache::{
 use fallow_types::source_fingerprint::SourceFingerprint;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::git_env::git_command;
 use crate::{EngineError, EngineResult};
 
 use crate::base_worktree_context::{AUDIT_CONTEXT_FILE_MAX_BYTES, context_markers};
@@ -24,8 +23,7 @@ pub use crate::base_worktree_registration::*;
 use crate::base_worktree_registration::{
     register_no_checkout_worktree, remove_registered_worktree,
 };
-
-const RAW_MATERIALIZATION_MARKER: &str = "fallow-raw-materialized-v1";
+pub use crate::resolved_audit_base::ResolvedAuditBase;
 
 const CONTEXT_SYMLINK_STATE: &str = "symlink";
 const CONTEXT_SPECIAL_FILE_STATE: &str = "not_regular_file";
@@ -51,19 +49,6 @@ const UNIX_CONTEXT_OPEN_FLAGS: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
 const WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
 const WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-
-/// Resolved base ref for changed-code audit.
-#[derive(Debug, Clone)]
-pub struct ResolvedAuditBase {
-    /// Git ref or SHA used for comparison.
-    pub git_ref: String,
-    /// Human-readable source of the resolved ref.
-    pub description: Option<String>,
-    /// Commits of the remote default branch that the change merged after
-    /// `git_ref`. A finding that one of them has is inherited, not
-    /// introduced. Only an auto-detected base has them.
-    pub inherited_refs: Vec<String>,
-}
 
 /// Temporary detached snapshot for comparing audit results against a base ref.
 /// [`Self::create`] deregisters it from Git, and `Drop` removes the directory.
@@ -506,7 +491,7 @@ pub fn detached_base_worktree_is_raw_materialized(worktree_root: &Path) -> bool 
 
 fn write_raw_materialization_marker(worktree_root: &Path) -> EngineResult<()> {
     let marker = raw_materialization_marker_path(worktree_root)?;
-    fs::write(&marker, b"raw-v1\n").map_err(|error| {
+    fs::write(&marker, format!("raw-v{}\n", scope::SCOPE_RULES_VERSION)).map_err(|error| {
         EngineError::new(format!(
             "could not record raw base-worktree materialization at `{}`: {error}",
             marker.display()
@@ -515,11 +500,10 @@ fn write_raw_materialization_marker(worktree_root: &Path) -> EngineResult<()> {
 }
 
 fn raw_materialization_marker_path(worktree_root: &Path) -> EngineResult<PathBuf> {
-    let marker = run_git(
-        worktree_root,
-        &["rev-parse", "--git-path", RAW_MATERIALIZATION_MARKER],
-    )
-    .ok_or_else(|| EngineError::new("could not resolve base-worktree materialization marker"))?;
+    let name = format!("fallow-raw-materialized-v{}", scope::SCOPE_RULES_VERSION);
+    let marker = run_git(worktree_root, &["rev-parse", "--git-path", &name]).ok_or_else(|| {
+        EngineError::new("could not resolve base-worktree materialization marker")
+    })?;
     let marker = PathBuf::from(marker);
     if marker.is_absolute() {
         Ok(marker)
@@ -842,7 +826,7 @@ pub fn remap_cache_dir_for_base_worktree(
 /// or environment override is set.
 ///
 /// The base is the `git merge-base` (fork point) against the branch's upstream
-/// or the remote default, mirroring the `fallow hooks install --target git`
+/// or the remote default, mirroring the `fallow setup hooks install --target git`
 /// pre-commit hook (issue #242). Resolving to the merge-base SHA, rather than a
 /// bare branch name, fixes the long-standing bug where the default branch was
 /// discovered via `origin/HEAD` but returned as the bare name `main` (issue
@@ -867,7 +851,7 @@ pub fn remap_cache_dir_for_base_worktree(
 /// The result also names the commits of the remote default branch that the
 /// change merged after the base, see [`merged_default_branch_refs`].
 #[must_use]
-pub fn auto_detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
+pub(crate) fn auto_detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
     let mut base = detect_audit_base_ref(root)?;
     base.inherited_refs = merged_default_branch_refs(root, &base.git_ref);
     Some(base)
@@ -880,12 +864,14 @@ fn detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
                 git_ref: sha,
                 description: Some(format!("merge-base with {upstream}")),
                 inherited_refs: Vec::new(),
+                detected: true,
             });
         }
         return Some(ResolvedAuditBase {
             description: Some(format!("{upstream} (tip)")),
             git_ref: upstream,
             inherited_refs: Vec::new(),
+            detected: true,
         });
     }
 
@@ -895,12 +881,14 @@ fn detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
                 git_ref: sha,
                 description: Some(format!("merge-base with {remote_ref}")),
                 inherited_refs: Vec::new(),
+                detected: true,
             });
         }
         return Some(ResolvedAuditBase {
             description: Some(format!("{remote_ref} (tip)")),
             git_ref: remote_ref,
             inherited_refs: Vec::new(),
+            detected: true,
         });
     }
 
@@ -910,6 +898,7 @@ fn detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
                 git_ref: candidate.to_string(),
                 description: Some(format!("local {candidate}")),
                 inherited_refs: Vec::new(),
+                detected: true,
             });
         }
     }
@@ -964,30 +953,10 @@ fn git_is_ancestor(root: &Path, ancestor: &str, descendant: &str) -> Option<bool
     }
 }
 
-/// Short SHA for the current HEAD.
-#[must_use]
-pub fn short_head_sha(root: &Path) -> Option<String> {
-    run_git(root, &["rev-parse", "--short", "HEAD"])
-}
-
-/// Full SHA for the current HEAD.
-///
-/// `Ok(None)` means git ran and HEAD does not resolve: the directory is not a
-/// repository, or the current branch has no commit yet. `Err` means git could not
-/// be started, so a caller can name that cause in its own error text.
-///
-/// # Errors
-///
-/// Returns the spawn error when the `git` process cannot be started.
-pub fn head_sha(root: &Path) -> std::io::Result<Option<String>> {
-    let output = git_command(root).args(["rev-parse", "HEAD"]).output()?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let value = String::from_utf8_lossy(&output.stdout);
-    let trimmed = value.trim();
-    Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()))
-}
+#[path = "repo_refs_commit.rs"]
+mod commit;
+pub use commit::short_merge_base;
+pub use commit::{head_sha, short_head_sha};
 
 /// Resolve a concrete `--changed-workspaces` ref for project-level next steps.
 ///
@@ -1003,7 +972,7 @@ pub fn default_workspace_ref(root: &Path, workspace_patterns: &[String]) -> Opti
 
 /// Resolve a concrete `--changed-workspaces` ref using existing workspace data.
 #[must_use]
-pub fn default_workspace_ref_for_workspaces(
+pub(crate) fn default_workspace_ref_for_workspaces(
     root: &Path,
     workspaces: &[WorkspaceInfo],
 ) -> Option<String> {
@@ -1012,7 +981,7 @@ pub fn default_workspace_ref_for_workspaces(
     }
     detect_remote_default_ref(root)
 }
-pub use crate::git_identity::{current_user_email, current_user_identities};
+pub(crate) use crate::git_identity::{current_user_email, current_user_identities};
 pub use crate::repo_refs_fast::default_workspace_ref_with_common_dir;
 
 fn git_ref_exists(root: &Path, reference: &str) -> bool {
@@ -1025,7 +994,7 @@ fn git_ref_exists(root: &Path, reference: &str) -> bool {
 /// checked, so the extra canonicalization is a by-construction guard rather
 /// than a behavior change. It keeps both sides of the prefix comparison in
 /// `base_analysis_root` in one path space.
-fn git_toplevel(root: &Path) -> Option<PathBuf> {
+pub(crate) fn git_toplevel(root: &Path) -> Option<PathBuf> {
     let toplevel = PathBuf::from(run_git(root, &["rev-parse", "--show-toplevel"])?);
     Some(dunce::canonicalize(&toplevel).unwrap_or(toplevel))
 }
@@ -1088,15 +1057,18 @@ fn base_worktree_name(nanos: u128) -> String {
     format!("fallow-audit-base-{}-{nanos}-{seq}", std::process::id())
 }
 
-/// Return the abbreviated commit ID at the start of the three-dot diff.
-#[must_use]
-pub fn short_merge_base(root: &Path, rev: &str) -> Option<String> {
-    let base = run_git(root, &["merge-base", "--end-of-options", rev, "HEAD"])?;
-    run_git(root, &["rev-parse", "--short", &base])
+/// Repository probes run in `root` through the shared engine Git wrapper.
+fn git_command(root: &Path) -> Command {
+    crate::git_env::git_command(root)
 }
 
-/// Return trimmed, nonempty UTF-8 output on success. Callers use the result
-/// as a ref or path. Git line endings or lossy conversion can change it.
+/// Run `git <args>` in `root` and return trimmed, non-empty stdout, or `None`
+/// on a non-zero exit, empty output, or non-UTF-8 output.
+///
+/// Trimming belongs to this contract: git terminates every line it prints, and
+/// callers feed these values straight back to git as refs and compare them as
+/// paths, where a trailing newline is rejected or silently mismatches. Non-UTF-8
+/// output stays `None` rather than becoming a mangled ref or path.
 pub(crate) fn run_git(root: &Path, args: &[&str]) -> Option<String> {
     let output = git_command(root).args(args).output().ok()?;
     if !output.status.success() {

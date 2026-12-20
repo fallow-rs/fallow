@@ -301,7 +301,7 @@ fn list_prints_file_and_script_names_on_their_lines() {
     )
     .unwrap();
 
-    let output = run_fallow_in_root("list", root, &["--files", "--entry-points"]);
+    let output = run_fallow_in_root("project info", root, &["--files", "--entry-points"]);
     assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, "list");
     assert_no_line_starts_with(&output.stderr, RUNNER_PREFIX, "list");
     assert!(
@@ -320,7 +320,7 @@ fn a_baseline_path_with_a_line_break_stays_on_its_stderr_line() {
     let root = dir.path();
     write_package(root);
     std::fs::write(root.join("src/index.ts"), "export const used = 1;\n").unwrap();
-    for command in ["dead-code", "dupes"] {
+    for command in ["dead-code", "duplication"] {
         std::fs::write(root.join("src/old.ts"), "export const old = 1;\n").unwrap();
         let name = format!("{command}\n::notice title=Note::text.json");
         let baseline = root.join(&name);
@@ -471,7 +471,14 @@ fn an_audit_styling_finding_keeps_its_file_name_on_its_line() {
     for color in [false, true] {
         let output = run_with_color(
             root,
-            &["audit", "--base", "main", "--no-cache", "--only", "health"],
+            &[
+                "audit",
+                "--base",
+                "main",
+                "--no-cache",
+                "--only-analyses",
+                "health",
+            ],
             color,
         );
         assert!(
@@ -506,13 +513,13 @@ fn a_markdown_clone_family_suggestion_keeps_its_file_name_on_its_line() {
     std::fs::write(root.join("src/a\n::notice title=Note::x.ts"), &body).unwrap();
     std::fs::write(root.join("src/b.ts"), &body).unwrap();
 
-    let output = run_fallow_in_root("dupes", root, &["--format", "markdown"]);
+    let output = run_fallow_in_root("duplication", root, &["--format", "markdown"]);
     assert!(
         output.stdout.contains("Clone Families"),
         "the fixture must give a clone family:\n{}",
         output.stdout
     );
-    assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, "dupes markdown");
+    assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, "duplication markdown");
 }
 
 #[cfg(unix)]
@@ -541,7 +548,7 @@ fn a_sink_candidate_keeps_its_file_name_on_its_line_with_color_on_and_off() {
     .unwrap();
 
     for color in [false, true] {
-        let output = run_with_color(root, &["security"], color);
+        let output = run_with_color(root, &["security", "--candidates"], color);
         assert!(
             output.stdout.contains("CWE-78"),
             "color {color}: the fixture must give a sink candidate:\n{}",

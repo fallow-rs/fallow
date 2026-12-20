@@ -18,7 +18,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, run_fallow_raw};
 
 const CONFIG: &str = r#"{
   "entry": ["src/index.js"],
@@ -102,8 +102,8 @@ fn audit(dir: &Path, format: &str, quiet: bool) -> CommandOutput {
         format,
         "--no-cache",
         "--no-css",
-        "--skip",
-        "dupes",
+        "--skip-analyses",
+        "duplication",
     ];
     if quiet {
         args.push("--quiet");
@@ -197,8 +197,8 @@ fn quiet_keeps_the_json_report_complete() {
     let tmp = fixture();
     let full = audit(tmp.path(), "json", false);
     let quiet = audit(tmp.path(), "json", true);
-    let full_json = parse_json(&full);
-    let quiet_json = parse_json(&quiet);
+    let full_json = crate::common::parse_analysis(&full);
+    let quiet_json = crate::common::parse_analysis(&quiet);
     for section in [
         &["dead_code", "unused_exports"][..],
         &["complexity", "findings"],
@@ -288,7 +288,13 @@ fn quiet_keeps_an_insufficient_override_when_every_finding_is_inherited() {
   }
 }"#;
     let tmp = inherited_only(config);
-    let args = ["--format", "compact", "--no-css", "--skip", "dupes"];
+    let args = [
+        "--format",
+        "compact",
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+    ];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(full.stdout.contains(":legacy"), "{}", full.stdout);
@@ -307,7 +313,13 @@ fn quiet_keeps_an_insufficient_override_when_every_finding_is_inherited() {
 #[test]
 fn quiet_prints_one_line_when_nothing_is_actionable() {
     let tmp = inherited_only(LEGACY_CONFIG);
-    let base = ["--no-css", "--skip", "dupes", "--quiet", "--format"];
+    let base = [
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+        "--quiet",
+        "--format",
+    ];
     let compact = audit_args(tmp.path(), &[&base[..], &["compact"]].concat());
     assert_eq!(compact.stdout.trim(), "", "compact stays empty");
     for format in ["human", "markdown"] {
@@ -334,7 +346,13 @@ fn quiet_keeps_a_worsened_complexity_finding() {
             format!("{}{}", hotspot("work", 21), hotspot("legacy", 20)),
         )],
     );
-    let args = ["--format", "compact", "--no-css", "--skip", "dupes"];
+    let args = [
+        "--format",
+        "compact",
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+    ];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(full.stdout.contains(":legacy:"), "{}", full.stdout);
@@ -348,7 +366,7 @@ fn quiet_keeps_a_worsened_complexity_finding() {
     assert!(
         quiet
             .stdout
-            .contains("high-complexity:src/index.js:1:work:"),
+            .contains("high-cyclomatic-complexity:src/index.js:1:work:"),
         "{}",
         quiet.stdout
     );
@@ -384,7 +402,7 @@ fn quiet_keeps_only_introduced_clone_groups() {
             ("src/d.js", fresh),
         ],
     );
-    let args = ["--format", "compact", "--only", "dupes"];
+    let args = ["--format", "compact", "--only-analyses", "duplication"];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(full.stdout.contains("src/b.js"), "{}", full.stdout);
@@ -409,7 +427,7 @@ fn quiet_keeps_only_introduced_styling_findings() {
             format!("{base}#nav .menu .item {{ color: green; }}\n"),
         )],
     );
-    let args = ["--format", "compact", "--only", "health"];
+    let args = ["--format", "compact", "--only-analyses", "health"];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());
     assert!(
@@ -439,7 +457,13 @@ fn quiet_keeps_only_introduced_styling_findings() {
 fn quiet_under_gate_all_keeps_inherited_findings() {
     let tmp = fixture();
     let args = [
-        "--format", "compact", "--no-css", "--skip", "dupes", "--gate", "all",
+        "--format",
+        "compact",
+        "--no-css",
+        "--skip-analyses",
+        "duplication",
+        "--gate",
+        "all",
     ];
     let full = audit_args(tmp.path(), &args);
     let quiet = audit_args(tmp.path(), &[&args[..], &["--quiet"]].concat());

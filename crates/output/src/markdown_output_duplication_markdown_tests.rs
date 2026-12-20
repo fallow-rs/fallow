@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use fallow_types::duplicates::{
+use fallow_types::duplication::{
     CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
 };
 
@@ -21,7 +21,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
         token_count: 8,
         line_count: 4,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        ..Default::default()
     };
     let family = |n: usize| CloneFamily {
         files: vec![PathBuf::from(format!("/project/src/a{n}.ts"))],
@@ -32,6 +32,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
     };
     DuplicationReport {
         clone_groups: (0..shown).map(group).collect(),
+        near_clone_groups: Vec::new(),
         clone_families: (0..shown.min(corpus_families)).map(family).collect(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),

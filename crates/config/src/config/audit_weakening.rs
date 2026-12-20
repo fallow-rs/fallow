@@ -23,7 +23,7 @@ pub enum WeakeningKind {
     TrustedFileEdited,
     /// A change of the config relaxed a gate setting: it removed a kind from
     /// `audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,
-    /// turned off `audit.failOnWarnings`, or removed the `sealed` flag of a
+    /// turned off `audit.failOnFindings`, or removed the `sealed` flag of a
     /// config source.
     PolicyRelaxed,
 }

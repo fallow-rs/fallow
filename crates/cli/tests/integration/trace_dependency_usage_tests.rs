@@ -456,16 +456,7 @@ fn base_fields_match_the_dead_code_trace_in_a_workspace() {
         without_meta(parse_json(&run_fallow_in_root(
             command,
             root,
-            &[
-                target,
-                PACKAGE,
-                "--workspace",
-                "app",
-                "--format",
-                "json",
-                "--quiet",
-                "--no-cache",
-            ],
+            &[target, PACKAGE, "--format", "json", "--quiet", "--no-cache"],
         )))
     };
     let trace = args("trace");

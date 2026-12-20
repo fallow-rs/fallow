@@ -12,7 +12,23 @@ fn rejection(args: &[&str]) -> Option<String> {
         .expect("the command line parses");
     let cli = Cli::from_arg_matches(&matches).expect("the command line converts");
     let output = crate::cli_format::resolve_format(&cli).output;
-    rejected_option(&root, &matches, output)
+    rejected_option(&root, &matches, output, None)
+}
+
+#[test]
+fn external_commands_reject_unsupported_host_flags_before_opening_files() {
+    let root = Cli::command();
+    for (command, flag) in [
+        ("ci", "--output-file"),
+        ("feedback", "--config"),
+        ("telemetry", "--config"),
+    ] {
+        let matches = root
+            .clone()
+            .try_get_matches_from(["fallow", flag, "existing.txt"])
+            .unwrap();
+        assert!(rejected_option(&root, &matches, OutputFormat::Human, Some(command)).is_some());
+    }
 }
 
 fn global_longs() -> Vec<String> {
@@ -120,7 +136,7 @@ fn accepted_command_lines_have_no_rejection() {
     for args in [
         &["--save-baseline", "b.json"][..],
         &["dead-code", "--save-baseline", "b.json"],
-        &["dupes", "--ci"],
+        &["duplication", "--ci"],
         &["health", "--group-by", "owner", "--group", "src"],
         &["security", "--sarif-file", "s.sarif"],
         &["doctor", "--format", "json", "--quiet"],
@@ -136,7 +152,7 @@ fn a_command_without_a_baseline_rejects_the_baseline_options() {
     assert_eq!(
         rejection(&["fix", "--save-baseline", "b.json"]).as_deref(),
         Some(
-            "`fallow fix` does not load or save a baseline, so `--save-baseline` has no effect. Use `--save-baseline` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow dupes` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--dupes-baseline`."
+            "`fallow fix` does not load or save a baseline, so `--save-baseline` has no effect. Use `--save-baseline` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`."
         )
     );
     for (args, option) in [
@@ -167,10 +183,10 @@ fn security_rejects_the_analysis_options() {
             &["--save-regression-baseline"],
             "--save-regression-baseline",
         ),
-        (&["--dupes-mode", "semantic"], "--dupes-mode"),
         (&["--include-entry-exports"], "--include-entry-exports"),
         (&["--show-cascade"], "--show-cascade"),
         (&["--performance"], "--performance"),
+        (&["--tolerance", "2"], "--tolerance"),
     ] {
         let mut argv = vec!["security"];
         argv.extend_from_slice(args);
@@ -180,7 +196,6 @@ fn security_rejects_the_analysis_options() {
             "{argv:?}"
         );
     }
-    assert_eq!(rejection(&["security", "--tolerance", "2"]), None);
 }
 
 #[test]
@@ -226,12 +241,13 @@ fn doctor_rejects_every_option_except_project_presentation_and_ignored_noops() {
 
 #[test]
 fn commands_without_a_report_reject_the_output_and_gate_options() {
-    let message = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation";
+    let message =
+        "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file";
     for args in [
         &["init", "--ci"][..],
         &["schema", "--output-file", "x.json"],
-        &["config-schema", "--fail-on-issues"],
-        &["explain", "unused-files", "--sarif-file", "x.sarif"],
+        &["schema", "config", "--fail-on-findings"],
+        &["explain", "unused-file", "--sarif-file", "x.sarif"],
     ] {
         assert_eq!(rejection(args).as_deref(), Some(message), "{args:?}");
     }
@@ -240,9 +256,9 @@ fn commands_without_a_report_reject_the_output_and_gate_options() {
 #[test]
 fn only_sarif_writers_accept_sarif_file() {
     assert_eq!(
-        rejection(&["dupes", "--sarif-file", "x.sarif"]).as_deref(),
+        rejection(&["duplication", "--sarif-file", "x.sarif"]).as_deref(),
         Some(
-            "`fallow dupes` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`."
+            "`fallow duplication` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`."
         )
     );
     let other = rejection(&["fix", "--sarif-file", "x.sarif"]).expect("fix rejects it");
@@ -274,7 +290,7 @@ fn the_remaining_command_checks_come_from_the_table() {
     assert_eq!(
         rejection(&["audit", "--baseline", "b.json"]).as_deref(),
         Some(
-            "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --dupes-baseline (or save them with `fallow dead-code|health|dupes --save-baseline <file>`)"
+            "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)"
         )
     );
     assert_eq!(
@@ -295,13 +311,14 @@ fn an_option_before_the_subcommand_counts() {
 
 #[test]
 fn analysis_commands_without_a_regression_baseline_reject_the_regression_options() {
-    let message = rejection(&["dupes", "--save-regression-baseline"]).expect("dupes rejects it");
+    let message =
+        rejection(&["duplication", "--save-regression-baseline"]).expect("duplication rejects it");
     assert!(
-        message.starts_with("`fallow dupes` has no regression baseline, so `--save-regression-baseline` has no effect."),
+        message.starts_with("`fallow duplication` has no regression baseline, so `--save-regression-baseline` has no effect."),
         "{message}"
     );
     assert!(
-        message.contains("fallow dupes --baseline <file>"),
+        message.contains("fallow duplication --baseline <file>"),
         "{message}"
     );
     let message = rejection(&["health", "--fail-on-regression"]).expect("health rejects it");
@@ -315,23 +332,19 @@ fn analysis_commands_without_a_regression_baseline_reject_the_regression_options
         "{message}"
     );
     assert_eq!(
-        rejection(&["list", "--entry-weight", "--fail-on-regression"]),
+        rejection(&["project", "info", "--entry-weight", "--fail-on-regression"]),
         None
     );
-    assert_eq!(rejection(&["security", "--tolerance", "2"]), None);
 }
 
 /// The pairs of a file option and a command that ignore the option on
-/// purpose. `audit-cache` must clean up when the config does not load
+/// purpose. `cache` must clean up when the config does not load
 /// (`audit_cache_prune_ignores_a_config_that_does_not_load`). The schema
 /// commands, `telemetry` and `feedback` read no project, and accept `--root` because a
 /// caller can pass it to each command
 /// (`rule_pack_schema_matches_legacy_top_level_command`).
 const INTENTIONALLY_IGNORED: &[(&str, &str)] = &[
-    ("--config", "audit-cache"),
-    ("--root", "config-schema"),
-    ("--root", "plugin-schema"),
-    ("--root", "rule-pack-schema"),
+    ("--config", "config cache"),
     ("--root", "schema"),
     ("--root", "telemetry"),
     ("--root", "feedback"),
@@ -351,7 +364,6 @@ fn no_command_ignores_an_option_that_names_a_file() {
         "--sarif-file",
         "--output-file",
         "--diff-file",
-        "--churn-file",
         "--config",
         "--root",
         "--type-aware-project",
@@ -386,7 +398,7 @@ fn the_baseline_hint_names_each_baseline_command() {
     let Support::Rejected { message } = row.default else {
         panic!("--baseline rejects a command without a baseline");
     };
-    for command in ["dead-code", "architecture", "dupes", "health"] {
+    for command in ["dead-code", "architecture", "duplication", "health"] {
         assert_eq!(row.support_for(command), Support::Supported, "{command}");
         assert!(
             message.contains(&format!("`fallow {command}`")),
@@ -405,9 +417,15 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
     ] {
         assert_eq!(rejection(accepted), None, "{accepted:?}");
     }
-    for command in ["dupes", "audit", "architecture", "list", "doctor"] {
+    for command in ["duplication", "audit", "architecture", "doctor"] {
         assert_eq!(
-            rejection(&[command, "--lean"]).as_deref(),
+            rejection(
+                &command
+                    .split_whitespace()
+                    .chain(["--lean"])
+                    .collect::<Vec<_>>()
+            )
+            .as_deref(),
             Some(
                 "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean."
             ),
@@ -418,19 +436,24 @@ fn lean_applies_to_the_commands_with_a_lean_envelope() {
 
 #[test]
 fn the_impact_statusline_rejects_the_output_and_gate_options() {
-    let gate = "--ci, --fail-on-issues, --sarif-file, and --output-file are only valid with dead-code, architecture, dupes, health, security, or bare invocation";
-    for option in ["--ci", "--fail-on-issues"] {
+    let gate =
+        "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file";
+    for option in ["--ci", "--fail-on-findings"] {
         assert_eq!(
-            rejection(&["impact", "statusline", option]).as_deref(),
+            rejection(&["project", "impact", "statusline", option]).as_deref(),
             Some(gate),
             "{option}"
         );
-        assert_eq!(rejection(&["impact", "status", option]), None, "{option}");
+        assert_eq!(
+            rejection(&["project", "impact", "status", option]),
+            None,
+            "{option}"
+        );
     }
     assert_eq!(
-        rejection(&["impact", "statusline", "--output-file", "s.out"]).as_deref(),
+        rejection(&["project", "impact", "statusline", "--output-file", "s.out"]).as_deref(),
         Some(
-            "`fallow impact` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead."
+            "`fallow project impact` prints its output to stdout, so `--output-file` has no effect. Redirect stdout to a file instead."
         )
     );
 }
@@ -438,17 +461,20 @@ fn the_impact_statusline_rejects_the_output_and_gate_options() {
 #[test]
 fn commands_that_print_to_stdout_reject_output_file() {
     for args in [
-        &["recommend"][..],
-        &["workspaces"],
-        &["suppressions"],
-        &["rule-pack", "schema"],
-        &["impact", "status"],
+        &["setup", "recommend"][..],
+        &["project", "workspaces"],
+        &["project", "suppressions"],
+        &["config", "rule-pack", "schema"],
+        &["project", "impact", "status"],
     ] {
         let mut argv = args.to_vec();
         argv.extend(["--output-file", "o.out"]);
         let message = rejection(&argv).unwrap_or_else(|| panic!("{argv:?} is rejected"));
         assert!(
-            message.contains(&format!("`fallow {}` prints its output to stdout", args[0])),
+            message.contains(&format!(
+                "`fallow {}` prints its output to stdout",
+                args[..2].join(" ")
+            )),
             "{message}"
         );
     }
@@ -457,7 +483,7 @@ fn commands_that_print_to_stdout_reject_output_file() {
         None
     );
     assert_eq!(
-        rejection(&["type-aware", "status", "--output-file", "o.out"]),
+        rejection(&["setup", "type-aware", "status", "--output-file", "o.out"]),
         None
     );
 }
@@ -505,7 +531,7 @@ fn the_regression_options_keep_their_error_order() {
     };
     assert_eq!(
         first(&[
-            "dupes",
+            "duplication",
             "--tolerance",
             "2",
             "--regression-baseline",
@@ -515,7 +541,7 @@ fn the_regression_options_keep_their_error_order() {
     );
     assert_eq!(
         first(&[
-            "dupes",
+            "duplication",
             "--tolerance",
             "2",
             "--save-regression-baseline",
@@ -533,9 +559,9 @@ fn the_regression_options_keep_their_error_order() {
 #[test]
 fn output_file_works_with_the_formats_that_write_the_file() {
     for (args, format) in [
-        (&["agent", "status"][..], "json"),
-        (&["agent", "install"], "json"),
-        (&["rule-pack", "list"], "json"),
+        (&["setup", "agent", "status"][..], "json"),
+        (&["setup", "agent", "install"], "json"),
+        (&["config", "rule-pack", "list"], "json"),
         (&["fix", "--dry-run"], "github-summary"),
     ] {
         let mut argv = args.to_vec();
@@ -549,17 +575,19 @@ fn output_file_works_with_the_formats_that_write_the_file() {
             message,
             format!(
                 "`fallow {}` writes the file of `--output-file` only with `--format {format}`. With another format it prints its output to stdout, so `--output-file` has no effect.",
-                if args[0] == "rule-pack" {
-                    "rule-pack list"
+                if args[0] == "config" {
+                    "config rule-pack list"
+                } else if args[0] == "setup" {
+                    "setup agent"
                 } else {
                     args[0]
                 }
             )
         );
     }
-    assert!(rejection(&["agent", "status", "--output-file", "o.out"]).is_some());
+    assert!(rejection(&["setup", "agent", "status", "--output-file", "o.out"]).is_some());
     assert_eq!(
-        rejection(&["agent", "status", "--format", "markdown"]),
+        rejection(&["setup", "agent", "status", "--format", "markdown"]),
         None
     );
 
@@ -586,13 +614,13 @@ fn output_file_works_with_the_formats_that_write_the_file() {
     assert_eq!(
         rejection(&["flags", "--ci"]).as_deref(),
         Some(
-            "--ci is not valid with `fallow flags`. Use `--ci` and `--fail-on-issues` with dead-code, architecture, dupes, health, security, or bare invocation."
+            "--ci is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, audit, security, or bare invocation."
         )
     );
     assert_eq!(
-        rejection(&["flags", "--fail-on-issues"]).as_deref(),
+        rejection(&["flags", "--fail-on-findings"]).as_deref(),
         Some(
-            "--fail-on-issues is not valid with `fallow flags`. Use `--ci` and `--fail-on-issues` with dead-code, architecture, dupes, health, security, or bare invocation."
+            "--fail-on-findings is not valid with `fallow flags`. Use `--ci` and `--fail-on-findings` with dead-code, architecture, duplication, health, audit, security, or bare invocation."
         )
     );
     assert_eq!(
@@ -609,13 +637,7 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         format!("`fallow {command}` does not read `{option}`, so the option has no effect.")
     };
     assert_eq!(
-        rejection(&["dead-code", "--churn-file", "c.json"]),
-        Some(not_read("dead-code", "--churn-file"))
-    );
-    assert_eq!(rejection(&["health", "--churn-file", "c.json"]), None);
-    assert_eq!(rejection(&["--churn-file", "c.json"]), None);
-    assert_eq!(
-        rejection(&["explain", "unused-files", "--config", "f.json"]),
+        rejection(&["explain", "unused-file", "--config", "f.json"]),
         Some(not_read("explain", "--config"))
     );
     assert_eq!(rejection(&["schema", "--root", "."]), None);
@@ -624,16 +646,16 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
         Some(not_read("schema", "--config"))
     );
     assert_eq!(
-        rejection(&["audit-cache", "prune", "--config", "f.json"]),
+        rejection(&["config", "cache", "prune", "--config", "f.json"]),
         None
     );
     assert_eq!(
-        rejection(&["impact", "statusline", "--diff-file", "d.patch"]),
-        Some(not_read("impact statusline", "--diff-file"))
+        rejection(&["project", "impact", "statusline", "--diff-file", "d.patch"]),
+        Some(not_read("project impact statusline", "--diff-file"))
     );
     assert_eq!(
-        rejection(&["dupes", "--type-aware-project", "tsconfig.json"]),
-        Some(not_read("dupes", "--type-aware-project"))
+        rejection(&["duplication", "--type-aware-project", "tsconfig.json"]),
+        Some(not_read("duplication", "--type-aware-project"))
     );
     assert_eq!(
         rejection(&["dead-code", "--type-aware-project", "tsconfig.json"]),
@@ -642,23 +664,273 @@ fn a_command_that_does_not_read_a_file_option_rejects_it() {
 }
 
 #[test]
-fn only_the_bare_run_reads_the_global_duplication_overrides() {
-    assert_eq!(rejection(&["--dupes-min-lines", "40"]), None);
-    assert_eq!(
-        rejection(&["audit", "--dupes-min-lines", "40"]).as_deref(),
-        Some(
-            "`fallow audit` does not read `--dupes-min-lines`. Set `duplicates.minLines` in the config, or pass `--dupes-min-lines` to bare `fallow`."
-        )
-    );
-    assert_eq!(
-        rejection(&["dupes", "--dupes-no-ignore-imports"]).as_deref(),
-        Some(
-            "`fallow dupes` does not read `--dupes-no-ignore-imports`. Use `fallow dupes --no-ignore-imports`, or set `duplicates.ignoreImports` in the config."
-        )
-    );
-    for command in ["health", "dead-code", "fix", "watch"] {
-        let message = rejection(&[command, "--dupes-mode", "semantic"])
-            .unwrap_or_else(|| panic!("{command} rejects --dupes-mode"));
-        assert!(message.contains("`duplicates.mode`"), "{message}");
+fn gate_runtime_rejects_output_files() {
+    assert!(rejection(&["hooks", "gate-runtime", "probe", "--output-file", "out"]).is_some());
+}
+
+#[test]
+fn decision_report_preserves_the_standalone_options() {
+    use crate::migrate::v4::{invocations, paths};
+    let mut root = Cli::command();
+    root.build();
+    let audit = root.find_subcommand("audit").unwrap();
+    let decisions = audit
+        .get_arguments()
+        .find(|arg| arg.get_id() == "decisions")
+        .unwrap();
+    let conflicts = audit.get_arg_conflicts_with(decisions);
+    for arg in audit.get_arguments().filter(|arg| !arg.is_global_set()) {
+        if matches!(
+            arg.get_id().as_str(),
+            "decisions" | "max_decisions" | "help" | "version"
+        ) {
+            continue;
+        }
+        assert!(
+            conflicts.iter().any(|other| other.get_id() == arg.get_id()),
+            "{}",
+            arg.get_id()
+        );
+        if let Some(long) = arg.get_long() {
+            let line = format!("fallow decision-surface --{long}");
+            let rewrite = invocations::rewrite_command(&line);
+            assert!(
+                rewrite.text.is_none() && !rewrite.skipped.is_empty(),
+                "{line}"
+            );
+        }
+    }
+    for (name, value) in [
+        ("--gate", "all"),
+        ("--dead-code-baseline", "x.json"),
+        ("--runtime-coverage", "cov.json"),
+    ] {
+        assert!(
+            root.clone()
+                .try_get_matches_from(["fallow", "audit", "--decisions", name, value])
+                .is_err()
+        );
+    }
+    for row in GLOBAL_OPTION_SUPPORT {
+        let expected = modes::analysis_option(row.option)
+            || matches!(row.option, "--report-only" | "--type-aware-project")
+            || !matches!(row.default, Support::Rejected { .. });
+        assert_eq!(
+            paths::decision_option(row.option),
+            expected,
+            "{}",
+            row.option
+        );
+    }
+    for args in [
+        "--json-file x",
+        "--no-baseline",
+        "--fail-on-baseline-growth",
+        "--baseline-base main",
+    ] {
+        let argv = ["audit", "--decisions"]
+            .into_iter()
+            .chain(args.split_whitespace())
+            .collect::<Vec<_>>();
+        assert!(rejection(&argv).is_some(), "{args}");
+    }
+    assert!(rejection(&["audit", "--decisions", "--output-file", "x"]).is_none());
+}
+
+#[test]
+fn summary_formats_cover_each_analysis_command() {
+    for command in [
+        None,
+        Some("dead-code"),
+        Some("architecture"),
+        Some("duplication"),
+        Some("health"),
+        Some("flags"),
+        Some("audit"),
+        Some("security"),
+    ] {
+        for format in Format::value_variants() {
+            let name = format.to_possible_value().unwrap();
+            let args = command
+                .into_iter()
+                .chain(["--summary", "--format", name.get_name()])
+                .collect::<Vec<_>>();
+            let error = rejection(&args);
+            if matches!(format, Format::Human | Format::Json) {
+                assert_eq!(error, None, "{args:?}");
+            } else {
+                let hint = error.unwrap_or_else(|| panic!("accepted {args:?}"));
+                assert!(
+                    hint.contains("--summary") && hint.contains("--format json"),
+                    "{args:?}: {hint}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn migration_matches_shared_option_rejections_in_every_report_mode() {
+    use crate::migrate::v4::unread::Target;
+    for (command, mode) in [
+        ("security", ""),
+        ("duplication", ""),
+        ("duplication", "--trace file.ts:3"),
+        ("audit", "--decisions"),
+        ("audit", "--brief"),
+        ("audit", "--walkthrough"),
+        ("audit", "--walkthrough-file judgments.json"),
+        ("audit", "--walkthrough-guide"),
+        ("dead-code", "--trace file.ts:symbol"),
+        ("dead-code", "--trace-file file.ts"),
+        ("dead-code", "--trace-dependency dep"),
+        ("dead-code", "--symbol-impact file.ts:symbol"),
+        ("trace", "--path a.ts b.ts"),
+        ("trace", "--dependency react"),
+        ("trace", "src/index.ts:main"),
+        ("config show", "--resolved"),
+        ("config show", ""),
+        ("project info", ""),
+        ("project info", "--entry-weight"),
+        ("project info", "--affected-tests"),
+        ("inspect", "--file src/index.ts"),
+        ("inspect", "--symbol src/index.ts:main"),
+        ("dead-code", "--impact-closure src/index.ts"),
+    ] {
+        let target = Target::from_command(command, |flag| {
+            mode.split_whitespace().any(|arg| arg == flag)
+        })
+        .unwrap();
+        let args = std::iter::once("fallow")
+            .chain(command.split_whitespace())
+            .chain(mode.split_whitespace());
+        let matches = Cli::command().try_get_matches_from(args).unwrap();
+        let (_, leaf) = command_path(&matches);
+        for row in GLOBAL_OPTION_SUPPORT {
+            if matches!(target, Target::Duplication | Target::Scope(_))
+                && !modes::analysis_option(row.option)
+            {
+                continue;
+            }
+            let support = row.support_for(command);
+            let rejected = matches!(support, Support::Rejected { .. })
+                || modes::rejection(command, leaf, row.option).is_some();
+            assert!(
+                rejected || !matches!(support, Support::Ignored { .. }),
+                "{command} {mode} {}",
+                row.option
+            );
+            for growth_gate in [false, true] {
+                let action = target.classify(row.option, growth_gate);
+                assert_eq!(
+                    action.is_some_and(
+                        |action| action != crate::migrate::v4::unread::Migration::Applied
+                    ),
+                    rejected,
+                    "{command} {mode} {}, growth gate {growth_gate}",
+                    row.option
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn migration_matches_analysis_option_rejections_on_every_command() {
+    use crate::migrate::v4::unread::Target;
+
+    fn visit(cmd: &clap::Command, path: &str) {
+        // Group commands require a child. Inspect and the default trace
+        // and config views have their own mode checks above.
+        if !cmd.is_subcommand_required_set()
+            && !matches!(path, "inspect" | "trace" | "config show" | "project info")
+        {
+            let target = Target::from_command(path, |_| false)
+                .unwrap_or_else(|| panic!("missing migration for {path}"));
+            for row in GLOBAL_OPTION_SUPPORT
+                .iter()
+                .filter(|row| modes::analysis_option(row.option))
+            {
+                let rejected = matches!(row.support_for(path), Support::Rejected { .. });
+                let action = target.classify(row.option, false);
+                assert_eq!(
+                    action.is_some_and(
+                        |action| action != crate::migrate::v4::unread::Migration::Applied
+                    ),
+                    rejected,
+                    "{path} {}",
+                    row.option
+                );
+            }
+        }
+        for child in cmd
+            .get_subcommands()
+            .filter(|child| child.get_name() != "help")
+        {
+            let name = child.get_name();
+            let next = if path == BARE_RUN {
+                name.to_owned()
+            } else {
+                format!("{path} {name}")
+            };
+            visit(child, &next);
+        }
+    }
+
+    let mut root = Cli::command();
+    root.build();
+    visit(&root, BARE_RUN);
+}
+
+#[test]
+fn mode_checks_use_explicit_values_even_before_the_command() {
+    for (args, command, option) in [
+        (
+            "--production similar-code status",
+            "similar-code status",
+            "--production",
+        ),
+        (
+            "security blind-spots --no-production",
+            "security blind-spots",
+            "--no-production",
+        ),
+        (
+            "--type-aware-project tsconfig.json config show",
+            "config show",
+            "--type-aware-project",
+        ),
+        ("--base main project info", "project info", "--base"),
+        (
+            "--workspace pkg project info --entry-weight",
+            "project info",
+            "--workspace",
+        ),
+        ("project info --tolerance 0", "project info", "--tolerance"),
+        (
+            "dead-code --impact-closure a --fail-on-baseline-growth",
+            "dead-code --impact-closure",
+            "--fail-on-baseline-growth",
+        ),
+    ] {
+        let message = rejection(&args.split_whitespace().collect::<Vec<_>>()).unwrap();
+        assert!(
+            message.contains(command) && message.contains(option),
+            "{message}"
+        );
+    }
+    for args in [
+        "config show --resolved --type-aware-project tsconfig.json",
+        "project info --entry-weight --base main --tolerance 0",
+        "project info --affected-tests --workspace pkg --base main",
+        "inspect --file a --no-type-aware --report-only",
+        "inspect --symbol a:x --type-aware --type-aware-require complete --report-only",
+        "dead-code --fail-on-baseline-growth --baseline b.json",
+    ] {
+        assert_eq!(
+            rejection(&args.split_whitespace().collect::<Vec<_>>()),
+            None,
+            "{args}"
+        );
     }
 }

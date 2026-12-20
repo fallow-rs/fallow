@@ -21,6 +21,27 @@ use playwright_facts::{
 mod sparse;
 pub use sparse::*;
 
+crate::flag_set! {
+    /// Flags for [`ModuleInfo`].
+    pub struct ModuleFlags {
+        /// Use the configured JSX runtime.
+        JSX_CONFIG,
+        /// Read the complete page store.
+        PAGE_STORE,
+        /// Read the complete route loader result.
+        ROUTE_LOADER,
+        /// Whether this module uses CommonJS exports.
+        HAS_CJS_EXPORTS,
+        /// Whether this module declares an Angular component `templateUrl`.
+        HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+        /// `true` when the parser abandoned the file instead of recovering. The
+        /// extracted module is then a fragment of the real one at best.
+        PARSE_PANICKED,
+        /// `true` when the file nests too deep to parse, so it was not parsed.
+        PARSE_NESTING_TOO_DEEP,
+    }
+}
+
 /// Extracted module information from a single file.
 ///
 /// The `Arc<[T]>` fields are immutable after extraction and are shared by
@@ -48,10 +69,6 @@ pub struct ModuleInfo {
     pub semantic_facts: Arc<[SemanticFact]>,
     /// Identifiers used in whole-object access patterns.
     pub whole_object_uses: Arc<[String]>,
-    /// Whether this module uses CommonJS exports.
-    pub has_cjs_exports: bool,
-    /// Whether this module declares an Angular component `templateUrl`.
-    pub has_angular_component_template_url: bool,
     /// xxh3 hash of the file content for incremental caching.
     pub content_hash: u64,
     /// Number of parser diagnostics the parse of this file produced. Non-zero
@@ -59,11 +76,6 @@ pub struct ModuleInfo {
     /// missing (`source-parse-degraded`, which never withholds a finding).
     /// Zero for non-JS extraction paths, which do not run the oxc parser.
     pub parse_error_count: u32,
-    /// `true` when the parser abandoned the file instead of recovering. The
-    /// extracted module is then a fragment of the real one at best.
-    pub parse_panicked: bool,
-    /// `true` when the file nests too deep to parse, so it was not parsed.
-    pub parse_nesting_too_deep: bool,
     /// Inline suppression directives parsed from comments.
     pub suppressions: Vec<Suppression>,
     /// Local names of import bindings that are never referenced in this file.
@@ -182,6 +194,32 @@ pub struct ModuleInfo {
 }
 
 impl ModuleInfo {
+    /// Whether the module uses CommonJS exports.
+    #[must_use]
+    pub const fn has_cjs_exports(&self) -> bool {
+        self.module_flags.contains(ModuleFlags::HAS_CJS_EXPORTS)
+    }
+
+    /// Whether an Angular component declares a template URL.
+    #[must_use]
+    pub const fn has_angular_component_template_url(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL)
+    }
+
+    /// Whether the parser stopped before it could finish the file.
+    #[must_use]
+    pub const fn parse_panicked(&self) -> bool {
+        self.module_flags.contains(ModuleFlags::PARSE_PANICKED)
+    }
+
+    /// Whether the nesting limit prevented parsing.
+    #[must_use]
+    pub const fn parse_nesting_too_deep(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::PARSE_NESTING_TOO_DEEP)
+    }
+
     /// A fully-zeroed `ModuleInfo` for the given file.
     ///
     /// Fixture builders and non-JS extraction paths start from this and set
@@ -200,12 +238,8 @@ impl ModuleInfo {
             member_accesses: Arc::default(),
             semantic_facts: Arc::default(),
             whole_object_uses: Arc::default(),
-            has_cjs_exports: false,
-            has_angular_component_template_url: false,
             content_hash: 0,
             parse_error_count: 0,
-            parse_panicked: false,
-            parse_nesting_too_deep: false,
             suppressions: Vec::new(),
             unused_import_bindings: Vec::new(),
             type_referenced_import_bindings: Vec::new(),
@@ -257,7 +291,7 @@ impl ModuleInfo {
         self.referenced_import_bindings = self
             .imports
             .iter()
-            .map(|import| import.local_name.clone())
+            .map(|import| import.local_name().to_owned())
             .filter(|name| !name.is_empty() && !self.unused_import_bindings.contains(name))
             .collect();
         self.referenced_import_bindings.sort_unstable();
@@ -300,6 +334,57 @@ impl ModuleInfo {
         self.update_resolver_facts(|facts| Self::release_vec(&mut facts.auto_import_candidates));
     }
 
+    /// Release resolution-only and inactive-detector payload before dead-code
+    /// detectors run on an unshared module slice.
+    pub fn release_post_resolution_payload(&mut self, keep: PostResolutionKeep) {
+        if self.referenced_import_bindings.is_empty() && !self.imports.is_empty() {
+            self.prepare_analysis_facts();
+        } else if !self.whole_object_uses.is_empty() {
+            let page_store = self.has_page_data_store_whole_use()
+                || self
+                    .whole_object_uses
+                    .iter()
+                    .any(|name| name == "page.data" || name == "$page.data");
+            let route_loader = self.has_route_loader_data_whole_use()
+                || self
+                    .whole_object_uses
+                    .iter()
+                    .any(|name| name == "$fallow.routeLoaderData");
+            self.module_flags.set_loader_uses(page_store, route_loader);
+        }
+        if !keep.contains(PostResolutionKeep::DYNAMIC_IMPORTS) {
+            Self::release_vec(&mut self.dynamic_imports);
+        }
+        if !keep.contains(PostResolutionKeep::REQUIRE_CALLS) {
+            Self::release_vec(&mut self.require_calls);
+        }
+        if !keep.contains(PostResolutionKeep::PROOF_FACTS) {
+            self.proof_facts = None;
+        }
+        if !keep.contains(PostResolutionKeep::COMPLEXITY) {
+            Self::release_vec(&mut self.complexity);
+        }
+        if !keep.contains(PostResolutionKeep::SECURITY_FACTS) {
+            self.security_facts = None;
+        }
+        Self::release_vec(&mut self.flag_uses);
+        self.flag_registry_facts = None;
+        self.update_package_facts(|facts| {
+            facts.package_path_references = Box::default();
+            facts.type_package_references = Box::default();
+            facts.bin_path_references = Box::default();
+        });
+        Self::release_arc_slice(&mut self.whole_object_uses);
+        if !keep.contains(PostResolutionKeep::IMPORT_BINDING_REFERENCES) {
+            Self::release_arc_slice(&mut self.import_binding_references);
+        }
+        Self::release_vec(&mut self.unused_import_bindings);
+        Self::release_vec(&mut self.type_referenced_import_bindings);
+        Self::release_vec(&mut self.value_referenced_import_bindings);
+        Self::release_vec(&mut self.namespace_object_aliases);
+        self.update_resolver_facts(|facts| Self::release_vec(&mut facts.auto_import_candidates));
+    }
+
     fn release_vec<T>(values: &mut Vec<T>) {
         *values = Vec::new();
     }
@@ -308,6 +393,25 @@ impl ModuleInfo {
     /// the sharing `ResolvedModule` releases its clone too.
     fn release_arc_slice<T>(values: &mut Arc<[T]>) {
         *values = Arc::default();
+    }
+}
+
+crate::flag_set! {
+    /// Optional `ModuleInfo` fields to retain after resolution when an active
+    /// dead-code detector still reads them.
+    pub struct PostResolutionKeep {
+        /// Policy rules or virtual-module providers read `dynamic_imports`.
+        DYNAMIC_IMPORTS,
+        /// Policy rules, security rules, or virtual-module providers read `require_calls`.
+        REQUIRE_CALLS,
+        /// Policy rules read `proof_facts`.
+        PROOF_FACTS,
+        /// `thin-wrapper` rules read `complexity`.
+        COMPLEXITY,
+        /// Security rules read `security_facts`.
+        SECURITY_FACTS,
+        /// `constant-parameter` rules read `import_binding_references`.
+        IMPORT_BINDING_REFERENCES,
     }
 }
 
@@ -541,42 +645,9 @@ impl DeclarationScope {
     }
 }
 
-/// An export declaration.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ExportInfo {
-    /// The exported name (named or default).
-    pub name: ExportName,
-    /// The local binding name, if different from the exported name.
-    pub local_name: Option<String>,
-    /// Whether this is a type-only export (`export type`).
-    pub is_type_only: bool,
-    /// Whether this export is registered through a runtime side effect at module load time.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_side_effect_used: bool,
-    /// Visibility tag from JSDoc/TSDoc comment.
-    #[serde(default, skip_serializing_if = "VisibilityTag::is_none")]
-    pub visibility: VisibilityTag,
-    /// Human-authored reason on `@expected-unused -- <reason>`, when present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_unused_reason: Option<String>,
-    /// Whether the leading JSDoc carries a `@deprecated` tag. Orthogonal to
-    /// `visibility`: `@public @deprecated` is a normal combination.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub deprecated: bool,
-    /// Plain-text `@deprecated` message, capped at
-    /// `DEPRECATED_REASON_MAX_CHARS` characters. `None` for a bare tag.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deprecated_reason: Option<Box<str>>,
-    /// Source span of the export declaration.
-    #[serde(serialize_with = "serialize_span")]
-    pub span: Span,
-    /// Members of this export (for enums, classes, and namespaces).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub members: Vec<MemberInfo>,
-    /// The local name of the parent class from `extends` clause, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub super_class: Option<String>,
-}
+#[path = "extract_export.rs"]
+mod export;
+pub use export::ExportInfo;
 
 #[path = "extract_class_heritage.rs"]
 mod class_heritage;
@@ -659,6 +730,10 @@ pub struct PublicSignatureTypeReference {
 
 /// A member of an enum, class, or namespace.
 #[derive(Debug, Clone, serde::Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct MemberInfo {
     /// Member name.
     pub name: String,
@@ -700,7 +775,7 @@ pub struct MemberInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_base: Option<String>,
     /// True for a class member with the TypeScript `protected` modifier. Only
-    /// the `unused-protected-class-members` rule checks these members. Every
+    /// the `unused-protected-class-member` rule checks these members. Every
     /// other consumer that checks class members skips them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_protected: bool,
@@ -976,46 +1051,15 @@ impl std::fmt::Display for ExportName {
     }
 }
 
-/// An import declaration.
-#[derive(Debug, Clone)]
-pub struct ImportInfo {
-    /// The import specifier (e.g., `./utils` or `react`).
-    pub source: String,
-    /// How the symbol is imported (named, default, namespace, or side-effect).
-    pub imported_name: ImportedName,
-    /// The local binding name in the importing module.
-    pub local_name: String,
-    /// Whether this is a type-only import (`import type`).
-    pub is_type_only: bool,
-    /// Whether this whole-module import forwards type meanings only.
-    ///
-    /// Set for `export type *` and `export type * as ns` inside a
-    /// `declare module '...'` body (issue #2375). Those forms record the same
-    /// bindingless whole-module shape the plain ambient star records
-    /// (issue #2357), but the star they stand for erases every value meaning,
-    /// so the graph credits the target's star surface in the type namespace
-    /// alone. Every other import leaves this false: `is_type_only` already
-    /// decides their namespace on its own.
-    pub is_type_only_star: bool,
-    /// Whether this import originated from a CSS-context.
-    pub from_style: bool,
-    /// Source span of the import declaration.
-    pub span: Span,
-    /// Span of the source string literal used by the LSP to highlight the specifier.
-    pub source_span: Span,
-    /// Span of the whole import statement. A multi-binding statement yields
-    /// one `ImportInfo` per binding, each with a per-binding `span`. Findings
-    /// on the import anchor on this span, so a suppression comment above the
-    /// statement covers them. Empty (`start == end`) for synthesized imports
-    /// that have no owning statement.
-    pub statement_span: Span,
-}
+#[path = "extract_import.rs"]
+mod import;
+pub use import::ImportInfo;
 
 /// How a symbol is imported.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub enum ImportedName {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ImportedName<S = String> {
     /// A named import (e.g., `import { foo }`).
-    Named(String),
+    Named(S),
     /// A default import (e.g., `import React`).
     Default,
     /// A namespace import (e.g., `import * as utils`).
@@ -1025,9 +1069,9 @@ pub enum ImportedName {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ExportInfo>() == 152);
+const _: () = assert!(std::mem::size_of::<ExportInfo>() == 48);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ImportInfo>() == 104);
+const _: () = assert!(std::mem::size_of::<ImportInfo>() == 72);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ExportName>() == 24);
 #[cfg(target_pointer_width = "64")]

@@ -1,13 +1,17 @@
 //! The Node row of the run parity matrix. The translator is the option
 //! mapping of the exported functions, [`ToApiOptions::to_api`] over
-//! `map_common_options`, then [`api::run::resolve_programmatic_run`] with the
+//! `map_common_options`, then [`fallow_engine::programmatic::run::resolve_programmatic_run`] with the
 //! entry of the Rust API runner that the function calls.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use fallow_api::run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
-use fallow_api::run::{EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run};
+use fallow_engine::programmatic::run::parity::{
+    Case, RowFailure, RowResult, assert_rows, load_cases,
+};
+use fallow_engine::programmatic::run::{
+    EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run,
+};
 use serde_json::Value;
 
 use super::*;
@@ -31,11 +35,31 @@ fn analysis_of(
     function: &str,
     input: &NodeInput<'_>,
     env: EnvSnapshot,
-) -> Option<napi::Result<(api::AnalysisOptions, ProgrammaticEntry)>> {
+) -> Option<
+    napi::Result<(
+        fallow_engine::programmatic::AnalysisOptions,
+        ProgrammaticEntry,
+    )>,
+> {
     let root = Some(input.root.clone());
     let threads = Some(1);
-    let result = match function {
-        "detectDeadCode" => DeadCodeOptions {
+    if function != "analyze" {
+        let entry = match function {
+            "project" => ProgrammaticEntry::List,
+            "security" => ProgrammaticEntry::Security,
+            "impactClosure" => ProgrammaticEntry::DeadCode,
+            _ => return None,
+        };
+        let common = CommonOptionsInput {
+            root,
+            threads,
+            production: input.bool("production"),
+            ..Default::default()
+        };
+        return Some(map_common_options(common, env).map(|analysis| (analysis, entry)));
+    }
+    let result = match input.options["kind"].as_str()? {
+        "dead-code" => DeadCodeOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -51,7 +75,7 @@ fn analysis_of(
         }
         .to_api(env)
         .map(|options| (options.analysis, ProgrammaticEntry::DeadCode)),
-        "detectDuplication" => DuplicationOptions {
+        "duplication" => DuplicationOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -60,7 +84,7 @@ fn analysis_of(
         }
         .to_api(env)
         .map(|options| (options.analysis, ProgrammaticEntry::Duplication)),
-        "computeHealth" => ComplexityOptions {
+        "health" => ComplexityOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -68,7 +92,7 @@ fn analysis_of(
         }
         .to_api(env)
         .map(|options| (options.analysis, ProgrammaticEntry::Health)),
-        "detectFeatureFlags" => FeatureFlagsOptions {
+        "flags" => FeatureFlagsOptions {
             root,
             threads,
             production: input.bool("production"),
@@ -87,7 +111,7 @@ fn translate_with(
     case: &Case,
     root: &Path,
     env: EnvSnapshot,
-    change: impl Fn(&mut api::AnalysisOptions),
+    change: impl Fn(&mut fallow_engine::programmatic::AnalysisOptions),
 ) -> RowResult {
     let input = &case.inputs[ROW];
     if input.get("not_expressible").is_some() {
@@ -133,10 +157,12 @@ fn declared_options(interface: &str) -> BTreeSet<String> {
         .1
         .split_once('{')
         .unwrap();
-    let mut fields = match base.trim() {
-        "" => BTreeSet::new(),
-        parent => declared_options(parent.strip_prefix("extends ").unwrap()),
-    };
+    let mut fields = BTreeSet::new();
+    if let Some(parents) = base.trim().strip_prefix("extends ") {
+        for parent in parents.split(',') {
+            fields.extend(declared_options(parent.trim()));
+        }
+    }
     let (mut body, _) = rest.split_once("\n}").unwrap();
     while !body.trim().is_empty() {
         body = body.trim_start();
@@ -155,18 +181,23 @@ fn declared_options(interface: &str) -> BTreeSet<String> {
     fields
 }
 
-#[test]
-fn dead_code_options_match_typescript() {
+/// Serde flattens the analysis options into the public report input.
+fn native_options(input: &str, native: &mut BTreeSet<String>) {
     let (_, rest) = include_str!("lib.rs")
-        .split_once("pub struct DeadCodeOptions {")
+        .split_once(&format!("struct {input} {{"))
         .unwrap();
     let (body, _) = rest.split_once("\n}").unwrap();
-    let mut native = BTreeSet::new();
-    for line in body.lines().map(str::trim) {
+    let mut lines = body.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if line == "#[serde(flatten)]" {
+            let (_, ty) = lines.next().unwrap().split_once(':').unwrap();
+            native_options(ty.trim().trim_end_matches(','), native);
+            continue;
+        }
         if line.is_empty() || line.starts_with("//") {
             continue;
         }
-        let (field, ty) = line.strip_prefix("pub ").unwrap().split_once(':').unwrap();
+        let (field, ty) = line.split_once(':').unwrap();
         let mut words = field.split('_');
         let mut name = words.next().unwrap().to_owned();
         for word in words {
@@ -176,7 +207,10 @@ fn dead_code_options_match_typescript() {
         }
         let js_type = match ty.trim().trim_end_matches(',') {
             "Option<bool>" => "boolean",
-            "Option<String>" => "string",
+            "Option<String>" if name == "groupBy" => {
+                r#""directory" | "owner" | "package" | "section""#
+            }
+            "Option<String>" | "Option<std::path::PathBuf>" => "string",
             "Option<Vec<String>>" => "string[]",
             "Option<u32>" => "number",
             "Option<TypeAwareOptions>" => "TypeAwareOptions",
@@ -187,6 +221,22 @@ fn dead_code_options_match_typescript() {
             "duplicate native property {name}"
         );
     }
+}
+
+#[test]
+fn dead_code_options_match_typescript() {
+    let mut native = BTreeSet::new();
+    native_options("DeadCodeInput", &mut native);
+    // analyze reads summary before it decodes DeadCodeInput.
+    let with_summary = |summary: Value| {
+        analyze(Some(
+            serde_json::json!({"kind": "dead-code", "summary": summary}),
+        ))
+    };
+    assert!(with_summary(Value::Bool(true)).is_ok());
+    assert!(with_summary(Value::Bool(false)).is_ok());
+    assert!(with_summary(Value::from("true")).is_err());
+    assert!(native.insert("summary?: boolean".to_owned()));
     let declared = declared_options("DeadCodeOptions");
     assert!(
         native == declared,
@@ -240,56 +290,93 @@ fn a_translator_that_drops_an_explicit_production_off_fails() {
     );
 }
 
-/// NAPI converts each Rust field name to lower camel case.
-fn js_property(field: &str) -> String {
-    let mut parts = field.split('_');
-    let mut name = parts.next().unwrap().to_owned();
-    for part in parts {
-        let mut chars = part.chars();
-        name.push(chars.next().unwrap().to_ascii_uppercase());
-        name.push_str(chars.as_str());
+#[test]
+fn native_dead_code_lists_select_exact_rules_and_groups() {
+    use fallow_types::rules::RuleSurface;
+
+    for (name, set) in RuleSurface::DeadCode.names() {
+        for (only_rules, skip_rules, expected) in [
+            (
+                Some(vec![name.to_owned()]),
+                None,
+                fallow_types::finding_filter_set::Selection::Only(set),
+            ),
+            (
+                None,
+                Some(vec![name.to_owned()]),
+                fallow_types::finding_filter_set::Selection::AllExcept(set),
+            ),
+        ] {
+            let options = DeadCodeOptions {
+                only_rules,
+                skip_rules,
+                ..Default::default()
+            }
+            .to_api(EnvSnapshot::none())
+            .unwrap();
+            assert_eq!(options.selection, expected, "{name}");
+        }
     }
-    name
+}
+
+/// Drift guard: the addon's `#[napi(js_name = ...)]` function exports must match the
+/// `napi_export` column of the cross-surface capability parity table
+/// (`fallow_types::mcp_manifest::CAPABILITY_PARITY`). A new export that is
+/// not recorded in the table, or a stale table entry, fails here. Mirrors
+/// the include_str source-scan the schemars-alias guards use.
+fn scanned_function_exports() -> BTreeSet<String> {
+    let source = include_str!("lib.rs");
+    let mut scanned = BTreeSet::new();
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("#[napi(js_name = \"") {
+            let name = rest.split('"').next().expect("js_name literal is closed");
+            let declaration = lines.next().unwrap_or_default().trim_start();
+            if declaration.starts_with("pub fn ") {
+                scanned.insert(name.to_string());
+            }
+        }
+    }
+    scanned
+}
+
+/// Drift guard: the root README and the package README name every
+/// `#[napi(js_name = ...)]` function export.
+#[test]
+fn readmes_list_every_napi_export() {
+    let manifest_dir = std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    );
+    for relative in ["README.md", "../../README.md"] {
+        let path = manifest_dir.join(relative);
+        let readme = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        let missing: Vec<String> = scanned_function_exports()
+            .into_iter()
+            .filter(|name| !readme.contains(&format!("`{name}")))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} does not name these Node exports: {missing:?}",
+            path.display()
+        );
+    }
 }
 
 #[test]
-fn native_dead_code_properties_match_the_host_matrix() {
-    use fallow_types::issue_filter_set::DeadCodeFilter;
-    use fallow_types::issue_meta::ISSUE_KIND_META;
-    use std::collections::{BTreeMap, BTreeSet};
+fn napi_exports_match_capability_parity_table() {
+    let scanned: BTreeSet<String> = scanned_function_exports();
+    let table: BTreeSet<String> = fallow_types::mcp_manifest::CAPABILITY_PARITY
+        .iter()
+        .filter_map(|row| row.napi_export)
+        .map(str::to_string)
+        .collect();
 
-    macro_rules! fields {
-        (
-            registered { $($variant:ident $field:ident $selector:literal,)* }
-            inventory { $($inventory:tt)* }
-            baseline { $($local:tt)* }
-        ) => {{
-            // Name every non-selector so that a new property needs an explicit classification.
-            let DeadCodeOptions {
-                root: _, config_path: _, allow_remote_extends: _, no_cache: _, threads: _,
-                diff_file: _, production: _, changed_since: _, no_package_baselines: _,
-                no_baseline: _, workspace: _, changed_workspaces: _, explain: _, type_aware: _,
-                files: _, include_entry_exports: _, show_cascade: _, finding_ids: _,
-                $($field: _,)*
-            } = DeadCodeOptions::default();
-            BTreeMap::from([$(
-                (js_property(stringify!($field)), DeadCodeOptions {
-                    $field: Some(true),
-                    ..DeadCodeOptions::default()
-                }.to_api(EnvSnapshot::none()).unwrap().filters.to_filter_set()),
-            )*])
-        }};
-    }
-
-    let fields = api::dead_code_filter_fields!(fields);
-    let mut declared = BTreeSet::new();
-    for row in ISSUE_KIND_META {
-        if let Some(property) = row.hosts.napi.binding() {
-            declared.insert(property);
-            let flag = row.filter_flag.expect(row.code);
-            let expected = DeadCodeFilter::from_cli_flag(flag).expect(flag);
-            assert!(fields[property].iter().eq([expected]), "{}", row.code);
-        }
-    }
-    assert!(fields.keys().map(String::as_str).eq(declared));
+    assert_eq!(
+        scanned, table,
+        "the #[napi(js_name = ...)] exports must equal the CAPABILITY_PARITY napi_export \
+         column exactly (missing => a new export is not in the table; extra => a stale \
+         table entry)"
+    );
 }

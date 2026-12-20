@@ -7,24 +7,24 @@
 //! `workspaces.patterns`. The root `package.json` has no `workspaces` field,
 //! so a command that reads only the manifest finds no workspace.
 
-use crate::common::{CommandOutput, parse_json, run_fallow};
+use crate::common::{CommandOutput, parse_analysis, run_fallow};
 
 const FIXTURE: &str = "workspaces-config-patterns";
 const SELECTED_FILE: &str = "apps/deep/one/src/index.ts";
 
 fn run_scoped(subcommand: &str) -> CommandOutput {
-    run_fallow(
-        subcommand,
-        FIXTURE,
-        &[
-            "--workspace",
-            "@test/one",
-            "--format",
-            "json",
-            "--quiet",
-            "--no-cache",
-        ],
-    )
+    let mut args = vec![
+        "--workspace",
+        "@test/one",
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ];
+    if subcommand == "security" {
+        args.push("--candidates");
+    }
+    run_fallow(subcommand, FIXTURE, &args)
 }
 
 fn scoped_json(subcommand: &str) -> serde_json::Value {
@@ -34,7 +34,7 @@ fn scoped_json(subcommand: &str) -> serde_json::Value {
         "`{subcommand} --workspace` must find the workspace that the config declares: {}",
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn paths(items: &serde_json::Value) -> Vec<&str> {
@@ -60,7 +60,7 @@ fn security_workspace_selects_a_workspace_declared_by_config_patterns() {
 
 #[test]
 fn suppressions_workspace_selects_a_workspace_declared_by_config_patterns() {
-    let json = scoped_json("suppressions");
+    let json = scoped_json("project suppressions");
     assert_eq!(paths(&json["files"]), vec![SELECTED_FILE]);
 }
 
@@ -88,7 +88,7 @@ fn package_group_keys(subcommand: &str) -> Vec<String> {
         "`{subcommand} --group-by package` must use the workspaces that the config declares: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let mut keys: Vec<String> = json["groups"]
         .as_array()
         .expect("groups array")

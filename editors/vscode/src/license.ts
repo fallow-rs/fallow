@@ -5,7 +5,7 @@ import * as path from "node:path";
 // VS Code injects this module into the extension host at runtime.
 // fallow-ignore-next-line unlisted-dependency
 import * as vscode from "vscode";
-import { resolveCliForRun } from "./commands.js";
+import { getActiveCli } from "./binarySession.js";
 import { getLicenseShowStatusBar } from "./config.js";
 import {
   hasLicenseMaterial,
@@ -40,21 +40,12 @@ interface LicenseExec {
  * pasted token reaches the CLI via `--stdin` and never appears in argv.
  */
 const execLicense = (
-  binary: string | null,
+  binary: string,
   args: ReadonlyArray<string>,
   cwd: string,
   stdin?: string,
 ): Promise<LicenseExec> =>
   new Promise((resolve, reject) => {
-    if (!binary) {
-      reject(
-        new Error(
-          "fallow CLI binary not found. Checked fallow.lspPath sibling, local node_modules/.bin, PATH, managed extension storage, and auto-download.",
-        ),
-      );
-      return;
-    }
-
     const child = child_process.spawn(binary, [...args], {
       cwd,
       stdio: [stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
@@ -109,12 +100,11 @@ const licenseCwd = (): string => vscode.workspace.workspaceFolders?.[0]?.uri.fsP
  * caller.
  */
 const runLicense = async (
-  context: vscode.ExtensionContext,
   subArgs: ReadonlyArray<string>,
   outputChannel: vscode.OutputChannel | undefined,
   stdin?: string,
 ): Promise<LicenseActionResult> => {
-  const { binary } = await resolveCliForRun(context, outputChannel);
+  const binary = getActiveCli();
   const args = ["license", ...subArgs, "--format", "json"];
   const { code, stdout, stderr } = await execLicense(binary, args, licenseCwd(), stdin);
 
@@ -204,15 +194,12 @@ export const initLicenseIndicator = (): boolean => {
  * surfaced as an error toast (the probe is passive). A no-op for free users
  * (no material).
  */
-export const refreshLicenseStatus = async (
-  context: vscode.ExtensionContext,
-  outputChannel?: vscode.OutputChannel,
-): Promise<void> => {
+export const refreshLicenseStatus = async (outputChannel?: vscode.OutputChannel): Promise<void> => {
   if (!initLicenseIndicator()) {
     return;
   }
   try {
-    const result = await runLicense(context, ["status"], outputChannel);
+    const result = await runLicense(["status"], outputChannel);
     applyStatus(result.status);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -249,11 +236,10 @@ const ACTIVATE_ITEMS: ReadonlyArray<ActivateQuickPickItem> = [
 ];
 
 const afterAction = async (
-  context: vscode.ExtensionContext,
   outputChannel: vscode.OutputChannel | undefined,
   result: LicenseActionResult,
 ): Promise<void> => {
-  await refreshLicenseStatus(context, outputChannel);
+  await refreshLicenseStatus(outputChannel);
   if (result.ok) {
     void vscode.window.showInformationMessage(`Fallow: ${result.message}`);
   } else {
@@ -262,7 +248,6 @@ const afterAction = async (
 };
 
 const activateFromPaste = async (
-  context: vscode.ExtensionContext,
   outputChannel: vscode.OutputChannel | undefined,
 ): Promise<void> => {
   const token = await vscode.window.showInputBox({
@@ -276,14 +261,11 @@ const activateFromPaste = async (
     return;
   }
   // Send via stdin (`--stdin`) so the token never appears in argv.
-  const result = await runLicense(context, ["activate", "--stdin"], outputChannel, token);
-  await afterAction(context, outputChannel, result);
+  const result = await runLicense(["activate", "--stdin"], outputChannel, token);
+  await afterAction(outputChannel, result);
 };
 
-const activateFromFile = async (
-  context: vscode.ExtensionContext,
-  outputChannel: vscode.OutputChannel | undefined,
-): Promise<void> => {
+const activateFromFile = async (outputChannel: vscode.OutputChannel | undefined): Promise<void> => {
   const picked = await vscode.window.showOpenDialog({
     title: "Select a Fallow license file",
     canSelectMany: false,
@@ -293,14 +275,11 @@ const activateFromFile = async (
     return;
   }
   const absolute = picked[0].fsPath;
-  const result = await runLicense(context, ["activate", "--from-file", absolute], outputChannel);
-  await afterAction(context, outputChannel, result);
+  const result = await runLicense(["activate", "--from-file", absolute], outputChannel);
+  await afterAction(outputChannel, result);
 };
 
-const activateTrial = async (
-  context: vscode.ExtensionContext,
-  outputChannel: vscode.OutputChannel | undefined,
-): Promise<void> => {
+const activateTrial = async (outputChannel: vscode.OutputChannel | undefined): Promise<void> => {
   const email = await vscode.window.showInputBox({
     title: "Start a Fallow Trial",
     prompt: "Email for your 30-day trial",
@@ -316,13 +295,12 @@ const activateTrial = async (
       title: "Fallow: requesting a trial license...",
       cancellable: false,
     },
-    () => runLicense(context, ["activate", "--trial", "--email", email.trim()], outputChannel),
+    () => runLicense(["activate", "--trial", "--email", email.trim()], outputChannel),
   );
-  await afterAction(context, outputChannel, result);
+  await afterAction(outputChannel, result);
 };
 
 export const activateLicenseCommand = async (
-  context: vscode.ExtensionContext,
   outputChannel?: vscode.OutputChannel,
 ): Promise<void> => {
   const picked = await vscode.window.showQuickPick(ACTIVATE_ITEMS, {
@@ -334,11 +312,11 @@ export const activateLicenseCommand = async (
   }
   try {
     if (picked.choice === "paste") {
-      await activateFromPaste(context, outputChannel);
+      await activateFromPaste(outputChannel);
     } else if (picked.choice === "file") {
-      await activateFromFile(context, outputChannel);
+      await activateFromFile(outputChannel);
     } else {
-      await activateTrial(context, outputChannel);
+      await activateTrial(outputChannel);
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -346,12 +324,9 @@ export const activateLicenseCommand = async (
   }
 };
 
-export const licenseStatusCommand = async (
-  context: vscode.ExtensionContext,
-  outputChannel?: vscode.OutputChannel,
-): Promise<void> => {
+export const licenseStatusCommand = async (outputChannel?: vscode.OutputChannel): Promise<void> => {
   try {
-    const result = await runLicense(context, ["status"], outputChannel);
+    const result = await runLicense(["status"], outputChannel);
     applyStatus(result.status);
     void vscode.window.showInformationMessage(`Fallow: ${result.message}`);
   } catch (err) {
@@ -361,7 +336,6 @@ export const licenseStatusCommand = async (
 };
 
 export const refreshLicenseCommand = async (
-  context: vscode.ExtensionContext,
   outputChannel?: vscode.OutputChannel,
 ): Promise<void> => {
   try {
@@ -371,9 +345,9 @@ export const refreshLicenseCommand = async (
         title: "Fallow: refreshing license...",
         cancellable: false,
       },
-      () => runLicense(context, ["refresh"], outputChannel),
+      () => runLicense(["refresh"], outputChannel),
     );
-    await afterAction(context, outputChannel, result);
+    await afterAction(outputChannel, result);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     void vscode.window.showErrorMessage(`Fallow: ${message}`);
@@ -381,7 +355,6 @@ export const refreshLicenseCommand = async (
 };
 
 export const deactivateLicenseCommand = async (
-  context: vscode.ExtensionContext,
   outputChannel?: vscode.OutputChannel,
 ): Promise<void> => {
   const confirm = await vscode.window.showWarningMessage(
@@ -393,8 +366,8 @@ export const deactivateLicenseCommand = async (
     return;
   }
   try {
-    const result = await runLicense(context, ["deactivate"], outputChannel);
-    await refreshLicenseStatus(context, outputChannel);
+    const result = await runLicense(["deactivate"], outputChannel);
+    await refreshLicenseStatus(outputChannel);
     if (result.ok) {
       void vscode.window.showInformationMessage(`Fallow: ${result.message}`);
     } else {

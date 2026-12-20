@@ -3,8 +3,10 @@
 use std::io::Write;
 use std::path::Path;
 
+use super::MutationRunOptions;
 use crate::report::ci::diff_filter::{self, DiffSource};
-use fallow_api::{MutationRunOptions, MutationRunScope, ProgrammaticError};
+use fallow_engine::programmatic::mutation::MutationRunScope;
+use fallow_output::ProgrammaticError;
 
 pub(super) fn prepare(
     options: &mut MutationRunOptions,

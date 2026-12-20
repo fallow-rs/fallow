@@ -1,61 +1,94 @@
 use crate::params::ListSuppressionsParams;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::CallToolResult;
 
-use super::{
-    push_global, push_remote_extends, push_scope, push_str_flag, run_tool_with_limit,
-    validation_error_body,
-};
+use super::validation_error_body;
 
-/// Run `list_suppressions`. Subprocess-backed: the suppression inventory has
-/// no command-neutral programmatic API yet, so this shells out to
-/// `fallow suppressions` exactly like `security_candidates`.
 pub async fn run_list_suppressions(
-    binary: &str,
     params: ListSuppressionsParams,
 ) -> Result<CallToolResult, McpError> {
-    match build_list_suppressions_args(&params) {
-        Ok(args) => {
-            run_tool_with_limit(binary, "list_suppressions", &args, params.max_output_bytes).await
-        }
-        Err(msg) => Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-    }
+    let limit = params.max_output_bytes;
+    super::embedded::call("suppressions", params, limit, run_list_suppressions_report).await
 }
 
-/// Build CLI arguments for the `list_suppressions` tool.
-pub fn build_list_suppressions_args(
+pub(super) fn run_list_suppressions_report(
     params: &ListSuppressionsParams,
-) -> Result<Vec<String>, String> {
-    let mut args = vec![
-        "suppressions".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_list_suppressions(params).map_err(invalid)?;
+    let analysis = analysis_from_params(params, token);
+    let context = api::analysis_context::resolve_programmatic_analysis_context(&analysis)?;
+    let run =
+        api::run::resolve_programmatic_run(&analysis, &api::run::ProgrammaticEntry::DeadCode)?;
+    let fallow_engine::resolved_run::AnalysisSlot::Runs(slot) =
+        run.analysis(fallow_config::PlannedAnalysis::DeadCode)
+    else {
+        return Err(invalid("Suppressions require dead-code analysis.".into()));
+    };
+    let session = slot.open_session();
+    let scope = api::SuppressionScope {
+        changed: api::analysis_context::changed_files_for_run(&context)?,
+        workspaces: api::analysis_context::workspace_roots_for_session(&context, &session)?,
+        files: params
+            .files
+            .as_ref()
+            .filter(|files| !files.is_empty())
+            .map(|files| files.iter().map(|file| session.root().join(file)).collect()),
+    };
+    let options = api::SuppressionsOptions {
+        session: &session,
+        scope,
+        request_outcomes: context.request_outcomes(),
+    };
+    let output = api::suppressions::run_suppressions(options, |results| {
+        let config = session.config();
+        let projects = config
+            .type_aware
+            .projects
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>();
+        fallow_type_aware::refine_type_aware_results_with_config(
+            config,
+            results,
+            &projects,
+            &[],
+            true,
+            false,
+            false,
+        )
+        .map(|_| ())
+        .map_err(|error| invalid(error.to_string()))
+    })
+    .map_err(fallow_output::ProgrammaticError::from)?;
+    fallow_output::serialize_suppression_inventory_json_output(output, None).map_err(serialization)
+}
 
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
+pub(super) fn analysis_from_params(
+    params: &ListSuppressionsParams,
+    token: super::embedded::Token,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    let mut analysis = super::embedded::analysis(
+        super::api_runtime::shared_params!(params),
+        params.production,
+        params.workspace.as_deref(),
+        token,
     );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    push_str_flag(
-        &mut args,
-        "--changed-since",
-        params.changed_since.as_deref(),
-    );
-    if let Some(files) = params.file.as_ref() {
-        for file in files {
-            if file.trim().is_empty() {
-                return Err(validation_error_body("file entries must not be empty"));
-            }
-            args.extend(["--file".to_string(), file.clone()]);
-        }
+    analysis.changed_since.clone_from(&params.changed_since);
+    analysis
+}
+
+pub(super) fn validate_list_suppressions(params: &ListSuppressionsParams) -> Result<(), String> {
+    if params
+        .files
+        .iter()
+        .flatten()
+        .any(|path| path.trim().is_empty())
+    {
+        return Err(validation_error_body("Entries in files must not be empty"));
     }
-
-    Ok(args)
+    Ok(())
 }

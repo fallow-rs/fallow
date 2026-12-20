@@ -166,7 +166,7 @@ fn analyze_with(
 ) -> Project {
     let (directory, root) = write_project(package, files);
     let mut config = config.clone();
-    config["rules"] = serde_json::json!({ "constant-parameters": "warn" });
+    config["rules"] = serde_json::json!({ "constant-parameter": "warn" });
     let config: FallowConfig = serde_json::from_value(config).expect("valid config");
     let config = config.resolve(root.clone(), OutputFormat::Human, 2, true, true, None);
     let results = run_detectors(config);

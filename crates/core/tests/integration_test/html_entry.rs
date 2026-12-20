@@ -793,7 +793,9 @@ fn support_entry_html_stays_excluded_in_production_mode() {
         true,
         None,
     );
-    prod_config.production = true;
+    prod_config.runtime = prod_config
+        .runtime
+        .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, true);
     let prod_results = crate::run(&prod_config).expect("production analysis should succeed");
     assert_eq!(
         relative_unused_files(root, &prod_results),
@@ -828,7 +830,9 @@ fn support_entry_html_stays_excluded_in_production_mode() {
         true,
         None,
     );
-    with_runtime_override.production = true;
+    with_runtime_override.runtime = with_runtime_override
+        .runtime
+        .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, true);
     let override_results =
         crate::run(&with_runtime_override).expect("override analysis should succeed");
     assert!(

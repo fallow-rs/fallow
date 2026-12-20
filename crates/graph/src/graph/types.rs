@@ -11,6 +11,8 @@ use fallow_types::extract::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::symbols::SymId;
+
 /// The entry points of a graph build, split by reachability role.
 #[derive(Debug, Clone, Copy)]
 pub struct ReachabilityRoots<'a> {
@@ -163,7 +165,7 @@ impl ModuleNode {
             && self
                 .re_exports
                 .iter()
-                .any(|re_export| re_export.exported_name == "default")
+                .any(|re_export| re_export.exported_name == SymId::DEFAULT)
     }
 
     /// Set whether this module is reachable from any entry point.
@@ -233,9 +235,9 @@ pub struct ReExportEdge {
     /// The module being re-exported from.
     pub source_file: FileId,
     /// The name imported from the source (or "*" for star re-exports).
-    pub imported_name: String,
+    pub(super) imported_name: SymId,
     /// The name exported from this module.
-    pub exported_name: String,
+    pub(super) exported_name: SymId,
     /// Whether this is a type-only re-export.
     pub is_type_only: bool,
     /// Source span of the re-export declaration on this module, used for
@@ -243,6 +245,32 @@ pub struct ReExportEdge {
     /// graph layer (e.g., `export *` chain propagation, namespace narrowing).
     #[serde(with = "crate::cache::span_serde")]
     pub span: oxc_span::Span,
+}
+
+impl ReExportEdge {
+    /// The spelling on the source side of this edge in its owning graph.
+    #[must_use]
+    pub fn imported_name<'g>(&self, graph: &'g super::ModuleGraph) -> &'g str {
+        graph.edges.arena.get(self.imported_name)
+    }
+
+    /// The spelling on the barrel side of this edge in its owning graph.
+    #[must_use]
+    pub fn exported_name<'g>(&self, graph: &'g super::ModuleGraph) -> &'g str {
+        graph.edges.arena.get(self.exported_name)
+    }
+
+    /// Whether this edge imports the namespace, with or without an alias.
+    #[must_use]
+    pub fn imports_star(&self) -> bool {
+        self.imported_name == SymId::STAR
+    }
+
+    /// Whether this edge forwards all named exports.
+    #[must_use]
+    pub fn exports_star(&self) -> bool {
+        self.exported_name == SymId::STAR
+    }
 }
 
 /// An export with reference tracking.
@@ -425,18 +453,18 @@ impl ExportSymbol {
     }
 
     pub(super) fn from_export(export: &ExportInfo) -> Self {
-        let mut symbol = Self::new(export.name.clone(), export.is_type_only, export.span);
-        symbol.is_side_effect_used = export.is_side_effect_used;
-        symbol.deprecated = export.deprecated;
+        let mut symbol = Self::new(export.name.clone(), export.is_type_only(), export.span);
+        symbol.is_side_effect_used = export.is_side_effect_used();
+        symbol.deprecated = export.deprecated();
         symbol.visibility = export.visibility;
-        if export.expected_unused_reason.is_some()
-            || export.deprecated_reason.is_some()
-            || !export.members.is_empty()
+        if export.expected_unused_reason().is_some()
+            || export.deprecated_reason().is_some()
+            || !export.members().is_empty()
         {
             symbol.extras = Some(Box::new(ExportExtras {
-                expected_unused_reason: export.expected_unused_reason.as_deref().map(Into::into),
-                deprecated_reason: export.deprecated_reason.clone(),
-                members: export.members.as_slice().into(),
+                expected_unused_reason: export.expected_unused_reason().map(Into::into),
+                deprecated_reason: export.deprecated_reason().map(Into::into),
+                members: export.members().into(),
                 reference_paths: Vec::new(),
             }));
         }
@@ -1168,7 +1196,7 @@ const _: () = assert!(std::mem::size_of::<ExportSymbol>() <= 64);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SymbolReference>() == 16);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ReExportEdge>() == 64);
+const _: () = assert!(std::mem::size_of::<ReExportEdge>() == 24);
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     // Windows stores an extra word in each path.

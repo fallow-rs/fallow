@@ -16,6 +16,7 @@
 
 /// One topic of a tool's long-form guide, keyed by the parameter or output
 /// section it explains.
+#[derive(Clone, Copy)]
 pub struct ToolGuideSection {
     /// Parameter or output key this section explains.
     pub topic: &'static str,
@@ -30,7 +31,7 @@ pub struct ToolGuide {
     /// Wire tool name, matching a [`fallow_types::mcp_manifest::MCP_TOOLS`] entry.
     pub tool: &'static str,
     /// Ordered topics.
-    pub sections: &'static [ToolGuideSection],
+    pub sections: Vec<ToolGuideSection>,
 }
 
 /// Shared note explaining what a guide is and is not, so a cached copy is
@@ -42,20 +43,20 @@ pub const TOOL_GUIDE_NOTE: &str = "This guide explains parameters and output for
 const OUTPUT_LIMIT_SECTION: ToolGuideSection = ToolGuideSection {
     topic: "narrow",
     summary: "What to do when a response is over the output cap.",
-    detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `issue_types` set, a `file` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
+    detail: "The server refuses a response over its cap (1000000 bytes by default) with `isError: true`, `exit_code: 2` and `code: FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`. The body has `result_bytes`, `limit_bytes` and a short `result_preview`, but no analysis. `narrow` lists the parameters of this tool that make the output smaller, the most effective first. Call again with one or more of them, for example a smaller `only_rules` set, a `files` list, a `workspace`, a `changed_since` ref or a `top` value. `max_output_bytes` only lowers the cap. The server operator sets the cap with `FALLOW_MCP_MAX_OUTPUT_BYTES`, up to 16 MiB.",
 };
 
 const CONFIG_BASELINES_SECTION: ToolGuideSection = ToolGuideSection {
     topic: "config_baselines",
     summary: "How the `baselines` config section hides findings by default.",
-    detail: r"When the project config has a `baselines` section, a call loads the file that the section names for its analysis: `baselines.deadCode`, `baselines.health` or `baselines.dupes`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config` (on `check_health`, the object is in `summary`). A baseline file parameter (`baseline`, or `dead_code_baseline`, `health_baseline` and `dupes_baseline` on `audit`) wins over the config key, with `source` set to `flag`. A call with `save_baseline` does not read the config key of the baseline that it saves. Set `no_baseline: true` to ignore the config keys for one call and see every finding. A call that sets `no_baseline` together with a baseline file parameter fails with exit code 2.",
+    detail: r"When the project config has a `baselines` section, a call loads the file that the section names for its analysis: `baselines.dead_code`, `baselines.health` or `baselines.duplication`. The response then hides the findings that the file accepts, and `baseline_staleness.source` is `config` (on `analyze`, the object is in `summary`). A baseline file parameter (`baseline`, or `dead_code_baseline`, `health_baseline` and `duplication_baseline` on `audit`) wins over the config key, with `source` set to `flag`. Use the CLI to save a baseline. Set `no_baseline: true` to ignore the config keys for one call and see every finding. A call that sets `no_baseline` together with a baseline file parameter fails with exit code 2.",
 };
 
 const CHECK_HEALTH_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "top",
         summary: "Which lists `top` cuts, and how large a bounded result is.",
-        detail: r"`top` keeps the first N rows of `findings`, `file_scores`, `hotspots`, `large_functions` and `targets`, in the project report and in each group. With runtime coverage, it also cuts `runtime_coverage.findings`, `hot_paths`, `blast_radius` and `importance`. `large_functions_omitted` counts the large functions that the cut removed. `summary` and the verdicts in `gate_outcomes` count every finding, also the findings that the cut removed, so `top` never changes a verdict. The opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS styling findings have no cut. Without `top`, the runtime-coverage tools return the full report, which is millions of characters on a mid-size project and over the server cap. On excalidraw, `check_runtime_coverage` with `top: 20` returns about 140,000 characters.",
+        detail: r"`top` keeps the first N rows of `findings`, `file_scores`, `hotspots`, `large_functions` and `targets`, in the project report and in each group. With runtime coverage, it also cuts `runtime_coverage.findings`, `hot_paths`, `blast_radius` and `importance`. `large_functions_omitted` counts the large functions that the cut removed. The opt-in sections `coverage_gaps`, `prop_drilling_chains` and the CSS styling findings have no cut. Without `top`, the runtime-coverage tools return the full report, which is millions of characters on a mid-size project and over the server cap. Set `top: 20` on `coverage` with `kind = summary` to limit the response.",
     },
     ToolGuideSection {
         topic: "group_by",
@@ -138,12 +139,12 @@ The rollup's `suppress-line` action uses `placement: "above-component-worst-meth
 
 A row's `outstanding[]` names every dimension on which the matched unit still produces a finding after the override applies. An override can read `active` alongside a surviving finding when it leaves that dimension's ceiling unconfigured. A row reads `insufficient` when the override raises the ceiling to a value the unit still exceeds.
 
-A `// fallow-override-threshold-next-line maxCognitive=40 -- <reason>` comment sets the ceilings of the function on the next line. Its rows go to `inline_threshold_overrides[]`, keyed by `path` and `comment_line`, with the same `status` values. For each ceiling that it sets, the comment wins over a config entry. A finding that a comment ceiling applies to carries `override_comment_line`. A comment with a problem has no effect and goes to `inline_threshold_override_problems[]`. Do not add such a comment only to make a gate pass: `fallow audit` reports a new one as `added-suppression`.",
+A `// fallow-override-threshold-next-line maxCognitive=40 -- <reason>` comment sets the ceilings of the function on the next line. Its rows go to `inline_threshold_overrides[]`, keyed by `path` and `comment_line`, with the same `status` values. For each ceiling that it sets, the comment wins over a config entry. A finding that a comment ceiling applies to carries `override_comment_line`. An invalid comment has no effect. The `invalid-threshold-override` finding gives the cause in `details.problem`. Do not add such a comment only to make a gate pass: `fallow audit` reports a new one as `added-suppression`.",
     },
     ToolGuideSection {
         topic: "gate_outcomes",
         summary: "How a gated run reports its verdict when the exit code cannot.",
-        detail: r"A CLI-backed result carries `gate_outcomes` at the envelope root, keyed by gate name. It includes the default exit rule, `health-findings`, even when no gate was armed, unless `min_severity` replaces that rule. `min_score` produces a `health-min-score` entry. `min_severity` produces a `health-min-severity` entry. When `min_score` is set without `min_severity`, `health-findings` reports `skipped` and is unenforced; complexity findings are informational.
+        detail: r"A CLI-backed result carries `gate_outcomes` at the envelope root, keyed by gate name. It includes the default exit rule, `health-findings`, even when no gate was armed, unless `min_severity` replaces that rule. Displayed sections (`--score`, `--hotspots`, and similar flags), `--top`, and `--format` never scope `health-findings` or `health-min-severity`: both judge every blocking finding left after the baseline. `min_score` adds a `health-min-score` entry alongside `health-findings` (or `health-min-severity`). `min_severity` produces a `health-min-severity` entry.
 
 Each entry carries `status` (`pass`, `warn`, `fail`, or `skipped`) and `enforced` (whether a `fail` from it makes the CLI exit non-zero). It also carries `observed` and `threshold` where the gate compared a number. A gate failed the run only when `status` is `fail` and `enforced` is true. A passed gate can still be enforced. Read both `status` and `enforced`.
 
@@ -159,32 +160,32 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "absent_component_props",
         summary: "Optional props that inspected callers do not supply.",
-        detail: r#"Select issue_types: ["absent-component-props"] to enable this default-off rule. Each candidate carries the declaration, framework, default presence and inspected caller locations. Review defaults and API intent manually; static evidence does not prove runtime unreachability. Its actions are not auto-fixable. Configured warning or error severity still controls the normal issue gates."#,
+        detail: r#"Set only_rules to ["absent-component-prop"] to enable this default-off rule. Each candidate carries the declaration, framework, default presence and inspected caller locations. Review defaults and API intent manually; static evidence does not prove runtime unreachability. Its actions are not auto-fixable. Configured warning or error severity still controls the normal finding gates."#,
     },
     ToolGuideSection {
         topic: "constant_parameters",
         summary: "Parameters that each visible call passes in one way.",
-        detail: r#"Select issue_types: ["constant-parameters"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument or never-passed), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,
+        detail: r#"Set only_rules to ["constant-parameter"] to enable this default-off rule. Each candidate carries the function, the parameter, the reason (identical-argument or never-passed), the value, the call count, the condition reads and up to 20 inspected calls. The rule abstains when any caller can be invisible. Review the calls and the intent manually; a test caller counts unless production mode is on. Its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "namespace_escapes",
         summary: "Namespace imports that hide exports from the unused-export check.",
-        detail: r#"Select issue_types: ["namespace-escapes"] to enable this default-off rule. Each finding carries the binding, the target module, the count of hidden exports and the reason (whole-object-use, re-exported-binding or no-member-read). Fallow credits every export of the target module while the binding escapes, so it does not check those exports. Read the members by name or import them by name. When the whole object is the intent, add // fallow-ignore-next-line namespace-escape above the import. Its actions are not auto-fixable."#,
+        detail: r#"Set only_rules to ["namespace-escape"] to enable this default-off rule. Each finding carries the binding, the target module, the count of hidden exports and the reason (whole-object-use, re-exported-binding or no-member-read). Fallow credits every export of the target module while the binding escapes, so it does not check those exports. Read the members by name or import them by name. When the whole object is the intent, add // fallow-ignore-next-line namespace-escape above the import. Its actions are not auto-fixable."#,
     },
     ToolGuideSection {
         topic: "test_only_exports",
-        summary: "Exports that only test-side files use.",
-        detail: r#"Select issue_types: ["test-only-exports"] to enable this default-off rule. Set testOnlyExports.includeTypes to true in the project config to include type-only exports. With production=true only unused-exports or unused-types can report these exports. Each finding carries the export, test_importers (at most 5 files, plus a remaining count) and colocated_only. For is_type_only=true, derive the type from the public API or move it into test code. For a value, remove the export together with its tests, or test through the public interface of the module and make the item internal. A removal of the export alone breaks the test-side importers, so its actions are not auto-fixable."#,
+        summary: "Exports that only test files use.",
+        detail: r#"This rule is off by default. Set only_rules to ["test-only-export"] to enable it. Set testOnlyExports.includeTypes to true in the project config to include type-only exports. With production=true, check unused-export and unused-type instead. Each finding includes the export, test_importers (up to five files and the remaining count) and colocated_only. If is_type_only is true, derive the type from the public API or move it into test code. For a value, remove the export and its tests together, or test the public interface and make the value internal. An automatic fix cannot remove the export safely because the test files import it."#,
     },
     ToolGuideSection {
         topic: "low_signal_tests",
         summary: "Tests that provide weak or noisy verification signal.",
-        detail: r#"Select issue_types: ["low-signal-tests"] to enable this default-off rule. It analyzes test files for five categories: smoke, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case. Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
+        detail: r#"Set only_rules to ["low-signal-test"] to enable this default-off rule. It analyzes test files for five categories: smoke, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case. Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
     },
     ToolGuideSection {
-        topic: "boundary_violations",
-        summary: "The alias that limits a run to architecture boundary violations.",
-        detail: r#"Set boundary_violations=true to check only architecture boundary violations. It is a convenience alias for issue_types: ["boundary-violations"]. The response is the same structured JSON as a full run, with all issues found of that one type."#,
+        topic: "only_rules",
+        summary: "How to select rules for architecture and duplication.",
+        detail: r#"Set kind to "architecture" and only_rules to ["boundaries"] to check boundary rules. For kind "duplication", use ["code-duplication"] for clones or ["suppressions"] for both marker rules. To select one marker rule, use ["stale-suppression"] or ["invalid-suppression-marker"]. Use skip_rules to exclude rules instead. An empty only_rules list selects no findings. An empty skip_rules list excludes none. If the config sets a requested marker rule to "off", check workspace_diagnostics for "requested-rule-off"."#,
     },
     ToolGuideSection {
         topic: "group_by",
@@ -194,7 +195,7 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "next_steps",
         summary: "How to dispatch the follow-up commands a response suggests.",
-        detail: r"Responses also include a top-level `next_steps[]` array of read-only follow-up commands (`{id, command, reason}`) computed from the findings. The stable `id` (e.g. `trace-unused-export`, `trace-clone`, `complexity-breakdown`) maps to a sibling tool or `code_execute` host call (`traceExport`, `traceClone`, `checkHealth({complexity_breakdown:true})`), so dispatch on `id` rather than running the CLI `command` string verbatim.",
+        detail: r"Responses also include a top-level `next_steps[]` array of read-only follow-up commands (`{id, command, reason}`) computed from the findings. The stable `id` (e.g. `trace-unused-export`, `trace-clone`, `complexity-breakdown`) maps to a sibling tool or `code_execute` host call (`inspect` with kind export, `trace` with kind clone, or `analyze` with kind health and complexity_breakdown), so dispatch on `id` rather than running the CLI `command` string verbatim.",
     },
     CONFIG_BASELINES_SECTION,
     OUTPUT_LIMIT_SECTION,
@@ -206,7 +207,7 @@ const GET_CLOUD_RUNTIME_CONTEXT_SECTIONS: &[ToolGuideSection] = &[
         summary: "Where the key comes from and what an absent one returns.",
         detail: r#"The key never travels in a tool call. The CLI that the tool runs reads `FALLOW_API_KEY` in the MCP server process environment, else the key that `fallow cloud login` stored on the machine. A whitespace-only key counts as absent. Restart the server after exporting a new value. The server does not inherit later changes to its launch environment.
 
-A call without a key stops before the analysis starts. It returns `isError` and a body carrying `error: true`, `exit_code: 2`, `code: "cloud_api_key_missing"`, and the same remediation sentence the CLI prints for `coverage analyze --cloud`. This refusal does not justify retrying with different parameters: the tool cannot answer without a key. Use the local `check_runtime_coverage` with a `coverage` path as the alternative."#,
+A call without a key stops before the analysis starts. It returns `isError` and a body carrying `error: true`, `exit_code: 2`, `code: "cloud_api_key_missing"`, and the same remediation sentence the CLI prints for `coverage analyze --cloud`. This refusal does not justify retrying with different parameters: the tool cannot answer without a key. For a local report, call `coverage` with `kind = summary` and a `coverage` path."#,
     },
     ToolGuideSection {
         topic: "root",
@@ -247,7 +248,7 @@ const GET_CLOUD_REVIEW_PACKET_SECTIONS: &[ToolGuideSection] = &[
     },
 ];
 
-/// The literal-search fields shared by `trace_export` and `impact_closure`.
+/// The literal-search fields for the impact closure in `inspect`.
 const SEARCH_VISIBILITY_DETAIL: &str = r"`search_visibility` says whether a whole-word text search for the export name (`grep -w`) finds the consumer. `found`: the consumer source contains the name and uses it under that name. `renamed`: the source contains the name, but the uses go by another local name. `missed`: the source does not contain the name. `reason` names the cause: `import-alias` (`import { foo as bar }`), `default-import` (a default import under another name), `re-export-alias` (a barrel renames the export), `namespace-use` (`import * as ns` with no `ns.foo`), or `dynamic-import`. A file that only forwards the export is `found` with `reason` `pass-through`: a barrel (`export * from`, `export { foo } from`) with no import of it, or a file that imports the export and only exports it again (`import { foo } from`, then `export { foo }`). It needs no edit when the export changes, and the files that import through it are checked on their own. A file that also uses the binding stays a consumer. A file that forwards with `export default foo` or `export = foo` stays a consumer, because its importers are not listed under the export. `import * as ns` with `ns.foo` is `found`. `search_as` is the name to search for in that consumer instead. The check reads the consumer source when the tool runs. A match in a comment or a string counts as found, because a text search finds it too. The fields are absent when no check applies, for example when the consumer source cannot be read. A class member trace (`FILE:MEMBER`) carries the same fields on `owner_direct_references[]`. There the check uses the owner export name, because a search for the class name finds the users of the class.";
 
 const TRACE_EXPORT_SECTIONS: &[ToolGuideSection] = &[ToolGuideSection {
@@ -259,7 +260,7 @@ const TRACE_EXPORT_SECTIONS: &[ToolGuideSection] = &[ToolGuideSection {
 const IMPACT_CLOSURE_SECTIONS: &[ToolGuideSection] = &[ToolGuideSection {
     topic: "coordination_gap.search_visibility",
     summary: "Which gap consumers a text search for the symbol names does not find.",
-    detail: r"Each coordination gap carries `search_visibility`, `reason`, and `search_as` for the consumed symbols. When a consumer uses more than one symbol, the worst level wins: `missed`, then `renamed`, then `found`. `search_symbol` names the entry of `consumed_symbols` that the three fields describe, `default` for a default export. The levels and reasons are the same as for `trace_export`: read fallow://tools/trace_export for their meaning.",
+    detail: r"Each coordination gap carries `search_visibility`, `reason`, and `search_as` for the consumed symbols. When a consumer uses more than one symbol, the worst level wins: `missed`, then `renamed`, then `found`. `search_symbol` names the entry of `consumed_symbols` that the three fields describe, `default` for a default export. The levels and reasons are the same as for `inspect`: read fallow://tools/inspect for their meaning.",
 }];
 
 const INSPECT_TARGET_SECTIONS: &[ToolGuideSection] = &[
@@ -291,7 +292,7 @@ const AUDIT_SECTIONS: &[ToolGuideSection] = &[
         summary: "The rules that report facts about the change itself.",
         detail: r"The top-level `diff_risk` object holds a `findings` array. The rules compare the base text and the head text of each changed file, so every finding is introduced by the change. The object is absent when the change has no diff-risk finding.
 
-- `weakened-tests`: the change weakens tests. `kind` tells how: `skip-only` (a new skip or focus marker such as `it.skip` or `it.only`), `removed-tests` (fewer test cases across the changed test files), `assertion-drop` (fewer assertions in a test file), `coverage-threshold` (a less strict coverage or quality threshold), `rule-severity` (a less strict rule severity in the Fallow config or a file that it extends), or `ignore-pattern` (a new or broader entry in a config key that removes files or findings from the analysis or makes code count as used, such as `ignorePatterns`, `ignoreFindings`, `entry` or `ignoreDependencies`, or a removed `!` exception; the evidence names the key).
+- `weakened-test`: the change weakens tests. `kind` tells how: `skip-only` (a new skip or focus marker such as `it.skip` or `it.only`), `removed-tests` (fewer test cases across the changed test files), `assertion-drop` (fewer assertions in a test file), `coverage-threshold` (a less strict coverage or quality threshold), `rule-severity` (a less strict rule severity in the Fallow config or a file that it extends), or `ignore-pattern` (a new or broader entry in a config key that removes files or findings from the analysis or makes code count as used, such as `ignorePatterns`, `ignoreFindings`, `entry` or `ignoreDependencies`, or a removed `!` exception; the evidence names the key).
 - `added-suppression`: the change adds a lint, type-check, coverage, or Fallow suppression comment.
 - `test-only-branch`: the change adds a test-environment branch, such as a `NODE_ENV` check, to non-test source code.
 - `diverged-clone-sibling`: the change edits one copy of duplicated code, and its unchanged copies no longer match. `related` names the unchanged copies. This rule needs the base pass.
@@ -313,8 +314,8 @@ These are facts and not findings. Both flags are also true for good refactors: a
     },
     ToolGuideSection {
         topic: "selection",
-        summary: "How only and skip choose the audit sub-analyses, as bare fallow --only/--skip does.",
-        detail: r"Audit runs three sub-analyses: `dead-code`, `health` and `dupes`. The config keys `audit.deadCode`, `audit.health` and `audit.dupes` turn each one off. Set skip to leave sub-analyses out of one run, or only to choose them and replace the config selection. `architecture` narrows the dead-code findings: skip=[architecture] drops cycles, boundary and policy violations, and only=[architecture] keeps only those. A skipped sub-analysis is skipped on the head and on the base snapshot. Its block is absent from the response, and `summary.dead_code_skipped`, `complexity_skipped` or `duplication_skipped` is true. Its counts are then 0, which does not mean the code is clean. Styling findings come from the health sub-analysis. A baseline for a skipped sub-analysis is an error.",
+        summary: "How to choose the analyses for an audit.",
+        detail: "Set only_analyses to choose the checks for this run. Set skip_analyses to omit checks. The values are dead-code, architecture, duplication and health. Supply one list. A baseline for a check that does not run is an error.",
     },
     ToolGuideSection {
         topic: "styling",
@@ -331,7 +332,7 @@ These are facts and not findings. Both flags are also true for good refactors: a
         summary: "The synthetic units and overrides in the audit `complexity` block.",
         detail: r#"Complexity findings include Angular `<component>` rollups that fold the worst class method and the template into one ranked unit. Synthetic `<template>` findings cover Angular, Vue, Svelte, and Astro markup. Top-level Svelte `{#snippet}` blocks are scored as their own `<snippet:NAME>` units. Template-family units are not scored on the CRAP dimension. Module-scope branching goes into a synthetic `<module>` unit that feeds the aggregate metrics and the branching totals, but never becomes a finding. On `.svelte`, `.vue`, and `.astro` files, a template-family finding suppresses with `<!-- fallow-ignore-next-line complexity -->` at `placement: "above-template-anchor-line"`.
 
-When the config sets `health.thresholdOverrides`, audit complexity findings use the resolved local thresholds, and the `complexity` block includes `threshold_overrides` state. Read the fallow://tools/check_health guide for the `component_rollup` payload and the `threshold_overrides` rows."#,
+When the config sets `health.thresholdOverrides`, audit complexity findings use the resolved local thresholds, and the `complexity` block includes `threshold_overrides` state. Read the fallow://tools/analyze guide for the `component_rollup` payload and the `threshold_overrides` rows."#,
     },
     ToolGuideSection {
         topic: "group_by",
@@ -340,8 +341,8 @@ When the config sets `health.thresholdOverrides`, audit complexity findings use 
     },
     ToolGuideSection {
         topic: "baselines",
-        summary: "How saved baselines keep old issues out of the verdict.",
-        detail: r"Set dead_code_baseline, health_baseline, and dupes_baseline to the baseline files that `fallow dead-code|health|dupes --save-baseline` wrote. Pre-existing issues on touched files then do not decide the verdict: only issues that are not in the matching baseline count. When a parameter is unset, the `baselines.deadCode`, `baselines.health`, and `baselines.dupes` config keys apply, then the older `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` keys, as in `fallow audit`. A parameter wins over the config key. `baseline_staleness.source` in each section says which one applied: `flag`, `config` or `audit_config`. Set `no_baseline: true` to ignore every config key for one call.
+        summary: "How saved baselines keep old findings out of the verdict.",
+        detail: r"Set dead_code_baseline, health_baseline, and duplication_baseline to the baseline files that `fallow dead-code|health|duplication --save-baseline` wrote. Pre-existing findings on touched files then do not decide the verdict: only findings that are not in the matching baseline count. When a parameter is unset, the `baselines.dead_code`, `baselines.health`, and `baselines.duplication` config keys apply. These paths can name one shared file. An explicit path overrides its config key. Set `no_baseline: true` to ignore every config key for one call.
 
 Set include_entry_exports=true to also report unused exports in entry files. This finds typos in framework exports, such as `meatdata` for `metadata`. The flag ORs with the `includeEntryExports` config value. explain_skipped only changes the human-format note about skipped default ignores; MCP JSON responses do not change.",
     },
@@ -369,48 +370,123 @@ const MUTATION_TASKS_SECTIONS: &[ToolGuideSection] = &[ToolGuideSection {
     detail: "After a `fallow mutation --record-args values` run, a task can have witness. Read witness.verdict first. Only verdict witness can have args, original and mutant: args is a recorded input, original the result of the current code, and mutant the result of the changed code. A test that calls the export with args and asserts original should kill the mutant; run it on the current code to confirm, because the replay ran each call in a new worker with a clock that starts at a fixed time and a fixed Math.random seed. When original.outcome is threw, assert that the call throws (value.name, value.message). Values use the replay encoding: JSON, and objects with a $replay tag for other values: {\"$replay\":\"undefined\"} is undefined, {\"$replay\":\"number\",\"value\":\"NaN\"} is NaN, {\"$replay\":\"bigint\",\"value\":\"12\"} is 12n, and date, regexp, map, set and bytes are a Date, a RegExp, a Map, a Set and a typed array. The text fields are for people, not test code. Other verdicts (no_witness_found, unstable, timeout, not_callable, not_replayable) give no input; none of them means that the mutant is equivalent. A stale task has no args. replay_command shows both sides again.",
 }];
 
-/// Every tool with a long-form guide, in catalogue order.
-pub const TOOL_GUIDES: &[ToolGuide] = &[
-    ToolGuide {
-        tool: "analyze",
-        sections: ANALYZE_SECTIONS,
-    },
-    ToolGuide {
-        tool: "check_health",
-        sections: CHECK_HEALTH_SECTIONS,
-    },
-    ToolGuide {
-        tool: "audit",
-        sections: AUDIT_SECTIONS,
-    },
-    ToolGuide {
-        tool: "get_cloud_runtime_context",
-        sections: GET_CLOUD_RUNTIME_CONTEXT_SECTIONS,
-    },
-    ToolGuide {
-        tool: "get_cloud_review_packet",
-        sections: GET_CLOUD_REVIEW_PACKET_SECTIONS,
-    },
-    ToolGuide {
-        tool: "trace_export",
-        sections: TRACE_EXPORT_SECTIONS,
-    },
-    ToolGuide {
-        tool: "impact_closure",
-        sections: IMPACT_CLOSURE_SECTIONS,
-    },
-    ToolGuide {
-        tool: "inspect_target",
-        sections: INSPECT_TARGET_SECTIONS,
-    },
-    ToolGuide {
-        tool: "mutation_tasks",
-        sections: MUTATION_TASKS_SECTIONS,
-    },
-];
+fn guide(tool: &'static str, detail: &'static str, sections: &[&[ToolGuideSection]]) -> ToolGuide {
+    let usage = ToolGuideSection {
+        topic: "usage",
+        summary: "How to call this tool.",
+        detail,
+    };
+    let migration = crate::nearest::RETAINED
+        .iter()
+        .find(|(name, _)| *name == tool)
+        .map(|&(_, detail)| ToolGuideSection {
+            topic: "migration",
+            summary: "How to update a v3 call.",
+            detail,
+        });
+    let sections = std::iter::once(usage)
+        .chain(migration)
+        .chain(sections.iter().flat_map(|group| group.iter().copied()))
+        .collect();
+    ToolGuide { tool, sections }
+}
 
-/// The guide for one wire tool name, if it has one.
-#[must_use]
+pub const TRACE_HINT: &str = r#"For syntactic traces, call inspect with {kind:"export",file,export_name} or {kind:"file",file}. For a syntactic target report, set type_aware to false and omit type_aware_projects and type_aware_require. The trace kinds symbol and symbol-impact need the TypeScript companion. Other trace kinds are import-path, dependency, clone and error."#;
+
+pub const MUTATION_HINT: &str = r#"Use kind "plan" with changed_since, paths or all to list mutants without running tests. The paths list accepts files and directories. Planning saves no report. Use "inspect" with mutant_id or "tasks" for open tasks after a completed run. Both read the last report by default. Use the same root and config as the run. Set report to a saved report path to select another run. Only "inspect" also accepts a saved plan JSON path in report."#;
+
+const FIX_HINT: &str = "After approval, pass the entire fix_preview report object as plan to fix_apply. Include protocol_version, fixes and the nested plan. Use the same root and scope. The server sets no_cache to true for fix_apply.";
+
+const ANALYZE_HINT: &str = r#"Select one kind. Set summary to true for counts without individual findings. Use only_analyses or skip_analyses for combined (default). Use only_rules or skip_rules for dead-code, architecture, duplication or health. For unused exports, pass {kind:"dead-code",only_rules:["unused-export"]}. For dead-code or architecture, files accepts a list of files only. Use top only for health, duplication or flags. The complexity and coverage-gaps groups select health findings. Each exceeded threshold has a separate row."#;
+
+pub fn validation_hint(tool: &str) -> &'static str {
+    match tool {
+        "trace" => TRACE_HINT,
+        "inspect" => {
+            r#"Use {kind:"export",file,export_name} or {kind:"file",file} to trace consumers. Put type inside target for kind "target"."#
+        }
+        "mutation" => MUTATION_HINT,
+        "fix_preview" | "fix_apply" => FIX_HINT,
+        "analyze" => ANALYZE_HINT,
+        _ => "",
+    }
+}
+
+pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLock::new(|| {
+    Vec::from([
+        guide(
+            "analyze",
+            ANALYZE_HINT,
+            &[ANALYZE_SECTIONS, CHECK_HEALTH_SECTIONS],
+        ),
+        guide(
+            "audit",
+            "Choose a full report, a brief or the decisions that need review. Use summary for counts without individual findings on a report or brief. Use only_analyses or skip_analyses to limit the checks. Values for kind are report, brief, decision-surface.",
+            &[AUDIT_SECTIONS],
+        ),
+        guide(
+            "inspect",
+            r#"Trace consumers with {kind:"export",file:"src/lib.ts",export_name:"parse"} or {kind:"file",file:"src/lib.ts"}. For a report use {kind:"target",target:{type:"file",file:"src/lib.ts"}}. Use {kind:"impact-closure",file:"src/lib.ts"} for transitive impact across the project. Only the target kind accepts workspace."#,
+            &[
+                INSPECT_TARGET_SECTIONS,
+                TRACE_EXPORT_SECTIONS,
+                IMPACT_CLOSURE_SECTIONS,
+            ],
+        ),
+        guide("trace", TRACE_HINT, &[]),
+        guide("guard", "Pass the proposed project paths in files.", &[]),
+        guide(
+            "fix_preview",
+            "Check the edits and skipped files before you ask for approval.",
+            &[&[ToolGuideSection {
+                topic: "plan",
+                summary: "Apply an approved preview.",
+                detail: FIX_HINT,
+            }]],
+        ),
+        guide("fix_apply", FIX_HINT, &[]),
+        guide(
+            "explain",
+            "Set rule to a rule ID or tool to a tool name. Use exactly one.",
+            &[],
+        ),
+        guide(
+            "security",
+            "Use files to list individual files. Directories do not match. Set summary to true for counts without individual findings. Use only_rules or skip_rules with codes or groups such as security-sinks and server-leaks. Set candidates to true to include unverified matches for enabled rules. Enable hardcoded-secret and secret-to-network individually in rules. Check the evidence before you report a vulnerability.",
+            &[],
+        ),
+        guide("mutation", MUTATION_HINT, &[MUTATION_TASKS_SECTIONS]),
+        guide(
+            "similar_code",
+            "Use files to list individual files. Directories do not match. The local model must be ready. Verify each candidate before you edit code. Values for kind are find, inspect.",
+            &[],
+        ),
+        guide(
+            "coverage",
+            "Local views use a coverage capture. Cloud views require a key. Values for kind are summary, hot-paths, blast-radius, importance, cleanup-candidates, cloud-context, cloud-review-packet, cloud-deployment-changes.",
+            &[
+                GET_CLOUD_RUNTIME_CONTEXT_SECTIONS,
+                GET_CLOUD_REVIEW_PACKET_SECTIONS,
+            ],
+        ),
+        guide(
+            "project",
+            "For info (default), use the sections list to select entry_points, files, plugins or boundaries. Use files to filter suppressions by individual file. For info, boundaries and suppressions, production=true excludes tests and dev files. Pass false to include them even when the server enables production mode.",
+            &[],
+        ),
+        guide(
+            "code_execute",
+            r#"Set code to a synchronous JavaScript function. For example, `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)` returns only the names. The v4 dead-code report has `findings: [{ rule, details }]`. Filter by rule and read the fields for that rule from details. Use fallow.run(name, params) or fallow.all(requests) for read-only calls. The timeout is 5000 ms by default and at most 30000 ms. The limits are 20000 code bytes, 8 host calls, 32 MiB of memory and 4000000 output bytes."#,
+            &[],
+        ),
+        guide(
+            "feedback",
+            "Review the preview first. Submission requires explicit confirmation and network access.",
+            &[],
+        ),
+    ])
+});
+
 pub fn tool_guide(name: &str) -> Option<&'static ToolGuide> {
     TOOL_GUIDES.iter().find(|guide| guide.tool == name)
 }

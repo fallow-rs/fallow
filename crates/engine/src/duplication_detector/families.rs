@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use fallow_types::duplicates::sort_clone_groups_in_report_order;
+use fallow_types::duplication::sort_clone_groups_in_report_order;
 use rustc_hash::FxHashMap;
 
 use super::types::{
@@ -334,7 +334,7 @@ fn covered_ranges(families: &[&CloneFamily], file: &Path) -> Vec<(usize, usize)>
 /// Count the code lines of `source`, and the code lines that `ranges` cover.
 ///
 /// Clone detection never covers a blank line, a comment-only line or, with the
-/// default `duplicates.ignoreImports`, an import line. Such lines count on
+/// default `duplication.ignoreImports`, an import line. Such lines count on
 /// neither side, so a license header or a long import list does not hide a
 /// copy.
 fn code_line_coverage(source: &str, ranges: &[(usize, usize)]) -> (usize, usize) {
@@ -416,7 +416,7 @@ fn closes_import(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::types::CloneInstance;
+    use crate::duplication::types::CloneInstance;
 
     fn instance(file: &str, start: usize, end: usize) -> CloneInstance {
         CloneInstance {
@@ -450,14 +450,14 @@ mod tests {
             token_count: 15,
             line_count: 5,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
         let large = CloneGroup {
             instances: vec![instance("src/b.ts", 20, 31), instance("src/a.ts", 20, 31)],
             token_count: 40,
             line_count: 12,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
         let shape = |groups: &[CloneGroup]| {
             let family = group_into_families(groups, &root()).remove(0);
@@ -484,7 +484,7 @@ mod tests {
             token_count: 30,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }];
 
         let families = group_into_families(&groups, &root());
@@ -502,14 +502,14 @@ mod tests {
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 20, 30), instance("src/b.ts", 20, 30)],
                 token_count: 30,
                 line_count: 11,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -527,14 +527,14 @@ mod tests {
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/c.ts", 1, 10), instance("src/d.ts", 1, 10)],
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -552,14 +552,14 @@ mod tests {
                 token_count: 15,
                 line_count: 5,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/c.ts", 1, 20), instance("src/d.ts", 1, 20)],
                 token_count: 60,
                 line_count: 20,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -619,7 +619,7 @@ mod tests {
             token_count: covered * 5,
             line_count: covered,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
         CloneFamily {
             files: paths.to_vec(),
@@ -716,7 +716,7 @@ mod tests {
                 token_count: 150,
                 line_count: 30,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             }],
             total_duplicated_lines: 30,
             total_duplicated_tokens: 150,
@@ -766,7 +766,7 @@ mod tests {
                 token_count: 0,
                 line_count: 0,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             }],
             total_duplicated_lines: 0,
             total_duplicated_tokens: 0,
@@ -794,14 +794,14 @@ mod tests {
                 token_count: 100,
                 line_count: 30,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 40, 65), instance("lib/b.ts", 40, 65)],
                 token_count: 80,
                 line_count: 26,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -825,7 +825,7 @@ mod tests {
             token_count: 30,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }];
 
         let families = group_into_families(&groups, &root());
@@ -844,7 +844,7 @@ mod tests {
                 token_count: 100,
                 line_count: 30,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![
@@ -854,7 +854,7 @@ mod tests {
                 token_count: 80,
                 line_count: 26,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -880,14 +880,14 @@ mod tests {
                 token_count: 100,
                 line_count: 30,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 40, 65), instance("lib/b.ts", 40, 65)],
                 token_count: 80,
                 line_count: 26,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -909,14 +909,14 @@ mod tests {
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 20, 30), instance("src/b.ts", 20, 30)],
                 token_count: 45,
                 line_count: 11,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -933,14 +933,14 @@ mod tests {
                 token_count: 30,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![instance("src/a.ts", 20, 30), instance("src/b.ts", 20, 30)],
                 token_count: 30,
                 line_count: 11,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 
@@ -962,7 +962,7 @@ mod tests {
             token_count: 30,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }];
 
         let families = group_into_families(&groups, &root());
@@ -981,7 +981,7 @@ mod tests {
                 token_count: 100,
                 line_count: 30,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![
@@ -991,7 +991,7 @@ mod tests {
                 token_count: 80,
                 line_count: 26,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ];
 

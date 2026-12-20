@@ -42,7 +42,7 @@ fn single_star_stays_within_one_segment_in_config_path_globs() {
             r#"{
                 "ignorePatterns": ["gen/*.ts"],
                 "ignoreFindings": ["legacy/*.ts"],
-                "overrides": [{ "files": ["old/*.ts"], "rules": { "unused-files": "off" } }],
+                "overrides": [{ "files": ["old/*.ts"], "rules": { "unused-file": "off" } }],
                 "ignoreExports": [{ "file": "api/*.ts", "exports": ["*"] }],
                 "ignoreCatalogReferences": [{ "package": "react", "consumer": "apps/*/package.json" }],
                 "boundaries": {
@@ -199,7 +199,7 @@ fn resolve_rules_for_path_no_overrides() {
         used_class_members: vec![],
         ignore_decorators: vec![],
         unused_component_props: crate::UnusedComponentPropsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: SimilarCodeConfig::default(),
         mutation: MutationConfig::default(),
         health: HealthConfig::default(),
@@ -208,7 +208,6 @@ fn resolve_rules_for_path_no_overrides() {
         production: false.into(),
         plugins: vec![],
         overrides: vec![],
-        regression: None,
         type_aware: crate::TypeAwareConfig::default(),
         audit: crate::config::AuditConfig::default(),
         baselines: crate::config::BaselinesConfig::default(),
@@ -261,7 +260,7 @@ fn resolve_rules_for_path_with_matching_override() {
         used_class_members: vec![],
         ignore_decorators: vec![],
         unused_component_props: crate::UnusedComponentPropsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: SimilarCodeConfig::default(),
         mutation: MutationConfig::default(),
         health: HealthConfig::default(),
@@ -276,7 +275,6 @@ fn resolve_rules_for_path_with_matching_override() {
                 ..Default::default()
             },
         }],
-        regression: None,
         type_aware: crate::TypeAwareConfig::default(),
         audit: crate::config::AuditConfig::default(),
         baselines: crate::config::BaselinesConfig::default(),
@@ -318,14 +316,14 @@ fn override_severity_for_path_tells_an_off_override_from_a_top_level_off() {
             ConfigOverride {
                 files: vec!["src/**".to_string()],
                 rules: PartialRulesConfig {
-                    coverage_gaps: Some(Severity::Error),
+                    untested_file: Some(Severity::Error),
                     ..Default::default()
                 },
             },
             ConfigOverride {
                 files: vec!["src/gen/**".to_string()],
                 rules: PartialRulesConfig {
-                    coverage_gaps: Some(Severity::Off),
+                    untested_file: Some(Severity::Off),
                     unused_files: Some(Severity::Warn),
                     ..Default::default()
                 },
@@ -342,10 +340,10 @@ fn override_severity_for_path_tells_an_off_override_from_a_top_level_off() {
         None,
     );
     let rule = |path: &str| {
-        resolved.override_severity_for_path(Path::new(path), |rules| rules.coverage_gaps)
+        resolved.override_severity_for_path(Path::new(path), |rules| rules.untested_file)
     };
 
-    assert_eq!(resolved.rules.coverage_gaps, Severity::Off);
+    assert_eq!(resolved.rules.untested_file, Severity::Off);
     assert_eq!(rule("/project/src/a.ts"), Some(Severity::Error));
     assert_eq!(rule("/project/src/gen/a.ts"), Some(Severity::Off));
     assert_eq!(rule("/project/lib/a.ts"), None);
@@ -374,7 +372,7 @@ fn resolve_rules_for_path_later_override_wins() {
         used_class_members: vec![],
         ignore_decorators: vec![],
         unused_component_props: crate::UnusedComponentPropsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: SimilarCodeConfig::default(),
         mutation: MutationConfig::default(),
         health: HealthConfig::default(),
@@ -398,7 +396,6 @@ fn resolve_rules_for_path_later_override_wins() {
                 },
             },
         ],
-        regression: None,
         type_aware: crate::TypeAwareConfig::default(),
         audit: crate::config::AuditConfig::default(),
         baselines: crate::config::BaselinesConfig::default(),
@@ -455,7 +452,7 @@ fn resolve_keeps_a_project_level_rule_in_its_override_entry() {
         used_class_members: vec![],
         ignore_decorators: vec![],
         unused_component_props: crate::UnusedComponentPropsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: SimilarCodeConfig::default(),
         mutation: MutationConfig::default(),
         health: HealthConfig::default(),
@@ -471,7 +468,6 @@ fn resolve_keeps_a_project_level_rule_in_its_override_entry() {
                 ..Default::default()
             },
         }],
-        regression: None,
         type_aware: crate::TypeAwareConfig::default(),
         audit: crate::config::AuditConfig::default(),
         baselines: crate::config::BaselinesConfig::default(),
@@ -529,7 +525,7 @@ fn make_config(production: bool) -> FallowConfig {
         used_class_members: vec![],
         ignore_decorators: vec![],
         unused_component_props: crate::UnusedComponentPropsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: SimilarCodeConfig::default(),
         mutation: MutationConfig::default(),
         health: HealthConfig::default(),
@@ -538,7 +534,6 @@ fn make_config(production: bool) -> FallowConfig {
         production: production.into(),
         plugins: vec![],
         overrides: vec![],
-        regression: None,
         type_aware: crate::TypeAwareConfig::default(),
         audit: crate::config::AuditConfig::default(),
         baselines: crate::config::BaselinesConfig::default(),
@@ -1327,7 +1322,9 @@ fn a_call_facts_request_does_not_turn_the_constant_parameter_rule_on() {
         None,
     );
     assert!(!resolved.reads_call_facts());
-    resolved.call_facts_requested = true;
+    resolved.runtime = resolved
+        .runtime
+        .with(crate::ResolvedConfigFlags::CALL_FACTS_REQUESTED);
     assert!(resolved.reads_call_facts());
     assert!(!resolved.constant_parameters_enabled());
 }

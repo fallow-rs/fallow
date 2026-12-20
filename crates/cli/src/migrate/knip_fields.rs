@@ -371,7 +371,7 @@ pub(super) fn migrate_rules(
 }
 
 /// The fallow rule for the knip issue type `devDependencies`.
-const DEV_DEPENDENCIES_RULE: &str = "unused-dev-dependencies";
+const DEV_DEPENDENCIES_RULE: &str = "unused-dev-dependency";
 
 /// Whether an `include` or `exclude` list covers the issue type
 /// `devDependencies`. In knip, `dependencies` in these lists also stands for
@@ -751,8 +751,8 @@ mod tests {
         migrate_rules(&rules_val, &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "error");
-        assert_eq!(rules.get("unused-exports").unwrap(), "warn");
+        assert_eq!(rules.get("unused-file").unwrap(), "error");
+        assert_eq!(rules.get("unused-export").unwrap(), "warn");
         assert!(warnings.is_empty());
     }
 
@@ -813,9 +813,9 @@ mod tests {
         );
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-files").unwrap(), "off");
-        assert_eq!(rules.get("unused-types").unwrap(), "off");
-        assert_eq!(rules.get("duplicate-exports").unwrap(), "off");
+        assert_eq!(rules.get("unused-file").unwrap(), "off");
+        assert_eq!(rules.get("unused-type").unwrap(), "off");
+        assert_eq!(rules.get("duplicate-export").unwrap(), "off");
         assert!(warnings.is_empty());
     }
 
@@ -844,10 +844,10 @@ mod tests {
         );
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert!(!rules.contains_key("unused-files"));
-        assert!(!rules.contains_key("unused-exports"));
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "off");
-        assert_eq!(rules.get("unused-types").unwrap(), "off");
+        assert!(!rules.contains_key("unused-file"));
+        assert!(!rules.contains_key("unused-export"));
+        assert_eq!(rules.get("unused-dependency").unwrap(), "off");
+        assert_eq!(rules.get("unused-type").unwrap(), "off");
         assert!(warnings.is_empty());
     }
 
@@ -870,7 +870,7 @@ mod tests {
         let mut config = empty_config();
         let mut rules = Map::new();
         rules.insert(
-            "unused-dependencies".to_string(),
+            "unused-dependency".to_string(),
             Value::String("warn".to_string()),
         );
         config.insert("rules".to_string(), Value::Object(rules));
@@ -879,7 +879,7 @@ mod tests {
         migrate_include(&["files".to_string()], &mut config, &mut warnings);
 
         let rules = config.get("rules").unwrap().as_object().unwrap();
-        assert_eq!(rules.get("unused-dependencies").unwrap(), "warn");
+        assert_eq!(rules.get("unused-dependency").unwrap(), "warn");
     }
 
     #[test]
@@ -991,7 +991,7 @@ mod tests {
         let ignore_files_warning = warnings.iter().find(|w| w.field == "ignoreFiles").unwrap();
         let suggestion = ignore_files_warning.suggestion.as_deref().unwrap();
         assert!(suggestion.contains("overrides[].files"));
-        assert!(suggestion.contains("rules.unused-files"));
+        assert!(suggestion.contains("rules.unused-file"));
         assert!(suggestion.contains("analysis graph"));
         assert!(!suggestion.contains("ignorePatterns"));
         assert!(!suggestion.contains("ignoreFindings"));
@@ -1021,20 +1021,20 @@ mod tests {
     }
 
     #[test]
-    fn suppression_suggestions_use_recognized_issue_kinds() {
-        use fallow_types::suppress::{IssueKind, parse_suppression_target};
+    fn suppression_suggestions_use_recognized_finding_kinds() {
+        use fallow_types::suppress::{Rule, parse_suppression_target};
 
         for (_, _, suggestion) in KNIP_UNMAPPABLE_FIELDS {
             let Some(suggestion) = suggestion else {
                 continue;
             };
-            let Some(issue_kind) = concrete_suppression_kind(suggestion) else {
+            let Some(finding_kind) = concrete_suppression_kind(suggestion) else {
                 continue;
             };
 
             assert!(
-                parse_suppression_target(issue_kind).is_some(),
-                "suppression suggestion uses unrecognized issue kind {issue_kind:?}: {suggestion}"
+                parse_suppression_target(finding_kind).is_some(),
+                "suppression suggestion uses unrecognized issue kind {finding_kind:?}: {suggestion}"
             );
         }
 
@@ -1047,9 +1047,9 @@ mod tests {
             .split_whitespace()
             .next_back()
             .and_then(parse_suppression_target)
-            .and_then(|target| target.issue_kind());
+            .and_then(|target| target.finding_kind());
 
-        assert_eq!(unresolved_kind, Some(IssueKind::UnresolvedImport));
+        assert_eq!(unresolved_kind, Some(Rule::UnresolvedImport));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::path::Path;
 use fallow_types::trace::PeerClosureSeeds;
 use rustc_hash::FxHashSet;
 
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
 use crate::module_graph::RetainedModuleGraph;
 
 #[path = "trace_export_reason.rs"]
@@ -131,11 +131,7 @@ pub fn trace_file(graph: &RetainedModuleGraph, root: &Path, file_path: &str) -> 
 /// `package.json` that they match does not turn on an optional peer, as in the
 /// unused-dependency check.
 #[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across the workspace"
-)]
-pub fn trace_dependency(
+pub(crate) fn trace_dependency(
     graph: &RetainedModuleGraph,
     root: &Path,
     workspace_roots: &[&Path],
@@ -306,7 +302,7 @@ pub fn trace_impact_closure_without_search(
 /// # Errors
 ///
 /// Returns the endpoint that did not resolve to exactly one module in the graph.
-pub fn trace_import_path(
+pub(crate) fn trace_import_path(
     graph: &RetainedModuleGraph,
     root: &Path,
     from_path: &str,
@@ -322,7 +318,7 @@ pub fn trace_import_path(
 /// # Errors
 ///
 /// Returns the endpoint that did not resolve to exactly one module in the graph.
-pub fn trace_eager_import_path(
+pub(crate) fn trace_eager_import_path(
     graph: &RetainedModuleGraph,
     root: &Path,
     from_path: &str,

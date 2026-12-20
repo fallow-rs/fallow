@@ -215,7 +215,7 @@ impl ModuleGraph {
 }
 
 fn is_star_re_export(re_export: &super::ReExportEdge) -> bool {
-    re_export.imported_name == "*" && re_export.exported_name == "*"
+    re_export.imports_star() && re_export.exports_star()
 }
 
 const fn namespace_order(namespace: ExportNamespace) -> u8 {
@@ -236,35 +236,12 @@ mod tests {
     use crate::resolve::{ResolveResult, ResolvedModule, ResolvedReExport};
 
     fn value_export(name: &str) -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::default(),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named(name.to_string(), false, oxc_span::Span::default())
     }
 
     fn default_export() -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Default,
-            local_name: Some("Component".to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::default(),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::new(ExportName::Default, false, oxc_span::Span::default())
+            .with_local_name(Some("Component".to_string()))
     }
 
     fn star_re_export(target: u32) -> ResolvedReExport {

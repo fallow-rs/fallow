@@ -139,3 +139,120 @@ fn an_excluded_mutant_leaves_the_output_and_the_other_ids_stay() {
         without.code
     );
 }
+
+#[test]
+fn selecting_only_the_second_equal_arrow_preserves_its_id() {
+    let source = "const a = () => true;\nconst b = () => true;";
+    let full = run(source, SourceKind::Js);
+    let options = MutationOptions {
+        ranges: Some(vec![(22, source.len() as u32)]),
+        ..MutationOptions::default()
+    };
+    let second = run_with(source, SourceKind::Js, &options);
+    assert_eq!(second.mutants.len(), 1);
+    assert_eq!(ids_in(&second, "b"), ids_in(&full, "b"));
+    assert_eq!(
+        ids_in(&second, "b"),
+        ids_in(&run("const b = () => true;", SourceKind::Js), "b")
+    );
+}
+
+#[test]
+fn range_and_operator_subsets_preserve_candidate_ids() {
+    let source =
+        "x = a < b; x = a < b; const f = x => x + 1; const g = x => x + 1; log(true); log(true);";
+    let plan = |operators, ranges| {
+        let options = MutationOptions {
+            operators,
+            ranges,
+            ..MutationOptions::default()
+        };
+        fallow_mutation::instrument(source, "a.ts", SourceKind::Ts, &options)
+            .unwrap_or_else(|error| panic!("{error}"))
+            .mutants
+    };
+    let full = plan(Operator::ALL.to_vec(), None);
+    assert!(full.len() > 10);
+    // Reproducible subsets, including empty selections and repeated statements.
+    let mut seed = 7_u64;
+    let mut pick = || {
+        seed = xxhash_rust::xxh3::xxh3_64(&seed.to_le_bytes());
+        seed & 1 == 1
+    };
+    for _ in 0..256 {
+        let operators = Operator::ALL.iter().copied().filter(|_| pick()).collect();
+        let ranges = full.iter().filter(|_| pick()).map(|m| m.span).collect();
+        for kept in plan(operators, Some(ranges)) {
+            let expected = full.iter().find(|m| {
+                m.span == kept.span
+                    && m.operator == kept.operator
+                    && m.replacement == kept.replacement
+            });
+            assert_eq!(expected.map(|m| &m.id), Some(&kept.id), "{kept:?}");
+        }
+    }
+}
+
+#[test]
+fn an_owner_keeps_trivia_out_of_source_edits_but_keeps_types_and_directives() {
+    let source = "function f(x: number) { 'use strict'; return (x + 1) || false; } function g() { return true; }";
+    let before = run(source, SourceKind::Ts);
+    let formatted = source
+        .replace("x + 1", "x/* note */+\n 1")
+        .replace(" || ", "||/* rhs */");
+    assert_eq!(
+        ids_in(&before, "f"),
+        ids_in(&run(&formatted, SourceKind::Ts), "f")
+    );
+    let original = ids_in(&before, "f");
+    assert!(!original.is_empty());
+    assert!(!ids_in(&before, "g").is_empty());
+    for (from, to) in [
+        ("1", "2"),
+        ("+", "-"),
+        ("number", "any"),
+        ("use strict", "use client"),
+    ] {
+        let after = run(&source.replace(from, to), SourceKind::Ts);
+        assert!(
+            ids_in(&after, "f").iter().all(|id| !original.contains(id)),
+            "{from}"
+        );
+        assert_eq!(ids_in(&before, "g"), ids_in(&after, "g"));
+    }
+}
+
+#[test]
+fn named_members_distinguish_equal_bodies_without_using_sibling_order() {
+    let left = "class A { static f() { return true; } f() { return true; } }";
+    let right = "const obj = { get f() { return true; }, g() { return true; } };";
+    let first = run(&format!("{left} {right}"), SourceKind::Js);
+    let second = run(&format!("{right} {left}"), SourceKind::Js);
+    let ids = |result: &Instrumented| {
+        result
+            .mutants
+            .iter()
+            .filter(|m| m.operator == Operator::BooleanLiteral)
+            .map(|m| m.id.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut moved = ids(&second);
+    assert_eq!(moved.len(), 4);
+    moved.rotate_left(2);
+    assert_eq!(ids(&first), moved);
+    let alone = run("class A { f() { return true; } }", SourceKind::Js);
+    assert_eq!(ids(&alone)[0], moved[1]);
+}
+
+#[test]
+fn a_local_object_uses_its_function_inside_a_property() {
+    let source = "const bag = { arr: [function f() { const obj = { a: 1 }; return true; }, function g() { return false; }] };";
+    let options = MutationOptions {
+        operators: vec![Operator::ObjectLiteral],
+        ..MutationOptions::default()
+    };
+    let before = run_with(source, SourceKind::Js, &options);
+    let after = run_with(&source.replace("false", "true"), SourceKind::Js, &options);
+    assert_eq!(ids_in(&before, "f").len(), 1);
+    assert_eq!(ids_in(&before, "f"), ids_in(&after, "f"));
+}

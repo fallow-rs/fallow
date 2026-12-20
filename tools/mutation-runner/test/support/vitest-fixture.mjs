@@ -157,6 +157,7 @@ export function double(value: number): number {
 
 export function stays(): number {
   if ((__fallow_m_a("m41") ? (true) : (__fallow_m_c("m41"), (false)))) process.kill(process.pid, "SIGKILL");
+  if (__fallow_m_a("m42")) process.exit(1);
   return 1;
 }
 `;

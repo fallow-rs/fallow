@@ -13,7 +13,7 @@ Review changes to fallow's MCP (Model Context Protocol) server. This is how AI a
 5. **Timeout handling**: Long-running analyses must respect `FALLOW_TIMEOUT_SECS`. Document expected durations for different project sizes
 6. **Tool descriptions**: Each tool's description is the primary way agents discover capabilities. Must be concise, accurate, and include the most common use case
 7. **`--explain` by default**: MCP tools should always include `_meta` (agents need to understand what `complexity_density: 0.12` means)
-8. **Binary resolution**: `FALLOW_BIN` env var, `node_modules/.bin/fallow` fallback, PATH lookup. Error messages must guide the user to install fallow
+8. **Process boundaries**. Run offline analysis in process. Verify signed extensions and check each child protocol. Identify an incompatible binary by its path.
 9. **Idempotency**: All read-only tools must be safe to call repeatedly. Only `fix_apply` is destructive (requires explicit approval)
 
 ## Key files

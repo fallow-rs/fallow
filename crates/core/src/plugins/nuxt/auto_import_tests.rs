@@ -217,7 +217,10 @@ fn nuxt_files_that_link_out_of_the_project_are_not_read() {
         root.join("layers/base/nuxt.config.ts"),
     )
     .unwrap();
-    assert_eq!(layer_name(&root, "layers/base", false), None);
+    assert_eq!(
+        LayerConfig::read(&root, &root.join("layers/base")).name,
+        None
+    );
     let settings = auto_import_settings(&root);
     assert_eq!(settings.components, AutoImportSetting::Default);
     let rules = NuxtPlugin.auto_imports(&root);
@@ -244,7 +247,7 @@ fn outside_layer_roots_skip_a_layer_out_of_the_project_scope() {
         "export default defineNuxtConfig({})",
     )
     .expect("write layer config");
-    assert!(outside_layer_roots(&app).is_empty());
+    assert!(extended_layers(&app).0.is_empty());
 
     fallow_config::clear_project_scope_bases();
     std::fs::write(
@@ -252,12 +255,11 @@ fn outside_layer_roots_skip_a_layer_out_of_the_project_scope() {
         "packages:\n  - app\n  - ui\n",
     )
     .expect("write workspace");
-    assert_eq!(outside_layer_roots(&app), [ui]);
+    assert_eq!(extended_layers(&app).0, [ui]);
     fallow_config::clear_project_scope_bases();
 }
 
-/// One walk of the local layers gives the same outside layers as
-/// `outside_layer_roots`, plus the package names of `extends`.
+/// One parse per file supplies both outside layers and package names.
 #[test]
 fn extended_layers_give_the_outside_layers_and_the_package_layers() {
     let sandbox = tempfile::tempdir().expect("tempdir");
@@ -288,8 +290,14 @@ fn extended_layers_give_the_outside_layers_and_the_package_layers() {
     .expect("write layer config");
 
     fallow_config::clear_project_scope_bases();
+    let count = config_parser::PARSE_COUNT.with(std::sync::Arc::clone);
+    let before = count.load(std::sync::atomic::Ordering::Relaxed);
     let (outside, package_names) = extended_layers(&app);
-    assert_eq!(outside, outside_layer_roots(&app));
+    assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed) - before, 3);
+    assert_eq!(
+        layers::all_layer_roots(&app),
+        [app.join("layers/local"), ui.clone()]
+    );
     assert_eq!(outside, [ui]);
     assert_eq!(package_names, ["@acme/base", "@acme/theme"]);
     fallow_config::clear_project_scope_bases();

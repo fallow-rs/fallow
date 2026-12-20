@@ -6,7 +6,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::run_fallow_in_root;
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -30,7 +30,13 @@ fn write_project(root: &Path, config: &str, source: &str) {
         r#"{"name":"inline-threshold","main":"src/index.ts"}"#,
     )
     .unwrap();
-    std::fs::write(root.join(".fallowrc.json"), config).unwrap();
+    let mut config: serde_json::Value = serde_json::from_str(config).unwrap();
+    config["rules"] = serde_json::json!({
+        "high-cyclomatic-complexity": "error",
+        "high-cognitive-complexity": "error",
+        "high-crap-score": "error"
+    });
+    std::fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
     std::fs::write(root.join("src/index.ts"), source).unwrap();
 }
 
@@ -47,7 +53,7 @@ fn health(root: &Path, extra: &[&str]) -> (i32, serde_json::Value, String) {
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--format", "json", "--quiet"]);
     let output = run_fallow_in_root("health", root, &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     (output.code, json, output.stdout)
 }
 
@@ -92,7 +98,7 @@ fn comment_raises_the_ceilings_of_the_next_function() {
     assert_eq!(code, 1, "plainParse still fails: {stdout}");
     assert_eq!(
         finding_names(&json),
-        vec!["plainParse".to_string()],
+        vec!["plainParse".to_string(); 2],
         "{stdout}"
     );
     let rows = inline_rows(&json);
@@ -128,7 +134,7 @@ fn comment_below_the_current_score_is_insufficient() {
 
     let (code, json, stdout) = health(dir.path(), &[]);
     assert_eq!(code, 1, "{stdout}");
-    assert_eq!(finding_names(&json), vec!["grows".to_string()]);
+    assert_eq!(finding_names(&json), vec!["grows".to_string(); 2]);
     let finding = &json["findings"][0];
     assert_eq!(finding["threshold_source"], "override", "{stdout}");
     assert_eq!(finding["effective_thresholds"]["max_cognitive"], 5);
@@ -175,15 +181,71 @@ fn comment_with_a_problem_has_no_effect() {
 
     let (code, json, stdout) = health(dir.path(), &[]);
     assert_eq!(code, 1, "{stdout}");
-    assert_eq!(finding_names(&json), vec!["noReason".to_string()]);
+    assert_eq!(finding_names(&json), vec!["noReason".to_string(); 2]);
     assert!(inline_rows(&json).is_empty(), "{stdout}");
-    let problems = json["inline_threshold_override_problems"]
+    let wire: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(wire.get("inline_threshold_override_problems").is_none());
+    assert!(wire.get("threshold_findings").is_none());
+    assert_eq!(wire["summary"]["by_rule"]["invalid-threshold-override"], 1);
+    let row = wire["findings"]
         .as_array()
-        .expect("problem array");
-    assert_eq!(problems.len(), 1, "{stdout}");
-    assert_eq!(problems[0]["path"], "src/index.ts");
-    assert_eq!(problems[0]["line"], 1);
-    assert_eq!(problems[0]["problem"], "missing_reason");
+        .unwrap()
+        .iter()
+        .find(|row| row["rule"] == "invalid-threshold-override")
+        .unwrap();
+    assert_eq!(row["severity"], "warn");
+    assert_eq!(row["location"]["path"], "src/index.ts");
+    assert_eq!(row["location"]["line"], 1);
+    assert_eq!(row["details"]["problem"], "missing_reason");
+}
+
+#[test]
+fn invalid_override_keeps_its_rule_and_severity_in_saved_reports() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        "{}",
+        &format!("// {MARKER} maxCognitive=no -- parser\nexport const f = () => 1;\n"),
+    );
+    let render = |format: &str| {
+        run_fallow_in_root(
+            "health",
+            root,
+            &[
+                "--only-rules",
+                "invalid-threshold-override",
+                "--fail-on-findings",
+                "--format",
+                format,
+                "--quiet",
+            ],
+        )
+    };
+    let json = render("json");
+    assert_eq!(json.code, 1, "{}", json.stdout);
+    let saved = root.join("health.json");
+    std::fs::write(&saved, json.stdout).unwrap();
+    for (format, pointer, id) in [
+        ("sarif", "/runs/0/results", "ruleId"),
+        ("codeclimate", "", "check_name"),
+    ] {
+        let live = crate::common::parse_json(&render(format));
+        let replay = crate::common::parse_json(&run_fallow_in_root(
+            "report",
+            root,
+            &[
+                "--from",
+                saved.to_str().unwrap(),
+                "--format",
+                format,
+                "--quiet",
+            ],
+        ));
+        let rows = live.pointer(pointer).unwrap();
+        assert_eq!(rows[0][id], "fallow/invalid-threshold-override");
+        assert_eq!(replay.pointer(pointer), Some(rows), "{format}");
+    }
 }
 
 #[test]
@@ -202,12 +264,12 @@ fn config_switch_turns_the_comment_form_off() {
 
     let (code, json, stdout) = health(dir.path(), &[]);
     assert_eq!(code, 1, "{stdout}");
-    assert_eq!(finding_names(&json), vec!["legacyParse".to_string()]);
+    assert_eq!(finding_names(&json), vec!["legacyParse".to_string(); 2]);
     assert!(inline_rows(&json).is_empty(), "{stdout}");
-    let problems = json["inline_threshold_override_problems"]
-        .as_array()
-        .expect("problem array");
-    assert_eq!(problems[0]["problem"], "disabled", "{stdout}");
+    assert_eq!(
+        json["threshold_findings"][0]["problem"], "disabled",
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -353,7 +415,7 @@ fn comment_sets_the_crap_ceiling() {
         "--quiet",
     ];
     let output = run_fallow_in_root("health", dir.path(), &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(output.code, 0, "{}", output.stdout);
     let rows = inline_rows(&json);
     let crap_row = rows
@@ -370,7 +432,7 @@ fn comment_sets_the_crap_ceiling() {
     let lowered = source.replace("maxCrap=100", "maxCrap=40");
     write_project(dir.path(), "{}", &lowered);
     let output = run_fallow_in_root("health", dir.path(), &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(output.code, 1, "{}", output.stdout);
     assert_eq!(
         json["findings"][0]["override_comment_line"], 1,

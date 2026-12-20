@@ -20,30 +20,31 @@ fn write_project_without_clones() -> tempfile::TempDir {
 }
 
 /// The three invocations that must fail on clone groups (issue #2984):
-/// `dupes --fail-on-issues`, `dupes --ci` and the bare run with
-/// `--only dupes --fail-on-issues`, in the human and the JSON format.
-fn dupes_fail_on_issues_invocations() -> Vec<Vec<&'static str>> {
-    vec![
-        vec!["dupes", "--fail-on-issues", "--quiet"],
-        vec!["dupes", "--fail-on-issues", "--format", "json", "--quiet"],
-        vec!["dupes", "--ci"],
-        vec!["--only", "dupes", "--ci"],
-        vec!["--only", "dupes", "--fail-on-issues", "--quiet"],
-        vec![
-            "--only",
-            "dupes",
-            "--fail-on-issues",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    ]
+/// `duplication --fail-on-findings`, `duplication --ci` and the bare run with
+/// `--only-analyses duplication --fail-on-findings`, in the human and the JSON format.
+fn duplication_fail_on_findings_invocations() -> Vec<Vec<&'static str>> {
+    ["duplication", "--only-analyses=duplication"]
+        .into_iter()
+        .flat_map(|analysis| {
+            [
+                vec![analysis, "--ci"],
+                vec![analysis, "--fail-on-findings", "--quiet"],
+                vec![
+                    analysis,
+                    "--fail-on-findings",
+                    "--format",
+                    "json",
+                    "--quiet",
+                ],
+            ]
+        })
+        .collect()
 }
 
 #[test]
-fn dupes_fail_on_issues_exits_1_with_clone_groups() {
+fn duplication_fail_on_findings_exits_1_with_clone_groups() {
     let root = crate::common::fixture_path("duplicate-code");
-    for args in dupes_fail_on_issues_invocations() {
+    for args in duplication_fail_on_findings_invocations() {
         let mut cmd = vec!["--root", root.to_str().unwrap()];
         cmd.extend(&args);
         let output = run_fallow_raw(&cmd);
@@ -56,9 +57,9 @@ fn dupes_fail_on_issues_exits_1_with_clone_groups() {
 }
 
 #[test]
-fn dupes_fail_on_issues_exits_0_without_clone_groups() {
+fn duplication_fail_on_findings_exits_0_without_clone_groups() {
     let dir = write_project_without_clones();
-    for args in dupes_fail_on_issues_invocations() {
+    for args in duplication_fail_on_findings_invocations() {
         let mut cmd = vec!["--root", dir.path().to_str().unwrap()];
         cmd.extend(&args);
         let output = run_fallow_raw(&cmd);
@@ -72,11 +73,11 @@ fn dupes_fail_on_issues_exits_0_without_clone_groups() {
 
 /// The JSON envelope publishes the verdict that decides the exit code.
 #[test]
-fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
+fn duplication_fail_on_findings_publishes_the_duplication_findings_gate() {
     let standalone = run_fallow(
-        "dupes",
+        "duplication",
         "duplicate-code",
-        &["--fail-on-issues", "--format", "json", "--quiet"],
+        &["--fail-on-findings", "--format", "json", "--quiet"],
     );
     let json = parse_json(&standalone);
     let entry = &json["gate_outcomes"]["duplication-findings"];
@@ -86,9 +87,9 @@ fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
     let bare = run_fallow_combined(
         "duplicate-code",
         &[
-            "--only",
-            "dupes",
-            "--fail-on-issues",
+            "--only-analyses",
+            "duplication",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -99,13 +100,17 @@ fn dupes_fail_on_issues_publishes_the_duplication_findings_gate() {
     assert_eq!(entry["status"], "fail", "{}", json["gate_outcomes"]);
     assert_eq!(entry["enforced"], true, "{}", json["gate_outcomes"]);
 
-    let plain = run_fallow("dupes", "duplicate-code", &["--format", "json", "--quiet"]);
-    let json = parse_json(&plain);
-    assert!(
-        json["gate_outcomes"].get("duplication-findings").is_none(),
-        "the gate is armed only by --fail-on-issues or --ci: {}",
-        json["gate_outcomes"]
+    let plain = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--format", "json", "--quiet"],
     );
+    let json = parse_json(&plain);
+    let gate = &json["gate_outcomes"]["duplication-findings"];
+    assert_eq!(gate["status"], "pass");
+    assert_eq!(gate["observed"], 0.0);
+    assert_eq!(gate["threshold"], 0.0);
+    assert_eq!(gate["threshold_label"], "error");
 }
 
 #[test]
@@ -119,7 +124,7 @@ fn combined_json_explain_includes_sectioned_meta() {
         "combined mode should not crash, got exit code {}",
         output.code
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json.pointer("/_meta/check/rules/unused-export/description")
             .and_then(serde_json::Value::as_str)
@@ -127,7 +132,7 @@ fn combined_json_explain_includes_sectioned_meta() {
         "combined _meta should include dead-code rule descriptions"
     );
     assert!(
-        json.pointer("/_meta/dupes/metrics/duplication_percentage/description")
+        json.pointer("/_meta/duplication/metrics/duplication_percentage/description")
             .and_then(serde_json::Value::as_str)
             .is_some(),
         "combined _meta should include duplication metric descriptions"
@@ -142,7 +147,7 @@ fn combined_json_explain_includes_sectioned_meta() {
 
 #[test]
 fn human_explain_adds_inline_descriptions_for_analysis_commands() {
-    let check = run_fallow("check", "basic-project", &["--quiet", "--explain"]);
+    let check = run_fallow("dead-code", "basic-project", &["--quiet", "--explain"]);
     assert!(
         check
             .stdout
@@ -151,20 +156,20 @@ fn human_explain_adds_inline_descriptions_for_analysis_commands() {
         check.stdout
     );
 
-    let dupes = run_fallow("dupes", "duplicate-code", &["--quiet", "--explain"]);
+    let duplication = run_fallow("duplication", "duplicate-code", &["--quiet", "--explain"]);
     assert!(
-        dupes
+        duplication
             .stdout
             .contains("Description: A code block that appears in two or more locations"),
-        "dupes --explain should describe duplicate sections, stdout:\n{}",
-        dupes.stdout
+        "duplication --explain should describe duplicate sections, stdout:\n{}",
+        duplication.stdout
     );
 
     let health = run_fallow("health", "complexity-project", &["--quiet", "--explain"]);
     assert!(
         health
             .stdout
-            .contains("Description: A function exceeds both the cyclomatic and cognitive"),
+            .contains("Description: McCabe cyclomatic complexity exceeds the configured threshold"),
         "health --explain should describe health sections, stdout:\n{}",
         health.stdout
     );
@@ -299,10 +304,10 @@ fn run_combined_with_coverage_gaps_rule(severity: &str, args: &[&str]) -> Comman
             r#"{{
   "rules": {{
     "coverage-gaps": "{severity}",
-    "unused-files": "off",
-    "unused-dependencies": "off",
-    "unused-exports": "off",
-    "test-only-dependencies": "off"
+    "unused-file": "off",
+    "unused-dependency": "off",
+    "unused-export": "off",
+    "test-only-dependency": "off"
   }}
 }}
 "#
@@ -331,7 +336,7 @@ fn combined_mode_reports_coverage_gaps_at_warn_without_failing() {
     );
     assert!(
         json["gate_outcomes"].get("health-coverage-gaps").is_none(),
-        "a warn rule arms no coverage-gap gate"
+        "a warn rule arms no coverage-gaps gate"
     );
 }
 
@@ -348,19 +353,16 @@ fn combined_mode_fails_on_coverage_gaps_at_error() {
     let json = parse_json(&json_run);
     let gate = &json["gate_outcomes"]["health-coverage-gaps"];
     assert_eq!(gate["status"], "fail", "the gate entry states the verdict");
-    assert_eq!(
-        gate["enforced"], false,
-        "the combined machine formats do not exit on findings without --fail-on-issues"
-    );
-    assert_eq!(json_run.code, 0);
+    assert_eq!(gate["enforced"], true);
+    assert_eq!(json_run.code, 1);
 
     let enforced = run_combined_with_coverage_gaps_rule(
         "error",
-        &["--format", "json", "--quiet", "--fail-on-issues"],
+        &["--format", "json", "--quiet", "--fail-on-findings"],
     );
     assert_eq!(
         enforced.code, 1,
-        "--fail-on-issues must fail the combined machine run on the coverage-gap gate"
+        "--fail-on-findings must fail the combined machine run on the coverage-gaps gate"
     );
     assert_eq!(
         parse_json(&enforced)["gate_outcomes"]["health-coverage-gaps"]["enforced"],
@@ -373,9 +375,9 @@ fn combined_only_and_skip_are_mutually_exclusive() {
     let output = run_fallow_combined(
         "basic-project",
         &[
-            "--only",
+            "--only-analyses",
             "dead-code",
-            "--skip",
+            "--skip-analyses",
             "health",
             "--format",
             "json",
@@ -384,17 +386,17 @@ fn combined_only_and_skip_are_mutually_exclusive() {
     );
     assert_eq!(
         output.code, 2,
-        "--only and --skip together should exit 2 (invalid args)"
+        "--only-analyses and --skip-analyses together should exit 2 (invalid args)"
     );
 }
 
 #[test]
-fn baseline_filters_known_issues() {
+fn baseline_filters_known_findings() {
     let project = crate::common::copy_fixture("basic-project");
     let baseline_path = project.path().join("baseline.json");
 
     let saved = run_fallow_in_root(
-        "check",
+        "dead-code",
         project.path(),
         &[
             "--save-baseline",
@@ -411,7 +413,7 @@ fn baseline_filters_known_issues() {
     );
 
     let output = run_fallow_in_root(
-        "check",
+        "dead-code",
         project.path(),
         &[
             "--baseline",
@@ -422,12 +424,12 @@ fn baseline_filters_known_issues() {
         ],
     );
     let json = parse_json(&output);
-    let total = json["total_issues"]
+    let total = json["total_findings"]
         .as_u64()
-        .unwrap_or_else(|| panic!("a report with total_issues: {json}"));
+        .unwrap_or_else(|| panic!("a report with total_findings: {json}"));
     assert_eq!(
         total, 0,
-        "baseline should filter all known issues, got {total}"
+        "baseline should filter all known findings, got {total}"
     );
 }
 
@@ -506,7 +508,7 @@ fn save_baseline_distinguishes_same_unused_dep_across_workspaces() {
     let baseline: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&baseline_path).expect("read baseline"))
             .expect("baseline should be valid JSON");
-    let deps: Vec<&str> = baseline["unused_dependencies"]
+    let deps: Vec<&str> = baseline["dead_code"]["unused_dependencies"]
         .as_array()
         .expect("unused_dependencies should be an array")
         .iter()
@@ -535,7 +537,7 @@ fn malformed_root_package_json_exits_2_across_commands() {
     std::fs::write(root.join("src").join("index.ts"), "export const a = 1;\n")
         .expect("write source");
 
-    for command in ["check", "dupes", "list"] {
+    for command in ["dead-code", "duplication", "project info"] {
         let human = run_fallow_in_root(command, root, &["--quiet"]);
         assert_eq!(
             human.code, 2,
@@ -584,7 +586,7 @@ fn malformed_root_deno_config_exits_2_with_structured_envelope() {
     std::fs::write(root.join("src").join("index.ts"), "export const a = 1;\n")
         .expect("write source");
 
-    let human = run_fallow_in_root("check", root, &["--quiet"]);
+    let human = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         human.code, 2,
         "check should exit 2 on malformed root deno.json, stderr: {}",
@@ -596,7 +598,7 @@ fn malformed_root_deno_config_exits_2_with_structured_envelope() {
         human.stderr
     );
 
-    let json = run_fallow_in_root("check", root, &["--format", "json", "--quiet"]);
+    let json = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
     assert_eq!(json.code, 2, "stderr: {}", json.stderr);
     let parsed: serde_json::Value = serde_json::from_str(&json.stdout).unwrap_or_else(|e| {
         panic!(
@@ -626,7 +628,7 @@ fn config_with_traversal_glob_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "traversal glob in config should exit 2, stderr: {}",
@@ -650,7 +652,7 @@ fn config_with_invalid_glob_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "invalid glob syntax in config should exit 2, stderr: {}",
@@ -678,7 +680,7 @@ fn external_plugin_file_traversal_glob_exits_2() {
     )
     .expect("write plugin");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "external plugin with traversal glob should exit 2, stderr: {}",
@@ -706,7 +708,7 @@ fn fallow_plugin_root_file_traversal_glob_exits_2() {
     )
     .expect("write plugin");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "fallow-plugin-* root file with traversal glob should exit 2, stderr: {}",
@@ -722,20 +724,20 @@ fn fallow_plugin_root_file_traversal_glob_exits_2() {
 #[test]
 fn no_package_json_returns_empty_results() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "error-no-package-json",
         &["--format", "json", "--quiet"],
     );
     assert_eq!(
         output.code, 0,
-        "missing package.json should exit 0 with no issues, stderr: {}",
+        "missing package.json should exit 0 with no findings, stderr: {}",
         output.stderr
     );
     let json = parse_json(&output);
     assert_eq!(
-        json["total_issues"].as_u64().unwrap_or(0),
+        json["total_findings"].as_u64().unwrap_or(0),
         0,
-        "should have 0 issues without package.json"
+        "should have 0 findings without package.json"
     );
 }
 
@@ -821,7 +823,7 @@ fn config_with_unknown_boundary_zone_reference_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "unknown boundary zone reference should exit 2, stderr: {}",
@@ -861,7 +863,7 @@ fn config_with_redundant_boundary_root_prefix_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "redundant root prefix should exit 2, stderr: {}",
@@ -898,7 +900,7 @@ fn config_with_invalid_rule_pack_exits_2() {
     )
     .expect("write config");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(
         output.code, 2,
         "an invalid or missing rule pack must fail the run instead of silently \
@@ -940,6 +942,7 @@ fn fallow_config_subcommand_json_format_emits_structured_error_envelope() {
         "--format",
         "json",
         "config",
+        "show",
     ]);
     assert_eq!(output.code, 2, "should exit 2, stderr: {}", output.stderr);
     let parsed: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
@@ -978,8 +981,8 @@ fn fallow_list_boundaries_json_format_emits_structured_error_envelope() {
         root.to_str().expect("utf-8 root"),
         "--format",
         "json",
-        "list",
-        "--boundaries",
+        "project",
+        "boundaries",
     ]);
     assert_eq!(output.code, 2, "should exit 2, stderr: {}", output.stderr);
     let parsed: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
@@ -1010,13 +1013,13 @@ fn regression_baseline_schema_mismatch_json_format_emits_structured_error_envelo
   "schema_version": 99,
   "fallow_version": "9.9.9",
   "timestamp": "2030-01-01T00:00:00Z",
-  "check": {"total_issues": 0, "unused_files": 0}
+  "check": {"total_findings": 0, "unused_files": 0}
 }"#,
     )
     .expect("write baseline");
 
     let output = run_fallow_in_root(
-        "check",
+        "dead-code",
         root,
         &[
             "--regression-baseline",
@@ -1045,7 +1048,7 @@ fn regression_baseline_schema_mismatch_json_format_emits_structured_error_envelo
         .as_str()
         .expect("message should be a string");
     assert!(msg.contains("schema_version 99"), "msg: {msg}");
-    assert!(msg.contains("expects 2"), "msg: {msg}");
+    assert!(msg.contains("expects 3"), "msg: {msg}");
     assert!(msg.contains("fallow 9.9.9"), "msg: {msg}");
     assert!(
         msg.contains("fallow dead-code --save-regression-baseline"),
@@ -1067,19 +1070,19 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
     let target = root.join("out.json");
     let target_arg = target.to_str().unwrap();
     let commands: &[&[&str]] = &[
-        &["list"],
-        &["workspaces"],
+        &["project", "info"],
+        &["project", "workspaces"],
         &["flags"],
-        &["suppressions"],
+        &["project", "suppressions"],
         &["fix", "--dry-run"],
         &["inspect", "--file", "src/index.ts"],
         &["guard", "src/index.ts"],
-        &["explain", "unused-exports"],
-        &["config"],
-        &["config-schema"],
+        &["explain", "unused-export"],
+        &["config", "show"],
+        &["schema", "config"],
         &["schema"],
         &["report", "--from", "saved.json"],
-        &["decision-surface"],
+        &["audit", "--decisions"],
         &["telemetry", "status"],
     ];
     for command in commands {
@@ -1094,8 +1097,13 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
             );
             let doc = parse_json(&output);
             let message = doc["message"].as_str().unwrap_or_default();
+            let path = if matches!(command[0], "project" | "config" | "audit") {
+                command.join(" ")
+            } else {
+                command[0].to_owned()
+            };
             assert!(
-                message.contains(&format!("`fallow {}`", command[0])) && message.contains(flag),
+                message.contains(&format!("`fallow {path}`")) && message.contains(flag),
                 "{command:?} {flag}: {message}"
             );
             assert!(!target.exists(), "{command:?} {flag}");
@@ -1106,7 +1114,7 @@ fn subcommands_without_a_baseline_reject_global_baseline_flags() {
 /// The subcommands that use the global baseline flags keep them.
 #[test]
 fn baseline_subcommands_keep_the_global_save_baseline_flag() {
-    for command in ["dead-code", "architecture", "dupes", "health"] {
+    for command in ["dead-code", "architecture", "duplication", "health"] {
         let dir = tempfile::tempdir().expect("create temp dir");
         let root = dir.path();
         std::fs::write(root.join("package.json"), r#"{"name": "keeps-baseline"}"#).unwrap();
@@ -1443,9 +1451,7 @@ fn a_default_snapshot_through_a_fallow_symlink_is_rejected() {
     }
 }
 
-/// A flag-only `--save-regression-baseline` rewrites the config file. A
-/// committed config symlink that points outside the project, dangling or not,
-/// must not carry that write out of it.
+/// A pathless save cannot write through a config symlink.
 #[cfg(unix)]
 #[test]
 fn a_config_rewrite_through_a_config_symlink_is_rejected() {
@@ -1515,16 +1521,12 @@ fn default_save_destinations_inside_the_project_keep_working() {
             "--quiet",
         ],
     );
-    assert_ne!(output.code, 2, "{}", output.stdout);
-    assert!(root.join(".fallowrc.json").is_file());
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    assert!(!root.join(".fallowrc.json").exists());
 }
 
-/// A flag-only `--save-regression-baseline` rewrites the config file that
-/// fallow discovered and read for the project. That file may sit at the root
-/// of the Git work tree, above `--root`, and the run may start outside the
-/// work tree. The write stays allowed, because it is the file fallow reads.
 #[test]
-fn the_discovered_config_is_updated_from_outside_the_work_tree() {
+fn a_pathless_save_keeps_the_discovered_config_unchanged() {
     let dir = confinement_case_dir();
     let repo = dir.path().join("repo");
     let root = repo.join("packages/app");
@@ -1549,13 +1551,8 @@ fn the_discovered_config_is_updated_from_outside_the_work_tree() {
             "--quiet",
         ],
     );
-    assert_ne!(output.code, 2, "{}", output.stdout);
-    assert!(
-        std::fs::read_to_string(&config)
-            .unwrap()
-            .contains("regression"),
-        "the discovered config holds the regression baseline"
-    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{}\n");
 }
 
 /// The discovered config still passes the symlink check: a config symlink at
@@ -1794,7 +1791,7 @@ fn a_fallow_symlink_that_leaves_the_project_is_not_used_for_the_cache() {
     let elsewhere = dir.path().join("elsewhere-cache");
     std::fs::create_dir_all(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, root.join(".fallow")).unwrap();
-    for command in ["dead-code", "dupes", "health"] {
+    for command in ["dead-code", "duplication", "health"] {
         let output = run_fallow_from(dir.path(), &root, &[command, "--format", "json"]);
         assert_ne!(output.code, 2, "{command}: {}", output.stderr);
         let notes = output.stderr.matches("not used for the cache").count();
@@ -1959,12 +1956,12 @@ fn the_ci_workspace_is_an_allowed_directory() {
     }
 }
 
-/// `dupes` and `health` write no SARIF file, so `--sarif-file` is rejected
+/// `duplication` and `health` write no SARIF file, so `--sarif-file` is rejected
 /// instead of a silent run that writes nothing.
 #[test]
-fn dupes_and_health_reject_the_sarif_file_flag() {
+fn duplication_and_health_reject_the_sarif_file_flag() {
     let (dir, root) = write_confinement_project();
-    for command in ["dupes", "health"] {
+    for command in ["duplication", "health"] {
         let output = run_fallow_from(
             dir.path(),
             &root,
@@ -2018,17 +2015,17 @@ fn architecture_writes_the_sarif_file() {
     assert!(root.join("report.sarif").exists(), "{}", output.stderr);
 }
 
-/// A bare run writes SARIF only from the dead-code analysis. When `--only`
-/// or `--skip` leaves it out, `--sarif-file` is rejected with the same hint
-/// as `dupes` and `health`, instead of a silent run that writes nothing.
+/// A bare run writes SARIF only from the dead-code analysis. When `--only-analyses`
+/// or `--skip-analyses` leaves it out, `--sarif-file` is rejected with the same hint
+/// as `duplication` and `health`, instead of a silent run that writes nothing.
 #[test]
 fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
     let (dir, root) = write_confinement_project();
     for selection in [
-        &["--skip", "dead-code"][..],
-        &["--only", "dupes"][..],
-        &["--only", "health"][..],
-        &["--only", "dupes,health"][..],
+        &["--skip-analyses", "dead-code,architecture"][..],
+        &["--only-analyses", "duplication"][..],
+        &["--only-analyses", "health"][..],
+        &["--only-analyses", "duplication,health"][..],
     ] {
         let mut args = selection.to_vec();
         args.extend([
@@ -2052,8 +2049,8 @@ fn a_bare_run_without_dead_code_rejects_the_sarif_file_flag() {
         dir.path(),
         &root,
         &[
-            "--only",
-            "dead-code,dupes",
+            "--only-analyses",
+            "dead-code,duplication",
             "--sarif-file",
             "report.sarif",
             "--format",
@@ -2099,9 +2096,9 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
     let cases: &[(&str, &[&str])] = &[
         #[cfg(not(feature = "viz"))]
         ("viz", &["viz", "--no-open"]),
-        #[cfg(not(feature = "network"))]
+        #[cfg(not(feature = "connect"))]
         (
-            "network",
+            "connect",
             &[
                 "ci",
                 "post-pr-comment",
@@ -2113,16 +2110,17 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
                 "id",
             ],
         ),
-        #[cfg(not(feature = "network"))]
-        ("network", &["feedback", "report"]),
-        #[cfg(not(feature = "network"))]
-        ("network", &["type-aware", "setup", "--yes"]),
-        #[cfg(not(feature = "network"))]
-        ("network", &["dead-code", "--allow-remote-extends"]),
-        #[cfg(not(feature = "network"))]
-        ("network", &["telemetry", "enable"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["feedback", "report"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["setup", "type-aware", "setup", "--yes"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["dead-code", "--allow-remote-extends"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["telemetry", "enable"]),
         ("coverage", &["license", "status"]),
-        ("coverage", &["cloud", "login"]),
+        #[cfg(not(feature = "connect"))]
+        ("connect", &["cloud", "login"]),
         ("coverage", &["coverage", "setup", "--json"]),
         ("coverage", &["inspect", "--cloud", "--file", "missing.ts"]),
         (
@@ -2151,5 +2149,148 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
                 .is_some_and(|hint| hint.contains(&format!("--features {feature}"))),
             "{args:?}: {error}"
         );
+    }
+}
+
+/// A Git project with a dead-code baseline that holds one unused export and
+/// one unused file.
+fn write_project_with_dead_code_baseline() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path();
+    crate::common::git(root, &["init", "-b", "main"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for (file, source) in [
+        (
+            "package.json",
+            r#"{"name":"stand-down","main":"src/index.ts"}"#,
+        ),
+        (
+            "src/index.ts",
+            "import { a } from \"./a\";\nconsole.log(a);\n",
+        ),
+        (
+            "src/a.ts",
+            "export const a = 1;\nexport const unused = 2;\n",
+        ),
+        ("src/dead.ts", "export const x = 1;\n"),
+    ] {
+        std::fs::write(root.join(file), source).unwrap();
+    }
+    crate::common::commit_all(root, "initial");
+    let saved = crate::common::run_fallow_raw_in_dir(
+        root,
+        &[
+            "dead-code",
+            "--save-baseline",
+            "baseline.json",
+            "--no-findings-gate",
+            "--quiet",
+        ],
+    );
+    assert_eq!(saved.code, 0, "{}", saved.stderr);
+    dir
+}
+
+/// CI integrations fail a job from `exit_code` in the report. An armed
+/// `--fail-on-stale-baseline` that cannot judge its baseline exits 2, so the
+/// report must say 2 as well.
+#[test]
+fn a_stale_baseline_gate_that_cannot_run_reports_the_process_exit_code() {
+    let dir = write_project_with_dead_code_baseline();
+    let dead_code = ["dead-code", "--baseline", "baseline.json"];
+    let audit = [
+        "audit",
+        "--base",
+        "HEAD",
+        "--dead-code-baseline",
+        "baseline.json",
+    ];
+    let cases = [
+        [&dead_code[..], &["--changed-since", "HEAD"]].concat(),
+        [&dead_code[..], &["--only-rules", "unused-export"]].concat(),
+        [&dead_code[..], &["--skip-rules", "unused-file"]].concat(),
+        audit.to_vec(),
+        [&audit[..], &["--brief"]].concat(),
+        vec!["--baseline", "baseline.json", "--changed-since", "HEAD"],
+    ];
+    for case in &cases {
+        let args = [
+            case.as_slice(),
+            &["--fail-on-stale-baseline", "--quiet", "--format", "json"],
+            &["--json-file", "saved.json"],
+        ]
+        .concat();
+        let output = crate::common::run_fallow_raw_in_dir(dir.path(), &args);
+        assert_eq!(output.code, 2, "{args:?}: {}", output.stderr);
+        let report: serde_json::Value =
+            serde_json::from_str(&output.stdout).expect("one JSON document");
+        assert_eq!(report["exit_code"], output.code, "{args:?}: {report}");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("saved.json")).unwrap())
+                .expect("one JSON document");
+        assert_eq!(saved["exit_code"], output.code, "{args:?}: {saved}");
+    }
+}
+
+/// The typed runs write the exit code that they return into their JSON.
+#[test]
+fn typed_reports_carry_the_exit_code_of_a_skipped_stale_baseline_gate() {
+    use fallow_engine::programmatic::{
+        AnalysisOptions, AuditOptions, DeadCodeOptions, run_audit, run_audit_brief, run_dead_code,
+        serialize_audit_programmatic_json, serialize_dead_code_programmatic_json,
+    };
+    let dir = write_project_with_dead_code_baseline();
+    let mut analysis = AnalysisOptions {
+        root: Some(dir.path().to_path_buf()),
+        changed_since: Some("HEAD".to_owned()),
+        ..AnalysisOptions::default()
+    };
+    analysis.gates.baselines.dead_code = Some(dir.path().join("baseline.json"));
+    analysis.gates.fail_on_stale_baseline = true;
+    let run = run_dead_code(&DeadCodeOptions {
+        analysis: analysis.clone(),
+        ..DeadCodeOptions::default()
+    })
+    .expect("typed dead-code run");
+    assert_eq!(run.exit_code, 2);
+    let report = serialize_dead_code_programmatic_json(run).expect("dead-code JSON");
+    assert_eq!(report["exit_code"], 2);
+
+    analysis.changed_since = None;
+    let options = AuditOptions {
+        analysis,
+        base: Some("HEAD".to_owned()),
+        ..AuditOptions::default()
+    };
+    // The baseline is a changed file first. After the commit no file changed,
+    // and the audit has no section that could report the baseline.
+    for state in ["changed", "clean"] {
+        if state == "clean" {
+            crate::common::commit_all(dir.path(), "baseline");
+        }
+        let command = crate::common::run_fallow_raw_in_dir(
+            dir.path(),
+            &[
+                "audit",
+                "--base",
+                "HEAD",
+                "--dead-code-baseline",
+                "baseline.json",
+                "--fail-on-stale-baseline",
+                "--quiet",
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(command.code, 2, "{state}: {}", command.stderr);
+        let printed = parse_json(&command);
+
+        let run = run_audit(&options).expect("typed audit run");
+        assert_eq!(i32::from(run.exit_code), command.code, "{state}");
+        let report = serialize_audit_programmatic_json(run).expect("audit JSON");
+        assert_eq!(report["exit_code"], command.code, "{state}");
+        assert_eq!(report["gate_outcomes"], printed["gate_outcomes"], "{state}");
+        let brief = run_audit_brief(options.clone()).expect("typed brief run");
+        assert_eq!(brief["exit_code"], command.code, "{state}");
     }
 }

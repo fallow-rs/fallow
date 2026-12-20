@@ -10,7 +10,7 @@ paths:
 
 ## Integration tests
 - Inspect the affected crate's `Cargo.toml` and existing test entrypoints before adding a suite; hubs, feature-gated binaries, and allowlisted standalone suites all exist.
-- `fallow-cli`, `fallow-api`, `fallow-mcp`, `fallow-engine` and `fallow-multicall` compile integration tests into `crates/<crate>/tests/integration/main.rs`. Add new suites there as modules.
+- `fallow-cli`, `fallow-type-aware`, `fallow-mcp`, `fallow-engine` and `fallow-multicall` compile integration tests into `crates/<crate>/tests/integration/main.rs`. Add new suites there as modules.
 - `scripts/repository-policy.test.mjs` rejects new standalone test binaries in those hubs unless `Cargo.toml` declares a non-empty `required-features` list. Existing exceptions stay on its allowlist.
 - Helper utilities in `common.rs`: `fixture_path(name)` resolves `tests/fixtures/{name}/`, `create_config(root)` builds a minimal `ResolvedConfig`
 - Test fixtures at workspace root `tests/fixtures/`: each fixture is a minimal but complete project with `package.json`, `tsconfig.json`, and source files

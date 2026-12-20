@@ -1,0 +1,364 @@
+use super::{RegressionOptions, Tolerance, counts};
+use crate::programmatic::{AnalysisOptions, DeadCodeOptions, HealthReportOptions, run_health};
+use fallow_output::{FindingSeverity, GroupByMode};
+use std::fs;
+
+fn project() -> (tempfile::TempDir, AnalysisOptions) {
+    let dir = tempfile::tempdir().expect("project");
+    fs::create_dir(dir.path().join("src")).expect("src");
+    fs::write(dir.path().join("src/index.ts"), "export const entry = 1;").expect("entry");
+    fs::write(dir.path().join("src/orphan.ts"), "export const unused = 2;").expect("orphan");
+    let options = AnalysisOptions {
+        root: Some(dir.path().to_owned()),
+        no_cache: true,
+        ..Default::default()
+    };
+    (dir, options)
+}
+
+#[test]
+fn warning_promotion_changes_the_finding_and_the_gate_together() {
+    let (dir, analysis) = project();
+    fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"warn"}}"#,
+    )
+    .expect("config");
+    let mut options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    for (strict, severity) in [(false, "warn"), (true, "error")] {
+        options.analysis.gates.fail_on_findings = strict;
+        let report = crate::programmatic::serialize_dead_code_programmatic_json(
+            crate::programmatic::run_dead_code(&options).expect("analysis"),
+        )
+        .expect("report");
+        assert_eq!(report["findings"][0]["severity"], severity);
+        assert_eq!(report["exit_code"], u8::from(strict));
+    }
+}
+
+#[test]
+fn grouping_and_report_only_preserve_the_regression_verdict() {
+    let (dir, mut analysis) = project();
+    let baseline = serde_json::json!({
+        "schema_version": counts::REGRESSION_SCHEMA_VERSION,
+        "fallow_version": env!("CARGO_PKG_VERSION"),
+        "timestamp": "2026-01-01T00:00:00Z",
+        "dead_code": {"total_findings": 0}
+    });
+    fs::write(dir.path().join("counts.json"), baseline.to_string()).expect("counts");
+    analysis.gates.fail_on_regression = Some(RegressionOptions {
+        regression_baseline: "counts.json".into(),
+        tolerance: Tolerance::Absolute(0),
+    });
+    let mut options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    for advisory in [false, true] {
+        options.analysis.gates.report_only = advisory;
+        options.analysis.gates.group_by = advisory.then_some(GroupByMode::Directory);
+        let report = crate::programmatic::serialize_dead_code_programmatic_json(
+            crate::programmatic::run_dead_code(&options).expect("analysis"),
+        )
+        .expect("report");
+        let gate = &report["gate_outcomes"]["regression"];
+        assert_eq!(gate["status"], "fail", "{report}");
+        assert_eq!(gate["enforced"], !advisory);
+        assert_eq!(report["exit_code"], u8::from(!advisory));
+        if advisory {
+            assert_eq!(report["grouped_by"], "directory");
+            assert!(report["groups"].is_array());
+        } else {
+            assert!(report["regression"].is_object());
+        }
+    }
+}
+
+#[test]
+fn health_retains_incomplete_semantic_evidence_and_the_score_gate() {
+    let (_dir, mut analysis) = project();
+    analysis.type_aware.enabled = Some(true);
+    analysis.type_aware.require = fallow_config::TypeAwareRequire::Complete;
+    let mut request = HealthReportOptions {
+        type_coupling: true,
+        companion: Some(|_, _, _| Ok(fallow_types::envelope::TypeAwareMeta::default())),
+        min_score: Some(50.0),
+        min_severity: Some(FindingSeverity::High),
+        ..Default::default()
+    };
+    request.complexity.analysis = analysis;
+    let report = crate::programmatic::serialize_health_programmatic_json(
+        run_health(&request).expect("analysis"),
+    )
+    .expect("report");
+    let gates = &report["gate_outcomes"];
+    assert_eq!(gates["type-aware-require"]["status"], "fail", "{report}");
+    assert_eq!(gates["health-min-score"]["threshold"], 50.0);
+    assert_eq!(gates["health-min-severity"]["status"], "pass");
+    assert!(gates.get("health-findings").is_none());
+    assert_eq!(report["exit_code"], 1);
+}
+
+#[test]
+fn removed_regression_keys_cannot_silently_reset_the_counts() {
+    let (dir, mut analysis) = project();
+    analysis.gates.fail_on_regression = Some(RegressionOptions {
+        regression_baseline: "counts.json".into(),
+        tolerance: Tolerance::Absolute(0),
+    });
+    let options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    for (field, replacement) in [("total_issues", "total_findings"), ("dupes", "duplication")] {
+        let mut baseline = serde_json::json!({
+            "schema_version": counts::REGRESSION_SCHEMA_VERSION,
+            "fallow_version": env!("CARGO_PKG_VERSION"),
+            "timestamp": "2026-01-01T00:00:00Z",
+            "dead_code": {}
+        });
+        if field == "total_issues" {
+            baseline["dead_code"][field] = 10.into();
+        } else {
+            baseline[field] = serde_json::json!({"clone_groups": 3});
+        }
+        fs::write(dir.path().join("counts.json"), baseline.to_string()).expect("counts");
+        let error = crate::programmatic::run_dead_code(&options).expect_err("removed key");
+        assert_eq!(error.exit_code, 2);
+        assert!(error.message.contains(field), "{error}");
+        assert!(error.message.contains(replacement), "{error}");
+    }
+}
+
+#[test]
+fn file_scope_skips_regression_before_reading_the_baseline() {
+    let (_dir, mut analysis) = project();
+    analysis.gates.fail_on_regression = Some(RegressionOptions {
+        regression_baseline: "missing.json".into(),
+        tolerance: Tolerance::Absolute(0),
+    });
+    let options = DeadCodeOptions {
+        analysis,
+        files: vec!["src/index.ts".into()],
+        ..Default::default()
+    };
+    let run = crate::programmatic::run_dead_code(&options).expect("analysis");
+    assert_eq!(run.exit_code, 2);
+    let json = crate::programmatic::serialize_dead_code_programmatic_json(run).expect("report");
+    assert_eq!(json["gate_outcomes"]["regression"]["status"], "skipped");
+    assert_eq!(json["exit_code"], 2);
+}
+
+#[test]
+fn combined_architecture_excludes_dead_code_before_the_verdict() {
+    use crate::programmatic::{
+        AnalysisKind, CombinedFlags, CombinedOptions, run_combined,
+        serialize_combined_programmatic_json,
+    };
+    let (_dir, analysis) = project();
+    let mut options = CombinedOptions {
+        analysis,
+        flags: CombinedFlags::DEAD_CODE,
+        ..Default::default()
+    };
+    let all = run_combined(&options).expect("all findings");
+    assert!(
+        all.dead_code
+            .as_ref()
+            .expect("section")
+            .results()
+            .total_findings()
+            > 0
+    );
+    options.analysis.gates.only_analyses = vec![AnalysisKind::Architecture];
+    let run = run_combined(&options).expect("analysis");
+    assert_eq!(run.exit_code, 0);
+    assert_eq!(
+        run.dead_code
+            .as_ref()
+            .expect("section")
+            .results()
+            .total_findings(),
+        0
+    );
+    let json = serialize_combined_programmatic_json(run).expect("report");
+    assert_eq!(
+        json["gate_outcomes"]["error-severity-findings"]["status"],
+        "pass"
+    );
+    assert_eq!(json["exit_code"], 0);
+}
+
+#[test]
+fn snapshot_and_trend_share_the_project_root() {
+    let (_dir, analysis) = project();
+    let mut request = HealthReportOptions::default();
+    request.complexity.analysis = analysis;
+    request.save_snapshot = Some("snapshot.json".into());
+    run_health(&request).expect("save");
+    request.trend_from = request.save_snapshot.take();
+    let output = run_health(&request).expect("read saved snapshot");
+    let json = crate::programmatic::serialize_health_programmatic_json(output).expect("report");
+    assert!(json["health_trend"].is_object(), "{json}");
+}
+
+#[test]
+fn missing_companion_records_a_fallback_but_a_failed_query_keeps_the_rules() {
+    let (_dir, mut analysis) = project();
+    analysis.type_aware.enabled = Some(true);
+    analysis.semantic_refinement = Some(|_, _, _, _| {
+        Err(fallow_output::ProgrammaticError::new("missing", 2)
+            .with_code(super::semantic::SIDECAR_NOT_FOUND))
+    });
+    let mut options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    let run = crate::programmatic::run_dead_code(&options).expect("best effort");
+    let report = crate::programmatic::serialize_dead_code_programmatic_json(run).expect("report");
+    assert_eq!(
+        report["gate_outcomes"]["type-aware-fallback"]["status"],
+        "skipped"
+    );
+    options.analysis.semantic_refinement = Some(|_, _, _, _| {
+        Err(fallow_output::ProgrammaticError::new("query", 2).with_code("FALLOW_TYPE_AWARE_FAILED"))
+    });
+    let run = crate::programmatic::run_dead_code(&options).expect("best effort");
+    let report = crate::programmatic::serialize_dead_code_programmatic_json(run).expect("report");
+    assert!(report["gate_outcomes"].get("type-aware-fallback").is_none());
+    options.analysis.type_aware.require = fallow_config::TypeAwareRequire::Complete;
+    assert_eq!(
+        crate::programmatic::run_dead_code(&options)
+            .expect_err("required query")
+            .exit_code,
+        2
+    );
+}
+
+#[test]
+fn inspect_query_errors_follow_dead_code_without_lowering_severity() {
+    use crate::programmatic::inspect::{InspectHost, InspectOptions, InspectTarget, report};
+    use fallow_config::TypeAwareRequire::{BestEffort, Complete};
+    struct FailedQuery;
+    impl InspectHost for FailedQuery {
+        fn trace(
+            &self,
+            _: &fallow_config::ResolvedConfig,
+            _: fallow_types::semantic::SemanticSymbol,
+        ) -> super::super::ProgrammaticResult<fallow_types::semantic::SemanticSymbolTrace> {
+            Err(fallow_output::ProgrammaticError::new("query failed", 2)
+                .with_code("FALLOW_TRACE_FAILED")
+                .with_context("inspect.trace_export"))
+        }
+    }
+    let (_dir, mut analysis) = project();
+    analysis.type_aware.enabled = Some(true);
+    analysis.semantic_refinement = Some(|_, _, _, _| {
+        Err(fallow_output::ProgrammaticError::new("query failed", 2)
+            .with_code("FALLOW_TYPE_AWARE_FAILED"))
+    });
+    analysis.gates.findings_gate = false;
+    for policy in [BestEffort, Complete] {
+        analysis.type_aware.require = policy;
+        let control = crate::programmatic::run_dead_code(&DeadCodeOptions {
+            analysis: analysis.clone(),
+            ..Default::default()
+        })
+        .and_then(crate::programmatic::serialize_dead_code_programmatic_json);
+        for target in [
+            InspectTarget::File {
+                file: "src/index.ts".into(),
+            },
+            InspectTarget::Symbol {
+                file: "src/index.ts".into(),
+                export_name: "entry".into(),
+            },
+        ] {
+            let result = report(
+                &InspectOptions {
+                    analysis: analysis.clone(),
+                    target,
+                    symbol_chain: false,
+                    cloud: false,
+                    churn_cache_dir: None,
+                    max_file_size: None,
+                    analysis_run_id: None,
+                },
+                &FailedQuery,
+            );
+            match &control {
+                Ok(dead) => {
+                    let inspection = result.expect("syntactic report");
+                    assert_eq!(inspection["exit_code"], dead["exit_code"]);
+                    assert!(inspection["gate_outcomes"]["type-aware-fallback"].is_null());
+                    assert!(
+                        inspection["evidence"]["dead_code"]["message"]
+                            .as_str()
+                            .expect("query failure")
+                            .contains("query failed")
+                    );
+                }
+                Err(error) => assert_eq!(
+                    result.expect_err("required query").exit_code,
+                    error.exit_code
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn configured_refinement_requires_a_host_opt_in() {
+    let (dir, mut analysis) = project();
+    fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"typeAware":{"enabled":true}}"#,
+    )
+    .expect("config");
+    analysis.semantic_refinement = Some(|_, _, _, _| {
+        Err(fallow_output::ProgrammaticError::new("missing", 2)
+            .with_code(super::semantic::SIDECAR_NOT_FOUND))
+    });
+    let mut options = DeadCodeOptions {
+        analysis,
+        ..Default::default()
+    };
+    assert!(super::super::type_aware_config::layers_turn_on_type_aware(
+        &options.analysis
+    ));
+    let error = crate::programmatic::run_dead_code(&options).expect_err("host handles config");
+    assert_eq!(
+        error.code.as_deref(),
+        Some(crate::programmatic::run::TYPE_AWARE_CONFIG_UNSUPPORTED)
+    );
+    options.analysis.gates.type_aware_policy = super::TypeAwarePolicy::Configured;
+    let run = crate::programmatic::run_dead_code(&options).expect("configured request");
+    let report = crate::programmatic::serialize_dead_code_programmatic_json(run).expect("report");
+    assert_eq!(
+        report["gate_outcomes"]["type-aware-fallback"]["status"],
+        "skipped"
+    );
+}
+
+#[test]
+fn gate_options_round_trip_and_keep_omitted_defaults() {
+    let json = serde_json::json!({
+        "group_by": "directory",
+        "only_analyses": ["architecture", "duplication"],
+        "baselines": {"duplication": "saved.json"},
+        "fail_on_regression": {"regression_baseline": "counts.json", "tolerance": {"absolute": 2}}
+    });
+    let gates: super::GateOptions = serde_json::from_value(json).expect("options");
+    assert_eq!(gates.group_by, Some(GroupByMode::Directory));
+    assert!(gates.findings_gate);
+    assert!(!gates.fail_on_findings);
+    assert!(!gates.report_only);
+    let encoded = serde_json::to_value(&gates).expect("encode");
+    assert_eq!(
+        serde_json::from_value::<super::GateOptions>(encoded).expect("decode"),
+        gates
+    );
+}

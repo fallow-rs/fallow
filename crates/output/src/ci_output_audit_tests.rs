@@ -9,15 +9,15 @@ fn category_for_rule(rule_id: &str) -> &'static str {
     }
 }
 
-fn audit_issue(
+fn audit_finding(
     rule_id: &str,
     severity: &str,
     path: &str,
     attribution: AuditFindingAttribution,
     gate_exemption: Option<AuditGateExemption>,
     gate: Option<AuditReviewGate>,
-) -> CiIssue {
-    CiIssue {
+) -> CiFinding {
+    CiFinding {
         rule_id: rule_id.to_owned(),
         description: format!("Finding in {path}"),
         severity: severity.to_owned(),
@@ -26,7 +26,6 @@ fn audit_issue(
         end_line: None,
         other_locations: Vec::new(),
         fingerprint: format!("{rule_id}:{path}"),
-        legacy_fingerprint: None,
         audit: Some(AuditReviewContext {
             attribution,
             gate_exemption,
@@ -36,7 +35,7 @@ fn audit_issue(
 }
 
 fn render_audit(
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     gate: Option<ReviewCheckConclusion>,
     layout: crate::PrCommentLayout,
     max_comments: usize,
@@ -45,7 +44,7 @@ fn render_audit(
         &PrCommentRenderInput {
             command: "audit",
             provider: CiProvider::Github,
-            issues,
+            findings,
             marker_id: "fallow-results".to_owned(),
             max_comments,
             category_for_rule: &category_for_rule,
@@ -60,7 +59,7 @@ fn render_audit(
 
 #[test]
 fn check_conclusion_ignores_ungated_inherited_and_caps_non_gating_findings() {
-    let inherited = audit_issue(
+    let inherited = audit_finding(
         "fallow/circular-dependency",
         "major",
         "src/a.ts",
@@ -68,7 +67,7 @@ fn check_conclusion_ignores_ungated_inherited_and_caps_non_gating_findings() {
         None,
         Some(AuditReviewGate::NotGatedNewOnly),
     );
-    let inherited_test = audit_issue(
+    let inherited_test = audit_finding(
         "fallow/high-complexity",
         "major",
         "src/a.test.ts",
@@ -81,7 +80,7 @@ fn check_conclusion_ignores_ungated_inherited_and_caps_non_gating_findings() {
         ReviewCheckConclusion::Success
     );
 
-    let worsened_warn = audit_issue(
+    let worsened_warn = audit_finding(
         "fallow/high-complexity",
         "major",
         "src/b.ts",
@@ -94,7 +93,7 @@ fn check_conclusion_ignores_ungated_inherited_and_caps_non_gating_findings() {
         ReviewCheckConclusion::Neutral
     );
 
-    let introduced_test = audit_issue(
+    let introduced_test = audit_finding(
         "fallow/high-complexity",
         "major",
         "src/c.test.ts",
@@ -107,7 +106,7 @@ fn check_conclusion_ignores_ungated_inherited_and_caps_non_gating_findings() {
         ReviewCheckConclusion::Neutral
     );
 
-    let introduced = audit_issue(
+    let introduced = audit_finding(
         "fallow/unused-export",
         "major",
         "src/d.ts",
@@ -123,7 +122,7 @@ fn check_conclusion_ignores_ungated_inherited_and_caps_non_gating_findings() {
 
 #[test]
 fn layouts_keep_inherited_findings_out_of_blocking_sections() {
-    let inherited = audit_issue(
+    let inherited = audit_finding(
         "fallow/circular-dependency",
         "major",
         "src/a.ts",
@@ -131,7 +130,7 @@ fn layouts_keep_inherited_findings_out_of_blocking_sections() {
         None,
         Some(AuditReviewGate::NotGatedNewOnly),
     );
-    let introduced = audit_issue(
+    let introduced = audit_finding(
         "fallow/unused-export",
         "minor",
         "src/b.ts",
@@ -189,7 +188,7 @@ fn layouts_keep_inherited_findings_out_of_blocking_sections() {
     let capped = render_audit(
         &[
             inherited.clone(),
-            audit_issue(
+            audit_finding(
                 "fallow/unused-export",
                 "minor",
                 "src/c.ts",
@@ -197,7 +196,7 @@ fn layouts_keep_inherited_findings_out_of_blocking_sections() {
                 None,
                 Some(AuditReviewGate::NotGatedNewOnly),
             ),
-            audit_issue(
+            audit_finding(
                 "fallow/unused-export",
                 "major",
                 "src/d.ts",
@@ -222,7 +221,7 @@ fn layouts_keep_inherited_findings_out_of_blocking_sections() {
 
 #[test]
 fn audit_explicit_verdict_is_not_overridden_by_unattributed_advisory_errors() {
-    let stale_dupe_marker = CiIssue {
+    let stale_dupe_marker = CiFinding {
         rule_id: "fallow/stale-suppression".to_owned(),
         description: "Stale code-duplication suppression".to_owned(),
         severity: "major".to_owned(),
@@ -231,7 +230,6 @@ fn audit_explicit_verdict_is_not_overridden_by_unattributed_advisory_errors() {
         end_line: None,
         other_locations: Vec::new(),
         fingerprint: "stale:src/a.ts:3".to_owned(),
-        legacy_fingerprint: None,
         audit: None,
     };
     let body = render_audit(
@@ -253,7 +251,7 @@ fn audit_explicit_verdict_is_not_overridden_by_unattributed_advisory_errors() {
 
 #[test]
 fn failed_audit_with_only_inherited_diff_findings_qualifies_empty_headline() {
-    let inherited = audit_issue(
+    let inherited = audit_finding(
         "fallow/circular-dependency",
         "major",
         "src/a.ts",
@@ -278,7 +276,7 @@ fn failed_audit_with_only_inherited_diff_findings_qualifies_empty_headline() {
 
 #[test]
 fn worsened_warn_finding_renders_as_warning_across_sticky_surfaces() {
-    let worsened = audit_issue(
+    let worsened = audit_finding(
         "fallow/high-complexity",
         "major",
         "src/a.ts",
@@ -323,7 +321,7 @@ fn worsened_warn_finding_renders_as_warning_across_sticky_surfaces() {
 
 #[test]
 fn truncation_matches_layout_and_per_category_caps() {
-    let health = audit_issue(
+    let health = audit_finding(
         "fallow/high-complexity",
         "major",
         "src/a.ts",
@@ -331,7 +329,7 @@ fn truncation_matches_layout_and_per_category_caps() {
         None,
         Some(AuditReviewGate::Gated),
     );
-    let dead_a = audit_issue(
+    let dead_a = audit_finding(
         "fallow/unused-export",
         "major",
         "src/b.ts",
@@ -339,7 +337,7 @@ fn truncation_matches_layout_and_per_category_caps() {
         None,
         Some(AuditReviewGate::Gated),
     );
-    let dead_b = audit_issue(
+    let dead_b = audit_finding(
         "fallow/unused-export",
         "minor",
         "src/c.ts",
@@ -347,7 +345,7 @@ fn truncation_matches_layout_and_per_category_caps() {
         None,
         Some(AuditReviewGate::Gated),
     );
-    let inherited = audit_issue(
+    let inherited = audit_finding(
         "fallow/circular-dependency",
         "major",
         "src/d.ts",
@@ -356,11 +354,11 @@ fn truncation_matches_layout_and_per_category_caps() {
         Some(AuditReviewGate::NotGatedNewOnly),
     );
 
-    let check = |issues: &[CiIssue], layout, max_comments| {
+    let check = |findings: &[CiFinding], layout, max_comments| {
         pr_comment_truncation(&PrCommentRenderInput {
             command: "audit",
             provider: CiProvider::Github,
-            issues,
+            findings,
             marker_id: "fallow-results".to_owned(),
             max_comments,
             category_for_rule: &category_for_rule,

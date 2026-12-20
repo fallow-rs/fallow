@@ -5,8 +5,27 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::FallowConfig;
 use super::glob_validation::{brace_expansions, compile_path_glob, try_compile_matcher};
+use super::{FallowConfig, OutsideKeys};
+
+/// The directory that supplies the base of project paths. A shared file
+/// outside the ancestor chain describes the project that loads it.
+#[must_use]
+pub fn config_path_base(root: &Path, file: &Path) -> PathBuf {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+    file.parent()
+        .and_then(|dir| {
+            dunce::canonicalize(if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            })
+            .ok()
+        })
+        .filter(|dir| root.starts_with(dir))
+        .unwrap_or(root)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Glob,
@@ -83,45 +102,94 @@ const PATHS: &[(&str, Kind)] = &[
     ("framework.manifestEntries.entries.path", Local),
 ];
 
-pub(super) fn warn_narrow_root(root: Option<&Path>, path: &Path, merged: &Value) {
-    let Some(root) = root else { return };
-    let Some(base) = path.parent().and_then(|dir| dunce::canonicalize(dir).ok()) else {
-        return;
-    };
-    let Ok(root) = dunce::canonicalize(root) else {
-        return;
-    };
-    if root == base || !root.starts_with(&base) {
-        return;
-    }
-    let configured: Vec<_> = merged["plugins"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    let plugins = crate::unlisted_package_plugins(&root, &base, &configured);
-    let keys = FallowConfig::root_sensitive_paths(merged);
-    if !keys.is_empty() {
-        tracing::warn!(
-            "With this narrower --root, Fallow v4 resolves these paths from the ancestor config directory: {}",
-            keys.join(", ")
-        );
-    }
-    if !plugins.is_empty() {
-        tracing::warn!(
-            "Fallow v4 stops loading these package plugin files automatically. List them in the ancestor config: {}",
-            plugins.join(", ")
-        );
-    }
+/// Information about the ancestor config, excluded from config serialization.
+#[derive(Clone, Debug, Default)]
+pub struct ConfigPaths {
+    /// Directory of the config when it is above the analysis root.
+    pub config_root: Option<PathBuf>,
+    /// Globs that cannot select a file below the analysis root.
+    pub dropped: Vec<String>,
 }
 
 impl FallowConfig {
+    /// The config keys that name one file, with their values.
+    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 5] {
+        let coverage = self
+            .health
+            .coverage
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned());
+        [
+            (self.codeowners.clone(), "codeowners"),
+            (coverage, "health.coverage"),
+            (self.baselines.dead_code.clone(), "baselines.dead_code"),
+            (self.baselines.health.clone(), "baselines.health"),
+            (self.baselines.duplication.clone(), "baselines.duplication"),
+        ]
+    }
+
+    /// Check that each config key that names one file resolves inside the
+    /// project scope base of `root` (see [`crate::project_scope_base`]). A
+    /// relative path is taken from `root`, so a config of a monorepo package
+    /// can name `../../.github/CODEOWNERS`. An absolute path is allowed too.
+    /// A key whose path leaves the scope base, by text or through a link,
+    /// is refused. A path that does not exist yet passes, so a later read
+    /// can report it as missing. When `root` does not resolve, each key that
+    /// is set is refused. CLI flags and environment variables that override
+    /// these keys are not checked here.
+    ///
+    /// # Errors
+    ///
+    /// Returns one message for each refused key. A message names the key and
+    /// its value, never a resolved path outside `root`.
+    pub fn check_file_path_keys_inside(&self, root: &Path) -> Result<(), Vec<String>> {
+        let canonical_root = dunce::canonicalize(root).ok();
+        let base = crate::project_scope_base(root);
+        let given_base = canonical_root.as_deref().map_or_else(
+            || base.clone(),
+            |canonical_root| crate::project_read::base_as_given(root, canonical_root, &base),
+        );
+        let errors: Vec<String> = self
+            .file_path_keys()
+            .into_iter()
+            .filter_map(|(value, field)| value.map(|value| (value, field)))
+            .filter(|(value, _)| {
+                canonical_root.as_deref().is_none_or(|canonical_root| {
+                    crate::project_read::project_path_entry(
+                        &base,
+                        &given_base,
+                        canonical_root,
+                        Path::new(value),
+                    ) == crate::project_read::ProjectEntry::Outside
+                })
+            })
+            .map(|(value, field)| {
+                if self.outside_keys.covers(field) {
+                    format!(
+                        "{field}: a value from a config file outside the project ({}) resolves \
+                         to a location outside the project scope base. The text of a file \
+                         outside the project is not shown",
+                        self.outside_keys.file_list()
+                    )
+                } else {
+                    format!(
+                        "{field}: '{value}' resolves to a location outside the project scope base"
+                    )
+                }
+            })
+            .collect();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     /// Project the merged, upgraded settings before deriving the thresholds
     /// that a package run compares with its saved baseline.
-    pub fn project_migration_paths(value: &mut Value, base: &Path, root: &Path) {
-        project(value, base, root);
+    #[must_use]
+    pub fn project_migration_paths(value: &mut Value, base: &Path, root: &Path) -> ConfigPaths {
+        project(value, base.to_owned(), root, base, &OutsideKeys::default())
     }
 
     /// Config keys whose paths can change meaning under a narrower root.
@@ -145,7 +213,43 @@ impl FallowConfig {
         });
         affected.into_iter().collect()
     }
+
+    /// A single warning for the files in the package that no run with
+    /// the ancestor config discovers automatically.
+    #[must_use]
+    pub fn plugin_notice(&self, root: &Path) -> Option<crate::WorkspaceDiagnostic> {
+        let files = crate::unlisted_package_plugins(root, self.config_base(root), &self.plugins);
+        (!files.is_empty()).then(|| {
+            crate::WorkspaceDiagnostic::new(
+                root,
+                root.to_owned(),
+                crate::WorkspaceDiagnosticKind::PluginFilesIgnored { files },
+            )
+            .into_root_relative(root)
+        })
+    }
+
+    /// The base for file reads that must stay in the project.
+    #[must_use]
+    pub fn config_base<'a>(&'a self, root: &'a Path) -> &'a Path {
+        input_base(root, self.paths.config_root.as_deref())
+    }
 }
+
+impl super::ResolvedConfig {
+    /// The same project input base used during config resolution.
+    #[must_use]
+    pub fn config_base(&self) -> &Path {
+        input_base(&self.root, self.config_root.as_deref())
+    }
+}
+
+fn input_base<'a>(root: &'a Path, config_root: Option<&'a Path>) -> &'a Path {
+    config_root
+        .filter(|base| base.starts_with(crate::project_scope_base(root)))
+        .unwrap_or(root)
+}
+
 fn recursive(text: &str) -> bool {
     text == "**" || text.starts_with("**/")
 }
@@ -160,9 +264,43 @@ fn package_name(kind: Kind, text: &str) -> bool {
     kind == Workspace && (text.starts_with('@') || (!text.contains('/') && text != "."))
 }
 
-fn project_file(field: &str, text: &str, base: &Path, root: &Path) -> String {
+pub(super) fn normalize_anchors(value: &mut Value) {
+    visit_paths(value, &mut |_, kind, text, _| {
+        // A leading slash anchors a glob. Literal absolute paths still
+        // go through the path validator (issue #463).
+        if matches!(kind, Glob | Workspace | Keys) && text.contains(['*', '?', '[', '{']) {
+            if let Some(rest) = text.strip_prefix("!/") {
+                return Some(format!("!{rest}"));
+            }
+            if let Some(rest) = text.strip_prefix('/') {
+                return Some(rest.to_owned());
+            }
+        }
+        Some(text.to_owned())
+    });
+}
+
+/// Keep the package prefix of a head config in a temporary base checkout.
+/// An unrelated checkout cannot supply an ancestor for that prefix.
+pub(super) fn checkout_base(root: &Path, source: &Path, base: &Path) -> PathBuf {
+    if source == root {
+        return base.to_owned();
+    }
+    source
+        .strip_prefix(base)
+        .ok()
+        .filter(|prefix| root.ends_with(prefix))
+        .and_then(|prefix| root.ancestors().nth(prefix.components().count()))
+        .unwrap_or(root)
+        .to_owned()
+}
+
+fn project_file(field: &str, text: &str, base: &Path, root: &Path, policy_base: &Path) -> String {
+    // Both sides of an audit use the head rule packs. Other inputs,
+    // including automatic plugins, belong to the checkout under analysis.
     let path = match field {
-        "rulePacks" | "plugins" => base.join(text),
+        "rulePacks" => policy_base.join(text),
+        "plugins" => base.join(text),
         _ => {
             let path = base.join(text);
             path.strip_prefix(root)
@@ -172,11 +310,18 @@ fn project_file(field: &str, text: &str, base: &Path, root: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn project(value: &mut Value, base: &Path, root: &Path) {
-    let prefix = root.strip_prefix(base).unwrap_or(root);
+pub(super) fn project(
+    value: &mut Value,
+    base: PathBuf,
+    root: &Path,
+    policy_base: &Path,
+    outside: &OutsideKeys,
+) -> ConfigPaths {
+    let mut dropped = Vec::new();
+    let prefix = root.strip_prefix(&base).unwrap_or(root);
     visit_paths(value, &mut |field, kind, text, zone| {
         if kind == File {
-            return Some(project_file(field, text, base, root));
+            return Some(project_file(field, text, &base, root, policy_base));
         }
         let prefix = if let Some(zone) = zone {
             // Zone patterns are relative to the zone root. Keep that base
@@ -185,6 +330,9 @@ fn project(value: &mut Value, base: &Path, root: &Path) {
                 return Some(text.to_owned());
             }
             let Ok(within_zone) = prefix.strip_prefix(zone) else {
+                if kind == Glob && !outside.covers(field) {
+                    dropped.push(text.to_owned());
+                }
                 return None;
             };
             within_zone
@@ -209,8 +357,18 @@ fn project(value: &mut Value, base: &Path, root: &Path) {
             return Some(text.to_owned());
         }
         let directory = matches!(kind, Keys | Workspace);
-        project_glob(text, prefix, directory)
+        let result = project_glob(text, prefix, directory);
+        if result.is_none() && !outside.covers(field) {
+            dropped.push(text.to_owned());
+        }
+        result
     });
+    dropped.sort();
+    dropped.dedup();
+    ConfigPaths {
+        config_root: Some(base),
+        dropped,
+    }
 }
 
 fn project_glob(text: &str, prefix: &Path, directory: bool) -> Option<String> {
@@ -418,3 +576,7 @@ fn update(value: &mut Value, rewrite: &mut impl FnMut(&str) -> Option<String>) -
     *text = next;
     true
 }
+
+#[cfg(test)]
+#[path = "path_base_tests.rs"]
+mod tests;

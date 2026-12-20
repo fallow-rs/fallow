@@ -8,6 +8,7 @@
 //! (`stale` and `active`). The verdict was decided before the filter runs, so
 //! the exit code does not change.
 
+use crate::audit::AuditFlags;
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
@@ -26,10 +27,18 @@ pub fn print_audit_report(
     // The file of `--json-file` is the complete report, as `--format json`
     // is, so it is written before `--quiet` filters the result.
     crate::json_file::write(|style| super::print_audit_json(result, style));
-    if opts.quiet && quiet_filters_format(opts.output) {
+    if opts.flags.contains(AuditFlags::QUIET)
+        && quiet_filters_format(opts.output)
+        && !matches!(json_style, crate::json_style::JsonStyle::Summary { .. })
+    {
         retain_actionable(result);
     }
-    super::print_audit_result_with_style(result, opts.quiet, opts.explain, json_style)
+    super::print_audit_result_with_style(
+        result,
+        opts.flags.contains(AuditFlags::QUIET),
+        opts.flags.contains(AuditFlags::EXPLAIN),
+        json_style,
+    )
 }
 
 /// Whether `--quiet` filters the report of this format. Machine formats
@@ -47,12 +56,21 @@ const fn quiet_filters_format(output: OutputFormat) -> bool {
 /// Those records stay when every complexity finding is inherited.
 pub(super) fn complexity_section_has_rows(result: &AuditResult, quiet: bool) -> bool {
     result.summary.complexity_findings > 0
-        || (quiet
-            && result.health.as_ref().is_some_and(|health| {
-                !health.report.threshold_overrides.is_empty()
-                    || !health.report.inline_threshold_overrides.is_empty()
-                    || !health.report.inline_threshold_override_problems.is_empty()
-            }))
+        || result.health.as_ref().is_some_and(|health| {
+            !health.report.threshold_findings.is_empty()
+                || (quiet
+                    && (!health.report.threshold_overrides.is_empty()
+                        || !health.report.inline_threshold_overrides.is_empty()))
+        })
+}
+
+/// A range marker can fail the audit in a file without a clone.
+pub(super) fn duplication_section_has_rows(result: &AuditResult) -> bool {
+    result.summary.duplication_clone_groups > 0
+        || result
+            .duplication
+            .as_ref()
+            .is_some_and(|run| !run.report.range_marker_problems.is_empty())
 }
 
 /// Print one line when the quiet human or markdown report has no row. The
@@ -74,6 +92,7 @@ fn retain_actionable(result: &mut AuditResult) {
     if let Some(health) = result.health.as_mut() {
         retain_actionable_health(&mut health.report, attributed);
         result.summary.complexity_findings = health.report.findings.len();
+        result.summary.invalid_threshold_override_findings = health.report.threshold_findings.len();
     }
     if !attributed {
         return;
@@ -85,15 +104,19 @@ fn retain_actionable(result: &mut AuditResult) {
         comparison
             .dead_code
             .retain_introduced_results(&mut check.results);
-        result.summary.dead_code_issues = comparison.dead_code.visible_introduced_count();
+        result.summary.dead_code_findings = comparison.dead_code.visible_introduced_count();
     }
-    if let Some(dupes) = result.dupes.as_mut() {
-        let mut introduced = comparison.dupes.introduced();
-        dupes
-            .report
+    if let Some(duplication) = result.duplication.as_mut() {
+        std::sync::Arc::make_mut(&mut duplication.report)
+            .range_marker_problems
+            .retain(|row| row.introduced != Some(false));
+        let mut introduced = comparison.duplication.introduced();
+        std::sync::Arc::make_mut(&mut duplication.report)
             .clone_groups
             .retain(|_| introduced.next().unwrap_or(true));
-        result.summary.duplication_clone_groups = dupes.report.clone_groups.len();
+        result.summary.duplication_clone_groups = duplication.report.clone_groups.len();
+        result.summary.invalid_suppression_marker_findings =
+            duplication.report.range_marker_problems.len();
     }
 }
 
@@ -102,6 +125,9 @@ fn retain_actionable_health(report: &mut HealthReport, attributed: bool) {
         report
             .findings
             .retain(|finding| finding.attribution != Some(AuditFindingAttribution::Inherited));
+        report
+            .threshold_findings
+            .retain(|row| row.introduced != Some(false));
         report
             .styling_findings
             .retain(|finding| finding.internal.introduced != Some(false));

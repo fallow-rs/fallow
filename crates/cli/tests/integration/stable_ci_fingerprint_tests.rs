@@ -1,5 +1,5 @@
 //! Dead-code CodeClimate fingerprints and review markers come from the
-//! `finding_id`, so a line shift above a finding keeps GitLab's issue and the
+//! `finding_id`, so a line shift above a finding keeps GitLab's finding and the
 //! PR or MR review thread.
 
 use std::collections::BTreeSet;
@@ -79,10 +79,10 @@ fn review_markers(envelope: &Value) -> BTreeSet<(String, String)> {
         .map(|comment| {
             let body = comment["body"].as_str().expect("body");
             let marker = body
-                .split("<!-- fallow-fingerprint:v3: ")
+                .split("<!-- fallow-fingerprint:v4: ")
                 .nth(1)
                 .and_then(|rest| rest.split(" -->").next())
-                .unwrap_or_else(|| panic!("comment has no v3 marker: {body}"));
+                .unwrap_or_else(|| panic!("comment has no v4 marker: {body}"));
             (
                 comment["fingerprint"]
                     .as_str()
@@ -103,7 +103,7 @@ fn a_line_shift_keeps_every_dead_code_codeclimate_fingerprint() {
 
     assert!(
         before.as_array().is_some_and(|issues| issues.len() >= 5),
-        "fixture reports too few issues: {before}"
+        "fixture reports too few findings: {before}"
     );
     assert_ne!(
         begin_lines(&before),
@@ -114,7 +114,7 @@ fn a_line_shift_keeps_every_dead_code_codeclimate_fingerprint() {
     assert_eq!(
         fingerprints(&before).len(),
         before.as_array().map_or(0, Vec::len),
-        "every issue has its own fingerprint"
+        "every finding has its own fingerprint"
     );
 }
 
@@ -134,15 +134,6 @@ fn a_line_shift_keeps_every_review_marker() {
         "the marker holds the comment fingerprint: {markers:?}"
     );
     assert_eq!(markers, review_markers(&after));
-    let has_legacy = before["comments"]
-        .as_array()
-        .expect("comments array")
-        .iter()
-        .any(|comment| comment.get("legacy_fingerprint").is_some());
-    assert!(
-        has_legacy,
-        "a finding whose old fingerprint held the line carries it for v2 matching: {before}"
-    );
 }
 
 #[test]

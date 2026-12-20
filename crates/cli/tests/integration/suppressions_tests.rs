@@ -22,20 +22,20 @@ fn file_entry<'a>(json: &'a serde_json::Value, path: &str) -> &'a serde_json::Va
 #[test]
 fn json_envelope_has_kind_and_schema_version() {
     let out = run_fallow(
-        "suppressions",
+        "project suppressions",
         "suppression-inventory",
         &["--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(out.code, 0, "read-only inventory always exits 0");
     let json = parse_json(&out);
     assert_eq!(json["kind"], "suppression-inventory");
-    assert_eq!(json["schema_version"], "1");
+    assert_eq!(json["schema_version"], 1);
 }
 
 #[test]
 fn line_level_marker_reports_line_kind_and_reason() {
     let out = run_fallow(
-        "suppressions",
+        "project suppressions",
         "suppression-inventory",
         &["--no-cache", "--format", "json", "--quiet"],
     );
@@ -58,7 +58,7 @@ fn line_level_marker_reports_line_kind_and_reason() {
 #[test]
 fn file_level_blanket_marker_reports_file_level_and_null_kind() {
     let out = run_fallow(
-        "suppressions",
+        "project suppressions",
         "suppression-inventory",
         &["--no-cache", "--format", "json", "--quiet"],
     );
@@ -78,7 +78,7 @@ fn file_level_blanket_marker_reports_file_level_and_null_kind() {
 #[test]
 fn summary_counts_totals_reasons_stale_and_by_kind() {
     let out = run_fallow(
-        "suppressions",
+        "project suppressions",
         "suppression-inventory",
         &["--no-cache", "--format", "json", "--quiet"],
     );
@@ -105,7 +105,7 @@ fn summary_counts_totals_reasons_stale_and_by_kind() {
 #[test]
 fn file_scope_limits_inventory_to_selected_file() {
     let out = run_fallow(
-        "suppressions",
+        "project suppressions",
         "suppression-inventory",
         &[
             "--no-cache",
@@ -126,7 +126,11 @@ fn file_scope_limits_inventory_to_selected_file() {
 
 #[test]
 fn human_output_renders_inventory_and_totals() {
-    let out = run_fallow("suppressions", "suppression-inventory", &["--no-cache"]);
+    let out = run_fallow(
+        "project suppressions",
+        "suppression-inventory",
+        &["--no-cache"],
+    );
     assert_eq!(out.code, 0);
     assert!(
         out.stdout.contains("Suppression inventory (4)"),
@@ -153,7 +157,7 @@ fn human_output_renders_inventory_and_totals() {
 #[test]
 fn quiet_suppresses_human_summary_line() {
     let out = run_fallow(
-        "suppressions",
+        "project suppressions",
         "suppression-inventory",
         &["--no-cache", "--quiet"],
     );
@@ -190,7 +194,7 @@ fn workspace_scope_limits_inventory_to_selected_package() {
     }
 
     let out = run_fallow_in_root(
-        "suppressions",
+        "project suppressions",
         root,
         &[
             "--no-cache",
@@ -242,7 +246,7 @@ fn changed_since_scope_limits_inventory_to_changed_files() {
     git(root, &["commit", "--quiet", "--no-gpg-sign", "-m", "add"]);
 
     let out = run_fallow_in_root(
-        "suppressions",
+        "project suppressions",
         root,
         &[
             "--no-cache",
@@ -293,7 +297,7 @@ fn non_core_markers_report_stale_unchecked_kinds_in_json_and_human() {
     .unwrap();
 
     let json_out = run_fallow_in_root(
-        "suppressions",
+        "project suppressions",
         root,
         &["--no-cache", "--format", "json", "--quiet"],
     );
@@ -308,7 +312,7 @@ fn non_core_markers_report_stale_unchecked_kinds_in_json_and_human() {
 
     // Narrowing to a file with only core markers omits stale_unchecked_kinds.
     let scoped_out = run_fallow_in_root(
-        "suppressions",
+        "project suppressions",
         root,
         &[
             "--no-cache",
@@ -330,11 +334,11 @@ fn non_core_markers_report_stale_unchecked_kinds_in_json_and_human() {
 
     // Human output names all unchecked non-core kinds without claiming a
     // type-aware verification failure.
-    let human_out = run_fallow_in_root("suppressions", root, &["--no-cache"]);
+    let human_out = run_fallow_in_root("project suppressions", root, &["--no-cache"]);
     assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
     assert!(
         human_out.stderr.contains("code-duplication, complexity")
-            && human_out.stderr.contains("`fallow dupes`"),
+            && human_out.stderr.contains("`fallow duplication`"),
         "human stderr should list unchecked non-core kinds: {}",
         human_out.stderr
     );
@@ -364,7 +368,7 @@ fn code_duplication_range_marker_populates_stale_unchecked_kinds_and_human_note(
     .unwrap();
 
     let json_out = run_fallow_in_root(
-        "suppressions",
+        "project suppressions",
         root,
         &["--no-cache", "--format", "json", "--quiet"],
     );
@@ -376,11 +380,11 @@ fn code_duplication_range_marker_populates_stale_unchecked_kinds_and_human_note(
         "valid code-duplication range marker must populate stale_unchecked_kinds: {json}"
     );
 
-    let human_out = run_fallow_in_root("suppressions", root, &["--no-cache"]);
+    let human_out = run_fallow_in_root("project suppressions", root, &["--no-cache"]);
     assert_eq!(human_out.code, 0, "stderr: {}", human_out.stderr);
     assert!(
         human_out.stderr.contains("code-duplication")
-            && human_out.stderr.contains("`fallow dupes`"),
+            && human_out.stderr.contains("`fallow duplication`"),
         "human stderr should explain code-duplication omission: {}",
         human_out.stderr
     );
@@ -389,4 +393,49 @@ fn code_duplication_range_marker_populates_stale_unchecked_kinds_and_human_note(
         "code-duplication marker must not emit a type-aware staleness warning: {}",
         human_out.stderr
     );
+}
+
+#[test]
+fn a_group_has_one_marker_and_only_checked_members_can_make_it_stale() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"markers","main":"index.ts"}"#,
+    )
+    .unwrap();
+    for (level, source, stale) in [
+        ("warn", "export const x = 1;", 1),
+        ("off", "export const x = 1;", 0),
+        (
+            "warn",
+            "export function show(el, text){el.innerHTML=text;}",
+            0,
+        ),
+    ] {
+        fs::write(
+            root.join(".fallowrc.json"),
+            serde_json::json!({"rules":{"security-sinks":level}}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("index.ts"),
+            format!("// fallow-ignore-next-line security-sinks -- reviewed\n{source}"),
+        )
+        .unwrap();
+        let out = run_fallow_in_root(
+            "project suppressions",
+            root,
+            &["--format", "json", "--quiet"],
+        );
+        let report = parse_json(&out);
+        let summary = &report["summary"];
+        assert_eq!(summary["total"], 1, "{report}");
+        assert_eq!(summary["without_reason"], 0, "{report}");
+        assert_eq!(summary["stale"], stale, "{report}");
+        assert_eq!(
+            summary["by_kind"],
+            serde_json::json!([{"kind":"security-sinks","count":1}])
+        );
+    }
 }

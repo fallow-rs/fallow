@@ -137,7 +137,10 @@ fn star_keeps_sibling_value_references_off_a_type_source() {
         for triggering_is_type_only in [false, true] {
             let mut consumer = module(0, "a_consumer");
             let mut aliased_import = type_import(1, "Item");
-            aliased_import.info.local_name = "ItemType".to_string();
+            aliased_import.info = aliased_import.info.with_binding(
+                fallow_types::extract::ImportedName::Named("Item".to_string()),
+                "ItemType".to_string(),
+            );
             consumer.resolved_imports = vec![aliased_import, named_import(1, "Item")];
             let mut barrel = module(1, "b_barrel");
             let mut triggering_star = re_export(2, "*", "*");
@@ -197,7 +200,10 @@ fn star_synthesizes_type_for_a_self_re_exported_alias() {
 fn star_keeps_a_shadowed_type_off_an_ambiguous_source() {
     let mut consumer = module(0, "a_consumer");
     let mut aliased_import = type_import(2, "Item");
-    aliased_import.info.local_name = "ItemType".to_string();
+    aliased_import.info = aliased_import.info.with_binding(
+        fallow_types::extract::ImportedName::Named("Item".to_string()),
+        "ItemType".to_string(),
+    );
     consumer.resolved_imports = vec![named_import(1, "Item"), aliased_import];
     let mut value_barrel = module(1, "b_value_barrel");
     value_barrel.re_exports = vec![re_export(3, "*", "*")];

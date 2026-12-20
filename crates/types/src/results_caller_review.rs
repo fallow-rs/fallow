@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::envelope::AuditIntroduced;
 use crate::extract::LiteralValue;
-use crate::output::{FixActionType, IssueAction};
+use crate::output::{FindingAction, FixActionType};
 use crate::output_dead_code::{
     EffectiveSeverity, GatedFinding, deserialize_effective_severity, manual_framework_fix,
     suppress_line,
@@ -71,7 +71,7 @@ pub struct AbsentComponentPropFinding {
     pub finding_id: Option<String>,
     /// Suggested next steps. Always emitted (possibly empty for
     /// forward-compat).
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Set by the audit pass when this finding is introduced relative to
     /// the merge-base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -475,7 +475,7 @@ pub struct ConstantParameterFinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding_id: Option<String>,
     /// Suggested next steps. Always emitted.
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Set by the audit pass when this finding is introduced relative to
     /// the merge-base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -591,7 +591,7 @@ pub struct MethodClassCandidate {
 /// Sort findings by path, line, column and reason, so two findings of one
 /// parameter keep one order.
 pub fn sort_constant_parameters(findings: &mut [ConstantParameterFinding]) {
-    findings.sort_by(|a, b| {
+    crate::sort_rows(findings, |a, b| {
         a.parameter
             .path
             .cmp(&b.parameter.path)

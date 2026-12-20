@@ -35,6 +35,8 @@ use scan::{
     scan_all_reusable_cache_paths, scan_cache_paths_with_hex_suffix,
 };
 
+#[path = "base_worktree_claim.rs"]
+mod claim;
 #[path = "base_worktree_limits.rs"]
 mod limits;
 #[cfg(test)]
@@ -77,6 +79,10 @@ pub struct BaseWorktree {
 impl BaseWorktree {
     /// `workspace_patterns` are the `workspaces.patterns` of the resolved
     /// config, so the base view links the context of those packages too.
+    ///
+    /// The first snapshot of a process can use the reusable directory. Each
+    /// later snapshot gets a directory of its own (see
+    /// `claim_reusable_path`).
     pub fn create(
         repo_root: &Path,
         base_ref: &str,
@@ -85,7 +91,10 @@ impl BaseWorktree {
     ) -> Option<Self> {
         sweep_orphan_audit_worktrees(repo_root);
         if let Some(base_sha) = base_sha
-            && let Some(worktree) = Self::reuse_or_create(repo_root, base_sha, workspace_patterns)
+            && let path = reusable_audit_worktree_path(repo_root)
+            && claim::claim_reusable_path(&path)
+            && let Some(worktree) =
+                Self::reuse_or_create_at(path, repo_root, base_sha, workspace_patterns)
         {
             return Some(worktree);
         }
@@ -128,13 +137,26 @@ impl BaseWorktree {
         Some(worktree)
     }
 
+    /// The reusable snapshot of `repo_root` without the claim of
+    /// [`Self::create`]. A test that calls it two times stands for two
+    /// processes.
+    #[cfg(test)]
     pub fn reuse_or_create(
         repo_root: &Path,
         base_sha: &str,
         workspace_patterns: &[String],
     ) -> Option<Self> {
-        ensure_snapshot_dir()?;
         let path = reusable_audit_worktree_path(repo_root);
+        Self::reuse_or_create_at(path, repo_root, base_sha, workspace_patterns)
+    }
+
+    fn reuse_or_create_at(
+        path: PathBuf,
+        repo_root: &Path,
+        base_sha: &str,
+        workspace_patterns: &[String],
+    ) -> Option<Self> {
+        ensure_snapshot_dir()?;
         let reusable_lock =
             ReusableWorktreeLock::try_acquire(&path, "falling back to non-reusable worktree")?;
 
@@ -844,7 +866,7 @@ impl SweepReport {
 const GC_LOCK_CONTEXT: &str = "gc sweep skips the entry";
 
 /// Emit one `tracing::debug!` line per considered entry. Shared by the
-/// implicit per-audit sweep and `fallow audit-cache prune`, so both surfaces
+/// implicit per-audit sweep and `fallow config cache prune`, so both surfaces
 /// produce identical diagnostics under an explicit `RUST_LOG` directive.
 pub fn log_sweep_entries(report: &SweepReport, mode: SweepMode, max_age: Option<Duration>) {
     let threshold_days = max_age.map(|age| age.as_secs() / SECONDS_PER_DAY);
@@ -873,7 +895,7 @@ pub fn log_sweep_entries(report: &SweepReport, mode: SweepMode, max_age: Option<
 
 /// Report-producing body shared by the per-audit GC sweep
 /// ([`sweep_old_reusable_caches`], [`SweepMode::Apply`], sizes skipped)
-/// and `fallow audit-cache prune` (both modes, sizes measured). Running the
+/// and `fallow config cache prune` (both modes, sizes measured). Running the
 /// same code path is what guarantees prune "runs the same reclaim logic"
 /// (issue #2221) by construction.
 pub fn sweep_reusable_caches_with_report(
@@ -1284,7 +1306,7 @@ enum OwnerGate {
 /// decision order of [`reclaim_reusable_cache_entry`] /
 /// [`reclaim_foreign_cache_entry`] exactly, minus locks and mutation, so a
 /// preview predicts what an apply run would do (modulo concurrent runs, the
-/// same caveat `audit-cache remove --dry-run` accepts).
+/// same caveat `config cache clear --dry-run` accepts).
 fn classify_entry_dry_run(
     path: &Path,
     max_age: Option<Duration>,
@@ -1874,8 +1896,6 @@ pub fn git_rev_parse(root: &Path, rev: &str) -> Option<String> {
     }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
-
-pub use fallow_engine::repo_refs::short_merge_base as git_short_merge_base;
 
 fn git_stdout(root: &Path, args: &[&str]) -> Option<String> {
     let output = git_command_in(root).args(args).output().ok()?;

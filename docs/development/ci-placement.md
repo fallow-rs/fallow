@@ -89,7 +89,7 @@ runner, except one.
 
 The `Perf label for cache formats` job of `Benchmarks` runs on each pull
 request event that the workflow paths match, also on a label event. It fails when the branch bumps
-`CACHE_VERSION` or `DUPES_CACHE_VERSION` (`crates/extract/src/cache/types.rs`)
+`CACHE_VERSION` or `DUPLICATION_CACHE_VERSION` (`crates/extract/src/cache/types.rs`)
 or `GRAPH_CACHE_VERSION` (`crates/graph/src/cache/mod.rs`) and the pull
 request has no `ci:perf` label. The benchmarks load and save these caches,
 so a format change can change the time of each warm run. Add the label to
@@ -121,15 +121,43 @@ seed range that runs them again. Add the sequence to `REGRESSIONS` in
 `crates/engine/tests/integration/cache_model/sequences.rs` when you fix the
 cause. The sweep does not gate a release.
 
+`scripts/warm-parity.mjs` is the long form of the same check on a built
+binary. It changes a project copy, runs with the earlier cache, and compares
+the report with a `--no-cache` run. It covers changes that the Rust model does
+not make: a git branch switch, a damaged cache file, two processes at once,
+and two fallow versions on one cache. Run it by hand before you merge a change
+to a cache key or to the content of a cache. Add each failure to `REGRESSIONS`.
+
+```bash
+node scripts/warm-parity.mjs --bin target/release/fallow --work /tmp/warm-parity \
+  --project monorepo --project tests/fixtures/nextjs-project --sequences 2000
+```
+
+`--warnings` also compares the warning lines on stderr. `--other-bin` names a
+second fallow binary. Without it, the `other-binary` step does nothing.
+Three results of the harness are known:
+
+- [#6993](https://github.com/fallow-rs/fallow/issues/6993) is open. A warm run
+  does not repeat the warning about a `tsconfig.json` that does not load. Only
+  a run with `--warnings` shows it.
+- [#6992](https://github.com/fallow-rs/fallow/issues/6992) is closed as not
+  planned. A warm run can keep an `unresolved-import` finding after the folder
+  of an installed package goes away, when the import has a query such as
+  `?raw`. No public project showed it.
+- [#6994](https://github.com/fallow-rs/fallow/issues/6994) is closed as not
+  planned. The report can be wrong after the `damage-cache` step. Only
+  constructed damage shows it. A crash or a hang of a release binary after
+  this step is a defect.
+
 A second job runs the seed sweep of the mutation result cache model in
-`crates/api/src/mutation/cache_model`. Each of its steps runs the real Vitest
+`crates/mutation-runner/src/mutation/cache_model`. Each of its steps runs the real Vitest
 or `bun test` runner, so a step costs much more than an analysis run. Pull
 request CI runs its regression sequences, two fixed seeds, and the read-set
 tests in the `Test` job, which installs Node, Bun and the
 `tools/mutation-runner` packages. The scheduled job runs 100 new seeds a day.
 
 The same job runs the seed sweep of the reach selection differential in
-`crates/api/src/mutation/cache_model/reach_differential.rs`. Each seed
+`crates/mutation-runner/src/mutation/cache_model/reach_differential.rs`. Each seed
 generates a small Vitest project and one change of it (see `reach_gen.rs`).
 The test writes the reach record before the change. After the change, it
 compares a run with `--reach-selection on` with a full run: reach selection
@@ -143,7 +171,7 @@ known wrong drop is taken out. Run more seeds by hand:
 ```bash
 FALLOW_MUTATION_E2E_REQUIRED=1 FALLOW_MUTATION_REACH_MODEL_SEEDS=50 \
   FALLOW_MUTATION_REACH_MODEL_SEED_START=1000 \
-  cargo test -p fallow-api --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
+  cargo test -p fallow-mutation-runner --lib mutation::cache_model::reach_differential::reach_seed_sweep -- --ignored --exact
 ```
 
 The scheduled job also runs 100 new seeds of the reach selection differential a day.
@@ -152,7 +180,7 @@ A third job runs the seed sweep of the permutation oracle in
 `crates/cli/tests/integration/permutation`. The test build of the CLI has the
 `permutation-hook` feature of `fallow-config`. With `FALLOW_PERMUTATION_SEED`
 set, the hook permutes the files and config candidates of the parallel source
-walk and the discovered workspace list. The oracle runs `dead-code`, `dupes`,
+walk and the discovered workspace list. The oracle runs `dead-code`, `duplication`,
 `health`, `audit` and `trace` in each `--format` on a generated monorepo,
 with and without the seed, and the output bytes must be the same. Only the
 measured durations and the telemetry run id are removed before the compare.
@@ -165,7 +193,7 @@ day.
 A fourth job runs the seed sweep of the platform oracle in
 `crates/cli/tests/integration/platform`. Each seed generates a project, writes
 it once with LF line endings and once with CRLF or mixed line endings, and
-compares the output of `dead-code`, `dupes`, `health` and `audit` in each
+compares the output of `dead-code`, `duplication`, `health` and `audit` in each
 format. It also saves a baseline in each form and applies it in the other
 form. Pull request CI runs fixed seeds and the seam property tests, which feed
 backslash and drive-root paths into the path key code. The scheduled job runs
@@ -175,7 +203,7 @@ A fifth job runs the seed sweep of the surface differential in
 `crates/mcp/tests/integration/surface_differential`. The oracle generates a
 monorepo and runs each surface on its real path: the `fallow` binary, the
 `fallow-mcp` binary over stdio (typed route and CLI route), the `fallow-lsp`
-binary over the Language Server Protocol, the `fallow_api` calls of the Node
+binary over the Language Server Protocol, the `fallow_engine::programmatic` calls of the Node
 bindings, and the built Node bindings when `FALLOW_SURFACE_NODE_ADDON` names
 the `crates/napi` directory. It compares normalized facts, not wire formats:
 
@@ -189,7 +217,11 @@ the `crates/napi` directory. It compares normalized facts, not wire formats:
 
 Pull request CI runs three fixed project seeds without the Node bindings in
 the `fallow-mcp` integration tests. The scheduled job builds the Node
-bindings and runs 100 new project seeds a day.
+bindings and runs 100 new project seeds a day. On pull requests, the `Check`
+partitions also run the report comparisons between the CLI and MCP. The
+`NAPI package` job runs them with the built addon. The tests compare each
+gate and analysis on one fixture through the CLI, MCP and each available
+Node export.
 
 By hand only: `VS Code Watch Loop` (`workflow_dispatch`). It builds the CLI,
 the language server and the extension of the selected ref on Linux and on
@@ -211,7 +243,7 @@ pull requests or in a release.
 An oracle is a test that compares two results that must agree, for example a
 warm cache run and a `--no-cache` run. The cache model tests in
 `crates/engine/tests/integration/cache_model` are an oracle. The result
-cache model tests in `crates/api/src/mutation/cache_model`, the permutation
+cache model tests in `crates/mutation-runner/src/mutation/cache_model`, the permutation
 oracle in `crates/cli/tests/integration/permutation`, the platform oracle in
 `crates/cli/tests/integration/platform` and the surface differential in
 `crates/mcp/tests/integration/surface_differential` are others. Each
@@ -251,6 +283,47 @@ detection, so a detector job failure cannot become successful skipped evidence.
 Coverage falls back to computation on detector failure and publishes only after
 successful fresh computation. Supersession and release concurrency remain as
 specified above.
+
+## Pull-request-only CI jobs
+
+The `Cache replay` job (`cache-replay`) in `ci.yml` runs on pull requests
+only. It runs when a pull request changes one of these paths:
+
+- `crates/extract/src/**`
+- `crates/graph/src/**`
+- `crates/types/src/**`
+- `crates/core/src/package_credits.rs`
+- `crates/core/src/plugins/**`
+- `crates/config/src/config/resolution.rs`
+- `scripts/compare-binaries.mjs`
+- `scripts/lib/worktree.mjs`
+
+The job builds a debug binary of the merge base and of the pull request head.
+Then it runs `scripts/compare-binaries.mjs --cache-replay` on `fastify` and
+`vue-core`. A `STALE` or `ERROR` line fails the job. When the replay wrote
+output before the failure, the job uploads it as the `cache-replay`
+artifact. The step summary gives the cache version advice only for a `STALE`
+line. The duplication sources are not in the list: the replay cannot count
+the duplication token cache on a small project. It restores the
+Rust cache of the Check jobs and never saves a cache.
+
+Rule 2 of "Rule for new workflows" allows this job. It compares the pull
+request with its base branch. A push to `main` has no base to compare, so the
+job skips every push, also the push of the release commit.
+
+`PULL_REQUEST_ONLY_JOBS` in `scripts/workflow-policy.test.mjs` lists each
+such job. The policy test requires every other `ci.yml` job with an `if:` to
+run on the release push. For a job in the list, the test checks these rules:
+
+- Its `if:` is false for every push, also the release push.
+- Its `if:` is true for a pull request when its filter output is `true`.
+- Its `if:` is false for a pull request with any other filter output.
+- Its `if:` does not use `always()`.
+- The aggregate `CI` job needs it, passes a skipped result and fails on a
+  failed result.
+
+Add a job to the list only when it compares the pull request with its base
+branch. The test does not read the `if:` text to find these jobs.
 
 ## Rust cache retention
 
@@ -449,10 +522,10 @@ current monthly allowance, usage and organization headroom:
 
 This example activates nothing. Each 4-vCPU Ubuntu 24.04 Check slot reserves
 180 credits, because one slot gives the runner to two parallel 30-minute jobs:
-`Check` and `Lint and contracts`. Each full drift slot reserves 210. Each job
+`Check` and `Lint and contracts`. Each full drift slot reserves 270. Each job
 costs its timeout at 2 credits per minute plus 30 credits for its own runner
 start, checkout and cache overhead. A Check slot is 2 x (30 x 2 + 30) = 180,
-and a drift slot is 90 x 2 + 30 = 210.
+and a drift slot is 120 x 2 + 30 = 270.
 
 When a change raises a slot cost, update `BLACKSMITH_HEAVY_ALLOCATION` in the
 same step. Otherwise the selector rejects the complete record, and every heavy

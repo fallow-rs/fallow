@@ -70,7 +70,7 @@ pub(super) fn credit_regex_alias_packages(
 ) {
     result
         .referenced_dependencies
-        .extend(config_parser::alias_entry::extract_config_regex_alias_packages(ast, prop_path));
+        .extend(ast.regex_alias_packages(prop_path));
 }
 
 /// Extract and apply the Vitest test-block aliases shared by the Vitest and Vite plugins.
@@ -110,8 +110,10 @@ fn apply_workspace_array_aliases(
     config_path: &Path,
     root: &Path,
 ) {
-    config_parser::with_config_ast(source, config_path, |ast| {
-        apply_workspace_aliases(result, ast, root);
+    config_parser::ParsedConfigAst::with(source, config_path, |ast| {
+        ast.query(|ast| {
+            apply_workspace_aliases(result, ast, root);
+        })
     });
 }
 
@@ -320,10 +322,10 @@ mod tests {
                 }
             };
         "#;
-        let aliases = config_parser::extract_config_aliases_kinded(
+        let aliases = config_parser::ParsedConfigAst::with(
             source,
             std::path::Path::new("/project/vitest.config.ts"),
-            &["resolve", "alias"],
+            |ast| ast.aliases_kinded(&["resolve", "alias"]),
         );
         let is_bare = |key: &str| {
             aliases

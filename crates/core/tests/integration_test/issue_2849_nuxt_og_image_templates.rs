@@ -52,7 +52,10 @@ fn og_image_project(root: &Path) {
 
 fn unused_files(root: &Path, auto_imports: bool) -> Vec<String> {
     let mut config = create_config(root.to_path_buf());
-    config.auto_imports = auto_imports;
+    config.runtime = config.runtime.with_value(
+        fallow_config::ResolvedConfigFlags::AUTO_IMPORTS,
+        auto_imports,
+    );
     let results = crate::run(&config).expect("analysis should succeed");
     let mut unused: Vec<String> = results
         .unused_files

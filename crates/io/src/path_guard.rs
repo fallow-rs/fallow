@@ -223,7 +223,7 @@ fn base_protected_link(base: &Path, canonical_base: &Path) -> Option<Refusal> {
 /// directory.
 ///
 /// The rule is for links only. A direct path into `.git`, such as a hook that
-/// `fallow hooks install` writes on purpose, does not go through it.
+/// `fallow setup hooks install` writes on purpose, does not go through it.
 #[must_use]
 pub fn is_protected_link_target(within: &Path, resolved: &Path) -> bool {
     protected_kind(within, resolved).is_some()

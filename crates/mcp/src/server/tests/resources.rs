@@ -4,10 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use fallow_api::{
-    AUDIT_RULES, CHECK_RULES, DUPES_RULES, FLAGS_RULES, HEALTH_RULES, MUTATION_RULES,
-    SECURITY_RULES, bare_rule_id,
-};
+use fallow_output::explain::{all_rules, bare_rule_id};
 use fallow_types::mcp_manifest::MCP_RESOURCES;
 use rmcp::model::{ErrorCode, ResourceContents, Role};
 
@@ -16,7 +13,7 @@ use crate::resources::{list_resource_templates, list_resources, read_resource};
 
 const STATIC_URIS: [&str; 8] = [
     "fallow://tools",
-    "fallow://issue-types",
+    "fallow://rules",
     "fallow://explain",
     "fallow://task-matrix",
     "fallow://schema/config",
@@ -59,7 +56,7 @@ fn catalogue_order_and_uris_are_pinned() {
         .collect();
     assert_eq!(
         templates,
-        ["fallow://tools/{name}", "fallow://explain/{issue_type}"]
+        ["fallow://tools/{name}", "fallow://explain/{rule}"]
     );
 }
 
@@ -136,11 +133,8 @@ fn tools_resource_mirrors_the_shared_manifest() {
         .iter()
         .find(|t| t["name"] == "analyze")
         .expect("analyze row");
-    assert_eq!(
-        analyze["cli_command"],
-        "fallow dead-code --format json --quiet"
-    );
-    assert_eq!(analyze["read_only"], false);
+    assert_eq!(analyze["cli_command"], "fallow --format json --quiet");
+    assert_eq!(analyze["read_only"], true);
     assert_eq!(analyze["modifies_source"], false);
     assert_eq!(analyze["license"], "free");
 
@@ -160,22 +154,12 @@ fn tools_resource_mirrors_the_shared_manifest() {
 }
 
 #[test]
-fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
-    let json = read_json("fallow://issue-types");
-    let rows = json["issue_types"].as_array().expect("issue_types array");
-    let expected: usize = [
-        CHECK_RULES,
-        HEALTH_RULES,
-        DUPES_RULES,
-        FLAGS_RULES,
-        SECURITY_RULES,
-        AUDIT_RULES,
-        MUTATION_RULES,
-    ]
-    .iter()
-    .map(|rules| rules.len())
-    .sum();
-    assert_eq!(rows.len(), expected);
+fn rules_resource_carries_severity_fixable_and_explain_uri() {
+    let json = read_json("fallow://rules");
+    let rows = json["rules"].as_array().expect("rules array");
+    let codes: Vec<_> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+    assert_eq!(codes, all_rules().map(bare_rule_id).collect::<Vec<_>>());
+    assert!(codes.contains(&"untested-file"));
     for row in rows {
         for key in [
             "id",
@@ -184,7 +168,7 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
             "category",
             "name",
             "summary",
-            "config_key",
+            "configurable",
             "default_severity",
             "opt_in",
             "fixable",
@@ -193,7 +177,7 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
         ] {
             assert!(
                 row.get(key).is_some(),
-                "issue type {} missing key {key}",
+                "rule {} missing key {key}",
                 row["id"]
             );
         }
@@ -210,7 +194,6 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
         .find(|r| r["id"] == "unused-export")
         .expect("unused-export row");
     assert_eq!(unused_export["command"], "dead-code");
-    assert_eq!(unused_export["config_key"], "unused-exports");
     assert_eq!(unused_export["default_severity"], "error");
     assert_eq!(unused_export["opt_in"], false);
     assert_eq!(unused_export["fixable"], true);
@@ -223,31 +206,28 @@ fn issue_types_resource_carries_severity_fixable_and_explain_uri() {
         .find(|r| r["id"] == "sql-injection")
         .expect("sql-injection row");
     assert_eq!(sql_injection["command"], "security");
-    assert_eq!(sql_injection["default_severity"], "off");
-    assert_eq!(sql_injection["opt_in"], true);
+    assert_eq!(sql_injection["default_severity"], "warn");
+    assert_eq!(sql_injection["opt_in"], false);
     assert_eq!(sql_injection["fixable"], false);
     let complexity = rows
         .iter()
         .find(|r| r["id"] == "high-cyclomatic-complexity")
         .expect("complexity row");
-    assert_eq!(complexity["config_key"], "complexity-cyclomatic");
-    assert_eq!(complexity["default_severity"], "error");
+    assert_eq!(complexity["default_severity"], "warn");
     assert_eq!(complexity["opt_in"], false);
-    let combined = rows
-        .iter()
-        .find(|r| r["id"] == "high-complexity")
-        .expect("combined complexity row");
-    assert!(combined["default_severity"].is_null());
-    assert!(combined["opt_in"].is_null());
+    assert!(!codes.contains(&"high-complexity"));
 }
 
 #[test]
 fn explain_index_lists_every_rule_with_its_template_uri() {
     let json = read_json("fallow://explain");
-    assert_eq!(json["template"], "fallow://explain/{issue_type}");
-    let rows = json["issue_types"].as_array().expect("issue_types array");
+    assert_eq!(
+        json["template"],
+        fallow_types::mcp_manifest::MCP_EXPLAIN_RESOURCE_TEMPLATE
+    );
+    let rows = json["rules"].as_array().expect("rules array");
     let listed: BTreeSet<&str> = rows.iter().filter_map(|r| r["uri"].as_str()).collect();
-    for rule in fallow_api::all_rules() {
+    for rule in all_rules() {
         let uri = format!("fallow://explain/{}", bare_rule_id(rule));
         assert!(listed.contains(uri.as_str()), "index missing {uri}");
     }
@@ -273,21 +253,15 @@ fn task_matrix_resource_projects_rows_without_probe() {
 #[test]
 fn schema_resources_equal_the_cli_schema_documents_plus_version() {
     for (uri, expected) in [
-        (
-            "fallow://schema/config",
-            fallow_api::schemas::config_schema(),
-        ),
-        (
-            "fallow://schema/plugin",
-            fallow_api::schemas::plugin_schema(),
-        ),
+        ("fallow://schema/config", crate::schemas::config_schema()),
+        ("fallow://schema/plugin", crate::schemas::plugin_schema()),
         (
             "fallow://schema/rule-pack",
-            fallow_api::schemas::rule_pack_schema(),
+            crate::schemas::rule_pack_schema(),
         ),
         (
             "fallow://schema/similar-code-snapshot",
-            fallow_api::schemas::similar_code_snapshot_schema(),
+            crate::schemas::similar_code_snapshot_schema(),
         ),
     ] {
         let json = read_json(uri);
@@ -299,8 +273,8 @@ fn schema_resources_equal_the_cli_schema_documents_plus_version() {
 /// longer does, so every section that moved must still be reachable.
 #[test]
 fn tool_guide_template_serves_the_prose_kept_out_of_tools_list() {
-    let json = read_json("fallow://tools/check_health");
-    assert_eq!(json["tool"], "check_health");
+    let json = read_json("fallow://tools/analyze");
+    assert_eq!(json["tool"], "analyze");
     let sections = json["sections"].as_array().expect("sections array");
     let topics: BTreeSet<&str> = sections
         .iter()
@@ -344,7 +318,7 @@ fn analyze_guide_serves_the_prose_kept_out_of_tools_list() {
             .unwrap_or_else(|| panic!("analyze guide missing {topic}: {sections:?}"))
             .to_owned()
     };
-    assert!(detail("boundary_violations").contains("check only architecture boundary violations"));
+    assert!(detail("only_rules").contains(r#"only_rules to ["boundaries"]"#));
     assert!(detail("group_by").contains("`[Section]` headers"));
     assert!(detail("next_steps").contains("dispatch on `id`"));
 
@@ -356,8 +330,6 @@ fn analyze_guide_serves_the_prose_kept_out_of_tools_list() {
         .and_then(|tool| tool.description.as_deref())
         .expect("analyze description");
     assert!(analyze.contains("fallow://tools/analyze"));
-    assert!(analyze.contains("stable `finding_id`"));
-    assert!(analyze.contains("means unknown, not resolved"));
     assert!(!analyze.contains("`[Section]` headers"));
 }
 
@@ -379,7 +351,7 @@ fn audit_guide_serves_the_prose_kept_out_of_tools_list() {
     };
     let diff_risk = detail("diff_risk");
     for rule in [
-        "weakened-tests",
+        "weakened-test",
         "added-suppression",
         "test-only-branch",
         "diverged-clone-sibling",
@@ -454,7 +426,7 @@ fn leaked_prose_run(haystack: &[String], prose: &str) -> Option<String> {
 #[test]
 fn tool_guide_prose_stays_out_of_the_tools_catalogue() {
     let catalogue = normalized_string_leaves(&read_json("fallow://tools"));
-    for guide in crate::tool_guides::TOOL_GUIDES {
+    for guide in crate::tool_guides::TOOL_GUIDES.iter() {
         let json = read_json(&format!("fallow://tools/{}", guide.tool));
         for section in json["sections"].as_array().expect("sections array") {
             let topic = section["topic"].as_str().expect("section topic");
@@ -477,7 +449,7 @@ fn tool_guide_prose_stays_out_of_the_tools_catalogue() {
 /// earlier whole-string check demanded) must be caught.
 #[test]
 fn a_partial_guide_paste_is_caught_in_the_catalogue() {
-    let guide = read_json("fallow://tools/check_health");
+    let guide = read_json("fallow://tools/analyze");
     let detail = guide["sections"][0]["detail"]
         .as_str()
         .expect("first section detail");
@@ -502,41 +474,19 @@ fn a_partial_guide_paste_is_caught_in_the_catalogue() {
 
 #[test]
 fn misspelled_tool_guide_suggests_the_nearest_documented_tool() {
-    let error = read_resource("fallow://tools/check_helth").expect_err("unknown tool guide");
+    let error = read_resource("fallow://tools/anlyze").expect_err("unknown tool guide");
     let data = error.data.expect("structured error data");
     assert_eq!(data["code"], "unknown_tool");
     assert_eq!(data["registered_tool"], false);
     assert_eq!(
         data["nearest_matches"],
-        serde_json::json!(["fallow://tools/check_health"])
-    );
-}
-
-/// A typo and a real tool that simply has no guide are different problems with
-/// different fixes. With byte-identical bodies, a caller cannot tell "correct
-/// the name" from "stop looking, the description is the whole contract".
-#[test]
-fn a_typo_and_an_undocumented_tool_are_distinguishable() {
-    let undocumented =
-        read_resource("fallow://tools/fix_apply").expect_err("fix_apply has no guide");
-    let typo = read_resource("fallow://tools/totally_made_up").expect_err("not a tool");
-
-    let undocumented_data = undocumented.data.expect("structured error data");
-    let typo_data = typo.data.expect("structured error data");
-
-    assert_eq!(undocumented_data["code"], "no_tool_guide");
-    assert_eq!(undocumented_data["registered_tool"], true);
-    assert_eq!(typo_data["code"], "unknown_tool");
-    assert_eq!(typo_data["registered_tool"], false);
-    assert_ne!(
-        undocumented.message, typo.message,
-        "a registered tool with no guide must not read like a hallucinated name"
+        serde_json::json!(["fallow://tools/analyze"])
     );
 }
 
 #[test]
 fn every_registered_rule_resolves_through_the_explain_template() {
-    for rule in fallow_api::all_rules() {
+    for rule in all_rules() {
         for token in [bare_rule_id(rule), rule.id] {
             let uri = format!("fallow://explain/{token}");
             let json = read_json(&uri);
@@ -562,17 +512,17 @@ fn every_registered_rule_resolves_through_the_explain_template() {
 #[test]
 fn explain_template_matches_the_fallow_explain_tool_payload() {
     let resource = read_json("fallow://explain/unused-export");
-    let tool = fallow_api::serialize_explain_programmatic_json("unused-export", None)
+    let tool = fallow_output::explain::serialize_explain_programmatic_json("unused-export", None)
         .expect("tool payload");
     assert_eq!(resource, tool);
 }
 
 #[test]
 fn explain_template_accepts_percent_encoded_namespaced_ids() {
-    let json = read_json("fallow://explain/security%2Fsql-injection");
-    assert_eq!(json["id"], "security/sql-injection");
-    let plain = read_json("fallow://explain/security/sql-injection");
-    assert_eq!(plain["id"], "security/sql-injection");
+    let json = read_json("fallow://explain/fallow%2Fsql-injection");
+    assert_eq!(json["id"], "fallow/sql-injection");
+    let plain = read_json("fallow://explain/fallow/sql-injection");
+    assert_eq!(plain["id"], "fallow/sql-injection");
 }
 
 #[test]
@@ -585,7 +535,7 @@ fn unknown_uri_is_a_structured_resource_not_found_error() {
         assert_eq!(data["known_uris"], serde_json::json!(STATIC_URIS));
         assert_eq!(
             data["templates"],
-            serde_json::json!(["fallow://tools/{name}", "fallow://explain/{issue_type}"])
+            serde_json::json!(["fallow://tools/{name}", "fallow://explain/{rule}"])
         );
     }
 }
@@ -613,12 +563,12 @@ fn novel_uri_stays_silent_rather_than_guessing() {
 }
 
 #[test]
-fn unknown_issue_type_lists_nearest_matches() {
-    let error = read_resource("fallow://explain/unused-exprt").expect_err("unknown issue type");
+fn unknown_rule_lists_nearest_matches() {
+    let error = read_resource("fallow://explain/unused-exprt").expect_err("unknown rule");
     assert_eq!(error.code, ErrorCode::RESOURCE_NOT_FOUND);
     let data = error.data.expect("structured data");
-    assert_eq!(data["code"], "unknown_issue_type");
-    assert_eq!(data["issue_type"], "unused-exprt");
+    assert_eq!(data["code"], "unknown_rule");
+    assert_eq!(data["rule"], "unused-exprt");
     assert_eq!(data["index"], "fallow://explain");
     let nearest = data["nearest_matches"].as_array().expect("nearest array");
     assert!(!nearest.is_empty() && nearest.len() <= 5);
@@ -634,25 +584,24 @@ fn unknown_issue_type_lists_nearest_matches() {
             .any(|u| u == "fallow://explain/unused-export"),
         "shared kebab words rank unused-export first: {nearest:?}"
     );
-    let empty = read_resource("fallow://explain/").expect_err("empty issue type");
+    let empty = read_resource("fallow://explain/").expect_err("empty rule");
     assert_eq!(empty.code, ErrorCode::RESOURCE_NOT_FOUND);
 }
 
-/// The shared scorer answers an unknown issue type, and the only shaping this
+/// The shared scorer answers an unknown rule, and the only shaping this
 /// resource still does for it is the namespace a caller may have copied off a
 /// printed rule id or a CLI flag. `/` is not a word separator the scorer
-/// splits on, so `security/sql-injction` would otherwise align its first word
+/// splits on, so `fallow/sql-injction` would otherwise align its first word
 /// against `security/sql` and match nothing; `_` and `-` it splits on itself,
 /// which is why no case folding is left here.
 #[test]
-fn an_issue_type_typo_resolves_through_any_spelling_of_the_id() {
+fn an_rule_typo_resolves_through_any_spelling_of_the_id() {
     for (token, expected) in [
-        ("security/sql-injction", "fallow://explain/sql-injection"),
+        ("fallow/sql-injction", "fallow://explain/sql-injection"),
         ("--unused-exprt", "fallow://explain/unused-export"),
         ("unused_exprt", "fallow://explain/unused-export"),
     ] {
-        let error =
-            read_resource(&format!("fallow://explain/{token}")).expect_err("unknown issue type");
+        let error = read_resource(&format!("fallow://explain/{token}")).expect_err("unknown rule");
         let data = error.data.expect("structured data");
         let nearest = data["nearest_matches"].as_array().expect("nearest array");
         assert!(

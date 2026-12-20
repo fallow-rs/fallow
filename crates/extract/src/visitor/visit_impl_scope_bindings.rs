@@ -1,5 +1,6 @@
 //! Scope-local binding state helpers for the visitor implementation.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_semantic::ScopeFlags;
@@ -363,8 +364,7 @@ impl ModuleInfoExtractor {
     pub(in crate::visitor) fn namespace_import_root_is_shadowed(&self, object: &str) -> bool {
         object.split_once('.').is_some_and(|(root, _)| {
             self.nested_scope_shadows(root)
-                && (self.namespace_import_locals.contains(root)
-                    || self.imports.iter().any(|import| import.local_name == root))
+                && (self.namespace_import_locals.contains(root) || self.has_imported_local(root))
         })
     }
 
@@ -420,7 +420,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_sanitizer_binding(&mut self, name: &str, scope: Option<SanitizerScope>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if self.is_module_scope() {
@@ -434,7 +434,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_literal_allowlist_binding(&mut self, name: &str, trusted: bool) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if self.is_module_scope() {
@@ -467,7 +467,7 @@ impl ModuleInfoExtractor {
     ) {
         // A string `const` in any scope can also name a dynamic import.
         self.record_const_specifier(decl, declarator, init);
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if !self.is_module_scope() {
@@ -518,7 +518,7 @@ impl ModuleInfoExtractor {
         member_name: &str,
         value: String,
     ) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         self.module_static_sink_literals
@@ -684,7 +684,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_risky_regex_binding(&mut self, name: &str, pattern: Option<String>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if self.is_module_scope() {
@@ -713,7 +713,7 @@ impl ModuleInfoExtractor {
         name: &str,
         binding: Option<SecurityPathSinkBinding>,
     ) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if self.is_module_scope() {
@@ -738,7 +738,7 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_path_relative_binding(&mut self, name: &str, target: Option<String>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         if self.is_module_scope() {
@@ -868,7 +868,7 @@ impl ModuleInfoExtractor {
                 map_value_scope.insert(id.name.to_string(), value);
             }
         }
-        if !self.skip_security {
+        if !self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             let sanitizer_scope = scope
                 .iter()
                 .map(|name| (name.clone(), None))
@@ -927,7 +927,7 @@ impl ModuleInfoExtractor {
         if !self.literal_keys_inactive() {
             self.literal_keys.stack.push(FxHashMap::default());
         }
-        if !self.skip_security {
+        if !self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             self.constant_bindings.push_frame();
             self.sanitizer_binding_stack.push(FxHashMap::default());
             self.literal_allowlist_binding_stack
@@ -949,7 +949,7 @@ impl ModuleInfoExtractor {
         if !self.literal_keys_inactive() {
             self.literal_keys.stack.pop();
         }
-        if !self.skip_security {
+        if !self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             self.constant_bindings.pop_frame();
             self.sanitizer_binding_stack.pop();
             self.literal_allowlist_binding_stack.pop();

@@ -3,9 +3,16 @@
  * `fallow.*` namespace.
  */
 
-export type { IssueTypeConfig } from "./generated/issue-types.js";
+export type { RuleConfig } from "./generated/rules.js";
 
-export type DuplicationMode = "strict" | "mild" | "weak" | "semantic";
+export type DuplicationMode =
+  | "exact"
+  | "structural"
+  | "loose"
+  | "strict"
+  | "mild"
+  | "weak"
+  | "semantic";
 
 export type DiagnosticSeveritySetting = "warning" | "information" | "hint";
 

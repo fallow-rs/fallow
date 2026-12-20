@@ -8,7 +8,7 @@ The telemetry contract is documented in three repos:
                 configuration/environment.mdx                  (hosted)
   - fallow-skills references/cli/telemetry.md                  (agent guidance)
 
-Within the fallow repo, a Rust test (crates/cli/src/telemetry.rs
+Within the fallow repo, a Rust test (crates/connect/src/telemetry.rs
 `docs_agent_source_allowlist_matches_code`) already pins docs/telemetry.md to the
 AgentSource enum, and the fallow-cloud server has its own agreement test against
 the same enum. This script closes the remaining gap: it asserts every companion

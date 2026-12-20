@@ -33,7 +33,7 @@ const PROJECT_LEVEL_ISSUE_TYPES: &[(&str, &str)] = &[
     ("unlisted", "add the package names to ignoreDependencies"),
     (
         "catalog",
-        "set rules.unused-catalog-entries to \"off\", or remove the unused catalog entries",
+        "set rules.unused-catalog-entry to \"off\", or remove the unused catalog entries",
     ),
 ];
 
@@ -255,11 +255,11 @@ pub(super) fn migrate_entry(
 /// Migrate knip `ignoreIssues` (file glob to issue types) to fallow.
 ///
 /// File-level issue types become an `overrides` entry that turns the rules
-/// off for the glob. `duplicates` turns `duplicate-export-aliases` off for the
+/// off for the glob. `duplicates` turns `duplicate-export-alias` off for the
 /// glob. It becomes an `ignoreExports` entry with `exports: ["*"]` instead
 /// when the same glob also ignores `exports` and unused types are ignored
 /// there too, because that rule also exempts the exports from
-/// `unused-exports`, `unused-types` and `duplicate-export-aliases`.
+/// `unused-export`, `unused-type` and `duplicate-export-alias`.
 pub(super) fn migrate_ignore_issues(
     value: &Value,
     scope: &KnipScope,
@@ -277,7 +277,7 @@ pub(super) fn migrate_ignore_issues(
     };
     let types_off = config
         .get("rules")
-        .and_then(|rules| rules.get("unused-types"))
+        .and_then(|rules| rules.get("unused-type"))
         .and_then(Value::as_str)
         == Some("off");
 
@@ -317,7 +317,7 @@ pub(super) fn migrate_ignore_issues(
                 "exports" | "types" | "duplicates" if exempt_all_exports => {}
                 "duplicates" => {
                     rules.insert(
-                        "duplicate-export-aliases".to_string(),
+                        "duplicate-export-alias".to_string(),
                         Value::String("off".to_string()),
                     );
                 }
@@ -669,7 +669,7 @@ fn append_production_ignore(config: &mut JsonMap, globs: Vec<String>) {
         *production = serde_json::json!({
             "deadCode": enabled,
             "health": enabled,
-            "dupes": enabled,
+            "duplication": enabled,
         });
     }
     if let Some(production) = production.as_object_mut() {

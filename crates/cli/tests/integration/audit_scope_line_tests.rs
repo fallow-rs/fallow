@@ -48,8 +48,8 @@ fn scope_line_starts_the_range_at_the_merge_base() {
         "main",
         "--no-cache",
         "--no-css",
-        "--skip",
-        "dupes",
+        "--skip-analyses",
+        "duplication",
     ]);
 
     let expected = format!("vs main ({}..HEAD)", base_short.trim());

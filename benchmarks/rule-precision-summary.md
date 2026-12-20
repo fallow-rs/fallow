@@ -45,8 +45,8 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `dead-code` | `unused-tagged-error` | 1 | 1 | 1 | 0 | 0 | 100% (2 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `dead-code` | `unused-type` | 1542 | 91 | 90 | 1 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
 | `dead-code --type-aware` | `unused-type` | 580 | 91 | 90 | 1 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
-| `dupes` | `code-duplication` | 2023 | 120 | 120 | 0 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
-| `dupes` | `mirrored-directory` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
+| `duplication` | `code-duplication` | 2023 | 120 | 120 | 0 | 0 | 100% (84 to 100) | 1 | 3.58.0, 2026-12-13 |
+| `duplication` | `mirrored-directory` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `health --coverage-gaps --shallow-directories --css` | `css-dead-surface` | 23 | 23 | 21 | 2 | 0 | 91% (60 to 99) | 2 (100% agree) | 3.49.0, 2026-11-27 |
 | `health --coverage-gaps --shallow-directories --css` | `css-duplicate-block` | 6 | 6 | 6 | 0 | 0 | 100% (13 to 100) | 2 (100% agree) | 3.48.0, 2026-11-25 |
 | `health --coverage-gaps --shallow-directories --css` | `css-selector-complexity` | 115 | 39 | 36 | 3 | 0 | 91% (68 to 99) | 3 (90% agree) | 3.48.0, 2026-11-25 |
@@ -71,6 +71,7 @@ Reviews is the count of independent reviews; the percentage is how often the fir
 | `security` | `prototype-pollution` | 1 | 1 | 0 | 1 | 0 | 0% (0 to 98) | 2 (100% agree) | 3.57.0, 2026-12-12 |
 | `security` | `react-router-open-redirect` | 21 | 21 | 6 | 15 | 0 | 29% (5 to 65) | 3 (95% agree) | 3.57.0, 2026-12-12 |
 | `security` | `secret-pii-log` | 30 | 30 | 9 | 21 | 0 | 30% (7 to 64) | 3 (43% agree) | 3.57.0, 2026-12-12 |
+| `security --candidates` | `server-only-import` | 0 | 0 | 0 | 0 | 0 | n/a | 1 | 3.58.0, 2026-12-16 |
 | `security` | `sql-injection` | 25 | 25 | 0 | 25 | 0 | 0% (0 to 14) | 3 (96% agree) | 3.57.0, 2026-12-12 |
 | `security` | `ssrf` | 46 | 46 | 3 | 43 | 0 | 7% (0 to 39) | 3 (96% agree) | 3.57.0, 2026-12-12 |
 | `security` | `weak-crypto` | 7 | 7 | 7 | 0 | 0 | 100% (59 to 100) | 2 (100% agree) | 3.57.0, 2026-12-12 |

@@ -1,4 +1,4 @@
-//! Human output for the coverage-gaps header and the mocked seams of
+//! Human output for the coverage-gap header and the mocked seams of
 //! `fallow health --coverage-gaps`.
 
 use std::path::Path;

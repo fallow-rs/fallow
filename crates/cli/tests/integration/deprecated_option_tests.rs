@@ -1,241 +1,201 @@
-//! The stderr warning of a deprecated option.
-//!
-//! The `fallow dead-code` options for the architecture issue types are
-//! deprecated. They still select the findings, and each one prints one
-//! warning that names the replacement. `--quiet` removes the warning.
+//! Migration errors for removed rule and analysis options.
 
-use std::path::Path;
-
-use crate::common::{CommandOutput, run_fallow_in_root};
-
-/// A project with one import cycle between two files.
-fn cycle_project() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let write = |rel: &str, body: &str| {
-        let path = root.join(rel);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
-        std::fs::write(path, body).expect("write file");
-    };
-    write(
-        "package.json",
-        r#"{ "name": "cycle-project", "private": true, "main": "src/index.ts" }"#,
-    );
-    write(
-        "src/index.ts",
-        "import { a } from './a';\nconsole.log(a);\n",
-    );
-    write(
-        "src/a.ts",
-        "import { b } from './b';\nexport const a = b + 1;\n",
-    );
-    write(
-        "src/b.ts",
-        "import { a } from './a';\nexport const b = 1;\nexport const c = () => a;\n",
-    );
-    dir
-}
-
-fn run(command: &str, root: &Path, args: &[&str]) -> CommandOutput {
-    let mut full = vec!["--no-cache", "--format", "json"];
-    full.extend_from_slice(args);
-    run_fallow_in_root(command, root, &full)
-}
-
-const CIRCULAR_WARNING: &str = "warning: `fallow dead-code --circular-deps` is deprecated and will be removed in the next major; use `fallow architecture --cycles`.";
+use crate::common::{parse_json, run_fallow_raw};
 
 #[test]
-fn a_deprecated_option_prints_one_warning_and_still_selects_its_findings() {
-    let dir = cycle_project();
-    let output = run("dead-code", dir.path(), &["--circular-deps"]);
-    assert_eq!(
-        output.stderr.matches(CIRCULAR_WARNING).count(),
-        1,
-        "stderr: {}",
-        output.stderr
-    );
-    let json: serde_json::Value = serde_json::from_str(&output.stdout).expect("json stdout");
-    assert!(
-        json["circular_dependencies"]
-            .as_array()
-            .is_some_and(|cycles| !cycles.is_empty()),
-        "{}",
-        output.stdout
-    );
-}
-
-#[test]
-fn legacy_config_and_output_alias_warn_once_without_changing_json() {
-    let dir = cycle_project();
-    std::fs::write(dir.path().join(".fallowrc.json"), r#"{
-        "workspaces": {"packages":[]},
-        "duplicates": {"mode":"weak","ignoredClones":["dup:0123456789abcdef-1:2"]},
-        "audit": {"healthBaseline":"health.json","deadCodeBaseline":"dead.json","dupesBaseline":"dupes.json"},
-        "regression": {"baseline":{}}
-    }"#).unwrap();
-    let invoke = |quiet| {
-        let mut cmd = crate::common::fallow_command();
-        cmd.env_remove("RUST_LOG")
-            .arg("--root")
-            .arg(dir.path())
-            .args([
-                "--output=json",
-                "--no-baseline",
-                "--no-cache",
-                "--only",
-                "dupes,check,health",
-            ]);
-        if quiet {
-            cmd.arg("--quiet");
-        }
-        crate::common::execute_command(cmd)
-    };
-    let normal = invoke(false);
-    let quiet = invoke(true);
-    for marker in [
-        "--output is deprecated",
-        "check in --only is deprecated",
-        "workspaces.packages",
-        "duplicates.mode",
-        "duplicates.ignoredClones",
-        "audit.healthBaseline",
-        "audit.deadCodeBaseline",
-        "audit.dupesBaseline",
-        "regression.baseline",
+fn removed_architecture_flags_name_the_replacement() {
+    for (flag, replacement) in [
+        ("--circular-deps", "--only-rules circular-dependency"),
+        ("--re-export-cycles", "--only-rules re-export-cycle"),
+        ("--package-cycles", "--only-rules package-cycle"),
+        ("--boundary-violations", "--only-rules boundaries"),
+        ("--policy-violations", "--only-rules policy-violation"),
     ] {
-        assert_eq!(
-            normal.stderr.matches(marker).count(),
-            1,
-            "{}",
-            normal.stderr
+        let expected = format!("fallow architecture {replacement}");
+        let human = run_fallow_raw(&["dead-code", flag]);
+        assert_eq!(human.code, 2);
+        assert!(human.stderr.contains(&expected), "{}", human.stderr);
+        let machine = run_fallow_raw(&["--format", "json", "dead-code", "--quiet", flag]);
+        assert_eq!(machine.code, 2);
+        let error = parse_json(&machine);
+        assert_eq!(error["exit_code"], 2);
+        assert!(
+            error["message"].as_str().unwrap().contains(&expected),
+            "{error}"
         );
-        assert!(!quiet.stderr.contains(marker), "{}", quiet.stderr);
     }
-    for result in [normal, quiet] {
-        let json: serde_json::Value = serde_json::from_str(&result.stdout).expect("json stdout");
-        assert_eq!(json["kind"], "combined");
+}
+
+const REMOVED_RULE_FLAGS: &[(&str, &str, &str)] = &[
+    ("dead-code", "--unused-files", "unused-file"),
+    ("dead-code", "--unused-exports", "unused-export"),
+    ("dead-code", "--unused-deps", "unused-deps"),
+    ("dead-code", "--misplaced-deps", "misplaced-deps"),
+    ("dead-code", "--unused-types", "unused-type"),
+    ("dead-code", "--private-type-leaks", "private-type-leak"),
+    (
+        "dead-code",
+        "--deprecated-exports-in-use",
+        "deprecated-export-in-use",
+    ),
+    ("dead-code", "--unused-enum-members", "unused-enum-member"),
+    ("dead-code", "--unused-class-members", "unused-class-member"),
+    ("dead-code", "--unused-store-members", "unused-store-member"),
+    (
+        "dead-code",
+        "--unused-namespace-members",
+        "unused-namespace-member",
+    ),
+    (
+        "dead-code",
+        "--unused-protected-class-members",
+        "unused-protected-class-member",
+    ),
+    ("dead-code", "--namespace-escapes", "namespace-escape"),
+    ("dead-code", "--test-only-exports", "test-only-export"),
+    ("dead-code", "--low-signal-tests", "low-signal-test"),
+    ("dead-code", "--unprovided-injects", "unprovided-inject"),
+    (
+        "dead-code",
+        "--unrendered-components",
+        "unrendered-component",
+    ),
+    (
+        "dead-code",
+        "--unused-component-props",
+        "unused-component-prop",
+    ),
+    (
+        "dead-code",
+        "--absent-component-props",
+        "absent-component-prop",
+    ),
+    ("dead-code", "--constant-parameters", "constant-parameter"),
+    (
+        "dead-code",
+        "--unused-component-emits",
+        "unused-component-emit",
+    ),
+    (
+        "dead-code",
+        "--unused-component-inputs",
+        "unused-component-input",
+    ),
+    (
+        "dead-code",
+        "--unused-component-outputs",
+        "unused-component-output",
+    ),
+    ("dead-code", "--unused-svelte-events", "unused-svelte-event"),
+    ("dead-code", "--unused-effect-layers", "unused-effect-layer"),
+    ("dead-code", "--unused-tagged-errors", "unused-tagged-error"),
+    (
+        "dead-code",
+        "--unproduced-catch-tags",
+        "unproduced-catch-tag",
+    ),
+    (
+        "dead-code",
+        "--unused-server-actions",
+        "unused-server-action",
+    ),
+    (
+        "dead-code",
+        "--unused-load-data-keys",
+        "unused-load-data-key",
+    ),
+    ("dead-code", "--unresolved-imports", "unresolved-import"),
+    ("dead-code", "--unlisted-deps", "unlisted-dependency"),
+    ("dead-code", "--unlisted-binaries", "unlisted-binary"),
+    ("dead-code", "--duplicate-exports", "duplicate-export"),
+    (
+        "dead-code",
+        "--duplicate-export-aliases",
+        "duplicate-export-alias",
+    ),
+    ("architecture", "--circular-deps", "circular-dependency"),
+    ("architecture", "--re-export-cycles", "re-export-cycle"),
+    ("architecture", "--package-cycles", "package-cycle"),
+    ("architecture", "--boundary-violations", "boundaries"),
+    ("architecture", "--policy-violations", "policy-violation"),
+    ("dead-code", "--stale-suppressions", "suppressions"),
+    (
+        "dead-code",
+        "--unused-catalog-entries",
+        "unused-catalog-entry",
+    ),
+    ("dead-code", "--empty-catalog-groups", "empty-catalog-group"),
+    (
+        "dead-code",
+        "--unresolved-catalog-references",
+        "unresolved-catalog-reference",
+    ),
+    (
+        "dead-code",
+        "--unused-dependency-overrides",
+        "unused-dependency-override",
+    ),
+    (
+        "dead-code",
+        "--misconfigured-dependency-overrides",
+        "misconfigured-dependency-override",
+    ),
+    ("architecture", "--cycles", "cycles"),
+    ("architecture", "--policy", "policy-violation"),
+    ("architecture", "--boundaries", "boundaries"),
+];
+
+#[test]
+fn removed_rule_flags_report_the_exact_replacement() {
+    for &(command, flag, name) in REMOVED_RULE_FLAGS {
+        let output = run_fallow_raw(&["--format", "json", command, flag]);
+        assert_eq!(output.code, 2, "{command} {flag}");
+        let report = parse_json(&output);
+        assert_eq!(report["code"], "FALLOW_INVALID_CLI_ARGUMENTS");
         assert_eq!(
-            json["check"]["circular_dependencies"]
-                .as_array()
+            report["message"],
+            format!(
+                "Removed `{flag}`. Use `--only-rules {name}`. {}",
+                fallow_types::MIGRATE_V4_HINT
+            )
+        );
+    }
+}
+
+#[test]
+fn removed_options_preserve_the_selection_dimension() {
+    for (args, replacement) in [
+        (&["--only", "health"][..], "--only-analyses"),
+        (&["dead-code", "--select", "unused-export"], "--only-rules"),
+        (&["architecture", "--deselect", "cycles"], "--skip-rules"),
+        (&["audit", "--skip=dead-code"], "--skip-analyses"),
+        (
+            &["config", "show", "--resolved", "--skip", "architecture"],
+            "--skip-analyses",
+        ),
+        (
+            &["config", "baselines", "prune", "--only", "health"],
+            "--only-analyses",
+        ),
+        (
+            &["dead-code", "--unused-exports", "--unused-types"],
+            "--only-rules unused-export,unused-type",
+        ),
+        (
+            &["architecture", "--cycles", "--policy", "--", "--boundaries"],
+            "--only-rules cycles,policy-violation",
+        ),
+    ] {
+        let output = run_fallow_raw(&[&["--format", "json"][..], args].concat());
+        assert_eq!(output.code, 2, "{args:?}");
+        let report = parse_json(&output);
+        assert_eq!(report["code"], "FALLOW_INVALID_CLI_ARGUMENTS");
+        assert!(
+            report["message"]
+                .as_str()
                 .unwrap()
-                .len(),
-            1
+                .contains(&format!("Use `{replacement}`.")),
+            "{args:?} {report}"
         );
     }
-}
-
-#[test]
-fn unread_option_notices_follow_the_command_mode_and_respect_quiet() {
-    let dir = cycle_project();
-    let invoke = |line: &str| {
-        let mut cmd = crate::common::fallow_command();
-        cmd.arg("--root")
-            .arg(dir.path())
-            .args(["--no-cache", "--format", "json"])
-            .args(line.split_ascii_whitespace());
-        crate::common::execute_command(cmd).stderr
-    };
-    for (line, option, command) in [
-        ("--workspace app config", "--workspace", "config"),
-        (
-            "config show --resolved --explain",
-            "--explain",
-            "config show --resolved",
-        ),
-        (
-            "--explain audit --decisions --base HEAD",
-            "--explain",
-            "audit --decisions",
-        ),
-        (
-            "config rule-pack list --production",
-            "--production",
-            "config rule-pack list",
-        ),
-        (
-            "security survivors --candidates f --verdicts g --workspace app",
-            "--workspace",
-            "security survivors",
-        ),
-        (
-            "trace --dependency dep --explain",
-            "--explain",
-            "trace --dependency",
-        ),
-        ("--base=HEAD list --files", "--base", "list"),
-        (
-            "project info --workspace app",
-            "--workspace",
-            "project info",
-        ),
-        ("--type-aware security", "--type-aware", "security"),
-        ("dupes --no-type-aware", "--no-type-aware", "dupes"),
-        (
-            "audit --walkthrough --explain",
-            "--explain",
-            "audit --walkthrough",
-        ),
-        (
-            "dead-code --trace-file src/a.ts --workspace app",
-            "--workspace",
-            "dead-code --trace-file",
-        ),
-    ] {
-        let stderr = invoke(line);
-        let expected =
-            format!("warning: {option} has no effect on fallow {command}. Version 4 rejects it.");
-        assert_eq!(
-            stderr.lines().filter(|&line| line == expected).count(),
-            1,
-            "{line}: {stderr}"
-        );
-    }
-    for line in [
-        "config --resolved --production",
-        "config cache status --production",
-        "audit --base HEAD --explain",
-        "list --entry-weight --base HEAD",
-        "list --affected-tests --base HEAD --workspace app",
-        "inspect --symbol src/a.ts:a --no-type-aware",
-        "dead-code --baseline b.json",
-        "security --type-aware --quiet",
-        "dupes --ci --no-type-aware",
-        "audit --ci --base HEAD --no-package-baselines",
-    ] {
-        let stderr = invoke(line);
-        assert!(
-            !stderr.contains("Version 4 rejects it."),
-            "{line}: {stderr}"
-        );
-    }
-    check_closure_notices(invoke);
-}
-
-fn check_closure_notices(invoke: impl Fn(&str) -> String) {
-    let stderr = invoke(
-        "dead-code --impact-closure src/a.ts --ci --type-aware --baseline b.json --fail-on-baseline-growth",
-    );
-    assert!(!stderr.contains("Version 4 rejects it."), "{stderr}");
-    assert!(!stderr.contains("Version 4 rejects --baseline"), "{stderr}");
-    assert!(!stderr.contains("separate `fallow dead-code`"), "{stderr}");
-    assert!(
-        stderr.contains("Version 4 rejects --ci on fallow dead-code --impact-closure"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("--quiet"), "{stderr}");
-    let stderr = invoke(
-        "dead-code --impact-closure src/a.ts --baseline b.json --baseline-base HEAD --fail-on-baseline-growth",
-    );
-    for flag in ["--baseline", "--baseline-base", "--fail-on-baseline-growth"] {
-        assert!(
-            stderr.contains(&format!(
-                "warning: Version 4 rejects {flag} on fallow dead-code --impact-closure."
-            )),
-            "{stderr}"
-        );
-    }
-    assert!(
-        stderr.contains("separate `fallow dead-code` command"),
-        "{stderr}"
-    );
 }

@@ -19,6 +19,8 @@ struct SavedHealthReport {
     #[serde(default)]
     findings: Vec<SavedHealthFinding>,
     #[serde(default)]
+    threshold_findings: Vec<crate::InvalidThresholdOverrideFinding>,
+    #[serde(default)]
     summary: SavedHealthSummary,
     #[serde(default)]
     coverage_gaps: Option<SavedCoverageGaps>,
@@ -60,6 +62,8 @@ struct SavedHealthFinding {
     attribution: Option<crate::AuditFindingAttribution>,
     #[serde(default)]
     worsened_metrics: Vec<crate::WorsenedMetric>,
+    #[serde(flatten, default)]
+    audit_budget: Option<crate::AuditBudget>,
     #[serde(default)]
     gate_exemption: Option<crate::AuditGateExemption>,
     /// Carried through so a `report --from` re-render describes the finding
@@ -243,6 +247,7 @@ impl From<SavedHealthReport> for HealthReport {
     fn from(saved: SavedHealthReport) -> Self {
         Self {
             findings: saved.findings.into_iter().map(Into::into).collect(),
+            threshold_findings: saved.threshold_findings,
             summary: saved.summary.into(),
             coverage_gaps: saved.coverage_gaps.map(Into::into),
             runtime_coverage: saved.runtime_coverage.map(Into::into),
@@ -300,6 +305,7 @@ impl From<SavedHealthFinding> for HealthFinding {
             })
         });
         finding.worsened_metrics = saved.worsened_metrics;
+        finding.audit_budget = saved.audit_budget;
         finding.gate_exemption = saved.gate_exemption;
         finding
     }
@@ -411,6 +417,7 @@ impl From<SavedCoverageGapSummary> for CoverageGapSummary {
 impl From<SavedUntestedFile> for UntestedFileFinding {
     fn from(saved: SavedUntestedFile) -> Self {
         Self {
+            effective_severity: None,
             file: UntestedFile {
                 path: saved.path,
                 value_export_count: saved.value_export_count,
@@ -423,6 +430,7 @@ impl From<SavedUntestedFile> for UntestedFileFinding {
 impl From<SavedUntestedExport> for UntestedExportFinding {
     fn from(saved: SavedUntestedExport) -> Self {
         Self {
+            effective_severity: None,
             export: UntestedExport {
                 path: saved.path,
                 export_name: saved.export_name,

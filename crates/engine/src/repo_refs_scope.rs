@@ -97,7 +97,7 @@ impl MaterializationScope {
     /// A stable key of the materialized working set. Two snapshots of one
     /// commit hold the same files only when their keys are equal.
     fn key(&self) -> String {
-        let mut identity = String::from(SCOPE_RULES_VERSION);
+        let mut identity = format!("rules-{SCOPE_RULES_VERSION}");
         identity.push('\0');
         if let Some(prefix) = self.subdir_prefix.as_deref() {
             identity.push_str("subdir\0");
@@ -130,7 +130,7 @@ impl MaterializationScope {
 /// and binary-asset stubbing. A change to these rules changes the files of a
 /// snapshot with equal inputs, so it needs a new version, and the scope key
 /// then rebuilds old snapshots.
-const SCOPE_RULES_VERSION: &str = "rules-4";
+pub(super) const SCOPE_RULES_VERSION: u32 = 4001;
 
 /// A stable key of the files that [`create_detached_base_worktree`](super::create_detached_base_worktree)
 /// materializes for `repo_root`: the analysis subdirectory and the sparse

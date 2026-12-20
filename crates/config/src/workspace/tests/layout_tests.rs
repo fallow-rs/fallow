@@ -850,3 +850,29 @@ fn declared_member_with_a_lockfile_is_not_a_nested_project() {
     let paths: Vec<&Path> = nested.iter().map(|d| d.path.as_path()).collect();
     assert_eq!(paths, vec![dir.path().join("site").as_path()]);
 }
+
+/// Each file system has its own order for `read_dir`: by name hash, by
+/// creation, or by name. `apps/z` is before `apps-b`, which is not the order
+/// of the plain text.
+#[test]
+fn undeclared_workspaces_have_the_order_of_their_paths() {
+    let sorted = [
+        "alpha", "apps/a", "apps/z", "apps-b", "beta", "kappa", "mid", "omega", "zeta",
+    ];
+    let dir = tempfile::tempdir().expect("create temp dir");
+    write_package(dir.path(), r#"{"workspaces": ["packages/*"]}"#);
+    for name in [
+        "mid", "zeta", "apps/z", "apps-b", "alpha", "apps/a", "omega", "beta", "kappa",
+    ] {
+        write_package(&dir.path().join(name), r#"{"name": "package"}"#);
+    }
+
+    let mut undeclared = find_undeclared_workspaces(dir.path(), &[]);
+    sort_undeclared_workspaces(&mut undeclared);
+
+    let order: Vec<_> = undeclared
+        .iter()
+        .map(|entry| entry.path.strip_prefix(dir.path()).expect("below the root"))
+        .collect();
+    assert_eq!(order, sorted.map(Path::new));
+}

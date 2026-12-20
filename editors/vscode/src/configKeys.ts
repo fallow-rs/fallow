@@ -3,7 +3,7 @@ export const RESTART_CONFIG_KEYS = [
   "fallow.configPath",
   "fallow.allowRemoteExtends",
   "fallow.trace.server",
-  "fallow.issueTypes",
+  "fallow.rules",
   "fallow.changedSince",
   "fallow.packageBaselines",
   "fallow.duplication",
@@ -11,13 +11,7 @@ export const RESTART_CONFIG_KEYS = [
   // `fallow.production` is forwarded to the LSP via initializationOptions, which
   // the server only reads at startup, so a change must restart it (issue #1055).
   "fallow.production",
-  // `fallow.autoDownload` restarts so that enabling it can resolve + download a
-  // managed binary when none was found, and disabling it can fall back to a
-  // PATH/local binary. It re-runs `resolveBinaryPath`, which may pick a different
-  // binary than the running one. When an already-installed managed binary is the
-  // resolved choice either way, the restart re-resolves to the byte-identical
-  // path (a harmless no-op clearing of the Problems panel); a path-diffing guard
-  // would avoid that but adds complexity for a rare, low-cost case.
+  // Recheck PATH and the managed installation when download policy changes.
   "fallow.autoDownload",
 ] as const;
 
@@ -26,11 +20,11 @@ export const REANALYSIS_CONFIG_KEYS = [
   "fallow.allowRemoteExtends",
   "fallow.production",
   "fallow.duplication",
-  "fallow.issueTypes",
+  "fallow.rules",
   "fallow.changedSince",
   "fallow.packageBaselines",
   "fallow.typeAware",
-  // A pinned workspace-scope change re-runs the dead-code/dupes sidebar + status
+  // A pinned workspace-scope change re-runs the dead-code/duplication sidebar + status
   // bar so they reflect the new scope. Deliberately NOT in RESTART_CONFIG_KEYS:
   // the LSP is not workspace-scoped, so a workspace change must not restart it.
   "fallow.workspace",

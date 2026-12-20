@@ -24,16 +24,16 @@ fn check_with(extra: &str) -> (i32, String) {
         ".fallowrc.json",
         &format!(r#"{{ "entry": ["src/main.ts"], {extra} }}"#),
     );
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     (output.code, output.stderr)
 }
 
 #[test]
 fn an_unknown_key_in_a_config_section_exits_2() {
     let cases = [
-        (r#""duplicates": { "minToken": 10 }"#, "minToken"),
+        (r#""duplication": { "minToken": 10 }"#, "minToken"),
         (
-            r#""duplicates": { "normalization": { "ignoreIdentifier": true } }"#,
+            r#""duplication": { "normalization": { "ignoreIdentifier": true } }"#,
             "ignoreIdentifier",
         ),
         (r#""flags": { "envPrefix": ["FF_"] }"#, "envPrefix"),
@@ -66,7 +66,7 @@ fn an_unknown_key_in_a_config_section_exits_2() {
 #[test]
 fn the_known_keys_of_the_config_sections_still_load() {
     let (code, stderr) = check_with(
-        r#""duplicates": {
+        r#""duplication": {
       "enabled": true, "minTokens": 50, "minLines": 5,
       "normalization": { "ignoreIdentifiers": false, "ignoreStringValues": false,
         "ignoreNumericValues": false, "consistentIdentifiers": false }
@@ -79,7 +79,7 @@ fn the_known_keys_of_the_config_sections_still_load() {
     "resolve": { "conditions": ["worker"] },
     "ignoreExportsUsedInFile": { "type": true, "interface": false },
     "fix": { "catalog": { "deletePrecedingComments": "never" } },
-    "audit": { "gate": "all", "deadCode": true, "health": true, "dupes": true }"#,
+    "audit": { "gate": "all", "deadCode": true, "health": true, "duplication": true }"#,
     );
     assert_eq!(code, 0, "{stderr}");
     assert!(!stderr.contains("unknown field"), "{stderr}");
@@ -88,7 +88,7 @@ fn the_known_keys_of_the_config_sections_still_load() {
 #[test]
 fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
     let cases = [
-        (r#""duplicates": { "minToken": 10 }"#, "minTokens"),
+        (r#""duplication": { "minToken": 10 }"#, "minTokens"),
         (r#""audit": { "gates": "all" }"#, "gate"),
         (
             r#""boundaries": { "zones": [{ "name": "a", "patterns": ["src/**"], "publicFile": [] }] }"#,
@@ -102,10 +102,9 @@ fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
         ),
         // The error lists one valid key as "`a`".
         (r#""fix": { "catalogs": {} }"#, "catalog"),
-        (r#""regression": { "baselin": {} }"#, "baseline"),
         (r#""resolve": { "condition": ["worker"] }"#, "conditions"),
         // A key that differs in case only.
-        (r#""duplicates": { "mintokens": 10 }"#, "minTokens"),
+        (r#""duplication": { "mintokens": 10 }"#, "minTokens"),
     ];
     for (extra, known) in cases {
         let (code, stderr) = check_with(extra);
@@ -118,11 +117,11 @@ fn an_unknown_key_close_to_a_known_key_names_the_known_key() {
 }
 
 #[test]
-fn an_unknown_key_in_the_regression_baseline_still_loads() {
-    // A newer fallow can write a count that this version does not know.
+fn embedded_regression_counts_require_migration() {
     let (code, stderr) =
-        check_with(r#""regression": { "baseline": { "totalIssues": 0, "aNewCount": 0 } }"#);
-    assert_eq!(code, 0, "{stderr}");
+        check_with(r#""regression": { "baseline": { "totalFindings": 0, "aNewCount": 0 } }"#);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("--regression-baseline"), "{stderr}");
 }
 
 /// Run `check` in a project with the config file `name` set to `body`, and
@@ -133,7 +132,7 @@ fn check_with_file(name: &str, body: &str) -> (i32, String) {
     write(root, "package.json", r#"{ "name": "unknown-keys" }"#);
     write(root, "src/main.ts", "export const a = 1;\n");
     write(root, name, body);
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     (output.code, output.stderr)
 }
 
@@ -141,7 +140,7 @@ fn check_with_file(name: &str, body: &str) -> (i32, String) {
 fn an_unknown_key_in_fallow_toml_exits_2_with_a_suggestion() {
     let (code, stderr) = check_with_file(
         "fallow.toml",
-        "entry = [\"src/main.ts\"]\n\n[duplicates]\nminToken = 10\n",
+        "entry = [\"src/main.ts\"]\n\n[duplication]\nminToken = 10\n",
     );
     assert_eq!(code, 2, "{stderr}");
     assert!(
@@ -173,14 +172,14 @@ fn an_unknown_key_in_an_extended_config_names_that_file() {
     write(
         root,
         "config/base.json",
-        r#"{ "duplicates": { "minToken": 10 } }"#,
+        r#"{ "duplication": { "minToken": 10 } }"#,
     );
     write(
         root,
         ".fallowrc.json",
         r#"{ "extends": ["./config/base.json"], "entry": ["src/main.ts"] }"#,
     );
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output.stderr.contains("unknown field `minToken`"),

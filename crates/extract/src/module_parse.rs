@@ -13,19 +13,8 @@ use fallow_types::extract::FlagPatterns;
 pub struct ExtractionOptions<'a> {
     pub flag_patterns: &'a FlagPatterns,
     pub mode: fallow_types::shared_state::ExtractionMode,
-    /// Collect the call facts (`ModuleInfo::function_contracts`). A run
-    /// whose rules do not read them leaves this off, and each module then
-    /// has `function_contracts: None`.
-    pub call_facts: bool,
-    /// Walk the program for feature flags (`ModuleInfo::flag_uses` and
-    /// `ModuleInfo::flag_registry_facts`). Off gives no flag facts.
-    pub flags: bool,
-    /// Collect the component contracts (`ModuleInfo::component_contracts`).
-    /// Off gives `component_contracts: None`.
-    pub component_contracts: bool,
-    /// Capture the security facts (`ModuleInfo::security_sinks` and the
-    /// related fields). Off gives empty security facts.
-    pub security: bool,
+    /// Flags for this request.
+    pub needs: crate::ParseNeeds,
     /// A reader of the JavaScript or TypeScript program of the parse.
     pub observer: Option<&'a dyn crate::ProgramObserver>,
 }
@@ -34,9 +23,9 @@ impl ExtractionOptions<'_> {
     pub const fn gates(&self) -> ExtractionGates {
         ExtractionGates {
             mode: self.mode,
-            call_facts: self.call_facts,
-            component_contracts: self.component_contracts,
-            security: self.security,
+            call_facts: self.needs.contains(crate::ParseNeeds::CALL_FACTS),
+            component_contracts: self.needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS),
+            security: self.needs.contains(crate::ParseNeeds::SECURITY),
         }
     }
 }
@@ -110,10 +99,7 @@ pub fn parse_source_to_module_with_flags(
         &ExtractionOptions {
             flag_patterns,
             mode: fallow_types::shared_state::ExtractionMode::Standard,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
+            needs: crate::ParseNeeds::ALL,
             observer: None,
         },
     )
@@ -141,16 +127,19 @@ pub fn parse_source_without_bom(
         need_complexity,
         options,
     );
-    if !options.call_facts {
+    if !options.needs.contains(crate::ParseNeeds::CALL_FACTS) {
         // The visitor and the HTML host mark call facts outside the gated
         // collection, so an empty marker must not reach a run without them.
         module.function_contracts = None;
     }
-    if !options.component_contracts {
+    if !options
+        .needs
+        .contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
+    {
         // The HTML host collects its template contracts outside the gate.
         module.component_contracts = None;
     }
-    if !options.security {
+    if !options.needs.contains(crate::ParseNeeds::SECURITY) {
         // Template expressions and HTML inline scripts capture sinks with an
         // extractor that does not read the gate.
         clear_security_facts(&mut module);
@@ -216,10 +205,7 @@ pub fn parse_source_to_module_with_mode(
         &ExtractionOptions {
             flag_patterns: &FlagPatterns::default(),
             mode,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
+            needs: crate::ParseNeeds::ALL,
             observer: None,
         },
     )

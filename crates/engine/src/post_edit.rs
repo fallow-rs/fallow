@@ -323,13 +323,15 @@ impl SourceFacts {
             .collect()
     }
 
-    /// Check `edits` of `source`, the text that these facts describe. See
-    /// [`check_edits`].
+    /// Check each edit against these source facts. The caller specifies
+    /// which exported names the edits can remove.
     ///
     /// # Errors
     ///
-    /// The first violation that the check finds.
-    pub fn check_edits(
+    /// Return the first violation. Invalid or overlapping byte ranges and
+    /// invalid syntax cause the parse check to fail.
+    #[cfg(test)]
+    pub(crate) fn check_edits(
         &self,
         path: &Path,
         source: &str,
@@ -340,7 +342,7 @@ impl SourceFacts {
             .map(|_| ())
     }
 
-    /// Check `edits` as [`Self::check_edits`] does. When the edits remove
+    /// Check the edits against the original source facts. When the edits remove
     /// the last `import` or `export` statement of a module, also return the
     /// edit that appends `export {};`, so that the file stays a module
     /// (issue #6706).
@@ -414,18 +416,8 @@ pub(crate) fn checks_file(path: &Path) -> bool {
     script_blocks(path, "").is_some()
 }
 
-/// Check the edit of one file: `edits` applied to `source`, the text of the
-/// file at `path`. `removable` tells which exported names the edit may
-/// remove. The language server and the CI review comments call this check
-/// before they offer an edit. `fallow fix` runs the same check over all the
-/// files that it edits.
-///
-/// # Errors
-///
-/// The first violation that the check finds. An edit list with overlapping
-/// or invalid ranges, or a `source` that does not parse, gives
-/// [`PostEditViolation::DoesNotParse`].
-pub fn check_edits(
+#[cfg(test)]
+pub(crate) fn check_edits(
     path: &Path,
     source: &str,
     edits: &[SpanEdit],

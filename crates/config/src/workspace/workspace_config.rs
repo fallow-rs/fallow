@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WorkspaceConfig {
     /// Extra workspace package globs in addition to those declared in the root
-    /// `package.json` or workspace manifest. Also accepts the alias `packages`.
-    #[serde(default, alias = "packages")]
+    /// `package.json` or workspace manifest.
+    #[serde(default)]
     pub patterns: Vec<String>,
     /// Map of workspace roots to Git refs for per-workspace changed-file
     /// scoping. Keys are workspace paths relative to the project root, as
-    /// printed by `fallow list --workspaces`.
+    /// printed by `fallow project workspaces`.
     ///
-    /// Applies to `check`, `dead-code`, `dupes`, and editor diagnostics;
+    /// Applies to `dead-code`, `duplication`, and editor diagnostics;
     /// `health`, `security`, and `audit` ignore it. A global `--changed-since`
     /// flag takes precedence, and unlisted workspaces and root files stay in
     /// full scope.
@@ -30,7 +30,7 @@ pub struct WorkspaceConfig {
     )]
     pub changed_since: BTreeMap<String, String>,
     /// Per-workspace overrides keyed by workspace root (as printed by
-    /// `fallow list --workspaces`) or a path glob such as `packages/*`. A
+    /// `fallow project workspaces`) or a path glob such as `packages/*`. A
     /// single `*` matches within one path segment.
     ///
     /// Each entry can set `ignoreDependencies`, `includeEntryExports` and
@@ -58,8 +58,8 @@ pub struct WorkspaceConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct WorkspaceSettings {
-    /// Package names or globs ignored by `unused-dependencies` and
-    /// `unlisted-dependencies` in the matched workspaces, in addition to the
+    /// Package names or globs ignored by `unused-dependency` and
+    /// `unlisted-dependency` in the matched workspaces, in addition to the
     /// global `ignoreDependencies`. Uses the same syntax as the global
     /// `ignoreDependencies`.
     ///

@@ -6,7 +6,7 @@ name: Protocol parity
 # sidecar release, every user running `fallow health --runtime-coverage`
 # after the next fallow release would hit a wire-contract break.
 #
-# The runtime handshake at crates/cli/src/health/coverage.rs only checks
+# The runtime handshake at crates/coverage-runner/src/health/coverage.rs only checks
 # protocol major, so minor drift escapes. This workflow closes that gap.
 #
 # Protocol is pre-1.0 (0.x.y), so the semver policy is: major bumps are
@@ -25,13 +25,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "crates/cli/Cargo.toml"
+      - "crates/coverage-runner/Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/protocol-parity.yml"
   pull_request:
     branches: [main]
     paths:
-      - "crates/cli/Cargo.toml"
+      - "crates/coverage-runner/Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/protocol-parity.yml"
   # Daily 07:15 UTC: catches drift from the OTHER side (a sidecar release

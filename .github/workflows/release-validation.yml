@@ -14,8 +14,19 @@ name: Release Validation
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      ledger:
+        description: Run only the size job and upload both measurements
+        type: boolean
+        default: false
+      check_size:
+        description: Check only the committed CLI size budgets
+        type: boolean
+        default: false
   schedule:
     - cron: '0 5 * * 1'
+    # On the other six days only the size job runs.
+    - cron: '0 5 * * 0,2-6'
 
 permissions: {}
 
@@ -30,11 +41,187 @@ env:
   GIT_CONFIG_VALUE_1: '0'
 
 jobs:
+  binary-size-build:
+    name: CLI size ${{ matrix.build }} ${{ matrix.branch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [minimal, default]
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch || github.sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-unknown-linux-musl
+          cache-key: binary-size-${{ matrix.build }}
+          save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install size tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools binutils time
+          cargo install cargo-bloat --version 0.12.1 --locked
+
+      # Fat LTO with full debug information can exceed runner memory.
+      - name: Add swap for the linker
+        run: |
+          sudo fallocate -l 20G /swap-ledger
+          sudo chmod 600 /swap-ledger
+          sudo mkswap /swap-ledger
+          sudo swapon /swap-ledger
+
+      - name: Measure one CLI build
+        env:
+          CARGO_HOME: /tmp/ledger-cargo
+          BUILD: ${{ matrix.build }}
+        run: |
+          df -h .
+          free -h
+          # Keep the Actions runner outside the compiler memory limit.
+          group=/sys/fs/cgroup/fallow-ledger
+          sudo mkdir "$group"
+          echo 12G | sudo tee "$group/memory.max"
+          sample() {
+            df -B1 --output=used,avail . | tail -1 >> "$RUNNER_TEMP/usage"
+            tail -1 "$RUNNER_TEMP/usage"
+            free -m
+            grep . "$group"/{io,memory}.pressure
+            grep . "$group"/memory.{current,peak,swap.current,events}
+          }
+          finish() {
+            kill "$monitor"
+            sample
+            awk 'NR == 1 {start=$1} $1 > peak {peak=$1} END {print "Peak disk growth (bytes):", peak-start}' "$RUNNER_TEMP/usage"
+            df -h .
+          }
+          sample
+          while sleep 30; do sample; done &
+          monitor=$!
+          trap finish EXIT
+          kills() {
+            awk '$1 == "oom_kill" {print $2}' "$group/memory.events"
+          }
+          before=$(kills)
+          for attempt in 1 2; do
+            status=0
+            (
+              pid=$BASHPID
+              echo "$pid" | sudo tee "$group/cgroup.procs" || exit 1
+              exec nice -n 10 ionice -c 2 -n 7 /usr/bin/time -v node scripts/binary-size-ledger.mjs --measure "$BUILD"
+            ) || status=$?
+            if (( status == 0 )); then break; fi
+            sample
+            # Cargo can report a killed compiler as an ordinary build error.
+            if (( attempt == 2 || $(kills) <= before )); then exit "$status"; fi
+            echo "::warning::The kernel killed a build process for lack of memory. Retry once."
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-${{ matrix.branch || 'head' }}-${{ matrix.build }}
+          path: ${{ matrix.build }}.json
+          if-no-files-found: error
+          retention-days: 3
+
+  binary-size:
+    name: CLI size (Linux x86_64 musl) ${{ matrix.branch }}
+    needs: binary-size-build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check that both builds finished
+        if: github.event_name != 'schedule' && needs.binary-size-build.result != 'success'
+        run: |
+          echo "::error::CLI size measurement did not complete. Check the build jobs."
+          exit 1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: cli-${{ matrix.branch || 'head' }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/parts
+
+      - name: Check both measurement files
+        run: |
+          for build in minimal default; do
+            if ! test -s "$RUNNER_TEMP/parts/$build.json"; then
+              echo "::error::CLI size measurement did not complete. Missing $build.json."
+              exit 1
+            fi
+          done
+
+      # The branch can move while the two links run.
+      - name: Select the measured revision for scheduled reports
+        id: revision
+        if: github.event_name == 'schedule'
+        run: |
+          sha=$(jq -er '.source.commit' "$RUNNER_TEMP/parts/minimal.json")
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.revision.outputs.sha || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Combine minimal and default CLI measurements
+        env:
+          LEDGER: ${{ inputs.ledger }}
+        run: |
+          if [[ "$LEDGER" == true ]]; then
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --write --update-budgets
+          elif [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --report-only
+          else
+            node scripts/binary-size-ledger.mjs --from "$RUNNER_TEMP/parts" --check
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.ledger
+        with:
+          name: binary-size
+          path: benchmarks/ledger/binary-size.json
+          if-no-files-found: error
+
   windows-verify:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Windows correctness and lifecycle
     runs-on: windows-latest
-    # The job takes about 75 minutes on a hosted Windows runner.
-    timeout-minutes: 110
+    # On a hosted Windows runner the job takes about 60 minutes with a warm
+    # Rust cache and about 110 minutes without one. Only a run on `main` saves
+    # the cache, so a run on another branch can start without it.
+    timeout-minutes: 150
     permissions:
       contents: read
     steps:
@@ -64,13 +251,18 @@ jobs:
       - name: Test Windows child-process wiring
         run: node --test tools/type-aware-sidecar/test/windows-child-process.test.mjs
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       # Without --no-fail-fast, cargo stops at the first failing test binary,
       # so one Windows failure hides the failures in later binaries.
       - name: Run workspace tests
         run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
 
       - name: Run runtime-coverage integration tests
-        run: cargo test -p fallow-cli --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Run schema drift gate
         run: cargo test -p fallow-cli --features schema-emit --bin fallow-schema-emit
@@ -139,6 +331,7 @@ jobs:
   # TypeScript platform package in their contract paths, and the tracked
   # evidence comes from macOS arm64, so the job runs there.
   type-aware-corpus:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Type-aware corpus evidence
     runs-on: macos-15
     timeout-minutes: 90
@@ -187,9 +380,11 @@ jobs:
   # bug cannot ship. Example: a hard-coded open flag that is O_NOFOLLOW only on
   # x86-64 Linux (#3539).
   arm64-verify:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: arm64 correctness (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The macOS job takes about 75 minutes on a hosted runner.
+    # The macOS job takes about 55 minutes on a hosted runner, with or without
+    # a warm Rust cache.
     timeout-minutes: 110
     permissions:
       contents: read
@@ -214,12 +409,17 @@ jobs:
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
 
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
       # Without --no-fail-fast, cargo stops at the first failing test binary.
       - name: Run workspace tests
         run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
 
       - name: Run runtime-coverage integration tests
-        run: cargo test -p fallow-cli --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Install NAPI package dependencies
         run: cd crates/napi && npm ci --omit=optional --ignore-scripts
@@ -234,6 +434,7 @@ jobs:
         run: git diff --exit-code
 
   vscode-package-targets:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Package VS Code target artifacts
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -264,6 +465,7 @@ jobs:
           path: ${{ runner.temp }}/fallow-vscode-targets
 
   vscode-target-host:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: VS Code target host (${{ matrix.target }})
     needs: vscode-package-targets
     runs-on: ${{ matrix.os }}
@@ -368,6 +570,7 @@ jobs:
         run: pnpm --dir editors/vscode run test:integration:real
 
   zed-verify:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Zed verification (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -398,6 +601,7 @@ jobs:
   # dispatch before a version bump, and release.yml (which calls this
   # workflow) fails before any publication job starts.
   similar-code-audit:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Similar-code sidecar dependency audit
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -435,6 +639,8 @@ jobs:
   heavy-runner:
     name: Select drift runner
     if: >-
+      github.event.schedule != '0 5 * * 0,2-6' &&
+      github.event.inputs.ledger != 'true' && github.event.inputs.check_size != 'true' &&
       vars.BLACKSMITH_HEAVY_ALLOCATION != '' &&
       github.repository == 'fallow-rs/fallow' && github.run_attempt == 1 &&
       github.actor != 'dependabot[bot]' &&
@@ -475,9 +681,11 @@ jobs:
   drift-full:
     name: Drift harness (full run)
     needs: heavy-runner
-    if: always() && !cancelled()
+    if: always() && !cancelled() && (github.event_name != 'workflow_dispatch' || (!inputs.ledger && !inputs.check_size)) && (github.event_name != 'schedule' || github.event.schedule != '0 5 * * 0,2-6')
     runs-on: ${{ github.run_attempt == 1 && needs['heavy-runner'].result == 'success' && needs['heavy-runner'].outputs.runner == 'blacksmith-4vcpu-ubuntu-2404' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-26.04' }}
-    timeout-minutes: 90
+    # A green run on a hosted runner took 74 minutes with a warm Rust cache.
+    # `scripts/select-heavy-runner.mjs` reserves credits for this limit.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -504,6 +712,7 @@ jobs:
         run: cargo test -p fallow-cli --test drift -- --include-ignored
 
   check-codegen:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Check codegen drift
     runs-on: ubuntu-26.04
     permissions:

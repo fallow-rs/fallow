@@ -3,7 +3,7 @@ use std::path::Path;
 use ls_types::{CodeLens, Command, Position, Range, Uri};
 use serde::Serialize;
 
-use fallow_api::{
+use crate::editor::{
     EditorAnalysisResults as AnalysisResults,
     EditorInlineComplexityExceeded as InlineComplexityExceeded,
     EditorInlineComplexityFinding as InlineComplexityFinding,
@@ -114,7 +114,7 @@ fn react_component_code_lenses(
 }
 
 fn react_component_code_lens(
-    intel: &fallow_api::editor_results::ReactComponentIntel,
+    intel: &crate::editor::editor_results::ReactComponentIntel,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
     let position = Position {
@@ -145,7 +145,9 @@ fn react_component_code_lens(
 /// honored (`1 prop`, `1 parent`). A component with no render sites, no props,
 /// and no hooks falls back to a bare `component` label so the lens is never
 /// empty.
-fn react_component_lens_title(intel: &fallow_api::editor_results::ReactComponentIntel) -> String {
+fn react_component_lens_title(
+    intel: &crate::editor::editor_results::ReactComponentIntel,
+) -> String {
     let mut segments: Vec<String> = Vec::new();
 
     if intel.render_sites > 0 {
@@ -172,7 +174,9 @@ fn react_component_lens_title(intel: &fallow_api::editor_results::ReactComponent
 /// Shared with the hover summary (`crate::hover::react_component_summary`) so
 /// the lens title and the hover line cannot describe the same
 /// `ReactComponentIntel` differently.
-pub fn react_hook_segment(hooks: &fallow_api::editor_results::ReactHookSummary) -> Option<String> {
+pub fn react_hook_segment(
+    hooks: &crate::editor::editor_results::ReactHookSummary,
+) -> Option<String> {
     let total = u32::from(hooks.state)
         + u32::from(hooks.effect)
         + u32::from(hooks.memo)
@@ -233,7 +237,7 @@ fn export_usage_code_lenses(
 }
 
 fn export_usage_code_lens(
-    usage: &fallow_api::editor_results::ExportUsage,
+    usage: &crate::editor::editor_results::ExportUsage,
     document_uri: &Uri,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
@@ -274,7 +278,7 @@ fn export_usage_code_lens(
 }
 
 fn reference_location_payload(
-    loc: &fallow_api::editor_results::ReferenceLocation,
+    loc: &crate::editor::editor_results::ReferenceLocation,
     mapper: &mut PositionMapper,
 ) -> Option<ReferenceLocationPayload> {
     let uri = Uri::from_file_path(&loc.path)?;
@@ -369,7 +373,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         ExportUsage, ReactComponentIntel, ReactHookSummary, ReactPropIntel, ReferenceLocation,
     };
 

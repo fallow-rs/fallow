@@ -58,6 +58,7 @@ struct PushSinkArgInput<'site, 'ast> {
 }
 
 /// Opaque parameter sink bindings collected before pushing a function scope.
+#[derive(Default)]
 pub(in crate::visitor) struct ParameterSinkBindings(FxHashMap<String, SinkBinding>);
 
 /// What a local binding holds, when that value changes the meaning of a sink.
@@ -74,9 +75,7 @@ enum SinkBinding {
     NodeModuleMember(String),
     /// A `<script>` element (`document.createElement("script")`).
     ScriptElement,
-    /// A local function with a shallow-safe body or a pure scalar-typed
-    /// callback parameter whose call cannot reach a library sink of the same
-    /// name.
+    /// A shallow-safe function or scalar callback that shadows a library sink.
     InertFunction {
         used_globals: local_callees::InertGlobals,
         from_type_annotation: bool,
@@ -861,7 +860,10 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn capture_security_call_sites(&mut self, expr: &CallExpression<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         self.capture_redos_regex_sink(expr);
@@ -1124,7 +1126,10 @@ impl ModuleInfoExtractor {
     /// `NewExpression`, so the visitor calls this hook apart from the call
     /// hook. Both read the same [`CanonicalCall`].
     pub(super) fn capture_new_expression_sink(&mut self, expr: &NewExpression<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let Some(call) =
@@ -1184,7 +1189,10 @@ impl ModuleInfoExtractor {
         expr: &Expression<'_>,
         span: Span,
     ) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         if !is_token_like_security_name(context_name)
@@ -1221,7 +1229,10 @@ impl ModuleInfoExtractor {
         expr: &Expression<'_>,
         span: Span,
     ) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let Some(value) = static_string_literal_value(expr) else {
@@ -1259,7 +1270,10 @@ impl ModuleInfoExtractor {
     /// security signal. A target whose object cannot be flattened increments
     /// the blind-spot counter.
     pub(super) fn capture_member_assign_sink(&mut self, expr: &AssignmentExpression<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let callee_path = match &expr.left {
@@ -1424,9 +1438,7 @@ impl ModuleInfoExtractor {
     /// Open the alias frames that match a new `nested_declaration_stack`
     /// frame: the `require` aliases and the code-exec aliases.
     pub(super) fn push_scoped_alias_frames(&mut self) {
-        self.push_scoped_alias_frames_with_sink_bindings(ParameterSinkBindings(
-            FxHashMap::default(),
-        ));
+        self.push_scoped_alias_frames_with_sink_bindings(ParameterSinkBindings::default());
     }
 
     pub(super) fn push_scoped_alias_frames_with_sink_bindings(
@@ -1434,14 +1446,20 @@ impl ModuleInfoExtractor {
         bindings: ParameterSinkBindings,
     ) {
         self.scoped_require_aliases.push(FxHashMap::default());
-        if !self.skip_security {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             self.sink_aliases.scoped_bindings.push(bindings.0);
         }
     }
 
     pub(super) fn pop_scoped_alias_frames(&mut self) {
         self.scoped_require_aliases.pop();
-        if !self.skip_security {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             self.sink_aliases.scoped_bindings.pop();
         }
     }
@@ -1511,7 +1529,10 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn record_sink_alias_bindings(&mut self, name: &str, init: &Expression<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let binding = self.sink_binding_of_value(name, init);
@@ -1528,7 +1549,10 @@ impl ModuleInfoExtractor {
         pattern: &ObjectPattern<'_>,
         init: &Expression<'_>,
     ) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let module = self.node_binding_module_of_require(init).or_else(|| {
@@ -1560,7 +1584,10 @@ impl ModuleInfoExtractor {
     /// Record a named ES import of a Node.js built-in module
     /// (`import { runInContext as run } from "node:vm"`).
     pub(super) fn record_import_sink_binding(&mut self, source: &str, imported: &str, local: &str) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         if let Some(module) = node_binding_module(source) {
@@ -1586,7 +1613,10 @@ impl ModuleInfoExtractor {
         local: &str,
         is_type_only: bool,
     ) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         self.record_dompurify_import_binding(source, local, is_type_only);
@@ -1609,7 +1639,11 @@ impl ModuleInfoExtractor {
     /// frame that declares the name, or at module scope for an undeclared
     /// name.
     pub(super) fn record_sink_assignment_binding(&mut self, name: &str, value: &Expression<'_>) {
-        if self.skip_security || self.namespace_depth > 0 {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+            || self.namespace_depth > 0
+        {
             return;
         }
         let binding = self.sink_binding_of_value(name, value);
@@ -1793,7 +1827,10 @@ impl ModuleInfoExtractor {
     /// Capture a tagged-template sink site (e.g. ``sql`...${x}...` ``). Only
     /// templates with at least one substitution are captured.
     pub(super) fn capture_tagged_template_sink(&mut self, expr: &TaggedTemplateExpression<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         if expr.quasi.expressions.is_empty() {
@@ -1838,7 +1875,10 @@ impl ModuleInfoExtractor {
     /// value are captured; the empty `{}` form yields no expression and is
     /// skipped without an explicit arm.
     pub(super) fn capture_jsx_attr_sink(&mut self, attr: &JSXAttribute<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         let JSXAttributeName::Identifier(name) = &attr.name else {
@@ -1859,7 +1899,10 @@ impl ModuleInfoExtractor {
     /// (`<div {...{ dangerouslySetInnerHTML: x }} />`) or a local bound to one
     /// (`<div {...props} />`). The spread is the same as writing the props.
     pub(super) fn capture_jsx_spread_sink(&mut self, spread: &JSXSpreadAttribute<'_>) {
-        if self.skip_security {
+        if self
+            .flags
+            .contains(crate::visitor::VisitorFlags::SKIP_SECURITY)
+        {
             return;
         }
         match unwrap_parens(&spread.argument) {

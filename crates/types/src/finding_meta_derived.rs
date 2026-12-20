@@ -1,0 +1,35 @@
+//! Name lists derived from the finding metadata.
+
+use super::*;
+
+pub(super) fn known_finding_kind_names_from_meta() -> Vec<&'static str> {
+    RULES.iter().map(|meta| meta.code).collect()
+}
+
+pub(super) fn dead_code_filter_flags_from_meta() -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    for meta in &RULES {
+        if let Some(flag) = meta.selector.and_then(crate::rules::Selector::filter_flag) {
+            push_unique(&mut flags, flag);
+        }
+    }
+    flags
+}
+
+pub(super) fn mcp_rule_flags_from_meta() -> Vec<(&'static str, &'static str)> {
+    RULES.iter().filter_map(|meta| meta.mcp_pair()).collect()
+}
+
+pub(super) fn codeclimate_result_codes_from_meta() -> Vec<&'static str> {
+    FINDING_RESULT_META
+        .iter()
+        .filter(|meta| meta.counts_in_total)
+        .map(|meta| meta.code)
+        .collect()
+}
+
+fn push_unique<T: Copy + PartialEq>(items: &mut Vec<T>, item: T) {
+    if !items.contains(&item) {
+        items.push(item);
+    }
+}

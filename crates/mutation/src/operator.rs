@@ -9,7 +9,9 @@ use serde::Serialize;
 /// signal and drops redundant ones. The other operators of [`Operator::ALL`]
 /// are opt-in: they make more mutants, many of them equivalent or killed by
 /// any test, so they run only when a run names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum Operator {
     /// `+` and `-` swap, `*` and `/` swap, `%` becomes `*`. The compound
@@ -86,6 +88,17 @@ pub enum Operator {
     Authored,
 }
 
+/// How the scheduler selects and scores a mutant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutantPolicy {
+    /// Apply sampling, limits, static filtering and scoring.
+    Standard,
+    /// Only the static filter applies.
+    RevertedChange,
+    /// Always run an authored edit outside the score.
+    Authored,
+}
+
 /// Priority tier of a mutant for execution ranking and task review.
 /// Lower tiers run and appear first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -105,6 +118,15 @@ pub enum OperatorTier {
 }
 
 impl Operator {
+    /// The rules for planning, execution and scoring.
+    pub const fn policy(self) -> MutantPolicy {
+        match self {
+            Self::Authored => MutantPolicy::Authored,
+            Self::RevertedChange => MutantPolicy::RevertedChange,
+            _ => MutantPolicy::Standard,
+        }
+    }
+
     /// The priority tier of the operator without call-site context.
     pub const fn priority_tier(self) -> OperatorTier {
         match self {

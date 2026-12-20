@@ -8,15 +8,11 @@ import type {
   AuditWorsened,
   DiagnosticSeveritySetting,
   DuplicationMode,
-  IssueTypeConfig,
+  RuleConfig,
   TraceLevel,
 } from "./types.js";
 import { getDiagnosticCategories } from "./diagnosticFilter.js";
-import {
-  ISSUE_TYPE_ALIASES,
-  ISSUE_TYPE_DEFAULTS,
-  type IssueTypeKey,
-} from "./generated/issue-types.js";
+import { RULE_DEFAULTS, type RuleKey } from "./generated/rules.js";
 
 const SECTION = "fallow";
 
@@ -85,16 +81,17 @@ export const getResolvedConfigPath = (workspaceRootOverride?: string): string =>
 
 export const getAutoDownload = (): boolean => getConfig().get<boolean>("autoDownload", true);
 
-const isIssueTypeKey = (value: string): value is IssueTypeKey =>
-  Object.hasOwn(ISSUE_TYPE_DEFAULTS, value);
+const isRuleKey = (value: string): value is RuleKey => Object.hasOwn(RULE_DEFAULTS, value);
 
-export const getIssueTypes = (): IssueTypeConfig => {
-  const configured = getConfig().get<Record<string, boolean>>("issueTypes", {});
-  const normalized: Record<IssueTypeKey, boolean> = { ...ISSUE_TYPE_DEFAULTS };
+export const getRules = (): RuleConfig => {
+  if (getConfig().get("issueTypes") !== undefined) {
+    throw new TypeError("Use fallow.rules instead of fallow.issueTypes.");
+  }
+  const configured = getConfig().get<Record<string, boolean>>("rules", {});
+  const normalized: Record<RuleKey, boolean> = { ...RULE_DEFAULTS };
   for (const [key, enabled] of Object.entries(configured)) {
-    const canonical = isIssueTypeKey(key) ? key : ISSUE_TYPE_ALIASES[key];
-    if (canonical !== undefined) {
-      normalized[canonical] = enabled;
+    if (isRuleKey(key)) {
+      normalized[key] = enabled;
     }
   }
   return normalized;
@@ -112,6 +109,9 @@ export const getDuplicationMinLinesOverride = (): number | undefined => {
 };
 
 const DUPLICATION_MODES: ReadonlySet<string> = new Set<DuplicationMode>([
+  "exact",
+  "structural",
+  "loose",
   "strict",
   "mild",
   "weak",
@@ -120,11 +120,7 @@ const DUPLICATION_MODES: ReadonlySet<string> = new Set<DuplicationMode>([
 
 export const getDuplicationModeOverride = (): DuplicationMode | undefined => {
   const value = getConfiguredValue<DuplicationMode>("duplication.mode");
-  // A hand-edited settings.json can hold any string. An unknown value would be
-  // forwarded as `--dupes-mode <bad>`, which the CLI rejects; `--dupes-mode` is
-  // not version-gated, so planDegradation rethrows and the WHOLE analysis run
-  // fails instead of degrading. Drop invalid input and fall back to the CLI
-  // default rather than poisoning the run.
+  // A hand-edited settings.json can contain a mode the server cannot use.
   return value !== undefined && DUPLICATION_MODES.has(value) ? value : undefined;
 };
 

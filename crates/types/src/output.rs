@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Current per-instance flips:
 ///
-/// - `remove-catalog-entry` (`unused-catalog-entries`): `true` only when the
+/// - `remove-catalog-entry` (`unused-catalog-entry`): `true` only when the
 ///   finding's `hardcoded_consumers` array is empty and the source is
 ///   `pnpm-workspace.yaml`. When a workspace package still pins a hardcoded
 ///   version of the same package, `fallow fix` skips the entry to avoid
@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 ///   not remove a dependency that another workspace imports). On findings
 ///   without cross-workspace consumers the action stays `remove-dependency`
 ///   with `auto_fixable: true`.
-/// - `add-to-config` for `ignoreExports` (`duplicate-exports`): `true` when
+/// - `add-to-config` for `ignoreExports` (`duplicate-export`): `true` when
 ///   `fallow fix` can safely apply the action without further user setup.
 ///   That is: a fallow config file exists on disk, OR no config exists AND
 ///   the working directory is NOT inside a monorepo subpackage (in which
@@ -54,25 +54,23 @@ use serde::{Deserialize, Serialize};
 ///   framework-aware scaffolding and layers the new rules on top).
 ///   `false` inside a monorepo subpackage with no workspace-root config
 ///   (the applier refuses to fragment per-package configs across the
-///   monorepo and points at the workspace root instead). Also `false` when
-///   the config file is in a directory above the analysis root: fallow reads
-///   each rule path relative to the analysis root, so a rule written there
-///   names other files for a run from the directory of the config.
-/// - `remove-export` (`unused-exports`, `unused-types`) in a form that
+///   monorepo and points at the workspace root instead). Rules in an
+///   ancestor config use paths relative to the config directory.
+/// - `remove-export` (`unused-export`, `unused-type`) in a form that
 ///   `fallow fix` has no edit for: `false`, with the reason in `note`. The
 ///   forms are `export default <expression>`, `export * as name`, and an
 ///   export declaration in a file type that fix does not parse.
-/// - `remove-export` (`unused-exports`, `unused-types`) in a generated file:
+/// - `remove-export` (`unused-export`, `unused-type`) in a generated file:
 ///   `false`, with
 ///   the reason in `note`. A generator writes the file again, so `fallow fix`
 ///   keeps the file. Such a finding has no `suppress-line` action, because
 ///   the generator removes the comment too. It has an `add-to-config` action
 ///   with the `ignoreExports` rule for the file.
-/// - `add-to-config` for `ignoreExports` (`unused-exports`, `unused-types`):
+/// - `add-to-config` for `ignoreExports` (`unused-export`, `unused-type`):
 ///   always `false`. The action is present on a finding in a generated file,
 ///   and on an unused export in a shadcn/ui folder that `components.json`
 ///   names.
-/// - `update-catalog-reference` (`unresolved-catalog-references`): always
+/// - `update-catalog-reference` (`unresolved-catalog-reference`): always
 ///   `false` today (the catalog-switching applier is not wired in yet); the
 ///   field is non-singleton so that future enablement does not require a
 ///   schema change.
@@ -84,7 +82,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
-pub enum IssueAction {
+pub enum FindingAction {
     /// A code-change fix the user can apply (auto-fixable by `fallow fix` for
     /// some variants, manual for others).
     Fix(FixAction),
@@ -102,7 +100,7 @@ pub enum IssueAction {
     AddToConfig(AddToConfigAction),
 }
 
-impl IssueAction {
+impl FindingAction {
     /// Whether the current finding-specific action can be applied by
     /// `fallow fix`.
     #[must_use]
@@ -132,7 +130,7 @@ pub struct FixAction {
     /// source file, the primary dependency action flips between
     /// `remove-dependency` / `move-dependency` on `used_in_workspaces`).
     /// Filter on this bool of each individual action, not on `type`. See the
-    /// [`IssueAction`] enum-level docs for the full list of per-instance
+    /// [`FindingAction`] enum-level docs for the full list of per-instance
     /// flips.
     ///
     /// One flip is RUN-level rather than finding-level: a dead-code finding
@@ -192,7 +190,7 @@ pub enum FixActionType {
     /// Install a missing dependency.
     InstallDependency,
     /// Remove a duplicate export (the canonical action for
-    /// `duplicate-exports`).
+    /// `duplicate-export`).
     RemoveDuplicate,
     /// Move a production dependency to `devDependencies`
     /// (used by type-only-dependency and test-only-dependency findings).
@@ -319,10 +317,10 @@ pub struct SuppressLineAction {
     /// The inline comment to place above the line (e.g.,
     /// `// fallow-ignore-next-line unused-export`). When multiple
     /// suppressible findings share the same path and line, this may contain a
-    /// comma-separated issue-kind list such as
+    /// comma-separated finding-kind list such as
     /// `// fallow-ignore-next-line unused-export, complexity`.
     pub comment: String,
-    /// Present on multi-location issue types (e.g., `duplicate_exports`) to
+    /// Present on multi-location rules (e.g., `duplicate-export`) to
     /// indicate the comment must be applied at each location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<SuppressLineScope>,
@@ -343,7 +341,7 @@ pub enum SuppressLineKind {
 #[serde(rename_all = "kebab-case")]
 pub enum SuppressLineScope {
     /// Apply the suppression comment at each location of the multi-location
-    /// finding (e.g., every `duplicate_exports` site).
+    /// finding (e.g., every `duplicate-export` site).
     PerLocation,
 }
 
@@ -389,11 +387,10 @@ pub struct AddToConfigAction {
     /// creates `.fallowrc.json` from `fallow init`'s framework-aware
     /// scaffolding). The action is `false` inside a monorepo subpackage
     /// with no workspace-root config because the applier refuses to
-    /// fragment per-package configs across the monorepo, and when the
-    /// config file is in a directory above the analysis root. Older scalar
+    /// fragment per-package configs across the monorepo. Older scalar
     /// config-ignore actions (e.g. `ignoreDependencies` on dependency
     /// findings) are always manual today. Filter on this bool of each
-    /// individual action, not on the `type` alone. See the [`IssueAction`]
+    /// individual action, not on the `type` alone. See the [`FindingAction`]
     /// enum-level docs for the full list of per-instance flips.
     pub auto_fixable: bool,
     /// Human-readable description of the config change.

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fallow_types::output::IssueAction;
+use fallow_types::output::FindingAction;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -91,7 +91,7 @@ impl Serialize for Report<'_> {
         map.serialize_entry("schema_version", &output.schema_version)?;
         map.serialize_entry("version", &relative(&output.version, &prefix))?;
         map.serialize_entry("elapsed_ms", &output.elapsed_ms)?;
-        map.serialize_entry("total_issues", &output.total_issues)?;
+        map.serialize_entry("total_findings", &output.total_findings)?;
         if let Some(entries) = &output.entry_points {
             map.serialize_entry("entry_points", entries)?;
         }
@@ -308,13 +308,13 @@ impl<'a> Rows<'a> {
 
     fn actions(
         &self,
-        actions: &[IssueAction],
+        actions: &[FindingAction],
         family: &'static str,
         index: usize,
     ) -> Result<Option<Value>, serde_json::Error> {
         let fixable = self.config_fixable
             && family == "duplicate_exports"
-            && matches!(actions.first(), Some(IssueAction::AddToConfig(_)));
+            && matches!(actions.first(), Some(FindingAction::AddToConfig(_)));
         let comment = self.comments.get(&(family, index));
         if !self.lean && !fixable && comment.is_none() {
             return Ok(None);
@@ -326,7 +326,7 @@ impl<'a> Rows<'a> {
         if let Value::Array(items) = &mut values {
             for (value, action) in items.iter_mut().zip(actions) {
                 if let Some(comment) = comment
-                    && matches!(action, IssueAction::SuppressLine(_))
+                    && matches!(action, FindingAction::SuppressLine(_))
                 {
                     value["comment"] = serde_json::to_value(relative(comment, self.prefix))?;
                 }
@@ -369,6 +369,9 @@ impl<'a> Rows<'a> {
                 map.serialize_entry("unused_load_data_keys_global_abstain", &true)?;
             }
         );
+        if let Some(hidden) = results.misplaced_dependencies_hidden {
+            map.serialize_entry("misplaced_dependencies_hidden", &hidden)?;
+        }
         if results.cascade_hidden != 0 {
             map.serialize_entry("cascade_hidden", &results.cascade_hidden)?;
         }

@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{git, parse_json, run_fallow_raw};
+use crate::common::{git, run_fallow_raw};
 use std::fs;
 use tempfile::TempDir;
 
@@ -210,7 +210,7 @@ fn collect_paths(items: &serde_json::Value) -> Vec<String> {
 fn check_changed_since_keeps_added_file_findings() {
     let tmp = build_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -220,9 +220,9 @@ fn check_changed_since_keeps_added_file_findings() {
         "--quiet",
     ]);
 
-    assert_eq!(output.code, 1, "check should fail on added-file issues");
+    assert_eq!(output.code, 1, "check should fail on added-file findings");
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_files = collect_paths(&json["unused_files"]);
 
     assert!(
@@ -241,7 +241,7 @@ fn check_changed_since_keeps_added_file_findings() {
 fn check_changed_since_keeps_dirty_modified_file_type_findings() {
     let tmp = build_dirty_modified_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -253,10 +253,10 @@ fn check_changed_since_keeps_dirty_modified_file_type_findings() {
 
     assert_eq!(
         output.code, 1,
-        "check should fail on dirty changed-file issues"
+        "check should fail on dirty changed-file findings"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_types = json["unused_types"]
         .as_array()
         .expect("unused_types should be an array");
@@ -276,7 +276,7 @@ fn check_changed_since_keeps_dirty_modified_file_type_findings() {
 fn check_changed_since_keeps_staged_added_file_type_findings() {
     let tmp = build_staged_added_export_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -288,10 +288,10 @@ fn check_changed_since_keeps_staged_added_file_type_findings() {
 
     assert_eq!(
         output.code, 1,
-        "check should fail on staged added-file issues"
+        "check should fail on staged added-file findings"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_types = json["unused_types"]
         .as_array()
         .expect("unused_types should be an array");
@@ -311,7 +311,7 @@ fn check_changed_since_keeps_staged_added_file_type_findings() {
 fn check_changed_since_keeps_untracked_added_file_type_findings() {
     let tmp = build_untracked_added_export_fixture();
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -323,10 +323,10 @@ fn check_changed_since_keeps_untracked_added_file_type_findings() {
 
     assert_eq!(
         output.code, 1,
-        "check should fail on untracked added-file issues"
+        "check should fail on untracked added-file findings"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_types = json["unused_types"]
         .as_array()
         .expect("unused_types should be an array");
@@ -343,10 +343,10 @@ fn check_changed_since_keeps_untracked_added_file_type_findings() {
 }
 
 #[test]
-fn dupes_changed_since_keeps_groups_with_added_file_instances() {
+fn duplication_changed_since_keeps_groups_with_added_file_instances() {
     let tmp = build_fixture();
     let output = run_fallow_raw(&[
-        "dupes",
+        "duplication",
         "--root",
         tmp.path().to_str().unwrap(),
         "--changed-since",
@@ -356,9 +356,12 @@ fn dupes_changed_since_keeps_groups_with_added_file_instances() {
         "--quiet",
     ]);
 
-    assert_eq!(output.code, 0, "dupes should exit 0 without a threshold");
+    assert_eq!(
+        output.code, 0,
+        "duplication should exit 0 without a threshold"
+    );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let clone_groups = json["clone_groups"]
         .as_array()
         .expect("clone_groups should be an array");
@@ -405,11 +408,11 @@ fn combined_changed_since_keeps_added_file_findings() {
         output.code
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused_files = collect_paths(&json["check"]["unused_files"]);
-    let clone_groups = json["dupes"]["clone_groups"]
+    let clone_groups = json["duplication"]["clone_groups"]
         .as_array()
-        .expect("combined dupes.clone_groups should be an array");
+        .expect("combined duplication.clone_groups should be an array");
 
     assert!(
         unused_files.iter().any(|path| path.ends_with("src/new.ts")),
@@ -417,6 +420,6 @@ fn combined_changed_since_keeps_added_file_findings() {
     );
     assert!(
         !clone_groups.is_empty(),
-        "combined dupes output must retain groups touching added files"
+        "combined duplication output must retain groups touching added files"
     );
 }

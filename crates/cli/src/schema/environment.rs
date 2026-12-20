@@ -87,7 +87,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Set to true or false to override production mode for health analysis.",
     ),
     var(
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         ANALYSIS,
         None,
         "Set to true or false to override production mode for duplication analysis.",
@@ -174,13 +174,13 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_COVERAGE",
         COVERAGE,
         None,
-        "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage parameter overrides it). viz has no coverage flags of its own.",
+        "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage parameter overrides it). viz has no coverage flags of its own.",
     ),
     var(
         "FALLOW_COVERAGE_ROOT",
         COVERAGE,
         None,
-        "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by the MCP audit and check_health tools on both the typed route and CLI fallback (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own.",
+        "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own.",
     ),
     var(
         "FALLOW_MAX_FILE_SIZE",
@@ -366,7 +366,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_AGENT_SOURCE",
         TELEMETRY,
         None,
-        "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, cursor). Read only if telemetry is enabled.",
+        "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, grok_build). Read only if telemetry is enabled.",
     ),
     var(
         "DO_NOT_TRACK",
@@ -375,16 +375,10 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Highest-precedence telemetry kill switch (consoledonottrack.com convention). Any value except empty, 0, false, no, or off disables telemetry.",
     ),
     var(
-        "FALLOW_BIN",
-        MCP,
-        None,
-        "Path to the fallow binary that fallow-mcp runs. If unset, fallow-mcp runs the fallow binary next to its own executable, or falls back to fallow on PATH.",
-    ),
-    var(
         "FALLOW_TIMEOUT_SECS",
         MCP,
         Some("120"),
-        "MCP server: per-tool-call CLI subprocess timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps.",
+        "MCP server tool timeout in seconds (default 120, or 1800 for calls running as an MCP task). Raise this for long runs such as runtime coverage on large dumps.",
     ),
     var(
         "FALLOW_MCP_MAX_OUTPUT_BYTES",
@@ -420,13 +414,31 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_MCP_SKILLS",
         MCP,
         Some("on"),
-        "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow agent install sets this to off when it installs the skills on disk.",
+        "MCP server: set to 0, false, off, or no to disable serving the fallow and fallow-setup skills through the MCP skills extension (default on). fallow setup agent install sets this to off when it installs the skills on disk.",
+    ),
+    var(
+        "FALLOW_MCP_READ_ONLY",
+        MCP,
+        None,
+        "MCP server: set to 1 or true to hide non-read-only tools (fix_apply and feedback) from tools/list, instructions, and tool execution. Overridden by --read-only.",
+    ),
+    var(
+        "FALLOW_MCP_TOOLSETS",
+        MCP,
+        None,
+        "MCP server: comma-separated list of toolsets (all, analysis, trace, fix, introspection, mutation, similar, coverage, composition, feedback) or individual tool names to expose. Toolset names take precedence over matching tool names (trace enables both inspect and trace). Overridden by --toolsets.",
     ),
     var(
         "FALLOW_INTEGRATION_SURFACE",
         TELEMETRY,
         None,
         "Telemetry integration_surface override for non-CLI integrations: mcp, lsp, vscode, napi, or programmatic. Set automatically by fallow-mcp on spawned CLI processes.",
+    ),
+    var(
+        "FALLOW_MCP_OPERATION",
+        TELEMETRY,
+        None,
+        "The MCP server sets this telemetry label to a known kind for FALLOW_MCP_TOOL.",
     ),
     var(
         "FALLOW_MCP_TOOL",
@@ -444,31 +456,31 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_GATE_REPORT",
         COMMIT_GATE,
         Some(".fallow/gate-report.json"),
-        "Commit gate (installed by fallow agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): path where the commit gate writes the full JSON report when it blocks a commit or push (default .fallow/gate-report.json). Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_OUTPUT",
         COMMIT_GATE,
         None,
-        "Commit gate (installed by fallow agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_MIN_VERSION",
         COMMIT_GATE,
         Some("2.85.0"),
-        "Commit gate (installed by fallow agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_DEBUG",
         COMMIT_GATE,
         None,
-        "Commit gate (installed by fallow agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
     ),
     var(
         "FALLOW_GATE_STRICT",
         COMMIT_GATE,
         None,
-        "Commit gate (installed by fallow agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow agent install --strict. Not read by the fallow binary.",
+        "Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install --strict. Not read by the fallow binary.",
     ),
 ];
 
@@ -484,7 +496,12 @@ mod tests {
     /// child process, stay out of the registry.
     #[test]
     fn environment_registry_matches_the_maintainer_list() {
-        const SET_BY_CI_SCRIPTS: &[&str] = &["FALLOW_MAX_COMMENTS"];
+        const SET_BY_CI_SCRIPTS: &[&str] = &[
+            "FALLOW_CI_FINDINGS",
+            "FALLOW_CI_BASELINE",
+            "FALLOW_CI_EMPTY_ANALYSIS",
+            "FALLOW_MAX_COMMENTS",
+        ];
         const SET_BY_THE_CLI: &[&str] = &[
             "FALLOW_TYPE_AWARE_SCOPE_ROOT",
             "FALLOW_TYPE_AWARE_BASE_SNAPSHOT",

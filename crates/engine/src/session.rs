@@ -39,8 +39,6 @@ use crate::{
 pub struct AnalysisSession {
     pub(crate) config: ResolvedConfig,
     config_path: Option<PathBuf>,
-    config_inputs: fallow_config::ConfigInputs,
-    config_inputs_before_resolve: fallow_config::ConfigInputsSnapshot,
     pub(crate) discovery: crate::discover::AnalysisDiscovery,
     workspaces: Vec<WorkspaceInfo>,
     workspace_diagnostics: Vec<WorkspaceDiagnostic>,
@@ -172,8 +170,6 @@ impl AnalysisSession {
         Self {
             config: project_config.config,
             config_path: project_config.path,
-            config_inputs: project_config.inputs,
-            config_inputs_before_resolve: project_config.inputs_before_resolve,
             discovery,
             workspaces,
             workspace_diagnostics,
@@ -282,6 +278,7 @@ impl AnalysisSession {
                 discovery.source_diagnostics().to_vec(),
             );
         }
+        self.clear_fresh_discovery();
         self.discovery = discovery;
         self.duplication.forget_files();
         !same_files
@@ -314,9 +311,9 @@ impl AnalysisSession {
     /// that parses again after files changed, such as a session that lives
     /// across editor runs, calls this method before it drops the session. A
     /// session that parses once needs no call: the full parse writes the
-    /// persisted cache itself. The editor server is the only caller now.
+    /// persisted cache itself.
     pub fn flush_parse_cache(&self) {
-        if self.config.no_cache || !self.disk_cache_stale.swap(false, Ordering::SeqCst) {
+        if self.config.no_cache() || !self.disk_cache_stale.swap(false, Ordering::SeqCst) {
             return;
         }
         let Ok(cache) = self.parsed_cache.lock() else {
@@ -361,7 +358,7 @@ impl AnalysisSession {
     ///
     /// Returns [`crate::EngineError::cancelled`] when the token of the session
     /// is set.
-    pub fn prewarm_parsed_modules(&self, need_complexity: bool) -> EngineResult<()> {
+    pub(crate) fn prewarm_parsed_modules(&self, need_complexity: bool) -> EngineResult<()> {
         self.shared_parsed_modules_cancellable(need_complexity, "prewarm")
             .map(drop)
     }
@@ -399,8 +396,6 @@ impl AnalysisSession {
             crate::project_config::collect_workspace_metadata(&config)?;
         Ok(Self::from_project_config(
             ProjectConfig {
-                inputs: fallow_config::ConfigInputs::default(),
-                inputs_before_resolve: fallow_config::ConfigInputsSnapshot::default(),
                 config,
                 path: None,
                 workspaces,
@@ -430,26 +425,8 @@ impl AnalysisSession {
         self.config_path.as_deref()
     }
 
-    /// The plugin files, rule packs and `autoDiscover` directories that
-    /// config resolution read. A session built from a resolved config
-    /// lists none.
-    #[must_use]
-    pub const fn config_inputs(&self) -> &fallow_config::ConfigInputs {
-        &self.config_inputs
-    }
-
-    /// The content of [`Self::config_inputs`] just before config resolution
-    /// read them. A snapshot after the load that differs from this one tells
-    /// that an input changed during the load.
-    #[must_use]
-    pub const fn config_inputs_before_resolve(&self) -> &fallow_config::ConfigInputsSnapshot {
-        &self.config_inputs_before_resolve
-    }
-
     /// The estimated heap memory of the parsed modules that the session
-    /// keeps between calls, with the estimate of
-    /// [`crate::warm_parse::estimated_retained_bytes`]. Zero before the first
-    /// parse.
+    /// keeps between calls. The estimate is zero before the first parse.
     #[must_use]
     pub fn retained_bytes_estimate(&self) -> u64 {
         self.parsed_cache
@@ -477,7 +454,7 @@ impl AnalysisSession {
 
     /// Source metadata fingerprints for every discovered source file.
     #[must_use]
-    fn source_fingerprints(&self) -> FxHashMap<PathBuf, SourceFingerprint> {
+    pub(crate) fn source_fingerprints(&self) -> FxHashMap<PathBuf, SourceFingerprint> {
         self.discovery
             .files()
             .iter()
@@ -623,10 +600,12 @@ impl AnalysisSession {
         Ok(modules)
     }
 
-    /// Parse discovered files without consuming the session or retaining parser
-    /// output in the session cache.
+    /// Parse the files without consuming the session or caching the results.
     #[must_use]
-    pub fn parsed_parts_uncached(&self, need_complexity: bool) -> ParsedAnalysisSessionParts {
+    pub(crate) fn parsed_parts_uncached(
+        &self,
+        need_complexity: bool,
+    ) -> ParsedAnalysisSessionParts {
         let read_started_ns = now_ns();
         let fingerprints = self
             .warm_parse
@@ -730,7 +709,7 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_retaining_files(
+    pub(crate) fn analyze_dead_code_retaining_files(
         &self,
         need_complexity: bool,
         retain_graph: bool,
@@ -764,7 +743,9 @@ impl AnalysisSession {
         &self,
         modules: Arc<[ModuleInfo]>,
     ) -> EngineResult<DeadCodeAnalysisArtifacts> {
+        let read_scopes = core_backend::begin_analysis_read_scopes();
         run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+            read_scopes: &read_scopes,
             config: &self.config,
             discovery: &self.discovery,
             prelude: None,
@@ -786,18 +767,17 @@ impl AnalysisSession {
         retain_files: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
-        let _manifest_reads = fallow_config::begin_manifest_read_pass();
+        let read_scopes = core_backend::begin_analysis_read_scopes();
         // The prelude reads only the discovery, so parse and script/plugin stages run beside each other.
         let parse = || self.parse_modules(need_complexity, self.cancellation.as_deref());
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         // The parse loop no-ops the files it has not reached yet, so a token
         // set during parsing leaves `modules` truncated. It must never reach
         // the graph as if it were the whole project.
         self.ensure_not_cancelled("the dead-code pipeline")?;
         run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+            read_scopes: &read_scopes,
             config: &self.config,
             discovery: &self.discovery,
             prelude: Some(prelude),
@@ -845,7 +825,7 @@ impl AnalysisSession {
         cancellation: Option<&AtomicBool>,
     ) -> SharedParsedModules {
         let read_started_ns = now_ns();
-        let fingerprints = source_fingerprints_for_files(self.files());
+        let fingerprints = self.parse_fingerprints();
         if let Some(fingerprints) = fingerprints.as_ref()
             && let Some(parsed) = self.reparse_changed_modules(
                 need_complexity,
@@ -926,7 +906,7 @@ impl AnalysisSession {
         cancellation: Option<&AtomicBool>,
     ) -> Option<WarmParsedModules> {
         let store = self.warm_parse.as_deref()?;
-        if self.config.no_cache {
+        if self.config.no_cache() {
             return None;
         }
         let key = WarmParseKey {
@@ -1174,7 +1154,10 @@ struct SourceProblems {
 mod duplication;
 #[path = "session_parse.rs"]
 mod parsing;
-use parsing::{ParseCacheWrite, parse_files_with_config, parse_needs, write_parse_cache};
+use parsing::{
+    ParseCacheWrite, parse_files_with_config, parse_needs, reused_parse_metrics,
+    source_fingerprints_for_files, write_parse_cache,
+};
 fn token_is_set(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
 }
@@ -1194,35 +1177,10 @@ fn record_source_diagnostics(
     diagnostics
 }
 
-fn reused_parse_metrics() -> core_backend::ParseMetrics {
-    core_backend::ParseMetrics {
-        parse_ms: 0.0,
-        cache_ms: 0.0,
-        cache_hits: 0,
-        cache_misses: 0,
-        parse_cpu_ms: 0.0,
-        cache_rejection: None,
-        files_read: 0,
-        source_bytes_read: 0,
-        parse_cache_bytes_read: 0,
-        css_masked_bytes: 0,
-        parse_cache_load_ms: 0.0,
-    }
-}
-
-fn source_fingerprints_for_files(files: &[DiscoveredFile]) -> Option<Vec<SourceFingerprint>> {
-    files
-        .iter()
-        .map(|file| {
-            std::fs::metadata(&file.path)
-                .ok()
-                .map(|metadata| SourceFingerprint::from_metadata(&metadata))
-                .filter(|fingerprint| fingerprint.has_known_mtime())
-        })
-        .collect()
-}
-
 struct EngineDeadCodePipelineInput<'a> {
+    /// The read scopes of the run. The caller opens them once, because a
+    /// second open clears the path data that the prelude already found.
+    read_scopes: &'a core_backend::AnalysisReadScopes,
     config: &'a ResolvedConfig,
     discovery: &'a crate::discover::AnalysisDiscovery,
     /// The prelude when the caller built it beside the parse, else `None`.
@@ -1240,10 +1198,11 @@ fn run_engine_owned_dead_code_pipeline(
     input: EngineDeadCodePipelineInput<'_>,
 ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
     let EngineDeadCodePipelineInput {
+        read_scopes,
         config,
         discovery,
         prelude,
-        modules,
+        mut modules,
         metrics,
         collect_usages,
         graph: retention,
@@ -1251,7 +1210,6 @@ fn run_engine_owned_dead_code_pipeline(
         retain_files,
         cancellation,
     } = input;
-    let _manifest_reads = fallow_config::begin_manifest_read_pass();
     let stopped = |stage: &str| -> EngineResult<()> {
         if token_is_set(cancellation) {
             return Err(crate::EngineError::cancelled(stage));
@@ -1261,7 +1219,7 @@ fn run_engine_owned_dead_code_pipeline(
     stopped("the dead-code prelude")?;
     let prelude = match prelude {
         Some(prelude) => prelude?,
-        None => core_backend::prepare_dead_code_backend_prelude(config, discovery)?,
+        None => core_backend::prepare_dead_code_backend_prelude(read_scopes, config, discovery)?,
     };
     let prelude_timings = prelude.timings();
     stopped("dead-code entry-point discovery")?;
@@ -1272,6 +1230,7 @@ fn run_engine_owned_dead_code_pipeline(
         graph,
         graph_cache_rejection,
     } = discover_entry_points_and_graph(config, &prelude, &modules, retention.traces(), &stopped)?;
+    parsing::release_dead_code_module_payloads(config, &prelude, retain_modules, &mut modules);
     stopped("the dead-code detectors")?;
     let mut detector = core_backend::run_dead_code_detectors(
         &prelude,
@@ -1291,13 +1250,12 @@ fn run_engine_owned_dead_code_pipeline(
         inventory.complete &= modules.len() == discovery.files().len()
             && crate::shared_state::sources_complete(config, discovery);
     }
-    // Stamp ids on the full set, before any filter removes a finding. The
-    // tiebreak suffix depends on the other findings with the same identity.
+    // Stamp ids on the full set, before any filter removes a finding.
     crate::dead_code::stamp_finding_ids(&mut detector.results, &config.root);
     // Security ids too, so every surface reads the id this pipeline set.
     crate::security::stamp_security_finding_ids(&mut detector.results, &config.root);
     crate::dead_code::filter_configured_ignored_findings(&mut detector.results, config);
-    if config.production {
+    if config.production() {
         stopped("the test-side import scan")?;
         crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
     }
@@ -1349,7 +1307,9 @@ pub(crate) fn analyze_dead_code_with_parse_result_from_config(
         &workspaces,
         workspaces_ms,
     );
+    let read_scopes = core_backend::begin_analysis_read_scopes();
     run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+        read_scopes: &read_scopes,
         config,
         discovery: &discovery,
         prelude: None,
@@ -1835,11 +1795,11 @@ mod tests {
         assert_eq!(exports, vec!["bravo".to_string()]);
     }
 
-    /// A session over `root` that never reads or writes the on-disk parse
-    /// cache, so repeated parses in one test all do the same work.
+    /// Disable the disk cache so each parse does the same work.
     fn uncached_session(root: &Path) -> AnalysisSession {
         let mut project_config = crate::project_config::default_project_config(root);
-        project_config.config.no_cache = true;
+        let flags = &mut project_config.config.runtime;
+        flags.insert(fallow_config::ResolvedConfigFlags::NO_CACHE);
         AnalysisSession::from_config(project_config)
     }
 

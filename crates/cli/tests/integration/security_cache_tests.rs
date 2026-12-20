@@ -1,9 +1,9 @@
-use crate::common::{copy_fixture, parse_json, run_fallow_in_root};
+use crate::common::{copy_fixture, run_fallow_in_root};
 
 /// The security candidates of a run, without the fields that change from run
 /// to run.
 fn security_candidates(root: &std::path::Path, args: &[&str]) -> serde_json::Value {
-    let mut full_args = vec!["--format", "json", "--quiet"];
+    let mut full_args = vec!["--candidates", "--format", "json", "--quiet"];
     full_args.extend_from_slice(args);
     let output = run_fallow_in_root("security", root, &full_args);
     assert!(
@@ -12,7 +12,7 @@ fn security_candidates(root: &std::path::Path, args: &[&str]) -> serde_json::Val
         output.code,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     serde_json::json!({
         "security_findings": json["security_findings"],
         "unresolved_callee_sites": json["unresolved_callee_sites"],

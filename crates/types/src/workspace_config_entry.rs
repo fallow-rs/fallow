@@ -11,22 +11,22 @@ pub const OVERRIDE_REASON_PROJECT_LEVEL: &str = "project-level";
 pub const OVERRIDE_REASON_BASE_RULE_OFF: &str = "base-rule-off";
 
 /// The project-level rules for which a run confirms that `ignoreDependencies`
-/// clears the finding. It does not clear `type-only-dependencies` in a normal
-/// run, nor `unused-catalog-entries` in any run.
+/// clears the finding. It does not clear `type-only-dependency` in a normal
+/// run, nor `unused-catalog-entry` in any run.
 const IGNORE_DEPENDENCIES_RULES: [&str; 6] = [
-    "unused-dependencies",
-    "unused-dev-dependencies",
-    "unused-optional-dependencies",
-    "unlisted-dependencies",
-    "test-only-dependencies",
-    "dev-dependencies-in-production",
+    "unused-dependency",
+    "unused-dev-dependency",
+    "unused-optional-dependency",
+    "unlisted-dependency",
+    "test-only-dependency",
+    "dev-dependency-in-production",
 ];
 
 impl WorkspaceDiagnosticKind {
     /// The config setting and the entry of a config entry that had no effect
     /// in the run: an unmatched pattern (`ignoreDependencies`,
     /// `ignoreFindings`, `circularDependencies.allow`, `ignoreExports`,
-    /// `duplicates.ignore`, `health.ignore`) or a redundant entry (`entry`,
+    /// `duplication.ignore`, `health.ignore`) or a redundant entry (`entry`,
     /// `ignoreDependencies`, `ignorePatterns`). `None` for every other kind.
     ///
     /// The human note, the SARIF configuration notifications, the Markdown
@@ -53,8 +53,8 @@ impl WorkspaceDiagnosticKind {
             | Self::IgnoreExportsNameUnmatched { pattern, .. } => {
                 Some(("ignoreExports", pattern.as_str()))
             }
-            Self::DuplicatesIgnoreUnmatched { pattern } => {
-                Some(("duplicates.ignore", pattern.as_str()))
+            Self::DuplicationIgnoreUnmatched { pattern } => {
+                Some(("duplication.ignore", pattern.as_str()))
             }
             Self::HealthIgnoreUnmatched { pattern } => Some(("health.ignore", pattern.as_str())),
             _ => None,
@@ -91,18 +91,18 @@ impl WorkspaceDiagnosticKind {
             );
         }
         Some(match rule {
-            "type-only-dependencies" => {
+            "type-only-dependency" => {
                 "project-level rule; move the package to devDependencies, or set the top-level \
                  rule"
             }
-            "unused-catalog-entries" => {
+            "unused-catalog-entry" => {
                 "project-level rule; add `# fallow-ignore-next-line unused-catalog-entry` in \
                  pnpm-workspace.yaml, or set the top-level rule"
             }
-            "duplicate-exports" => {
+            "duplicate-export" => {
                 "project-level rule; add the file and export names to ignoreExports"
             }
-            "unlisted-binaries" => {
+            "unlisted-binary" => {
                 "project-level rule; add the binary to ignoreBinaries, or set the top-level rule"
             }
             "re-export-cycle" => {
@@ -194,8 +194,8 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
              in this run, so it has no effect. Fix the name if the export was renamed, or \
              remove it from the config."
         ),
-        WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched { pattern } => format!(
-            "duplicates.ignore glob '{pattern}' matched no file in this run, so it has no \
+        WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched { pattern } => format!(
+            "duplication.ignore glob '{pattern}' matched no file in this run, so it has no \
              effect. A glob is relative to the project root. Fix the glob, or remove it from \
              the config."
         ),
@@ -215,6 +215,10 @@ pub(super) fn config_entry_message(kind: &WorkspaceDiagnosticKind) -> String {
             rules,
             reason,
         } => super::override_glob_text::override_glob_message(pattern, files, rules, reason),
+        WorkspaceDiagnosticKind::DuplicationThresholdSkipped => {
+            "Fallow did not check the duplication threshold because rules.code-duplication is off."
+                .to_owned()
+        }
         WorkspaceDiagnosticKind::RequestedRuleOff { rule, flag } => format!(
             "{rule} is off in config, so {flag} did not check it. Set the rule to \"error\" or \
              \"warn\" to run this check."
@@ -234,14 +238,14 @@ fn ineffective_override_message(rule: &str, files: &[String], reason: &str) -> S
         );
     }
     let remedy = match rule {
-        "type-only-dependencies" => {
+        "type-only-dependency" => {
             format!("Move the package to `devDependencies`, or set `rules.{rule}`.")
         }
-        "unused-catalog-entries" => format!(
+        "unused-catalog-entry" => format!(
             "In `pnpm-workspace.yaml`, add `# fallow-ignore-next-line unused-catalog-entry` \
              above the entry, or set `rules.{rule}`."
         ),
-        "duplicate-exports" => "Add the file and export names to top-level `ignoreExports`. That \
+        "duplicate-export" => "Add the file and export names to top-level `ignoreExports`. That \
              entry also exempts these exports from unused-export."
             .to_owned(),
         "re-export-cycle" => format!(

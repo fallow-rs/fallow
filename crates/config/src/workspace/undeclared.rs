@@ -9,6 +9,7 @@ use super::{
     negation::NegatedPatterns,
     nested_project::is_nested_project,
 };
+use crate::permutation::{PermutationSite, sort_permuted};
 
 /// Find directories containing `package.json` that are not declared as workspaces.
 ///
@@ -101,6 +102,20 @@ pub fn find_undeclared_workspaces_with_workspace_ignores(
     }
 
     undeclared
+}
+
+/// Put the undeclared workspaces of a report in the order of their paths.
+///
+/// The scan returns them in the order in which the file system lists the
+/// folders. A caller that keeps the first of two paths to one folder must do
+/// so before this call, so that the order does not change the entry it keeps.
+///
+/// `Path` compares component by component, so the order is the same for each
+/// path separator and each locale.
+pub fn sort_undeclared_workspaces(undeclared: &mut [WorkspaceDiagnostic]) {
+    sort_permuted(undeclared, PermutationSite::UndeclaredWorkspaces, |a, b| {
+        a.path.cmp(&b.path)
+    });
 }
 
 /// Whether an undeclared-workspace scan should skip a directory by leaf name.

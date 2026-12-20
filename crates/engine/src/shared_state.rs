@@ -5,7 +5,7 @@ use fallow_graph::graph::{ExportNamespace, ModuleGraph};
 use fallow_graph::resolve::ResolvedModule;
 use fallow_types::extract::{ImportedName, ModuleInfo, SemanticFact, byte_offset_to_line_col};
 use fallow_types::shared_state::*;
-use fallow_types::suppress::{IssueKind, is_suppressed};
+use fallow_types::suppress::{Rule, is_suppressed};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -43,8 +43,8 @@ pub fn inventory(
         version: 1,
         complete: modules.iter().all(|module| {
             module.parse_error_count == 0
-                && !module.parse_panicked
-                && !module.parse_nesting_too_deep
+                && !module.parse_panicked()
+                && !module.parse_nesting_too_deep()
         }),
         truncated: false,
         imported_writes: Vec::new(),
@@ -63,7 +63,7 @@ pub fn inventory(
         );
     }
     output.globals = globals.into_values().filter_map(finish_global).collect();
-    output.imported_writes.sort_by(|left, right| {
+    fallow_types::sort_rows(&mut output.imported_writes, |left, right| {
         left.writer
             .cmp(&right.writer)
             .then_with(|| left.id.cmp(&right.id))
@@ -99,7 +99,7 @@ fn collect_sites(
             continue;
         };
         let site = site(&module.path, info, fact.span_start);
-        if is_suppressed(&info.suppressions, site.line as u32, IssueKind::SharedState)
+        if is_suppressed(&info.suppressions, site.line as u32, Rule::SharedState)
             || config
                 .ignore_findings
                 .is_ignored_path(&config.root, &module.path)
@@ -166,8 +166,8 @@ fn imported_write(
         return None;
     }
     let target = import.target.internal_file_id()?;
-    let (name, property) = match &import.info.imported_name {
-        ImportedName::Named(name) => (name.as_str(), fact.path.as_slice()),
+    let (name, property) = match import.info.imported_name() {
+        ImportedName::Named(name) => (name, fact.path.as_slice()),
         ImportedName::Default => ("default", fact.path.as_slice()),
         ImportedName::Namespace if fact.path.len() > 1 => (fact.path[0].as_str(), &fact.path[1..]),
         _ => return None,

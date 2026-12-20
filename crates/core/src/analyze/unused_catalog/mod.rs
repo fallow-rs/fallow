@@ -102,10 +102,23 @@ pub struct PnpmCatalogState {
     data: PnpmCatalogData,
     consumers: CatalogConsumers,
     source_path: PathBuf,
-    suppressed_entry_lines: FxHashSet<u32>,
+    catalog_suppressions: suppressions::CatalogSuppressions,
     /// Whether this run sees every package that can consume the catalog, so
     /// that an entry with no consumer is proven unused.
     can_prove_unused: bool,
+}
+
+impl PnpmCatalogState {
+    pub(super) fn unknown_targets(
+        &self,
+        root: &Path,
+    ) -> impl Iterator<Item = fallow_types::results::StaleSuppression> {
+        let path = root.join(&self.source_path);
+        self.catalog_suppressions
+            .unknown
+            .iter()
+            .map(move |target| crate::suppress::unknown_kind_stale_entry(&path, target))
+    }
 }
 
 /// Build one catalog analysis state for the project root and one for each
@@ -230,7 +243,7 @@ fn gather_nested_pnpm_catalog_state(
             return None;
         }
     };
-    let suppressed_entry_lines = suppressed_yaml_catalog_entries(&yaml_source, &data);
+    let catalog_suppressions = suppressed_yaml_catalog_entries(&yaml_source, &data);
     let mut consumer_pkg_paths: Vec<PathBuf> = members
         .iter()
         .map(|ws| ws.root.join(PACKAGE_JSON_FILE))
@@ -248,7 +261,7 @@ fn gather_nested_pnpm_catalog_state(
         data,
         consumers,
         source_path,
-        suppressed_entry_lines,
+        catalog_suppressions,
         can_prove_unused,
     })
 }
@@ -268,7 +281,7 @@ fn gather_pnpm_catalog_state(
     can_prove_unused: bool,
 ) -> Option<PnpmCatalogState> {
     let yaml_path = config.root.join(PNPM_WORKSPACE_FILE);
-    let (data, source_path, suppressed_entry_lines) =
+    let (data, source_path, catalog_suppressions) =
         if let Some(yaml_source) = read_project_file(&config.root, &yaml_path) {
             let data = match parse_pnpm_catalog_data(&yaml_source) {
                 Ok(data) => data,
@@ -286,7 +299,11 @@ fn gather_pnpm_catalog_state(
             if data.catalogs.is_empty() && data.empty_named_catalog_groups.is_empty() {
                 return None;
             }
-            (data, PathBuf::from(PACKAGE_JSON_FILE), FxHashSet::default())
+            (
+                data,
+                PathBuf::from(PACKAGE_JSON_FILE),
+                suppressions::CatalogSuppressions::default(),
+            )
         };
     let consumer_pkg_paths = collect_consumer_pkg_paths(config, workspaces);
     let mut consumers = collect_catalog_consumers(&consumer_pkg_paths, &config.root);
@@ -298,7 +315,7 @@ fn gather_pnpm_catalog_state(
         data,
         consumers,
         source_path,
-        suppressed_entry_lines,
+        catalog_suppressions,
         can_prove_unused,
     })
 }
@@ -359,7 +376,7 @@ fn unused_catalog_entries_of(state: &PnpmCatalogState) -> Vec<UnusedCatalogEntry
                 package_name: entry.package_name.as_str(),
                 catalog_name: catalog.name.as_str(),
             };
-            if state.suppressed_entry_lines.contains(&entry.line)
+            if state.catalog_suppressions.entries.contains(&entry.line)
                 || state.consumers.references.contains(&key.owned())
             {
                 continue;

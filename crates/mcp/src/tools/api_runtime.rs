@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use fallow_api::run::{EnvSnapshot, EnvVar};
-use fallow_api::{
-    AnalysisOptions, CoverageInputs, ProgrammaticError, TYPE_AWARE_CONFIG_UNSUPPORTED,
-    load_health_config, resolve_coverage_inputs,
-};
+use fallow_engine::programmatic::AnalysisOptions;
+
+use fallow_engine::programmatic::run::{EnvSnapshot, EnvVar};
+use fallow_engine::programmatic::{CoverageInputs, load_health_config, resolve_coverage_inputs};
+use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 use tokio_util::sync::CancellationToken;
@@ -22,7 +22,7 @@ use super::cancellation::{
 ///
 /// `cancellation` must be the token in the call's `AnalysisOptions`. When the
 /// deadline passes or the client cancels the request, this sets the token, so
-/// the analysis stops at its next `fallow-api` stage boundary, and returns a
+/// the analysis stops at its next `fallow-engine` stage boundary, and returns a
 /// structured error at once. That stop is cooperative: the call is counted in
 /// [`ABANDONED_API_CALLS`] until the worker ends, the same total Code Mode
 /// reads before it starts in-process work.
@@ -37,7 +37,11 @@ where
 {
     let call = ApiCall {
         tool,
-        timeout: super::timeout_duration(),
+        timeout: if tool == "similar_code" {
+            super::similar_code::similar_code_timeout()
+        } else {
+            super::timeout_duration()
+        },
         request: request_cancellation(),
         cancellation,
         abandoned: &ABANDONED_API_CALLS,
@@ -247,6 +251,11 @@ pub(super) fn shared_analysis_options(
         EnvScope::Own => (None, None, None),
     };
     AnalysisOptions {
+        gates: fallow_engine::programmatic::GateOptions {
+            type_aware_policy: fallow_engine::programmatic::TypeAwarePolicy::Configured,
+            ..Default::default()
+        },
+        semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
         root: non_empty_path(shared.root),
         config_path: non_empty_path(shared.config),
         allow_remote_extends: shared.allow_remote_extends == Some(true),
@@ -281,29 +290,19 @@ pub(super) fn workspace_patterns_from_param(value: Option<&str>) -> Option<Vec<S
     (!patterns.is_empty()).then_some(patterns)
 }
 
-/// Render one typed-route result.
-///
-/// The verdict members (`gate_outcomes`, `baseline_staleness`,
-/// `workspace_diagnostics`) are envelope data, not process state, so they
-/// reach this route too and are restated here for the same reason the
-/// subprocess route restates them. Annotating at this single exit point is
-/// what keeps a tool from answering differently depending on whether a
-/// parameter happened to force the CLI fallback; it is a no-op on every
-/// envelope that carries none of them.
-///
-/// The body obeys the same server cap as the CLI route and is refused with
-/// the same over-limit body, so a parameter that selects the typed route
-/// cannot return more than the CLI route would.
+/// Apply the same output limit to typed reports and CLI reports.
 pub(super) fn json_success(tool: &str, value: &serde_json::Value) -> CallToolResult {
     json_success_with_limit(tool, value, super::server_output_limit())
 }
 
-fn json_success_with_limit(
+pub(super) fn json_success_with_limit(
     tool: &str,
     value: &serde_json::Value,
     max_output_bytes: usize,
 ) -> CallToolResult {
-    let text = super::gate_verdicts::annotate_value(value).unwrap_or_else(|| value.to_string());
+    let mut value = value.clone();
+    super::strip_static_mcp_meta(&mut value);
+    let text = value.to_string();
     if text.len() > max_output_bytes {
         return super::over_limit_result(
             &super::OverLimit {
@@ -316,81 +315,86 @@ fn json_success_with_limit(
             max_output_bytes,
         );
     }
-    CallToolResult::success(vec![ContentBlock::text(text)])
+    let exit_code = value["exit_code"].as_u64();
+    let mut result = CallToolResult::structured(value);
+    if matches!(exit_code, Some(2 | 8)) {
+        result.is_error = Some(true);
+    }
+    result
 }
 
-/// The type-aware choice of a typed call. The typed route runs only when the
-/// parameter does not request type-aware analysis, so it passes `false` on as
-/// an explicit opt-out, and `None` leaves the choice to the config.
-pub(super) fn typed_type_aware(param: Option<bool>) -> fallow_api::TypeAwareOptions {
-    fallow_api::TypeAwareOptions {
-        enabled: param,
-        ..fallow_api::TypeAwareOptions::default()
+pub(super) fn typed_type_aware(
+    enabled: Option<bool>,
+    projects: Option<&[String]>,
+    require: Option<crate::params::TypeAwareRequireParam>,
+) -> fallow_engine::programmatic::TypeAwareOptions {
+    use crate::params::TypeAwareRequireParam;
+    fallow_engine::programmatic::TypeAwareOptions {
+        enabled,
+        projects: projects
+            .unwrap_or_default()
+            .iter()
+            .map(PathBuf::from)
+            .collect(),
+        require: match require {
+            Some(TypeAwareRequireParam::Complete) => fallow_config::TypeAwareRequire::Complete,
+            _ => fallow_config::TypeAwareRequire::BestEffort,
+        },
     }
 }
 
-/// The typed route refused a run that only the CLI reproduces: the
-/// environment or the project config turns on type-aware analysis. The tool
-/// then runs the CLI.
-pub(super) fn typed_error_needs_cli(error: &ProgrammaticError) -> bool {
-    error.code.as_deref() == Some(TYPE_AWARE_CONFIG_UNSUPPORTED)
-}
-
-/// Render a finished typed-route result, or `None` when the tool must run the
-/// CLI instead (see [`typed_error_needs_cli`]).
 pub(super) fn typed_tool_result(
     tool: &str,
     result: Result<serde_json::Value, ProgrammaticError>,
-) -> Option<CallToolResult> {
+) -> CallToolResult {
     match result {
-        Ok(value) => Some(json_success(tool, &value)),
-        Err(err) if typed_error_needs_cli(&err) => None,
-        Err(err) => Some(CallToolResult::error(vec![ContentBlock::text(
-            programmatic_error_body(&err),
-        )])),
+        Ok(mut value) => {
+            let _ = super::PRESENTATION.try_with(|options| options.apply(&mut value));
+            json_success(tool, &value)
+        }
+        Err(err) => CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),
     }
 }
 
-/// The `_api_value` form of [`typed_tool_result`]: `Ok(None)` asks the caller
-/// to run the CLI.
 pub(super) fn typed_api_value(
     result: Result<serde_json::Value, ProgrammaticError>,
 ) -> Result<Option<serde_json::Value>, String> {
     match result {
-        Ok(value) => Ok(Some(value)),
-        Err(err) if typed_error_needs_cli(&err) => Ok(None),
+        Ok(mut value) => {
+            super::strip_static_mcp_meta(&mut value);
+            Ok(Some(value))
+        }
         Err(err) => Err(programmatic_error_body(&err)),
     }
 }
 
 pub(super) fn programmatic_error_body(error: &ProgrammaticError) -> String {
+    let help = match (error.code.as_deref(), error.context.as_deref()) {
+        (Some("FALLOW_MUTATION_NO_REPORT"), _) => Some(crate::tool_guides::MUTATION_HINT),
+        (_, Some("inspect.trace_export" | "inspect.symbol_impact")) => error
+            .help
+            .as_deref()
+            .or(Some(crate::tool_guides::TRACE_HINT)),
+        _ => error.help.as_deref(),
+    };
     serde_json::json!({
         "error": true,
         "message": error.message,
         "exit_code": error.exit_code,
         "code": error.code,
-        "help": error.help,
+        "help": help,
         "context": error.context,
     })
     .to_string()
 }
 
-/// A binary that does not exist. A tool test that passes it proves the CLI
-/// fallback ran when the result is the spawn error.
-#[cfg(test)]
-pub(super) const MISSING_FALLBACK_BINARY: &str = "missing-fallow-binary-for-fallback";
-
-/// Assert that the tool ran the CLI: it got as far as the spawn of
-/// [`MISSING_FALLBACK_BINARY`].
 #[cfg(test)]
 #[track_caller]
-pub(super) fn assert_cli_fallback_ran(result: Result<CallToolResult, McpError>) {
-    let err = result.expect_err("the CLI fallback cannot start");
-    assert!(
-        err.message.contains(&format!(
-            "Failed to execute fallow binary '{MISSING_FALLBACK_BINARY}'"
-        )),
-        "{err:?}"
+pub(super) fn assert_report(result: Result<CallToolResult, McpError>, kind: &str) {
+    let result = result.expect("in-process tool call");
+    assert_eq!(
+        result.structured_content.as_ref().expect("report")["kind"],
+        kind
     );
 }
 
@@ -413,12 +417,25 @@ pub(super) fn baselines_config_project(baselines: &str) -> tempfile::TempDir {
         format!(r#"{{"baselines":{baselines}}}"#),
     )
     .expect("write config");
+    let dead = fallow_engine::baseline::BaselineData::from_results_with_identity(
+        &fallow_types::results::AnalysisResults::default(),
+        project.path(),
+        fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+    );
     std::fs::write(
         project.path().join("d.json"),
-        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        serde_json::json!({"version": 4, "dead_code": dead}).to_string(),
     )
     .expect("write dead-code baseline");
-    std::fs::write(project.path().join("x.json"), r#"{"clone_groups":[]}"#)
+    let settings = fallow_engine::baseline::BaselineSettings::duplication(
+        &fallow_config::DuplicationConfig::default(),
+        false,
+    );
+    let duplication = serde_json::json!({
+        "version": 4,
+        "duplication": {"settings": settings, "normalized_clone_fingerprints": []}
+    });
+    std::fs::write(project.path().join("x.json"), duplication.to_string())
         .expect("write duplication baseline");
     project
 }
@@ -442,6 +459,10 @@ pub(super) fn write_type_aware_config(root: &std::path::Path, config: &str) {
     std::fs::write(root.join(".fallowrc.json"), config).expect("write type-aware config");
 }
 
+pub(super) fn filled(value: Option<&str>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,7 +479,7 @@ mod tests {
         let value = serde_json::json!({ "files": ["x".repeat(64)] });
         let total = value.to_string().len();
 
-        let result = json_success_with_limit("project_info", &value, 32);
+        let result = json_success_with_limit("guard", &value, 32);
 
         assert_eq!(result.is_error, Some(true));
         let body: serde_json::Value =
@@ -483,7 +504,7 @@ mod tests {
     fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
         let value = serde_json::json!({ "clone_groups": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("find_dupes", &value, 32);
+        let result = json_success_with_limit("analyze", &value, 32);
 
         let body: serde_json::Value =
             serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
@@ -496,7 +517,7 @@ mod tests {
     fn typed_refusal_omits_narrow_for_a_tool_without_narrowing_parameters() {
         let value = serde_json::json!({ "files": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("project_info", &value, 32);
+        let result = json_success_with_limit("guard", &value, 32);
 
         let body: serde_json::Value =
             serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
@@ -509,7 +530,7 @@ mod tests {
     fn typed_result_within_the_cap_is_returned_unchanged() {
         let value = serde_json::json!({ "ok": true });
 
-        let result = json_success_with_limit("find_dupes", &value, 1024);
+        let result = json_success_with_limit("analyze", &value, 1024);
 
         assert_eq!(result.is_error, Some(false));
         assert_eq!(result_text(&result), value.to_string());

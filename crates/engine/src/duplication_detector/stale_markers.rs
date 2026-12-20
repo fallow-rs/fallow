@@ -22,9 +22,9 @@ use fallow_types::suppress::SuppressionScope;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::detect::CloneDetector;
-use super::types::{CloneGroup, DuplicatesConfig};
+use super::types::{CloneGroup, DuplicationConfig};
 use super::{TokenizedFile, near, shingle_filter};
-use crate::suppress::{IssueKind, Suppression};
+use crate::suppress::{Rule, Suppression};
 
 /// The `code-duplication` markers of one file, each with its usage flag.
 struct FileMarkers {
@@ -45,7 +45,7 @@ impl FileMarkers {
         }
         let stale_hiders = suppressions
             .iter()
-            .filter(|s| s.issue_kind_target() == Some(IssueKind::StaleSuppression))
+            .filter(|s| s.finding_kind_target() == Some(Rule::StaleSuppression))
             .cloned()
             .collect();
         Some(Self {
@@ -70,9 +70,9 @@ impl StaleMarkerCheck {
     /// marker hides leave `files`.
     pub(super) fn prepare(
         files: &[TokenizedFile],
-        small_files: &[(PathBuf, Vec<Suppression>)],
+        small_files: &[super::SmallFileMarkers],
         focus_files: Option<&FxHashSet<PathBuf>>,
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
     ) -> Self {
         let usage = if config.check_stale_markers {
             MarkerUsage::collect(files, small_files, focus_files)
@@ -93,7 +93,7 @@ impl StaleMarkerCheck {
         mut self,
         groups: &[CloneGroup],
         detector: &CloneDetector,
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
     ) -> Vec<StaleSuppression> {
         self.usage.record(groups);
         if let Some(corpus) = self.check_corpus {
@@ -114,8 +114,8 @@ struct MarkerUsage {
 
 const fn is_duplication_marker(suppression: &Suppression) -> bool {
     matches!(
-        suppression.issue_kind_target(),
-        Some(IssueKind::CodeDuplication)
+        suppression.finding_kind_target(),
+        Some(Rule::CodeDuplication)
     )
 }
 
@@ -153,7 +153,7 @@ pub(super) fn stale_check_markers(suppressions: &[Suppression]) -> Vec<Suppressi
         .iter()
         .filter(|suppression| {
             is_duplication_marker(suppression)
-                || suppression.issue_kind_target() == Some(IssueKind::StaleSuppression)
+                || suppression.finding_kind_target() == Some(Rule::StaleSuppression)
         })
         .cloned()
         .collect()
@@ -165,7 +165,7 @@ impl MarkerUsage {
     /// focus files count.
     fn collect(
         files: &[TokenizedFile],
-        small_files: &[(PathBuf, Vec<Suppression>)],
+        small_files: &[super::SmallFileMarkers],
         focus_files: Option<&FxHashSet<PathBuf>>,
     ) -> Self {
         // The detector compares focus paths in this form too.
@@ -187,8 +187,8 @@ impl MarkerUsage {
             .map(|file| (file.path.clone(), file.suppressions.as_slice()));
         let small = small_files
             .iter()
-            .filter(|(path, _)| in_focus(path))
-            .map(|(path, suppressions)| (path.clone(), suppressions.as_slice()));
+            .filter(|file| in_focus(&file.path))
+            .map(|file| (file.path.clone(), file.suppressions.as_slice()));
         for (path, suppressions) in tokenized.chain(small) {
             if let Some(file) = FileMarkers::of(suppressions) {
                 usage.files.insert(path, file);
@@ -255,7 +255,7 @@ fn stale_entry(path: &Path, marker: &Suppression) -> StaleSuppression {
         line: marker.comment_line,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: marker.target_token(),
+            finding_kind: marker.target_token(),
             reason: marker.reason.clone(),
             is_file_level: marker.scope == SuppressionScope::File,
             is_range: marker.range_end_line().is_some(),
@@ -289,7 +289,7 @@ fn corpus_hides_tokens(files: &[TokenizedFile]) -> bool {
 fn check_pass_corpus(
     files: &[TokenizedFile],
     marker_files: &FxHashSet<PathBuf>,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) -> Vec<TokenizedFile> {
     // Near detection recomputes semantic hashes that can match even when exact
     // token hashes share no shingle, so keep the full unmasked corpus.
@@ -317,14 +317,14 @@ fn run_check_pass(
     mut corpus: Vec<TokenizedFile>,
     focus: &FxHashSet<PathBuf>,
     detector: &CloneDetector,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) {
     let normalization = super::normalize::NormalizationPlan::from(
         fallow_config::ResolvedNormalization::resolve(config.mode, &config.normalization),
     );
     super::shared_parse::hydrate_deferred_files(
         &mut corpus,
-        super::tokenize::TypeStripping::from_cross_language(config.cross_language),
+        super::tokenize::TypeStripping::for_config(config),
         config.ignore_imports,
         normalization,
     );

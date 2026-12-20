@@ -1,24 +1,74 @@
-//! The audit backend of the CLI: the runners of the head side and the base
-//! side of `fallow audit`.
-
+//! CLI storage and retained reports for the programmatic audit.
 use super::*;
-use fallow_api::diff_risk::policy_witness::{PolicyEvaluator, RunPolicyEvaluator};
+use fallow_engine::programmatic::{self, AuditFiles, AuditHost, AuditPass, PreparedAudit};
 
-impl AuditBackend for CliAuditBackend<'_> {
+impl AuditOptions<'_> {
+    pub(super) fn engine_options(&self) -> programmatic::AuditOptions {
+        let flags = self.analyses.flags;
+        programmatic::AuditOptions {
+            analysis: programmatic::AnalysisOptions {
+                root: Some(self.root.to_owned()),
+                config_path: self.config_path.clone(),
+                workspace: self.workspace.map(<[_]>::to_vec),
+                changed_workspaces: self.changed_workspaces.map(str::to_owned),
+                ..Default::default()
+            },
+            dead_code: Some(flags.contains(AuditAnalysisSelectionFlags::DEAD_CODE)),
+            health: Some(flags.contains(AuditAnalysisSelectionFlags::HEALTH)),
+            duplication: Some(flags.contains(AuditAnalysisSelectionFlags::DUPLICATION)),
+            gate: Some(self.gate),
+            worsened: Some(self.worsened),
+            fail_on_findings: Some(self.fail_on_findings.is_on()),
+            gate_test_files: Some(self.flags.contains(AuditFlags::GATE_TEST_FILES)),
+            ..Default::default()
+        }
+    }
+}
+
+impl AuditArtifacts<'_> {
+    pub(super) fn prepared<'a>(
+        &'a self,
+        options: &'a programmatic::AuditOptions,
+        changed_files: FxHashSet<PathBuf>,
+        inherited_base_refs: &'a [String],
+    ) -> PreparedAudit<'a, Self> {
+        PreparedAudit {
+            options,
+            head: self.head,
+            host: self,
+            root: self.opts.root,
+            cache_dir: self.opts.cache_dir,
+            base_ref: self.base_ref,
+            inherited_base_refs,
+            changed_files,
+            include_base_sha: true,
+            retain_modules: self.opts.flags.contains(AuditFlags::BRIEF),
+            compare_line_counts: self.opts.flags.contains(AuditFlags::FILE_LINES_CHECK)
+                || self.opts.health_baseline.is_some(),
+        }
+    }
+}
+
+impl AuditHost for AuditArtifacts<'_> {
     type Analyses = HeadAnalyses;
     type Checkout = BaseWorktree;
     type CacheKey = AuditBaseSnapshotCacheKey;
     type Error = ExitCode;
 
-    fn explicit_config_file(&self) -> Option<&Path> {
-        self.opts.config_path.as_deref()
+    fn base_side(&self, root: &Path) -> fallow_engine::resolved_run::BaseSide {
+        runs::worktree_side(
+            root,
+            "--base",
+            fallow_engine::resolved_run::BaseConfig::Head,
+            self.opts.flags.contains(AuditFlags::NO_CACHE),
+        )
     }
 
-    fn policy_evaluator(&self) -> Option<Box<dyn PolicyEvaluator + '_>> {
-        Some(Box::new(RunPolicyEvaluator::new(
-            self.head,
-            Some(self.opts.cache_dir),
-        )))
+    fn resolve_error(&self, error: &fallow_engine::resolved_run::ResolveError) -> ExitCode {
+        emit_input_error(
+            &crate::cli_production::resolve_error_message(error, None),
+            self.opts.output,
+        )
     }
 
     fn prepare(&self) {
@@ -28,19 +78,9 @@ impl AuditBackend for CliAuditBackend<'_> {
         sweep_reusable_caches_for_audit(
             self.host_root,
             self.opts.config_path.as_ref(),
-            self.opts.allow_remote_extends,
-            self.opts.quiet,
+            self.opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
+            self.opts.flags.contains(AuditFlags::QUIET),
         );
-    }
-
-    fn run_head(&self, changed_files: &FxHashSet<PathBuf>) -> Result<HeadAnalyses, ExitCode> {
-        run_audit_head_analyses(
-            self.opts,
-            self.head,
-            self.type_aware,
-            Some(self.base_ref),
-            changed_files,
-        )
     }
 
     fn create_base_checkout(
@@ -65,11 +105,20 @@ impl AuditBackend for CliAuditBackend<'_> {
         })
     }
 
-    fn run_base(
-        &self,
-        base_root: &Path,
-        focus: Option<&FxHashSet<PathBuf>>,
-    ) -> Result<HeadAnalyses, ExitCode> {
+    fn analyze(&self, pass: AuditPass<'_>) -> Result<HeadAnalyses, ExitCode> {
+        if let AuditFiles::Head(files) = pass.files {
+            return run_audit_head_analyses(
+                self.opts,
+                HeadPass {
+                    run: pass.run,
+                    plan: pass.plan,
+                    changed_files: files,
+                },
+                self.type_aware,
+                Some(self.base_ref),
+            );
+        }
+        let base_root = pass.run.root().value().as_path();
         run_audit_base_analyses(
             self.opts,
             self.base_run(),
@@ -80,7 +129,7 @@ impl AuditBackend for CliAuditBackend<'_> {
                 base: base_root,
                 base_ref: Some(self.base_ref),
             },
-            focus,
+            pass,
         )
     }
 
@@ -114,60 +163,14 @@ impl AuditBackend for CliAuditBackend<'_> {
         save_cached_base_snapshot(self.opts, self.host_root, key, snapshot, installed);
     }
 
-    fn workspace_patterns(&self) -> Vec<String> {
-        self.config_workspace_patterns().to_vec()
-    }
-
-    fn ignore_workspaces(&self) -> fallow_config::IgnoreWorkspacesMatcher {
-        super::audit_ignore_workspaces(self.opts)
-    }
-
-    fn workspace_scope(
-        &self,
-        workspaces: &[fallow_config::WorkspaceInfo],
-        ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
-    ) -> Option<fallow_engine::workspace_scope::WorkspaceScope> {
-        manifest_deltas::selected_workspaces(self.opts, workspaces, ignore_workspaces)
-    }
-
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         shared_diff()
     }
-    fn early_diff_risk_rules(&self) -> Option<fallow_api::diff_risk::DiffRiskRules<'_>> {
-        if let Some(dead_code) = runs::sub_analysis(
-            self.head,
-            PlannedAnalysis::DeadCode,
-            self.opts.analyses.dead_code,
-        ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
-                dead_code.config(),
-            ));
-        }
-        if let Some(health) = runs::sub_analysis(
-            self.head,
-            PlannedAnalysis::Health,
-            self.opts.analyses.health,
-        ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
-                health.config(),
-            ));
-        }
-        if let Some(duplication) = runs::sub_analysis(
-            self.head,
-            PlannedAnalysis::Duplication,
-            self.opts.analyses.dupes,
-        ) {
-            return Some(fallow_api::diff_risk::DiffRiskRules::Config(
-                duplication.config(),
-            ));
-        }
-        None
-    }
-
     fn run_head_with_in_memory_base(
         &self,
         input: &AuditRunInput<'_>,
-    ) -> fallow_api::audit_run::InMemoryBaseResult<Self::Analyses, Self::CacheKey, ExitCode> {
+    ) -> fallow_engine::audit::audit_run::InMemoryBaseResult<Self::Analyses, Self::CacheKey, ExitCode>
+    {
         in_memory_base::run_head_with_in_memory_base(self, input)
     }
 }

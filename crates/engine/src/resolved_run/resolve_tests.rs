@@ -50,7 +50,7 @@ const fn planned(analysis: ProductionAnalysis) -> PlannedAnalysis {
     match analysis {
         ProductionAnalysis::DeadCode => PlannedAnalysis::DeadCode,
         ProductionAnalysis::Health => PlannedAnalysis::Health,
-        ProductionAnalysis::Dupes => PlannedAnalysis::Duplication,
+        ProductionAnalysis::Duplication => PlannedAnalysis::Duplication,
     }
 }
 
@@ -58,7 +58,7 @@ const fn single_command(analysis: ProductionAnalysis) -> CommandKind {
     match analysis {
         ProductionAnalysis::DeadCode => CommandKind::DeadCode,
         ProductionAnalysis::Health => CommandKind::Health,
-        ProductionAnalysis::Dupes => CommandKind::Dupes,
+        ProductionAnalysis::Duplication => CommandKind::Duplication,
     }
 }
 
@@ -82,7 +82,7 @@ fn fixture_roots() -> Vec<PathBuf> {
 }
 
 const PRODUCTION_IGNORE_CONFIG: &str =
-    r#"{ "production": { "deadCode": true, "dupes": false, "ignore": ["scripts/**"] } }"#;
+    r#"{ "production": { "deadCode": true, "duplication": false, "ignore": ["scripts/**"] } }"#;
 
 /// The variables that every host applies to a resolved config.
 const HOST_ENV: [(&str, &str); 4] = [
@@ -114,7 +114,7 @@ fn resolve_run_equals_config_for_project_analysis() {
     let analyses = [
         ProductionAnalysis::DeadCode,
         ProductionAnalysis::Health,
-        ProductionAnalysis::Dupes,
+        ProductionAnalysis::Duplication,
     ];
     let env = |root: &Path| EnvSnapshot::from_pairs(&HOST_ENV, Some(root));
     for root in &roots {
@@ -191,7 +191,7 @@ fn assert_same_result(
 /// A config with production `ignore` globs and a cache size, at a path that
 /// discovery does not find.
 const FIXED_CONFIG: &str = r#"{
-  "production": { "deadCode": true, "dupes": false, "ignore": ["scripts/**"] },
+  "production": { "deadCode": true, "duplication": false, "ignore": ["scripts/**"] },
   "cache": { "maxSizeMb": 4 }
 }"#;
 
@@ -206,7 +206,7 @@ fn resolve_run_gives_fixed_values() {
     for (analysis, production) in [
         (ProductionAnalysis::DeadCode, true),
         (ProductionAnalysis::Health, false),
-        (ProductionAnalysis::Dupes, false),
+        (ProductionAnalysis::Duplication, false),
     ] {
         let mut run_inputs = inputs(
             &root,
@@ -226,7 +226,7 @@ fn resolve_run_gives_fixed_values() {
             panic!("{analysis:?} runs");
         };
         let config = runnable.config();
-        assert_eq!(config.production, production, "{analysis:?}");
+        assert_eq!(config.production(), production, "{analysis:?}");
         assert_eq!(config.production_ignore, ignore, "{analysis:?}");
         assert_eq!(config.max_file_size_bytes, Some(3 * MB), "{analysis:?}");
         assert_eq!(config.cache_dir, root.join("env-cache"), "{analysis:?}");
@@ -291,25 +291,62 @@ production_rows! {
     env_policy_production_mcp_combined: Mcp, Combined, true;
     env_policy_production_cli_list: Cli, List, true;
     env_policy_production_mcp_flags: Mcp, Flags, true;
-    env_policy_production_cli_trace_dependency: Cli, TraceDependency, true;
-    env_policy_production_mcp_trace_dependency: Mcp, TraceDependency, true;
     env_policy_production_cli_baselines_prune: Cli, BaselinesPrune, true;
-    env_policy_production_cli_trace_path: Cli, TracePath, false;
-    env_policy_production_mcp_trace_path: Mcp, TracePath, false;
-    env_policy_production_mcp_trace_error: Mcp, TraceError, false;
-    env_policy_production_cli_trace_chain: Cli, TraceChain, false;
-    env_policy_production_mcp_trace_chain: Mcp, TraceChain, true;
     env_policy_production_cli_security: Cli, Security, false;
     env_policy_production_cli_inspect: Cli, Inspect, true;
     env_policy_production_mcp_inspect: Mcp, Inspect, false;
-    env_policy_production_cli_coverage_analyze: Cli, CoverageAnalyze, false;
-    env_policy_production_cli_coverage_upload: Cli, CoverageUpload, false;
     env_policy_production_cli_doctor: Cli, Doctor, false;
     env_policy_production_mcp_decision_surface: Mcp, DecisionSurface, false;
-    env_policy_production_mcp_mutation: Mcp, Mutation, false;
     env_policy_production_lsp_editor: Lsp, Editor, false;
     env_policy_production_api_combined: Api, Combined, false;
     env_policy_production_node_combined: Node, Combined, false;
+}
+
+#[test]
+fn production_precedence_on_dead_code_commands() {
+    use CommandKind as Kind;
+    for config in [false, true] {
+        let file = format!(r#"{{"production":{config}}}"#);
+        let (_dir, root) = project(&[(".fallowrc.json", &file)]);
+        for (command, surface) in [
+            (Kind::TraceChain, Surface::Cli),
+            (Kind::TracePath, Surface::Cli),
+            (Kind::TraceError, Surface::Cli),
+            (Kind::TraceDependency, Surface::Cli),
+            (Kind::CoverageAnalyze, Surface::Cli),
+            (Kind::CoverageUpload, Surface::Cli),
+            (Kind::RulePack, Surface::Cli),
+            (Kind::PluginCheck, Surface::Cli),
+            (Kind::Mutation, Surface::Cli),
+            (Kind::TraceChain, Surface::Mcp),
+            (Kind::TracePath, Surface::Mcp),
+            (Kind::TraceError, Surface::Mcp),
+            (Kind::TraceDependency, Surface::Mcp),
+            (Kind::CoverageAnalyze, Surface::Mcp),
+            (Kind::Mutation, Surface::Mcp),
+        ] {
+            for variable in [None, Some(false), Some(true)] {
+                let pairs = variable.map(|on| ("FALLOW_PRODUCTION", if on { "1" } else { "0" }));
+                let env = EnvSnapshot::from_pairs(pairs.as_slice(), Some(&root));
+                let mut input = inputs(
+                    &root,
+                    surface,
+                    env,
+                    command,
+                    SelectionInput::Single(PlannedAnalysis::DeadCode),
+                );
+                for option in [None, Some(false), Some(true)] {
+                    input.production = option.map(given);
+                    let run = resolve_run(&input).expect("run resolves");
+                    assert_eq!(
+                        dead_code_config(&run).production(),
+                        option.or(variable).unwrap_or(config),
+                        "{surface:?} {command:?} option={option:?} env={variable:?} config={config}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A run of `command` on `surface` with one variable set.
@@ -462,15 +499,17 @@ var_rows! {
     env_policy_changed_since_cli_audit: Cli, Audit, ChangedSince, false;
     env_policy_type_aware_lsp_editor: Lsp, Editor, TypeAware, false;
     env_policy_type_aware_api_combined: Api, Combined, TypeAware, true;
+    env_policy_type_aware_projects_lsp: Lsp, DeadCode, TypeAwareProjects, false;
+    env_policy_type_aware_require_lsp: Lsp, DeadCode, TypeAwareRequire, false;
     env_policy_type_aware_projects_cli_dead_code: Cli, DeadCode, TypeAwareProjects, true;
-    env_policy_type_aware_projects_api_combined: Api, Combined, TypeAwareProjects, false;
-    env_policy_type_aware_projects_node_combined: Node, Combined, TypeAwareProjects, false;
-    env_policy_type_aware_projects_mcp_combined: Mcp, Combined, TypeAwareProjects, false;
+    env_policy_type_aware_projects_api_combined: Api, Combined, TypeAwareProjects, true;
+    env_policy_type_aware_projects_node_combined: Node, Combined, TypeAwareProjects, true;
+    env_policy_type_aware_projects_mcp_combined: Mcp, Combined, TypeAwareProjects, true;
     env_policy_type_aware_require_cli_health: Cli, Health, TypeAwareRequire, true;
     env_policy_type_aware_require_api_doctor: Api, Doctor, TypeAwareRequire, true;
-    env_policy_type_aware_require_api_combined: Api, Combined, TypeAwareRequire, false;
-    env_policy_type_aware_require_node_combined: Node, Combined, TypeAwareRequire, false;
-    env_policy_type_aware_require_mcp_audit: Mcp, Audit, TypeAwareRequire, false;
+    env_policy_type_aware_require_api_combined: Api, Combined, TypeAwareRequire, true;
+    env_policy_type_aware_require_node_combined: Node, Combined, TypeAwareRequire, true;
+    env_policy_type_aware_require_mcp_audit: Mcp, Audit, TypeAwareRequire, true;
 }
 
 /// A rule whose `from` names a zone that the config does not define.
@@ -644,11 +683,11 @@ fn skip(analyses: &[PlannedAnalysis]) -> SelectionInput {
     SelectionInput::Lists {
         only: Vec::new(),
         skip: analyses.to_vec(),
-        origin: Origin::Flag("--skip"),
+        origin: Origin::Flag("--skip-analyses"),
     }
 }
 
-const DUPES_OFF: &str = r#"{ "duplicates": { "enabled": false } }"#;
+const DUPLICATION_OFF: &str = r#"{ "duplication": { "enabled": false } }"#;
 
 #[test]
 fn empty_selection_rules() {
@@ -657,8 +696,8 @@ fn empty_selection_rules() {
         PlannedAnalysis::Duplication,
         PlannedAnalysis::Health,
     ];
-    let no_dupes = [PlannedAnalysis::DeadCode, PlannedAnalysis::Health];
-    let config = [(".fallowrc.json", DUPES_OFF)];
+    let no_duplication = [PlannedAnalysis::DeadCode, PlannedAnalysis::Health];
+    let config = [(".fallowrc.json", DUPLICATION_OFF)];
 
     // CLI bare: an empty plan fails, from the request and from the config.
     assert_eq!(
@@ -670,14 +709,19 @@ fn empty_selection_rules() {
             &config,
             Surface::Cli,
             CommandKind::Combined,
-            skip(&no_dupes)
+            skip(&no_duplication)
         ),
         Some(EmptyCause::Config)
     );
 
-    // CLI audit: `duplicates.enabled` also empties the plan.
+    // CLI audit: `duplication.enabled` also empties the plan.
     assert_eq!(
-        selection_run(&config, Surface::Cli, CommandKind::Audit, skip(&no_dupes)),
+        selection_run(
+            &config,
+            Surface::Cli,
+            CommandKind::Audit,
+            skip(&no_duplication)
+        ),
         Some(EmptyCause::Config)
     );
 

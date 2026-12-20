@@ -1,4 +1,4 @@
-//! `fallow trace-error [FILE|-]`: resolve a runtime stack trace's frames
+//! `fallow trace error [FILE|-]`: resolve a runtime stack trace's frames
 //! against the project graph.
 //!
 //! Its own surface (`kind: "trace-error"`, `schema_version: "1"`), like the
@@ -23,7 +23,7 @@ use crate::report::sink::outln;
 /// The stdin sentinel, matching `--diff-file -`.
 const STDIN_SENTINEL: &str = "-";
 
-/// Options for `fallow trace-error`.
+/// Options for `fallow trace error`.
 pub struct TraceErrorOptions<'a> {
     pub root: &'a Path,
     pub output: OutputFormat,
@@ -161,14 +161,14 @@ fn emit_trace_error(trace: ErrorTrace, opts: &TraceErrorOptions<'_>) -> ExitCode
                     );
                 }
             };
-            report::emit_report_json(&value, "trace-error", opts.json_style)
+            report::emit_report_json(value, "trace-error", opts.json_style)
         }
         OutputFormat::Human => {
             print_human(&trace, opts.quiet);
             ExitCode::SUCCESS
         }
         _ => crate::error::emit_error_with_hint(
-            "trace-error supports --format json or human",
+            "trace error supports --format json or human",
             "re-run with `--format json` for a machine-readable answer, or drop `--format`",
             INVALID_INPUT,
             opts.output,
@@ -179,7 +179,7 @@ fn emit_trace_error(trace: ErrorTrace, opts: &TraceErrorOptions<'_>) -> ExitCode
 /// The next step for an input that produced no frames, and the one thing the
 /// help text does not make obvious at the point of failure.
 const PIPE_HINT: &str =
-    "pass a stack-trace file, or pipe one: `node app.js 2>&1 | fallow trace-error -`";
+    "pass a stack-trace file, or pipe one: `node app.js 2>&1 | fallow trace error -`";
 
 /// The remedy for an input over the size ceiling. The frames that matter sit at
 /// the top of a stack, so trimming is a real fix rather than a workaround.

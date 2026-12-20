@@ -10,7 +10,7 @@ use crate::extract::{MemberInfo, MemberKind, ModuleInfo};
 use crate::graph::{AmbiguityParticipants, ModuleGraph};
 use crate::resolve::ResolvedModule;
 use crate::results::UnusedMember;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use fallow_types::extract::{
     PlaywrightConditionalFixtureDefinitionFact, PlaywrightFixtureAliasFact,
     PlaywrightFixtureDefinitionFact, PlaywrightFixtureTypeFact, PlaywrightFixtureUseFact,
@@ -354,9 +354,9 @@ impl ExportKey {
     }
 }
 
-fn imported_export_name(imported_name: &crate::extract::ImportedName) -> Option<&str> {
+fn imported_export_name(imported_name: crate::extract::ImportedName<&str>) -> Option<&str> {
     match imported_name {
-        crate::extract::ImportedName::Named(name) => Some(name.as_str()),
+        crate::extract::ImportedName::Named(name) => Some(name),
         crate::extract::ImportedName::Default => Some("default"),
         crate::extract::ImportedName::Namespace | crate::extract::ImportedName::SideEffect => None,
     }
@@ -379,7 +379,7 @@ pub(super) fn build_local_to_export_keys(
     let mut local_to_export_keys = FxHashMap::default();
 
     for import in resolved.all_resolved_imports() {
-        let Some(imported_name) = imported_export_name(&import.info.imported_name) else {
+        let Some(imported_name) = imported_export_name(import.info.imported_name()) else {
             continue;
         };
         let Some(target_file_id) = import.target.internal_file_id() else {
@@ -387,13 +387,13 @@ pub(super) fn build_local_to_export_keys(
         };
         push_local_export_key(
             &mut local_to_export_keys,
-            import.info.local_name.as_str(),
+            import.info.local_name(),
             ExportKey::new(target_file_id, imported_name),
         );
     }
 
     for export in resolved.exports.iter() {
-        if let Some(local_name) = export.local_name.as_deref() {
+        if let Some(local_name) = export.local_name() {
             push_local_export_key(
                 &mut local_to_export_keys,
                 local_name,
@@ -550,7 +550,7 @@ fn playwright_fixture_types(resolved: &ResolvedModule) -> Vec<PlaywrightFixtureT
 fn export_is_class_with_members(module: &ResolvedModule, name: &str) -> bool {
     module.exports.iter().any(|export| {
         export.name.matches_str(name)
-            && export.members.iter().any(|member| {
+            && export.members().iter().any(|member| {
                 member.kind == MemberKind::ClassMethod || member.kind == MemberKind::ClassProperty
             })
     })
@@ -564,7 +564,7 @@ fn export_is_class_with_members_or_parent(module: &ResolvedModule, name: &str) -
         || module
             .exports
             .iter()
-            .any(|export| export.name.matches_str(name) && export.super_class.is_some())
+            .any(|export| export.name.matches_str(name) && export.super_class().is_some())
 }
 
 /// Build the set of exported class `ExportKey`s whose heritage chain reaches a
@@ -716,7 +716,7 @@ fn is_global_declaration_file(module: &ResolvedModule) -> bool {
         && module
             .resolved_imports
             .iter()
-            .all(|import| import.info.local_name.is_empty())
+            .all(|import| import.info.local_name().is_empty())
 }
 
 impl<'a> MemberPassIndexes<'a> {
@@ -761,7 +761,7 @@ impl<'a> MemberPassIndexes<'a> {
                         !module.exported_factory_return_object_shapes.is_empty();
                     if !has_instance_returning_static {
                         has_instance_returning_static = module.exports.iter().any(|export| {
-                            export.members.iter().any(|member| {
+                            export.members().iter().any(|member| {
                                 member.is_instance_returning_static
                                     && member.kind == MemberKind::ClassMethod
                             })
@@ -1260,15 +1260,15 @@ fn build_ol_interaction_subclass_keys(
             .resolved_imports
             .iter()
             .filter(|import| is_ol_interaction_import_source(&import.info.source))
-            .map(|import| import.info.local_name.as_str())
+            .map(|import| import.info.local_name())
             .collect();
         if ol_import_locals.is_empty() {
             continue;
         }
 
         for export in resolved.exports.iter() {
-            if let Some(super_local) = &export.super_class
-                && ol_import_locals.contains(super_local.as_str())
+            if let Some(super_local) = export.super_class()
+                && ol_import_locals.contains(super_local)
             {
                 ol_keys.insert(ExportKey::new(resolved.file_id, export.name.to_string()));
             }
@@ -1625,14 +1625,14 @@ fn build_unsuppressed_unused_member(
     class_member_rule_active: bool,
 ) -> Option<UnusedMember> {
     let (line, col) = byte_offset_to_line_col(line_offsets_by_file, file_id, member.span.start);
-    let issue_kind = match member.kind {
+    let finding_kind = match member.kind {
         MemberKind::ClassMethod | MemberKind::ClassProperty if member.is_protected => {
-            IssueKind::UnusedProtectedClassMember
+            Rule::UnusedProtectedClassMember
         }
-        MemberKind::EnumMember => IssueKind::UnusedEnumMember,
-        MemberKind::ClassMethod | MemberKind::ClassProperty => IssueKind::UnusedClassMember,
-        MemberKind::StoreMember => IssueKind::UnusedStoreMember,
-        MemberKind::NamespaceMember => IssueKind::UnusedNamespaceMember,
+        MemberKind::EnumMember => Rule::UnusedEnumMember,
+        MemberKind::ClassMethod | MemberKind::ClassProperty => Rule::UnusedClassMember,
+        MemberKind::StoreMember => Rule::UnusedStoreMember,
+        MemberKind::NamespaceMember => Rule::UnusedNamespaceMember,
     };
     let build = || UnusedMember {
         path: path.to_path_buf(),
@@ -1642,12 +1642,12 @@ fn build_unsuppressed_unused_member(
         line,
         col,
     };
-    let suppressed = if issue_kind == IssueKind::UnusedClassMember && class_member_rule_active {
-        suppressions.suppress_refinable_candidate(file_id, line, issue_kind, None, || {
+    let suppressed = if finding_kind == Rule::UnusedClassMember && class_member_rule_active {
+        suppressions.suppress_refinable_candidate(file_id, line, finding_kind, None, || {
             crate::results::SuppressedSemanticCandidate::ClassMember(build())
         })
     } else {
-        suppressions.is_suppressed(file_id, line, issue_kind)
+        suppressions.is_suppressed(file_id, line, finding_kind)
     };
     if suppressed {
         return None;
@@ -1818,9 +1818,9 @@ fn namespace_import_targets<'r>(
     resolved
         .all_resolved_imports()
         .filter(move |import| {
-            import.info.local_name == local
+            import.info.local_name() == local
                 && matches!(
-                    import.info.imported_name,
+                    import.info.imported_name(),
                     crate::extract::ImportedName::Namespace
                 )
         })
@@ -1840,7 +1840,7 @@ fn namespace_re_export_targets(graph: &ModuleGraph, key: &ExportKey) -> Vec<File
         })
         .flat_map(|(module, origin)| {
             module.re_exports.iter().filter(move |edge| {
-                edge.imported_name == "*" && edge.exported_name == origin.export_name
+                edge.imports_star() && edge.exported_name(graph) == origin.export_name
             })
         })
         .map(|edge| edge.source_file)

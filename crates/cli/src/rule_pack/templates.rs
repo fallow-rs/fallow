@@ -1,4 +1,4 @@
-//! Built-in rule-pack templates for `fallow rule-pack init`.
+//! Built-in rule-pack templates for `fallow config rule-pack init`.
 
 pub struct Template {
     pub name: &'static str,

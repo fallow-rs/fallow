@@ -1,6 +1,6 @@
 //! Nearest-name suggestion for refused selectors.
 //!
-//! `fallow_api::closest_match` answers the typo case: an edit distance of at
+//! `fallow_config::levenshtein::closest_match` answers the typo case: an edit distance of at
 //! most two, which is what a slipped keystroke costs. It is deliberately silent
 //! past that, so it cannot help the other common miss, a caller who spelled out
 //! a name fallow abbreviates (`unused-dependencies` for `unused-deps`, seven
@@ -111,7 +111,7 @@ where
         })
         .collect();
     if scored.is_empty() {
-        return fallow_api::closest_match(token, candidates)
+        return fallow_config::levenshtein::closest_match(token, candidates)
             .into_iter()
             .take(max)
             .collect();
@@ -124,13 +124,134 @@ where
         .collect()
 }
 
+#[cfg(test)]
 /// The single closest candidate, or `None` when nothing is close enough to say.
 #[must_use]
-pub fn nearest_name<'a, I>(token: &str, candidates: I) -> Option<&'a str>
+fn nearest_name<'a, I>(token: &str, candidates: I) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str> + Clone,
 {
     nearest_names(token, candidates, 1).into_iter().next()
+}
+
+/// Migration instructions for names that still accept calls.
+pub const RETAINED: &[(&str, &str)] = &[
+    (
+        "analyze",
+        "For the v3 dead-code report, set kind to dead-code. The default runs combined checks.",
+    ),
+    (
+        "audit",
+        "For the v3 audit report, set kind to report. Use only_analyses or skip_analyses to limit the checks.",
+    ),
+    (
+        "code_execute",
+        "Use the v4 tool names in scripts. Replace the v3 combined call with fallow.analyze({}).",
+    ),
+    (
+        "fix_preview",
+        "Keep the v3 tool name. Review the report and pass it as plan to fix_apply.",
+    ),
+    (
+        "fix_apply",
+        "Replace a v3 call without a plan with the complete fix_preview report in plan.",
+    ),
+    (
+        "guard",
+        "Keep the v3 tool name and supply the paths in files.",
+    ),
+];
+
+/// Replacement for each retired MCP name. These names do not register routes.
+pub const REMOVED: &[(&str, &str)] = &[
+    ("check_architecture", "analyze with kind = architecture"),
+    ("find_dupes", "analyze with kind = duplication"),
+    ("check_health", "analyze with kind = health"),
+    ("feature_flags", "analyze with kind = flags"),
+    ("decision_surface", "audit with kind = decision-surface"),
+    ("inspect_target", "inspect with kind = target"),
+    ("trace_file", "inspect with kind = file"),
+    ("trace_export", "inspect with kind = export"),
+    ("impact_closure", "inspect with kind = impact-closure"),
+    ("trace_symbol", "trace with kind = symbol"),
+    ("trace_import_path", "trace with kind = import-path"),
+    ("trace_dependency", "trace with kind = dependency"),
+    ("trace_clone", "trace with kind = clone"),
+    ("trace_error", "trace with kind = error"),
+    ("symbol_impact", "trace with kind = symbol-impact"),
+    ("fallow_explain", "explain with rule"),
+    ("security_candidates", "security with candidates = true"),
+    ("mutation_plan", "mutation with kind = plan"),
+    ("mutation_inspect", "mutation with kind = inspect"),
+    ("mutation_tasks", "mutation with kind = tasks"),
+    ("find_similar_code", "similar_code with kind = find"),
+    ("inspect_similar_code", "similar_code with kind = inspect"),
+    ("check_runtime_coverage", "coverage with kind = summary"),
+    ("get_hot_paths", "coverage with kind = hot-paths"),
+    ("get_blast_radius", "coverage with kind = blast-radius"),
+    ("get_importance", "coverage with kind = importance"),
+    (
+        "get_cleanup_candidates",
+        "coverage with kind = cleanup-candidates",
+    ),
+    (
+        "get_cloud_runtime_context",
+        "coverage with kind = cloud-context",
+    ),
+    (
+        "get_cloud_review_packet",
+        "coverage with kind = cloud-review-packet",
+    ),
+    (
+        "get_cloud_deployment_changes",
+        "coverage with kind = cloud-deployment-changes",
+    ),
+    ("project_info", "project with kind = info"),
+    ("list_boundaries", "project with kind = boundaries"),
+    ("list_suppressions", "project with kind = suppressions"),
+    ("submit_feedback", "feedback"),
+    (
+        "check_changed",
+        "analyze with kind = dead-code and changed_since",
+    ),
+    (
+        "get_token_blast_radius",
+        "analyze with kind = health and css = true",
+    ),
+    ("impact", "the CLI command fallow project impact"),
+    ("impact_all", "the CLI command fallow project impact --all"),
+    ("recommend", "the CLI command fallow setup recommend"),
+];
+
+pub fn removed_tool(name: &str) -> Option<String> {
+    REMOVED
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, replacement)| format!("Tool '{name}' was removed in v4. Use {replacement}."))
+}
+
+/// Static v4 `(tool, operation)` replacement for a retired v3 MCP tool name.
+/// Returns `None` for CLI-only replacements and unknown names so telemetry
+/// records only manifest-allowlisted static identifiers.
+#[must_use]
+pub fn removed_tool_replacement(name: &str) -> Option<(&'static str, &'static str)> {
+    let (_, replacement) = REMOVED.iter().find(|(old, _)| *old == name)?;
+    let tool_candidate = replacement.split_whitespace().next()?;
+    let tool_entry = fallow_types::mcp_manifest::MCP_TOOLS
+        .iter()
+        .find(|entry| entry.name == tool_candidate)?;
+    let operation = replacement
+        .split_once(" = ")
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .and_then(|candidate| {
+            tool_entry
+                .cli_commands
+                .iter()
+                .map(|(key, _)| *key)
+                .find(|key| *key == candidate)
+        })
+        .unwrap_or("");
+    Some((tool_entry.name, operation))
 }
 
 #[cfg(test)]
@@ -155,7 +276,7 @@ mod tests {
             "a longer name that merely shares a prefix must not outrank the abbreviation"
         );
         assert_eq!(
-            fallow_api::closest_match("unused-dependencies", candidates),
+            fallow_config::levenshtein::closest_match("unused-dependencies", candidates),
             None,
             "the typo matcher is expected to stay silent here; that is why this scorer exists"
         );
@@ -175,7 +296,7 @@ mod tests {
     fn a_misspelled_word_still_resolves() {
         assert_eq!(name_affinity("check_health", "check_helth"), 4);
         assert_eq!(
-            nearest_name("check_helth", ["check_health", "find_dupes"]),
+            nearest_name("check_helth", ["check_health", "find_duplication"]),
             Some("check_health")
         );
     }
@@ -184,7 +305,7 @@ mod tests {
     #[test]
     fn a_partial_name_resolves_through_containment() {
         assert_eq!(
-            nearest_name("health", ["check_health", "find_dupes"]),
+            nearest_name("health", ["check_health", "find_duplication"]),
             Some("check_health")
         );
     }

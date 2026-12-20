@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-/// Wire version for the `fallow decision-surface --format json` envelope.
+/// Wire version for the `fallow audit --decisions --format json` envelope.
 pub const DECISION_SURFACE_SCHEMA_VERSION: u32 = 1;
 
 /// The exactly-three shippable decision categories (the SOLID-3). No cut category
@@ -189,13 +189,13 @@ pub struct DecisionWithActions {
 
 /// The separable `decision-surface` envelope: the single call that puts taste-
 /// decisions in front of a human, callable without the full pipeline (the
-/// `decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus
-/// structured `actions[]` per decision.
+/// output of the MCP `audit` tool with `kind: "decision-surface"`). Carries
+/// `kind`/`schema_version` plus structured `actions[]` per decision.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
     feature = "schema",
-    schemars(title = "fallow decision-surface --format json")
+    schemars(title = "fallow audit --decisions --format json")
 )]
 pub struct DecisionSurfaceOutput {
     /// Independently-versioned schema version.

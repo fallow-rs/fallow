@@ -113,7 +113,7 @@ fn non_loading_edges_do_not_leak_server_code_into_a_client_bundle() {
         ".fallowrc.json",
         r#"{
   "entry": ["src/client-path.tsx", "src/client-text.tsx", "src/client-bad.tsx"],
-  "rules": { "security-client-server-leak": "warn" }
+  "rules": { "server-leaks": "warn" }
 }"#,
     );
     write(

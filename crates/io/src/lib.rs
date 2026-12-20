@@ -15,6 +15,8 @@
 pub mod atomic_file;
 /// The base snapshots of `fallow audit` and the lookups above a project.
 pub mod audit_snapshot;
+/// Run-scoped directory cache for path canonicalization.
+pub mod canonical_cache;
 /// The installed files that a run reads.
 pub mod installed_reads;
 mod link_walk;
@@ -27,3 +29,5 @@ pub mod read_guard;
 pub mod read_scope;
 /// The checkout that an audit base snapshot stands for.
 pub mod snapshot_checkout;
+/// Report files that keep their old content until the report is complete.
+pub mod staged_file;

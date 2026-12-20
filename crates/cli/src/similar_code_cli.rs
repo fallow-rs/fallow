@@ -6,12 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Subcommand;
-use fallow_api::{
-    AnalysisOptions, SimilarCodeCandidateSnapshot, SimilarCodeInspectOptions, SimilarCodeOptions,
-    check_similar_code_review_runtime, inspect_similar_code, parse_similar_code_candidate_snapshot,
-    review_similar_code, run_similar_code, select_similar_code_candidate_snapshot,
-};
 use fallow_config::OutputFormat;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::SimilarCodeOptions;
 use fallow_output::{
     SimilarCodeCacheClearOutput, SimilarCodeCacheClearSchemaVersion, SimilarCodeCompletionStatus,
     SimilarCodeDiagnosticDomain, SimilarCodeDomainOutcome, SimilarCodeInspectOutput,
@@ -22,13 +19,15 @@ use fallow_output::{
     serialize_similar_code_json_output, serialize_similar_code_review_json_output,
     serialize_similar_code_status_json_output,
 };
+use fallow_similar::{
+    MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code_input,
+    read_bounded_candidate_file, review_similar_code, run_similar_code,
+};
 use fallow_types::envelope::ToolVersion;
 
 use crate::error::emit_error_with_style;
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT, RESOURCE_UNAVAILABLE};
 use crate::json_style::JsonStyle;
-
-const MAX_CANDIDATE_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum SimilarCodeSubcommand {
@@ -92,18 +91,25 @@ pub enum SimilarCodeCacheSubcommand {
     },
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`SimilarCodeCliInput`].
+    pub(crate) struct SimilarCodeCliInputFlags {
+        ALLOW_REMOTE_EXTENDS,
+        NO_CACHE,
+        EXPLAIN,
+        QUIET,
+    }
+}
+
 pub struct SimilarCodeCliInput<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config_path: Option<&'a Path>,
-    pub(crate) allow_remote_extends: bool,
-    pub(crate) no_cache: bool,
+    pub(crate) flags: SimilarCodeCliInputFlags,
     pub(crate) threads: usize,
     pub(crate) changed_since: Option<&'a str>,
     pub(crate) diff_file: Option<&'a Path>,
     pub(crate) workspace: Option<&'a [String]>,
     pub(crate) changed_workspaces: Option<&'a str>,
-    pub(crate) explain: bool,
-    pub(crate) quiet: bool,
     pub(crate) output: OutputFormat,
     pub(crate) json_style: JsonStyle,
     pub(crate) threshold: Option<f64>,
@@ -139,21 +145,12 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             candidates,
             candidate_snapshot_stdin,
         }) => {
-            let snapshot = match load_inspect_snapshot(
+            match inspect_candidate(
+                similar_code_options.analysis,
                 &candidate_id,
                 candidates.as_deref(),
                 candidate_snapshot_stdin,
             ) {
-                Ok(snapshot) => snapshot,
-                Err(error) => {
-                    return programmatic_failure(&error, input.output, input.json_style);
-                }
-            };
-            let options = SimilarCodeInspectOptions {
-                analysis: similar_code_options.analysis,
-                snapshot,
-            };
-            match inspect_similar_code(&options) {
                 Ok(output) => emit_inspect(output, input.output, input.json_style),
                 Err(error) => programmatic_failure(&error, input.output, input.json_style),
             }
@@ -175,15 +172,17 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             SimilarCodeCacheSubcommand::Clear { yes } => run_cache_clear(
                 input.root,
                 input.config_path,
-                input.allow_remote_extends,
+                input
+                    .flags
+                    .contains(SimilarCodeCliInputFlags::ALLOW_REMOTE_EXTENDS),
                 yes,
                 input.output,
                 input.json_style,
             ),
         },
         None => {
-            if !input.quiet {
-                if input.no_cache {
+            if !input.flags.contains(SimilarCodeCliInputFlags::QUIET) {
+                if input.flags.contains(SimilarCodeCliInputFlags::NO_CACHE) {
                     eprintln!(
                         "fallow: similar-code inference runs locally and offline. This uncached run may take minutes."
                     );
@@ -205,18 +204,22 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
     }
 }
 
-fn load_inspect_snapshot(
+fn inspect_candidate(
+    analysis: AnalysisOptions,
     candidate_id: &str,
     candidates: Option<&Path>,
     candidate_snapshot_stdin: bool,
-) -> Result<SimilarCodeCandidateSnapshot, fallow_api::ProgrammaticError> {
+) -> Result<SimilarCodeInspectOutput, fallow_output::ProgrammaticError> {
     if let Some(path) = candidates {
-        let bytes = read_bounded_candidate_file(path)?;
-        return select_similar_code_candidate_snapshot(&bytes, candidate_id);
+        return inspect_similar_code_input(
+            analysis,
+            candidate_id,
+            SimilarCodeInspectInput::Candidates(path),
+        );
     }
     if !candidate_snapshot_stdin {
         return Err(
-            fallow_api::ProgrammaticError::new("inspect requires --candidates", 2)
+            fallow_output::ProgrammaticError::new("inspect requires --candidates", 2)
                 .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
                 .with_context("similarCode.candidates"),
         );
@@ -226,50 +229,21 @@ fn load_inspect_snapshot(
         .take(MAX_CANDIDATE_INPUT_BYTES + 1)
         .read_to_end(&mut snapshot_json)
         .map_err(|error| {
-            fallow_api::ProgrammaticError::new(
+            fallow_output::ProgrammaticError::new(
                 format!("failed to read candidate snapshot from stdin: {error}"),
                 2,
             )
             .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
             .with_context("similarCode.candidates")
         })?;
-    parse_similar_code_candidate_snapshot(&snapshot_json, candidate_id)
+    inspect_similar_code_input(
+        analysis,
+        candidate_id,
+        SimilarCodeInspectInput::Snapshot(&snapshot_json),
+    )
 }
 
-fn read_bounded_candidate_file(path: &Path) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
-    let file = std::fs::File::open(path).map_err(|error| {
-        candidate_file_error(format!("failed to read {}: {error}", path.display()))
-    })?;
-    let metadata = file.metadata().map_err(|error| {
-        candidate_file_error(format!("failed to inspect {}: {error}", path.display()))
-    })?;
-    if metadata.len() > MAX_CANDIDATE_INPUT_BYTES {
-        return Err(candidate_file_error(
-            "similar-code candidate input exceeded the 16 MiB limit",
-        ));
-    }
-
-    let mut bytes = Vec::new();
-    file.take(MAX_CANDIDATE_INPUT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            candidate_file_error(format!("failed to read {}: {error}", path.display()))
-        })?;
-    if bytes.len() as u64 > MAX_CANDIDATE_INPUT_BYTES {
-        return Err(candidate_file_error(
-            "similar-code candidate input exceeded the 16 MiB limit",
-        ));
-    }
-    Ok(bytes)
-}
-
-fn candidate_file_error(message: impl Into<String>) -> fallow_api::ProgrammaticError {
-    fallow_api::ProgrammaticError::new(message, 2)
-        .with_code("FALLOW_SIMILAR_CODE_CANDIDATE_INPUT_INVALID")
-        .with_context("similarCode.candidates")
-}
-
-fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_api::ProgrammaticError> {
+fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_output::ProgrammaticError> {
     let file = std::fs::File::open(path).map_err(|error| {
         review_file_error(format!(
             "failed to read similar-code verdict input {}: {error}",
@@ -305,8 +279,8 @@ fn read_bounded_verdict_file(path: &Path) -> Result<Vec<u8>, fallow_api::Program
     Ok(bytes)
 }
 
-fn review_file_error(message: impl Into<String>) -> fallow_api::ProgrammaticError {
-    fallow_api::ProgrammaticError::new(message, 2)
+fn review_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
+    fallow_output::ProgrammaticError::new(message, 2)
         .with_code("FALLOW_SIMILAR_CODE_REVIEW_INVALID")
         .with_context("similarCode.review")
 }
@@ -322,14 +296,16 @@ fn options(input: &SimilarCodeCliInput<'_>) -> SimilarCodeOptions {
         analysis: AnalysisOptions {
             root: Some(input.root.to_path_buf()),
             config_path: input.config_path.map(Path::to_path_buf),
-            allow_remote_extends: input.allow_remote_extends,
-            no_cache: input.no_cache,
+            allow_remote_extends: input
+                .flags
+                .contains(SimilarCodeCliInputFlags::ALLOW_REMOTE_EXTENDS),
+            no_cache: input.flags.contains(SimilarCodeCliInputFlags::NO_CACHE),
             threads: Some(input.threads),
             diff_file: input.diff_file.map(Path::to_path_buf),
             changed_since: input.changed_since.map(str::to_owned),
             workspace: input.workspace.map(<[String]>::to_vec),
             changed_workspaces: input.changed_workspaces.map(str::to_owned),
-            explain: input.explain,
+            explain: input.flags.contains(SimilarCodeCliInputFlags::EXPLAIN),
             host: input.host.clone(),
             ..AnalysisOptions::default()
         },
@@ -372,7 +348,7 @@ fn candidate_touches_scope(
 }
 
 fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
-    match fallow_api::similar_code::status() {
+    match fallow_similar::similar_code::status() {
         Ok(status) => {
             if matches!(output, OutputFormat::Json) {
                 return emit_status_json(status_output(status), json_style);
@@ -396,8 +372,8 @@ fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
 }
 
 fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
-    let download_bytes = fallow_api::similar_code::model_download_bytes();
-    let (model, revision, dimensions, license) = fallow_api::similar_code::provider_identity();
+    let download_bytes = fallow_similar::similar_code::model_download_bytes();
+    let (model, revision, dimensions, license) = fallow_similar::similar_code::provider_identity();
     if !yes {
         if !std::io::stdin().is_terminal() {
             return failure(
@@ -430,7 +406,7 @@ fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode
             "Downloading and verifying pinned model artifacts. This may take several minutes."
         );
     }
-    match fallow_api::similar_code::setup_local() {
+    match fallow_similar::similar_code::setup_local() {
         Ok(status) => {
             if matches!(output, OutputFormat::Json) {
                 return emit_status_json(status_output(status), json_style);
@@ -475,13 +451,22 @@ fn run_review(
             );
         }
     };
-    let reviewed =
-        review_similar_code(&candidate_json, &verdict_json, require_all).map(|mut review| {
-            if let Some(analysis) = runtime_check {
-                check_similar_code_review_runtime(&mut review, analysis);
-            }
-            review
-        });
+    #[cfg(not(feature = "mutation"))]
+    if runtime_check.is_some() {
+        return crate::error::emit_input_error_with_style(
+            "--check-runtime requires a build with --features mutation",
+            output,
+            json_style,
+        );
+    }
+    let reviewed = review_similar_code(&candidate_json, &verdict_json, require_all);
+    #[cfg(feature = "mutation")]
+    let reviewed = reviewed.map(|mut review| {
+        if let Some(analysis) = runtime_check {
+            fallow_mutation_runner::check_similar_code_review_runtime(&mut review, analysis);
+        }
+        review
+    });
     match reviewed {
         Ok(review) => emit_review(review, output, json_style),
         Err(error) => failure(
@@ -509,7 +494,8 @@ fn run_cache_clear(
             json_style,
         );
     }
-    match fallow_api::similar_code::clear_project_cache(root, config_path, allow_remote_extends) {
+    match fallow_similar::similar_code::clear_project_cache(root, config_path, allow_remote_extends)
+    {
         Ok(removed) => {
             if matches!(output, OutputFormat::Json) {
                 let result = SimilarCodeCacheClearOutput {
@@ -519,7 +505,7 @@ fn run_cache_clear(
                     model_removed: false,
                 };
                 match serialize_similar_code_cache_clear_json_output(result) {
-                    Ok(value) => emit_json(&value, json_style),
+                    Ok(value) => emit_json(value, json_style),
                     Err(error) => failure(
                         &format!("failed to serialize similar-code cache output: {error}"),
                         INVALID_INPUT,
@@ -544,7 +530,7 @@ fn run_cache_clear(
 }
 
 fn status_output(
-    status: fallow_api::similar_code::SimilarCodeProviderStatus,
+    status: fallow_similar::similar_code::SimilarCodeProviderStatus,
 ) -> SimilarCodeStatusOutput {
     SimilarCodeStatusOutput {
         schema_version: SimilarCodeStatusSchemaVersion::V1,
@@ -569,7 +555,7 @@ fn status_output(
 
 fn emit_status_json(output: SimilarCodeStatusOutput, style: JsonStyle) -> ExitCode {
     match serialize_similar_code_status_json_output(output) {
-        Ok(value) => emit_json(&value, style),
+        Ok(value) => emit_json(value, style),
         Err(error) => failure(
             &format!("failed to serialize similar-code status output: {error}"),
             INVALID_INPUT,
@@ -580,10 +566,10 @@ fn emit_status_json(output: SimilarCodeStatusOutput, style: JsonStyle) -> ExitCo
 }
 
 fn emit_discovery(output: SimilarCodeOutput, format: OutputFormat, style: JsonStyle) -> ExitCode {
-    crate::telemetry::note_result_count(output.candidates.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(output.candidates.len()));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_json_output(output) {
-            Ok(value) => emit_json(&value, style),
+            Ok(value) => emit_json(value, style),
             Err(error) => failure(
                 &format!("failed to serialize similar-code output: {error}"),
                 INVALID_INPUT,
@@ -696,10 +682,10 @@ fn emit_inspect(
     format: OutputFormat,
     style: JsonStyle,
 ) -> ExitCode {
-    crate::telemetry::note_result_count(1);
+    crate::run_facts::observe(|facts| facts.note_result_count(1));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_inspect_json_output(output) {
-            Ok(value) => emit_json(&value, style),
+            Ok(value) => emit_json(value, style),
             Err(error) => failure(
                 &format!("failed to serialize similar-code inspect output: {error}"),
                 INVALID_INPUT,
@@ -743,10 +729,10 @@ fn emit_review(
     format: OutputFormat,
     style: JsonStyle,
 ) -> ExitCode {
-    crate::telemetry::note_result_count(output.candidates.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(output.candidates.len()));
     if matches!(format, OutputFormat::Json) {
         return match serialize_similar_code_review_json_output(output) {
-            Ok(value) => emit_json(&value, style),
+            Ok(value) => emit_json(value, style),
             Err(error) => failure(
                 &format!("failed to serialize similar-code review output: {error}"),
                 INVALID_INPUT,
@@ -908,8 +894,8 @@ const fn outcome_label(value: SimilarCodeDomainOutcome) -> &'static str {
     }
 }
 
-fn emit_json(value: &serde_json::Value, style: JsonStyle) -> ExitCode {
-    match style.serialize(&value) {
+fn emit_json(value: serde_json::Value, style: JsonStyle) -> ExitCode {
+    match style.serialize_report(value) {
         Ok(json) => {
             crate::report::sink::outln!("{json}");
             ExitCode::SUCCESS
@@ -930,7 +916,7 @@ fn failure(message: &str, code: ErrorExitCode, output: OutputFormat, style: Json
 /// Emit a similar-code API failure with its stable code and remediation hint
 /// intact, instead of collapsing the three fields into one message string.
 fn programmatic_failure(
-    error: &fallow_api::ProgrammaticError,
+    error: &fallow_output::ProgrammaticError,
     output: OutputFormat,
     style: JsonStyle,
 ) -> ExitCode {
@@ -939,6 +925,7 @@ fn programmatic_failure(
 
 #[cfg(test)]
 mod tests {
+    use crate::similar_code_cli::SimilarCodeCliInputFlags;
     use fallow_output::{
         MutationReplayOutcome, SimilarCodeDomainOutcome, SimilarCodeEnrichmentAvailability,
         SimilarCodeEnrichmentState, SimilarCodeLocation, SimilarCodeReviewedCandidate,
@@ -958,15 +945,12 @@ mod tests {
         let input = super::SimilarCodeCliInput {
             root: std::path::Path::new("/repo"),
             config_path: None,
-            allow_remote_extends: false,
-            no_cache: true,
+            flags: SimilarCodeCliInputFlags::NO_CACHE.with(SimilarCodeCliInputFlags::QUIET),
             threads: 1,
             changed_since: None,
             diff_file: None,
             workspace: None,
             changed_workspaces: None,
-            explain: false,
-            quiet: true,
             output: fallow_config::OutputFormat::Json,
             json_style: crate::json_style::JsonStyle::default(),
             threshold: None,

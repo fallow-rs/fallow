@@ -60,6 +60,8 @@ jobs:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.main-full != 'false')
     runs-on: ubuntu-26.04
+    # The job takes about 23 minutes without a Rust cache.
+    timeout-minutes: 60
     permissions:
       contents: read
     outputs:
@@ -93,6 +95,11 @@ jobs:
           cargo build -p fallow-cli
           echo "Disk space after CLI build:"
           df -h "$GITHUB_WORKSPACE"
+
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
 
       - name: Run tests with coverage
         env:
@@ -138,7 +145,12 @@ jobs:
           ) </dev/null >/dev/null 2>&1 &
           disk_mon_pid=$!
 
-          cargo llvm-cov --workspace --lcov --output-path coverage/lcov.info
+          # The MCP tests look for the extensions next to their own binary.
+          # The clean step removes them, so it runs before the copy.
+          cargo llvm-cov clean --workspace
+          mkdir -p target/llvm-cov-target/debug
+          cp target/debug/fallow-connect target/debug/fallow-coverage target/llvm-cov-target/debug/
+          cargo llvm-cov --no-clean --workspace --lcov --output-path coverage/lcov.info
 
       - name: Compute coverage
         id: compute
@@ -184,8 +196,8 @@ jobs:
     needs: coverage
     if: >-
       needs.coverage.result == 'success' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'workflow_dispatch')
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
     permissions:
       contents: write

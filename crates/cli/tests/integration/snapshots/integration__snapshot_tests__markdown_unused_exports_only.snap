@@ -2,7 +2,7 @@
 source: crates/cli/tests/integration/snapshot_tests.rs
 expression: output
 ---
-## Fallow: 2 issues found
+## Fallow: 2 findings found
 
 ### Unused exports (2)
 

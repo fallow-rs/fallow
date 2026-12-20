@@ -8,12 +8,29 @@ pub(super) fn parse_needs(
     config: &ResolvedConfig,
     need_complexity: bool,
 ) -> fallow_extract::ParseNeeds {
-    fallow_extract::ParseNeeds {
-        complexity: need_complexity,
-        call_facts: config.reads_call_facts(),
-        flags: config.reads_feature_flags(),
-        component_contracts: config.reads_component_contracts(),
-        security: config.reads_security_facts(),
+    fallow_types::flag_set!(fallow_extract::ParseNeeds {
+        COMPLEXITY: need_complexity,
+        CALL_FACTS: config.reads_call_facts(),
+        FLAGS: config.reads_feature_flags(),
+        COMPONENT_CONTRACTS: config.reads_component_contracts(),
+        SECURITY: config.reads_security_facts(),
+    })
+}
+
+/// The metrics of a run that reuses parsed modules and parses no file.
+pub(super) fn reused_parse_metrics() -> core_backend::ParseMetrics {
+    core_backend::ParseMetrics {
+        parse_ms: 0.0,
+        cache_ms: 0.0,
+        cache_hits: 0,
+        cache_misses: 0,
+        parse_cpu_ms: 0.0,
+        cache_rejection: None,
+        files_read: 0,
+        source_bytes_read: 0,
+        parse_cache_bytes_read: 0,
+        css_masked_bytes: 0,
+        parse_cache_load_ms: 0.0,
     }
 }
 
@@ -26,10 +43,97 @@ pub(super) fn parse_files_with_config(
     parse_files_observed(config, files, need_complexity, cancellation, None)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static SKIP_POST_RESOLUTION_RELEASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static POST_RESOLUTION_RELEASE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Drop resolution-only and inactive-detector `ModuleInfo` payloads before
+/// dead-code detectors allocate their working sets.
+pub(super) fn release_dead_code_module_payloads(
+    config: &ResolvedConfig,
+    prelude: &core_backend::DeadCodeBackendPrelude<'_>,
+    retain_modules: bool,
+    modules: &mut Arc<[ModuleInfo]>,
+) {
+    #[cfg(test)]
+    if SKIP_POST_RESOLUTION_RELEASE.with(std::cell::Cell::get) {
+        return;
+    }
+    if retain_modules {
+        return;
+    }
+    let Some(slice) = Arc::get_mut(modules) else {
+        return;
+    };
+    #[cfg(test)]
+    POST_RESOLUTION_RELEASE_COUNT.with(|count| count.set(count.get() + 1));
+    let keep_policy_fields = (!config.rule_packs.is_empty()
+        || !config.banned_dependencies.is_empty())
+        && (config.rules.policy_violation != fallow_config::Severity::Off
+            || config.overrides.iter().any(|override_config| {
+                override_config
+                    .rules
+                    .policy_violation
+                    .is_some_and(|severity| severity != fallow_config::Severity::Off)
+            }));
+    let keep_complexity = config.rules.thin_wrapper != fallow_config::Severity::Off
+        || config.overrides.iter().any(|override_config| {
+            override_config
+                .rules
+                .thin_wrapper
+                .is_some_and(|severity| severity != fallow_config::Severity::Off)
+        });
+    let keep_constant_parameters = config.rules.constant_parameters != fallow_config::Severity::Off
+        || config.overrides.iter().any(|override_config| {
+            override_config
+                .rules
+                .constant_parameters
+                .is_some_and(|severity| severity != fallow_config::Severity::Off)
+        });
+    let keep_security_facts = config.reads_security_facts();
+    let has_virtual_module_providers = prelude.has_virtual_module_providers();
+    let keep = fallow_types::flag_set!(fallow_types::extract::PostResolutionKeep {
+        DYNAMIC_IMPORTS: keep_policy_fields || has_virtual_module_providers,
+        REQUIRE_CALLS: keep_policy_fields || keep_security_facts || has_virtual_module_providers,
+        PROOF_FACTS: keep_policy_fields,
+        COMPLEXITY: keep_complexity,
+        SECURITY_FACTS: keep_security_facts,
+        IMPORT_BINDING_REFERENCES: keep_constant_parameters,
+    });
+    for module in slice.iter_mut() {
+        module.release_post_resolution_payload(keep);
+    }
+}
+
 impl AnalysisSession {
+    /// Clear the one-shot fresh-discovery flag when a session refreshes.
+    pub(super) fn clear_fresh_discovery(&mut self) {
+        self.config.runtime = self
+            .config
+            .runtime
+            .without(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+    }
+
+    /// Collect per-file metadata fingerprints when this session needs them for
+    /// incremental reparses or cross-session warm reuse.
+    pub(super) fn parse_fingerprints(&self) -> Option<Vec<SourceFingerprint>> {
+        let retain_in_session_cache = !self
+            .config
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+        let need_fingerprints = retain_in_session_cache
+            || self.warm_parse.is_some()
+            || self.parsed_cache.lock().is_ok_and(|cache| cache.is_some());
+        need_fingerprints
+            .then(|| source_fingerprints_for_files(self.files()))
+            .flatten()
+    }
+
     /// Drop cached parsed modules so an in-memory base replay can mutate its
     /// `Arc<[ModuleInfo]>` in place without waiting for background session drop.
-    pub fn clear_parsed_cache(&self) {
+    pub(crate) fn clear_parsed_cache(&self) {
         if let Ok(mut guard) = self.parsed_cache.lock() {
             *guard = None;
         }
@@ -50,23 +154,23 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_sharing_parse(
+    pub(crate) fn analyze_dead_code_sharing_parse(
         &self,
         need_complexity: bool,
         retain_graph: bool,
-        tokens: &crate::duplicates::SharedParseTokens,
+        tokens: &crate::duplication::SharedParseTokens,
         after_parse: &(dyn Fn() + Sync),
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
         let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
         let pipeline = || {
             run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
+                read_scopes: &read_scopes,
                 config: &self.config,
                 discovery: &self.discovery,
                 prelude: Some(prelude),
@@ -86,11 +190,24 @@ impl AnalysisSession {
         result
     }
 
+    /// The plugin and script stage of this session, for a run that parses the
+    /// files at the same time.
+    pub(crate) fn prelude_beside(
+        &self,
+        scopes: &core_backend::AnalysisReadScopes,
+    ) -> EngineResult<core_backend::DeadCodeBackendPrelude<'_>> {
+        core_backend::prepare_dead_code_backend_prelude_beside(
+            scopes,
+            &self.config,
+            &self.discovery,
+        )
+    }
+
     pub(crate) fn parse_modules_sharing_parse(
         &self,
         need_complexity: bool,
         cancellation: Option<&AtomicBool>,
-        tokens: &crate::duplicates::SharedParseTokens,
+        tokens: &crate::duplication::SharedParseTokens,
     ) -> SharedParsedModules {
         let kept = self
             .parsed_cache
@@ -123,6 +240,20 @@ impl AnalysisSession {
     }
 }
 
+pub(super) fn source_fingerprints_for_files(
+    files: &[DiscoveredFile],
+) -> Option<Vec<SourceFingerprint>> {
+    files
+        .iter()
+        .map(|file| {
+            std::fs::metadata(&file.path)
+                .ok()
+                .map(|metadata| SourceFingerprint::from_metadata(&metadata))
+                .filter(|fingerprint| fingerprint.has_known_mtime())
+        })
+        .collect()
+}
+
 fn parse_files_observed(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
@@ -135,7 +266,7 @@ fn parse_files_observed(
     let mut cache_rejection = None;
     let mut parse_cache_bytes_read = 0;
     let mut parse_cache_load_ms = 0.0;
-    let mut cache = if config.no_cache {
+    let mut cache = if config.no_cache() {
         None
     } else {
         let load_start = Instant::now();
@@ -244,7 +375,7 @@ pub(super) fn write_parse_cache(
     cache: &mut Option<fallow_extract::cache::CacheStore>,
     write: &ParseCacheWrite<'_>,
 ) {
-    if config.no_cache {
+    if config.no_cache() {
         return;
     }
 
@@ -297,6 +428,7 @@ fn source_fingerprint(path: &Path) -> SourceFingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_config::ResolvedConfigFlags;
 
     const SOURCE: &str = "export const alpha = 1;\n";
     const STORED: SourceFingerprint = SourceFingerprint::with_ctime(10, 20, 24);
@@ -398,12 +530,12 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         let mut config = scanned_project_config(root, "{}");
-        config.no_cache = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
-        let tokens = crate::duplicates::SharedParseTokens::new(
+        let tokens = crate::duplication::SharedParseTokens::new(
             root,
-            &fallow_config::DuplicatesConfig::default(),
+            &fallow_config::DuplicationConfig::default(),
         );
         let caller = std::thread::current().id();
         let ran_on = std::sync::Mutex::new(None);
@@ -422,12 +554,12 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         let mut config = scanned_project_config(root, "{}");
-        config.no_cache = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
-        let dupes = fallow_config::DuplicatesConfig::default();
-        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let duplication = fallow_config::DuplicationConfig::default();
+        let tokens = crate::duplication::SharedParseTokens::new(root, &duplication);
         let runs = std::sync::atomic::AtomicUsize::new(0);
         let clone_groups = std::sync::Mutex::new(None);
         session
@@ -437,10 +569,10 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 // parse, so the duplication analysis did not read it again.
                 std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
                     .expect("rewrite b");
-                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                let analysis = crate::duplication::find_duplication_sharing_parse(
                     root,
                     session.files(),
-                    &dupes,
+                    &duplication,
                     None,
                     None,
                     &tokens,
@@ -458,13 +590,13 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         let mut config = scanned_project_config(root, "{}");
-        config.no_cache = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         std::fs::write(root.join("src/a.ts"), CLONE).expect("write a");
         std::fs::write(root.join("src/b.ts"), CLONE).expect("write b");
         let session = AnalysisSession::from_resolved_config(config).expect("session");
         let _kept = session.shared_parsed_modules(true);
-        let dupes = fallow_config::DuplicatesConfig::default();
-        let tokens = crate::duplicates::SharedParseTokens::new(root, &dupes);
+        let duplication = fallow_config::DuplicationConfig::default();
+        let tokens = crate::duplication::SharedParseTokens::new(root, &duplication);
         let runs = std::sync::atomic::AtomicUsize::new(0);
         let clone_groups = std::sync::Mutex::new(None);
         session
@@ -472,10 +604,10 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::fs::write(root.join("src/b.ts"), "export const other = 1;\n")
                     .expect("rewrite b");
-                let analysis = crate::duplicates::find_duplicates_sharing_parse(
+                let analysis = crate::duplication::find_duplication_sharing_parse(
                     root,
                     session.files(),
-                    &dupes,
+                    &duplication,
                     None,
                     None,
                     &tokens,
@@ -499,18 +631,20 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
     fn each_reader_turns_on_its_own_scan() {
         let project = tempfile::tempdir().expect("project");
         let mut flags = scanned_project_config(project.path(), "{}");
-        flags.feature_flags_requested = true;
+        flags.runtime = flags
+            .runtime
+            .with(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
         assert_eq!(scan_facts(flags), (true, false));
 
         let contracts = scanned_project_config(
             project.path(),
-            r#"{"rules":{"absent-component-props":"warn"}}"#,
+            r#"{"rules":{"absent-component-prop":"warn"}}"#,
         );
         assert_eq!(scan_facts(contracts), (false, true));
 
         let override_only = scanned_project_config(
             project.path(),
-            r#"{"overrides":[{"files":["src/**"],"rules":{"absent-component-props":"error"}}]}"#,
+            r#"{"overrides":[{"files":["src/**"],"rules":{"absent-component-prop":"error"}}]}"#,
         );
         assert_eq!(scan_facts(override_only), (false, true));
     }
@@ -586,10 +720,8 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
                 modules: &first.modules,
                 files: &discovered,
                 metadata_hits: &first.metadata_hits,
-                needs: fallow_extract::ParseNeeds {
-                    complexity: false,
-                    ..fallow_extract::ParseNeeds::ALL
-                },
+                needs: fallow_extract::ParseNeeds::ALL
+                    .without(fallow_extract::ParseNeeds::COMPLEXITY),
                 fingerprint_of: &|file| {
                     source_fingerprint(&file.path).for_content_read_at(read_started_ns)
                 },
@@ -608,3 +740,7 @@ export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
         assert_eq!(exports, vec!["bravo".to_string()]);
     }
 }
+
+#[cfg(test)]
+#[path = "session_parse_release_tests.rs"]
+mod release_tests;

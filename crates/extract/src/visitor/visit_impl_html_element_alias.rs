@@ -56,21 +56,17 @@ impl ModuleInfoExtractor {
     pub(in crate::visitor) fn resolve_native_html_element_aliases(&mut self) {
         if self.native_html_element_alias_candidates.is_empty()
             || self.local_declaration_names.contains("HTMLElement")
-            || self
-                .imports
-                .iter()
-                .any(|import| import.local_name == "HTMLElement")
+            || self.has_imported_local("HTMLElement")
         {
             return;
         }
         let aliases = &self.native_html_element_alias_candidates;
         for export in &mut self.exports {
             if export
-                .super_class
-                .as_deref()
+                .super_class()
                 .is_some_and(|name| aliases.contains(name))
             {
-                export.super_class = Some("HTMLElement".to_string());
+                export.set_super_class("HTMLElement".to_string());
             }
         }
         for heritage in &mut self.class_heritage {

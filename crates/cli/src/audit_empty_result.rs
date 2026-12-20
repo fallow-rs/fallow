@@ -1,22 +1,25 @@
 //! The result of an audit whose change set has no file.
 
 use super::*;
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 
 /// Build an empty pass result when no files have changed.
 pub(super) fn empty_audit_result(
-    base_ref: String,
-    base_description: Option<String>,
+    base: fallow_engine::repo_refs::ResolvedAuditBase,
     opts: &AuditOptions<'_>,
-    shas: AuditShas,
     elapsed: Duration,
 ) -> AuditResult {
-    crate::telemetry::note_final_result_count(0);
+    crate::run_facts::observe(|facts| facts.note_final_result_count(0));
 
-    let AuditShas { base_sha, head_sha } = shas;
+    let shallow_clone_without_base = base.is_head_of_shallow_clone(opts.root);
+    let base_ref = base.git_ref;
+    let base_sha = fallow_engine::repo_refs::short_merge_base(opts.root, &base_ref);
+    let head_sha = short_head_sha(opts.root);
     // An empty changeset is a valid graph state: pin a hash on the brief path so
     // the walkthrough guide still carries a stable snapshot pin (no findings, so
     // the hash folds only the base ref + head sha).
-    let graph_snapshot_hash = if opts.brief {
+    let graph_snapshot_hash = if opts.flags.contains(AuditFlags::BRIEF) {
         // An empty changeset has no changed regions, so no change anchors.
         Some(compute_graph_snapshot_hash(
             None,
@@ -40,14 +43,25 @@ pub(super) fn empty_audit_result(
             incomplete: Vec::new(),
         }),
         summary: AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
-            dead_code_skipped: !opts.analyses.dead_code,
-            complexity_skipped: !opts.analyses.health,
-            duplication_skipped: !opts.analyses.dupes,
+            dead_code_skipped: !opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
+            complexity_skipped: !opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::HEALTH),
+            duplication_skipped: !opts
+                .analyses
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DUPLICATION),
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            invalid_suppression_marker_findings: 0,
+            invalid_threshold_override_findings: 0,
         },
         attribution: AuditAttribution {
             gate: opts.gate,
@@ -60,15 +74,15 @@ pub(super) fn empty_audit_result(
         base_snapshot_skipped: false,
         changed_files_count: 0,
         changed_files: Vec::new(),
-        shallow_clone_without_base: base_ref::shallow_clone_base_is_head(opts, &base_ref),
+        shallow_clone_without_base,
         base_ref,
-        base_description,
+        base_description: base.description,
         base_sha,
         head_sha,
         output: opts.output,
-        performance: opts.performance,
+        performance: opts.flags.contains(AuditFlags::PERFORMANCE),
         check: None,
-        dupes: None,
+        duplication: None,
         health: None,
         elapsed,
         review_deltas: None,

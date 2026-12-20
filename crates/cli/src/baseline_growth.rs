@@ -31,18 +31,16 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 
 use fallow_engine::baseline::BaselineKind;
-use fallow_engine::baseline_growth::{
-    BaseBaselineError, BaselineGrowth, baseline_growth, baseline_growth_note,
-};
+use fallow_engine::baseline_growth::{BaseBaselineError, BaselineGrowth, compare_files};
 use fallow_output::GateOutcome;
 
 /// The command that armed the gate, so only its envelope carries the entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrowthOwner {
-    /// `fallow dead-code` or `fallow check`.
+    /// `fallow dead-code`.
     DeadCode,
-    /// `fallow dupes`.
-    Dupes,
+    /// `fallow duplication`.
+    Duplication,
     /// `fallow health`.
     Health,
     /// The bare `fallow` run.
@@ -234,8 +232,8 @@ pub fn run_gated(
         return usage_error(
             ctx,
             "--fail-on-baseline-growth needs a baseline to compare. Pass --baseline (on bare \
-             `fallow`: --baseline, --dupes-baseline or --health-baseline; on `fallow audit`: \
-             --dead-code-baseline, --health-baseline or --dupes-baseline), set the `baselines` \
+             `fallow`: --baseline or the baselines config, on `fallow audit`: \
+             --dead-code-baseline, --health-baseline or --duplication-baseline), set the `baselines` \
              section of the config, or remove the flag.",
         );
     }
@@ -317,21 +315,25 @@ fn resolve_base(root: &Path, flags: GrowthFlags<'_>) -> Result<ResolvedBase, Str
             description: None,
         });
     }
-    fallow_api::audit_run::resolve_audit_base(root, flags.changed_since)
-        .map(|resolved| ResolvedBase {
-            git_ref: resolved.git_ref,
-            description: resolved.description,
-        })
-        .map_err(|_| {
-            "--fail-on-baseline-growth could not find a base ref to compare the baseline with. \
+    let resolved =
+        fallow_engine::programmatic::audit_base::resolve_audit_base(root, flags.changed_since)
+            .map_err(|_| {
+                "--fail-on-baseline-growth could not find a base ref to compare the baseline with. \
              Pass --baseline-base <ref>, for example --baseline-base origin/main."
-                .to_owned()
-        })
+                    .to_owned()
+            })?;
+    if resolved.is_head_of_shallow_clone(root) {
+        return Err("A shallow clone cannot compare baseline growth against HEAD itself. Fetch the base history or pass --baseline-base <ref>.".to_owned());
+    }
+    Ok(ResolvedBase {
+        git_ref: resolved.git_ref,
+        description: resolved.description,
+    })
 }
 
 fn judge_one(target: &GrowthTarget<'_>, git_ref: &str) -> Result<Verdict, String> {
     let path = target.path;
-    let head_text = std::fs::read_to_string(path).map_err(|error| {
+    let head_text = fallow_engine::saved_file::read_saved_file_in_cwd(path).map_err(|error| {
         format!(
             "--fail-on-baseline-growth could not read the baseline {}: {error}",
             path.display()
@@ -342,22 +344,13 @@ fn judge_one(target: &GrowthTarget<'_>, git_ref: &str) -> Result<Verdict, String
     let Some(base_text) = base_text else {
         return Ok(Verdict::New);
     };
-    let head = parse(&head_text, path, "")?;
-    let base = parse(&base_text, path, &format!(" at {git_ref}"))?;
-    let growth = baseline_growth(target.kind, &base, &head);
-    if let Some(note) = baseline_growth_note(target.kind, &base, &head) {
-        eprintln!("Note: {}: {note}", path.display());
-    }
-    Ok(Verdict::Compared(growth))
-}
-
-fn parse(text: &str, path: &Path, at: &str) -> Result<serde_json::Value, String> {
-    serde_json::from_str(text).map_err(|error| {
+    let growth = compare_files(target.kind, &base_text, &head_text).map_err(|error| {
         format!(
-            "--fail-on-baseline-growth could not parse the baseline {}{at}: {error}",
+            "--fail-on-baseline-growth could not compare {} at {git_ref}: {error}",
             path.display()
         )
-    })
+    })?;
+    Ok(Verdict::Compared(growth))
 }
 
 fn base_error_message(error: &BaseBaselineError, path: &Path, git_ref: &str) -> String {

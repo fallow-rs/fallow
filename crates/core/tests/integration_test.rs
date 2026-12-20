@@ -72,6 +72,8 @@ mod config_function_locals;
 mod config_glob_star_segment;
 #[path = "integration_test/config_required_dependencies.rs"]
 mod config_required_dependencies;
+#[path = "integration_test/config_workers.rs"]
+mod config_workers;
 #[path = "integration_test/css_in_js_styled.rs"]
 mod css_in_js_styled;
 #[path = "integration_test/css_modules.rs"]

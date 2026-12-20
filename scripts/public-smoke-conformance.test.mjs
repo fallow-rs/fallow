@@ -135,8 +135,8 @@ test("summarizeFallowOutput counts findings from the summary, not from root arra
   const output = JSON.stringify({
     kind: "dead-code",
     schema_version: 1,
-    total_issues: 1,
-    summary: { total_issues: 1, unused_files: 1 },
+    total_findings: 1,
+    summary: { total_findings: 1, unused_files: 1 },
     unused_files: [{}],
     next_steps: [{}],
     workspace_diagnostics: [{}],
@@ -144,6 +144,12 @@ test("summarizeFallowOutput counts findings from the summary, not from root arra
 
   const summary = summarizeFallowOutput(output);
 
-  assert.equal(summary.total_issues, 1);
-  assert.deepEqual(summary.issue_counts, { unused_files: 1 });
+  assert.equal(summary.total_findings, 1);
+  assert.deepEqual(summary.finding_counts, { unused_files: 1 });
+});
+
+test("summarizeFallowOutput rejects a report without a total", () => {
+  const output = JSON.stringify({ kind: "dead-code", summary: { total_issues: 1 } });
+
+  assert.throws(() => summarizeFallowOutput(output), /no summary.total_findings/);
 });

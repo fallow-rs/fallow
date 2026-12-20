@@ -1,24 +1,60 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
+assertion_line: 3230
 expression: redact_version(&json_str)
 ---
 {
   "kind": "health",
-  "schema_version": 14,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
+  "summary": {
+    "files_analyzed": 50,
+    "functions_analyzed": 200,
+    "functions_above_threshold": 1,
+    "max_cyclomatic_threshold": 20,
+    "max_cognitive_threshold": 15,
+    "max_crap_threshold": 30.0,
+    "max_unit_size_threshold": 60,
+    "severity_critical_count": 0,
+    "severity_high_count": 1,
+    "severity_moderate_count": 0,
+    "by_rule": {
+      "high-cognitive-complexity": 1,
+      "high-cyclomatic-complexity": 1,
+      "untested-export": 1,
+      "untested-file": 2
+    },
+    "total_findings": 5
+  },
+  "coverage_gaps": {
+    "summary": {
+      "runtime_files": 8,
+      "covered_files": 5,
+      "file_coverage_pct": 62.5,
+      "untested_files": 2,
+      "untested_exports": 1
+    }
+  },
+  "next_steps": [
+    {
+      "id": "complexity-breakdown",
+      "command": "fallow health --complexity-breakdown",
+      "reason": "see per-decision-point contributions for a hotspot"
+    }
+  ],
+  "exit_code": 0,
   "findings": [
     {
-      "path": "src/complex.ts",
-      "name": "processData",
-      "line": 42,
-      "col": 0,
-      "cyclomatic": 25,
-      "cognitive": 30,
-      "line_count": 120,
-      "param_count": 0,
-      "exceeded": "both",
+      "rule": "high-cyclomatic-complexity",
+      "finding_id": "f1:high-cyclomatic-complexity:d6dd9bb6f2556dd1",
       "severity": "high",
+      "location": {
+        "path": "src/complex.ts",
+        "line": 42,
+        "col": 0
+      },
       "actions": [
         {
           "type": "refactor-function",
@@ -30,98 +66,145 @@ expression: redact_version(&json_str)
           "type": "suppress-line",
           "auto_fixable": false,
           "description": "Suppress with an inline comment above the function declaration",
-          "comment": "// fallow-ignore-next-line complexity",
+          "comment": "// fallow-ignore-next-line high-cyclomatic-complexity",
           "placement": "above-function-declaration"
         }
-      ]
-    }
-  ],
-  "summary": {
-    "files_analyzed": 50,
-    "functions_analyzed": 200,
-    "functions_above_threshold": 1,
-    "max_cyclomatic_threshold": 20,
-    "max_cognitive_threshold": 15,
-    "max_crap_threshold": 30.0,
-    "max_unit_size_threshold": 60,
-    "severity_critical_count": 0,
-    "severity_high_count": 1,
-    "severity_moderate_count": 0
-  },
-  "coverage_gaps": {
-    "summary": {
-      "runtime_files": 8,
-      "covered_files": 5,
-      "file_coverage_pct": 62.5,
-      "untested_files": 2,
-      "untested_exports": 1
-    },
-    "files": [
-      {
-        "path": "src/untested-one.ts",
-        "value_export_count": 3,
-        "actions": [
-          {
-            "type": "add-tests",
-            "auto_fixable": false,
-            "description": "Add test coverage for `src/untested-one.ts`",
-            "note": "No test dependency path reaches this runtime file"
-          },
-          {
-            "type": "suppress-file",
-            "auto_fixable": false,
-            "description": "Suppress coverage gap reporting for `src/untested-one.ts`",
-            "comment": "// fallow-ignore-file coverage-gaps"
-          }
-        ]
-      },
-      {
-        "path": "src/untested-two.ts",
-        "value_export_count": 1,
-        "actions": [
-          {
-            "type": "add-tests",
-            "auto_fixable": false,
-            "description": "Add test coverage for `src/untested-two.ts`",
-            "note": "No test dependency path reaches this runtime file"
-          },
-          {
-            "type": "suppress-file",
-            "auto_fixable": false,
-            "description": "Suppress coverage gap reporting for `src/untested-two.ts`",
-            "comment": "// fallow-ignore-file coverage-gaps"
-          }
-        ]
+      ],
+      "details": {
+        "path": "src/complex.ts",
+        "name": "processData",
+        "line": 42,
+        "col": 0,
+        "cyclomatic": 25,
+        "cognitive": 30,
+        "line_count": 120,
+        "param_count": 0,
+        "exceeded": "cyclomatic",
+        "severity": "high"
       }
-    ],
-    "exports": [
-      {
+    },
+    {
+      "rule": "high-cognitive-complexity",
+      "finding_id": "f1:high-cognitive-complexity:6a54a4dee798f453",
+      "severity": "high",
+      "location": {
+        "path": "src/complex.ts",
+        "line": 42,
+        "col": 0
+      },
+      "actions": [
+        {
+          "type": "refactor-function",
+          "auto_fixable": false,
+          "description": "Refactor `processData` to make it easier to read (use guard clauses, a named predicate, a lookup table, or one branch for cases that repeat)",
+          "note": "The goal is a function that a new reader can follow; a lower score is welcome, but it is not the goal. Add or confirm tests that pin the current behavior before the refactor. Do not extract a helper only to pass the threshold: a helper with one call site that takes many locals of the caller, or that writes to the state of the caller, is worse than the original. When a part is complex because the problem is complex, that part can stay"
+        },
+        {
+          "type": "suppress-line",
+          "auto_fixable": false,
+          "description": "Suppress with an inline comment above the function declaration",
+          "comment": "// fallow-ignore-next-line high-cognitive-complexity",
+          "placement": "above-function-declaration"
+        }
+      ],
+      "details": {
+        "path": "src/complex.ts",
+        "name": "processData",
+        "line": 42,
+        "col": 0,
+        "cyclomatic": 25,
+        "cognitive": 30,
+        "line_count": 120,
+        "param_count": 0,
+        "exceeded": "cognitive",
+        "severity": "high"
+      }
+    },
+    {
+      "rule": "untested-file",
+      "finding_id": "f1:untested-file:9e709d447766c7e6",
+      "severity": "warn",
+      "location": {
+        "path": "src/untested-one.ts"
+      },
+      "actions": [
+        {
+          "type": "add-tests",
+          "auto_fixable": false,
+          "description": "Add test coverage for `src/untested-one.ts`",
+          "note": "No test dependency path reaches this runtime file"
+        },
+        {
+          "type": "suppress-file",
+          "auto_fixable": false,
+          "description": "Suppress coverage gap reporting for `src/untested-one.ts`",
+          "comment": "// fallow-ignore-file untested-file"
+        }
+      ],
+      "details": {
+        "path": "src/untested-one.ts",
+        "value_export_count": 3
+      }
+    },
+    {
+      "rule": "untested-file",
+      "finding_id": "f1:untested-file:d7fd9c563660b5b4",
+      "severity": "warn",
+      "location": {
+        "path": "src/untested-two.ts"
+      },
+      "actions": [
+        {
+          "type": "add-tests",
+          "auto_fixable": false,
+          "description": "Add test coverage for `src/untested-two.ts`",
+          "note": "No test dependency path reaches this runtime file"
+        },
+        {
+          "type": "suppress-file",
+          "auto_fixable": false,
+          "description": "Suppress coverage gap reporting for `src/untested-two.ts`",
+          "comment": "// fallow-ignore-file untested-file"
+        }
+      ],
+      "details": {
+        "path": "src/untested-two.ts",
+        "value_export_count": 1
+      }
+    },
+    {
+      "rule": "untested-export",
+      "finding_id": "f1:untested-export:1ec8f00d7f58b5d2",
+      "severity": "warn",
+      "location": {
+        "path": "src/partial.ts",
+        "line": 12,
+        "col": 7
+      },
+      "actions": [
+        {
+          "type": "add-test-import",
+          "auto_fixable": false,
+          "description": "Import and test `helper` from `src/partial.ts`",
+          "note": "This export is runtime-reachable but no test-reachable module references it"
+        },
+        {
+          "type": "suppress-file",
+          "auto_fixable": false,
+          "description": "Suppress coverage gap reporting for `src/partial.ts`",
+          "comment": "// fallow-ignore-file untested-export"
+        }
+      ],
+      "details": {
         "path": "src/partial.ts",
         "export_name": "helper",
         "line": 12,
-        "col": 7,
-        "actions": [
-          {
-            "type": "add-test-import",
-            "auto_fixable": false,
-            "description": "Import and test `helper` from `src/partial.ts`",
-            "note": "This export is runtime-reachable but no test-reachable module references it"
-          },
-          {
-            "type": "suppress-file",
-            "auto_fixable": false,
-            "description": "Suppress coverage gap reporting for `src/partial.ts`",
-            "comment": "// fallow-ignore-file coverage-gaps"
-          }
-        ]
+        "col": 7
       }
-    ]
-  },
-  "next_steps": [
-    {
-      "id": "complexity-breakdown",
-      "command": "fallow health --complexity-breakdown",
-      "reason": "see per-decision-point contributions for a hotspot"
     }
-  ]
+  ],
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

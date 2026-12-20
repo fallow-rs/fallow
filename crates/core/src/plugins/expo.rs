@@ -87,21 +87,26 @@ impl Plugin for ExpoPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        self.resolve_config_in_project(config_path, source, root, root)
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        self.resolve_config_in_project(ast, root, root)
     }
 
     fn resolve_config_in_project(
         &self,
-        config_path: &Path,
-        source: &str,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
-        add_config_plugins(&mut result, source, config_path, root);
-        add_system_ui_requirement(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
+        add_config_plugins(&mut result, ast, root);
+        add_system_ui_requirement(&mut result, ast);
         super::expo_packages::add_installed_package_credits(
             &mut result,
             source,
@@ -117,10 +122,11 @@ impl Plugin for ExpoPlugin {
 /// The finding points at the first key that sets the style.
 pub(super) fn add_system_ui_requirement(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
 ) {
-    let Some(key_start) = user_interface_style_offset(source, config_path) else {
+    let source = ast.source;
+    let config_path = ast.path;
+    let Some(key_start) = user_interface_style_offset(ast) else {
         return;
     };
     let is_json = config_path
@@ -144,8 +150,8 @@ pub(super) fn add_system_ui_requirement(
 
 /// The byte offset of the first `userInterfaceStyle` key in the parsed config.
 /// A JSON config is parsed inside a one-byte wrapper.
-fn user_interface_style_offset(source: &str, config_path: &Path) -> Option<usize> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn user_interface_style_offset(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Option<usize> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         USER_INTERFACE_STYLE_PATHS
             .iter()
@@ -175,12 +181,12 @@ fn nested_property_key_start(object: &ObjectExpression<'_>, path: &[&str]) -> Op
 /// entry can come from a stable local binding.
 pub(super) fn add_config_plugins(
     result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) {
+    let config_path = ast.path;
     for plugins_path in CONFIG_PLUGIN_PATHS {
-        for name in config_plugin_names(source, config_path, plugins_path) {
+        for name in config_plugin_names(ast, plugins_path) {
             add_config_plugin(result, name.trim(), config_path, root);
         }
     }
@@ -195,8 +201,11 @@ pub(super) fn add_config_plugins(
 /// arguments. A spread of an array literal adds its entries, and a conditional
 /// spread adds the entries of each branch. Any other expression adds no entry,
 /// so a dynamic value never counts as proof of a missing plugin.
-fn config_plugin_names(source: &str, config_path: &Path, plugins_path: &[&str]) -> Vec<String> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn config_plugin_names(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    plugins_path: &[&str],
+) -> Vec<String> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let plugins = nested_value(config, plugins_path)?;
         let mut entries = StaticPluginEntries {
@@ -339,7 +348,7 @@ mod tests {
     use super::*;
 
     fn credited(source: &str) -> Vec<String> {
-        let result = ExpoPlugin.resolve_config(
+        let result = ExpoPlugin.resolve_fixture(
             Path::new("/project/app.config.ts"),
             source,
             Path::new("/project"),

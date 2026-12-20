@@ -55,13 +55,10 @@ fn per_file_rules(rules: &PartialRulesConfig) -> Vec<String> {
     let Ok(serde_json::Value::Object(map)) = serde_json::to_value(rules) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = map
-        .into_iter()
+    map.into_iter()
         .map(|(name, _)| name)
         .filter(|name| !project_level.contains(&name.as_str()))
-        .collect();
-    names.extend(rules.security_codes.keys().cloned());
-    names
+        .collect()
 }
 
 /// Why `pattern` matched no file. A folder comes first, because a folder

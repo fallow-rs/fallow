@@ -14,12 +14,12 @@ to the harness, as the test that failed before the fix.
   - the CLI binary with `--format json`. I7 also reads the exit code of the
     human format,
   - the `fallow-mcp` server over stdio JSON-RPC, on the typed path (in-process
-    `fallow_api`) and on the CLI-fallback path (a `fallow` subprocess),
-  - `fallow_api` in-process. It stands in for the Node bindings, which call
+    `fallow_engine::programmatic`) and on the CLI-fallback path (a `fallow` subprocess),
+  - `fallow_engine::programmatic` in-process. It stands in for the Node bindings, which call
     the same functions. The Node test `crates/napi/test.mjs` checks the
     marshaling of the Node bindings: it compares the finding keys of
-    `detectDeadCode`, `detectDuplication` and `computeHealth` with the CLI
-    `dead-code`, `dupes` and `health` output, without a scope and with one
+    `analyze` for dead code, duplication and health with the CLI
+    `dead-code`, `duplication` and `health` output, without a scope and with one
     workspace.
   - the `fallow-lsp` server over stdio, one editor session per case with the
     initialization options of the VS Code extension. I15 reads the counts of
@@ -40,7 +40,7 @@ The harness builds keys with one normalizer per envelope shape
 | Envelope | Issue kind | Path | Symbol | Line |
 |---|---|---|---|---|
 | Dead code | The array name, for example `unused_exports` | `path`, or `files` joined with ` -> `. A package cycle joins the sorted `path` values of its `edges`. A boundary violation joins `from_path` and `to_path`. A duplicate export joins the sorted `path` values of its `locations` | The first present field from `export_name`, `package_name`, `member_name`, `name`, `specifier`, `entry_name`, `catalog_name`, `parameter_name`, `callee`, `rule_id`. With `parent_name`, the key is `parent_name.symbol`. A package cycle joins `packages`, a boundary violation joins `from_zone`, `to_zone` and `import_specifier`, and a policy violation joins `pack`, `rule_id` and `matched` | `line`, min `locations[].line`, or 0 |
-| Dupes | `code-duplication`, one key for each clone group | The instance files joined with ` -> ` | Each instance as `file:start-end` | The first start line |
+| Duplication | `code-duplication`, one key for each clone group | The instance files joined with ` -> ` | Each instance as `file:start-end` | The first start line |
 | Health | `complexity`, one key for each entry in `findings` | `path` | Function `name` | `line` |
 | Combined | The three sections above | | | |
 | Audit | The three sections above, split into introduced and inherited | | | |
@@ -53,7 +53,7 @@ family at most and no family order to compare. Unit tests guard the order of
 the duplication arrays instead. `DuplicationReport::sort` sets the order, and
 `group_into_families` builds the families in the same order. So a filter that
 rebuilds the families keeps the order, and every scope filter and the baseline
-filter also sort the report through `duplicates::refresh_scoped_report`. The
+filter also sort the report through `duplication::refresh_scoped_report`. The
 tests are in `crates/engine/src/changed_files.rs`,
 `crates/engine/src/baseline/mod.rs` and
 `crates/engine/src/duplication_detector/families.rs`.
@@ -62,7 +62,7 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 | ID | Rule | Status |
 |---|---|---|
-| I1 | `check` output equals `dead-code` output | Checked by the harness |
+| I1 | `dead-code` output is independent of the thread count | Checked by the harness |
 | I2 | Finding sets are equal on every surface | Checked by the harness |
 | I3 | Each section of bare `fallow` equals its standalone command | Checked by the harness |
 | I4 | Audit attribution covers the head findings in changed files | Checked by the harness |
@@ -70,18 +70,18 @@ tests are in `crates/engine/src/changed_files.rs`,
 | I6 | A suppression or a baseline entry never adds a finding | Checked by the harness |
 | I7 | Every machine envelope carries the verdict of the human run | Checked by the harness |
 | I8 | Scope flags narrow the same way on every command and surface | Checked by the harness |
-| I9 | The `--performance` work counters do not depend on the thread count or the command alias | Checked by the harness |
-| I10 | Every dead-code finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
+| I9 | The `--performance` work counters do not depend on the thread count | Checked by the harness |
+| I10 | Every dead-code or architecture finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
 | I11 | A finding-id query gives the same findings and the same answer on every surface | Checked by the harness |
 | I12 | Every security finding has a `finding_id` that is unique in the run and equal on every surface | Checked by the harness |
 | I13 | A `--group` selector and a `--trend-from` baseline give the same groups and group trend status on every surface | Checked by the harness |
-| I14 | `architecture` reports the findings of `dead-code` with the five structure flags, under its own `kind` | Checked by the harness |
+| I14 | `architecture` and `dead-code` each report only their own rules | Checked by the harness |
 | I15 | The language server counts each category as the CLI run of the VS Code sidebar does | Checked by the harness |
 | I16 | Edit-only in-memory audit base replay equals worktree audit | Checked by the harness |
 
-### I1: `check` is an alias of `dead-code`
+### I1: `dead-code` output is deterministic
 
-- **Statement**: `fallow check` and `fallow dead-code` with the same flags give
+- **Statement**: `fallow dead-code` with one worker and the default worker count gives
   byte-identical JSON and the same exit code.
 - **Surfaces**: CLI.
 - **Comparison**: the full JSON report, after the volatile fields are removed.
@@ -90,14 +90,14 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I2: surface equality
 
-- **Statement**: for the same project and flags, the dead-code, dupes and
+- **Statement**: for the same project and flags, the dead-code, duplication and
   health finding sets are equal on the CLI, on MCP (typed path and
-  CLI-fallback path) and on `fallow_api` in-process.
-- **Surfaces**: CLI `dead-code`, `dupes` and `health`; MCP `analyze`,
-  `find_dupes` and `check_health`; `fallow_api::run_dead_code`,
+  CLI-fallback path) and on `fallow_engine::programmatic` in-process.
+- **Surfaces**: CLI `dead-code`, `duplication` and `health`; MCP `analyze`,
+  `analyze` with `kind = duplication` and `analyze` with `kind = health`; `fallow_engine::programmatic::run_dead_code`,
   `run_duplication` and `run_health`. A separate case compares CLI
-  `architecture`, MCP `check_architecture` (typed path, and the CLI path
-  through a `baseline` with no entries) and `fallow_api::run_architecture`,
+  `architecture`, MCP `analyze` with `kind = architecture` (typed path, and the CLI path
+  through a `baseline` with no entries) and `fallow_engine::programmatic::run_architecture`,
   and also compares their finding ids. Fixed controls also compare `flags`,
   `suppressions`, `decision-surface` and `fix --dry-run` across their
   available surfaces.
@@ -110,10 +110,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: each section of bare `fallow` equals the standalone command
   with the same flags and baselines.
-- **Surfaces**: CLI bare `fallow` against `dead-code`, `dupes`, `health` and
-  `fallow_api::run_combined`.
-  Bare `fallow` loads the baselines with `--baseline`, `--dupes-baseline` and
-  `--health-baseline`, the names `audit` uses.
+- **Surfaces**: CLI bare `fallow` against `dead-code`, `architecture`,
+  `duplication`, `health` and `fallow_engine::programmatic::run_combined`.
+  Bare `fallow` loads the three baselines with the `baselines` config section.
+  `architecture` and `dead-code` use the same dead-code baseline.
 - **Comparison**: finding keys for each section. The harness compares each
   project twice: without baselines, and with a partial baseline of each
   analysis (the same partial files as I6).
@@ -133,9 +133,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Surfaces**: CLI `audit`.
 - **Comparison**: finding keys, split by attribution. The harness builds the
   expected split without the audit code:
-  - The head findings are the keys of `dead-code`, `dupes` and `health` on
-    the head commit. A key is in scope when one of its paths is a changed
-    file: a file whose content differs from the base commit, or a new path.
+  - The head findings are the keys of `dead-code`, `architecture`,
+    `duplication` and `health` on the head commit. A key is in scope when one
+    of its paths is a changed file: a file whose content differs from the base
+    commit, or a new path.
     A dependency finding has its manifest as its path.
   - The base findings are the keys of the same commands on a copy of the
     base commit. Their paths follow the renames of the head commit.
@@ -155,10 +156,10 @@ tests are in `crates/engine/src/changed_files.rs`,
   - A clone group with a new identity is inherited when it is an edit of a
     base clone group: each copy maps through the diff into a different copy
     of one base group, at the same relative place, and grows by fewer lines
-    than the `duplicates.minLines` of the case config. The base group may
+    than the `duplication.minLines` of the case config. The base group may
     have more copies. This is the `inherited-edited` grade of a clone region
     (#4968), and the harness calls the same check as the audit
-    (`fallow_api::audit_run::edits_base_clone`). The audit grades clone
+    (`fallow_engine::audit::audit_run::edits_base_clone`). The audit grades clone
     regions, but it sets the `introduced` flag of each clone group from the
     group alone, so the harness compares each group.
 - **Positive control**: on a fixed project whose head commit renames a file
@@ -167,6 +168,9 @@ tests are in `crates/engine/src/changed_files.rs`,
   dependency as introduced, and the audit matches it. Git detects the rename
   of the control. The same project
   without the manifest change has no dependency finding in the audit.
+- **Cycle control**: on a fixed project with two circular dependencies, the
+  cycle that the base has is inherited, and the cycle that the head closes is
+  introduced and fails the audit.
 - **Clone control**: one added line in each copy of a clone, and a one-line
   edit in each copy after a delete, are inherited. A clone that changes
   shape only because a deleted file took an import away is inherited.
@@ -175,17 +179,15 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I5: audit surfaces
 
-- **Statement**: CLI `audit`, MCP `audit` and `fallow_api::run_audit` give the
+- **Statement**: CLI `audit`, MCP `audit` and `fallow_engine::programmatic::run_audit` give the
   same introduced set, the same inherited set and the same verdict.
-- **Surfaces**: CLI, MCP (typed path), `fallow_api` in-process. The MCP
-  server of this check has `FALLOW_BIN` set to a file that does not exist, so
-  a CLI fallback cannot answer the call.
+- **Surfaces**: CLI, MCP (typed path), `fallow_engine::programmatic` in-process.
 - **Comparison**: finding keys, split by attribution, and the verdict.
 - **Positive control**: the fixed project of the I4 control, on all three
   surfaces, with and without the manifest change. Without the manifest
   change, no surface reports a dependency finding.
 - **Designed exceptions**: none. All three surfaces run one implementation,
-  `fallow_api::audit_run`. Each surface only supplies the runners of the three
+  `fallow_engine::audit::audit_run`. Each surface only supplies the runners of the three
   analyses and the base checkout.
 - **Status**: checked by the harness.
 
@@ -193,9 +195,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 - **Statement**: adding a suppression comment or a baseline entry never adds a
   finding, on any command.
-- **Surfaces**: CLI `dead-code`, `dupes`, `health` and bare `fallow` for
-  suppression comments; CLI `dead-code`, `dupes` and `health` for baselines.
-  For a dead-code baseline, `fallow_api::run_dead_code_with_baseline` must
+- **Surfaces**: CLI `dead-code`, `architecture`, `duplication`, `health` and
+  bare `fallow` for suppression comments; CLI `dead-code`, `architecture`,
+  `duplication` and `health` for baselines.
+  For a dead-code baseline, `fallow_engine::programmatic::run_dead_code_with_baseline` must
   also give the same keys as the CLI with the partial baseline. Both read the
   file with `fallow_engine::baseline::apply_dead_code_baseline`.
 - **Comparison**: finding keys. The harness renders each project twice. One
@@ -205,18 +208,20 @@ tests are in `crates/engine/src/changed_files.rs`,
   reports a subset of the partial baseline, which reports a subset of no
   baseline.
 - **Positive control**: on a fixed project, each finding with a suppression
-  comment disappears from `dead-code`, `dupes`, `health` and bare `fallow`, and
+  comment disappears from `dead-code`, `duplication`, `health` and bare `fallow`, and
   a full baseline removes every finding of each analysis. Without this control,
-  a run that ignores comments and baselines passes every subset check.
-- **Finding ids**: a dead-code finding that stays in the report keeps its
+  a run that ignores comments and baselines passes every subset check. A
+  second fixed project does the same for `architecture`, because no comment of
+  a generated project names an architecture rule.
+- **Finding ids**: a dead-code or architecture finding that stays in the report keeps its
   `finding_id`. The harness compares the ids of the findings with the same key
   in these pairs of runs:
   - with suppression comments and with plain comments,
   - with the partial baseline and without a baseline,
   - with the full baseline and with the partial baseline.
 
-  The CLI and `fallow_api` with the partial baseline give the same findings
-  with the same ids.
+  For `dead-code`, the CLI and `fallow_engine::programmatic` with the partial baseline give
+  the same findings with the same ids.
 - **Designed exceptions**: `stale_suppressions` findings. They report the
   suppression comment itself when it matches nothing.
 - **Status**: checked by the harness.
@@ -226,35 +231,25 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Statement**: every machine envelope carries a verdict in `gate_outcomes`,
   and that verdict equals the verdict of the human run. The exit code follows
   the documented rule for each command.
-- **Surfaces**: CLI `dead-code`, `architecture`, `dupes`, `health`,
+- **Surfaces**: CLI `dead-code`, `architecture`, `duplication`, `health`,
   `security`, `audit` and bare `fallow`, in JSON and in the human format.
-  `dead-code`, `architecture`, `dupes`, `health` and bare `fallow` also in
+  `dead-code`, `architecture`, `duplication`, `health` and bare `fallow` also in
   grouped JSON (`--group-by directory`).
-  MCP `analyze`, `find_dupes` and `check_health` on the CLI-fallback path.
+  MCP `analyze`, `analyze` with `kind = duplication` and `analyze` with `kind = health` on the CLI-fallback path.
   Each case also arms gates beyond the default rules:
   - `security --gate new --changed-since` against the base commit,
   - `dead-code` and bare `fallow` with `--fail-on-regression` against a
     regression baseline. The baseline holds the counts of the head commit,
     or zero counts, so the gate passes in some cases and fails in others.
-  - bare `fallow --fail-on-issues`, which enforces every failing entry.
-- **Comparison**: the stated verdict of `gate_outcomes` and the exit codes.
-  A run fails when an entry has `status: "fail"`. The machine run fails when
-  such an entry is also `enforced`. A failed gate exits 1, except
-  `security --gate`, which exits 8.
-  - Standalone commands: the JSON exit code, the grouped JSON exit code and
-    the human exit code all equal the code of the enforced entries that fail.
-  - Bare `fallow`: the JSON runs exit with the code of the enforced entries
-    that fail, and the human run exits 1 exactly when an entry has
-    `status: "fail"`.
-  - Bare `fallow --fail-on-issues`: every failing entry is enforced. The
-    JSON exit code, the grouped JSON exit code and the human exit code all
-    equal the code of the enforced entries that fail.
+  - bare `fallow` with `--fail-on-findings` and with `--report-only`.
+- **Comparison**: JSON, grouped JSON and human output must return the same
+  exit code. An entry with `status: "fail"` and `enforced: true` contributes
+  exit 1, or 8 for `security --gate`. A run with no enforced failure exits 0.
   - MCP: the CLI-fallback result states the same verdict as the CLI run.
 - **Positive control**:
-  - On the fixed project, bare `fallow --format json` states a failing
-    verdict and exits 0, and the human run exits 1. With
-    `--fail-on-issues`, the same JSON run states an enforced failure and
-    exits 1.
+  - On the fixed project, bare `fallow` exits 1 for both JSON and human
+    output. With `--report-only`, the verdict stays `fail`, enforcement is
+    false and the exit code is 0.
   - Each armed gate fails on a fixed project, and the exit code follows:
     `--fail-on-regression` against zero counts and `--fail-on-stale-baseline`
     against a baseline with stale entries exit 1 on `dead-code` and on bare
@@ -268,24 +263,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     `--changed-since`, and every surface hides it (I8). The generator writes no
     config file, so only this project reaches per-file severity.
 - **Designed exceptions**:
-  - Bare `fallow` in a machine format exits 0 when it has findings, unless
-    `--fail-on-issues` or `--ci` is set. Without these flags, its entries
-    report `enforced: false`, except `regression`, `stale-baseline`,
-    `baseline-growth`, `type-aware-require` and `parse-error`. With one of
-    these flags, `error-severity-findings`, `health-findings`,
-    `duplication-threshold` and `duplication-findings` are also enforced,
-    and every output format exits 1 when one of them fails.
-    Without the flags, the difference between the machine formats and the
-    human, `compact` and `markdown` runs is a compatibility rule. The bare
-    run printed its machine formats without an exit rule from its first
-    release. #2642 and #2810 kept that rule and moved the verdict into
-    `gate_outcomes`, where the GitHub Action and the GitLab template read it
-    and fail the job themselves.
-  - `dupes` has no default exit rule. Its envelope carries `gate_outcomes`
-    only when a gate armed, and an absent object means that the run passed.
-    `--fail-on-issues` and `--ci` arm `duplication-findings`.
-  - `fallow_api` and the MCP typed path run no CLI gate and publish no
-    `gate_outcomes`, so the harness compares verdicts only across the CLI and
+  - The verdict harness compares the CLI with
     the MCP tools that return the CLI envelope.
   - A stale-baseline verdict that `--fail-on-stale-baseline` did not arm has
     `status: "fail"` and does not fail the human run. The generated cases run
@@ -302,9 +280,10 @@ tests are in `crates/engine/src/changed_files.rs`,
   `--changed-workspaces`, `--production`, combined scopes and
   `workspaces.changedSince` narrow the same way on every command and every
   surface.
-- **Surfaces**: the surfaces of I2. MCP `check_changed` takes the place of
+- **Surfaces**: the surfaces of I2, for `dead-code`, `architecture`,
+  `duplication` and `health`. MCP `analyze` with `kind = dead-code` and `changed_since` takes the place of
   `analyze` when the run has `--changed-since`. `--diff-file` and
-  `--changed-workspaces` compare the CLI and `fallow_api`.
+  `--changed-workspaces` compare the CLI and `fallow_engine::programmatic`.
 - **Comparison**: for each scope flag and each analysis:
   - the finding keys are equal on every surface,
   - the scoped run holds no key that the run without the flag lacks
@@ -312,7 +291,7 @@ tests are in `crates/engine/src/changed_files.rs`,
     `--changed-workspaces`),
   - every key touches the scope: a changed file, or a path in the selected
     workspace package.
-  - for dead code, every surface gives the same findings with the same
+  - for dead code and architecture, every surface gives the same findings with the same
     `finding_id` (I10), and a finding of the scoped run has the id of the same
     finding in the run without the flag (for narrowing scopes).
 - **Designed exceptions**:
@@ -320,8 +299,8 @@ tests are in `crates/engine/src/changed_files.rs`,
     example `unused_dependencies`) whatever changed. Whether a dependency is
     unused is a fact about the whole graph, not about one file.
   - A clone group is in scope when one of its instances is in scope.
-  - MCP `find_dupes` has no `production` parameter, so the harness does not
-    compare MCP for dupes with `--production`.
+  - MCP `analyze` with `kind = duplication` has no `production` parameter, so the harness does not
+    compare MCP for duplication with `--production`.
   - `--production` can add findings, so it has only the equality check.
 - **Positive controls**:
   - On a fixed workspace project, one clone group has an instance in `pkg-a`
@@ -333,19 +312,18 @@ tests are in `crates/engine/src/changed_files.rs`,
     with `--no-package-baselines`.
 - **Status**: checked by the harness. The scope filters have one
   implementation each in `fallow-engine`: `dead_code::apply_scope`,
-  `duplicates::apply_scope` and the diff filters in `diff_scope`. The CLI and
-  `fallow_api` call them. The three dead-code scope filters share one
+  `duplication::apply_scope` and the diff filters in `diff_scope`. The CLI and
+  `fallow_engine::programmatic` call them. The three dead-code scope filters share one
   visitor, `retain_in_scope` in `crates/engine/src/result_scope.rs`, and each
   scope is a `ResultScope` type.
 
 ### I9: work counters are deterministic
 
 - **Statement**: the `counters` object of `--performance` is the same for
-  `dead-code` with one thread, `dead-code` with four threads and `check` with
-  four threads on the same project.
-- **Surfaces**: CLI `dead-code` and `check`, with `--performance --no-cache`.
+  `dead-code` with one thread and four threads on the same project.
+- **Surfaces**: CLI `dead-code`, with `--performance --no-cache`.
 - **Comparison**: the full `counters` object, with exact equality. The
-  dead-code findings of the three runs also have the same `finding_id`
+  dead-code findings of both runs also have the same `finding_id`
   values.
 - **Designed exceptions**: none. The millisecond fields are not compared,
   because they change from run to run.
@@ -355,32 +333,32 @@ tests are in `crates/engine/src/changed_files.rs`,
 
 ### I10: finding ids
 
-- **Statement**: every dead-code finding carries a `finding_id` that starts
-  with `dc1:`. No two findings of one run share an id. For the same project
-  and flags, each finding has the same id on the CLI, on MCP (typed path and
-  CLI-fallback path) and on `fallow_api` in-process.
-- **Surfaces**: CLI `dead-code`, MCP `analyze`, `fallow_api::run_dead_code`.
-  The Node test `crates/napi/test.mjs` compares the ids of `detectDeadCode`
+- Every dead-code or architecture finding carries a `finding_id` that starts
+  with `dc1:`. No two findings in one run share an id. For the same project
+  and flags, the CLI, both MCP paths and `fallow_engine::programmatic` must agree on each id.
+- The harness compares `dead-code` with MCP `analyze` and
+  `fallow_engine::programmatic::run_dead_code`. It compares `architecture` with MCP
+  `analyze` with `kind = architecture` and `fallow_engine::programmatic::run_architecture`.
+  The Node test `crates/napi/test.mjs` compares the ids of `analyze`
   with the CLI on its parity fixture.
 - **Comparison**: the list of (finding key, `finding_id`) pairs of each
   surface, with exact equality. A list and not a set, so a duplicate id stays
   visible.
 - **Positive control**: the fixed project of I6 has more than one dead-code
-  finding, and the CLI and `fallow_api` give each one an id. Without this
+  finding, and the CLI and `fallow_engine::programmatic` give each one an id. Without this
   control, a generator that makes no dead-code finding passes I10 without a
   real check.
   The generator imports only inside one package, so it never makes a
   package cycle. A second fixed project has two workspace packages that
-  import each other. Every surface reports its `package_cycles` finding with
-  the same `dc1:package-cycle:` id, without a scope and with `--workspace`,
-  and the scoped run keeps the id of the unscoped run.
+  import each other. All four architecture reports must give the same
+  `dc1:package-cycle:` id with and without `--workspace`.
 - **Designed exceptions**: a finding that is absent from a scoped run, or from
   a run with other config, is not resolved. Its state is unknown in that run.
   I6, I8 and I9 compare ids only for the findings that both runs report.
   Each run of such a pair must first pass the I10 run check, so two runs
   without ids do not agree.
-- **Status**: checked by the harness inside
-  `i2_finding_sets_agree_across_surfaces`, plus the fixed controls.
+- The harness checks I10 in `i2_finding_sets_agree_across_surfaces`,
+  `i2_architecture_finding_sets_agree_across_surfaces` and the fixed controls.
   `run_engine_owned_dead_code_pipeline` in `crates/engine/src/session.rs`
   stamps the ids once, before the filters. Every surface reaches dead-code
   results through that pipeline.
@@ -392,7 +370,7 @@ tests are in `crates/engine/src/changed_files.rs`,
   same `finding_id_query` object.
 - **Surfaces**: CLI `dead-code --finding-id`, MCP `analyze` with
   `finding_ids` (typed path and CLI-fallback path), and
-  `fallow_api::run_dead_code` with `DeadCodeOptions::finding_ids`.
+  `fallow_engine::programmatic::run_dead_code` with `DeadCodeOptions::finding_ids`.
 - **Comparison**: the query asks for every other id of the full CLI run plus
   one well-formed id that no project reports. The sorted ids in each envelope
   must equal the requested ids that the full run reports. The
@@ -405,9 +383,9 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Statement**: every security finding carries a `finding_id` of 16
   lowercase hex digits. No two findings of one run share an id. For the same
   project and config, each security finding has the same id on the CLI, on MCP
-  and on `fallow_api` in-process.
-- **Surfaces**: CLI `security`, MCP `security_candidates` (this tool always
-  runs the CLI, so it has no typed path), and `fallow_api::run_dead_code`
+  and on `fallow_engine::programmatic` in-process.
+- **Surfaces**: CLI `security`, MCP `security` with `candidates = true` (this tool always
+  runs the CLI, so it has no typed path), and `fallow_engine::programmatic::run_dead_code`
   with a config that turns the security rules on. The programmatic envelope
   does not serialize security findings, so the harness reads the typed
   results and makes the paths root-relative.
@@ -433,47 +411,37 @@ tests are in `crates/engine/src/changed_files.rs`,
   the same `group_filter`, records the same `group-filter` request
   `scope_size`, and gives each group the same `trend_status`,
   `severity_critical_count` and `hotspot_count` on the CLI and on MCP.
-- **Surfaces**: CLI `health`, and MCP `check_health` with `group_by`, `group`
+- **Surfaces**: CLI `health`, and MCP `analyze` with `kind = health` with `group_by`, `group`
   and `trend_from`. Both parameters force the CLI path, so MCP has no typed
-  path here. `fallow_api` has no group selector.
+  path here. `fallow_engine::programmatic` has no group selector.
 - **Comparison**: the projected group fields of each envelope, with exact
   equality. The selected group must have `trend_status: compared`.
 - **Designed exceptions**: a generated project without any group skips the
   check.
 - **Status**: checked by the harness.
 
-### I14: `architecture` selects the dead-code structure findings
+### I14 checks the separation of architecture and dead code
 
-- **Statement**: `fallow architecture` and `fallow dead-code --circular-deps
-  --re-export-cycles --package-cycles --boundary-violations
-  --policy-violations` give the same exit code, finding keys, finding ids,
-  `gate_outcomes` and report body. The root `kind` is `architecture` on one
-  side and `dead-code` on the other, and the same holds with `--group-by
-  directory` (`architecture-grouped` and `dead-code-grouped`).
-- **Surfaces**: CLI, flat and grouped JSON.
-- **Comparison**: the full JSON report, after the volatile fields and the
-  root members that name the command (`kind`, `schema_version`, `_meta`,
-  `next_steps`) are removed. The root `kind` of each side is asserted.
-- **Designed exceptions**: the volatile fields and the members that name the
-  command.
-- **Status**: checked by the harness.
+The harness checks the root `kind` and each finding against the command
+in the issue registry. It runs both commands with flat JSON and with
+`--group-by directory`.
 
 ### I15: language server counts
 
 - **Statement**: for the same project and the same editor settings, each
   count field of the `fallow/analysisComplete` notification of `fallow-lsp`
   equals the length of the matching array of the bare CLI run that the
-  VS Code sidebar starts (`fallow --format json --skip health`). The status
+  VS Code sidebar starts (`fallow --format json --skip-analyses health`). The status
   bar shows the first count and the sidebar shows the second, so a difference
   is a visible difference of two totals in the editor.
 - **Surfaces**: `fallow-lsp` over stdio, and the CLI.
 - **Comparison**: the count of each category. A field counts the array of the
   same name in snake case. `boundaryViolations` counts the three boundary
-  arrays, and `cloneGroups` counts `dupes.clone_groups`. A non-empty CLI array
+  arrays, and `cloneGroups` counts `duplication.clone_groups`. A non-empty CLI array
   that no field counts fails the check, so a new category must get a field.
   The `enforced` fields (`enforcedPropDrillingChains`,
   `enforcedThinWrappers`, `enforcedDuplicatePropShapes`) count only the
-  findings of their component array at `error` severity, as `total_issues`
+  findings of their component array at `error` severity, as `total_findings`
   does.
 - **Designed exceptions**: `deprecated_exports_in_use`. The editor has no
   surface for it, and the extension does not count it in its total.
@@ -490,10 +458,10 @@ tests are in `crates/engine/src/changed_files.rs`,
 - **Statement**: on edit-only diffs of JS/TS source files, CLI `audit`
   (which replays modified base files in memory without checking out a git
   worktree) reports the same introduced findings, inherited findings and
-  verdict as `fallow_api::run_audit` and MCP `audit` (which check out the
+  verdict as `fallow_engine::programmatic::run_audit` and MCP `audit` (which check out the
   base commit in a worktree).
 - **Surfaces**: CLI `audit`, MCP `audit` (typed path) and
-  `fallow_api::run_audit`.
+  `fallow_engine::programmatic::run_audit`.
 - **Comparison**: finding keys, split by attribution, and the verdict
   (`crates/cli/tests/drift/in_memory_audit.rs`). The harness isolates the
   CLI temporary directory for each case and verifies that CLI `audit` creates
@@ -538,11 +506,11 @@ controls in `crates/cli/tests/drift/controls.rs` and
 and `audit` options.
 
 The runners are in `crates/cli/tests/drift/surfaces.rs`. The MCP runner starts
-the `fallow-mcp` binary next to the `fallow` binary, with `FALLOW_BIN` set to
-the CLI under test. To force the CLI-fallback path, it passes `save_baseline`.
-Each analysis tool sends a baseline parameter to the CLI, and saving a baseline
-does not change the findings of the run. The runner then checks that the
-baseline file exists, which proves that the fallback path ran. The LSP runner
+the `fallow-mcp` binary next to the `fallow` binary. The server runs
+offline analyses in process. The report tests in
+`crates/mcp/tests/integration/surface_differential/reports/` compare the
+complete reports on every available surface and fail on a CLI invocation.
+The LSP runner
 in `crates/cli/tests/drift/lsp.rs` starts the `fallow-lsp` binary next to the
 `fallow` binary for each case, opens one source file, and reads the first
 `fallow/analysisComplete` notification. It writes the cache of the session to
@@ -655,7 +623,7 @@ live render, so it has no `PARITY_CASES` entry. Add it to `SAVED_ONLY_JOINS`
 in `report_parity_tests.rs` with the name of its covering test.
 `saved_only_joins_have_no_live_render_and_a_covering_test` checks that the
 row refuses `report --from`, that `report --help` lists the flag, that the
-covering test passes the flag, and that the live `dead-code`, `dupes` and
+covering test passes the flag, and that the live `dead-code`, `duplication` and
 `audit` commands reject it.
 
 ## Add an invariant

@@ -10,6 +10,7 @@
 //! A health run builds this graph at most one time. File scoring and the
 //! runtime coverage signal index use the same graph.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 
 use fallow_config::ResolvedConfig;
@@ -38,11 +39,11 @@ impl TestReachGraph {
         config: &ResolvedConfig,
         file_paths: &FxHashMap<FileId, &std::path::PathBuf>,
     ) -> Option<Self> {
-        if !config.production {
+        if !config.production() {
             return None;
         }
         let mut full_config = config.clone();
-        full_config.production = false;
+        full_config.runtime = full_config.runtime.without(ResolvedConfigFlags::PRODUCTION);
         let artifacts = AnalysisSession::from_config_without_run(full_config)
             .and_then(|session| session.analyze_dead_code_retaining_files(false, true))
             .inspect_err(|error| {

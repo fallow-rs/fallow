@@ -1,11 +1,19 @@
+use crate::check::{CheckResultFlags, PrintCheckFlags};
+use crate::duplication::{
+    DuplicationRenderFlags, DuplicationRenderOptions, DuplicationResult, print_duplication_result,
+};
+use crate::health::HealthPrintFlags;
+use fallow_engine::audit::{audit_keys, audit_run};
+use fallow_engine::duplication::{CloneFingerprintSet, EngineCloneMetadata};
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use crate::report::colorize::Colorize;
-use fallow_api::{
-    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput, DupesReportPayload,
-};
 use fallow_config::{AuditGate, OutputFormat, Severity};
+use fallow_output::audit_output::{
+    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput,
+};
+use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{
     AUDIT_SCHEMA_VERSION, AuditDisplayGate, AuditDisplaySeverity, AuditStylingContextLabelInput,
     PrDecisionConclusion,
@@ -21,11 +29,11 @@ use crate::report::sink::outln;
 
 use super::keys::{
     annotate_dead_code_json, annotate_domain_demotions_json, annotate_domain_json,
-    annotate_dupes_json, annotate_health_json, annotate_stale_suppressions_json,
+    annotate_duplication_json, annotate_health_json, annotate_stale_suppressions_json,
 };
 use super::{AuditResult, AuditSummary, AuditVerdict, DupeDemotionDiffSource};
 use complexity_notes::worsened_class_label;
-use inherited_count::{gate_excluded_inherited, pass_issue_noun};
+use inherited_count::{gate_excluded_inherited, pass_finding_noun};
 
 #[path = "audit_output_codeclimate.rs"]
 mod codeclimate;
@@ -35,12 +43,13 @@ mod complexity_notes;
 mod inherited_count;
 #[path = "audit_verdict_line.rs"]
 mod verdict_line;
-use verdict_line::{fail_on_warnings_reason, print_audit_verdict_line};
+pub use verdict_line::print_audit_summary;
+use verdict_line::{fail_on_findings_reason, print_audit_verdict_line};
 #[path = "audit_quiet.rs"]
 mod quiet;
 #[cfg(test)]
 use codeclimate::build_audit_codeclimate;
-use codeclimate::{audit_gate_policy, build_audit_codeclimate_issues, print_audit_codeclimate};
+use codeclimate::{audit_gate_policy, build_audit_codeclimate_findings, print_audit_codeclimate};
 pub use quiet::print_audit_report;
 
 /// Print audit results and return the appropriate exit code.
@@ -80,20 +89,9 @@ pub fn print_audit_result_with_style(
         super::weakening_gate::print_failure(gate);
     }
 
-    crate::exit_codes::run_exit_code([
-        crate::exit_codes::gate_exit_code(
-            fallow_output::GateName::AuditVerdict,
-            audit_verdict_status(result.verdict),
-        ),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::ParseError,
-            parse_error_failed,
-        ),
-        crate::exit_codes::gate_failed_exit_code(
-            fallow_output::GateName::GuardrailWeakening,
-            weakening_failed,
-        ),
-    ])
+    ExitCode::from(fallow_engine::programmatic::gates::exit_code(
+        audit_gate_outcomes(result).as_ref(),
+    ))
 }
 
 /// The audit's `parse-error` gate over its dead-code and health sub-passes,
@@ -129,9 +127,8 @@ const fn audit_verdict_status(verdict: AuditVerdict) -> fallow_output::GateStatu
 
 /// The audit run's rule-severity verdict, for the envelope's `gate_outcomes`.
 fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcomes> {
-    // A shallow clone without a base compares HEAD with itself, so the
-    // verdict judged nothing. The run still exits 0, but the gate stands
-    // down, so a CI reader does not take the pass as a check.
+    // A shallow clone can leave no base to compare. The command returns 2
+    // after it writes the report with a skipped verdict.
     let verdict = if result.shallow_clone_without_base {
         fallow_output::GateStatus::Skipped
     } else {
@@ -144,10 +141,12 @@ fn audit_gate_outcomes(result: &AuditResult) -> Option<fallow_output::GateOutcom
             .check
             .as_ref()
             .and_then(|check| check.type_aware_meta.as_ref()),
-        result
-            .check
-            .as_ref()
-            .is_some_and(|check| check.config.semantic_refinable_capped),
+        result.check.as_ref().is_some_and(|check| {
+            check
+                .config
+                .runtime
+                .contains(fallow_config::ResolvedConfigFlags::SEMANTIC_REFINABLE_CAPPED)
+        }),
         audit_parse_error_outcome(result),
         result
             .weakening_gate
@@ -167,9 +166,9 @@ fn audit_loaded_any_baseline(result: &AuditResult) -> bool {
         .as_ref()
         .is_some_and(|check| check.baseline_staleness.is_some())
         || result
-            .dupes
+            .duplication
             .as_ref()
-            .is_some_and(|dupes| dupes.baseline_staleness.is_some())
+            .is_some_and(|duplication| duplication.baseline_staleness.is_some())
         || result
             .health
             .as_ref()
@@ -205,6 +204,12 @@ fn print_audit_format(
     }
     match result.output {
         OutputFormat::Json => print_audit_json(result, json_style),
+        OutputFormat::Human
+            if matches!(json_style, crate::json_style::JsonStyle::Summary { .. }) =>
+        {
+            print_audit_summary(result);
+            ExitCode::SUCCESS
+        }
         OutputFormat::Human | OutputFormat::Compact | OutputFormat::Markdown => {
             print_audit_human(result, quiet, explain, result.output);
             ExitCode::SUCCESS
@@ -262,14 +267,10 @@ fn audit_render_root(result: &AuditResult) -> std::path::PathBuf {
     result
         .check
         .as_ref()
-        .map(|check| check.config.root.clone())
-        .or_else(|| {
-            result
-                .health
-                .as_ref()
-                .map(|health| health.config.root.clone())
-        })
-        .or_else(|| result.dupes.as_ref().map(|dupes| dupes.config.root.clone()))
+        .map(|r| &r.config.root)
+        .or_else(|| result.health.as_ref().map(|r| &r.config.root))
+        .or_else(|| result.duplication.as_ref().map(|r| &r.config.root))
+        .cloned()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
@@ -277,7 +278,7 @@ fn print_audit_pr_comment(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
 ) -> ExitCode {
-    let issues = build_audit_codeclimate_issues(result);
+    let issues = build_audit_codeclimate_findings(result);
     let incomplete = report::ci::required_type_aware_incomplete(
         result
             .check
@@ -302,7 +303,7 @@ fn print_audit_pr_comment(
         None,
         None,
     );
-    report::ci::pr_comment::print_pr_comment_from_codeclimate_issues(
+    report::ci::pr_comment::print_pr_comment_from_codeclimate_findings(
         "audit",
         provider,
         &issues,
@@ -320,7 +321,7 @@ fn print_audit_review(
     result: &AuditResult,
     provider: report::ci::pr_comment::Provider,
 ) -> ExitCode {
-    let issues = build_audit_codeclimate_issues(result);
+    let issues = build_audit_codeclimate_findings(result);
     let incomplete = report::ci::required_type_aware_incomplete(
         result
             .check
@@ -343,7 +344,7 @@ fn print_audit_review(
         None,
         None,
     );
-    report::ci::review::print_review_envelope_from_codeclimate_issues_with_conclusion(
+    report::ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
         "audit",
         provider,
         &issues,
@@ -388,9 +389,9 @@ fn audit_baseline_advisory(result: &AuditResult) -> Option<String> {
         );
     }
     if let Some(staleness) = result
-        .dupes
+        .duplication
         .as_ref()
-        .and_then(|dupes| dupes.baseline_staleness.as_ref())
+        .and_then(|duplication| duplication.baseline_staleness.as_ref())
     {
         sections.insert(
             "duplication".to_owned(),
@@ -428,24 +429,24 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
         crate::discovery_note::print_all_source_excluded_warning(
             &check.workspace_diagnostics,
             check.discovered_file_count,
-            check.explain_skipped,
+            check.flags.contains(CheckResultFlags::EXPLAIN_SKIPPED),
             quiet,
             check.config.output,
         );
         crate::discovery_note::print_default_ignore_exclusion_note(
             &check.config.root,
             &check.workspace_diagnostics,
-            check.explain_skipped,
+            check.flags.contains(CheckResultFlags::EXPLAIN_SKIPPED),
             quiet,
             check.config.output,
         );
     }
 
-    let has_check_issues = result.summary.dead_code_issues > 0;
+    let has_check_findings = result.summary.dead_code_findings > 0;
     let has_health_findings = quiet::complexity_section_has_rows(result, quiet);
-    let has_dupe_groups = result.summary.duplication_clone_groups > 0;
+    let has_dupe_groups = quiet::duplication_section_has_rows(result);
     // Styling is verdict-neutral but must still surface when it is the ONLY
-    // signal (a project clean of dead-code/complexity/dupes but with styling
+    // signal (a project clean of dead-code/complexity/duplication but with styling
     // candidates), else the styling summary is invisible on the common case.
     let has_styling = result.health.as_ref().is_some_and(|h| {
         !h.report.styling_findings.is_empty()
@@ -457,7 +458,8 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
 
     let has_diff_risk = !result.diff_risk.is_empty();
 
-    if has_check_issues || has_health_findings || has_dupe_groups || has_styling || has_diff_risk {
+    if has_check_findings || has_health_findings || has_dupe_groups || has_styling || has_diff_risk
+    {
         print_audit_findings(result, quiet, explain, show_headers);
     } else if quiet {
         quiet::print_quiet_empty_state(output);
@@ -470,9 +472,9 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
         print_audit_workspace_changes_section(result, show_headers);
     }
 
-    if !has_dupe_groups && let Some(ref dupes) = result.dupes {
-        crate::dupes::print_default_ignore_note(dupes, quiet);
-        crate::dupes::print_audit_min_occurrences_note(dupes, quiet);
+    if !has_dupe_groups && let Some(ref duplication) = result.duplication {
+        crate::duplication::print_default_ignore_note(duplication, quiet);
+        crate::duplication::print_audit_min_occurrences_note(duplication, quiet);
     }
 
     print_audit_edited_accepted_clones(result);
@@ -491,18 +493,18 @@ pub fn print_audit_findings(result: &AuditResult, quiet: bool, explain: bool, sh
         print_audit_vital_signs(result);
     }
 
-    if result.summary.dead_code_issues > 0
+    if result.summary.dead_code_findings > 0
         && let Some(ref check) = result.check
     {
         print_audit_dead_code_section(check, quiet, explain, show_headers);
     }
 
-    if result.summary.duplication_clone_groups > 0
-        && let Some(ref dupes) = result.dupes
+    if quiet::duplication_section_has_rows(result)
+        && let Some(ref duplication) = result.duplication
     {
-        print_audit_duplication_section(dupes, quiet, explain, show_headers);
+        print_audit_duplication_section(duplication, quiet, explain, show_headers);
         if explain {
-            print_audit_demoted_groups(result, dupes);
+            print_audit_demoted_groups(result, duplication);
         }
     }
 
@@ -526,14 +528,16 @@ fn print_audit_diff_risk_section(result: &AuditResult, show_headers: bool) {
     }
     match result.output {
         OutputFormat::Compact => {
-            for line in fallow_api::build_diff_risk_compact_lines(&result.diff_risk) {
+            for line in
+                fallow_output::compact_output::build_diff_risk_compact_lines(&result.diff_risk)
+            {
                 outln!("{line}");
             }
         }
         OutputFormat::Markdown => {
             outln!(
                 "{}",
-                fallow_api::build_diff_risk_markdown(&result.diff_risk)
+                fallow_output::build_diff_risk_markdown(&result.diff_risk)
             );
         }
         _ => {
@@ -604,25 +608,22 @@ fn print_audit_dead_code_section(
     let _ = crate::check::print_check_result(
         check,
         crate::check::PrintCheckOptions {
-            quiet,
-            explain,
-            regression_json: false,
+            flags: fallow_types::flag_set!(PrintCheckFlags {
+                QUIET: quiet,
+                EXPLAIN: explain,
+                SUMMARY_HEADING: true,
+            }),
             group_by: None,
             top: None,
-            summary: false,
-            summary_heading: true,
-            show_explain_tip: false,
             type_aware_scope: None,
             json_style: crate::json_style::JsonStyle::Compact,
-            fail_on_parse_error: false,
-            exit_reason: false,
             architecture_layout: crate::report::ArchitectureLayout::Embedded,
         },
     );
 }
 
 fn print_audit_duplication_section(
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
     quiet: bool,
     explain: bool,
     show_headers: bool,
@@ -631,22 +632,19 @@ fn print_audit_duplication_section(
         show_headers,
         "── Duplication ────────────────────────────────────",
     );
-    let _ = crate::dupes::print_audit_dupes_result(&crate::dupes::DupesRenderOptions {
-        result: dupes,
-        quiet,
-        explain,
-        summary: false,
-        summary_heading: true,
-        show_explain_tip: false,
+    let _ = print_duplication_result(&DuplicationRenderOptions {
+        result: duplication,
+        flags: fallow_types::flag_set!(DuplicationRenderFlags {
+            QUIET: quiet,
+            EXPLAIN: explain,
+            SUMMARY_HEADING: true,
+        }),
         json_style: crate::json_style::JsonStyle::Compact,
     });
 }
 
-/// One line for each accepted clone that the change edited in every copy.
-/// The `duplicates.ignoredClones` entry still accepts the clone in the audit,
-/// but `fallow dupes` matches the entry by text, so the config needs the new
-/// keys (issue #4968). The line prints also under `--quiet`, because the
-/// config change is an action.
+/// Show replacement keys even with `--quiet`. Audit accepts edited copies,
+/// but `fallow duplication` needs the new text fingerprints in `duplication.ignoredClones`.
 fn print_audit_edited_accepted_clones(result: &AuditResult) {
     let Some(comparison) = result.comparison.as_ref() else {
         return;
@@ -660,7 +658,7 @@ fn print_audit_edited_accepted_clones(result: &AuditResult) {
         outln!(
             "  {}",
             format!(
-                "edited accepted clone: duplicates.ignoredClones entry {} still accepts it in this audit; replace it with {}",
+                "edited accepted clone: duplication.ignoredClones entry {} still accepts it in this audit; replace it with {}",
                 region.accepted_by.join(", "),
                 region.ignore_hint.join(", ")
             )
@@ -669,10 +667,8 @@ fn print_audit_edited_accepted_clones(result: &AuditResult) {
     }
 }
 
-/// Per-group demotion detail under `--explain`: one line per introduced clone
-/// group the new-only gate reclassified as inherited, capped like the clone
-/// listing, plus one line naming the diff that decided it (issue #2220).
-fn print_audit_demoted_groups(result: &AuditResult, dupes: &crate::dupes::DupesResult) {
+/// Show which diff made each introduced clone count as inherited.
+fn print_audit_demoted_groups(result: &AuditResult, duplication: &DuplicationResult) {
     let Some(comparison) = result.comparison.as_ref() else {
         return;
     };
@@ -683,22 +679,21 @@ fn print_audit_demoted_groups(result: &AuditResult, dupes: &crate::dupes::DupesR
         outln!("  {}", "demotion check skipped: no diff available".dimmed());
         return;
     }
-    if comparison.dupes.demoted_count() == 0 {
+    if comparison.duplication.demoted_count() == 0 {
         return;
     }
-    let root = &dupes.config.root;
-    let fingerprints =
-        fallow_engine::duplicates::CloneFingerprintSet::from_groups(&dupes.report.clone_groups);
-    let rule = fallow_api::CloneDemotionReason::NoAddedLines.wire_name();
+    let root = &duplication.config.root;
+    let fingerprints = CloneFingerprintSet::from_groups(&duplication.report.clone_groups);
+    let rule = fallow_output::duplication_output::CloneDemotionReason::NoAddedLines.wire_name();
     let gate = serde_json::to_value(result.attribution.gate)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_default();
-    let demoted_groups: Vec<&fallow_types::duplicates::CloneGroup> = dupes
+    let demoted_groups: Vec<&fallow_types::duplication::CloneGroup> = duplication
         .report
         .clone_groups
         .iter()
-        .zip(comparison.dupes.demoted())
+        .zip(comparison.duplication.demoted())
         .filter_map(|(group, demoted)| demoted.then_some(group))
         .collect();
     let cap = crate::report::MAX_CLONE_GROUPS;
@@ -752,18 +747,15 @@ fn print_audit_complexity_section(
     let _ = crate::health::print_health_result(
         health,
         crate::health::HealthPrintOptions {
-            quiet,
-            explain,
+            flags: fallow_types::flag_set!(HealthPrintFlags {
+                QUIET: quiet,
+                EXPLAIN: explain,
+                SUMMARY_HEADING: true,
+            }),
             gates: fallow_engine::health::HealthGateOptions::default(),
             baseline_path: None,
-            summary: false,
-            summary_heading: true,
-            show_explain_tip: false,
             type_aware_scope: None,
-            skip_score_and_trend: false,
-            css_requested: false,
             json_style: crate::json_style::JsonStyle::Compact,
-            exit_reason: false,
         },
     );
 }
@@ -849,7 +841,7 @@ fn build_audit_styling_groups(
     sort_audit_styling_findings(&mut sorted);
     let gated_count = sorted
         .iter()
-        .filter(|finding| fallow_api::audit_run::styling_finding_gates(finding))
+        .filter(|finding| audit_run::styling_finding_gates(finding))
         .count();
     let fix_confidently = sorted
         .iter()
@@ -871,8 +863,8 @@ fn build_audit_styling_groups(
 
 fn sort_audit_styling_findings(findings: &mut [&fallow_output::StylingFinding]) {
     findings.sort_by(|a, b| {
-        fallow_api::audit_run::styling_finding_gates(b)
-            .cmp(&fallow_api::audit_run::styling_finding_gates(a))
+        audit_run::styling_finding_gates(b)
+            .cmp(&audit_run::styling_finding_gates(a))
             .then_with(|| a.path.cmp(&b.path))
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.code.cmp(&b.code))
@@ -895,7 +887,7 @@ fn print_audit_styling_group(
     }
     let gated_count = findings
         .iter()
-        .filter(|finding| fallow_api::audit_run::styling_finding_gates(finding))
+        .filter(|finding| audit_run::styling_finding_gates(finding))
         .count();
     let visible_count = top_n.max(gated_count);
     let indent = if show_label { "    " } else { "  " };
@@ -1005,7 +997,7 @@ fn print_audit_explain_tip(show_headers: bool) {
     if show_headers && std::io::stdout().is_terminal() && !crate::report::sink::is_redirected() {
         println!(
             "{}",
-            "Tip: run `fallow explain <issue label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+            "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
         println!();
@@ -1075,11 +1067,11 @@ fn print_audit_vital_signs(result: &AuditResult) {
 
 fn build_vital_sign_parts(summary: &AuditSummary) -> Vec<String> {
     let mut parts = Vec::new();
-    // A skipped pass reports 0 issues, which must not read as a clean result.
+    // A skipped pass reports 0 findings, which must not read as a clean result.
     if summary.dead_code_skipped {
         parts.push("dead code skipped".to_string());
     } else {
-        parts.push(format!("dead code {}", summary.dead_code_issues));
+        parts.push(format!("dead code {}", summary.dead_code_findings));
     }
     if summary.complexity_skipped {
         parts.push("complexity skipped".to_string());
@@ -1105,9 +1097,9 @@ fn build_status_parts(
     diff_risk: &fallow_output::DiffRiskReport,
 ) -> Vec<String> {
     let mut parts = Vec::new();
-    if summary.dead_code_issues > 0 {
-        let n = summary.dead_code_issues;
-        parts.push(format!("dead code: {n} issue{}", plural(n)));
+    if summary.dead_code_findings > 0 {
+        let n = summary.dead_code_findings;
+        parts.push(format!("dead code: {n} finding{}", plural(n)));
     }
     if summary.complexity_findings > 0 {
         let n = summary.complexity_findings;
@@ -1116,6 +1108,14 @@ fn build_status_parts(
     if summary.duplication_clone_groups > 0 {
         let n = summary.duplication_clone_groups;
         parts.push(format!("duplication: {n} clone group{}", plural(n)));
+    }
+    let markers = summary.invalid_suppression_marker_findings;
+    if markers > 0 {
+        parts.push(format!("invalid suppression markers: {markers}"));
+    }
+    let thresholds = summary.invalid_threshold_override_findings;
+    if thresholds > 0 {
+        parts.push(format!("invalid threshold overrides: {thresholds}"));
     }
     if !diff_risk.is_empty() {
         let n = diff_risk.findings.len();
@@ -1142,11 +1142,11 @@ fn print_audit_status_line(result: &AuditResult) {
             "files did"
         };
         let findings = match result.verdict {
-            AuditVerdict::Pass => format!("0 {} in {files_str}", pass_issue_noun(result)),
+            AuditVerdict::Pass => format!("0 {} in {files_str}", pass_finding_noun(result)),
             AuditVerdict::Warn | AuditVerdict::Fail => format!(
                 "{}{} \u{00b7} {files_str}",
                 build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} "),
-                fail_on_warnings_reason(result)
+                fail_on_findings_reason(result)
             ),
         };
         eprintln!(
@@ -1209,7 +1209,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
 fn print_audit_demotion_note(result: &AuditResult) {
     let demoted = result.comparison.as_ref().map_or(0, |comparison| {
         if comparison.dupe_regions.regions().is_empty() {
-            comparison.dupes.demoted_count()
+            comparison.duplication.demoted_count()
         } else {
             comparison.dupe_regions.demoted_count()
         }
@@ -1237,7 +1237,7 @@ fn print_audit_json(result: &AuditResult, json_style: crate::json_style::JsonSty
         Ok(output) => output,
         Err(code) => return code,
     };
-    report::emit_report_json(&output, "audit", json_style)
+    report::emit_report_json(output, "audit", json_style)
 }
 
 pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json::Value, ExitCode> {
@@ -1255,9 +1255,9 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
         _ => None,
     };
     let duplication = result
-        .dupes
+        .duplication
         .as_ref()
-        .map(|dupes| build_audit_duplication_json(result, dupes))
+        .map(|duplication| build_audit_duplication_json(result, duplication))
         .transpose()?;
     let complexity = match (result.health.as_ref(), health_report.as_ref()) {
         (Some(health), Some(report)) => {
@@ -1266,7 +1266,7 @@ pub(super) fn build_audit_json_output(result: &AuditResult) -> Result<serde_json
         _ => None,
     };
 
-    fallow_api::serialize_audit_json(
+    fallow_output::audit_output::audit_render_model(
         AuditJsonOutputInput {
             gate_outcomes: audit_gate_outcomes(result),
             header: audit_json_header_input(result),
@@ -1347,7 +1347,7 @@ fn build_audit_dead_code_json_with_results(
         results,
         &check.config.root,
         check.elapsed,
-        check.config_fixable,
+        check.flags.contains(CheckResultFlags::CONFIG_FIXABLE),
         &check.workspace_diagnostics,
         check
             .baseline_staleness
@@ -1384,39 +1384,46 @@ fn build_audit_dead_code_json_with_results(
 pub fn insert_audit_duplication_json(
     obj: &mut serde_json::Map<String, serde_json::Value>,
     result: &AuditResult,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) -> Result<(), ExitCode> {
-    let json = build_audit_duplication_json(result, dupes)?;
+    let json = build_audit_duplication_json(result, duplication)?;
     obj.insert("duplication".into(), json);
     Ok(())
 }
 
 fn build_audit_duplication_json(
     result: &AuditResult,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) -> Result<serde_json::Value, ExitCode> {
-    let mut payload = DupesReportPayload::from_report(&dupes.report);
+    let mut payload =
+        DuplicationReportPayload::<EngineCloneMetadata>::from_report(&duplication.report);
     for finding in &mut payload.clone_groups {
         finding.effective_severity =
-            fallow_api::audit_run::clone_group_effective_severity(&dupes.config, &finding.group);
+            audit_run::clone_group_effective_severity(&duplication.config, &finding.group);
     }
     match serde_json::to_value(&payload) {
         Ok(mut json) => {
-            let root_prefix = format!("{}/", dupes.config.root.display());
+            let root_prefix = format!("{}/", duplication.config.root.display());
             report::strip_root_prefix(&mut json, &root_prefix);
-            insert_duplication_baseline_staleness(&mut json, dupes);
+            insert_duplication_baseline_staleness(&mut json, duplication);
             if let Some(ref base) = result.base_snapshot {
                 if let Some(comparison) = result.comparison.as_ref() {
-                    annotate_domain_json(&mut json, "clone_groups", comparison.dupes.introduced());
+                    let clones = &comparison.duplication;
+                    annotate_domain_json(&mut json, "clone_groups", clones.introduced());
                     annotate_domain_demotions_json(
                         &mut json,
                         "clone_groups",
-                        comparison.dupes.demoted(),
-                        fallow_api::CloneDemotionReason::NoAddedLines,
+                        clones.demoted(),
+                        fallow_output::duplication_output::CloneDemotionReason::NoAddedLines,
                     );
                     comparison.dupe_regions.annotate_json(&mut json);
                 } else {
-                    annotate_dupes_json(&mut json, &dupes.report, &dupes.config.root, &base.dupes);
+                    annotate_duplication_json(
+                        &mut json,
+                        &duplication.report,
+                        &duplication.config.root,
+                        &base.duplication,
+                    );
                 }
             }
             Ok(json)
@@ -1429,20 +1436,20 @@ fn build_audit_duplication_json(
 }
 
 /// Publish the duplication sub-pass's view of its loaded baseline at the audit
-/// `duplication` section root, where the standalone `dupes` envelope carries
+/// `duplication` section root, where the standalone `duplication` envelope carries
 /// the same key.
 ///
 /// Inserted into the serialized value rather than added to
-/// `DupesReportPayload`, because that payload is `serde(flatten)`ed into
-/// `DupesOutput`, which owns a `baseline_staleness` of its own: a typed member
+/// `DuplicationReportPayload`, because that payload is `serde(flatten)`ed into
+/// `DuplicationOutput`, which owns a `baseline_staleness` of its own: a typed member
 /// would put two keys of that name at the standalone envelope root. The audit
 /// section is built from the payload alone and never flows through the
 /// envelope, so this is the only carrier it has.
 fn insert_duplication_baseline_staleness(
     json: &mut serde_json::Value,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) {
-    let Some(loaded) = dupes.baseline_staleness.as_ref() else {
+    let Some(loaded) = duplication.baseline_staleness.as_ref() else {
         return;
     };
     let Some(object) = json.as_object_mut() else {
@@ -1480,8 +1487,7 @@ fn build_audit_health_json_with_report(
             let root_prefix = format!("{}/", health.config.root.display());
             report::strip_root_prefix(&mut json, &root_prefix);
             if let Some(ref base) = result.base_snapshot {
-                let mut base_health =
-                    fallow_api::audit_keys::complexity_baseline_keys(&base.health);
+                let mut base_health = audit_keys::complexity_baseline_keys(&base.health);
                 base_health.extend(base.styling.iter().cloned());
                 annotate_health_json(&mut json, report, &health.config.root, &base_health);
             }
@@ -1511,9 +1517,9 @@ fn audit_next_steps(result: &AuditResult) -> Vec<fallow_types::output::NextStep>
 /// audit, so both give the same levels.
 fn audit_clone_sarif_grades(
     result: &AuditResult,
-    dupes: &crate::dupes::DupesResult,
+    duplication: &DuplicationResult,
 ) -> Vec<fallow_output::CloneGroupSarifGrade> {
-    let Ok(duplication) = build_audit_duplication_json(result, dupes) else {
+    let Ok(duplication) = build_audit_duplication_json(result, duplication) else {
         return Vec::new();
     };
     fallow_output::audit_clone_sarif_grades(
@@ -1535,19 +1541,18 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         .as_ref()
         .map(|health| report::api_health_sarif_document(&health.report, &health.config.root));
     let clone_grades = result
-        .dupes
+        .duplication
         .as_ref()
-        .map(|dupes| audit_clone_sarif_grades(result, dupes))
+        .map(|duplication| audit_clone_sarif_grades(result, duplication))
         .unwrap_or_default();
-    let combined = fallow_api::build_audit_sarif(AuditSarifOutputInput {
+    let combined = fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
         dead_code: check_sarif.as_ref(),
-        duplication: result
-            .dupes
-            .as_ref()
-            .map(|dupes| fallow_output::DuplicationSarifInput {
+        duplication: result.duplication.as_ref().map(|duplication| {
+            fallow_output::DuplicationSarifInput {
                 audit: Some(&clone_grades),
-                ..report::api_duplication_sarif_input(&dupes.report, &dupes.config.root)
-            }),
+                ..report::api_duplication_sarif_input(&duplication.report, &duplication.config.root)
+            }
+        }),
         health: health_sarif.as_ref(),
         diff_risk: Some(&result.diff_risk),
     });
@@ -1562,7 +1567,7 @@ mod tests {
     use fallow_config::{AuditGate, OutputFormat};
     use fallow_output::PrDecisionConclusion;
 
-    use crate::audit::test_fixture::audit_result;
+    use crate::audit::test_fixture::{audit_result, empty_summary};
     use crate::audit::{AuditAttribution, AuditResult, AuditSummary, AuditVerdict};
     use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 
@@ -1645,51 +1650,35 @@ mod tests {
     #[test]
     fn build_status_parts_describes_only_non_empty_categories() {
         let summary = AuditSummary {
-            dead_code_issues: 1,
+            dead_code_findings: 1,
             dead_code_has_errors: true,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 2,
             max_cyclomatic: Some(12),
             duplication_clone_groups: 3,
+            invalid_suppression_marker_findings: 2,
+            invalid_threshold_override_findings: 1,
+            ..empty_summary()
         };
 
         let no_diff_risk = fallow_output::DiffRiskReport::default();
         assert_eq!(
             build_status_parts(&summary, &no_diff_risk),
             vec![
-                "dead code: 1 issue".to_string(),
+                "dead code: 1 finding".to_string(),
                 "complexity: 2 findings".to_string(),
                 "duplication: 3 clone groups".to_string(),
+                "invalid suppression markers: 2".to_string(),
+                "invalid threshold overrides: 1".to_string(),
             ]
         );
 
-        let empty = AuditSummary {
-            dead_code_issues: 0,
-            dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
-            complexity_findings: 0,
-            max_cyclomatic: None,
-            duplication_clone_groups: 0,
-        };
+        let empty = empty_summary();
         assert!(build_status_parts(&empty, &no_diff_risk).is_empty());
     }
 
     #[test]
     fn build_status_parts_names_diff_risk_when_it_is_the_only_signal() {
-        let empty = AuditSummary {
-            dead_code_issues: 0,
-            dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
-            complexity_findings: 0,
-            max_cyclomatic: None,
-            duplication_clone_groups: 0,
-        };
+        let empty = empty_summary();
         let finding = fallow_output::DiffRiskFinding {
             rule: fallow_output::DiffRiskRule::AddedSuppression,
             kind: None,
@@ -1718,14 +1707,12 @@ mod tests {
     #[test]
     fn build_vital_sign_parts_includes_warn_threshold_when_present() {
         let summary = AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 2,
             max_cyclomatic: Some(18),
             duplication_clone_groups: 1,
+            ..empty_summary()
         };
 
         assert_eq!(
@@ -1741,14 +1728,12 @@ mod tests {
     #[test]
     fn build_vital_sign_parts_omits_threshold_when_absent() {
         let summary = AuditSummary {
-            dead_code_issues: 3,
+            dead_code_findings: 3,
             dead_code_has_errors: false,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 0,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            ..empty_summary()
         };
 
         assert_eq!(
@@ -1764,7 +1749,7 @@ mod tests {
     #[test]
     fn build_vital_sign_parts_marks_skipped_sub_analyses() {
         let summary = |dead_code_skipped, complexity_skipped, duplication_skipped| AuditSummary {
-            dead_code_issues: 0,
+            dead_code_findings: 0,
             dead_code_has_errors: false,
             dead_code_skipped,
             complexity_skipped,
@@ -1772,6 +1757,7 @@ mod tests {
             complexity_findings: 1,
             max_cyclomatic: None,
             duplication_clone_groups: 0,
+            ..empty_summary()
         };
 
         assert_eq!(
@@ -1793,7 +1779,7 @@ mod tests {
     }
 
     #[test]
-    fn build_audit_codeclimate_returns_empty_issue_list_without_findings() {
+    fn build_audit_codeclimate_returns_empty_finding_list_without_findings() {
         let result = audit_result(AuditVerdict::Pass, OutputFormat::CodeClimate);
 
         assert_eq!(build_audit_codeclimate(&result), serde_json::json!([]));
@@ -1828,14 +1814,12 @@ mod tests {
     fn audit_result_with_findings(verdict: AuditVerdict, output: OutputFormat) -> AuditResult {
         let mut result = audit_result(verdict, output);
         result.summary = AuditSummary {
-            dead_code_issues: 2,
+            dead_code_findings: 2,
             dead_code_has_errors: true,
-            dead_code_skipped: false,
-            complexity_skipped: false,
-            duplication_skipped: false,
             complexity_findings: 1,
             max_cyclomatic: Some(14),
             duplication_clone_groups: 3,
+            ..empty_summary()
         };
         result.changed_files_count = 4;
         result
@@ -1918,7 +1902,7 @@ mod tests {
         let mut result = audit_result(AuditVerdict::Pass, OutputFormat::Human);
         result.changed_files_count = 2;
 
-        // quiet=false drives the scope line + the green "no issues" status line.
+        // quiet=false drives the scope line + the green "no findings" status line.
         assert_eq!(print_audit_result(&result, false, false), ExitCode::SUCCESS);
     }
 
@@ -1955,8 +1939,8 @@ mod tests {
         let report = fallow_output::DiffRiskReport {
             findings: vec![
                 fallow_output::DiffRiskFinding {
-                    rule: fallow_output::DiffRiskRule::WeakenedTests,
-                    kind: Some(fallow_output::WeakenedTestsKind::SkipOnly),
+                    rule: fallow_output::DiffRiskRule::WeakenedTest,
+                    kind: Some(fallow_output::WeakenedTestKind::SkipOnly),
                     path: "src/a.test.ts".to_owned(),
                     line: Some(4),
                     message: "m".to_owned(),
@@ -1986,7 +1970,7 @@ mod tests {
         assert_eq!(
             diff_risk_lines(&report),
             vec![
-                "  src/a.test.ts:4  weakened-tests (skip-only) [warn]  it.skip".to_owned(),
+                "  src/a.test.ts:4  weakened-test (skip-only) [warn]  it.skip".to_owned(),
                 "  src/b.ts  added-suppression [error]  @ts-ignore".to_owned(),
             ]
         );

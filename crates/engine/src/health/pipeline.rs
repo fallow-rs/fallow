@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    duplicates::DuplicationReport,
+    duplication::DuplicationReport,
     results::{AnalysisResults, DeadCodeAnalysisArtifacts},
 };
 
@@ -42,7 +42,7 @@ pub struct HealthPipelineInputs {
     pub styling_artifacts: Option<Arc<StylingAnalysisArtifacts>>,
     /// Duplication report precomputed by the caller, so the health pipeline
     /// skips its own duplication detection.
-    pub pre_computed_duplication: Option<DuplicationReport>,
+    pub pre_computed_duplication: Option<Arc<DuplicationReport>>,
     /// Workspace metadata discovered during config resolution.
     pub workspaces: Vec<WorkspaceInfo>,
     /// Diagnostics from workspace discovery (undeclared or invalid members).
@@ -61,7 +61,7 @@ pub(super) struct HealthPipelineRunInputs<M> {
     pub(super) pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
     pub(super) dead_code_results: Option<AnalysisResults>,
     pub(super) styling_artifacts: Option<Arc<StylingAnalysisArtifacts>>,
-    pub(super) pre_computed_duplication: Option<DuplicationReport>,
+    pub(super) pre_computed_duplication: Option<Arc<DuplicationReport>>,
     pub(super) workspaces: Vec<WorkspaceInfo>,
     pub(super) workspace_diagnostics: Vec<WorkspaceDiagnostic>,
 }

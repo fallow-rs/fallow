@@ -1,5 +1,7 @@
 //! Resolves the inputs of `fallow audit` from the command flags.
 
+use crate::audit::AuditAnalysisSelectionFlags as Selection;
+use crate::dispatch::AuditDispatchArgsFlags;
 use fallow_config::{ConfigKey, RunPlan};
 use fallow_engine::resolved_run::ResolvedRun;
 
@@ -14,7 +16,7 @@ pub(super) struct ResolvedAuditInputs {
     pub(super) production: ProductionModes,
     pub(super) dead_code_baseline: Option<PathBuf>,
     pub(super) health_baseline: Option<PathBuf>,
-    pub(super) dupes_baseline: Option<PathBuf>,
+    pub(super) duplication_baseline: Option<PathBuf>,
     /// Istanbul coverage inputs resolved with the health precedence (flag,
     /// env, then `health.coverage` / `health.coverageRoot`), so the head and
     /// base passes score from the same map the standalone health run uses.
@@ -40,22 +42,54 @@ pub(super) fn resolve_audit_inputs(
     dispatch: &DispatchContext<'_>,
     args: &AuditDispatchArgs,
 ) -> Result<ResolvedAuditInputs, ExitCode> {
-    let root = dispatch.root;
     let output = dispatch.output;
     let run = dispatch.resolve_run()?;
     let config = run.config();
     let cache_dir = run.settings().cache_dir.value().clone();
     let plan = crate::cli_production::run_plan(&run);
-    crate::cli_startup::warn_type_aware_selection(dispatch, fallow_config::RunCommand::Audit, plan);
+    let duplication_off_in_config = !config.duplication.runs_by_default();
     let audit_cfg = config.audit.clone();
     let file_lines_check = config.health.file_lines_check_enabled();
     let production = run.production_modes();
-    let analyses = audit_selection(plan, args, !config.duplicates.runs_by_default());
+    let analyses = audit_selection(plan, args, duplication_off_in_config);
+    let baselines = audit_baselines(dispatch, &run, plan, args, analyses)?;
+    let coverage_inputs = resolve_coverage_inputs(
+        args.coverage.as_deref(),
+        args.coverage_root.as_deref(),
+        output,
+        || Ok(config.health.clone()),
+    )?;
+
+    Ok(ResolvedAuditInputs {
+        run,
+        audit_cfg,
+        analyses,
+        cache_dir,
+        production,
+        dead_code_baseline: baselines.dead_code,
+        health_baseline: baselines.health,
+        duplication_baseline: baselines.duplication,
+        coverage: coverage_inputs.coverage,
+        coverage_root: coverage_inputs.coverage_root,
+        file_lines_check,
+    })
+}
+
+fn audit_baselines(
+    dispatch: &DispatchContext<'_>,
+    run: &ResolvedRun,
+    plan: RunPlan,
+    args: &AuditDispatchArgs,
+    analyses: audit::AuditAnalysisSelection,
+) -> Result<crate::config_baselines::BareRunBaselines, ExitCode> {
+    let root = dispatch.root;
+    let output = dispatch.output;
+    let config = run.config();
+    let ci = dispatch.ci_baselines(combined::bare_analyses(plan))?;
     // A skipped sub-analysis reads no baseline. An explicit flag for one is a
     // mistake; a configured one is dropped so the baseline gates do not see it.
     let keys = crate::config_baselines::BaselineConfigKeys {
         baselines: &config.baselines,
-        audit: Some(&audit_cfg),
     };
     let baseline = |enabled: bool,
                     kind: fallow_engine::baseline::BaselineKind,
@@ -65,7 +99,11 @@ pub(super) fn resolve_audit_inputs(
             let request = crate::config_baselines::BaselineRequest {
                 kind,
                 flag_name,
-                flag,
+                flag: flag.or(match kind {
+                    fallow_engine::baseline::BaselineKind::DeadCode => ci.dead_code.as_deref(),
+                    fallow_engine::baseline::BaselineKind::Health => ci.health.as_deref(),
+                    fallow_engine::baseline::BaselineKind::Duplication => ci.duplication.as_deref(),
+                }),
                 skip_config: false,
             };
             return crate::config_baselines::effective_baseline(
@@ -85,67 +123,53 @@ pub(super) fn resolve_audit_inputs(
         if flag.is_some() {
             return Err(emit_input_error(
                 &format!(
-                    "{flag_name} has no effect: this audit skips that sub-analysis (--only, --skip or the audit config)"
+                    "{flag_name} has no effect: this audit skips that sub-analysis (--only-analyses, --skip-analyses or the audit config)"
                 ),
                 output,
             ));
         }
         Ok(None)
     };
-    if !dispatch.quiet {
-        for warning in
-            crate::config_baselines::conflicting_audit_keys(&config.baselines, &audit_cfg)
-        {
-            eprintln!("warning: {warning}");
-        }
-    }
     let resolved_dead_code_baseline = baseline(
-        analyses.dead_code,
+        analyses.flags.contains(Selection::DEAD_CODE),
         fallow_engine::baseline::BaselineKind::DeadCode,
         "--dead-code-baseline",
         args.dead_code_baseline.as_deref(),
     )?;
     let resolved_health_baseline = baseline(
-        analyses.health,
+        analyses.flags.contains(Selection::HEALTH),
         fallow_engine::baseline::BaselineKind::Health,
         "--health-baseline",
         args.health_baseline.as_deref(),
     )?;
-    // `duplicates.enabled: false` alone turns the sub-analysis off here. A
-    // `--dupes-baseline` flag is then no mistake of this command line: the
+    // `duplication.enabled: false` alone turns the sub-analysis off here. A
+    // `--duplication-baseline` flag is then no mistake of this command line: the
     // flag had an effect before the audit read that key, so it gets a note
     // and the run goes on.
-    let dupes_off_by_duplicates_enabled = plan.duplication.off_by(ConfigKey::DuplicatesEnabled);
-    if dupes_off_by_duplicates_enabled && args.dupes_baseline.is_some() {
-        combined::note_inert_dupes_baseline(&run, output, dispatch.quiet);
+    let duplication_off_by_duplication_enabled =
+        plan.duplication.off_by(ConfigKey::DuplicationEnabled);
+    if duplication_off_by_duplication_enabled && args.duplication_baseline.is_some() {
+        crate::report::notices::record_inert_flag(
+            run,
+            "--duplication-baseline",
+            fallow_config::PlannedAnalysis::Duplication,
+            "duplication.enabled",
+            output,
+            dispatch.quiet,
+        );
     }
-    let resolved_dupes_baseline = baseline(
-        analyses.dupes,
-        fallow_engine::baseline::BaselineKind::Dupes,
-        "--dupes-baseline",
-        args.dupes_baseline
+    let resolved_duplication_baseline = baseline(
+        analyses.flags.contains(Selection::DUPLICATION),
+        fallow_engine::baseline::BaselineKind::Duplication,
+        "--duplication-baseline",
+        args.duplication_baseline
             .as_deref()
-            .filter(|_| !dupes_off_by_duplicates_enabled),
+            .filter(|_| !duplication_off_by_duplication_enabled),
     )?;
-    let coverage_inputs = resolve_coverage_inputs(
-        args.coverage.as_deref(),
-        args.coverage_root.as_deref(),
-        output,
-        || Ok(config.health.clone()),
-    )?;
-
-    Ok(ResolvedAuditInputs {
-        run,
-        audit_cfg,
-        analyses,
-        cache_dir,
-        production,
-        dead_code_baseline: resolved_dead_code_baseline,
-        health_baseline: resolved_health_baseline,
-        dupes_baseline: resolved_dupes_baseline,
-        coverage: coverage_inputs.coverage,
-        coverage_root: coverage_inputs.coverage_root,
-        file_lines_check,
+    Ok(crate::config_baselines::BareRunBaselines {
+        dead_code: resolved_dead_code_baseline,
+        health: resolved_health_baseline,
+        duplication: resolved_duplication_baseline,
     })
 }
 
@@ -153,19 +177,22 @@ pub(super) fn resolve_audit_inputs(
 fn audit_selection(
     plan: RunPlan,
     args: &AuditDispatchArgs,
-    duplicates_off_in_config: bool,
+    duplication_off_in_config: bool,
 ) -> audit::AuditAnalysisSelection {
     let architecture = if audit_renders_brief(args) {
         crate::check::ArchitectureSelection::All
     } else {
-        combined::resolve_architecture_selection(&args.only, &args.skip)
+        combined::analysis_selection(fallow_config::CommandKind::Audit, &args.only, &args.skip)
+            .architecture
     };
     audit::AuditAnalysisSelection {
-        dead_code: plan.dead_code.runs(),
-        health: plan.health.runs(),
-        dupes: plan.duplication.runs(),
+        flags: fallow_types::flag_set!(Selection {
+            DEAD_CODE: plan.dead_code.runs(),
+            HEALTH: plan.health.runs(),
+            DUPLICATION: plan.duplication.runs(),
+            DUPLICATION_OFF_IN_CONFIG: duplication_off_in_config,
+        }),
         architecture,
-        duplicates_off_in_config,
     }
 }
 
@@ -174,26 +201,21 @@ pub(super) fn audit_css_enabled(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
 ) -> bool {
-    !args.no_css && config.css.unwrap_or(true)
+    !args.flags.contains(AuditDispatchArgsFlags::NO_CSS) && config.css.unwrap_or(true)
 }
 
-/// `--fail-on-warnings` and `--no-fail-on-warnings` override
-/// `audit.failOnWarnings`.
-pub(super) fn audit_fail_on_warnings(
+/// `--fail-on-findings` and `--no-fail-on-findings` override
+/// `audit.failOnFindings`.
+pub(super) fn audit_fail_on_findings(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
-    fail_on_findings: bool,
-) -> audit::FailOnWarnings {
-    if args.no_fail_on_warnings {
-        audit::FailOnWarnings::Off
-    } else if fail_on_findings {
-        audit::FailOnWarnings::FindingsFlag
-    } else if args.fail_on_warnings {
-        audit::FailOnWarnings::Flag
-    } else if config.fail_on_warnings == Some(true) {
-        audit::FailOnWarnings::Config
-    } else {
-        audit::FailOnWarnings::Off
+) -> audit::FailOnFindings {
+    match args.fail_on_findings {
+        super::FlagOverride::Enable => audit::FailOnFindings::Flag,
+        super::FlagOverride::Inherit if config.fail_on_findings == Some(true) => {
+            audit::FailOnFindings::Config
+        }
+        _ => audit::FailOnFindings::Off,
     }
 }
 
@@ -206,7 +228,11 @@ pub(super) fn audit_fail_on_weakening(
     config: &fallow_config::AuditConfig,
     args: &AuditDispatchArgs,
 ) -> audit::WeakeningGate {
-    if args.no_fail_on_weakening || audit_renders_brief(args) {
+    if args
+        .flags
+        .contains(AuditDispatchArgsFlags::NO_FAIL_ON_WEAKENING)
+        || audit_renders_brief(args)
+    {
         audit::WeakeningGate::default()
     } else if let Some(values) = &args.fail_on_weakening {
         audit::WeakeningGate::new(
@@ -237,7 +263,12 @@ pub(super) fn audit_gate_test_files(
 
 /// The audit renders the review brief: `--brief` or a walkthrough flag.
 pub(super) const fn audit_renders_brief(args: &AuditDispatchArgs) -> bool {
-    args.brief || args.walkthrough_guide || args.walkthrough || args.walkthrough_file.is_some()
+    args.flags.contains(AuditDispatchArgsFlags::BRIEF)
+        || args
+            .flags
+            .contains(AuditDispatchArgsFlags::WALKTHROUGH_GUIDE)
+        || args.flags.contains(AuditDispatchArgsFlags::WALKTHROUGH)
+        || args.walkthrough_file.is_some()
 }
 
 /// Deep CSS analysis runs only when styling analytics run.
@@ -246,31 +277,11 @@ pub(super) fn audit_css_deep_enabled(
     args: &AuditDispatchArgs,
 ) -> bool {
     audit_css_enabled(config, args)
-        && !args.no_css_deep
-        && (args.css_deep || config.css_deep.unwrap_or(true))
-}
-
-/// Name the flags that the review brief ignores, and `--mutation-report`,
-/// which only the review brief reads.
-pub(super) fn note_brief_flags(args: &AuditDispatchArgs) {
-    let brief = audit_renders_brief(args);
-    if brief && (!args.only.is_empty() || !args.skip.is_empty()) {
-        eprintln!(
-            "Note: --only and --skip have no effect on the review brief, which keeps every \
-             sub-analysis."
-        );
-    }
-    if brief && args.fail_on_weakening.is_some() {
-        eprintln!(
-            "Note: --fail-on-weakening has no effect on the review brief, which never fails a run."
-        );
-    }
-    if !brief && args.mutation_report.is_some() {
-        eprintln!(
-            "Note: --mutation-report has no effect without --brief: only the review brief \
-             reads it."
-        );
-    }
+        && match args.css_deep {
+            super::FlagOverride::Enable => true,
+            super::FlagOverride::Disable => false,
+            super::FlagOverride::Inherit => config.css_deep.unwrap_or(true),
+        }
 }
 
 /// Name the health-only flags that a skipped health sub-analysis leaves without
@@ -279,7 +290,7 @@ pub(super) fn note_inert_health_flags(
     args: &AuditDispatchArgs,
     analyses: audit::AuditAnalysisSelection,
 ) {
-    if analyses.health {
+    if analyses.flags.contains(Selection::HEALTH) {
         return;
     }
     let inert: Vec<&str> = [

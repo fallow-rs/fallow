@@ -15,7 +15,7 @@ use super::steps::{self, GivenSettings, ModeEntry};
 use super::type_aware::{TypeAwareConfigInput, TypeAwareDecision};
 use super::{AnalysisDecision, ResolvedRun, RunSettings, config_key_name, join_cwd, skip_key};
 use crate::project_config::{
-    ConfigChainSnapshot, ConfigFile, ConfigFileOptions, ConfigLoadError, load_config_file,
+    ConfigChainSnapshot, ConfigFile, ConfigFileOptions, ConfigLoadError, load_snapshot_config,
 };
 
 /// The field of the run inputs that an input error names.
@@ -260,9 +260,9 @@ fn resolve_base_side(
     // A base side that loads the head config file reads its rule packs from
     // the head root, so both sides evaluate the same policy rules even when
     // the change renames or adds a rule pack file.
-    let rule_pack_root = matches!(config, BaseConfig::Head)
-        .then(|| file.as_ref().map(|_| head.root.value().as_path()))
-        .flatten();
+    let head_root =
+        (matches!(config, BaseConfig::Head) && file.is_some()).then(|| head.root.value().as_path());
+    let rule_pack_root = head_root.map(|root| head.config().config_base(root));
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
         keep_head_decisions(&mut inputs, head, root.origin);
@@ -279,6 +279,7 @@ fn resolve_base_side(
             file.as_ref()
                 .map(|(path, source)| (path.as_path(), source.clone())),
             snapshot,
+            head_root,
         )
     })
 }
@@ -366,7 +367,7 @@ fn keep_head_decisions(inputs: &mut RunInputs, head: &ResolvedRun, origin: Origi
     inputs.production = None;
     inputs.production_dead_code = production(PlannedAnalysis::DeadCode);
     inputs.production_health = production(PlannedAnalysis::Health);
-    inputs.production_dupes = production(PlannedAnalysis::Duplication);
+    inputs.production_duplication = production(PlannedAnalysis::Duplication);
 }
 
 /// The config file of a base side with its source, or `None` for discovery
@@ -423,7 +424,22 @@ fn resolve_with(
     load: impl FnOnce(&Context<'_>, Option<&Given<PathBuf>>) -> Result<Loaded, ResolveError>,
 ) -> Result<ResolvedRun, ResolveError> {
     let surface = inputs.surface();
-    let (env, env_read, env_ignored) = split_env(inputs.env(), surface, inputs.command);
+    let env = inputs
+        .env()
+        .clone()
+        .retain(|var| applies(var, surface, inputs.command));
+    let removed = EnvVar::RemovedProductionDuplication;
+    if env.get(removed).is_some() {
+        return Err(ResolveError::input(
+            InputField::Env(removed),
+            InputProblem::Invalid,
+            format!(
+                "{} was removed. Use {}.",
+                removed.name(),
+                EnvVar::ProductionDuplication.name()
+            ),
+        ));
+    }
     if inputs
         .threads
         .as_ref()
@@ -452,27 +468,34 @@ fn resolve_with(
         }
         Err(err) => return Err(err),
     };
+    let env = loaded.selected_env(inputs.command, env);
+    let (env_read, env_ignored) = inputs
+        .env()
+        .set_vars()
+        .partition(|var| env.get(*var).is_some());
+    let type_aware = loaded.type_aware(inputs, &env);
     let Loaded {
+        snapshot,
         file,
         config_file,
         config_snapshot,
         decisions,
         settings,
-        type_aware,
         mut off,
         mut on,
     } = loaded;
-    let notices = super::notices::run_notices(&super::notices::NoticeInput {
+    let mut notices = super::notices::run_notices(&super::notices::NoticeInput {
         root: root.value(),
         env: &env,
-        file: &file,
         config_file: &config_file,
         fallback: fallback.as_ref(),
         audit_base_given: inputs.audit_base.is_some(),
     });
+    notices.extend(file.plugin_notice(root.value()));
     share_diagnostics(off.as_mut(), on.as_mut(), &notices);
     Ok(ResolvedRun {
         walk_origin: std::sync::Arc::new(()),
+        snapshot,
         surface,
         command: inputs.command,
         root,
@@ -480,7 +503,7 @@ fn resolve_with(
         config_snapshot,
         file,
         dead_code: decisions.dead_code,
-        duplication: decisions.dupes,
+        duplication: decisions.duplication,
         health: decisions.health,
         off,
         on,
@@ -494,20 +517,6 @@ fn resolve_with(
         notices,
         inputs: Box::new(inputs.clone()),
     })
-}
-
-/// The snapshot without the variables that the run does not read, and the
-/// set variables that the run reads and ignores.
-fn split_env(
-    env: &EnvSnapshot,
-    surface: Surface,
-    command: CommandKind,
-) -> (EnvSnapshot, Vec<EnvVar>, Vec<EnvVar>) {
-    let (read, ignored) = env
-        .set_vars()
-        .partition(|var| applies(*var, surface, command));
-    let kept = env.clone().retain(|var| applies(var, surface, command));
-    (kept, read, ignored)
 }
 
 /// Give the mode entries of one run the same diagnostics.
@@ -608,14 +617,50 @@ struct Context<'a> {
 
 /// The result of the steps after the root and the config path.
 struct Loaded {
+    snapshot: AnalysisSnapshot,
     file: FallowConfig,
     config_file: Sourced<Option<PathBuf>>,
     config_snapshot: ConfigChainSnapshot,
     decisions: PerAnalysis<AnalysisDecision>,
     settings: RunSettings,
-    type_aware: TypeAwareDecision,
     off: Option<ModeEntry>,
     on: Option<ModeEntry>,
+}
+
+impl Loaded {
+    /// The plan can exclude every pass that reads the type-aware variables.
+    /// Filter them before recording the environment and resolving the settings.
+    fn selected_env(&self, command: CommandKind, env: EnvSnapshot) -> EnvSnapshot {
+        if matches!(
+            command,
+            CommandKind::Combined | CommandKind::Audit | CommandKind::Duplication
+        ) && !run_command(command).reads_type_aware(
+            self.decisions.dead_code.selection.value().runs(),
+            self.decisions.health.selection.value().runs(),
+        ) {
+            env.retain(|var| {
+                !matches!(
+                    var,
+                    EnvVar::TypeAware | EnvVar::TypeAwareProjects | EnvVar::TypeAwareRequire
+                )
+            })
+        } else {
+            env
+        }
+    }
+
+    fn type_aware(&self, inputs: &RunInputs, env: &EnvSnapshot) -> TypeAwareDecision {
+        super::type_aware::decision(
+            inputs.command,
+            &inputs.type_aware,
+            env,
+            TypeAwareConfigInput {
+                section: &self.file.type_aware,
+                audit: self.file.audit.type_aware,
+                file: self.config_file.value().as_deref(),
+            },
+        )
+    }
 }
 
 impl Context<'_> {
@@ -643,7 +688,7 @@ impl Context<'_> {
     /// `explicit` is a config file with its source; `None` discovers the
     /// config from the root.
     fn load(&self, explicit: Option<(&Path, Source)>) -> Result<Loaded, ResolveError> {
-        self.load_snapshot(explicit, AnalysisSnapshot::Current)
+        self.load_snapshot(explicit, AnalysisSnapshot::Current, None)
     }
 
     /// [`Self::load`] for the given revision. The base revision of
@@ -653,14 +698,20 @@ impl Context<'_> {
         &self,
         explicit: Option<(&Path, Source)>,
         snapshot: AnalysisSnapshot,
+        head_root: Option<&Path>,
     ) -> Result<Loaded, ResolveError> {
         let options = ConfigFileOptions::new(*self.allow_remote_extends().value(), self.env);
         let ConfigFile {
             config,
             path,
             chain,
-        } = load_config_file(self.root, explicit.as_ref().map(|(path, _)| *path), options)
-            .map_err(ResolveError::ConfigLoad)?;
+        } = load_snapshot_config(
+            self.root,
+            explicit.as_ref().map(|(path, _)| *path),
+            options,
+            head_root,
+        )
+        .map_err(ResolveError::ConfigLoad)?;
         steps::validate_command_config(
             self.inputs.command,
             self.root,
@@ -682,6 +733,7 @@ impl Context<'_> {
             (_, None) => Sourced::new(None, Source::Default { rule: "no-config" }, Scope::Global),
         };
         Ok(Loaded {
+            snapshot,
             config_snapshot: chain,
             ..self.decide(config, config_file, false)?
         })
@@ -736,9 +788,9 @@ impl Context<'_> {
                 selection: selection.health,
                 production: production.health,
             },
-            dupes: AnalysisDecision {
-                selection: selection.dupes,
-                production: production.dupes,
+            duplication: AnalysisDecision {
+                selection: selection.duplication,
+                production: production.duplication,
             },
         };
         let mut settings = self.settings(&file, path.as_deref());
@@ -764,23 +816,13 @@ impl Context<'_> {
             |entry| entry.config.cache_dir.clone(),
         );
         settings.cache_dir = settings.cache_dir.map(|_| cache_dir);
-        let type_aware = super::type_aware::decision(
-            self.inputs.command,
-            &self.inputs.type_aware,
-            self.env,
-            TypeAwareConfigInput {
-                section: &file.type_aware,
-                audit: file.audit.type_aware,
-                file: path.as_deref(),
-            },
-        );
         Ok(Loaded {
             file,
             config_file,
+            snapshot: AnalysisSnapshot::Current,
             config_snapshot: ConfigChainSnapshot::default(),
             decisions,
             settings,
-            type_aware,
             off,
             on,
         })
@@ -817,13 +859,13 @@ impl Context<'_> {
             own_flag: PerAnalysis {
                 dead_code: self.inputs.production_dead_code,
                 health: self.inputs.production_health,
-                dupes: self.inputs.production_dupes,
+                duplication: self.inputs.production_duplication,
             },
             global_env: env(EnvVar::Production),
             own_env: PerAnalysis {
                 dead_code: env(EnvVar::ProductionDeadCode),
                 health: env(EnvVar::ProductionHealth),
-                dupes: env(EnvVar::ProductionDupes),
+                duplication: env(EnvVar::ProductionDuplication),
             },
         }
     }
@@ -839,11 +881,13 @@ impl Context<'_> {
         lossy: bool,
     ) -> Result<(Option<ModeEntry>, Option<ModeEntry>), ResolveError> {
         let needs = |on: bool| {
-            [&decisions.dead_code, &decisions.dupes, &decisions.health]
-                .iter()
-                .any(|decision| {
-                    decision.selection.value().runs() && *decision.production.value() == on
-                })
+            [
+                &decisions.dead_code,
+                &decisions.duplication,
+                &decisions.health,
+            ]
+            .iter()
+            .any(|decision| decision.selection.value().runs() && *decision.production.value() == on)
         };
         let entry = |on: bool| -> Result<Option<ModeEntry>, ResolveError> {
             if !needs(on) {
@@ -895,13 +939,17 @@ impl Context<'_> {
     }
 }
 
-/// The run request of a command and its selection input.
-fn run_request(command: CommandKind, selection: &SelectionInput) -> RunRequest {
-    let run_command = if command == CommandKind::Audit {
+pub(super) fn run_command(command: CommandKind) -> RunCommand {
+    if command == CommandKind::Audit {
         RunCommand::Audit
     } else {
         RunCommand::Combined
-    };
+    }
+}
+
+/// The run request of a command and its selection input.
+fn run_request(command: CommandKind, selection: &SelectionInput) -> RunRequest {
+    let run_command = run_command(command);
     match selection {
         SelectionInput::Lists { only, skip, .. } => RunRequest::from_lists(run_command, only, skip),
         SelectionInput::Booleans {
@@ -967,7 +1015,7 @@ fn plan_selections(
     PerAnalysis {
         dead_code: sourced(plan.dead_code, PlannedAnalysis::DeadCode),
         health: sourced(plan.health, PlannedAnalysis::Health),
-        dupes: sourced(plan.duplication, PlannedAnalysis::Duplication),
+        duplication: sourced(plan.duplication, PlannedAnalysis::Duplication),
     }
 }
 

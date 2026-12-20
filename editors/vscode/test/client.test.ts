@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-let mockIssueTypes = {};
+let mockRules = {};
 let mockTypeAwareTimeoutSeconds = 0;
 let mockChangedSince = "";
 let mockPackageBaselines = true;
@@ -27,7 +27,7 @@ let mockTypeAwareSettings: {
   require: "best-effort",
 };
 let mockMutedDiagnosticCategories = new Set<string>();
-let mockIssueTypesResponse: unknown = [];
+let mockRulesResponse: unknown = [];
 
 const mockBinaryResolution = vi.hoisted(() => ({
   localBinary: "/mock/fallow-lsp" as string | null,
@@ -84,7 +84,7 @@ vi.mock("vscode-languageclient/node", () => ({
     });
     readonly stop = vi.fn(async () => undefined);
     readonly setTrace = vi.fn(async () => undefined);
-    readonly sendRequest = vi.fn(async () => mockIssueTypesResponse);
+    readonly sendRequest = vi.fn(async () => mockRulesResponse);
     readonly onNotification = vi.fn(() => ({ dispose: vi.fn() }));
     readonly onDidChangeState = vi.fn((listener: (event: { newState: number }) => void) => {
       this.stateListeners.push(listener);
@@ -120,6 +120,7 @@ vi.mock("vscode-languageclient/node", () => ({
 }));
 
 vi.mock("../src/binary-utils.js", () => ({
+  findLocalBinary: () => "/mock/fallow",
   findLocalLspBinary: () =>
     mockBinaryResolution.localBinary
       ? { command: mockBinaryResolution.localBinary, args: [] }
@@ -130,8 +131,9 @@ vi.mock("../src/binary-utils.js", () => ({
 }));
 
 vi.mock("../src/download.js", () => ({
+  announceReleaseGap: vi.fn(),
   downloadBinary: vi.fn(async () => null),
-  getBinaryVersion: vi.fn(() => null),
+  getBinaryVersion: vi.fn(async () => "4.0.0"),
   getInstalledBinaryPath: vi.fn(() => mockBinaryResolution.installedBinary),
 }));
 
@@ -139,7 +141,7 @@ vi.mock("../src/config.js", () => ({
   getLspPath: () => "",
   getTraceLevel: () => "off",
   getAutoDownload: () => false,
-  getIssueTypes: () => mockIssueTypes,
+  getRules: () => mockRules,
   getChangedSince: () => mockChangedSince,
   getPackageBaselines: () => mockPackageBaselines,
   getResolvedConfigPath: () => mockConfigPath,
@@ -186,7 +188,7 @@ afterEach(async () => {
 });
 
 beforeEach(() => {
-  mockIssueTypes = { "code-duplication": true };
+  mockRules = { "code-duplication": true };
   mockChangedSince = "origin/main";
   mockPackageBaselines = true;
   mockConfigPath = "/workspace/.fallowrc.jsonc";
@@ -205,7 +207,7 @@ beforeEach(() => {
   mockTypeAwareSettings = { enabled: false, projects: [], require: "best-effort" };
   mockTypeAwareTimeoutSeconds = 0;
   mockMutedDiagnosticCategories = new Set();
-  mockIssueTypesResponse = [];
+  mockRulesResponse = [];
   mockBinaryResolution.localBinary = "/mock/fallow-lsp";
   mockBinaryResolution.pathBinary = null;
   mockBinaryResolution.installedBinary = null;
@@ -225,7 +227,7 @@ const outputChannel = () => ({
 describe("createInitializationOptions", () => {
   it("forwards duplication settings to fallow-lsp", () => {
     expect(createInitializationOptions()).toEqual({
-      issueTypes: { "code-duplication": true },
+      rules: { "code-duplication": true },
       changedSince: "origin/main",
       packageBaselines: true,
       configPath: "/workspace/.fallowrc.jsonc",
@@ -246,40 +248,14 @@ describe("createInitializationOptions", () => {
     });
   });
 
-  it("disables type-aware LSP settings for a known old binary", () => {
+  it("forwards type-aware LSP settings", () => {
     mockTypeAwareSettings = {
       enabled: true,
       projects: ["tsconfig.app.json"],
       require: "complete",
     };
 
-    expect(createInitializationOptions("3.9.1").typeAware).toEqual({
-      ...mockTypeAwareSettings,
-      enabled: false,
-    });
-  });
-
-  it("disables type-aware LSP settings when the selected binary cannot be verified", () => {
-    mockTypeAwareSettings = {
-      enabled: true,
-      projects: ["tsconfig.app.json"],
-      require: "complete",
-    };
-
-    expect(createInitializationOptions(null).typeAware).toEqual({
-      ...mockTypeAwareSettings,
-      enabled: false,
-    });
-  });
-
-  it("forwards type-aware LSP settings at the capability floor", () => {
-    mockTypeAwareSettings = {
-      enabled: true,
-      projects: ["tsconfig.app.json"],
-      require: "complete",
-    };
-
-    expect(createInitializationOptions("3.9.2").typeAware).toEqual(mockTypeAwareSettings);
+    expect(createInitializationOptions().typeAware).toEqual(mockTypeAwareSettings);
   });
 
   it("forwards the remote config trust opt-in to fallow-lsp", () => {
@@ -306,7 +282,7 @@ describe("createInitializationOptions", () => {
 });
 
 describe("loadDiagnosticCategories", () => {
-  it("loads categories from fallow/issueTypes", async () => {
+  it("loads categories from fallow/rules", async () => {
     const out = outputChannel();
     const client = {
       sendRequest: vi.fn(async () => [{ code: "future-rule", label: "Future Rule" }]),
@@ -314,13 +290,13 @@ describe("loadDiagnosticCategories", () => {
 
     await loadDiagnosticCategories(client as never, out as never);
 
-    expect(client.sendRequest).toHaveBeenCalledWith("fallow/issueTypes");
+    expect(client.sendRequest).toHaveBeenCalledWith("fallow/rules");
     expect(getDiagnosticCategories()).toEqual([{ code: "future-rule", label: "Future Rule" }]);
     expect(out.lines.at(-1)).toBe("Loaded 1 diagnostic categories from fallow-lsp.");
   });
 
   it("refreshes diagnostic mute baseline after loading live categories", async () => {
-    mockIssueTypesResponse = [{ code: "future-rule", label: "Future Rule" }];
+    mockRulesResponse = [{ code: "future-rule", label: "Future Rule" }];
     mockMutedDiagnosticCategories = new Set(["future-rule"]);
     const filter = {
       attachClient: vi.fn(),

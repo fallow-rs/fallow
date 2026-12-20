@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `fallow list --affected-tests --base <REF>` lists the test files that
+//! `fallow project info --affected-tests --base <REF>` lists the test files that
 //! reach a changed file through imports (#6074).
 
 use std::fs;
@@ -82,7 +82,8 @@ fn project() -> TempDir {
 fn list(root: &Path, json: bool) -> crate::common::CommandOutput {
     let root_arg = root.to_str().unwrap();
     let mut args = vec![
-        "list",
+        "project",
+        "info",
         "--affected-tests",
         "--root",
         root_arg,
@@ -206,7 +207,8 @@ fn a_deleted_source_file_requires_a_full_run() {
 fn affected_tests_without_base_is_an_input_error() {
     let tmp = project();
     let output = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--affected-tests",
         "--root",
         tmp.path().to_str().unwrap(),
@@ -330,7 +332,8 @@ fn the_chain_avoids_a_module_that_the_test_mocks() {
 
 fn list_with(root: &Path, extra: &[&str]) -> crate::common::CommandOutput {
     let mut args = vec![
-        "list",
+        "project",
+        "info",
         "--affected-tests",
         "--root",
         root.to_str().unwrap(),

@@ -198,38 +198,50 @@ impl<'a> From<&'a Rows> for RowView<'a> {
 fn cached_exports_to_module(exports: Vec<CachedExport>) -> Vec<crate::ExportInfo> {
     exports
         .into_iter()
-        .map(|export| crate::ExportInfo {
-            name: if export.is_default {
-                ExportName::Default
-            } else {
-                ExportName::Named(export.name)
-            },
-            local_name: export.local_name,
-            is_type_only: export.is_type_only,
-            is_side_effect_used: export.is_side_effect_used,
-            visibility: visibility_from_cached(export.visibility),
-            expected_unused_reason: export.expected_unused_reason,
-            deprecated: export.deprecated,
-            deprecated_reason: export.deprecated_reason.map(String::into_boxed_str),
-            span: Span::new(export.span_start, export.span_end),
-            members: export
-                .members
-                .into_iter()
-                .map(|member| crate::MemberInfo {
-                    name: member.name,
-                    kind: member.kind,
-                    span: Span::new(member.span_start, member.span_end),
-                    has_decorator: member.has_decorator,
-                    decorator_names: member.decorator_names,
-                    is_instance_returning_static: member.is_instance_returning_static,
-                    is_self_returning: member.is_self_returning,
-                    override_base: member.override_base,
-                    is_protected: member.is_protected,
-                    is_static: member.is_static,
-                    pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
-                })
-                .collect(),
-            super_class: export.super_class,
+        .map(|export| {
+            let mut export_info = crate::ExportInfo::new(
+                if export.is_default {
+                    ExportName::Default
+                } else {
+                    ExportName::Named(export.name)
+                },
+                export.is_type_only,
+                Span::new(export.span_start, export.span_end),
+            )
+            .with_local_name(export.local_name);
+            export_info.visibility = visibility_from_cached(export.visibility);
+            if export.is_side_effect_used {
+                export_info.mark_side_effect_used();
+            }
+            if export.deprecated {
+                export_info.mark_deprecated(export.deprecated_reason.map(String::into_boxed_str));
+            }
+            export_info.set_members(
+                export
+                    .members
+                    .into_iter()
+                    .map(|member| crate::MemberInfo {
+                        name: member.name,
+                        kind: member.kind,
+                        span: Span::new(member.span_start, member.span_end),
+                        has_decorator: member.has_decorator,
+                        decorator_names: member.decorator_names,
+                        is_instance_returning_static: member.is_instance_returning_static,
+                        is_self_returning: member.is_self_returning,
+                        override_base: member.override_base,
+                        is_protected: member.is_protected,
+                        is_static: member.is_static,
+                        pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
+                    })
+                    .collect(),
+            );
+            if let Some(value) = export.super_class {
+                export_info.set_super_class(value);
+            }
+            if let Some(value) = export.expected_unused_reason {
+                export_info.set_expected_unused_reason(value);
+            }
+            export_info
         })
         .collect()
 }
@@ -243,9 +255,9 @@ fn cached_to_imported_name(kind: u8, name: String) -> crate::ImportedName {
     }
 }
 
-fn imported_name_to_cached(imported_name: &crate::ImportedName) -> (u8, &str) {
+fn imported_name_to_cached(imported_name: crate::ImportedName<&str>) -> (u8, &str) {
     match imported_name {
-        crate::ImportedName::Named(name) => (IMPORT_KIND_NAMED, name.as_str()),
+        crate::ImportedName::Named(name) => (IMPORT_KIND_NAMED, name),
         crate::ImportedName::Default => (IMPORT_KIND_DEFAULT, ""),
         crate::ImportedName::Namespace => (IMPORT_KIND_NAMESPACE, ""),
         crate::ImportedName::SideEffect => (IMPORT_KIND_SIDE_EFFECT, ""),
@@ -255,16 +267,23 @@ fn imported_name_to_cached(imported_name: &crate::ImportedName) -> (u8, &str) {
 fn cached_imports_to_module(imports: Vec<CachedImport>) -> Vec<crate::ImportInfo> {
     imports
         .into_iter()
-        .map(|import| crate::ImportInfo {
-            source: import.source,
-            imported_name: cached_to_imported_name(import.kind, import.imported_name),
-            local_name: import.local_name,
-            is_type_only: import.is_type_only,
-            is_type_only_star: import.is_type_only_star,
-            from_style: import.from_style,
-            span: Span::new(import.span_start, import.span_end),
-            source_span: Span::new(import.source_span_start, import.source_span_end),
-            statement_span: Span::new(import.statement_span_start, import.statement_span_end),
+        .map(|import| {
+            match import.local_name {
+                Some(local) => crate::ImportInfo::new(
+                    import.source,
+                    cached_to_imported_name(import.kind, import.imported_name),
+                    local,
+                ),
+                None => crate::ImportInfo::named(import.source, import.imported_name),
+            }
+            .with_spans(
+                Span::new(import.span_start, import.span_end),
+                Span::new(import.source_span_start, import.source_span_end),
+                Span::new(import.statement_span_start, import.statement_span_end),
+            )
+            .with_type_only(import.is_type_only)
+            .with_type_only_star(import.is_type_only_star)
+            .with_style(import.from_style)
         })
         .collect()
 }
@@ -356,8 +375,7 @@ fn cached_suppressions_to_module(
         .map(|suppression| {
             let target = if suppression.kind == 0 {
                 None
-            } else if suppression.kind
-                == crate::suppress::IssueKind::PolicyViolation.to_discriminant()
+            } else if suppression.kind == crate::suppress::Rule::PolicyViolation.cache_index()
                 && !suppression.policy_pack.is_empty()
                 && !suppression.policy_rule_id.is_empty()
             {
@@ -365,21 +383,8 @@ fn cached_suppressions_to_module(
                     suppression.policy_pack,
                     suppression.policy_rule_id,
                 )))
-            } else if matches!(
-                crate::suppress::IssueKind::from_discriminant(suppression.kind),
-                Some(
-                    crate::suppress::IssueKind::SecuritySink
-                        | crate::suppress::IssueKind::SecurityClientServerLeak
-                )
-            ) && !suppression.policy_rule_id.is_empty()
-            {
-                fallow_types::security_rules::canonical_security_rule_code(
-                    &suppression.policy_rule_id,
-                )
-                .map(SuppressionTarget::SecurityCode)
             } else {
-                crate::suppress::IssueKind::from_discriminant(suppression.kind)
-                    .map(SuppressionTarget::Issue)
+                SuppressionTarget::from_cache_index(suppression.kind)
             };
             crate::suppress::Suppression {
                 line: suppression.line,
@@ -527,17 +532,17 @@ fn module_exports_to_cached(exports: &[crate::ExportInfo]) -> Vec<CachedExport<&
                 ExportName::Default => "",
             },
             is_default: matches!(export.name, ExportName::Default),
-            is_type_only: export.is_type_only,
-            is_side_effect_used: export.is_side_effect_used,
+            is_type_only: export.is_type_only(),
+            is_side_effect_used: export.is_side_effect_used(),
             visibility: export.visibility as u8,
-            expected_unused_reason: export.expected_unused_reason.as_deref(),
-            deprecated: export.deprecated,
-            deprecated_reason: export.deprecated_reason.as_deref(),
-            local_name: export.local_name.as_deref(),
+            expected_unused_reason: export.expected_unused_reason(),
+            deprecated: export.deprecated(),
+            deprecated_reason: export.deprecated_reason(),
+            local_name: export.local_name(),
             span_start: export.span.start,
             span_end: export.span.end,
             members: export
-                .members
+                .members()
                 .iter()
                 .map(|member| CachedMember {
                     name: member.name.as_str(),
@@ -554,7 +559,7 @@ fn module_exports_to_cached(exports: &[crate::ExportInfo]) -> Vec<CachedExport<&
                     pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
                 })
                 .collect(),
-            super_class: export.super_class.as_deref(),
+            super_class: export.super_class(),
         })
         .collect()
 }
@@ -563,11 +568,11 @@ fn module_imports_to_cached(imports: &[crate::ImportInfo]) -> Vec<CachedImport<&
     imports
         .iter()
         .map(|import| {
-            let (kind, imported_name) = imported_name_to_cached(&import.imported_name);
+            let (kind, imported_name) = imported_name_to_cached(import.imported_name());
             CachedImport {
                 source: import.source.as_str(),
                 imported_name,
-                local_name: import.local_name.as_str(),
+                local_name: import.explicit_local_name(),
                 is_type_only: import.is_type_only,
                 is_type_only_star: import.is_type_only_star,
                 from_style: import.from_style,
@@ -662,7 +667,8 @@ fn module_dynamic_patterns_to_cached(
     dynamic_import_patterns
         .iter()
         .map(|pattern| {
-            let (import_kind, imported_name) = imported_name_to_cached(&pattern.imported_name);
+            let (import_kind, imported_name) =
+                imported_name_to_cached(pattern.imported_name.as_borrowed());
             CachedDynamicImportPattern {
                 prefix: pattern.prefix.as_str(),
                 suffix: pattern.suffix.as_deref(),
@@ -685,20 +691,15 @@ fn module_suppressions_to_cached(
         .map(|suppression| {
             let (kind, policy_pack, policy_rule_id) = match &suppression.target {
                 None => (0, "", ""),
-                Some(SuppressionTarget::Issue(kind)) => (kind.to_discriminant(), "", ""),
+                Some(SuppressionTarget::Group(group)) => {
+                    (group.cache_index(), Default::default(), Default::default())
+                }
+                Some(SuppressionTarget::Finding(kind)) => (kind.cache_index(), "", ""),
                 Some(SuppressionTarget::PolicyRule(target)) => (
-                    crate::suppress::IssueKind::PolicyViolation.to_discriminant(),
+                    crate::suppress::Rule::PolicyViolation.cache_index(),
                     target.pack.as_str(),
                     target.rule_id.as_str(),
                 ),
-                Some(SuppressionTarget::SecurityCode(code)) => {
-                    let group = if fallow_types::security_rules::is_server_leak_code(code) {
-                        crate::suppress::IssueKind::SecurityClientServerLeak
-                    } else {
-                        crate::suppress::IssueKind::SecuritySink
-                    };
-                    (group.to_discriminant(), "", *code)
-                }
             };
             CachedSuppression {
                 line: suppression.line,

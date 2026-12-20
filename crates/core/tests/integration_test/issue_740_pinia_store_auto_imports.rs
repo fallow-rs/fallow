@@ -58,7 +58,9 @@ fn pinia_store_auto_imports_keep_direct_store_files_reachable() {
 fn include_entry_exports_credits_pinia_store_exports() {
     let root = fixture_path("nuxt-pinia-store-auto-imports");
     let mut config = create_config(root.clone());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
 
     let results = crate::run(&config).expect("analysis should succeed");
     let unused = unused_exports(&results, &root);

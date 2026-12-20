@@ -23,6 +23,7 @@ fn mutant(id: &str, line: u32, status: &str) -> serde_json::Value {
 fn report_value(mutants: &[serde_json::Value], sha: &str) -> serde_json::Value {
     serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": mutants,
         "files": [{ "path": "src/add.js", "source_sha256": sha }],
     })
@@ -278,7 +279,7 @@ fn authored_spec(id: &str, replace: &str) -> AuthoredMutantSpec {
 fn authored_entry(id: &str, status: &str, sha: &str) -> serde_json::Value {
     serde_json::json!({
         "id": id, "author": "reviewer", "intent": "i", "file": "src/add.js",
-        "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec(id, "a - b")),
+        "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&authored_spec(id, "a - b")),
         "source_sha256": sha, "status": status,
         "result": {
             "mutant_id": format!("{id}-mutant"), "line": 1, "column": 29,
@@ -393,7 +394,7 @@ fn recheck_selects_open_overlay_entries_and_skips_earlier_not_switchable() {
         "author": "reviewer",
         "intent": "old entry",
         "file": "src/a.ts",
-        "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("old-not-switchable", "a - b")),
+        "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&authored_spec("old-not-switchable", "a - b")),
         "source_sha256": current_sha(),
         "status": "does_not_apply",
         "reason": "not-switchable",
@@ -403,7 +404,7 @@ fn recheck_selects_open_overlay_entries_and_skips_earlier_not_switchable() {
         "author": "reviewer",
         "intent": "type only",
         "file": "src/a.ts",
-        "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("type-only", "a - b")),
+        "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&authored_spec("type-only", "a - b")),
         "source_sha256": current_sha(),
         "status": "does_not_apply",
         "reason": "no-runtime-change",

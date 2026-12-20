@@ -82,16 +82,22 @@ impl Plugin for WakuPlugin {
         used_export_rules(DEFAULT_SRC_DIR)
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
 
-        for import in config_parser::extract_imports(source, config_path) {
+        for import in ast.imports() {
             result
                 .referenced_dependencies
                 .push(crate::resolve::extract_package_name(&import));
         }
 
-        let Some(src_dir) = config_parser::extract_config_string(source, config_path, &["srcDir"])
+        let Some(src_dir) = ast
+            .string(&["srcDir"])
             .and_then(|raw| config_parser::normalize_config_path(raw.trim(), config_path, root))
         else {
             return result;
@@ -219,7 +225,7 @@ mod tests {
             export default defineConfig({ srcDir: "app" });
         "#;
         let root = Path::new("/project");
-        let result = WakuPlugin.resolve_config(&root.join("waku.config.ts"), source, root);
+        let result = WakuPlugin.resolve_fixture(&root.join("waku.config.ts"), source, root);
 
         assert!(result.replace_entry_patterns);
         assert!(result.replace_used_export_rules);
@@ -244,7 +250,7 @@ mod tests {
     fn resolve_config_escapes_glob_characters_in_src_dir() {
         let source = r#"export default { srcDir: "app[v2]" };"#;
         let root = Path::new("/project");
-        let result = WakuPlugin.resolve_config(&root.join("waku.config.ts"), source, root);
+        let result = WakuPlugin.resolve_fixture(&root.join("waku.config.ts"), source, root);
 
         assert_eq!(
             entry_patterns(&result.entry_patterns)[0],
@@ -259,7 +265,7 @@ mod tests {
             export default defineConfig({ vite: {} });
         "#;
         let root = Path::new("/project");
-        let result = WakuPlugin.resolve_config(&root.join("waku.config.ts"), source, root);
+        let result = WakuPlugin.resolve_fixture(&root.join("waku.config.ts"), source, root);
 
         assert!(!result.replace_entry_patterns);
         assert!(result.entry_patterns.is_empty());

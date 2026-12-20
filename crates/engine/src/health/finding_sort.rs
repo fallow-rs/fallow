@@ -4,7 +4,7 @@ use super::HealthSort;
 
 /// Sort findings by the specified criteria.
 pub fn sort_findings(findings: &mut [ComplexityViolation], sort: HealthSort) {
-    findings.sort_by(|left, right| {
+    fallow_types::sort_rows(findings, |left, right| {
         let metric_order = match sort {
             HealthSort::Severity => {
                 let priority = |finding: &ComplexityViolation| {

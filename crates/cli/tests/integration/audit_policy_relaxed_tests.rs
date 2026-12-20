@@ -106,7 +106,7 @@ fn a_stricter_gate_is_an_edit_that_passes() {
     let tmp = fixture("{}");
     fs::write(
         tmp.path().join(".fallowrc.json"),
-        r#"{"audit": {"gate": "all", "failOnWarnings": true}}"#,
+        r#"{"audit": {"gate": "all", "failOnFindings": true}}"#,
     )
     .unwrap();
     let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=policy-relaxed"]);
@@ -139,12 +139,12 @@ fn removing_a_seal_relaxes_the_source() {
 
 #[test]
 fn a_relaxed_root_config_outside_the_scope_still_fails() {
-    let tmp = fixture(r#"{"audit": {"failOnWarnings": true}}"#);
+    let tmp = fixture(r#"{"audit": {"failOnFindings": true}}"#);
     fs::write(tmp.path().join(".fallowrc.json"), "{}").unwrap();
     fs::write(tmp.path().join("src/index.ts"), "export const a = 2;\n").unwrap();
     let (code, json) = audit_json(tmp.path(), &["--fail-on-weakening=policy-relaxed", "src"]);
     assert_eq!(code, 1, "{json}");
-    assert_eq!(json["policy_changes"][0]["key"], "audit.failOnWarnings");
+    assert_eq!(json["policy_changes"][0]["key"], "audit.failOnFindings");
     assert_eq!(json["policy_changes"][0]["classification"], "relaxed");
 }
 
@@ -162,7 +162,7 @@ fn a_changed_npm_config_package_fails_the_gate_as_unknown() {
     .unwrap();
     fs::write(
         package.join(".fallowrc.json"),
-        r#"{"audit": {"failOnWarnings": true}}"#,
+        r#"{"audit": {"failOnFindings": true}}"#,
     )
     .unwrap();
     fs::write(dir.join(".gitignore"), "node_modules\n").unwrap();
@@ -184,11 +184,11 @@ fn a_changed_npm_config_package_fails_the_gate_as_unknown() {
     fs::write(dir.join("package.json"), manifest("file:./vendor/config")).unwrap();
     fs::write(
         package.join(".fallowrc.json"),
-        r#"{"audit": {"failOnWarnings": false}}"#,
+        r#"{"audit": {"failOnFindings": false}}"#,
     )
     .unwrap();
     let (code, json) = audit_json(dir, &["--fail-on-weakening=policy-relaxed"]);
-    assert_eq!(code, 1, "{json}");
+    assert_eq!(code, 2, "{json}");
     let gate = &json["gate_outcomes"]["guardrail-weakening"];
     assert_eq!(gate["observed"], 0.0, "{json}");
     let changes = json["policy_changes"].as_array().expect("policy_changes");

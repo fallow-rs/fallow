@@ -1,4 +1,4 @@
-//! Regression baseline for `fallow list --entry-weight`.
+//! Regression baseline for `fallow project info --entry-weight`.
 //!
 //! The baseline stores `eager_bytes`, `eager_modules` and the eager package
 //! names of each runtime entry. A comparison is report-only by default;
@@ -20,7 +20,7 @@ use super::recovery::{BaselineCommand, RegressionArgs};
 use super::tolerance::Tolerance;
 use crate::error::emit_input_error;
 
-/// Where a `list --entry-weight` run reads and writes its regression baseline.
+/// Where a `project info --entry-weight` run reads and writes its regression baseline.
 pub struct EntryWeightGate<'a> {
     pub args: RegressionArgs<'a>,
     /// Fail the run when an entry grew more than the tolerance.
@@ -31,8 +31,7 @@ pub struct EntryWeightGate<'a> {
     pub baseline_file: Option<&'a Path>,
     /// Baseline file to write after the run.
     pub save_file: Option<&'a Path>,
-    /// `--save-regression-baseline` without a PATH, which targets the config
-    /// file. The config baseline holds issue counts only.
+    /// The caller omitted the required regression file path.
     pub save_to_config: bool,
 }
 
@@ -46,7 +45,7 @@ impl EntryWeightGate<'_> {
     pub fn validate(&self, output: OutputFormat) -> Result<(), ExitCode> {
         if self.save_to_config {
             return Err(emit_input_error(
-                "list --entry-weight saves its regression baseline to a file: pass \
+                "project info --entry-weight saves its regression baseline to a file: pass \
                  --save-regression-baseline <PATH>",
                 output,
             ));
@@ -54,7 +53,7 @@ impl EntryWeightGate<'_> {
         if self.fail_on_regression && self.baseline_file.is_none() {
             return Err(emit_input_error(
                 &format!(
-                    "list --entry-weight --fail-on-regression needs --regression-baseline <PATH>.\n\
+                    "project info --entry-weight --fail-on-regression needs --regression-baseline <PATH>.\n\
                      Create the file with: {}",
                     BaselineCommand::EntryWeight(self.args).save(None)
                 ),
@@ -174,7 +173,7 @@ fn to_usize(bytes: u64) -> usize {
     usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
-/// Write the entry weights into `path`, keeping any issue counts the file
+/// Write the entry weights into `path`, keeping any finding counts the file
 /// already holds.
 ///
 /// # Errors
@@ -202,12 +201,12 @@ pub fn save_entry_weight_baseline(
             .as_ref()
             .map(|existing| existing.analysis_identity.clone())
             .unwrap_or_default(),
-        check: existing
+        dead_code: existing
             .as_ref()
-            .and_then(|existing| existing.check.clone()),
-        dupes: existing
+            .and_then(|existing| existing.dead_code.clone()),
+        duplication: existing
             .as_ref()
-            .and_then(|existing| existing.dupes.clone()),
+            .and_then(|existing| existing.duplication.clone()),
         entry_weight: Some(counts),
         flags: existing.and_then(|existing| existing.flags),
     };
@@ -252,8 +251,8 @@ mod tests {
         }
     }
 
-    const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_issues\":2}}\n>>>>>>> feature\n";
-    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":3,"fallow_version":"9.0.0","timestamp":"t","check":{"total_issues":4},"future_block":{"x":1}}"#;
+    const CONFLICT_SEED: &str = "<<<<<<< HEAD\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_findings\":1}}\n=======\n{\"schema_version\":2,\"fallow_version\":\"0.0.0\",\"timestamp\":\"t\",\"check\":{\"total_findings\":2}}\n>>>>>>> feature\n";
+    const NEWER_SCHEMA_SEED: &str = r#"{"schema_version":4,"fallow_version":"9.0.0","timestamp":"t","dead_code":{"total_findings":4},"future_block":{"x":1}}"#;
 
     fn save_over(seed: &str) -> (Result<(), ExitCode>, Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();

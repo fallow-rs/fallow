@@ -92,6 +92,36 @@ fn base_copy_uses_the_base_config() {
 }
 
 #[test]
+fn issue_6708_head_globs_and_base_plugins_use_the_same_package_prefix() {
+    let package = ("packages/app/package.json", r#"{"name":"app"}"#);
+    let (_dir, head, base) = head_and_base(
+        &[
+            package,
+            (
+                ".fallowrc.json",
+                r#"{"ignorePatterns":["packages/app/gen/**","local/**"]}"#,
+            ),
+        ],
+        &[
+            package,
+            (
+                ".fallow/plugins/base.json",
+                r#"{"name":"base-plugin","enablers":["app"],"entryPoints":["**/base.ts"]}"#,
+            ),
+        ],
+    );
+    let head = head_run(&head.join("packages/app"), None);
+    let run = base_run(&head, &base.join("packages/app"), BaseConfig::Head);
+    assert_eq!(run.config().ignore_patterns, ["gen/**"]);
+    assert_eq!(run.config().paths.dropped, ["local/**"]);
+    assert_eq!(
+        run.config().paths.config_root.as_deref(),
+        Some(base.as_path())
+    );
+    assert_eq!(run.declared_external_plugins()[0].name, "base-plugin");
+}
+
+#[test]
 fn head_reuses_the_head_config() {
     let (_dir, head, base) = head_and_base(
         &[(".fallowrc.json", PRODUCTION_ON)],
@@ -163,7 +193,7 @@ fn a_base_run_keeps_the_given_inputs_and_is_quiet() {
         SelectionInput::Lists {
             only: vec![PlannedAnalysis::DeadCode],
             skip: Vec::new(),
-            origin: Origin::Flag("--only"),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(given(head));

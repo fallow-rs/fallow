@@ -1,5 +1,5 @@
 {
-  "total_issues": 6,
+  "total_findings": 6,
   "unused_files": [
     {
       "path": "src/orphan.ts"

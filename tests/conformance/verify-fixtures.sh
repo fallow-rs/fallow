@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Conformance fixture verifier: runs fallow dead-code on each fixture and
-# compares the JSON output against the expected.json file.
+# Compare each fixture with the command that reports its findings.
 #
 # Usage:
 #   ./verify-fixtures.sh [--fallow-bin PATH]
@@ -12,8 +11,8 @@ set -euo pipefail
 #   - expected.json with the subset of fields to verify
 #
 # The comparison checks:
-#   - total_issues count
-#   - Exact match on (path, export_name) tuples for each issue type
+#   - total_findings count
+#   - Exact match on (path, export_name) tuples for each rule
 #   - Circular dependency chain files and lengths
 #   - Duplicate export names and locations
 #
@@ -90,7 +89,11 @@ for fixture_dir in "${FIXTURES_DIR}"/*/; do
     actual_file="$(mktemp)"
     fallow_exit=0
     cd "${fixture_dir}"
-    "${FALLOW_BIN}" check --format json > "${actual_file}" 2>/dev/null || fallow_exit=$?
+    analysis=(dead-code)
+    if [[ "${fixture_name}" == "circular-dependency-detection" ]]; then
+        analysis=(architecture --only-rules cycles)
+    fi
+    "${FALLOW_BIN}" "${analysis[@]}" --format json --quiet > "${actual_file}" 2>/dev/null || fallow_exit=$?
 
     # Exit 1 = issues found (expected), exit 2 = error
     if [[ ${fallow_exit} -ge 2 ]]; then

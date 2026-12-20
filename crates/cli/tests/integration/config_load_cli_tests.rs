@@ -21,10 +21,10 @@ use crate::common::{CommandOutput, fallow_bin, git, parse_json, scrub_analysis_e
 const ANALYSIS_COMMANDS: &[&[&str]] = &[
     &[],
     &["dead-code"],
-    &["dupes"],
+    &["duplication"],
     &["health"],
     &["audit", "--base", "HEAD"],
-    &["list"],
+    &["project", "info"],
     &["flags"],
     &["security"],
 ];
@@ -94,7 +94,7 @@ fn run(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> CommandOutput {
         "FALLOW_PRODUCTION",
         "FALLOW_PRODUCTION_DEAD_CODE",
         "FALLOW_PRODUCTION_HEALTH",
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         "FALLOW_MAX_FILE_SIZE",
         "FALLOW_CACHE_DIR",
         "FALLOW_CACHE_MAX_SIZE",
@@ -117,7 +117,7 @@ fn with_args<'a>(command: &[&'a str], extra: &[&'a str]) -> Vec<&'a str> {
 }
 
 fn json_error(message: &str) -> String {
-    serde_json::json!({ "error": true, "message": message, "exit_code": 2 }).to_string()
+    serde_json::json!({ "protocol_version": 1, "schema_version": 1, "type_aware": {"enabled":false, "version":null}, "error": true, "message": message, "exit_code": 2 }).to_string()
 }
 
 /// Each analysis command prints `message` once and exits 2: on stderr in
@@ -141,7 +141,7 @@ fn assert_config_error(root: &Path, extra: &[&str], message: &str) {
         assert_eq!(json.stderr, "", "{json_args:?}");
     }
 
-    let config = run(root, &with_args(&["config"], extra), &[]);
+    let config = run(root, &with_args(&["config", "show"], extra), &[]);
     assert_eq!(config.code, 2, "config: {}", config.stderr);
     assert_eq!(
         config.stdout,
@@ -196,7 +196,7 @@ fn an_invalid_plugin_file_stops_the_analysis_but_not_the_config_command() {
         );
         assert_eq!(output.stderr.matches("Error: ").count(), 1, "{command:?}");
     }
-    let config = run(&root, &["config", "--quiet"], &[]);
+    let config = run(&root, &["config", "show", "--quiet"], &[]);
     assert_eq!(config.code, 0, "config: {}", config.stderr);
 }
 
@@ -222,8 +222,8 @@ fn the_loaded_config_line_prints_once_in_human_mode_only() {
             "{command:?}: {}",
             human.stderr
         );
-        // `fallow list` loads the config in quiet mode.
-        let lines: &[&str] = if command == &["list"] {
+        // `fallow project info` loads the config in quiet mode.
+        let lines: &[&str] = if command == &["project", "info"] {
             &[]
         } else {
             &[expected.as_str()]
@@ -245,10 +245,10 @@ fn the_loaded_config_line_prints_once_in_human_mode_only() {
         );
     }
 
-    let config = run(&root, &["config"], &[]);
+    let config = run(&root, &["config", "show"], &[]);
     assert_eq!(config.code, 0, "config: {}", config.stderr);
     assert_eq!(loaded_config_lines(&config), [expected.as_str()], "config");
-    let config_quiet = run(&root, &["config", "--quiet"], &[]);
+    let config_quiet = run(&root, &["config", "show", "--quiet"], &[]);
     assert_eq!(loaded_config_lines(&config_quiet), Vec::<&str>::new());
 }
 
@@ -302,7 +302,7 @@ fn report_from_a_saved_file_ignores_a_broken_discovered_config() {
     }
 }
 
-/// `audit-cache prune` reads `cache.dir` from the config. An explicit config
+/// `cache prune` reads `cache.dir` from the config. An explicit config
 /// that does not load gives the default cache dir, so prune does not fail.
 #[test]
 fn audit_cache_prune_ignores_a_config_that_does_not_load() {
@@ -320,7 +320,8 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
         let output = run(
             &root,
             &[
-                "audit-cache",
+                "config",
+                "cache",
                 "prune",
                 "--dry-run",
                 "--format",
@@ -331,10 +332,7 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
             &envs,
         );
         assert_eq!(output.code, 0, "{config}: {}", output.stderr);
-        assert_eq!(
-            output.stderr, "warning: fallow audit-cache is deprecated. In v4 use fallow cache.\n",
-            "{config}"
-        );
+        assert_eq!(output.stderr, "", "{config}");
         let json = parse_json(&output);
         assert_eq!(json["complete"], serde_json::json!(true), "{config}");
     }
@@ -342,7 +340,7 @@ fn audit_cache_prune_ignores_a_config_that_does_not_load() {
 
 /// A config with a remote `extends` entry: no server listens on port 1, so
 /// the fetch fails at once and offline.
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn remote_extends_config(root: &Path) -> PathBuf {
     let config = root.join("remote.json");
     std::fs::write(&config, r#"{"extends":"https://127.0.0.1:1/fallow.json"}"#).unwrap();
@@ -353,7 +351,7 @@ fn remote_extends_config(root: &Path) -> PathBuf {
 /// `--allow-remote-extends`: without the flag the load refuses the remote
 /// entry, with the flag it fetches it.
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn report_from_a_saved_file_fetches_remote_extends_only_with_the_flag() {
     let dir = project();
     let root = canonical_root(&dir);
@@ -411,7 +409,8 @@ fn plugin_check_reads_the_explicit_config() {
     let output = run(
         &root,
         &[
-            "plugin-check",
+            "config",
+            "plugins",
             "--format",
             "json",
             "--config",
@@ -432,13 +431,14 @@ fn plugin_check_reads_the_explicit_config() {
 /// `plugin-check` loads the config with the trust policy of
 /// `--allow-remote-extends`.
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn plugin_check_fetches_remote_extends_only_with_the_flag() {
     let dir = project();
     let root = canonical_root(&dir);
     let config = remote_extends_config(&root);
     let args = [
-        "plugin-check",
+        "config",
+        "plugins",
         "--format",
         "json",
         "--config",
@@ -472,6 +472,52 @@ const UPLOAD_DRY_RUN: &[&str] = &[
     "--git-sha",
     "0123456789abcdef0123456789abcdef01234567",
 ];
+
+/// The test file contributes one function and is the only consumer of
+/// `helper`. Excluding it changes the inventory and the unused export count.
+#[test]
+#[cfg(feature = "coverage")]
+fn coverage_upload_counts_follow_production_overrides() {
+    let dir = project();
+    let root = canonical_root(&dir);
+    std::fs::write(
+        root.join("src/helper.ts"),
+        "export const helper = () => 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/complex.test.ts"),
+        "import { helper } from './helper';\nexport function check() { return helper(); }\n",
+    )
+    .unwrap();
+    for (command, label) in [
+        ("upload-inventory", "functions:"),
+        ("upload-static-findings", "findings:"),
+    ] {
+        let count = |flags: &[&str]| {
+            let mut args = with_args(UPLOAD_DRY_RUN, flags);
+            args[1] = command;
+            let output = run(&root, &args, &[]);
+            assert_eq!(output.code, 0, "{}", output.stderr);
+            output
+                .stdout
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(label))
+                .unwrap_or_else(|| panic!("{}", output.stdout))
+                .trim()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let config = root.join(".fallowrc.json");
+        std::fs::write(&config, r#"{"production":false}"#).unwrap();
+        let all = count(&[]);
+        let production = count(&["--production"]);
+        assert_ne!(all, production, "{command}");
+        std::fs::write(&config, r#"{"production":true}"#).unwrap();
+        assert_eq!(count(&[]), production, "{command}");
+        assert_eq!(count(&["--no-production"]), all, "{command}");
+    }
+}
 
 /// A coverage upload names an explicit config that does not load once, with
 /// the cause of the parser.
@@ -556,7 +602,7 @@ fn plugin_check_does_not_evaluate_an_invalid_detection() {
         r#"{"name":"escape","detection":{"type":"fileExists","pattern":"../outside/f*"}}"#,
     )
     .unwrap();
-    let output = run(&root, &["plugin-check", "--format", "json"], &[]);
+    let output = run(&root, &["config", "plugins", "--format", "json"], &[]);
     assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
     let plugins = parse_json(&output)["plugins"].clone();
     assert_eq!(plugins[0]["name"], "escape", "{plugins}");
@@ -577,7 +623,7 @@ fn security_reports_an_unsupported_format_before_a_config_error() {
     let cases: [(&[&str], &str); 2] = [
         (
             &["security", "--format", "compact"],
-            "Error: fallow security supports --format human, json, sarif, github-annotations, or github-summary only.\n",
+            "Error: fallow security supports --format human, json, sarif, codeclimate, github-annotations, or github-summary only.\n",
         ),
         (
             &["security", "blind-spots", "--format", "sarif"],
@@ -597,7 +643,8 @@ fn workspace_notices(output: &CommandOutput) -> usize {
         .lines()
         .filter(|line| {
             line.starts_with("fallow: ")
-                && line.ends_with("workspace discovery diagnostics. Run `fallow workspaces`.")
+                && line
+                    .ends_with("workspace discovery diagnostics. Run `fallow project workspaces`.")
         })
         .count()
 }
@@ -605,7 +652,7 @@ fn workspace_notices(output: &CommandOutput) -> usize {
 /// A glob of the `workspaces` field that matches two directories without a
 /// `package.json` gives a workspace discovery diagnostic. Each config load of
 /// the main CLI loader prints the notice in human mode. The bare run,
-/// `dead-code`, `dupes`, `health` and `audit` resolve their run once, so they
+/// `dead-code`, `duplication`, `health` and `audit` resolve their run once, so they
 /// print the notice once.
 #[test]
 fn the_workspace_diagnostics_notice_prints_once_per_config_load() {
@@ -628,12 +675,12 @@ fn the_workspace_diagnostics_notice_prints_once_per_config_load() {
     let commands: [(&[&str], usize); 8] = [
         (&[], 1),
         (&["dead-code"], 1),
-        (&["dupes"], 1),
+        (&["duplication"], 1),
         (&["health"], 1),
         (&["audit", "--base", "HEAD"], 1),
-        // `fallow list` loads the config in quiet mode and prints its own
+        // `fallow project info` loads the config in quiet mode and prints its own
         // diagnostics block.
-        (&["list"], 0),
+        (&["project", "info"], 0),
         (&["flags"], 1),
         (&["security"], 1),
     ];
@@ -666,7 +713,7 @@ fn discovery_notice_lines(output: &CommandOutput) -> Vec<&str> {
 
 /// The notice counts only the diagnostics of workspace discovery. A
 /// `package.json` that no `workspaces` glob matches is an undeclared
-/// workspace: `fallow workspaces` lists it, but the notice does not count it.
+/// workspace: `fallow project workspaces` lists it, but the notice does not count it.
 #[test]
 fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
     let dir = project();
@@ -700,7 +747,7 @@ fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
     let commands: [&[&str]; 5] = [
         &[],
         &["dead-code"],
-        &["dupes"],
+        &["duplication"],
         &["health"],
         &["audit", "--base", "HEAD"],
     ];
@@ -731,14 +778,14 @@ fn the_workspace_discovery_notice_leaves_out_undeclared_workspaces() {
         let human = run(&root, command, &[]);
         assert_eq!(
             discovery_notice_lines(&human),
-            ["fallow: 1 workspace discovery diagnostic. Run `fallow workspaces`."],
+            ["fallow: 1 workspace discovery diagnostic. Run `fallow project workspaces`."],
             "{command:?}"
         );
     }
 }
 
 /// A flag usage error prints before the config loads: the run prints the
-/// error and no `loaded config` line. For `dead-code` and `dupes`, the flag
+/// error and no `loaded config` line. For `dead-code` and `duplication`, the flag
 /// error also wins over a config that fails validation. The bare run needs
 /// the valid config for its plan, so it stops on the config error first.
 #[test]
@@ -747,7 +794,7 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
     let root = canonical_root(&dir);
     std::fs::write(root.join(".fallowrc.json"), "{}").unwrap();
     let growth = "Error: --baseline-base needs --fail-on-baseline-growth.";
-    let cases: [(&[&str], &str); 6] = [
+    let cases: [(&[&str], &str); 5] = [
         (
             &[
                 "dead-code",
@@ -759,8 +806,11 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
             "Error: focused trace and impact queries support human and JSON output",
         ),
         (&["dead-code", "--baseline-base", "main"], growth),
-        (&["dupes", "--baseline-base", "main"], growth),
-        (&["--only", "dupes", "--baseline-base", "main"], growth),
+        (&["duplication", "--baseline-base", "main"], growth),
+        (
+            &["--only-analyses", "duplication", "--baseline-base", "main"],
+            growth,
+        ),
         (
             &[
                 "health",
@@ -770,10 +820,6 @@ fn a_flag_usage_error_prints_before_the_config_loads() {
                 "cov.json",
             ],
             "Error: ",
-        ),
-        (
-            &["health", "--report-only", "--min-score", "50"],
-            "Error: --report-only cannot be combined",
         ),
     ];
     let assert_usage_errors = |cases: &[(&[&str], &str)]| {
@@ -813,14 +859,14 @@ fn an_audit_with_an_empty_selection_prints_only_the_error() {
     let root = canonical_root(&dir);
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"audit":{"deadCode":false,"health":false,"dupes":false}}"#,
+        r#"{"audit":{"deadCode":false,"health":false,"duplication":false}}"#,
     )
     .unwrap();
     let human = run(&root, &["audit", "--base", "HEAD"], &[]);
     assert_eq!(human.code, 2, "{}", human.stderr);
     assert_eq!(
         human.stderr,
-        "Error: this audit selects no sub-analysis: --skip, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run\n"
+        "Error: this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.duplication config keys, and duplication.enabled leave nothing to run\n"
     );
 }
 
@@ -922,4 +968,189 @@ fn a_config_link_in_a_checkout_at_the_home_directory_is_refused() {
         loaded.stderr
     );
     assert_ne!(loaded.code, 2, "{}", loaded.stderr);
+}
+
+#[test]
+fn issue_6708_automatic_plugins_use_the_config_directory() {
+    let top = crate::common::fixture_path("config-ancestor-plugins");
+    let app = top.join("packages/app");
+    for (root, expected) in [
+        (&top, "packages/app/local-only.ts"),
+        (&app, "local-only.ts"),
+    ] {
+        let inventory = crate::common::run_fallow_in_root(
+            "config plugins",
+            root,
+            &["--format", "json", "--quiet"],
+        );
+        let plugins = parse_json(&inventory);
+        assert_eq!(plugins["plugins"].as_array().unwrap().len(), 1);
+        assert_eq!(plugins["plugins"][0]["name"], "demo-loader");
+        let output = crate::common::run_fallow_in_root(
+            "dead-code",
+            root,
+            &[
+                "--format",
+                "json",
+                "--quiet",
+                "--explain",
+                "--no-cache",
+                "--report-only",
+            ],
+        );
+        assert_eq!(
+            output
+                .stderr
+                .matches("No run with this config loads")
+                .count(),
+            usize::from(root == &app)
+        );
+        if root == &app {
+            assert!(
+                output
+                    .stderr
+                    .contains("packages/app/fallow-plugin-local.json")
+            );
+            assert!(
+                output
+                    .stderr
+                    .contains("packages/app/.fallow/plugins/old.json")
+            );
+        }
+        let report = parse_json(&output);
+        let unused: Vec<_> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["rule"] == "unused-file")
+            .map(|finding| &finding["location"]["path"])
+            .collect();
+        assert_eq!(unused, [expected], "{report}");
+        let warnings: Vec<_> = report["workspace_diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["kind"] == "plugin-files-ignored")
+            .collect();
+        assert_eq!(warnings.len(), usize::from(root == &app), "{report}");
+        if let Some(warning) = warnings.first() {
+            assert_eq!(
+                warning["files"],
+                serde_json::json!([
+                    "packages/app/.fallow/plugins/old.json",
+                    "packages/app/fallow-plugin-local.json"
+                ])
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_6708_config_paths_select_the_same_files_from_both_roots() {
+    use crate::common::run_fallow_in_root;
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    std::fs::create_dir_all(app.join("src/generated")).unwrap();
+    std::fs::create_dir(top.join(".git")).unwrap();
+    std::fs::write(
+        app.join("package.json"),
+        r#"{"name":"app","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("index.ts"), "export {};").unwrap();
+    std::fs::write(app.join("src/generated/a.ts"), "export const a = 1;").unwrap();
+    let config = top.join(".fallowrc.json");
+    for (glob, count) in [
+        ("packages/app/src/generated/**", 0),
+        ("/packages/app/src/generated/**", 0),
+        ("src/generated/**", 1),
+    ] {
+        std::fs::write(
+            &config,
+            serde_json::json!({"ignorePatterns":[glob]}).to_string(),
+        )
+        .unwrap();
+        for root in [top, &app] {
+            for explicit in [false, true] {
+                let mut args = vec![
+                    "--format",
+                    "json",
+                    "--quiet",
+                    "--explain",
+                    "--no-cache",
+                    "--report-only",
+                ];
+                if explicit {
+                    args.extend(["--config", config.to_str().unwrap()]);
+                }
+                let output = run_fallow_in_root("dead-code", root, &args);
+                assert_eq!(
+                    parse_json(&output)["summary"]["unused_files"],
+                    count,
+                    "{glob} {root:?}"
+                );
+                assert_eq!(
+                    output.stderr.contains("dropped glob \"src/generated/**\""),
+                    root == app && count == 1,
+                    "{}",
+                    output.stderr
+                );
+            }
+        }
+    }
+    let shared = top.join("presets/shared.json");
+    std::fs::create_dir(top.join("presets")).unwrap();
+    std::fs::write(&shared, r#"{"ignorePatterns":["src/generated/**"]}"#).unwrap();
+    let output = run_fallow_in_root(
+        "dead-code",
+        &app,
+        &[
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--report-only",
+            "--config",
+            shared.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(parse_json(&output)["summary"]["unused_files"], 0);
+}
+
+#[test]
+fn issue_6708_fix_writes_rules_that_work_from_either_root() {
+    use crate::common::{apply_fix_plan, run_fallow_in_root};
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    let app = top.join("packages/app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir(top.join(".git")).unwrap();
+    std::fs::write(top.join(".fallowrc.json"), "{}").unwrap();
+    std::fs::write(
+        app.join("package.json"),
+        r#"{"name":"app","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("index.ts"),
+        "import { x } from './a'; import { x as y } from './b'; console.log(x,y);",
+    )
+    .unwrap();
+    for file in ["a.ts", "b.ts"] {
+        std::fs::write(app.join(file), "export const x = 1;").unwrap();
+    }
+    let args = ["--format", "json", "--quiet"];
+    let result = apply_fix_plan(&app, &args);
+    let output = parse_json(&result);
+    assert_eq!(output["fixes"][0]["config_above_root"], true, "{output}");
+    let file = std::fs::read_to_string(top.join(".fallowrc.json")).unwrap();
+    assert!(
+        file.contains("packages/app/a.ts") && file.contains("packages/app/b.ts"),
+        "{file}"
+    );
+    for root in [top, &app] {
+        let after = run_fallow_in_root("dead-code", root, &args);
+        assert_eq!(parse_json(&after)["summary"]["duplicate_exports"], 0);
+    }
 }

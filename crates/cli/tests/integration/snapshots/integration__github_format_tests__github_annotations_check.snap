@@ -1,5 +1,6 @@
 ---
 source: crates/cli/tests/integration/github_format_tests.rs
+assertion_line: 627
 expression: rendered
 ---
 ::error file=packages/web/package.json,line=14,title=Unresolved catalog reference::Package 'react' is referenced via `catalog:` but the default catalog does not declare it. `pnpm install` will fail.%0A%0AAdd this package to the named catalog in pnpm-workspace.yaml, or remove the reference and pin a hardcoded version.
@@ -16,9 +17,9 @@ expression: rendered
 ::warning file=src/index.ts,title=Re-export cycle::Self-loop: this file re-exports from itself.%0A%0AAn import through a member of the loop can resolve to nothing.%0ARemove the `export * from './'` (or equivalent) inside this file.
 ::warning file=src/kept.ts,line=11,col=1,title=Stale @expected-unused::The @expected-unused tag on 'keptExport' is stale because the export is now used.%0A%0ARemove the @expected-unused tag.
 ::warning file=src/log.ts,line=1,col=20,title=Unlisted dependency::Package 'chalk' is imported here but not listed in package.json.%0A%0ARun: npm install chalk
-::warning file=src/old.ts,line=1,col=1,title=Stale suppression::This 'fallow-ignore-file' comment for 'unused-export' no longer matches any active issue.%0A%0ARemove the suppression comment.
+::warning file=src/old.ts,line=1,col=1,title=Stale suppression::This 'fallow-ignore-file' comment for 'unused-export' no longer matches any active finding.%0A%0ARemove the suppression comment.
 ::warning file=src/telemetry.ts,line=2,col=1,title=Policy violation::'track' is banned by rule 'hygiene/no-track'.
-::warning file=src/typo.ts,line=5,col=1,title=Unknown suppression kind::'not-a-kind' is not a recognized fallow issue kind. Other tokens on this 'fallow-ignore-next-line' line still apply.%0A%0AFix the typo or remove the unknown token.
+::warning file=src/typo.ts,line=5,col=1,title=Unknown suppression kind::Unknown suppression rule 'not-a-kind'. Did you mean 'jwt-alg-none'? Other tokens on this line still apply.
 ::warning file=src/ui/button.ts,line=4,col=1,title=Boundary violation::Import from zone 'ui' to zone 'db' is not allowed.%0Asrc/ui/button.ts -> src/db/pool.ts%0A%0AImport through an allowed zone, or move the code.
 ::warning file=src/utils/format.ts,line=8,col=1,title=Duplicate export::Export 'format' is defined in 2 modules:%0A- src/format.ts:1%0A- src/utils/format.ts:8%0A%0AKeep the export in one module.
 ::notice::Fallow wrote 19 annotations. GitHub shows at most 10 of each level for each step.

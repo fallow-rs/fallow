@@ -145,7 +145,7 @@ impl WarmParseKey<'_> {
 /// struct for each file. [`WarmParseLimits::max_retained_bytes`] applies to
 /// this estimate.
 #[must_use]
-pub fn estimated_retained_bytes(fingerprints: &[SourceFingerprint]) -> u64 {
+pub(crate) fn estimated_retained_bytes(fingerprints: &[SourceFingerprint]) -> u64 {
     let source_bytes: u64 = fingerprints
         .iter()
         .map(|fingerprint| fingerprint.file_size)
@@ -365,13 +365,9 @@ mod tests {
     use super::*;
 
     const fn needs(complexity: bool, call_facts: bool) -> fallow_extract::ParseNeeds {
-        fallow_extract::ParseNeeds {
-            complexity,
-            call_facts,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        }
+        fallow_extract::ParseNeeds::empty()
+            .with_value(fallow_extract::ParseNeeds::COMPLEXITY, complexity)
+            .with_value(fallow_extract::ParseNeeds::CALL_FACTS, call_facts)
     }
     use fallow_types::source_fingerprint::TIMESTAMP_SETTLE_WINDOW_NS;
 

@@ -36,7 +36,10 @@ impl ModuleInfoExtractor {
     /// - `const Foo = forwardRef((props, ref) => <.../>)` (ForwardRefWrapper)
     /// - `const Foo = memo((props) => <.../>)` (MemoWrapper)
     pub(crate) fn react_prescan_variable_declaration(&mut self, decl: &VariableDeclaration<'_>) {
-        if !self.jsx_capable {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+        {
             return;
         }
         for declarator in &decl.declarations {
@@ -69,7 +72,10 @@ impl ModuleInfoExtractor {
     /// component. Returns `true` if a component scope was pushed (the caller must
     /// call [`Self::react_exit_component`] with the same bool after the walk).
     pub(crate) fn react_enter_function(&mut self, func: &Function<'_>) -> bool {
-        if !self.jsx_capable {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+        {
             return false;
         }
         // A named arrow / function-expression binding (`const Foo = forwardRef(...)`)
@@ -121,7 +127,10 @@ impl ModuleInfoExtractor {
     /// (an anonymous inline arrow is never a component definition we name).
     /// Returns `true` if a component scope was pushed.
     pub(crate) fn react_enter_arrow(&mut self, expr: &ArrowFunctionExpression<'_>) -> bool {
-        if !self.jsx_capable {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+        {
             return false;
         }
         let Some(pending) = self.pending_component_arrows.remove(&expr.span) else {
@@ -157,7 +166,10 @@ impl ModuleInfoExtractor {
     /// a spread is present. Lowercase host tags are skipped for render purposes.
     /// No-op unless `jsx_capable`.
     pub(crate) fn react_record_jsx_element(&mut self, element: &JSXElement<'_>) {
-        if !self.jsx_capable {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+        {
             return;
         }
         let opening = &element.opening_element;
@@ -216,7 +228,11 @@ impl ModuleInfoExtractor {
     /// a component-shaped scope only when it renders JSX) is not recorded as a
     /// component hook. No-op unless `jsx_capable`.
     pub(crate) fn react_record_hook_call(&mut self, call: &CallExpression<'_>) {
-        if !self.jsx_capable || self.component_stack.is_empty() {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+            || self.component_stack.is_empty()
+        {
             return;
         }
         // `cloneElement` / `React.cloneElement` injects props by reflection, so
@@ -538,7 +554,11 @@ impl ModuleInfoExtractor {
     /// call arguments, so an inline component (`memo((props) => ..., eq)`)
     /// is registered at its function span.
     pub(crate) fn react_record_memo_comparator(&mut self, call: &CallExpression<'_>) {
-        if !self.jsx_capable || !is_memo_call_with_comparator(call) {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+            || !is_memo_call_with_comparator(call)
+        {
             return;
         }
         let Some(first) = call.arguments.first().and_then(Argument::as_expression) else {
@@ -586,11 +606,7 @@ impl ModuleInfoExtractor {
     /// components.
     fn is_exported_binding(&self, name: &str) -> bool {
         self.exports.iter().any(|export| {
-            export
-                .local_name
-                .as_deref()
-                .is_some_and(|local| local == name)
-                || export.name.matches_str(name)
+            export.local_name().is_some_and(|local| local == name) || export.name.matches_str(name)
         })
     }
 }

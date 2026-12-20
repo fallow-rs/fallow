@@ -97,8 +97,7 @@ fn facts(info: &ModuleInfo) -> FactView {
             member_accesses,
             semantic_facts,
             whole_object_uses,
-            has_cjs_exports,
-            has_angular_component_template_url,
+            module_flags,
             unused_import_bindings,
             flag_uses,
             flag_registry_facts,
@@ -123,15 +122,12 @@ fn facts(info: &ModuleInfo) -> FactView {
             resolver_facts,
             suppression_extras,
             package_facts,
-            module_flags,
             // Host facts: the two sources differ in text and layout.
             file_id,
             content_hash,
             line_offsets,
             complexity,
             parse_error_count,
-            parse_panicked,
-            parse_nesting_too_deep,
             suppressions,
             // A markup snippet has no import declarations, and an HTML page
             // adds its asset references.
@@ -449,7 +445,7 @@ fn html_inline_script_require_is_no_module_load() {
         "<!doctype html><script>if (typeof require === 'function') { module.exports = require('left-pad'); }</script>",
     );
     assert!(info.require_calls.is_empty(), "{:?}", info.require_calls);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 /// A Svelte markup local (`{#each}` item) shadows the script binding of the

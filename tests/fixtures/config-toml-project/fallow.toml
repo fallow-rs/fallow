@@ -1,2 +1,2 @@
 [rules]
-unused-files = "warn"
+unused-file = "warn"

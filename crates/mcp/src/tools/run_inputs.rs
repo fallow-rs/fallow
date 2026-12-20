@@ -3,7 +3,7 @@
 //! [`typed_call`] is the one place that builds the shared analysis options of
 //! a typed tool: the environment scope of the tool, the production parameter,
 //! the MCP surface and the environment snapshot of the call. The resolver of
-//! `fallow-api` then decides the production mode of each analysis from the
+//! `fallow-engine` then decides the production mode of each analysis from the
 //! tool parameters, the `FALLOW_PRODUCTION*` variables that the MCP surface
 //! reads for the command, and the config. In test builds, `TypedTool::entry`
 //! names the programmatic entry of each tool for the parity rows. Each
@@ -12,24 +12,25 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use fallow_api::AnalysisOptions;
+use fallow_engine::programmatic::AnalysisOptions;
 #[cfg(test)]
-use fallow_api::run::ProgrammaticEntry;
-use fallow_api::run::{EnvSnapshot, HostInputs, Surface};
+use fallow_engine::programmatic::run::ProgrammaticEntry;
+use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
 
 use super::api_runtime::{EnvScope, SharedParams, shared_analysis_options};
 
-/// A tool that runs in process through `fallow-api`.
+/// A tool that runs in process through `fallow-engine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TypedTool {
     Analyze,
-    CheckChanged,
     CheckArchitecture,
-    FindDupes,
+    FindDuplication,
     CheckHealth,
     Audit,
     DecisionSurface,
     ProjectInfo,
+    Security,
+    ImpactClosure,
     ListBoundaries,
     FeatureFlags,
     TraceExport,
@@ -46,15 +47,16 @@ pub(super) enum TypedTool {
 impl TypedTool {
     /// Every typed tool.
     #[cfg(test)]
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::Analyze,
-        Self::CheckChanged,
         Self::CheckArchitecture,
-        Self::FindDupes,
+        Self::FindDuplication,
         Self::CheckHealth,
         Self::Audit,
         Self::DecisionSurface,
         Self::ProjectInfo,
+        Self::Security,
+        Self::ImpactClosure,
         Self::ListBoundaries,
         Self::FeatureFlags,
         Self::TraceExport,
@@ -67,39 +69,48 @@ impl TypedTool {
         Self::Combined,
     ];
 
-    /// The name of the tool on the MCP wire. Code Mode names the combined
-    /// host call `combined`.
     #[cfg(test)]
-    pub(super) const fn name(self) -> &'static str {
+    const fn route(self) -> (&'static str, &'static str) {
         match self {
-            Self::Analyze => "analyze",
-            Self::CheckChanged => "check_changed",
-            Self::CheckArchitecture => "check_architecture",
-            Self::FindDupes => "find_dupes",
-            Self::CheckHealth => "check_health",
-            Self::Audit => "audit",
-            Self::DecisionSurface => "decision_surface",
-            Self::ProjectInfo => "project_info",
-            Self::ListBoundaries => "list_boundaries",
-            Self::FeatureFlags => "feature_flags",
-            Self::TraceExport => "trace_export",
-            Self::TraceFile => "trace_file",
-            Self::TraceImportPath => "trace_import_path",
-            Self::TraceError => "trace_error",
-            Self::TraceDependency => "trace_dependency",
-            Self::TraceClone => "trace_clone",
-            Self::MutationPlan => "mutation_plan",
-            Self::Combined => "combined",
+            Self::Analyze => ("analyze", "dead-code"),
+            Self::CheckArchitecture => ("analyze", "architecture"),
+            Self::FindDuplication => ("analyze", "duplication"),
+            Self::CheckHealth => ("analyze", "health"),
+            Self::Audit => ("audit", "report"),
+            Self::DecisionSurface => ("audit", "decision-surface"),
+            Self::ProjectInfo => ("project", "info"),
+            Self::Security => ("security", ""),
+            Self::ImpactClosure => ("inspect", "impact-closure"),
+            Self::ListBoundaries => ("project", "boundaries"),
+            Self::FeatureFlags => ("analyze", "flags"),
+            Self::TraceExport => ("inspect", "export"),
+            Self::TraceFile => ("inspect", "file"),
+            Self::TraceImportPath => ("trace", "import-path"),
+            Self::TraceError => ("trace", "error"),
+            Self::TraceDependency => ("trace", "dependency"),
+            Self::TraceClone => ("trace", "clone"),
+            Self::MutationPlan => ("mutation", "plan"),
+            Self::Combined => ("analyze", "combined"),
         }
     }
 
-    /// The tool with the wire name `name`.
     #[cfg(test)]
-    fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tool| tool.name() == name)
+    fn name(self) -> String {
+        let (tool, operation) = self.route();
+        format!("{tool} {operation}")
     }
 
-    /// The entry that the `fallow-api` runner of the tool uses, with the
+    #[cfg(test)]
+    fn from_input(input: &serde_json::Value) -> Option<Self> {
+        let name = input["tool"].as_str()?;
+        let group = crate::routes::group(name)?;
+        let operation = group.validate(input["params"].as_object()?).ok()?;
+        Self::ALL
+            .into_iter()
+            .find(|tool| tool.route() == (name, operation))
+    }
+
+    /// The entry that the `fallow-engine` runner of the tool uses, with the
     /// production parameters of an audit or a combined call. The parity rows
     /// resolve the run of a call with this entry. Each runner names its own
     /// entry, so this table does not decide the production mode of a tool
@@ -109,10 +120,11 @@ impl TypedTool {
     #[cfg(test)]
     pub(super) fn entry(self, production: ToolProduction) -> ProgrammaticEntry {
         match self {
-            Self::Analyze | Self::CheckChanged | Self::CheckArchitecture => {
+            Self::Analyze | Self::CheckArchitecture | Self::ImpactClosure => {
                 ProgrammaticEntry::DeadCode
             }
-            Self::FindDupes | Self::TraceClone => ProgrammaticEntry::Duplication,
+            Self::Security => ProgrammaticEntry::Security,
+            Self::FindDuplication | Self::TraceClone => ProgrammaticEntry::Duplication,
             Self::CheckHealth => ProgrammaticEntry::Health,
             Self::DecisionSurface => ProgrammaticEntry::DecisionSurface,
             Self::ProjectInfo | Self::ListBoundaries => ProgrammaticEntry::List,
@@ -133,7 +145,7 @@ impl TypedTool {
                     production: audit.production,
                     production_dead_code: audit.dead_code,
                     production_health: audit.health,
-                    production_dupes: audit.dupes,
+                    production_duplication: audit.duplication,
                 }
             }
             Self::Combined => ProgrammaticEntry::Combined {
@@ -142,7 +154,7 @@ impl TypedTool {
                 health: true,
                 production_dead_code: None,
                 production_health: None,
-                production_dupes: None,
+                production_duplication: None,
             },
         }
     }
@@ -152,9 +164,8 @@ impl TypedTool {
     const fn env_scope(self) -> EnvScope {
         match self {
             Self::Analyze
-            | Self::CheckChanged
             | Self::CheckArchitecture
-            | Self::FindDupes
+            | Self::FindDuplication
             | Self::CheckHealth
             | Self::FeatureFlags
             | Self::Combined => EnvScope::Ambient,
@@ -170,9 +181,8 @@ impl TypedTool {
             | Self::TraceError
             | Self::TraceDependency
             | Self::TraceClone => EnvScope::HardRef,
-            // The plan scope comes from the own `changed_since`, `paths` and
-            // `all` parameters of the tool.
-            Self::MutationPlan => EnvScope::Own,
+            // These tools take scope only from their own parameters.
+            Self::MutationPlan | Self::Security | Self::ImpactClosure => EnvScope::Own,
         }
     }
 }
@@ -186,8 +196,8 @@ pub(super) struct ToolProduction {
     pub dead_code: Option<bool>,
     /// The `production_health` parameter of `audit`.
     pub health: Option<bool>,
-    /// The `production_dupes` parameter of `audit`.
-    pub dupes: Option<bool>,
+    /// The `production_duplication` parameter of `audit`.
+    pub duplication: Option<bool>,
 }
 
 impl ToolProduction {
@@ -197,7 +207,7 @@ impl ToolProduction {
             production,
             dead_code: None,
             health: None,
-            dupes: None,
+            duplication: None,
         }
     }
 
@@ -210,7 +220,7 @@ impl ToolProduction {
             production: self.production.unwrap_or(false),
             dead_code: on(self.dead_code),
             health: on(self.health),
-            dupes: on(self.dupes),
+            duplication: on(self.duplication),
         }
     }
 }
@@ -221,13 +231,13 @@ pub(super) struct AuditProduction {
     pub production: bool,
     pub dead_code: Option<bool>,
     pub health: Option<bool>,
-    pub dupes: Option<bool>,
+    pub duplication: Option<bool>,
 }
 
 /// The API call of one typed tool.
 #[derive(Debug)]
 pub(super) struct TypedCall {
-    /// The runner of `fallow-api` that the tool calls.
+    /// The runner of `fallow-engine` that the tool calls.
     #[cfg(test)]
     pub entry: ProgrammaticEntry,
     /// The analysis options of the call. A tool sets its own fields on top

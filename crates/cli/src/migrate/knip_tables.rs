@@ -1,24 +1,24 @@
 /// Knip rule names mapped to fallow rule names. One source rule name can
 /// map to several fallow rules: `duplicates` (one binding exported under several
-/// names) maps to `duplicate-export-aliases`, and also to `duplicate-exports`
+/// names) maps to `duplicate-export-alias`, and also to `duplicate-export`
 /// so that a migrated config keeps the severity that earlier versions wrote.
 pub(super) const KNIP_RULE_MAP: &[(&str, &str)] = &[
-    ("files", "unused-files"),
-    ("dependencies", "unused-dependencies"),
-    ("devDependencies", "unused-dev-dependencies"),
-    ("exports", "unused-exports"),
-    ("types", "unused-types"),
-    ("enumMembers", "unused-enum-members"),
-    ("classMembers", "unused-class-members"),
-    ("namespaceMembers", "unused-namespace-members"),
-    ("unlisted", "unlisted-dependencies"),
-    ("binaries", "unlisted-binaries"),
-    ("unresolved", "unresolved-imports"),
-    ("duplicates", "duplicate-exports"),
-    ("duplicates", "duplicate-export-aliases"),
-    ("cycles", "circular-dependencies"),
-    ("catalog", "unused-catalog-entries"),
-    ("catalogReferences", "unresolved-catalog-references"),
+    ("files", "unused-file"),
+    ("dependencies", "unused-dependency"),
+    ("devDependencies", "unused-dev-dependency"),
+    ("exports", "unused-export"),
+    ("types", "unused-type"),
+    ("enumMembers", "unused-enum-member"),
+    ("classMembers", "unused-class-member"),
+    ("namespaceMembers", "unused-namespace-member"),
+    ("unlisted", "unlisted-dependency"),
+    ("binaries", "unlisted-binary"),
+    ("unresolved", "unresolved-import"),
+    ("duplicates", "duplicate-export"),
+    ("duplicates", "duplicate-export-alias"),
+    ("cycles", "circular-dependency"),
+    ("catalog", "unused-catalog-entry"),
+    ("catalogReferences", "unresolved-catalog-reference"),
 ];
 
 /// Knip fields that cannot be mapped and generate warnings.
@@ -32,7 +32,7 @@ pub(super) const KNIP_UNMAPPABLE_FIELDS: &[(&str, &str, Option<&str>)] = &[
         "ignoreFiles",
         "Fallow has no dedicated ignoreFiles field",
         Some(
-            "use overrides[].files with rules.unused-files = \"off\"; this keeps matching files in the analysis graph",
+            "use overrides[].files with rules.unused-file = \"off\"; this keeps matching files in the analysis graph",
         ),
     ),
     (

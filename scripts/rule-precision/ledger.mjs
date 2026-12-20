@@ -34,7 +34,7 @@ const ruleOf = (finding, key) => {
   return parts.length >= 3 && parts[1] ? parts[1] : ruleIdFromKey(key);
 };
 
-// `health` and `dupes` findings have no finding ID. Each entry names where
+// `health` and `duplication` findings have no finding ID. Each entry names where
 // one kind of finding sits in the report, its rule, and the fields that
 // identify one finding across runs of the same commit.
 const UNNAMED_FINDINGS = [
@@ -120,6 +120,23 @@ const securityFindings = (report) => {
 export const findingsByRule = (report) => {
   const out = new Map();
   const add = (rule, finding) => out.set(rule, [...(out.get(rule) ?? []), finding]);
+  if (report.protocol_version === 1) {
+    if (!Array.isArray(report.findings)) {
+      throw new Error(`the ${report.kind} report has no findings array`);
+    }
+    const { findings, protocol_version: _, ...metadata } = report;
+    const rows = findings.map(({ details, finding_id, actions, rule }) => ({
+      ...details,
+      finding_id,
+      actions,
+      rule,
+    }));
+    if (report.kind === "security") {
+      return findingsByRule({ ...metadata, security_findings: rows });
+    }
+    for (const row of rows) add(row.rule, row);
+    report = metadata;
+  }
   for (const finding of securityFindings(report)) add(finding.category, finding);
   for (const [key, value] of Object.entries(report)) {
     if (!Array.isArray(value) || key === "security_findings") continue;

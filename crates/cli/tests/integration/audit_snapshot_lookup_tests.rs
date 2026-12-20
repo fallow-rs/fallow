@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 
 fn write(path: &Path, contents: &str) {
     fs::create_dir_all(path.parent().expect("parent")).expect("parent directory");
@@ -43,7 +43,7 @@ fn snapshot_lookups_do_not_read_the_directory_above_the_snapshot_root() {
         &root,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let unresolved: Vec<&str> = json["unresolved_imports"]
         .as_array()
         .expect("unresolved imports")

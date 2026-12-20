@@ -1,12 +1,12 @@
-//! Harness detection for `fallow agent`.
+//! Harness detection for `fallow setup agent`.
 //!
 //! Detection is capability-based (which config directories exist, which
 //! session variables are set), separate from the vendor sniffing telemetry
 //! does. A harness is selected when any project, home, or session signal is
 //! present; nothing is fabricated when no signal exists. `AGENTS.md` is
-//! deliberately not a signal: Codex, Grok Build (formerly Cursor), OpenCode,
-//! GitHub Copilot, and fallow itself all write or read it, so a
-//! harness-neutral install must not fabricate a harness on the next run.
+//! deliberately not a signal: Codex, Grok Build, OpenCode, GitHub Copilot,
+//! and fallow itself all write or read it, so a harness-neutral install must
+//! not fabricate a harness on the next run.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -215,7 +215,7 @@ const fn project_signals(harness: Harness) -> &'static [(&'static str, SignalKin
             (".mcp.json", SignalKind::McpJson),
         ],
         Harness::Codex => &[(".codex", SignalKind::Dir)],
-        Harness::Cursor => &[(".cursor", SignalKind::Dir), (".grok", SignalKind::Dir)],
+        Harness::Grok => &[(".cursor", SignalKind::Dir), (".grok", SignalKind::Dir)],
         Harness::Opencode => &[
             ("opencode.json", SignalKind::File),
             ("opencode.jsonc", SignalKind::File),
@@ -242,7 +242,7 @@ fn home_signals(
             .map(|h| vec![(h.join(".claude"), "~/.claude".to_string())])
             .unwrap_or_default(),
         Harness::Codex => codex_user_dir(home, env_get).into_iter().collect(),
-        Harness::Cursor => home
+        Harness::Grok => home
             .map(|h| {
                 vec![
                     (h.join(".cursor"), "~/.cursor".to_string()),
@@ -263,7 +263,7 @@ pub const fn session_signal(harness: Harness) -> &'static str {
     match harness {
         Harness::Claude => "CLAUDECODE",
         Harness::Codex => "CODEX_THREAD_ID",
-        Harness::Cursor => "CURSOR_AGENT",
+        Harness::Grok => "CURSOR_AGENT",
         Harness::Opencode => "OPENCODE",
         Harness::Gemini => "GEMINI_CLI",
         Harness::Copilot => "COPILOT_CLI",

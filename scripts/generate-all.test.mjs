@@ -25,7 +25,6 @@ import {
   generateMutationCompanion,
   generateMutationRunnerProtocol,
   generateTypeAwareProtocol,
-  issueRegistry,
   jsLiteral,
   parseArgs,
 } from "./generate-all.mjs";
@@ -100,7 +99,7 @@ const withStagingRoot = async (body) => {
 
 const readRepoJson = (path) => JSON.parse(readFileSync(join(REPO_ROOT, path), "utf8"));
 
-const MUTATION_RUNNER_MANIFEST = "crates/api/mutation-runner-protocol.json";
+const MUTATION_RUNNER_MANIFEST = "crates/mutation-runner/mutation-runner-protocol.json";
 const RUNNER_PROTOCOL_FILE = "generated-protocol.mjs";
 
 test("parseArgs reads the check and help flags", () => {
@@ -112,27 +111,6 @@ test("parseArgs reads the check and help flags", () => {
 
 test("parseArgs rejects the first unknown argument", () => {
   assert.throws(() => parseArgs(["--check", "--write", "extra"]), /unknown argument: --write/u);
-});
-
-test("issueRegistry orders issue types by registry index, then by id", () => {
-  const schema = JSON.stringify({
-    issue_types: [
-      { id: "zeta" },
-      { id: "beta", registry_index: 2 },
-      { id: "alpha" },
-      { id: "gamma", registry_index: 1 },
-      { id: "delta", registry_index: 2 },
-    ],
-  });
-  const text = issueRegistry(schema);
-  assert.ok(text.endsWith("}\n"));
-  const parsed = JSON.parse(text);
-  assert.equal(parsed.schema_version, 1);
-  assert.equal(parsed.source, "fallow schema issue_types");
-  assert.deepEqual(
-    parsed.issue_types.map(({ id }) => id),
-    ["gamma", "beta", "delta", "alpha", "zeta"],
-  );
 });
 
 test("jsLiteral puts objects on several lines and short scalar lists on one line", () => {
@@ -182,7 +160,7 @@ test("assertMutationRunnerManifest rejects each invalid part", () => {
 test("generateTypeAwareProtocol writes a module that holds the manifest values", async () => {
   await withStagingRoot(async (root) => {
     generateTypeAwareProtocol(root);
-    const manifest = readRepoJson("crates/api/type-aware-protocol.json");
+    const manifest = readRepoJson("crates/engine/type-aware-protocol.json");
     const modulePath = join(root, "tools/type-aware-sidecar/src/generated-protocol.mjs");
     const generated = await import(pathToFileURL(modulePath).href);
     assert.equal(generated.WIRE_PROTOCOL_VERSION, manifest.wire_protocol_version);

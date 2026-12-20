@@ -92,7 +92,7 @@ pub struct SecurityReachability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SecurityDeadCodeContext {
-    /// Dead-code issue kind that matched the security candidate.
+    /// Dead-code rule that matched the security candidate.
     pub kind: SecurityDeadCodeKind,
     /// Unused export name when `kind` is `unused-export`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,7 +104,7 @@ pub struct SecurityDeadCodeContext {
     pub guidance: String,
 }
 
-/// Dead-code issue kind linked to a security candidate.
+/// Dead-code rule linked to a security candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]

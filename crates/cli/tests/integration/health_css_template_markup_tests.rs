@@ -127,9 +127,9 @@ fn template_files_do_not_join_discovery() {
     let output = run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--format", "json", "--quiet", "--unused-files"],
+        &["--format", "json", "--quiet", "--only-rules=unused-file"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused = json["unused_files"].as_array().cloned().unwrap_or_default();
     assert!(
         unused.iter().all(|row| !row["path"]

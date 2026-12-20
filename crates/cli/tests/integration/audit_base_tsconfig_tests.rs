@@ -17,7 +17,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 const STRICT: &str = r#"{"compilerOptions": {"strict": true}}"#;
 const LIB: &str =
@@ -88,7 +88,7 @@ fn audit(root: &Path, extra: &[&str]) -> Audit {
     ];
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let types = json["dead_code"]["unused_types"]
         .as_array()
         .into_iter()

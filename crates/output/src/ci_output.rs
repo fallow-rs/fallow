@@ -7,7 +7,7 @@ use crate::json_paths::uri_to_path;
 use crate::markdown_prose::{markdown_code_span, markdown_table_code_span, markdown_table_prose};
 use crate::review_envelopes::{default_marker_regex, default_marker_regex_flags};
 use crate::{
-    CodeClimateIssue, CodeClimateSeverity, DiffIndex, GitHubReviewComment, GitHubReviewSide,
+    CodeClimateFinding, CodeClimateSeverity, DiffIndex, GitHubReviewComment, GitHubReviewSide,
     GitLabReviewComment, GitLabReviewPosition, GitLabReviewPositionType, ReviewCheckConclusion,
     ReviewComment, ReviewEnvelopeEvent, ReviewEnvelopeMeta, ReviewEnvelopeOutput,
     ReviewEnvelopeSchema, ReviewEnvelopeSummary, ReviewId, ReviewProvider, review_id_marker,
@@ -61,9 +61,9 @@ pub fn apply_path_prefix(prefix: &str, path: &str) -> String {
     segments.join("/")
 }
 
-/// Normalized CodeClimate issue used by CI comment renderers.
+/// Normalized CodeClimate finding used by CI comment renderers.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CiIssue {
+pub struct CiFinding {
     /// Fallow rule identifier, taken from the CodeClimate `check_name`.
     pub rule_id: String,
     /// Human-readable finding description.
@@ -80,16 +80,12 @@ pub struct CiIssue {
     pub other_locations: Vec<CiLocation>,
     /// Stable finding fingerprint used for comment identity.
     pub fingerprint: String,
-    /// The fingerprint an older Fallow release gave this finding, when it is
-    /// different from `fingerprint`. Review comments carry it for one
-    /// release, so a thread with the older marker still matches.
-    pub legacy_fingerprint: Option<String>,
     /// Audit facts that the inline review comment shows after the severity.
     /// `None` outside an audit with a base snapshot.
     pub audit: Option<crate::AuditReviewContext>,
 }
 
-impl CiIssue {
+impl CiFinding {
     /// Whether this finding is inherited from the base snapshot and excluded
     /// from the audit verdict by `--gate new-only`.
     #[must_use]
@@ -126,7 +122,7 @@ pub struct PrCommentRenderInput<'a> {
     /// CI provider whose comment conventions apply.
     pub provider: CiProvider,
     /// Findings to summarize in location order.
-    pub issues: &'a [CiIssue],
+    pub findings: &'a [CiFinding],
     /// Identity token embedded so reruns update the same sticky comment.
     pub marker_id: String,
     /// Maximum findings rendered in the comment body.
@@ -181,7 +177,7 @@ pub struct ReviewEnvelopeRenderInput<'a> {
     /// CI provider whose review API shapes the envelope.
     pub provider: CiProvider,
     /// Findings to turn into review comments.
-    pub issues: &'a [CiIssue],
+    pub findings: &'a [CiFinding],
     /// Diff index used to keep comments on lines the diff actually added.
     pub diff_index: Option<&'a DiffIndex>,
     /// Prepended to every emitted path after diff lookups have run.
@@ -194,9 +190,9 @@ pub struct ReviewEnvelopeRenderInput<'a> {
     pub include_guidance: bool,
     /// Produces a provider-specific suggestion block for a finding, when one
     /// applies.
-    pub suggestion_block: &'a dyn Fn(CiProvider, &CiIssue) -> Option<String>,
+    pub suggestion_block: &'a dyn Fn(CiProvider, &CiFinding) -> Option<String>,
     /// Produces a guidance block for a finding, when one applies.
-    pub guidance_block: &'a dyn Fn(&CiIssue) -> Option<String>,
+    pub guidance_block: &'a dyn Fn(&CiFinding) -> Option<String>,
     /// Maps a rule id to the URL of its docs page, when the rule has one.
     pub docs_url_for_rule: &'a dyn Fn(&str) -> Option<String>,
     /// A Markdown section in the summary body, after the inline-comment line
@@ -207,42 +203,42 @@ pub struct ReviewEnvelopeRenderInput<'a> {
 
 /// Marker prefix appended to every review-comment body.
 ///
-/// Version 3 carries the line-stable fingerprint of dead-code findings.
-pub const MARKER_PREFIX_V3: &str = "<!-- fallow-fingerprint:v3: ";
+/// Version 4 carries the line-stable fingerprint of dead-code findings.
+pub const MARKER_PREFIX_V4: &str = "<!-- fallow-fingerprint:v4: ";
 
-/// Closing of the v3 marker, after the fingerprint string.
-pub const MARKER_SUFFIX_V3: &str = " -->";
+/// Closing of the v4 marker, after the fingerprint string.
+pub const MARKER_SUFFIX_V4: &str = " -->";
 
 /// Hard cap on a single review-comment body, matching GitHub's 65 536-char
 /// comment limit; bodies at or over it are truncated with a marker suffix.
 pub const MAX_COMMENT_BODY_BYTES: usize = 65_536;
 const TRUNCATION_SUFFIX: &str = "\n\n<!-- fallow-truncated -->\n> Body truncated by fallow.";
 
-/// Extract normalized CI issues from a raw CodeClimate JSON array in location order.
+/// Extract normalized CI findings from a raw CodeClimate JSON array in location order.
 #[must_use]
-pub fn issues_from_codeclimate(value: &Value) -> Vec<CiIssue> {
-    let mut issues = value
+pub fn findings_from_codeclimate(value: &Value) -> Vec<CiFinding> {
+    let mut findings = value
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(issue_from_codeclimate)
+        .filter_map(finding_from_codeclimate)
         .collect::<Vec<_>>();
-    sort_ci_issues(&mut issues);
-    issues
+    sort_ci_findings(&mut findings);
+    findings
 }
 
-/// Normalize typed CodeClimate issues into CI issues in location order.
+/// Normalize typed CodeClimate findings into CI findings in location order.
 #[must_use]
-pub fn issues_from_codeclimate_issues(issues: &[CodeClimateIssue]) -> Vec<CiIssue> {
-    let mut issues = issues
+pub fn findings_from_codeclimate_findings(findings: &[CodeClimateFinding]) -> Vec<CiFinding> {
+    let mut findings = findings
         .iter()
-        .map(issue_from_codeclimate_issue)
+        .map(finding_from_codeclimate_finding)
         .collect::<Vec<_>>();
-    sort_ci_issues(&mut issues);
-    issues
+    sort_ci_findings(&mut findings);
+    findings
 }
 
-fn issue_from_codeclimate(value: &Value) -> Option<CiIssue> {
+fn finding_from_codeclimate(value: &Value) -> Option<CiFinding> {
     let path = uri_to_path(value.pointer("/location/path")?.as_str()?);
     let line = value
         .pointer("/location/lines/begin")
@@ -269,7 +265,7 @@ fn issue_from_codeclimate(value: &Value) -> Option<CiIssue> {
         })
         .collect::<Vec<_>>();
     other_locations.sort();
-    Some(CiIssue {
+    Some(CiFinding {
         rule_id: value
             .get("check_name")
             .and_then(Value::as_str)
@@ -290,7 +286,6 @@ fn issue_from_codeclimate(value: &Value) -> Option<CiIssue> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
-        legacy_fingerprint: None,
         audit: None,
         path,
         line,
@@ -299,8 +294,8 @@ fn issue_from_codeclimate(value: &Value) -> Option<CiIssue> {
     })
 }
 
-fn issue_from_codeclimate_issue(issue: &CodeClimateIssue) -> CiIssue {
-    let mut other_locations = issue
+fn finding_from_codeclimate_finding(finding: &CodeClimateFinding) -> CiFinding {
+    let mut other_locations = finding
         .other_locations
         .iter()
         .map(|location| CiLocation {
@@ -316,17 +311,16 @@ fn issue_from_codeclimate_issue(issue: &CodeClimateIssue) -> CiIssue {
         })
         .collect::<Vec<_>>();
     other_locations.sort();
-    CiIssue {
-        rule_id: issue.check_name.clone(),
-        description: issue.description.clone(),
-        severity: codeclimate_severity_label(issue.severity).to_owned(),
-        path: uri_to_path(&issue.location.path),
-        line: u64::from(issue.location.lines.begin),
-        end_line: issue.location.lines.end.map(u64::from),
+    CiFinding {
+        rule_id: finding.check_name.clone(),
+        description: finding.description.clone(),
+        severity: codeclimate_severity_label(finding.severity).to_owned(),
+        path: uri_to_path(&finding.location.path),
+        line: u64::from(finding.location.lines.begin),
+        end_line: finding.location.lines.end.map(u64::from),
         other_locations,
-        fingerprint: issue.fingerprint.clone(),
-        legacy_fingerprint: issue.legacy_fingerprint.clone(),
-        audit: issue.audit,
+        fingerprint: finding.fingerprint.clone(),
+        audit: finding.audit,
     }
 }
 
@@ -340,9 +334,10 @@ const fn codeclimate_severity_label(severity: CodeClimateSeverity) -> &'static s
     }
 }
 
-fn sort_ci_issues(issues: &mut [CiIssue]) {
-    issues
-        .sort_by(|a, b| (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint)));
+fn sort_ci_findings(findings: &mut [CiFinding]) {
+    fallow_types::sort_rows(findings, |a, b| {
+        (&a.path, a.line, &a.fingerprint).cmp(&(&b.path, b.line, &b.fingerprint))
+    });
 }
 
 fn fingerprint_hash(parts: &[&str]) -> String {
@@ -378,11 +373,11 @@ pub fn render_pr_comment_with_verdict(
 ) -> String {
     let marker = format!("<!-- fallow-id: {} -->", input.marker_id);
     let title = command_title(input.command);
-    let (inherited, active): (Vec<&CiIssue>, Vec<&CiIssue>) = input
-        .issues
+    let (inherited, active): (Vec<&CiFinding>, Vec<&CiFinding>) = input
+        .findings
         .iter()
-        .partition(|issue| issue.is_ungated_inherited());
-    let verdict = pr_comment_conclusion(input.command, input.issues, gate);
+        .partition(|finding| finding.is_ungated_inherited());
+    let verdict = pr_comment_conclusion(input.command, input.findings, gate);
 
     let mut out = String::new();
     out.push_str(&marker);
@@ -421,17 +416,17 @@ pub fn render_pr_comment_with_verdict(
 /// Truncation metadata matching the rows rendered by [`render_pr_comment_with_verdict`].
 #[must_use]
 pub fn pr_comment_truncation(input: &PrCommentRenderInput<'_>) -> crate::PrCommentTruncation {
-    let total_findings = input.issues.len();
+    let total_findings = input.findings.len();
     let shown_findings = match input.layout {
         crate::PrCommentLayout::GateOnly | crate::PrCommentLayout::Compact => 0,
         crate::PrCommentLayout::Default | crate::PrCommentLayout::Details => {
-            let (inherited, active): (Vec<&CiIssue>, Vec<&CiIssue>) = input
-                .issues
+            let (inherited, active): (Vec<&CiFinding>, Vec<&CiFinding>) = input
+                .findings
                 .iter()
-                .partition(|issue| issue.is_ungated_inherited());
+                .partition(|finding| finding.is_ungated_inherited());
             let active_shown: usize = group_by_category(&active, input.category_for_rule)
                 .into_iter()
-                .map(|(_, group_issues)| group_issues.len().min(input.max_comments))
+                .map(|(_, group_findings)| group_findings.len().min(input.max_comments))
                 .sum();
             active_shown + inherited.len().min(input.max_comments)
         }
@@ -445,13 +440,13 @@ pub fn pr_comment_truncation(input: &PrCommentRenderInput<'_>) -> crate::PrComme
 
 fn pr_comment_conclusion(
     command: &str,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     gate: Option<ReviewCheckConclusion>,
 ) -> ReviewCheckConclusion {
     if command == "audit" {
-        gate.unwrap_or_else(|| github_check_conclusion(issues))
+        gate.unwrap_or_else(|| github_check_conclusion(findings))
     } else {
-        most_severe_conclusion(github_check_conclusion(issues), gate)
+        most_severe_conclusion(github_check_conclusion(findings), gate)
     }
 }
 
@@ -461,7 +456,7 @@ fn render_pr_comment_headline(
     title: &str,
     provider: CiProvider,
     verdict: ReviewCheckConclusion,
-    active: &[&CiIssue],
+    active: &[&CiFinding],
     inherited_count: usize,
 ) {
     let inherited_suffix = if inherited_count == 0 {
@@ -501,8 +496,8 @@ fn render_pr_comment_headline(
 fn render_pr_comment_sections<'a>(
     out: &mut String,
     input: &PrCommentRenderInput<'a>,
-    active: &[&'a CiIssue],
-    mut inherited: Vec<&'a CiIssue>,
+    active: &[&'a CiFinding],
+    mut inherited: Vec<&'a CiFinding>,
 ) {
     let groups = group_by_category(active, input.category_for_rule);
     match input.layout {
@@ -515,14 +510,15 @@ fn render_pr_comment_sections<'a>(
                 docs_url_for_rule: input.docs_url_for_rule,
                 use_gate_severity: true,
             };
-            for (category, mut group_issues) in groups {
-                group_issues.sort_by_key(|issue| sticky_severity_label(issue) != "error");
-                let label = summary_label(category, group_issues.len(), input.max_comments);
-                render_findings_table(out, &group_issues, &table, &label);
+            for (category, mut group_findings) in groups {
+                group_findings.sort_by_key(|finding| sticky_severity_label(finding) != "error");
+                let label = summary_label(category, group_findings.len(), input.max_comments);
+                render_findings_table(out, &group_findings, &table, &label);
             }
             if !inherited.is_empty() {
-                inherited
-                    .sort_by_key(|issue| review_label_from_codeclimate(&issue.severity) != "error");
+                inherited.sort_by_key(|finding| {
+                    review_label_from_codeclimate(&finding.severity) != "error"
+                });
                 let inherited_table = FindingsTable {
                     max: input.max_comments,
                     open: false,
@@ -540,9 +536,9 @@ fn render_pr_comment_sections<'a>(
 /// audit findings (worsened under `--worsened warn`/`off`, test-file exempt)
 /// display as `warning` so counts, tables, and annotations agree with a
 /// `Review needed` heading.
-fn sticky_severity_label(issue: &CiIssue) -> &'static str {
+fn sticky_severity_label(finding: &CiFinding) -> &'static str {
     if matches!(
-        issue.audit.and_then(|audit| audit.gate),
+        finding.audit.and_then(|audit| audit.gate),
         Some(
             crate::AuditReviewGate::NotGatedWorsenedWarn
                 | crate::AuditReviewGate::NotGatedWorsenedOff
@@ -551,26 +547,26 @@ fn sticky_severity_label(issue: &CiIssue) -> &'static str {
     ) {
         return "warning";
     }
-    review_label_from_codeclimate(&issue.severity)
+    review_label_from_codeclimate(&finding.severity)
 }
 
 /// `19 findings: 4 errors, 15 warnings`. The words match the severity column
 /// of the tables, so the line and the rows count the same thing.
-fn severity_count_line(issues: &[&CiIssue]) -> String {
+fn severity_count_line(findings: &[&CiFinding]) -> String {
     format!(
         "{}: {}",
-        count_noun(issues.len(), "finding", "findings"),
-        severity_counts(issues)
+        count_noun(findings.len(), "finding", "findings"),
+        severity_counts(findings)
     )
 }
 
 /// `4 errors, 15 warnings`, leaving out a severity with no finding.
-fn severity_counts(issues: &[&CiIssue]) -> String {
-    let errors = issues
+fn severity_counts(findings: &[&CiFinding]) -> String {
+    let errors = findings
         .iter()
-        .filter(|issue| sticky_severity_label(issue) == "error")
+        .filter(|finding| sticky_severity_label(finding) == "error")
         .count();
-    let warnings = issues.len() - errors;
+    let warnings = findings.len() - errors;
     match (errors, warnings) {
         (0, _) => count_noun(warnings, "warning", "warnings"),
         (_, 0) => count_noun(errors, "error", "errors"),
@@ -586,8 +582,8 @@ fn severity_counts(issues: &[&CiIssue]) -> String {
 /// `Quality gate failed: 4 errors, 15 warnings`, or the verdict alone when
 /// there is no finding. The words are the same as in the comment heading.
 #[must_use]
-pub fn pr_verdict_title(issues: &[CiIssue], gate: Option<ReviewCheckConclusion>) -> String {
-    pr_verdict_title_for_command("", issues, gate)
+pub fn pr_verdict_title(findings: &[CiFinding], gate: Option<ReviewCheckConclusion>) -> String {
+    pr_verdict_title_for_command("", findings, gate)
 }
 
 /// [`pr_verdict_title`] with the command name, so `audit` follows its explicit
@@ -595,14 +591,14 @@ pub fn pr_verdict_title(issues: &[CiIssue], gate: Option<ReviewCheckConclusion>)
 #[must_use]
 pub fn pr_verdict_title_for_command(
     command: &str,
-    issues: &[CiIssue],
+    findings: &[CiFinding],
     gate: Option<ReviewCheckConclusion>,
 ) -> String {
-    let active: Vec<&CiIssue> = issues
+    let active: Vec<&CiFinding> = findings
         .iter()
-        .filter(|issue| !issue.is_ungated_inherited())
+        .filter(|finding| !finding.is_ungated_inherited())
         .collect();
-    let verdict = pr_comment_verdict(pr_comment_conclusion(command, issues, gate));
+    let verdict = pr_comment_verdict(pr_comment_conclusion(command, findings, gate));
     if active.is_empty() {
         verdict.to_owned()
     } else {
@@ -616,18 +612,22 @@ fn count_noun(count: usize, singular: &str, plural: &str) -> String {
 
 /// The compact layout: one row per section instead of one row per finding.
 #[expect(clippy::expect_used, reason = "formatting into String is infallible")]
-fn render_category_table(out: &mut String, groups: &[(&'static str, Vec<&CiIssue>)]) {
+fn render_category_table(out: &mut String, groups: &[(&'static str, Vec<&CiFinding>)]) {
     if groups.is_empty() {
         return;
     }
     out.push_str("| Section | Errors | Warnings |\n| --- | --: | --: |\n");
-    for (category, issues) in groups {
-        let errors = issues
+    for (category, findings) in groups {
+        let errors = findings
             .iter()
-            .filter(|issue| sticky_severity_label(issue) == "error")
+            .filter(|finding| sticky_severity_label(finding) == "error")
             .count();
-        writeln!(out, "| {category} | {errors} | {} |", issues.len() - errors)
-            .expect("write to string");
+        writeln!(
+            out,
+            "| {category} | {errors} | {} |",
+            findings.len() - errors
+        )
+        .expect("write to string");
     }
     out.push('\n');
 }
@@ -718,16 +718,16 @@ const CATEGORY_ORDER: [&str; 11] = [
 ];
 
 fn group_by_category<'a>(
-    issues: &[&'a CiIssue],
+    findings: &[&'a CiFinding],
     category_for_rule: &dyn Fn(&str) -> &'static str,
-) -> Vec<(&'static str, Vec<&'a CiIssue>)> {
-    let mut buckets: std::collections::BTreeMap<&'static str, Vec<&CiIssue>> =
+) -> Vec<(&'static str, Vec<&'a CiFinding>)> {
+    let mut buckets: std::collections::BTreeMap<&'static str, Vec<&CiFinding>> =
         std::collections::BTreeMap::new();
-    for &issue in issues {
-        let category = category_for_rule(&issue.rule_id);
-        buckets.entry(category).or_default().push(issue);
+    for &finding in findings {
+        let category = category_for_rule(&finding.rule_id);
+        buckets.entry(category).or_default().push(finding);
     }
-    let mut ordered: Vec<(&'static str, Vec<&CiIssue>)> = Vec::with_capacity(buckets.len());
+    let mut ordered: Vec<(&'static str, Vec<&CiFinding>)> = Vec::with_capacity(buckets.len());
     for category in CATEGORY_ORDER {
         if let Some(items) = buckets.remove(category) {
             ordered.push((category, items));
@@ -768,7 +768,7 @@ struct FindingsTable<'a> {
 #[expect(clippy::expect_used, reason = "formatting into String is infallible")]
 fn render_findings_table(
     out: &mut String,
-    issues: &[&CiIssue],
+    findings: &[&CiFinding],
     table: &FindingsTable<'_>,
     summary: &str,
 ) {
@@ -776,28 +776,28 @@ fn render_findings_table(
     writeln!(out, "<details{open}>\n<summary>{summary}</summary>\n").expect("write to string");
     out.push_str("| Severity | Rule | Location | Description |\n");
     out.push_str("| --- | --- | --- | --- |\n");
-    for issue in issues.iter().take(table.max) {
+    for finding in findings.iter().take(table.max) {
         let severity = if table.use_gate_severity {
-            sticky_severity_label(issue)
+            sticky_severity_label(finding)
         } else {
-            review_label_from_codeclimate(&issue.severity)
+            review_label_from_codeclimate(&finding.severity)
         };
         writeln!(
             out,
             "| {} | {} | {} | {} |",
             severity,
-            rule_link(&issue.rule_id, table.docs_url_for_rule),
-            markdown_table_code_span(&format!("{}:{}", issue.path, issue.line)),
-            markdown_table_prose(&issue.description),
+            rule_link(&finding.rule_id, table.docs_url_for_rule),
+            markdown_table_code_span(&format!("{}:{}", finding.path, finding.line)),
+            markdown_table_prose(&finding.description),
         )
         .expect("write to string");
     }
-    if issues.len() > table.max {
+    if findings.len() > table.max {
         writeln!(
             out,
             "\nThe table shows {} of {} findings. Run fallow locally to see each finding.",
             table.max,
-            issues.len(),
+            findings.len(),
         )
         .expect("write to string");
     }
@@ -813,14 +813,14 @@ fn rule_link(rule_id: &str, docs_url_for_rule: &dyn Fn(&str) -> Option<String>) 
     }
 }
 
-/// Human-readable report title for a fallow command name, e.g. `dupes` maps
+/// Human-readable report title for a fallow command name, e.g. `duplication` maps
 /// to "duplication report".
 #[must_use]
 pub fn command_title(command: &str) -> &'static str {
     match command {
         "dead-code" | "check" => "codebase report",
         "architecture" => "architecture report",
-        "dupes" => "duplication report",
+        "duplication" => "duplication report",
         "health" => "health report",
         "audit" => "audit report",
         "security" => "security report",
@@ -846,7 +846,7 @@ const fn changes_tab(provider: CiProvider) -> &'static str {
     }
 }
 
-/// Render a provider-specific review envelope from typed CI issues.
+/// Render a provider-specific review envelope from typed CI findings.
 #[must_use]
 pub fn render_review_envelope(
     input: &ReviewEnvelopeRenderInput<'_>,
@@ -892,7 +892,7 @@ fn render_review_envelope_with_id(
     conclusion: Option<ReviewCheckConclusion>,
     status_message: Option<&str>,
 ) -> ReviewEnvelopeRenderResult {
-    let grouped = group_review_issues_by_path_line(input.issues, input.max_comments);
+    let grouped = group_review_findings_by_path_line(input.findings, input.max_comments);
 
     let comments: Vec<ReviewComment> = grouped
         .groups
@@ -915,7 +915,7 @@ fn render_review_envelope_with_id(
         })
         .collect();
 
-    let conclusion = conclusion.unwrap_or_else(|| github_check_conclusion(input.issues));
+    let conclusion = conclusion.unwrap_or_else(|| github_check_conclusion(input.findings));
     let summary_text = review_summary_text(
         input.command,
         input.provider,
@@ -983,39 +983,39 @@ fn inline_comment_line(provider: CiProvider, count: usize) -> String {
     )
 }
 
-/// Review issues grouped per `(path, line)` for one-comment-per-location
+/// Review findings grouped per `(path, line)` for one-comment-per-location
 /// rendering.
 #[derive(Debug, PartialEq, Eq)]
-pub struct GroupedReviewIssues<'a> {
+pub struct GroupedReviewFindings<'a> {
     /// One group per distinct location, in input order.
-    pub groups: Vec<Vec<&'a CiIssue>>,
-    /// True when the group cap cut off remaining issues.
+    pub groups: Vec<Vec<&'a CiFinding>>,
+    /// True when the group cap cut off remaining findings.
     pub truncated: bool,
 }
 
-/// Group consecutive same-(path, line) issues. Input is already sorted by
+/// Group consecutive same-(path, line) findings. Input is already sorted by
 /// `(path, line, fingerprint)` so a single linear pass collects runs.
 #[must_use]
-pub fn group_review_issues_by_path_line(
-    issues: &[CiIssue],
+pub fn group_review_findings_by_path_line(
+    findings: &[CiFinding],
     max_groups: usize,
-) -> GroupedReviewIssues<'_> {
+) -> GroupedReviewFindings<'_> {
     if max_groups == 0 {
-        return GroupedReviewIssues {
+        return GroupedReviewFindings {
             groups: Vec::new(),
-            truncated: !issues.is_empty(),
+            truncated: !findings.is_empty(),
         };
     }
-    let mut groups: Vec<Vec<&CiIssue>> = Vec::with_capacity(max_groups.min(issues.len()));
-    let mut current: Vec<&CiIssue> = Vec::new();
+    let mut groups: Vec<Vec<&CiFinding>> = Vec::with_capacity(max_groups.min(findings.len()));
+    let mut current: Vec<&CiFinding> = Vec::new();
     let mut current_key: Option<(&str, u64)> = None;
-    for issue in issues {
-        let key = (issue.path.as_str(), issue.line);
+    for finding in findings {
+        let key = (finding.path.as_str(), finding.line);
         if Some(key) != current_key {
             if !current.is_empty() {
                 groups.push(std::mem::take(&mut current));
                 if groups.len() == max_groups {
-                    return GroupedReviewIssues {
+                    return GroupedReviewFindings {
                         groups,
                         truncated: true,
                     };
@@ -1023,12 +1023,12 @@ pub fn group_review_issues_by_path_line(
             }
             current_key = Some(key);
         }
-        current.push(issue);
+        current.push(finding);
     }
     if !current.is_empty() && groups.len() < max_groups {
         groups.push(current);
     }
-    GroupedReviewIssues {
+    GroupedReviewFindings {
         groups,
         truncated: false,
     }
@@ -1045,8 +1045,8 @@ fn review_comment_truncated(comment: &ReviewComment) -> bool {
 pub struct ReviewCommentRenderInput<'a, 'group> {
     /// CI provider whose comment shape to produce.
     pub provider: CiProvider,
-    /// Issues sharing the same `(path, line)`; the first is the representative.
-    pub group: &'a [&'group CiIssue],
+    /// Findings sharing the same `(path, line)`; the first is the representative.
+    pub group: &'a [&'group CiFinding],
     /// Required for GitLab positioned discussions; ignored for GitHub.
     pub gitlab_diff_refs: Option<&'a ReviewGitlabDiffRefs>,
     /// Diff index used to resolve renamed paths for GitLab positions.
@@ -1057,14 +1057,14 @@ pub struct ReviewCommentRenderInput<'a, 'group> {
     pub include_guidance: bool,
     /// Produces a provider-specific suggestion block for a finding, when one
     /// applies.
-    pub suggestion_block: &'a dyn Fn(CiProvider, &CiIssue) -> Option<String>,
+    pub suggestion_block: &'a dyn Fn(CiProvider, &CiFinding) -> Option<String>,
     /// Produces a guidance block for a finding, when one applies.
-    pub guidance_block: &'a dyn Fn(&CiIssue) -> Option<String>,
+    pub guidance_block: &'a dyn Fn(&CiFinding) -> Option<String>,
     /// Maps a rule id to the URL of its docs page, when the rule has one.
     pub docs_url_for_rule: &'a dyn Fn(&str) -> Option<String>,
 }
 
-/// Render one comment from a group of issues sharing the same `(path, line)`.
+/// Render one comment from a group of findings sharing the same `(path, line)`.
 #[must_use]
 pub fn render_review_comment_for_group(input: &ReviewCommentRenderInput<'_, '_>) -> ReviewComment {
     render_review_comment_for_group_with_id(input, None)
@@ -1076,7 +1076,7 @@ fn render_review_comment_for_group_with_id(
 ) -> ReviewComment {
     assert!(
         !input.group.is_empty(),
-        "group_review_issues_by_path_line never yields empty"
+        "group_review_findings_by_path_line never yields empty"
     );
     let representative = input.group[0];
     let fingerprint = if input.group.len() == 1 {
@@ -1085,7 +1085,6 @@ fn render_review_comment_for_group_with_id(
         let constituents: Vec<&str> = input.group.iter().map(|i| i.fingerprint.as_str()).collect();
         composite_fingerprint(&constituents)
     };
-    let legacy_fingerprint = group_legacy_fingerprint(input.group);
 
     let content = build_merged_comment_content(input);
     let marker_line = review_markers(&fingerprint, review_id);
@@ -1099,45 +1098,19 @@ fn render_review_comment_for_group_with_id(
         path_prefix: input.path_prefix,
         body,
         fingerprint,
-        legacy_fingerprint,
         truncated,
     })
-}
-
-/// The fingerprint an older Fallow release gave a comment for `group`, or
-/// `None` when no issue in the group has a legacy fingerprint.
-///
-/// A merged comment hashes the legacy fingerprint of each constituent, or its
-/// fingerprint when the constituent has no legacy value. This is the value
-/// that the older release wrote into the merged marker.
-fn group_legacy_fingerprint(group: &[&CiIssue]) -> Option<String> {
-    if group.iter().all(|issue| issue.legacy_fingerprint.is_none()) {
-        return None;
-    }
-    if let [issue] = group {
-        return issue.legacy_fingerprint.clone();
-    }
-    let constituents: Vec<&str> = group
-        .iter()
-        .map(|issue| {
-            issue
-                .legacy_fingerprint
-                .as_deref()
-                .unwrap_or(issue.fingerprint.as_str())
-        })
-        .collect();
-    Some(composite_fingerprint(&constituents))
 }
 
 #[expect(clippy::expect_used, reason = "formatting into String is infallible")]
 fn build_merged_comment_content(input: &ReviewCommentRenderInput<'_, '_>) -> String {
     let mut content = String::new();
-    for (index, issue) in input.group.iter().enumerate() {
-        let label = review_label_from_codeclimate(&issue.severity);
+    for (index, finding) in input.group.iter().enumerate() {
+        let label = review_label_from_codeclimate(&finding.severity);
         if index > 0 {
             content.push_str("\n\n");
         }
-        let audit_label = issue
+        let audit_label = finding
             .audit
             .map(|audit| format!(" ({})", audit.label()))
             .unwrap_or_default();
@@ -1146,13 +1119,13 @@ fn build_merged_comment_content(input: &ReviewCommentRenderInput<'_, '_>) -> Str
             "**{}**{} {}: {}",
             label,
             audit_label,
-            rule_link(&issue.rule_id, input.docs_url_for_rule),
-            markdown_table_prose(&issue.description)
+            rule_link(&finding.rule_id, input.docs_url_for_rule),
+            markdown_table_prose(&finding.description)
         )
         .expect("write to String is infallible");
-        if !issue.other_locations.is_empty() {
+        if !finding.other_locations.is_empty() {
             content.push_str("\n\nAlso in: ");
-            let locations = issue
+            let locations = finding
                 .other_locations
                 .iter()
                 .map(|location| {
@@ -1163,11 +1136,11 @@ fn build_merged_comment_content(input: &ReviewCommentRenderInput<'_, '_>) -> Str
                 .join(", ");
             content.push_str(&locations);
         }
-        if let Some(suggestion) = (input.suggestion_block)(input.provider, issue) {
+        if let Some(suggestion) = (input.suggestion_block)(input.provider, finding) {
             content.push_str(&suggestion);
         }
         if input.include_guidance
-            && let Some(guidance) = (input.guidance_block)(issue)
+            && let Some(guidance) = (input.guidance_block)(finding)
         {
             content.push_str(&guidance);
         }
@@ -1177,13 +1150,12 @@ fn build_merged_comment_content(input: &ReviewCommentRenderInput<'_, '_>) -> Str
 
 struct ReviewCommentInput<'a> {
     provider: CiProvider,
-    representative: &'a CiIssue,
+    representative: &'a CiFinding,
     gitlab_diff_refs: Option<&'a ReviewGitlabDiffRefs>,
     diff_index: Option<&'a DiffIndex>,
     path_prefix: &'a str,
     body: String,
     fingerprint: String,
-    legacy_fingerprint: Option<String>,
     truncated: bool,
 }
 
@@ -1196,7 +1168,6 @@ fn build_review_comment(input: ReviewCommentInput<'_>) -> ReviewComment {
         path_prefix,
         body,
         fingerprint,
-        legacy_fingerprint,
         truncated,
     } = input;
     match provider {
@@ -1206,7 +1177,6 @@ fn build_review_comment(input: ReviewCommentInput<'_>) -> ReviewComment {
             side: GitHubReviewSide::Right,
             body,
             fingerprint,
-            legacy_fingerprint,
             truncated,
         }),
         CiProvider::Gitlab => {
@@ -1230,7 +1200,6 @@ fn build_review_comment(input: ReviewCommentInput<'_>) -> ReviewComment {
                 body,
                 position,
                 fingerprint,
-                legacy_fingerprint,
                 truncated,
             })
         }
@@ -1282,11 +1251,11 @@ pub const fn review_label_from_codeclimate(severity_name: &str) -> &'static str 
     }
 }
 
-fn issue_conclusion(issue: &CiIssue) -> Option<ReviewCheckConclusion> {
-    if issue.is_ungated_inherited() {
+fn finding_conclusion(finding: &CiFinding) -> Option<ReviewCheckConclusion> {
+    if finding.is_ungated_inherited() {
         return None;
     }
-    match issue.audit.and_then(|audit| audit.gate) {
+    match finding.audit.and_then(|audit| audit.gate) {
         Some(
             crate::AuditReviewGate::NotGatedWorsenedWarn
             | crate::AuditReviewGate::NotGatedWorsenedOff
@@ -1294,7 +1263,7 @@ fn issue_conclusion(issue: &CiIssue) -> Option<ReviewCheckConclusion> {
         ) => Some(ReviewCheckConclusion::Neutral),
         Some(crate::AuditReviewGate::NotGatedNewOnly) => None,
         None | Some(crate::AuditReviewGate::Gated) => Some(
-            if matches!(issue.severity.as_str(), "major" | "critical" | "blocker") {
+            if matches!(finding.severity.as_str(), "major" | "critical" | "blocker") {
                 ReviewCheckConclusion::Failure
             } else {
                 ReviewCheckConclusion::Neutral
@@ -1307,10 +1276,10 @@ fn issue_conclusion(issue: &CiIssue) -> Option<ReviewCheckConclusion> {
 /// finding is major or above, `Success` when none affect the gate, `Neutral`
 /// otherwise.
 #[must_use]
-pub fn github_check_conclusion(issues: &[CiIssue]) -> ReviewCheckConclusion {
+pub fn github_check_conclusion(findings: &[CiFinding]) -> ReviewCheckConclusion {
     let mut conclusion = ReviewCheckConclusion::Success;
-    for issue in issues {
-        if let Some(next) = issue_conclusion(issue) {
+    for finding in findings {
+        if let Some(next) = finding_conclusion(finding) {
             conclusion = most_severe_conclusion(conclusion, Some(next));
         }
     }
@@ -1355,7 +1324,7 @@ fn build_review_envelope_output(
 }
 
 fn review_markers(fingerprint: &str, review_id: Option<&ReviewId>) -> String {
-    let fingerprint = format!("\n\n{MARKER_PREFIX_V3}{fingerprint}{MARKER_SUFFIX_V3}");
+    let fingerprint = format!("\n\n{MARKER_PREFIX_V4}{fingerprint}{MARKER_SUFFIX_V4}");
     match review_id {
         Some(review_id) => format!("{fingerprint}\n{}", review_id_marker(review_id)),
         None => fingerprint,

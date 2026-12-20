@@ -4,7 +4,7 @@ use super::*;
 
 #[expect(
     clippy::too_many_lines,
-    reason = "a flat data table of 14 per-kind row templates ported 1:1 from summary-check.jq; splitting would obscure the correspondence"
+    reason = "keep the row templates in the order of the summary sections"
 )]
 pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
     vec![
@@ -184,7 +184,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
         SectionSpec {
             name: "Stale suppressions",
             key: "stale_suppressions",
-            header: "Suppression comments or JSDoc tags that no longer match any active issue.\n\n| File | Line | Description |\n|------|-----:|-------------|\n",
+            header: "Suppression comments or JSDoc tags that no longer match any active finding.\n\n| File | Line | Description |\n|------|-----:|-------------|\n",
             row: |it| {
                 format!(
                     "| {} | {} | {} |",

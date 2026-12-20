@@ -132,17 +132,11 @@ fn builtin_modules_not_reported_as_unlisted() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "node:fs".to_string(),
-                imported_name: ImportedName::Named("readFile".to_string()),
-                local_name: "readFile".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 25),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("node:fs".to_string(), "readFile".to_string()).with_spans(
+                oxc_span::Span::new(0, 25),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::NpmPackage("node:fs".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -201,17 +195,12 @@ fn virtual_modules_not_reported_as_unlisted() {
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "virtual:pwa-register".to_string(),
-                imported_name: ImportedName::Named("register".to_string()),
-                local_name: "register".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 30),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("virtual:pwa-register".to_string(), "register".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 30),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
             target: ResolveResult::NpmPackage("virtual:pwa-register".to_string()),
         }],
         resolved_dynamic_imports: vec![],
@@ -306,17 +295,16 @@ fn undeclared_workspace_commonjs_require_retains_import_site() {
         file_id: FileId(0),
         path: source_path.clone(),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "@myorg/utils".to_string(),
-                imported_name: ImportedName::Namespace,
-                local_name: "utils".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(42, 73),
-                source_span: oxc_span::Span::new(64, 76),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "@myorg/utils".to_string(),
+                ImportedName::Namespace,
+                "utils".to_string(),
+            )
+            .with_spans(
+                oxc_span::Span::new(42, 73),
+                oxc_span::Span::new(64, 76),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::CommonJsInternalPackageModule {
                 file_id: FileId(1),
                 package_name: "@myorg/utils".to_string(),
@@ -465,17 +453,11 @@ fn unlisted_dep_detected_across_multiple_files() {
             exports: vec![].into(),
             re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "unlisted-pkg".to_string(),
-                    imported_name: ImportedName::Named("foo".to_string()),
-                    local_name: "foo".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("unlisted-pkg".to_string(), "foo".to_string()).with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("unlisted-pkg".to_string()),
             }],
             resolved_dynamic_imports: vec![],
@@ -502,17 +484,11 @@ fn unlisted_dep_detected_across_multiple_files() {
             exports: vec![].into(),
             re_exports: vec![],
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "unlisted-pkg".to_string(),
-                    imported_name: ImportedName::Named("bar".to_string()),
-                    local_name: "bar".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 20),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("unlisted-pkg".to_string(), "bar".to_string()).with_spans(
+                    oxc_span::Span::new(0, 20),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("unlisted-pkg".to_string()),
             }],
             resolved_dynamic_imports: vec![],
@@ -576,17 +552,16 @@ fn dynamic_import_unlisted_dep_has_import_site() {
         re_exports: vec![],
         resolved_imports: vec![],
         resolved_dynamic_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "unlisted-pkg".to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(14, 40),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "unlisted-pkg".to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                oxc_span::Span::new(14, 40),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::NpmPackage("unlisted-pkg".to_string()),
         }],
         resolved_dynamic_patterns: vec![],
@@ -1187,17 +1162,13 @@ fn build_workspace_case(spec: &WorkspaceCaseSpec<'_>, is_type_only: bool) -> Wor
         exports: vec![].into(),
         re_exports: vec![],
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: package_name.to_string(),
-                imported_name: ImportedName::Named("value".to_string()),
-                local_name: "value".to_string(),
-                is_type_only,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 35),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named(package_name.to_string(), "value".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 35),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(is_type_only),
             target: ResolveResult::NpmPackage(package_name.to_string()),
         }],
         resolved_dynamic_imports: vec![],

@@ -2,17 +2,20 @@
 //! `programmatic_stable` benches share, so that both suites measure the
 //! same workspace fixture.
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_api::{
-    AnalysisOptions, CombinedOptions, ComplexityOptions, DuplicationMode, DuplicationOptions,
-    EditorAnalysisSession, run_combined,
+use fallow_config::DetectionMode as DuplicationMode;
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::{
+    CombinedOptions, ComplexityOptions, DuplicationOptions, run_combined,
 };
 use fallow_extract::{
     cache::{CacheStore, module_to_cached},
     parse_single_file,
 };
+use fallow_lsp::editor::EditorAnalysisSession;
 use fallow_types::discover::{DiscoveredFile, FileId};
 use tempfile::TempDir;
 
@@ -203,13 +206,11 @@ pub fn create_warm_hash_workspace_project() -> ExtractCacheInput {
         let cached = module_to_cached(
             &module,
             fallow_types::source_fingerprint::SourceFingerprint::new(1, 1),
-            fallow_extract::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true,
-            },
+            fallow_types::flag_set!(fallow_extract::ParseNeeds {
+                FLAGS: true,
+                COMPONENT_CONTRACTS: true,
+                SECURITY: true,
+            }),
         );
         cache.insert(&file.path, cached);
     }
@@ -223,16 +224,18 @@ pub fn create_warm_hash_workspace_project() -> ExtractCacheInput {
 
 pub fn run_programmatic_combined_session(input: &CommandInput) {
     let duplication = DuplicationOptions {
-        mode: Some(DuplicationMode::Mild),
+        mode: Some(DuplicationMode::Exact),
         min_tokens: Some(35),
         min_lines: Some(5),
         min_occurrences: Some(2),
         ..DuplicationOptions::default()
     };
     let health = ComplexityOptions {
-        complexity: true,
-        file_scores: true,
-        score: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            SCORE: true,
+        }),
         ..ComplexityOptions::default()
     };
 

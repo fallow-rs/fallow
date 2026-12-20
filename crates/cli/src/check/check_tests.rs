@@ -47,7 +47,7 @@ fn type_aware_override_precedence_is_cli_then_scoped_config_then_config() {
                 config_override: scoped,
                 projects: &[],
                 require: None,
-                issue_filters_active: false,
+                finding_filters_active: false,
             },
             &mut config,
         )
@@ -62,7 +62,7 @@ fn type_aware_override_precedence_is_cli_then_scoped_config_then_config() {
 /// Every command that decides type-aware analysis through
 /// `apply_type_aware_overrides_from` (check, watch, fix, inspect) gets the
 /// rule default of a type-aware run. Only a run whose filter flags select the
-/// reported issue types keeps the rule off.
+/// reported rules keeps the rule off.
 #[test]
 fn the_type_aware_decision_applies_the_private_type_leak_default() {
     for (enabled, filters, expected) in [
@@ -77,7 +77,7 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
             fallow_config::OutputFormat::Json,
             &TypeAwareRequest {
                 enabled,
-                issue_filters_active: filters,
+                finding_filters_active: filters,
                 ..TypeAwareRequest::default()
             },
             &mut config,
@@ -92,73 +92,22 @@ fn the_type_aware_decision_applies_the_private_type_leak_default() {
 
 #[test]
 fn dependency_findings_are_reported_without_filters_or_with_a_dependency_filter() {
-    assert!(no_filters().reports_dependency_findings());
+    let reports =
+        |filters: &FindingFilters| filters.selection.selected().reports_dependency_findings();
+    assert!(reports(&no_filters()));
     let mut files_only = no_filters();
-    files_only.unused_files = true;
-    assert!(!files_only.reports_dependency_findings());
+    files_only.enable(Selector::UnusedFiles);
+    assert!(!reports(&files_only));
     let mut unlisted = files_only;
-    unlisted.unlisted_deps = true;
-    assert!(unlisted.reports_dependency_findings());
+    unlisted.enable(Selector::UnlistedDeps);
+    assert!(reports(&unlisted));
     let mut unused = no_filters();
-    unused.unused_deps = true;
-    assert!(unused.reports_dependency_findings());
+    unused.enable(Selector::UnusedDeps);
+    assert!(reports(&unused));
 }
 
-fn no_filters() -> IssueFilters {
-    IssueFilters {
-        shared_state: false,
-        unused_files: false,
-        unused_exports: false,
-        unused_deps: false,
-        unused_types: false,
-        private_type_leaks: false,
-        deprecated_exports_in_use: false,
-        unused_enum_members: false,
-        unused_class_members: false,
-        unused_namespace_members: false,
-        unused_protected_class_members: false,
-        namespace_escapes: false,
-        test_only_exports: false,
-        low_signal_tests: false,
-        unused_store_members: false,
-        unprovided_injects: false,
-        unrendered_components: false,
-        unused_component_props: false,
-        absent_component_props: false,
-        constant_parameters: false,
-        unused_component_emits: false,
-        unused_component_inputs: false,
-        unused_component_outputs: false,
-        unused_svelte_events: false,
-        unused_effect_layers: false,
-        unused_tagged_errors: false,
-        unproduced_catch_tags: false,
-        unused_server_actions: false,
-        unused_load_data_keys: false,
-        unresolved_imports: false,
-        unlisted_deps: false,
-        duplicate_exports: false,
-        duplicate_export_aliases: false,
-        unlisted_binaries: false,
-        circular_deps: false,
-        re_export_cycles: false,
-        package_cycles: false,
-        boundary_violations: false,
-        policy_violations: false,
-        stale_suppressions: false,
-        unused_catalog_entries: false,
-        empty_catalog_groups: false,
-        unresolved_catalog_references: false,
-        unused_dependency_overrides: false,
-        misconfigured_dependency_overrides: false,
-        invalid_client_exports: false,
-        mixed_client_server_barrels: false,
-        misplaced_directives: false,
-        route_collisions: false,
-        dynamic_segment_name_conflicts: false,
-        architecture_selection: ArchitectureSelection::All,
-        rule_selection: crate::rule_selection::RuleSelection::Flags,
-    }
+fn no_filters() -> FindingFilters {
+    FindingFilters::default()
 }
 
 #[test]
@@ -210,29 +159,29 @@ fn private_type_leaks_filter_opts_in_off_by_default_rule() {
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
 
     let mut filters = no_filters();
-    filters.private_type_leaks = true;
+    filters.enable(Selector::PrivateTypeLeaks);
     filters.activate_explicit_opt_ins(&mut rules);
 
     assert_eq!(rules.private_type_leaks, fallow_config::Severity::Warn);
 }
 
 #[test]
-fn deprecated_exports_filter_opts_in_off_by_default_rule() {
-    let mut rules = fallow_config::RulesConfig::default();
-    assert_eq!(
-        rules.deprecated_exports_in_use,
-        fallow_config::Severity::Off
-    );
-
+fn deprecated_exports_selection_respects_the_configured_severity() {
     let mut filters = no_filters();
-    filters.deprecated_exports_in_use = true;
-    filters.activate_explicit_opt_ins(&mut rules);
+    filters.enable(Selector::DeprecatedExportsInUse);
 
-    assert_eq!(
-        rules.deprecated_exports_in_use,
-        fallow_config::Severity::Warn
-    );
-    assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
+    for (json, expected) in [
+        ("{}", fallow_config::Severity::Warn),
+        (
+            r#"{"rules":{"deprecated-export-in-use":"off"}}"#,
+            fallow_config::Severity::Off,
+        ),
+    ] {
+        let mut rules = load_and_resolve_config_file(json).rules;
+        filters.activate_explicit_opt_ins(&mut rules);
+        assert_eq!(rules.deprecated_exports_in_use, expected, "{json}");
+        assert_eq!(rules.private_type_leaks, fallow_config::Severity::Off);
+    }
 }
 
 fn load_and_resolve_config_file(json: &str) -> ResolvedConfig {
@@ -254,7 +203,7 @@ fn load_and_resolve_config_file(json: &str) -> ResolvedConfig {
 #[test]
 fn loaded_explicit_private_type_leaks_off_survives_resolve_and_type_aware_default() {
     let mut config = load_and_resolve_config_file(
-        r#"{"typeAware": {"enabled": true}, "rules": {"private-type-leaks": "off"}}"#,
+        r#"{"typeAware": {"enabled": true}, "rules": {"private-type-leak": "off"}}"#,
     );
     assert!(config.type_aware.enabled);
     assert!(config.rules.private_type_leaks_configured);
@@ -402,15 +351,13 @@ fn save_baseline_writes_trailing_newline() {
         &BaselineIo {
             save_path: Some(&baseline_path),
             load_path: None,
-            load_flag: "--baseline",
-            bare_run: false,
             command: "dead-code",
             config: &resolved_config(false),
             quiet: true,
             output: OutputFormat::Json,
             analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity::default(),
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
-            filters: &IssueFilters::default(),
+            filters: &FindingFilters::default(),
             selectors: &[],
             production: &fallow_types::sourced::Sourced::new(
                 false,
@@ -432,33 +379,27 @@ fn no_filters_means_none_active() {
 }
 
 #[test]
-fn every_registry_filter_flag_registers_as_active() {
-    for flag in fallow_types::issue_meta::DEAD_CODE_FILTER_FLAGS.iter() {
-        let mut f = no_filters();
-        assert!(
-            f.enable_cli_filter_flag(flag),
-            "registry filter flag {flag} has no CLI IssueFilters mapping"
-        );
-        assert!(
-            f.any_active(),
-            "registry filter flag {flag} stayed inactive"
-        );
+fn every_dead_code_rule_or_group_registers_as_active() {
+    for (name, rules) in fallow_types::rules::RuleSurface::DeadCode.names() {
+        let filters = FindingFilters::from_names(&[name]);
+        assert!(filters.any_active(), "{name}");
+        assert_eq!(filters.selection.explicit(), rules, "{name}");
     }
 }
 
 #[test]
 fn apply_no_active_filters_preserves_all_results() {
     let mut results = make_results();
-    let original_total = results.total_issues();
+    let original_total = results.total_findings();
     no_filters().apply(&mut results);
-    assert_eq!(results.total_issues(), original_total);
+    assert_eq!(results.total_findings(), original_total);
 }
 
 #[test]
 fn apply_unused_files_filter_keeps_only_unused_files() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.unused_files = true;
+    f.enable(Selector::UnusedFiles);
     f.apply(&mut results);
 
     assert_eq!(results.unused_files.len(), 1);
@@ -475,15 +416,15 @@ fn apply_unused_files_filter_keeps_only_unused_files() {
 }
 
 #[test]
-fn apply_unused_deps_filter_keeps_both_dep_types() {
+fn unused_deps_excludes_used_packages() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.unused_deps = true;
+    f.enable(Selector::UnusedDeps);
     f.apply(&mut results);
 
     assert_eq!(results.unused_dependencies.len(), 1);
     assert_eq!(results.unused_dev_dependencies.len(), 1);
-    assert_eq!(results.test_only_dependencies.len(), 1);
+    assert!(results.test_only_dependencies.is_empty());
     assert!(results.unused_files.is_empty());
     assert!(results.unused_exports.is_empty());
 }
@@ -492,8 +433,8 @@ fn apply_unused_deps_filter_keeps_both_dep_types() {
 fn apply_multiple_filters_keeps_selected_types() {
     let mut results = make_results();
     let mut f = no_filters();
-    f.unused_files = true;
-    f.unresolved_imports = true;
+    f.enable(Selector::UnusedFiles);
+    f.enable(Selector::UnresolvedImports);
     f.apply(&mut results);
 
     assert_eq!(results.unused_files.len(), 1);
@@ -522,7 +463,7 @@ fn apply_circular_deps_filter_keeps_only_circular_deps() {
         ),
     );
     let mut f = no_filters();
-    f.circular_deps = true;
+    f.enable(Selector::CircularDeps);
     f.apply(&mut results);
 
     assert_eq!(results.circular_dependencies.len(), 1);
@@ -590,7 +531,7 @@ fn apply_boundary_violations_filter() {
         ),
     );
     let mut f = no_filters();
-    f.boundary_violations = true;
+    f.enable(Selector::BoundaryViolations);
     f.apply(&mut results);
 
     assert_eq!(results.boundary_violations.len(), 1);
@@ -635,63 +576,15 @@ fn apply_all_filter_types_simultaneously() {
         ),
     );
 
-    let f = IssueFilters {
-        shared_state: false,
-        unused_files: true,
-        unused_exports: true,
-        unused_deps: true,
-        unused_types: true,
-        private_type_leaks: true,
-        deprecated_exports_in_use: true,
-        unused_enum_members: true,
-        unused_class_members: true,
-        unused_namespace_members: true,
-        unused_protected_class_members: true,
-        namespace_escapes: true,
-        test_only_exports: true,
-        low_signal_tests: true,
-        unused_store_members: true,
-        unprovided_injects: true,
-        unrendered_components: true,
-        unused_component_props: true,
-        absent_component_props: true,
-        constant_parameters: true,
-        unused_component_emits: true,
-        unused_component_inputs: true,
-        unused_component_outputs: true,
-        unused_svelte_events: true,
-        unused_effect_layers: true,
-        unused_tagged_errors: true,
-        unproduced_catch_tags: true,
-        unused_server_actions: true,
-        unused_load_data_keys: true,
-        unresolved_imports: true,
-        unlisted_deps: true,
-        duplicate_exports: true,
-        duplicate_export_aliases: true,
-        unlisted_binaries: false,
-        circular_deps: true,
-        re_export_cycles: true,
-        package_cycles: true,
-        boundary_violations: true,
-        policy_violations: true,
-        stale_suppressions: true,
-        unused_catalog_entries: true,
-        empty_catalog_groups: true,
-        unresolved_catalog_references: true,
-        unused_dependency_overrides: true,
-        misconfigured_dependency_overrides: true,
-        invalid_client_exports: true,
-        mixed_client_server_barrels: true,
-        misplaced_directives: true,
-        route_collisions: true,
-        dynamic_segment_name_conflicts: true,
-        architecture_selection: ArchitectureSelection::All,
-        rule_selection: crate::rule_selection::RuleSelection::Flags,
+    let f = FindingFilters {
+        selection: fallow_types::finding_filter_set::Selection::Only(
+            fallow_types::finding_filter_set::Selection::Default.selected(),
+        ),
+        ..FindingFilters::default()
     };
-    let total_before = results.total_issues();
+    let total_before = results.total_findings();
     f.apply(&mut results);
-    assert_eq!(results.total_issues(), total_before);
+    assert_eq!(results.total_findings(), total_before);
 }
 
 #[test]
@@ -721,7 +614,7 @@ fn apply_unused_deps_clears_optional_and_type_only() {
     );
 
     let mut f = no_filters();
-    f.unused_exports = true; // Only keep unused exports
+    f.enable(Selector::UnusedExports); // Only keep unused exports
     f.apply(&mut results);
 
     assert!(results.unused_dependencies.is_empty());
@@ -751,8 +644,15 @@ fn type_aware_summary_names_the_constant_parameter_evidence() {
 #[test]
 fn check_shares_parsed_modules_with_health() {
     let check = include_str!("mod.rs");
+    let pipeline = include_str!("../../../engine/src/programmatic/runtime/dead_code_pipeline.rs");
+    let runner = include_str!("../../../engine/src/programmatic/runtime/dead_code.rs");
     assert!(
-        check.contains(".analyze_dead_code_with_shared_artifacts(true, true)")
+        check.contains("DeadCodeRetention::Health")
+            && check.contains("programmatic::DeadCodePipeline {")
+            && check.contains("programmatic::SessionDeadCode {")
+            && pipeline.contains("run_dead_code(request)")
+            && runner.contains(".analyze_dead_code_with_shared_artifacts(true, true)")
+            && !runner.contains(".analyze_dead_code_with_artifacts(true, true)")
             && !check.contains(".analyze_dead_code_with_artifacts(true, true)"),
         "check must hand the parsed modules of the session to health without a copy: an owned \
          copy holds every module twice and raises the peak memory of a combined run"

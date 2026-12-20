@@ -165,7 +165,7 @@ pub(super) fn collect(
             ))
         })
         .collect();
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.seam
             .importer
             .cmp(&b.seam.importer)
@@ -265,7 +265,7 @@ fn source_has_effect(source: &str) -> bool {
         || NODE_IO_MODULES.iter().any(|module| {
             names_specifier(source, module) || names_specifier(source, &format!("node:{module}"))
         })
-        || crate::mutation::DATABASE_PACKAGES
+        || crate::runner_entry::DATABASE_PACKAGES
             .iter()
             .chain(EFFECT_PACKAGES.iter())
             .any(|package| names_specifier(source, package))

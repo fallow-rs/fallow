@@ -2,7 +2,7 @@
 //!
 //! A documentation generator reads this one JSON document to write a page per
 //! command, the option tables, the exit code and environment variable tables
-//! and a page per issue type. Every value comes from the live clap `Command`
+//! and a page per rule. Every value comes from the live clap `Command`
 //! tree, the root `--help` command groups, the exit code constants, the
 //! environment variable registry, the explain registry and the MCP manifest,
 //! so the document cannot drift from the binary.
@@ -13,20 +13,35 @@ use serde_json::{Value, json};
 
 use super::environment::ENVIRONMENT_VARIABLES;
 use super::exit_code_table::{EXIT_CODES, command_exit_codes, exit_code_json};
-use super::issue_labels::display_label;
+use super::finding_labels::display_label;
 use crate::cli_format::Format;
 use crate::explain::{rule_by_token, rule_has_guide};
 
 /// The version of the document shape. A change that removes or renames a
 /// field raises it. A new field does not.
-pub const CLI_REFERENCE_SCHEMA_VERSION: u32 = 1;
+pub const CLI_REFERENCE_SCHEMA_VERSION: u32 = 2;
 
 /// The arguments of `fallow schema`.
 #[derive(Debug, Clone, Copy, Default, clap::Args)]
 pub struct SchemaArgs {
-    /// Print the full CLI reference as JSON instead of the capability manifest. Includes all commands, subcommands, options, exit codes, environment variables, output formats, and issue type explanations.
+    #[command(subcommand)]
+    pub target: Option<SchemaTarget>,
+
+    /// Print the full CLI reference as JSON instead of the capability manifest. Includes all commands, subcommands, options, exit codes, environment variables, output formats, and rule explanations.
     #[arg(long)]
     pub cli_reference: bool,
+}
+
+#[derive(Debug, Clone, Copy, clap::Subcommand)]
+pub enum SchemaTarget {
+    /// Print the JSON Schema for Fallow config files.
+    Config,
+    /// Print the JSON Schema for external plugins.
+    Plugin,
+    /// Print the rule registry with configuration and reporting metadata.
+    Rules,
+    /// Print the JSON Schema for rule packs.
+    RulePack,
 }
 
 /// The `help` subcommand that clap adds to each command with subcommands.
@@ -39,7 +54,7 @@ const AUTO_HELP_COMMAND: &str = "help";
 /// whose heading ends in `...`, is skipped.
 fn help_groups(cmd: &Command) -> Vec<(String, Vec<String>)> {
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    for line in crate::cli_args::TOP_LEVEL_AFTER_LONG_HELP.lines() {
+    for line in crate::ext_dispatch::long_help().lines() {
         if !line.starts_with(' ') && line.ends_with(':') {
             groups.push((line.trim_end_matches(':').to_string(), Vec::new()));
             continue;
@@ -198,7 +213,7 @@ fn is_multiple(arg: &Arg) -> bool {
 /// The `--x` flag that a `--no-x` flag turns off, or the `--no-x` flag that
 /// turns `--x` off, when the command has both. Both flags take no value and
 /// have the same scope: a command option never pairs with a global option,
-/// so `rule-pack init --no-config` does not negate the global `--config <PATH>`.
+/// so `config rule-pack init --no-config` does not negate the global `--config <PATH>`.
 fn negation_pair(cmd: &Command, arg: &Arg) -> (Value, Value) {
     let Some(long) = arg.get_long().filter(|_| !arg.get_action().takes_values()) else {
         return (Value::Null, Value::Null);
@@ -382,7 +397,10 @@ fn top_level_commands(cmd: &Command) -> Vec<Value> {
         }
     }
     for sub in cmd.get_subcommands() {
-        if sub.get_name() == AUTO_HELP_COMMAND || listed.contains(&sub.get_name()) {
+        if sub.is_hide_set()
+            || sub.get_name() == AUTO_HELP_COMMAND
+            || listed.contains(&sub.get_name())
+        {
             continue;
         }
         commands.push(command_json(sub, sub.get_name(), None));
@@ -420,14 +438,12 @@ fn environment_variables() -> Vec<Value> {
 
 /// The registry rows of `fallow schema`, each with the text that
 /// `fallow explain <id> --format json` prints and a sentence-case
-/// `display_label`. `example` and `how_to_fix` are null when the issue type
+/// `display_label`. `example` and `how_to_fix` are null when the rule
 /// has no guide of its own. `example_files` and `example_base_files` are
-/// empty when the issue type has no example project.
-fn issue_types() -> Vec<Value> {
-    let Value::Array(rows) = super::issue_types_schema() else {
-        return Vec::new();
-    };
-    rows.into_iter()
+/// empty when the rule has no example project.
+fn rules() -> Vec<Value> {
+    super::rules_schema()
+        .into_iter()
         .map(|mut row| {
             row["explanation"] = row["rule_id"]
                 .as_str()
@@ -441,7 +457,7 @@ fn issue_types() -> Vec<Value> {
 fn explanation_json(rule_id: &str) -> Value {
     let (Some(rule), Ok(output)) = (
         rule_by_token(rule_id),
-        fallow_api::explain_issue_type(rule_id),
+        fallow_output::explain::explain_rule(rule_id),
     ) else {
         return Value::Null;
     };
@@ -469,6 +485,7 @@ pub fn build_cli_reference(cmd: &Command) -> Value {
         .map(|arg| global_option_json(&root, arg))
         .collect();
     json!({
+        "protocol_version": fallow_output::wire::REPORT_PROTOCOL_VERSION,
         "schema_version": CLI_REFERENCE_SCHEMA_VERSION,
         "name": root.get_name(),
         "version": env!("CARGO_PKG_VERSION"),
@@ -484,9 +501,10 @@ pub fn build_cli_reference(cmd: &Command) -> Value {
         "exit_codes": EXIT_CODES.iter().map(exit_code_json).collect::<Vec<_>>(),
         "environment_variables": environment_variables(),
         "output_formats": output_formats(),
-        "issue_types": issue_types(),
+        "rules": rules(),
         "mcp_tools": MCP_TOOLS.iter().map(McpToolInfo::to_json).collect::<Vec<_>>(),
         "mcp_resources": MCP_RESOURCES.iter().map(McpResourceInfo::to_json).collect::<Vec<_>>(),
+        "type_aware": {"enabled": false, "version": null},
     })
 }
 

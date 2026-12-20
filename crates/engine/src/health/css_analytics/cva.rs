@@ -1,4 +1,5 @@
 use super::*;
+use fallow_types::sort_rows;
 
 pub(super) fn finalize_cva_duplicate_variant_blocks(
     blocks: rustc_hash::FxHashMap<String, Vec<fallow_output::CssBlockOccurrence>>,
@@ -9,7 +10,9 @@ pub(super) fn finalize_cva_duplicate_variant_blocks(
             if occurrences.len() < 2 {
                 return None;
             }
-            occurrences.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+            sort_rows(&mut occurrences, |a, b| {
+                a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line))
+            });
             let occurrence_count = saturate_len(occurrences.len());
             Some(fallow_output::CvaDuplicateVariantBlock {
                 value,
@@ -21,7 +24,7 @@ pub(super) fn finalize_cva_duplicate_variant_blocks(
             })
         })
         .collect();
-    out.sort_by(|a, b| {
+    sort_rows(&mut out, |a, b| {
         b.occurrence_count
             .cmp(&a.occurrence_count)
             .then_with(|| {
@@ -41,7 +44,7 @@ pub(super) fn finalize_cva_duplicate_variant_blocks(
 }
 
 pub(super) fn sort_cva_variant_token_drifts(out: &mut [fallow_output::CvaVariantTokenDrift]) {
-    out.sort_by(|a, b| {
+    sort_rows(out, |a, b| {
         a.path
             .cmp(&b.path)
             .then_with(|| a.line.cmp(&b.line))

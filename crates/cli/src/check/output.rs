@@ -1,13 +1,14 @@
-use std::io::{BufWriter, Write};
+use crate::check::CheckFlags;
+use std::io::BufWriter;
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig};
 use fallow_engine::module_graph::RetainedModuleGraph;
+use fallow_output::SymbolReport;
 use fallow_types::discover::DiscoveredFile;
 use rustc_hash::FxHashSet;
 
 use super::TraceOptions;
-use crate::exit_codes::exit_gate_failed;
 use crate::{error::emit_input_error, report};
 
 /// What the plugin run knows beyond the graph, which a file or dependency trace
@@ -61,10 +62,16 @@ pub(super) fn handle_type_aware_trace_output(
     config: &ResolvedConfig,
     trace_provenance: &fallow_engine::trace::TraceProvenance,
 ) -> Option<ExitCode> {
-    let (trace_opts, explain, json_style) = (opts.trace_opts, opts.explain, opts.json_style);
+    let (trace_opts, explain, json_style) = (
+        opts.trace_opts,
+        opts.flags.contains(CheckFlags::EXPLAIN),
+        opts.json_style,
+    );
     if !config.type_aware.enabled {
         return None;
     }
+    let print =
+        |report: SymbolReport<'_>| report::print_symbol_report(report, config, explain, json_style);
     let projects = config
         .type_aware
         .projects
@@ -94,7 +101,7 @@ pub(super) fn handle_type_aware_trace_output(
                     config.output,
                 ));
             };
-            match fallow_api::trace_type_aware_symbol(&config.root, &projects, symbol) {
+            match fallow_type_aware::run_type_aware_symbol_trace(&config.root, &projects, symbol) {
                 Ok(mut semantic) => {
                     fallow_engine::trace::reconcile_semantic_trace_reachability(
                         graph,
@@ -102,16 +109,13 @@ pub(super) fn handle_type_aware_trace_output(
                         trace.file_reachable,
                         &mut semantic,
                     );
-                    let exit =
-                        semantic_completeness_exit(config.type_aware.require, semantic.status);
                     trace.semantic = Some(semantic);
                     fallow_engine::trace::credit_semantic_export_use(
                         graph,
                         &config.root,
                         &mut trace,
                     );
-                    report::print_semantic_export_trace(&trace, config.output, explain, json_style);
-                    return Some(exit);
+                    return Some(print(SymbolReport::Export(&trace)));
                 }
                 Err(error) => {
                     return Some(emit_input_error(
@@ -135,7 +139,7 @@ pub(super) fn handle_type_aware_trace_output(
                     config.output,
                 ));
             };
-            match fallow_api::trace_type_aware_symbol(&config.root, &projects, symbol) {
+            match fallow_type_aware::run_type_aware_symbol_trace(&config.root, &projects, symbol) {
                 Ok(mut semantic) => {
                     fallow_engine::trace::reconcile_semantic_trace_reachability(
                         graph,
@@ -143,16 +147,8 @@ pub(super) fn handle_type_aware_trace_output(
                         trace.owner_file_reachable,
                         &mut semantic,
                     );
-                    let exit =
-                        semantic_completeness_exit(config.type_aware.require, semantic.status);
                     trace.semantic = Some(semantic);
-                    report::print_semantic_class_member_trace(
-                        &trace,
-                        config.output,
-                        explain,
-                        json_style,
-                    );
-                    return Some(exit);
+                    return Some(print(SymbolReport::Member(&trace)));
                 }
                 Err(error) => {
                     return Some(emit_input_error(
@@ -205,29 +201,12 @@ pub(super) fn handle_type_aware_trace_output(
             config.output,
         ));
     };
-    match fallow_api::type_aware_symbol_impact(&config.root, &projects, symbol) {
-        Ok(impact) => {
-            let exit = semantic_completeness_exit(config.type_aware.require, impact.status);
-            report::print_symbol_impact(&impact, config.output, explain, json_style);
-            Some(exit)
-        }
+    match fallow_type_aware::run_type_aware_symbol_impact(&config.root, &projects, symbol) {
+        Ok(impact) => Some(print(SymbolReport::Impact(&impact))),
         Err(error) => Some(emit_input_error(
             &format!("Type-aware symbol impact failed: {error}"),
             config.output,
         )),
-    }
-}
-
-fn semantic_completeness_exit(
-    require: fallow_config::TypeAwareRequire,
-    status: fallow_types::semantic::SemanticCompleteness,
-) -> ExitCode {
-    if require == fallow_config::TypeAwareRequire::Complete
-        && status != fallow_types::semantic::SemanticCompleteness::Complete
-    {
-        exit_gate_failed()
-    } else {
-        ExitCode::SUCCESS
     }
 }
 
@@ -359,7 +338,7 @@ pub fn write_requested_sarif_file(
         results,
         config,
         sarif_path,
-        quiet: opts.quiet,
+        quiet: opts.flags.contains(CheckFlags::QUIET),
         type_aware,
         workspace_diagnostics,
     });
@@ -418,18 +397,37 @@ enum SarifWriteFailure {
     },
     /// The document could not be serialized into the created file.
     Serialize { error: String },
-    /// The created file could not be flushed to disk.
-    Flush { error: String },
+    /// The created file did not take all bytes of the document.
+    Write { error: String },
+}
+
+impl From<serde_json::Error> for SarifWriteFailure {
+    /// The document streams to its target, so a write can fail in the middle
+    /// of the serialization.
+    fn from(error: serde_json::Error) -> Self {
+        if error.is_io() {
+            return Self::write(&error.into());
+        }
+        Self::Serialize {
+            error: error.to_string(),
+        }
+    }
 }
 
 impl SarifWriteFailure {
+    fn write(error: &std::io::Error) -> Self {
+        Self::Write {
+            error: error.to_string(),
+        }
+    }
+
     fn reason(&self) -> &'static str {
         match self {
             Self::Create {
                 directory_failed: true,
                 ..
             } => "directory-create-failed",
-            Self::Create { .. } | Self::Flush { .. } => "write-failed",
+            Self::Create { .. } | Self::Write { .. } => "write-failed",
             Self::Serialize { .. } => "serialize-failed",
         }
     }
@@ -455,14 +453,14 @@ impl SarifWriteFailure {
                  directory exists and is writable."
             ),
             Self::Serialize { error } => format!(
-                "failed to serialize SARIF output for '{path}': {error}. The file is incomplete \
-                 or absent, so anything reading that path receives no findings from this run. \
-                 Rerun, and report this if it persists."
+                "failed to serialize SARIF output for '{path}': {error}. The report \
+                 is not in that file, so anything reading that path receives no findings from \
+                 this run. Rerun, and report this if it persists."
             ),
-            Self::Flush { error } => format!(
-                "failed to write SARIF file '{path}': {error}. The file is incomplete, so \
-                 anything reading that path, including code scanning, receives no findings from \
-                 this run. Check the available disk space and the directory permissions."
+            Self::Write { error } => format!(
+                "failed to write SARIF file '{path}': {error}. The report is not in that \
+                 file, so anything reading that path, including code scanning, receives no \
+                 findings from this run. Check the available disk space and the directory permissions."
             ),
         }
     }
@@ -470,10 +468,13 @@ impl SarifWriteFailure {
 
 fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFailure> {
     let mut sarif =
-        report::api_sarif_document(input.results, &input.config.root, &input.config.rules);
-    crate::report::sarif::annotate_type_aware_sarif(&mut sarif, input.type_aware);
-    crate::report::sarif::annotate_config_pattern_sarif(&mut sarif, input.workspace_diagnostics);
-    let file = fallow_engine::write_guard::create_file(
+        report::dead_code_sarif_document(input.results, &input.config.root, &input.config.rules);
+    crate::report::sarif::annotate_type_aware_sarif(sarif.envelope_mut(), input.type_aware);
+    crate::report::sarif::annotate_config_pattern_sarif(
+        sarif.envelope_mut(),
+        input.workspace_diagnostics,
+    );
+    let file = fallow_engine::write_guard::stage_file(
         input.sarif_path,
         fallow_engine::write_guard::WriteTarget::Path,
     )
@@ -481,16 +482,23 @@ fn write_sarif_document(input: &SarifFileInput<'_>) -> Result<(), SarifWriteFail
         directory_failed: e.is_directory(),
         error: e.to_string(),
     })?;
-    let mut writer = BufWriter::new(file);
-    serde_json::to_writer_pretty(&mut writer, &sarif).map_err(|e| {
-        SarifWriteFailure::Serialize {
-            error: e.to_string(),
-        }
-    })?;
-    writer.flush().map_err(|e| SarifWriteFailure::Flush {
-        error: e.to_string(),
-    })?;
-    Ok(())
+    // The document reads source lines while it is written, and the file can
+    // be one of those sources. The file gets its new content at the commit.
+    stream_sarif(file, &sarif)?
+        .commit()
+        .map_err(|error| SarifWriteFailure::write(&error))
+}
+
+/// Write the document to `target` and return the target when it has all bytes.
+fn stream_sarif<W: std::io::Write>(
+    target: W,
+    document: &impl serde::Serialize,
+) -> Result<W, SarifWriteFailure> {
+    let mut writer = BufWriter::new(target);
+    fallow_output::write_json(&mut writer, document, true)?;
+    writer
+        .into_inner()
+        .map_err(|error| SarifWriteFailure::write(error.error()))
 }
 
 /// Run duplication cross-reference and print combined findings.
@@ -500,8 +508,14 @@ pub fn run_cross_reference(
     files: &[DiscoveredFile],
     quiet: bool,
 ) {
-    let dupe_report =
-        fallow_engine::duplicates::find_duplicates(&config.root, files, &config.duplicates);
+    let mut dupe_report = fallow_engine::programmatic::run_duplication(
+        fallow_engine::programmatic::CrossReferenceDuplication { config, files },
+    );
+    fallow_engine::duplication::apply_clone_severities(
+        &mut dupe_report,
+        config,
+        fallow_config::CommandKind::DeadCode,
+    );
     let cross_ref =
         fallow_engine::cross_reference::cross_reference(&dupe_report, unfiltered_results);
 
@@ -527,6 +541,7 @@ fn parse_class_method_target(target: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fallow_config::ResolvedConfigFlags;
 
     #[test]
     fn parse_trace_spec_simple() {
@@ -549,13 +564,11 @@ mod tests {
     fn make_resolved_config() -> fallow_config::ResolvedConfig {
         fallow_config::ResolvedConfig {
             extraction_mode: fallow_types::shared_state::ExtractionMode::Standard,
-            call_facts_requested: false,
-            feature_flags_requested: false,
-            security_facts_requested: false,
+            runtime: ResolvedConfigFlags::NO_CACHE.with(ResolvedConfigFlags::QUIET),
             shared_state_allowlist: Vec::new(),
             detection_config_digest: String::new(),
-            legacy_glob_groups: Vec::new(),
             root: std::path::PathBuf::from("/project"),
+            config_root: None,
             entry_patterns: vec![],
             support_entry_patterns: vec![],
             workspace_settings: fallow_config::ResolvedWorkspaceSettings::default(),
@@ -570,7 +583,6 @@ mod tests {
             output: OutputFormat::Json,
             cache_dir: std::path::PathBuf::from("/tmp/cache"),
             threads: 1,
-            no_cache: true,
             ignore_dependencies: fallow_config::IgnoreDependencyMatcher::default(),
             ignore_binaries: fallow_config::IgnoreDependencyMatcher::default(),
             ignore_command_entries: vec![],
@@ -589,17 +601,15 @@ mod tests {
             effect: fallow_config::EffectConfig::default(),
             test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
             low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-            duplicates: fallow_config::DuplicatesConfig::default(),
+            duplication: fallow_config::DuplicationConfig::default(),
             similar_code: fallow_config::SimilarCodeConfig::default(),
             mutation: fallow_config::MutationConfig::default(),
             health: fallow_config::HealthConfig::default(),
             type_aware: fallow_config::TypeAwareConfig::default(),
             rules: fallow_config::RulesConfig::default(),
             boundaries: fallow_config::ResolvedBoundaryConfig::default(),
-            production: false,
             production_ignore: Vec::new(),
             production_excluded_files: fallow_config::ProductionExcludedFiles::default(),
-            quiet: true,
             external_plugins: vec![],
             rule_packs: vec![],
             banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
@@ -607,10 +617,8 @@ mod tests {
             dynamically_loaded: vec![],
             markup_extensions: vec![],
             overrides: vec![],
-            semantic_refinable_capped: false,
             workspace_changed_since: std::collections::BTreeMap::default(),
             workspace_patterns: Vec::new(),
-            regression: None,
             audit: fallow_config::AuditConfig::default(),
             codeowners: None,
             public_packages: vec![],
@@ -618,10 +626,6 @@ mod tests {
             security: fallow_config::SecurityConfig::default(),
             fix: fallow_config::FixConfig::default(),
             resolve: fallow_config::ResolveConfig::default(),
-            include_entry_exports: false,
-            show_cascade: false,
-            auto_imports: false,
-            fail_on_parse_error: false,
             cache_max_size_mb: None,
             cache_config_hash: 0,
             max_file_size_bytes: None,
@@ -671,5 +675,48 @@ mod tests {
         });
 
         assert!(sarif_path.exists());
+    }
+
+    /// Takes a number of bytes and then fails, as a pipe with a closed reader.
+    struct ClosingPipe {
+        left: usize,
+    }
+
+    impl std::io::Write for ClosingPipe {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            let taken = data.len().min(self.left);
+            self.left -= taken;
+            Ok(taken)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The class of a failure must not depend on the buffer that holds the
+    /// bytes at that moment. The short document leaves the serializer in one
+    /// write, the long one in several.
+    #[test]
+    fn a_sarif_write_that_fails_early_or_late_is_a_write_failure() {
+        let path = std::path::Path::new("out.sarif");
+        let expected = SarifWriteFailure::write(&std::io::ErrorKind::BrokenPipe.into());
+        for entries in [3_000, 20_000] {
+            let document = vec!["finding"; entries];
+            let size = stream_sarif(Vec::new(), &document)
+                .ok()
+                .expect("write to memory")
+                .len();
+            for left in [size - 1, size / 2, 0] {
+                let failure = stream_sarif(ClosingPipe { left }, &document)
+                    .err()
+                    .expect("the pipe closes before the end");
+                assert_eq!(failure.reason(), "write-failed", "{left} of {size} bytes");
+                assert_eq!(failure.message(path), expected.message(path));
+            }
+        }
     }
 }

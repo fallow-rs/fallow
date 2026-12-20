@@ -16,8 +16,9 @@ const AGENTS_BLOCK_TEMPLATE: &str = include_str!("setup_hooks/agents_block.md");
 const RUNTIME_ERROR_PASSES: &str = "A JSON runtime error such as `{ \"error\": true, ... }` does not block, unless `FALLOW_GATE_STRICT=1` is set.";
 const RUNTIME_ERROR_BLOCKS: &str = "The installed gate runs in strict mode: a JSON runtime error such as `{ \"error\": true, ... }` also blocks the command, unless `FALLOW_GATE_STRICT=0` is set. Fix the cause of the error before you try again.";
 
-/// The project directories of the two harnesses with a gate script.
+/// The project directories of the harnesses with a gate script.
 pub const CLAUDE_GATE_DIR: &str = ".claude";
+pub const GROK_GATE_DIR: &str = ".cursor";
 pub const CODEX_GATE_DIR: &str = ".codex";
 
 /// The managed block body for a gate with strict mode `strict` in the project
@@ -63,11 +64,13 @@ fn gate_all_hint(root: &Path) -> String {
 /// gate blocks it.
 #[must_use]
 pub fn agents_block_strict(root: &Path, pending: Option<bool>, rewritten: &[&str]) -> bool {
-    [CLAUDE_GATE_DIR, CODEX_GATE_DIR].iter().any(|dir| {
-        pending
-            .filter(|_| rewritten.contains(dir))
-            .unwrap_or_else(|| project_gate_is_strict(root, dir))
-    })
+    [CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR]
+        .iter()
+        .any(|dir| {
+            pending
+                .filter(|_| rewritten.contains(dir))
+                .unwrap_or_else(|| project_gate_is_strict(root, dir))
+        })
 }
 
 /// True when the project gate script of `dir` is fallow-written and strict.
@@ -81,11 +84,11 @@ fn project_gate_is_strict(root: &Path, dir: &str) -> bool {
         .is_some_and(|script| is_generated_gate_script(&script) && is_strict_gate_script(&script))
 }
 
-/// Keep an existing project `AGENTS.md` block in line with a Claude Code
+/// Keep an existing project `AGENTS.md` block in line with a project
 /// gate install. An `AGENTS.md` that links outside the project stays as it
-/// is: the Claude Code install does not own that file, so it does not write
+/// is: the hook install does not own that file, so it does not write
 /// through the link.
-pub(super) fn refresh_claude_agents_block(
+pub(super) fn refresh_agents_block(
     opts: &SetupHooksOptions<'_>,
     rewritten: &[&str],
 ) -> Result<Option<AgentsBlockReport>, String> {
@@ -95,9 +98,14 @@ pub(super) fn refresh_claude_agents_block(
     }
     let strict = agents_block_strict(opts.root, opts.strict, rewritten);
     let body = agents_block_body(opts.root, strict);
-    Ok(refresh_managed_block(&path, &body, opts.dry_run)
-        .map_err(|e| format!("Failed to update {}: {e}", path.display()))?
-        .map(|outcome| AgentsBlockReport { path, outcome }))
+    Ok(refresh_managed_block(
+        &path,
+        &body,
+        opts.flags
+            .contains(crate::setup_hooks::SetupHooksFlags::DRY_RUN),
+    )
+    .map_err(|e| format!("Failed to update {}: {e}", path.display()))?
+    .map(|outcome| AgentsBlockReport { path, outcome }))
 }
 
 /// Replace the managed block in `path` when the file has one, and leave the
@@ -118,6 +126,7 @@ fn refresh_managed_block(
 
 #[cfg(test)]
 mod tests {
+    use crate::setup_hooks::SetupHooksFlags;
     use std::io::ErrorKind;
     use std::path::Path;
     use std::process::ExitCode;
@@ -227,7 +236,7 @@ mod tests {
         assert_eq!(after_second.matches(AGENTS_BLOCK_START).count(), 1);
     }
 
-    /// `hooks install --target agent --agent codex --strict` writes a strict
+    /// `setup hooks install --target agent --agent codex --strict` writes a strict
     /// gate, so the block must say that a runtime error blocks (issue #6234).
     #[test]
     fn codex_strict_install_writes_strict_agents_block() {
@@ -255,7 +264,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), block);
     }
 
-    /// `hooks install --target agent --agent claude --strict` keeps an
+    /// `setup hooks install --target agent --agent claude --strict` keeps an
     /// existing block in line with the new strict gate, and does not add a
     /// block to a file without one.
     #[test]
@@ -280,7 +289,7 @@ mod tests {
         let block = std::fs::read_to_string(&agents_path).unwrap();
         assert!(block.contains("runs in strict mode"), "{block}");
 
-        o.dry_run = true;
+        o.flags = o.flags.with(SetupHooksFlags::DRY_RUN);
         o.strict = Some(false);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
         assert_eq!(std::fs::read_to_string(&agents_path).unwrap(), block);
@@ -348,7 +357,7 @@ mod tests {
 
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Codex);
-        o.uninstall = true;
+        o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
 
         let contents = std::fs::read_to_string(&agents_path).unwrap();
@@ -380,7 +389,8 @@ mod tests {
     fn agents_block_is_routing_guidance_not_the_gate() {
         let body = agents_block_body(Path::new(""), false);
         assert!(!body.contains("Fallow local gate"));
-        assert!(body.contains("PreToolUse hook"));
+        assert!(body.contains("`PreToolUse` hook"));
+        assert!(body.contains("`beforeShellExecution` hook"));
         assert!(body.contains(
             "When no hook runs the gate, run `fallow audit --format json --quiet --explain --gate-marker agent`"
         ));

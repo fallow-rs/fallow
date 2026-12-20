@@ -1,3 +1,4 @@
+use super::HumanFlags;
 #[path = "check_component_health.rs"]
 mod component_health;
 #[path = "check_summary_footer.rs"]
@@ -138,11 +139,11 @@ const SCOPING_HINT_THRESHOLD: usize = 500;
 
 /// Build a truncation message, adding scoping suggestions for very high counts.
 ///
-/// The `total_issues` parameter is the total across ALL categories (not just this section).
-/// The scoping hint fires when either the per-section overflow OR the total issue count
-/// exceeds the threshold, so medium-sized projects with dispersed issues still see the hint.
-fn truncation_hint(remaining: usize, total_issues: usize) -> String {
-    if remaining > SCOPING_HINT_THRESHOLD || total_issues > SCOPING_HINT_THRESHOLD {
+/// The `total_findings` parameter is the total across ALL categories (not just this section).
+/// The scoping hint fires when either the per-section overflow OR the total finding count
+/// exceeds the threshold, so medium-sized projects with dispersed findings still see the hint.
+fn truncation_hint(remaining: usize, total_findings: usize) -> String {
+    if remaining.max(total_findings) > SCOPING_HINT_THRESHOLD {
         format!("... and {remaining} more; try --workspace <name> or --changed-since main to scope")
     } else {
         format!("... and {remaining} more (--format json for full list)")
@@ -195,13 +196,8 @@ pub(in crate::report) struct PrintHumanInput<'a> {
     pub root: &'a Path,
     pub rules: &'a RulesConfig,
     pub elapsed: Duration,
-    pub quiet: bool,
+    pub(in crate::report) flags: HumanFlags,
     pub top: Option<usize>,
-    pub show_explain_tip: bool,
-    pub explain: bool,
-    /// Whether a gate of this run fails it. Picks the mark of the final
-    /// status line.
-    pub run_fails: bool,
     /// Files an armed `parse-error` gate failed on; see [`clean_status_line`].
     pub failed_parse_files: usize,
     /// Where the architecture findings render.
@@ -211,12 +207,12 @@ pub(in crate::report) struct PrintHumanInput<'a> {
 /// The final status line of a run with no finding.
 ///
 /// When an armed `parse-error` gate failed, the run exits 1, so the line says
-/// that instead of "No issues found". The gate lines that follow name the
+/// that instead of "No findings found". The gate lines that follow name the
 /// files.
 fn clean_status_line(elapsed: Duration, failed_parse_files: usize) -> String {
     let seconds = elapsed.as_secs_f64();
     if failed_parse_files == 0 {
-        return format!("\u{2713} No issues found ({seconds:.2}s)")
+        return format!("\u{2713} No findings found ({seconds:.2}s)")
             .green()
             .bold()
             .to_string();
@@ -227,7 +223,7 @@ fn clean_status_line(elapsed: Duration, failed_parse_files: usize) -> String {
         "files did"
     };
     format!(
-        "\u{2717} 0 issues, parse-error gate failed: {failed_parse_files} {noun} not parse ({seconds:.2}s)"
+        "\u{2717} 0 findings, parse-error gate failed: {failed_parse_files} {noun} not parse ({seconds:.2}s)"
     )
     .red()
     .bold()
@@ -235,27 +231,30 @@ fn clean_status_line(elapsed: Duration, failed_parse_files: usize) -> String {
 }
 
 pub(in crate::report) fn print_human(input: &PrintHumanInput<'_>) {
-    if !input.quiet {
+    if !input.flags.contains(HumanFlags::QUIET) {
         eprintln!();
         emit_config_quality_signal(input.results, input.root);
     }
 
-    let total = input.results.total_issues();
-    print_explain_tip_if_tty(input.show_explain_tip && total > 0, input.quiet);
+    let total = input.results.total_findings();
+    print_explain_tip_if_tty(
+        input.flags.contains(HumanFlags::SHOW_EXPLAIN_TIP) && total > 0,
+        input.flags.contains(HumanFlags::QUIET),
+    );
 
     let lines = build_layout_lines(&LayoutLinesInput {
         results: input.results,
         root: input.root,
         rules: input.rules,
         top: input.top,
-        explain: input.explain,
+        explain: input.flags.contains(HumanFlags::EXPLAIN),
         layout: input.architecture_layout,
     });
     for line in lines {
         outln!("{}", report_line(&line));
     }
 
-    if !input.quiet {
+    if !input.flags.contains(HumanFlags::QUIET) {
         print_human_footer(input, total);
     }
 }
@@ -288,21 +287,21 @@ fn print_suppression_footer(results: &AnalysisResults) {
 /// suppression.
 ///
 /// An empty stale list does not mean "none found": a rule set to `off` or an
-/// issue-type filter also empties it. So the line names a stale count only
+/// rule filter also empties it. So the line names a stale count only
 /// when the count is above zero.
 fn suppression_footer(results: &AnalysisResults) -> Option<String> {
     let stale = results.stale_suppressions.len();
     if results.suppression_count == 0 && stale == 0 {
         return None;
     }
-    let total = results.total_issues();
+    let total = results.total_findings();
     let stale_part = if stale > 0 {
         format!(" \u{00b7} {stale} stale suppression{}", plural(stale))
     } else {
         String::new()
     };
     Some(format!(
-        "{total} issue{} \u{00b7} {} suppressed{stale_part}",
+        "{total} finding{} \u{00b7} {} suppressed{stale_part}",
         plural(total),
         results.suppression_count,
     ))
@@ -397,13 +396,13 @@ fn build_architecture_lines(
     rules: &RulesConfig,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if !crate::report::has_architecture_findings(results) {
+    if crate::report::architecture_finding_count(results) == 0 {
         return lines;
     }
     push_category_header(&mut lines, "Architecture");
-    let total_issues = results.total_issues();
-    push_architecture_sections(&mut lines, results, root, rules, total_issues);
-    build_policy_violations_section(&mut lines, &results.policy_violations, root, total_issues);
+    let total_findings = results.total_findings();
+    push_architecture_sections(&mut lines, results, root, rules, total_findings);
+    build_policy_violations_section(&mut lines, &results.policy_violations, root, total_findings);
     lines
 }
 
@@ -418,7 +417,7 @@ fn build_dead_code_lines(
 ) -> Vec<String> {
     let max_items = top.unwrap_or(MAX_FLAT_ITEMS);
     let max_grouped_files = top.unwrap_or(MAX_GROUPED_FILES);
-    let total_issues = results.total_issues();
+    let total_findings = results.total_findings();
     let mut lines = Vec::new();
 
     build_unused_code_section(&mut UnusedCodeSectionInput {
@@ -428,7 +427,7 @@ fn build_dead_code_lines(
         rules,
         max_items,
         max_grouped_files,
-        total_issues,
+        total_findings,
     });
     build_dependencies_section(&mut DependencySectionInput {
         lines: &mut lines,
@@ -437,13 +436,13 @@ fn build_dead_code_lines(
         rules,
         max_items,
         max_grouped_files,
-        total_issues,
+        total_findings,
     });
     let sections = SectionInput {
         results,
         root,
         rules,
-        total_issues,
+        total_findings,
         include_architecture,
     };
     build_structure_section(&mut lines, &sections);
@@ -453,7 +452,7 @@ fn build_dead_code_lines(
         results,
         root,
         rules,
-        total_issues,
+        total_findings,
         max_grouped_files,
     );
     lines
@@ -464,7 +463,7 @@ struct SectionInput<'a> {
     results: &'a AnalysisResults,
     root: &'a Path,
     rules: &'a RulesConfig,
-    total_issues: usize,
+    total_findings: usize,
     /// Render the architecture findings inside these categories.
     include_architecture: bool,
 }
@@ -905,7 +904,7 @@ struct HumanPkgDepSectionInput<'a, T> {
     title: &'static str,
     severity: Severity,
     max_items: usize,
-    total_issues: usize,
+    total_findings: usize,
     root: &'a Path,
 }
 
@@ -917,7 +916,7 @@ fn push_human_pkg_dep_section<T: NamedPkgDep>(input: &mut HumanPkgDepSectionInpu
             title: input.title,
             level: severity_to_level(input.severity),
             max: input.max_items,
-            total_issues: input.total_issues,
+            total_findings: input.total_findings,
         },
         |dep| {
             let caveat_width = caveat_suffix(dep.caveats()).map_or(0, |text| text.chars().count());
@@ -943,7 +942,7 @@ struct UnusedCodeSectionInput<'a> {
     rules: &'a RulesConfig,
     max_items: usize,
     max_grouped_files: usize,
-    total_issues: usize,
+    total_findings: usize,
 }
 
 /// The "Unused Code" category. The rule pass of the engine already hides the
@@ -987,7 +986,7 @@ fn push_unused_files_section(input: &mut UnusedCodeSectionInput<'_>) {
             &input.results.unused_files,
             input.root,
             input.rules,
-            input.total_issues,
+            input.total_findings,
         );
     } else {
         build_human_section_ex(
@@ -997,7 +996,7 @@ fn push_unused_files_section(input: &mut UnusedCodeSectionInput<'_>) {
                 title: "Unused files",
                 level: severity_to_level(input.rules.unused_files),
                 max: input.max_items,
-                total_issues: input.total_issues,
+                total_findings: input.total_findings,
             },
             |file| {
                 let path_str = format_display_path(&file.file.path, input.root);
@@ -1021,7 +1020,7 @@ fn push_unused_export_sections(input: &mut UnusedCodeSectionInput<'_>) {
     let has_fixable_export = exports
         .iter()
         .flat_map(|finding| &finding.actions)
-        .any(fallow_types::output::IssueAction::is_auto_fixable);
+        .any(fallow_types::output::FindingAction::is_auto_fixable);
     build_human_grouped_section_with_fixability(
         GroupedSectionInput {
             lines: input.lines,
@@ -1042,7 +1041,7 @@ fn push_unused_export_sections(input: &mut UnusedCodeSectionInput<'_>) {
     let has_fixable_type = types
         .iter()
         .flat_map(|finding| &finding.actions)
-        .any(fallow_types::output::IssueAction::is_auto_fixable);
+        .any(fallow_types::output::FindingAction::is_auto_fixable);
     build_human_grouped_section_with_fixability(
         GroupedSectionInput {
             lines: input.lines,
@@ -1078,7 +1077,7 @@ struct DependencySectionInput<'a> {
     rules: &'a RulesConfig,
     max_items: usize,
     max_grouped_files: usize,
-    total_issues: usize,
+    total_findings: usize,
 }
 
 fn build_dependencies_section(input: &mut DependencySectionInput<'_>) {
@@ -1093,7 +1092,7 @@ fn build_dependencies_section(input: &mut DependencySectionInput<'_>) {
         input.root,
         input.rules,
         input.max_items,
-        input.total_issues,
+        input.total_findings,
     );
     push_import_dependency_sections(ImportDependencySectionInput {
         lines: input.lines,
@@ -1102,7 +1101,7 @@ fn build_dependencies_section(input: &mut DependencySectionInput<'_>) {
         rules: input.rules,
         max_items: input.max_items,
         max_grouped_files: input.max_grouped_files,
-        total_issues: input.total_issues,
+        total_findings: input.total_findings,
     });
     push_catalog_dependency_sections(
         input.lines,
@@ -1110,7 +1109,7 @@ fn build_dependencies_section(input: &mut DependencySectionInput<'_>) {
         input.root,
         input.rules,
         input.max_items,
-        input.total_issues,
+        input.total_findings,
     );
     push_dependency_override_sections(
         input.lines,
@@ -1118,7 +1117,7 @@ fn build_dependencies_section(input: &mut DependencySectionInput<'_>) {
         input.root,
         input.rules,
         input.max_items,
-        input.total_issues,
+        input.total_findings,
     );
 }
 
@@ -1145,7 +1144,7 @@ fn push_package_dependency_sections(
     root: &Path,
     rules: &RulesConfig,
     max_items: usize,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     push_human_pkg_dep_section(&mut HumanPkgDepSectionInput {
         lines,
@@ -1153,7 +1152,7 @@ fn push_package_dependency_sections(
         title: "Unused dependencies",
         severity: rules.unused_dependencies,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
     push_human_pkg_dep_section(&mut HumanPkgDepSectionInput {
@@ -1162,7 +1161,7 @@ fn push_package_dependency_sections(
         title: "Unused devDependencies",
         severity: rules.unused_dev_dependencies,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
     push_human_pkg_dep_section(&mut HumanPkgDepSectionInput {
@@ -1171,7 +1170,7 @@ fn push_package_dependency_sections(
         title: "Unused optionalDependencies",
         severity: rules.unused_optional_dependencies,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
 }
@@ -1183,7 +1182,7 @@ struct ImportDependencySectionInput<'a> {
     rules: &'a RulesConfig,
     max_items: usize,
     max_grouped_files: usize,
-    total_issues: usize,
+    total_findings: usize,
 }
 
 fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
@@ -1194,7 +1193,7 @@ fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
         rules,
         max_items,
         max_grouped_files,
-        total_issues,
+        total_findings,
     } = input;
 
     build_human_grouped_section(GroupedSectionInput {
@@ -1220,7 +1219,7 @@ fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
             title: "Unlisted dependencies",
             level: severity_to_level(rules.unlisted_dependencies),
             max: max_items,
-            total_issues,
+            total_findings,
         },
         |dep| vec![format!("  {}", dep.dep.package_name.bold())],
     );
@@ -1231,7 +1230,7 @@ fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
             title: "Unlisted binaries",
             level: severity_to_level(rules.unlisted_binaries),
             max: max_items,
-            total_issues,
+            total_findings,
         },
         |binary| unlisted_binary_lines(binary, root),
     );
@@ -1241,7 +1240,7 @@ fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
         title: "Type-only dependencies (consider moving to devDependencies)",
         severity: rules.type_only_dependencies,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
     push_human_pkg_dep_section(&mut HumanPkgDepSectionInput {
@@ -1250,7 +1249,7 @@ fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
         title: "Test-only production dependencies (consider moving to devDependencies)",
         severity: rules.test_only_dependencies,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
     push_human_pkg_dep_section(&mut HumanPkgDepSectionInput {
@@ -1259,7 +1258,7 @@ fn push_import_dependency_sections(input: ImportDependencySectionInput<'_>) {
         title: "Dev dependencies used in production (consider moving to dependencies)",
         severity: rules.dev_dependencies_in_production,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
 }
@@ -1306,13 +1305,13 @@ fn push_catalog_dependency_sections(
     root: &Path,
     rules: &RulesConfig,
     max_items: usize,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     let mut ctx = CatalogSectionContext {
         lines,
         root,
         max_items,
-        total_issues,
+        total_findings,
     };
     push_unused_catalog_entries_section(
         &mut ctx,
@@ -1335,7 +1334,7 @@ struct CatalogSectionContext<'a> {
     lines: &'a mut Vec<String>,
     root: &'a Path,
     max_items: usize,
-    total_issues: usize,
+    total_findings: usize,
 }
 
 fn push_dependency_override_sections(
@@ -1344,14 +1343,14 @@ fn push_dependency_override_sections(
     root: &Path,
     rules: &RulesConfig,
     max_items: usize,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     push_unused_dependency_overrides_section(UnusedDependencyOverridesInput {
         lines,
         findings: &results.unused_dependency_overrides,
         severity: rules.unused_dependency_overrides,
         max_items,
-        total_issues,
+        total_findings,
         root,
     });
     push_misconfigured_dependency_overrides_section(
@@ -1359,7 +1358,7 @@ fn push_dependency_override_sections(
         &results.misconfigured_dependency_overrides,
         rules.misconfigured_dependency_overrides,
         max_items,
-        total_issues,
+        total_findings,
         root,
     );
 }
@@ -1383,7 +1382,7 @@ fn push_unused_catalog_entries_section(
             title: "Unused catalog entries",
             level,
             max: ctx.max_items,
-            total_issues: ctx.total_issues,
+            total_findings: ctx.total_findings,
         },
         |entry| {
             let entry = &entry.entry;
@@ -1431,7 +1430,7 @@ fn push_empty_catalog_groups_section(
             title: "Empty catalog groups",
             level,
             max: ctx.max_items,
-            total_issues: ctx.total_issues,
+            total_findings: ctx.total_findings,
         },
         |group| {
             let group = &group.group;
@@ -1472,7 +1471,7 @@ fn push_unresolved_catalog_references_section(
             title: "Unresolved catalog references",
             level,
             max: ctx.max_items,
-            total_issues: ctx.total_issues,
+            total_findings: ctx.total_findings,
         },
         |finding| format_unresolved_catalog_reference(finding, ctx.root),
     );
@@ -1533,7 +1532,7 @@ fn build_structure_section(lines: &mut Vec<String>, input: &SectionInput<'_>) {
         results,
         root,
         rules,
-        total_issues,
+        total_findings,
         include_architecture,
     } = *input;
     let has_architecture = include_architecture
@@ -1556,7 +1555,7 @@ fn build_structure_section(lines: &mut Vec<String>, input: &SectionInput<'_>) {
         &results.duplicate_exports,
         severity_to_level(rules.duplicate_exports),
         root,
-        total_issues,
+        total_findings,
     );
     build_human_grouped_section(GroupedSectionInput {
         lines,
@@ -1571,7 +1570,7 @@ fn build_structure_section(lines: &mut Vec<String>, input: &SectionInput<'_>) {
         format_detail: &format_duplicate_export_alias,
     });
     if include_architecture {
-        push_architecture_sections(lines, results, root, rules, total_issues);
+        push_architecture_sections(lines, results, root, rules, total_findings);
     }
 }
 
@@ -1582,49 +1581,49 @@ fn push_architecture_sections(
     results: &AnalysisResults,
     root: &Path,
     rules: &RulesConfig,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     build_circular_deps_section(
         lines,
         &results.circular_dependencies,
         severity_to_level(rules.circular_dependencies),
         root,
-        total_issues,
+        total_findings,
     );
     build_re_export_cycles_section(
         lines,
         &results.re_export_cycles,
         severity_to_level(rules.re_export_cycle),
         root,
-        total_issues,
+        total_findings,
     );
     build_package_cycles_section(
         lines,
         &results.package_cycles,
         severity_to_level(rules.package_cycle),
         root,
-        total_issues,
+        total_findings,
     );
     build_boundary_violations_section(
         lines,
         &results.boundary_violations,
         severity_to_level(rules.boundary_violation),
         root,
-        total_issues,
+        total_findings,
     );
     build_boundary_coverage_violations_section(
         lines,
         &results.boundary_coverage_violations,
-        severity_to_level(rules.boundary_violation),
+        severity_to_level(rules.boundary_coverage),
         root,
-        total_issues,
+        total_findings,
     );
     build_boundary_call_violations_section(
         lines,
         &results.boundary_call_violations,
-        severity_to_level(rules.boundary_violation),
+        severity_to_level(rules.boundary_call_violation),
         root,
-        total_issues,
+        total_findings,
     );
 }
 
@@ -1635,7 +1634,7 @@ fn build_policy_section(lines: &mut Vec<String>, input: &SectionInput<'_>) {
         results,
         root,
         rules,
-        total_issues,
+        total_findings,
         include_architecture,
     } = *input;
     if (!include_architecture || results.policy_violations.is_empty())
@@ -1666,7 +1665,7 @@ fn build_policy_section(lines: &mut Vec<String>, input: &SectionInput<'_>) {
     }
     push_category_header(lines, "Policy");
     if include_architecture {
-        build_policy_violations_section(lines, &results.policy_violations, root, total_issues);
+        build_policy_violations_section(lines, &results.policy_violations, root, total_findings);
     }
     build_framework_policy_section(lines, results, root, rules);
     build_component_policy_section(lines, results, root, rules);
@@ -2202,7 +2201,7 @@ fn build_maintenance_section(
     results: &AnalysisResults,
     root: &Path,
     rules: &RulesConfig,
-    total_issues: usize,
+    total_findings: usize,
     max_grouped_files: usize,
 ) {
     if results.stale_suppressions.is_empty() && results.deprecated_exports_in_use.is_empty() {
@@ -2225,7 +2224,7 @@ fn build_maintenance_section(
         &results.stale_suppressions,
         severity_to_level(rules.stale_suppressions),
         root,
-        total_issues,
+        total_findings,
     );
 }
 
@@ -2238,7 +2237,7 @@ fn build_dir_rollup_section(
     unused_files: &[fallow_types::output_dead_code::UnusedFileFinding],
     root: &Path,
     rules: &RulesConfig,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if unused_files.is_empty() {
         return;
@@ -2258,7 +2257,7 @@ fn build_dir_rollup_section(
     let display_entries =
         unused_file_display_entries(unused_files, root, &dir_counts, dominant.as_deref());
 
-    render_dir_rollup_entries(lines, &display_entries, total_issues);
+    render_dir_rollup_entries(lines, &display_entries, total_findings);
     push_rollup_caveat_note(lines, unused_files);
     push_section_footer_rollup(lines, title, unused_files.len());
     lines.push(String::new());
@@ -2372,7 +2371,7 @@ fn unused_file_display_entries(
 fn render_dir_rollup_entries(
     lines: &mut Vec<String>,
     display_entries: &[(String, usize, bool)],
-    total_issues: usize,
+    total_findings: usize,
 ) {
     let shown = display_entries.len().min(MAX_FLAT_ITEMS);
     for (dir, count, is_dir) in &display_entries[..shown] {
@@ -2385,7 +2384,7 @@ fn render_dir_rollup_entries(
     }
     if display_entries.len() > MAX_FLAT_ITEMS {
         let remaining = display_entries.len() - MAX_FLAT_ITEMS;
-        let hint = if remaining > SCOPING_HINT_THRESHOLD || total_issues > SCOPING_HINT_THRESHOLD {
+        let hint = if remaining.max(total_findings) > SCOPING_HINT_THRESHOLD {
             format!(
                 "... and {remaining} more director{}, try --workspace <name> or --changed-since main to scope",
                 if remaining == 1 { "y" } else { "ies" }
@@ -2410,7 +2409,7 @@ struct HumanSectionInput<'a, T> {
     title: &'a str,
     level: Level,
     max: usize,
-    total_issues: usize,
+    total_findings: usize,
 }
 
 fn build_human_section_ex<T>(
@@ -2423,7 +2422,7 @@ fn build_human_section_ex<T>(
         title,
         level,
         max,
-        total_issues,
+        total_findings,
     } = section;
     if items.is_empty() {
         return;
@@ -2439,7 +2438,7 @@ fn build_human_section_ex<T>(
         let remaining = items.len() - max;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     push_section_footer_with_count(lines, title, items.len());
@@ -2528,7 +2527,7 @@ fn build_duplicate_exports_section(
     items: &[fallow_types::output_dead_code::DuplicateExportFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2548,7 +2547,7 @@ fn build_duplicate_exports_section(
         let remaining = pair_groups.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     if should_show_namespace_barrel_hint(items) {
@@ -2640,7 +2639,7 @@ fn build_circular_deps_section(
     items: &[fallow_types::output_dead_code::CircularDependencyFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2665,7 +2664,7 @@ fn build_circular_deps_section(
             .sum();
         lines.push(format!(
             "  {}",
-            truncation_hint(hidden, total_issues).dimmed()
+            truncation_hint(hidden, total_findings).dimmed()
         ));
         lines.push(String::new());
     }
@@ -2768,7 +2767,7 @@ fn build_re_export_cycles_section(
     items: &[fallow_types::output_dead_code::ReExportCycleFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2811,7 +2810,7 @@ fn build_re_export_cycles_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
         lines.push(String::new());
     }
@@ -2828,7 +2827,7 @@ fn build_package_cycles_section(
     items: &[fallow_types::output_dead_code::PackageCycleFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2876,7 +2875,7 @@ fn build_package_cycles_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     push_section_footer_with_count(lines, title, items.len());
@@ -2889,7 +2888,7 @@ fn build_boundary_coverage_violations_section(
     items: &[fallow_types::output_dead_code::BoundaryCoverageViolationFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2912,7 +2911,7 @@ fn build_boundary_coverage_violations_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     push_section_footer_with_count(lines, title, items.len());
@@ -2927,7 +2926,7 @@ fn build_boundary_call_violations_section(
     items: &[fallow_types::output_dead_code::BoundaryCallViolationFinding],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2951,16 +2950,12 @@ fn build_boundary_call_violations_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
-    // The rule id is boundary-call-violation but the suppression token is the
-    // boundary FAMILY token, so spell it out; users would otherwise derive the
-    // wrong token by analogy with every finding where rule id and token align.
     lines.push(format!(
         "  {}",
-        "suppress: // fallow-ignore-next-line boundary-violation (one token covers all boundary findings)"
-            .dimmed()
+        "suppress: // fallow-ignore-next-line boundary-call-violation".dimmed()
     ));
     push_section_footer_with_count(lines, title, items.len());
     lines.push(String::new());
@@ -2971,7 +2966,7 @@ fn build_stale_suppressions_section(
     items: &[fallow_types::results::StaleSuppression],
     level: Level,
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -2995,7 +2990,7 @@ fn build_stale_suppressions_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     push_section_footer_with_count(lines, title, items.len());
@@ -3286,7 +3281,7 @@ fn collect_component_health_rules(
 
 /// Print analysis results grouped by owner or directory.
 ///
-/// Each group gets a colored header with its key and issue count, followed by
+/// Each group gets a colored header with its key and finding count, followed by
 /// the same section output that `print_human` produces. Unowned groups get
 /// an advisory footer. Doc URL footers are deduplicated across groups.
 pub(in crate::report) struct PrintGroupedHumanInput<'a> {
@@ -3307,7 +3302,7 @@ pub(in crate::report) struct PrintGroupedHumanInput<'a> {
 }
 
 /// Whether the results carry an advisory component health signal. These do not
-/// count toward `total_issues`, but the flat report shows them, so a group that
+/// count toward `total_findings`, but the flat report shows them, so a group that
 /// holds only these signals must still render.
 fn has_component_health_signals(results: &AnalysisResults) -> bool {
     results.prop_drilling_chains.len() > results.enforced_prop_drilling_count()
@@ -3315,10 +3310,10 @@ fn has_component_health_signals(results: &AnalysisResults) -> bool {
         || results.duplicate_prop_shapes.len() > results.enforced_duplicate_prop_shape_count()
 }
 
-fn grouped_issue_counts(groups: &[crate::report::grouping::ResultGroup]) -> Vec<(&str, usize)> {
+fn grouped_finding_counts(groups: &[crate::report::grouping::ResultGroup]) -> Vec<(&str, usize)> {
     let mut group_counts: Vec<(&str, usize)> = groups
         .iter()
-        .map(|g| (g.key.as_str(), g.results.total_issues()))
+        .map(|g| (g.key.as_str(), g.results.total_findings()))
         .filter(|(_, count)| *count > 0)
         .collect();
     group_counts.sort_by_key(|b| std::cmp::Reverse(b.1));
@@ -3350,13 +3345,13 @@ fn grouped_header_text(
     resolver: Option<&OwnershipResolver>,
     total: usize,
 ) -> String {
-    let issue_word = if total == 1 { "issue" } else { "issues" };
+    let noun = if total == 1 { "finding" } else { "findings" };
     let breakdown = build_summary_footer(&group.results);
-    let signals = fallow_api::health_signal_header_part(&group.results);
+    let signals = fallow_output::grouped_output::health_signal_header_part(&group.results);
     let header_text = if breakdown.is_empty() {
-        format!("{} ({total} {issue_word}{signals})", group.key)
+        format!("{} ({total} {noun}{signals})", group.key)
     } else {
-        format!("{} ({total} {issue_word}: {breakdown}{signals})", group.key)
+        format!("{} ({total} {noun}: {breakdown}{signals})", group.key)
     };
 
     match resolver {
@@ -3433,13 +3428,13 @@ pub(in crate::report) fn print_grouped_human(input: &PrintGroupedHumanInput<'_>)
         eprintln!();
     }
 
-    emit_grouped_summary(&grouped_issue_counts(groups));
+    emit_grouped_summary(&grouped_finding_counts(groups));
 
     let mut grand_total: usize = 0;
     let mut seen_footers: FxHashSet<String> = FxHashSet::default();
 
     for group in groups {
-        let total = group.results.total_issues();
+        let total = group.results.total_findings();
         if total == 0 && !has_component_health_signals(&group.results) {
             continue;
         }
@@ -3500,7 +3495,7 @@ pub(in crate::report) fn print_check_summary(
         run_fails,
         failed_parse_files,
     } = status;
-    let total = results.total_issues();
+    let total = results.total_findings();
     if total == 0 {
         if !quiet {
             eprintln!("{}", clean_status_line(elapsed, failed_parse_files));
@@ -3944,7 +3939,7 @@ fn print_check_summary_total(total: usize) {
 fn print_check_summary_status(total: usize, elapsed: Duration, run_fails: bool) {
     super::print_check_status_line(
         &format!(
-            "{total} issue{} ({:.2}s)",
+            "{total} finding{} ({:.2}s)",
             plural(total),
             elapsed.as_secs_f64()
         ),

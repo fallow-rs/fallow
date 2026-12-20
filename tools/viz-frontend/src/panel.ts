@@ -608,7 +608,7 @@ const duplicationSection = (
     if (file.clone_groups.length > 4) {
       dup.appendChild(el("div", "muted", `… ${file.clone_groups.length - 4} more clone groups`));
     }
-    dup.appendChild(commandHint("Explore", `fallow dupes --trace ${file.path}:1`));
+    dup.appendChild(commandHint("Explore", `fallow duplication --trace ${file.path}:1`));
     return dup;
   }
   return null;
@@ -2625,7 +2625,7 @@ const renderClonePanel = (
     shared.appendChild(
       commandHint(
         "Verify",
-        `fallow dupes --trace ${state.data.files[first.file].path}:${first.start_line}`,
+        `fallow duplication --trace ${state.data.files[first.file].path}:${first.start_line}`,
       ),
     );
   }

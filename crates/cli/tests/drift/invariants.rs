@@ -8,7 +8,7 @@ use similar::TextDiff;
 use crate::common::{CommandOutput, canonical_report};
 use crate::keys::{AuditKeys, FindingKey, IdentifiedFinding, KeySet, render};
 
-/// Issue kinds that report a suppression comment itself. Invariant I6 exempts
+/// rules that report a suppression comment itself. Invariant I6 exempts
 /// them: a suppression comment that matches nothing is a finding by design.
 pub const SUPPRESSION_REPORT_KINDS: &[&str] = &["stale_suppressions"];
 
@@ -49,95 +49,48 @@ pub fn keys_subset(label_sub: &str, sub: &KeySet, label_sup: &str, sup: &KeySet)
     ))
 }
 
-/// I1: `check` is byte-identical to `dead-code` after the volatile fields are
-/// removed, and both runs exit with the same code.
-pub fn i1_alias_identical(check: &CommandOutput, dead_code: &CommandOutput) -> Verdict {
-    reports_identical(("dead-code", dead_code), ("check", check))
+/// I1 compares the full reports with one worker and the default worker count.
+pub fn i1_reports_identical(single: &CommandOutput, dead_code: &CommandOutput) -> Verdict {
+    reports_identical(("dead-code", dead_code), ("dead-code --threads 1", single))
 }
 
-/// The root members that name the command instead of the findings. I14
-/// removes them before it compares the two report bodies.
-const COMMAND_NAMING_ROOT_KEYS: &[&str] = &["kind", "schema_version", "_meta", "next_steps"];
-
-/// I14: `architecture` reports the same body as `dead-code` with the five
-/// deprecated structure flags: the same exit code, finding keys, finding ids,
-/// gate outcomes and canonical report once the volatile fields and the members
-/// that name the command are removed. The root `kind` is `architecture` (or
-/// `architecture-grouped`) on one side and `dead-code` (or
-/// `dead-code-grouped`) on the other.
-pub fn i14_architecture_identical(
+/// I14 checks each emitted rule against its registered command.
+pub fn i14_separate_reports(
     architecture: &CommandOutput,
-    structure_flags: &CommandOutput,
+    dead_code: &CommandOutput,
     grouped: bool,
 ) -> Verdict {
-    let (architecture_kind, dead_code_kind) = if grouped {
-        ("architecture-grouped", "dead-code-grouped")
-    } else {
-        ("architecture", "dead-code")
-    };
-    root_kind_is(architecture, architecture_kind)?;
-    root_kind_is(structure_flags, dead_code_kind)?;
-    if architecture.code != structure_flags.code {
-        return Err(format!(
-            "exit codes differ: architecture {} != dead-code structure flags {}",
-            architecture.code, structure_flags.code
-        ));
-    }
-    let architecture_body = command_neutral_report(architecture);
-    let structure_body = command_neutral_report(structure_flags);
-    if !grouped {
-        keys_equal(
-            "dead-code structure flags",
-            &crate::keys::dead_code_keys(&structure_body),
-            "architecture",
-            &crate::keys::dead_code_keys(&architecture_body),
-        )?;
-    }
-    if architecture_body["gate_outcomes"] != structure_body["gate_outcomes"] {
-        return Err(format!(
-            "gate_outcomes differ: architecture {} != dead-code structure flags {}",
-            architecture_body["gate_outcomes"], structure_body["gate_outcomes"]
-        ));
-    }
-    let expected = pretty_value(&structure_body);
-    let actual = pretty_value(&architecture_body);
-    if actual == expected {
-        return Ok(());
-    }
-    let unified = TextDiff::from_lines(&expected, &actual)
-        .unified_diff()
-        .context_radius(2)
-        .header("dead-code structure flags", "architecture")
-        .to_string();
-    Err(format!(
-        "architecture body differs from dead-code structure flags body:\n{unified}"
-    ))
-}
-
-fn root_kind_is(output: &CommandOutput, expected: &str) -> Verdict {
-    let value = crate::common::parse_json(output);
-    if value["kind"] == expected {
-        return Ok(());
-    }
-    Err(format!(
-        "expected root kind `{expected}`, got {}",
-        value["kind"]
-    ))
-}
-
-fn command_neutral_report(output: &CommandOutput) -> serde_json::Value {
-    let mut value: serde_json::Value =
-        serde_json::from_str(&canonical_report(output)).expect("canonical report is JSON");
-    if let Some(root) = value.as_object_mut() {
-        for key in COMMAND_NAMING_ROOT_KEYS {
-            root.remove(*key);
+    for (command, output) in [("architecture", architecture), ("dead-code", dead_code)] {
+        let report = crate::common::parse_json(output);
+        let kind = if grouped {
+            format!("{command}-grouped")
+        } else {
+            command.to_string()
+        };
+        if report["kind"] != kind {
+            return Err(format!("expected {kind}, got {}", report["kind"]));
+        }
+        let sections = if grouped {
+            report["groups"]
+                .as_array()
+                .ok_or("missing groups")?
+                .as_slice()
+        } else {
+            std::slice::from_ref(&report)
+        };
+        for section in sections {
+            for row in section["findings"].as_array().ok_or("missing findings")? {
+                let rule = row["rule"].as_str().ok_or("missing rule")?;
+                let is_architecture = fallow_types::finding_meta::finding_meta_by_code(rule)
+                    .and_then(|meta| meta.architecture_flag())
+                    .is_some();
+                if is_architecture != (command == "architecture") {
+                    return Err(format!("{kind} contains {rule}"));
+                }
+            }
         }
     }
-    value
-}
-
-fn pretty_value(value: &serde_json::Value) -> String {
-    serde_json::to_string_pretty(value).expect("pretty-print report body")
+    Ok(())
 }
 
 /// The canonical reports and exit codes of two runs are equal. On a
@@ -347,19 +300,6 @@ pub struct StatedVerdict {
     pub enforced_failure: bool,
     /// The exit code of the enforced entries that fail, 0 when none fails.
     pub enforced_code: i32,
-    /// The exit code of every entry that fails, enforced or not, 0 when none
-    /// fails.
-    pub failed_code: i32,
-}
-
-impl StatedVerdict {
-    /// The verdict of a run that armed no gate.
-    pub const PASS: Self = Self {
-        failed: false,
-        enforced_failure: false,
-        enforced_code: 0,
-        failed_code: 0,
-    };
 }
 
 /// The exit code that a failed gate gives the process, as the CLI documents
@@ -375,45 +315,22 @@ pub fn stated_verdict(envelope: &serde_json::Value) -> Option<StatedVerdict> {
         .iter()
         .filter(|(_, outcome)| outcome["status"] == "fail")
         .collect::<Vec<_>>();
-    let code = |enforced_only: bool| {
-        failing
-            .iter()
-            .filter(|(_, outcome)| !enforced_only || outcome["enforced"] == true)
-            .map(|(gate, _)| gate_failure_code(gate))
-            .max()
-            .unwrap_or(0)
-    };
+    let enforced_code = failing
+        .iter()
+        .filter(|(_, outcome)| outcome["enforced"] == true)
+        .map(|(gate, _)| gate_failure_code(gate))
+        .max()
+        .unwrap_or(0);
     Some(StatedVerdict {
         failed: !failing.is_empty(),
-        enforced_failure: failing
-            .iter()
-            .any(|(_, outcome)| outcome["enforced"] == true),
-        enforced_code: code(true),
-        failed_code: code(false),
+        enforced_failure: enforced_code != 0,
+        enforced_code,
     })
-}
-
-/// How a command turns its verdict into an exit code in a machine format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExitRule {
-    /// The machine run and the human run both exit with the code of the
-    /// enforced gates that fail.
-    Enforced,
-    /// Bare `fallow` without `--fail-on-issues`: the machine run exits with
-    /// the code of the enforced gates that fail (`regression`,
-    /// `stale-baseline`, `baseline-growth`, `type-aware-require` and
-    /// `parse-error`), and the human run fails on every gate that fails. With
-    /// `--fail-on-issues`, bare `fallow` follows [`ExitRule::Enforced`].
-    CombinedMachine,
 }
 
 /// One command of an I7 comparison: its machine runs and its human run.
 pub struct VerdictRuns<'a> {
     pub command: &'a str,
-    pub rule: ExitRule,
-    /// Whether the envelope must carry `gate_outcomes`. `dupes` has no default
-    /// exit rule, so its object is absent when no gate armed.
-    pub requires_object: bool,
     /// Each machine envelope with its exit code, labelled.
     pub machine: Vec<(String, serde_json::Value, i32)>,
     pub human_code: i32,
@@ -424,25 +341,18 @@ pub struct VerdictRuns<'a> {
 pub fn i7_verdicts_agree(runs: &VerdictRuns<'_>) -> Verdict {
     let mut problems = Vec::new();
     for (label, envelope, code) in &runs.machine {
-        let stated = match stated_verdict(envelope) {
-            Some(stated) => stated,
-            None if runs.requires_object => {
-                problems.push(format!("{label}: the envelope has no gate_outcomes"));
-                continue;
-            }
-            None => StatedVerdict::PASS,
+        let Some(stated) = stated_verdict(envelope) else {
+            problems.push(format!("{label}: the envelope has no gate_outcomes"));
+            continue;
         };
-        let (expected_code, expected_human_code) = match runs.rule {
-            ExitRule::Enforced => (stated.enforced_code, stated.enforced_code),
-            ExitRule::CombinedMachine => (stated.enforced_code, stated.failed_code),
-        };
+        let expected_code = stated.enforced_code;
         if *code != expected_code {
             problems.push(format!(
                 "{label}: exit {code}, but the stated verdict {stated:?} gives exit {expected_code}: {}",
                 envelope["gate_outcomes"]
             ));
         }
-        if expected_human_code != runs.human_code {
+        if expected_code != runs.human_code {
             problems.push(format!(
                 "{label}: the stated verdict {stated:?} does not match the human run, which exits {}: {}",
                 runs.human_code, envelope["gate_outcomes"]
@@ -561,7 +471,7 @@ pub fn i11_finding_id_query_agrees(
 }
 
 /// I9: the `--performance` work counters are equal for every run of the same
-/// project, whatever the thread count and whether `check` or `dead-code` ran.
+/// project, whatever the thread count.
 pub fn i9_work_counters_agree(runs: &[(&str, &CommandOutput)]) -> Verdict {
     let mut first: Option<(&str, serde_json::Value)> = None;
     for (label, output) in runs {

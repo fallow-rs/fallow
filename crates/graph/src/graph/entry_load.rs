@@ -405,17 +405,12 @@ mod tests {
 
     fn import(to: u32, start: u32) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: format!("./m{to}"),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(start, start + 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(format!("./m{to}"), ImportedName::SideEffect, String::new())
+                .with_spans(
+                    oxc_span::Span::new(start, start + 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
             target: ResolveResult::InternalModule(FileId(to)),
         }
     }

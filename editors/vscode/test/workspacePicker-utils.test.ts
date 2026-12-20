@@ -24,17 +24,16 @@ const baseArgsOptions = {
   workspace: "",
   configPath: "",
   allowRemoteExtends: false,
-  dupesMode: "mild" as const,
-  dupesNear: false,
-  dupesThreshold: 0,
-  dupesMinTokens: 50,
-  dupesMinLines: 5,
+  duplicationMode: "mild" as const,
+  duplicationNear: false,
+  duplicationThreshold: 0,
+  duplicationMinTokens: 50,
+  duplicationMinLines: 5,
   minOccurrences: 2,
-  dupesSkipLocal: false,
-  dupesCrossLanguage: false,
-  dupesIgnoreImports: undefined,
-  dupesIgnoreSymlinks: undefined,
-  cliVersion: null,
+  duplicationSkipLocal: false,
+  duplicationCrossLanguage: false,
+  duplicationIgnoreImports: undefined,
+  duplicationIgnoreSymlinks: undefined,
 };
 
 describe("parseWorkspacesOutput", () => {
@@ -168,6 +167,10 @@ describe("clearedScopeToast", () => {
 
 describe("shouldShowWorkspacePicker", () => {
   const output = (count: number): WorkspacesOutput => ({
+    schema_version: 1,
+    protocol_version: 1,
+    exit_code: 0,
+    type_aware: { enabled: false, version: null },
     workspace_count: count,
     workspaces: Array.from({ length: count }, (_unused, i) => ({
       name: `pkg-${i}`,
@@ -185,7 +188,7 @@ describe("shouldShowWorkspacePicker", () => {
     expect(shouldShowWorkspacePicker(output(2))).toBe(true);
   });
 
-  it("keeps the picker shown when the list was never probed (older CLI)", () => {
+  it("keeps the picker shown when the list was never probed", () => {
     expect(shouldShowWorkspacePicker(null)).toBe(true);
   });
 });
@@ -207,13 +210,12 @@ describe("resolveWorkspaceScope", () => {
 });
 
 describe("buildAnalysisArgs workspace forwarding", () => {
-  it("forwards --workspace even with a known-old CLI version (no gate)", () => {
-    const { args, skipped } = buildAnalysisArgs({
+  it("forwards the selected workspace", () => {
+    const { args } = buildAnalysisArgs({
       ...baseArgsOptions,
       workspace: "pkg",
-      cliVersion: "2.0.0",
     });
     expect(args).toContain("--workspace");
-    expect(skipped.some((s) => s.flag === "--workspace")).toBe(false);
+    expect(args[args.indexOf("--workspace") + 1]).toBe("pkg");
   });
 });

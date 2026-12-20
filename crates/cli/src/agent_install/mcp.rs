@@ -20,6 +20,7 @@
 //! Anything else is foreign and is neither replaced nor removed without
 //! `--force`.
 
+use crate::agent_install::CtxFlags;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -358,7 +359,7 @@ fn shared_mcp_skills_ready(
     if !skills_ready(harness) {
         return false;
     }
-    if ctx.user {
+    if ctx.flags.contains(CtxFlags::USER) {
         return true;
     }
     match harness {
@@ -416,12 +417,12 @@ pub fn uninstall_with_remaining(
         .collect()
 }
 
-fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
+pub(super) fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
     match harness {
         Harness::Claude => Ok(ctx.root.join(CLAUDE_PROJECT_FILE)),
-        Harness::Cursor => Ok(ctx.scope_base()?.join(CURSOR_FILE)),
+        Harness::Grok => Ok(ctx.scope_base()?.join(CURSOR_FILE)),
         Harness::Codex => {
-            if ctx.user {
+            if ctx.flags.contains(CtxFlags::USER) {
                 let (dir, _) = super::hosts::codex_user_dir(ctx.home.as_deref(), |key| {
                     std::env::var_os(key)
                 })
@@ -433,7 +434,7 @@ fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
             Ok(ctx.root.join(CODEX_FILE))
         }
         Harness::Opencode => {
-            if ctx.user {
+            if ctx.flags.contains(CtxFlags::USER) {
                 let (dir, _) = super::hosts::opencode_user_dir(ctx.home.as_deref(), |key| {
                     std::env::var_os(key)
                 })
@@ -446,7 +447,7 @@ fn target_file(ctx: &Ctx, harness: Harness) -> Result<PathBuf, String> {
         }
         Harness::Gemini => Ok(ctx.scope_base()?.join(GEMINI_FILE)),
         Harness::Copilot => {
-            if ctx.user {
+            if ctx.flags.contains(CtxFlags::USER) {
                 let (dir, _) = super::hosts::copilot_user_dir(ctx.home.as_deref(), |key| {
                     std::env::var_os(key)
                 })
@@ -466,7 +467,9 @@ fn opencode_jsonc_only(ctx: &Ctx, json_path: &Path) -> Option<PathBuf> {
         return None;
     }
     let jsonc = json_path.with_file_name(OPENCODE_JSONC_FILE);
-    if !ctx.user && crate::state_file::resolves_outside_root(&ctx.root, &jsonc) {
+    if !ctx.flags.contains(CtxFlags::USER)
+        && crate::state_file::resolves_outside_root(&ctx.root, &jsonc)
+    {
         return None;
     }
     jsonc.is_file().then_some(jsonc)
@@ -480,7 +483,11 @@ fn manual_opencode_jsonc_step(
 ) -> StepReport {
     let detail = match command {
         Some(command) => {
-            let global = if ctx.user { "--global " } else { "" };
+            let global = if ctx.flags.contains(CtxFlags::USER) {
+                "--global "
+            } else {
+                ""
+            };
             let env = if skills_on_disk {
                 format!("--env {MCP_SKILLS_ENV}={MCP_SKILLS_OFF} ")
             } else {
@@ -525,7 +532,10 @@ fn install_for(
     // Claude Code and GitHub Copilot share project `.mcp.json`. When both are
     // installed in one pass, Claude writes `.mcp.json` once so dry-run and
     // apply do not emit duplicate mutations for the same file.
-    if harness == Harness::Copilot && !ctx.user && harnesses.contains(&Harness::Claude) {
+    if harness == Harness::Copilot
+        && !ctx.flags.contains(CtxFlags::USER)
+        && harnesses.contains(&Harness::Claude)
+    {
         return vec![
             StepReport::new(
                 Some(Harness::Copilot),
@@ -542,14 +552,14 @@ fn install_for(
             StepReport::new(Some(harness), Step::Mcp, StepStatus::Skipped, ctx.scope())
                 .path(ctx, &path)
                 .reason(Reason::McpEntryUnavailable)
-                .detail(if ctx.user {
+                .detail(if ctx.flags.contains(CtxFlags::USER) {
                     NO_USER_LAUNCHER_DETAIL
                 } else {
                     NO_LAUNCHER_DETAIL
                 }),
         ];
     };
-    if harness == Harness::Claude && ctx.user {
+    if harness == Harness::Claude && ctx.flags.contains(CtxFlags::USER) {
         let env = if skills_on_disk {
             format!("-e {MCP_SKILLS_ENV}={MCP_SKILLS_OFF} ")
         } else {
@@ -600,7 +610,7 @@ fn install_harness_entry(
                 Some(&entry),
             )]
         }
-        Harness::Cursor | Harness::Gemini => {
+        Harness::Grok | Harness::Gemini => {
             let mut entry = serde_json::json!({
                 "command": command.command,
                 "args": command.args,
@@ -679,7 +689,7 @@ fn uninstall_for(
     };
     match harness {
         Harness::Claude => {
-            if ctx.user {
+            if ctx.flags.contains(CtxFlags::USER) {
                 return vec![manual_claude_user_step(ctx, Mode::Uninstall)];
             }
             let mcp_step = if keep_shared_mcp_for_copilot {
@@ -697,7 +707,7 @@ fn uninstall_for(
             vec![mcp_step, approval_step(ctx, Mode::Uninstall)]
         }
         Harness::Copilot => {
-            if !ctx.user && harnesses.contains(&Harness::Claude) {
+            if !ctx.flags.contains(CtxFlags::USER) && harnesses.contains(&Harness::Claude) {
                 return vec![
                     StepReport::new(
                         Some(Harness::Copilot),
@@ -709,7 +719,7 @@ fn uninstall_for(
                     .detail("shared with Claude Code in .mcp.json"),
                 ];
             }
-            if !ctx.user && keep_shared_mcp_for_claude {
+            if !ctx.flags.contains(CtxFlags::USER) && keep_shared_mcp_for_claude {
                 return vec![
                     StepReport::new(
                         Some(Harness::Copilot),
@@ -723,7 +733,7 @@ fn uninstall_for(
             }
             vec![json_step(ctx, harness, &path, ctx.scope(), true, None)]
         }
-        Harness::Cursor | Harness::Gemini => {
+        Harness::Grok | Harness::Gemini => {
             vec![json_step(ctx, harness, &path, ctx.scope(), false, None)]
         }
         Harness::Opencode => {
@@ -750,7 +760,11 @@ fn manual_claude_user_step(ctx: &Ctx, mode: Mode) -> StepReport {
     .reason(Reason::ManualCommand)
     .detail(format!(
         "fallow does not edit ~/.claude.json; run `claude mcp {verb} --scope user {SERVER_KEY}`{}",
-        if ctx.dry_run { " (dry run)" } else { "" }
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
+            " (dry run)"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -830,8 +844,8 @@ fn json_step(
         "mcpServers",
         allow_type,
         entry,
-        ctx.dry_run,
-        ctx.force,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
     );
     outcome_report(base, outcome, ctx, path, Reason::InvalidJson)
 }
@@ -852,8 +866,13 @@ fn opencode_step(
     if let Some(link) = ctx.symlink_on([path, backup_path(path).as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    let outcome =
-        opencode::merge_opencode_server(path, command, skills_on_disk, ctx.dry_run, ctx.force);
+    let outcome = opencode::merge_opencode_server(
+        path,
+        command,
+        skills_on_disk,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
+    );
     outcome_report(base, outcome, ctx, path, Reason::InvalidJson)
 }
 
@@ -863,7 +882,7 @@ fn opencode_step(
 /// command the existing `fallow` entry runs.
 fn approval_after(ctx: &Ctx, json: &StepReport) -> StepReport {
     let managed = matches!(json.status, StepStatus::Written | StepStatus::Unchanged);
-    if managed || !ctx.approve {
+    if managed || !ctx.flags.contains(CtxFlags::APPROVE) {
         return approval_step(ctx, Mode::Install);
     }
     let path = ctx.root.join(CLAUDE_LOCAL_SETTINGS);
@@ -891,7 +910,7 @@ fn approval_step(ctx: &Ctx, mode: Mode) -> StepReport {
         Scope::Local,
     )
     .path(ctx, &path);
-    if mode == Mode::Install && !ctx.approve {
+    if mode == Mode::Install && !ctx.flags.contains(CtxFlags::APPROVE) {
         return base
             .with_status(StepStatus::Skipped)
             .reason(Reason::ApprovalNotRequested)
@@ -911,7 +930,12 @@ fn approval_step(ctx: &Ctx, mode: Mode) -> StepReport {
     } else {
         base
     };
-    match merge_enabled_server(&path, mode == Mode::Install, ctx.dry_run, ctx.force) {
+    match merge_enabled_server(
+        &path,
+        mode == Mode::Install,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
+    ) {
         Ok(ApprovalOutcome::File(FileOutcome::Changed)) => base.detail("enabledMcpjsonServers"),
         Ok(ApprovalOutcome::ClearedRejection) => base.detail(
             "enabledMcpjsonServers (also cleared an earlier rejection in disabledMcpjsonServers)",
@@ -937,7 +961,7 @@ fn codex_step(
     };
     let base =
         StepReport::new(Some(Harness::Codex), Step::Mcp, status, ctx.scope()).path(ctx, path);
-    let base = if command.is_some() && !ctx.user {
+    let base = if command.is_some() && !ctx.flags.contains(CtxFlags::USER) {
         base.detail(
             "applies once Codex trusts this project; the codex mcp add next action works immediately",
         )
@@ -947,7 +971,13 @@ fn codex_step(
     if let Some(link) = ctx.symlink_on([path, backup_path(path).as_path()]) {
         return base.symlinked(ctx, &link);
     }
-    let outcome = merge_codex(path, command, skills_on_disk, ctx.dry_run, ctx.force);
+    let outcome = merge_codex(
+        path,
+        command,
+        skills_on_disk,
+        ctx.flags.contains(CtxFlags::DRY_RUN),
+        ctx.flags.contains(CtxFlags::FORCE),
+    );
     outcome_report(base, outcome, ctx, path, Reason::InvalidToml)
 }
 
@@ -1563,14 +1593,14 @@ pub fn mcp_json_has_non_fallow_servers(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Read the registered command for a harness, for `agent status`.
+/// Read the registered command for a harness, for `setup agent status`.
 /// `Loaded(None)` is a file that parses and has no fallow entry.
 pub fn registered_command(path: &Path, harness: Harness) -> Existing<Option<McpCommand>> {
     let is_jsonc = path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonc"));
     load_existing(path, |text| match harness {
-        Harness::Claude | Harness::Cursor | Harness::Gemini | Harness::Copilot => {
+        Harness::Claude | Harness::Grok | Harness::Gemini | Harness::Copilot => {
             let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
             Ok(json_entry_command(&value, harness))
         }

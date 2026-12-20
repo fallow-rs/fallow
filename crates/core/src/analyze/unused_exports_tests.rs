@@ -3,11 +3,10 @@ use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
 use crate::extract::{
     ExportInfo, ExportName, ImportInfo, ImportedName, ReExportInfo, VisibilityTag,
 };
-use crate::graph::{
-    ExportNamespace, ExportSymbol, ModuleGraph, ReExportEdge, ReferenceKind, SymbolReference,
-};
+use crate::graph::{ExportNamespace, ExportSymbol, ModuleGraph, ReferenceKind, SymbolReference};
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule, ResolvedReExport};
 use crate::suppress::Suppression;
+use fallow_config::ResolvedConfigFlags;
 use oxc_span::Span;
 use std::path::PathBuf;
 
@@ -273,34 +272,20 @@ fn build_graph_with_referenced_export(
             ..Default::default()
         })
         .collect();
-    resolved_modules[target].exports = vec![ExportInfo {
-        name: ExportName::Named(name.to_string()),
-        local_name: None,
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(span_start, span_end),
-        members: vec![],
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }]
+    resolved_modules[target].exports = vec![ExportInfo::new(
+        ExportName::Named(name.to_string()),
+        false,
+        Span::new(span_start, span_end),
+    )]
     .into();
     resolved_modules[from as usize]
         .resolved_imports
         .push(ResolvedImport {
-            info: ImportInfo {
-                source: format!("./fixture-{target}"),
-                imported_name: ImportedName::Named(name.to_string()),
-                local_name: name.to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 10),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named(format!("./fixture-{target}"), name.to_string()).with_spans(
+                Span::new(0, 10),
+                Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(target as u32)),
         });
 
@@ -344,19 +329,11 @@ pub(super) fn build_duplicate_graph(
 
     let mut exports_by_module = vec![Vec::new(); resolved_modules.len()];
     for &(module, name, is_type_only) in exports {
-        exports_by_module[module].push(ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
+        exports_by_module[module].push(ExportInfo::named(
+            name.to_string(),
             is_type_only,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(10, 20),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        });
+            Span::new(10, 20),
+        ));
     }
     for (module, module_exports) in resolved_modules.iter_mut().zip(exports_by_module) {
         module.exports = module_exports.into();
@@ -365,17 +342,13 @@ pub(super) fn build_duplicate_graph(
         resolved_modules[importer]
             .resolved_imports
             .push(ResolvedImport {
-                info: ImportInfo {
-                    source: format!("./{source}"),
-                    imported_name: ImportedName::Named(name.to_string()),
-                    local_name: format!("{name}{source}"),
-                    is_type_only,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(1, 4),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    format!("./{source}"),
+                    ImportedName::Named(name.to_string()),
+                    format!("{name}{source}"),
+                )
+                .with_spans(Span::new(1, 4), Span::default(), oxc_span::Span::default())
+                .with_type_only(is_type_only),
                 target: ResolveResult::InternalModule(FileId(source as u32)),
             });
     }
@@ -501,13 +474,14 @@ fn duplicate_exports_filters_re_export_chains() {
     ]);
     graph.modules_mut()[1].set_reachable(true);
     graph.modules_mut()[1].exports = vec![make_export("helper", 10, 20)];
-    graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-        source_file: FileId(2),
-        imported_name: "helper".to_string(),
-        exported_name: "helper".to_string(),
-        is_type_only: false,
-        span: oxc_span::Span::default(),
-    }];
+    graph.modules_mut()[1].re_exports.clear();
+    graph.add_test_re_export(
+        1,
+        FileId(2),
+        ("helper", "helper"),
+        false,
+        oxc_span::Span::default(),
+    );
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports = vec![make_export("helper", 5, 15)];
     let suppressions = SuppressionContext::empty();
@@ -535,19 +509,11 @@ fn duplicate_exports_follow_type_only_star_routes_for_value_backed_exports() {
     let class_export = |file_id: u32| ResolvedModule {
         file_id: FileId(file_id),
         path: files[file_id as usize].path.clone(),
-        exports: vec![ExportInfo {
-            name: ExportName::Named("Foo".to_string()),
-            local_name: Some("Foo".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(10, 20),
-            members: vec![],
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![ExportInfo::named(
+            "Foo".to_string(),
+            false,
+            Span::new(10, 20),
+        )]
         .into(),
         ..Default::default()
     };
@@ -570,17 +536,9 @@ fn duplicate_exports_follow_type_only_star_routes_for_value_backed_exports() {
             file_id: FileId(0),
             path: files[0].path.clone(),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./barrel".to_string(),
-                    imported_name: ImportedName::Named("Foo".to_string()),
-                    local_name: "Foo".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::new(0, 1),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./barrel".to_string(), "Foo".to_string())
+                    .with_spans(Span::new(0, 10), Span::new(0, 1), oxc_span::Span::default())
+                    .with_type_only(true),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -637,32 +595,15 @@ fn duplicate_exports_preserves_local_export_with_unrelated_re_export() {
         source: EntryPointSource::ManualEntry,
     }];
     let imported_foo = |target: FileId| ResolvedImport {
-        info: ImportInfo {
-            source: format!("./{}", target.0),
-            imported_name: ImportedName::Named("Foo".to_string()),
-            local_name: format!("Foo{}", target.0),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::new(1, 4),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::new(
+            format!("./{}", target.0),
+            ImportedName::Named("Foo".to_string()),
+            format!("Foo{}", target.0),
+        )
+        .with_spans(Span::new(1, 4), Span::default(), oxc_span::Span::default()),
         target: ResolveResult::InternalModule(target),
     };
-    let export = |name: &str, span: Span| ExportInfo {
-        name: ExportName::Named(name.to_string()),
-        local_name: Some(name.to_string()),
-        is_type_only: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span,
-        members: vec![],
-        is_side_effect_used: false,
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    };
+    let export = |name: &str, span: Span| ExportInfo::named(name.to_string(), false, span);
     let resolved_modules = vec![
         ResolvedModule {
             file_id: FileId(0),
@@ -727,7 +668,7 @@ fn duplicate_exports_suppressed_file_wide() {
     graph.modules_mut()[2].set_reachable(true);
     graph.modules_mut()[2].exports = vec![make_export("helper", 10, 20)];
 
-    let supp = vec![Suppression::issue(0, 1, IssueKind::DuplicateExport)];
+    let supp = vec![Suppression::finding(0, 1, Rule::DuplicateExport)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(2), &supp);
     let suppressions = SuppressionContext::from_map(supp_map);
@@ -965,17 +906,16 @@ fn dynamic_import_to(
     imported_name: crate::extract::ImportedName,
 ) -> crate::resolve::ResolvedImport {
     crate::resolve::ResolvedImport {
-        info: fallow_types::extract::ImportInfo {
-            source: "./target".to_string(),
+        info: fallow_types::extract::ImportInfo::new(
+            "./target".to_string(),
             imported_name,
-            local_name: "_local".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::new(0, 1),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+            "_local".to_string(),
+        )
+        .with_spans(
+            oxc_span::Span::new(0, 1),
+            oxc_span::Span::default(),
+            oxc_span::Span::default(),
+        ),
         target: crate::resolve::ResolveResult::InternalModule(FileId(target_id)),
     }
 }
@@ -1779,13 +1719,14 @@ fn unused_exports_marks_re_export_semantically() {
     ]);
     graph.modules_mut()[1].set_reachable(true);
     graph.modules_mut()[1].exports = vec![make_export("reexported", 100, 120)];
-    graph.modules_mut()[1].re_exports = vec![ReExportEdge {
-        source_file: FileId(0),
-        imported_name: "reexported".to_string(),
-        exported_name: "reexported".to_string(),
-        is_type_only: false,
-        span: oxc_span::Span::default(),
-    }];
+    graph.modules_mut()[1].re_exports.clear();
+    graph.add_test_re_export(
+        1,
+        FileId(0),
+        ("reexported", "reexported"),
+        false,
+        oxc_span::Span::default(),
+    );
     let config = test_config();
     let suppressions = SuppressionContext::empty();
     let (exports, _, _stale) = find_unused_exports(
@@ -1991,7 +1932,7 @@ fn unused_exports_include_entry_exports_flag() {
     graph.modules_mut()[0].exports = vec![make_export("main", 10, 20)];
 
     let config_off = test_config();
-    assert!(!config_off.include_entry_exports);
+    assert!(!config_off.include_entry_exports());
     let suppressions = SuppressionContext::empty();
     let (exports_off, _, _stale) = find_unused_exports(
         &graph,
@@ -2007,7 +1948,9 @@ fn unused_exports_include_entry_exports_flag() {
     );
 
     let mut config_on = test_config();
-    config_on.include_entry_exports = true;
+    config_on.runtime = config_on
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let (exports_on, _, _stale) = find_unused_exports(
         &graph,
         &[],
@@ -2097,17 +2040,7 @@ fn partition_direct_import_index_matches_position_scan() {
         })
         .collect();
     let named_import = |target: FileId| ResolvedImport {
-        info: ImportInfo {
-            source: format!("./f{}", target.0),
-            imported_name: ImportedName::Named("shared".to_string()),
-            local_name: "shared".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::default(),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::named(format!("./f{}", target.0), "shared".to_string()),
         target: ResolveResult::InternalModule(target),
     };
     let resolved_modules: Vec<_> = files

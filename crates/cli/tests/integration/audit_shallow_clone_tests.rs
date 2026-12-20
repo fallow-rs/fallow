@@ -75,8 +75,8 @@ fn shallow_clone_without_base_warns_and_marks_the_verdict_skipped() {
     let output = audit(&clone, &[]);
 
     assert_eq!(
-        output.code, 0,
-        "an auto-detected base keeps exit 0: {}",
+        output.code, 2,
+        "an unavailable base fails the comparison: {}",
         output.stderr
     );
     assert!(
@@ -94,7 +94,55 @@ fn shallow_clone_without_base_warns_and_marks_the_verdict_skipped() {
         output.stderr
     );
     assert_eq!(audit_verdict_status(&output), "skipped");
+    assert_eq!(audit(&clone, &["--report-only"]).code, 2);
     assert_eq!(parse_json(&output)["verdict"].as_str(), Some("pass"));
+}
+
+/// The typed runs compare HEAD with itself too, so they must not pass where
+/// the command fails.
+#[test]
+fn typed_runs_in_a_shallow_clone_without_base_carry_the_exit_code_of_the_command() {
+    use fallow_engine::programmatic::{
+        AnalysisOptions, AuditOptions, DecisionSurfaceOptions, run_audit, run_audit_brief,
+        run_decision_surface, serialize_audit_programmatic_json,
+        serialize_decision_surface_programmatic_json,
+    };
+    let (_tmp, clone) = cloned_project(Some("1"));
+    let analysis = AnalysisOptions {
+        root: Some(clone.clone()),
+        ..AnalysisOptions::default()
+    };
+    let options = AuditOptions {
+        analysis: analysis.clone(),
+        ..AuditOptions::default()
+    };
+
+    let command = audit(&clone, &[]);
+    assert_eq!(command.code, 2, "stderr: {}", command.stderr);
+    let run = run_audit(&options).expect("typed audit run");
+    assert_eq!(i32::from(run.exit_code), command.code);
+    let report = serialize_audit_programmatic_json(run).expect("audit JSON");
+    assert_eq!(report["exit_code"], command.code);
+    assert_eq!(
+        report["gate_outcomes"],
+        parse_json(&command)["gate_outcomes"]
+    );
+
+    let command = audit(&clone, &["--brief"]);
+    assert_eq!(parse_json(&command)["exit_code"], 2);
+    let brief = run_audit_brief(options).expect("typed brief run");
+    assert_eq!(brief["exit_code"], command.code);
+
+    let command = audit(&clone, &["--decisions"]);
+    assert_eq!(parse_json(&command)["exit_code"], 2);
+    let surface = run_decision_surface(&DecisionSurfaceOptions {
+        analysis,
+        base: None,
+        max_decisions: None,
+    })
+    .and_then(serialize_decision_surface_programmatic_json)
+    .expect("typed decision surface");
+    assert_eq!(surface["exit_code"], command.code);
 }
 
 #[test]
@@ -110,6 +158,22 @@ fn shallow_clone_with_an_explicit_base_keeps_the_verdict() {
         output.stderr
     );
     assert_eq!(audit_verdict_status(&output), "pass");
+}
+
+#[test]
+fn empty_diff_still_checks_the_requested_baseline() {
+    let (_tmp, clone) = cloned_project(None);
+    let output = audit(
+        &clone,
+        &[
+            "--base",
+            "HEAD",
+            "--dead-code-baseline",
+            "missing.json",
+            "--report-only",
+        ],
+    );
+    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
 }
 
 #[test]

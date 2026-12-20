@@ -117,11 +117,12 @@ fn a_run_asked_for_nothing_emits_no_request_outcomes_key() {
     let root = root_arg(&project);
     for args in [
         vec!["dead-code", "--root", root, "--format", "json", "--quiet"],
-        vec!["dupes", "--root", root, "--format", "json", "--quiet"],
+        vec!["duplication", "--root", root, "--format", "json", "--quiet"],
         vec!["health", "--root", root, "--format", "json", "--quiet"],
         vec!["security", "--root", root, "--format", "json", "--quiet"],
         vec!["flags", "--root", root, "--format", "json", "--quiet"],
         vec![
+            "project",
             "suppressions",
             "--root",
             root,
@@ -149,11 +150,11 @@ fn an_unresolvable_changed_since_reports_not_applied_on_every_carrying_command()
     let root = root_arg(&project);
     for command in [
         vec!["dead-code"],
-        vec!["dupes"],
+        vec!["duplication"],
         vec!["health"],
         vec!["security"],
         vec!["flags"],
-        vec!["suppressions"],
+        vec!["project", "suppressions"],
         vec![],
     ] {
         let mut args = command.clone();
@@ -166,7 +167,9 @@ fn an_unresolvable_changed_since_reports_not_applied_on_every_carrying_command()
             "json",
             "--quiet",
         ]);
-        let envelope = parse_json(&run(&args));
+        let output = run(&args);
+        assert_eq!(output.code, 2, "{command:?}: {}", output.stderr);
+        let envelope = parse_json(&output);
         let entry = request(&envelope, "changed-since");
         assert_eq!(
             entry["status"], "not-applied",
@@ -570,9 +573,9 @@ fn an_honoured_request_reports_applied_with_no_reason_and_no_message() {
 fn the_inventory_commands_report_a_resolved_ref_as_applied() {
     let repo = committed_project();
     let root = root_arg(&repo);
-    for command in ["flags", "suppressions"] {
-        let envelope = parse_json(&run(&[
-            command,
+    for command in ["flags", "project suppressions"] {
+        let mut args: Vec<_> = command.split_ascii_whitespace().collect();
+        args.extend([
             "--root",
             root,
             "--changed-since",
@@ -580,7 +583,8 @@ fn the_inventory_commands_report_a_resolved_ref_as_applied() {
             "--format",
             "json",
             "--quiet",
-        ]));
+        ]);
+        let envelope = parse_json(&run(&args));
         let entry = request(&envelope, "changed-since");
         assert_eq!(entry["status"], "applied", "`{command}`: {entry}");
         assert_eq!(entry["requested"], "HEAD");
@@ -601,9 +605,9 @@ fn the_inventory_commands_never_claim_a_diff_filter_they_do_not_apply() {
     let root_path = project.path();
     let root = root_arg(&project);
     let diff = placeable_diff(root_path);
-    for command in ["flags", "suppressions"] {
-        let envelope = parse_json(&run(&[
-            command,
+    for command in ["flags", "project suppressions"] {
+        let mut args: Vec<_> = command.split_ascii_whitespace().collect();
+        args.extend([
             "--root",
             root,
             "--diff-file",
@@ -611,7 +615,8 @@ fn the_inventory_commands_never_claim_a_diff_filter_they_do_not_apply() {
             "--format",
             "json",
             "--quiet",
-        ]));
+        ]);
+        let envelope = parse_json(&run(&args));
         assert!(
             envelope["request_outcomes"]["diff-filter"].is_null(),
             "`{command}` applies no diff filter and must claim none: {}",
@@ -703,7 +708,7 @@ fn a_rename_only_diff_filter_keeps_a_non_empty_scope() {
          rename to src/orphan.ts\n",
     )
     .expect("rename-only diff");
-    let envelope = parse_json(&run(&[
+    let envelope = crate::common::parse_analysis(&run(&[
         "dead-code",
         "--root",
         root,
@@ -757,11 +762,11 @@ fn an_applied_changed_since_publishes_the_analyzed_files_it_left() {
     };
     for command in [
         vec!["dead-code"],
-        vec!["dupes"],
+        vec!["duplication"],
         vec!["health"],
         vec!["security"],
         vec!["flags"],
-        vec!["suppressions"],
+        vec!["project", "suppressions"],
         vec![],
     ] {
         let envelope = readme_only(&command);
@@ -801,7 +806,7 @@ fn changed_since_scope_size_is_the_union_over_the_analyses_of_a_run() {
     let root = root_arg(&repo);
     std::fs::write(
         root_path.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":false,"health":true,"dupes":true}}"#,
+        r#"{"production":{"deadCode":false,"health":true,"duplication":true}}"#,
     )
     .expect("config");
     git(root_path, &["add", "."]);
@@ -835,14 +840,18 @@ fn changed_since_scope_size_is_the_union_over_the_analyses_of_a_run() {
         "dead code keeps the test file"
     );
     assert_eq!(scope_size(&["health"]), 0, "health drops the test file");
-    assert_eq!(scope_size(&["dupes"]), 0, "duplication drops the test file");
+    assert_eq!(
+        scope_size(&["duplication"]),
+        0,
+        "duplication drops the test file"
+    );
     assert_eq!(
         scope_size(&[]),
         1,
         "the combined run counts the file its dead-code section analyzed"
     );
     assert_eq!(
-        scope_size(&["--only", "health,dupes"]),
+        scope_size(&["--only-analyses", "health,duplication"]),
         0,
         "a combined run without dead code analyzed no changed file"
     );
@@ -870,15 +879,17 @@ fn the_typed_route_publishes_the_cli_changed_since_object() {
             "json",
             "--quiet",
         ]));
-        let typed = fallow_api::serialize_dead_code_programmatic_json(
-            fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-                analysis: fallow_api::AnalysisOptions {
-                    root: Some(root_path.to_path_buf()),
-                    ambient_changed_since: Some(git_ref.to_owned()),
-                    ..fallow_api::AnalysisOptions::default()
+        let typed = fallow_engine::programmatic::serialize_dead_code_programmatic_json(
+            fallow_engine::programmatic::run_dead_code(
+                &fallow_engine::programmatic::DeadCodeOptions {
+                    analysis: fallow_engine::programmatic::AnalysisOptions {
+                        root: Some(root_path.to_path_buf()),
+                        ambient_changed_since: Some(git_ref.to_owned()),
+                        ..fallow_engine::programmatic::AnalysisOptions::default()
+                    },
+                    ..fallow_engine::programmatic::DeadCodeOptions::default()
                 },
-                ..fallow_api::DeadCodeOptions::default()
-            })
+            )
             .expect("an ambient ref never fails the call"),
         )
         .expect("typed JSON");
@@ -910,16 +921,17 @@ fn the_typed_route_publishes_the_cli_changed_since_object() {
 #[test]
 fn the_typed_route_fails_on_an_explicit_ref_that_does_not_resolve() {
     let repo = committed_project();
-    let err = fallow_api::run_dead_code(&fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
-            root: Some(repo.path().to_path_buf()),
-            changed_since: Some("refs/heads/does-not-exist".to_owned()),
-            ambient_changed_since: Some("HEAD".to_owned()),
-            ..fallow_api::AnalysisOptions::default()
-        },
-        ..fallow_api::DeadCodeOptions::default()
-    })
-    .expect_err("an explicit bad ref is the caller's mistake");
+    let err =
+        fallow_engine::programmatic::run_dead_code(&fallow_engine::programmatic::DeadCodeOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(repo.path().to_path_buf()),
+                changed_since: Some("refs/heads/does-not-exist".to_owned()),
+                ambient_changed_since: Some("HEAD".to_owned()),
+                ..fallow_engine::programmatic::AnalysisOptions::default()
+            },
+            ..fallow_engine::programmatic::DeadCodeOptions::default()
+        })
+        .expect_err("an explicit bad ref is the caller's mistake");
     assert_eq!(err.code.as_deref(), Some("FALLOW_CHANGED_FILES_FAILED"));
 }
 
@@ -964,11 +976,9 @@ fn the_object_is_identical_with_and_without_quiet() {
     );
 }
 
-/// Both channels at once, with the exit code unchanged: this object reports a
-/// scope, never a verdict, so nothing here may turn a passing run into a
-/// failing one.
+/// Keep both reasons when the requested scopes cannot be applied.
 #[test]
-fn both_channels_report_together_without_changing_the_exit_code() {
+fn both_channels_report_together_on_a_comparison_error() {
     let project = project();
     let root_path = project.path();
     let root = root_arg(&project);
@@ -987,10 +997,8 @@ fn both_channels_report_together_without_changing_the_exit_code() {
         "json",
         "--quiet",
     ]);
-    assert_eq!(
-        baseline.code, both.code,
-        "an unapplied request must not change the exit code"
-    );
+    assert_eq!(baseline.code, 1);
+    assert_eq!(both.code, 2);
     let envelope = parse_json(&both);
     assert_eq!(request(&envelope, "changed-since")["status"], "not-applied");
     assert_eq!(request(&envelope, "diff-filter")["status"], "not-applied");
@@ -1232,7 +1240,7 @@ fn a_security_run_reports_the_sarif_file_it_wrote() {
 }
 
 /// This command's writer exits 2 rather than warning and continuing, which the
-/// issue asks to keep: the error document is the report, and it names the cause.
+/// finding asks to keep: the error document is the report, and it names the cause.
 #[cfg(unix)]
 #[test]
 fn a_security_sarif_write_failure_still_exits_two_with_the_error_document() {
@@ -1336,4 +1344,73 @@ fn an_unwritable_sarif_target_reports_not_applied_without_moving_the_exit_code()
     // Restore write permission so the temporary directory can be removed.
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
         .expect("restore permission");
+}
+
+/// A pipe or a device gets the document while it is written. A reader that
+/// closes the pipe is a write failure, not a failure of the serializer.
+#[cfg(unix)]
+#[test]
+fn a_sarif_pipe_that_closes_early_reports_a_write_failure() {
+    use std::io::Read;
+
+    let project = project();
+    let canonical = project.path().canonicalize().expect("canonical root");
+    let exports: Vec<String> = (0..400)
+        .map(|index| format!("export const unused{index} = {index};"))
+        .collect();
+    std::fs::write(canonical.join("src/orphan.ts"), exports.join("\n")).expect("orphan");
+    std::fs::write(
+        canonical.join("src/index.ts"),
+        "import './orphan';\nexport const main = (): number => 1;\n",
+    )
+    .expect("entry");
+    let root = canonical.to_str().expect("utf8");
+    let run_with_sarif = |target: &Path| {
+        run(&[
+            "dead-code",
+            "--root",
+            root,
+            "--sarif-file",
+            target.to_str().expect("utf8"),
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ])
+    };
+
+    let file = canonical.join("results.sarif");
+    let complete = run_with_sarif(&file);
+    let size = std::fs::metadata(&file).expect("the document").len();
+    assert!(
+        size > 3 * 64 * 1024,
+        "the document must not fit in the pipe, so that the close stops a write: {size}"
+    );
+
+    let pipe = canonical.join("pipe.sarif");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo: {made}");
+    let reader = pipe.clone();
+    std::thread::spawn(move || {
+        let mut start = [0; 4096];
+        std::fs::File::open(reader)
+            .and_then(|mut pipe| pipe.read_exact(&mut start))
+            .expect("read the start of the document");
+    });
+
+    let out = run_with_sarif(&pipe);
+    assert_eq!(out.code, complete.code, "{}", out.stderr);
+    let envelope = parse_json(&out);
+    let entry = request(&envelope, "sarif-file");
+    assert_eq!(entry["status"], "not-applied", "{entry}");
+    assert_eq!(entry["reason"], "write-failed", "{entry}");
+    let message = entry["message"].as_str().expect("a remedy sentence");
+    assert!(
+        message.starts_with("failed to write SARIF file"),
+        "{message}"
+    );
+    assert!(out.stderr.contains(message), "{}", out.stderr);
 }

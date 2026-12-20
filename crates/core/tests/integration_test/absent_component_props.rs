@@ -33,7 +33,7 @@ fn angular_non_hyphenated_element_selector_supplies_optional_input() {
 fn reports_used_optional_prop_missing_from_known_callers() {
     let root = fixture_path("absent-component-prop");
     let config: FallowConfig = serde_json::from_value(serde_json::json!({
-        "rules": { "absent-component-props": "warn" }
+        "rules": { "absent-component-prop": "warn" }
     }))
     .expect("valid rule configuration");
     let config = config.resolve(root, OutputFormat::Human, 4, true, true, None);
@@ -81,11 +81,14 @@ fn analyze_visible_project(
         std::fs::write(path, source).unwrap();
     }
     let config: FallowConfig = serde_json::from_value(
-        serde_json::json!({"entry":[entry],"rules":{"absent-component-props":"warn"}}),
+        serde_json::json!({"entry":[entry],"rules":{"absent-component-prop":"warn"}}),
     )
     .unwrap();
     let mut config = config.resolve(root, OutputFormat::Human, 4, true, true, None);
-    config.auto_imports = deps.get("nuxt").is_some();
+    config.runtime = config.runtime.with_value(
+        fallow_config::ResolvedConfigFlags::AUTO_IMPORTS,
+        deps.get("nuxt").is_some(),
+    );
     crate::run(&config).expect("private application analysis")
 }
 
@@ -838,7 +841,7 @@ fn cached_optional_input_evidence_matches_fresh_analysis() {
         std::fs::copy(root.join(path), target.join(path)).unwrap();
     }
     let config: FallowConfig =
-        serde_json::from_value(serde_json::json!({"rules":{"absent-component-props":"warn"}}))
+        serde_json::from_value(serde_json::json!({"rules":{"absent-component-prop":"warn"}}))
             .unwrap();
     let config = config.resolve(target, OutputFormat::Human, 4, false, true, None);
     let cold = crate::run(&config).unwrap();

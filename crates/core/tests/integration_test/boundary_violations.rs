@@ -1,6 +1,6 @@
 use fallow_config::{
     BoundaryCallsConfig, BoundaryConfig, BoundaryCoverageConfig, BoundaryPreset, BoundaryRule,
-    BoundaryZone, DuplicatesConfig, FallowConfig, FlagsConfig, HealthConfig, OutputFormat,
+    BoundaryZone, DuplicationConfig, FallowConfig, FlagsConfig, HealthConfig, OutputFormat,
     ResolveConfig, RulesConfig, Severity,
 };
 
@@ -47,7 +47,7 @@ fn create_boundary_config_with_entry(
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: HealthConfig::default(),
@@ -63,7 +63,6 @@ fn create_boundary_config_with_entry(
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -78,6 +77,7 @@ fn create_boundary_config_with_entry(
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
@@ -318,15 +318,14 @@ fn reports_forbidden_calls_from_zoned_files() {
     assert!(
         entries
             .iter()
-            .all(|(path, _, _, _)| !path.ends_with("src/domain/suppressed.ts")),
-        "file-level boundary-violation suppression must be consumed: {entries:?}"
+            .any(|(path, _, _, _)| path.ends_with("src/domain/suppressed.ts")),
+        "a file-level import suppression must leave forbidden calls visible: {entries:?}"
     );
     assert!(
         entries
             .iter()
             .all(|(path, _, _, _)| !path.ends_with("src/domain/alias-suppressed.ts")),
-        "the rule-id-shaped `boundary-call-violation` token must suppress as a \
-         boundary-family alias, not silently no-op: {entries:?}"
+        "the boundary-call-violation token must suppress the call: {entries:?}"
     );
     assert!(
         results.stale_suppressions.iter().all(|s| !s
@@ -334,8 +333,7 @@ fn reports_forbidden_calls_from_zoned_files() {
             .to_string_lossy()
             .replace('\\', "/")
             .ends_with("src/domain/alias-suppressed.ts")),
-        "the alias token is a recognized, consumed suppression, so it must not \
-         surface as stale or unknown: {:?}",
+        "the forbidden call consumes its suppression: {:?}",
         results.stale_suppressions
     );
 }
@@ -408,7 +406,7 @@ fn no_violations_when_rule_is_off() {
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: HealthConfig::default(),
@@ -424,7 +422,6 @@ fn no_violations_when_rule_is_off() {
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -439,6 +436,7 @@ fn no_violations_when_rule_is_off() {
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
@@ -490,7 +488,7 @@ fn preset_detects_boundary_violation() {
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: HealthConfig::default(),
@@ -506,7 +504,6 @@ fn preset_detects_boundary_violation() {
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -521,6 +518,7 @@ fn preset_detects_boundary_violation() {
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
@@ -599,7 +597,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: HealthConfig::default(),
@@ -615,7 +613,6 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -630,6 +627,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root.clone(), OutputFormat::Human, 4, true, true, None);
@@ -695,7 +693,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: DuplicatesConfig::default(),
+        duplication: DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: HealthConfig::default(),
@@ -711,7 +709,6 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -726,6 +723,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);

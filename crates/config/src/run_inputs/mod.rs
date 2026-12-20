@@ -5,7 +5,7 @@
 //! tool parameters into one [`RunInputs`]. The engine resolves the inputs,
 //! the config file and the [`EnvSnapshot`] into one decision per setting.
 
-mod dupes;
+mod duplication;
 mod env;
 
 use std::path::PathBuf;
@@ -14,7 +14,7 @@ use fallow_types::output_format::OutputFormat;
 use fallow_types::sourced::{Given, Origin};
 use serde::Serialize;
 
-pub use dupes::DupesInputs;
+pub use duplication::DuplicationInputs;
 pub use env::{EnvProblem, EnvSnapshot, EnvValue, EnvVar};
 
 use crate::{PlannedAnalysis, TypeAwareRequire};
@@ -38,7 +38,7 @@ pub struct TypeAwareInputs {
 pub enum Surface {
     /// The `fallow` command line.
     Cli,
-    /// The Rust API of `fallow-api`.
+    /// The Rust API of `fallow-engine`.
     Api,
     /// The Node bindings.
     Node,
@@ -60,11 +60,11 @@ pub enum CommandKind {
     Audit,
     /// `fallow dead-code` and the dead-code routes.
     DeadCode,
-    /// `fallow dupes` and the duplication routes.
-    Dupes,
+    /// `fallow duplication` and the duplication routes.
+    Duplication,
     /// `fallow health` and the health routes.
     Health,
-    /// `fallow list`.
+    /// `fallow project info`.
     List,
     /// `fallow fix`.
     Fix,
@@ -74,7 +74,7 @@ pub enum CommandKind {
     Viz,
     /// `fallow flags`.
     Flags,
-    /// `fallow suppressions`.
+    /// `fallow project suppressions`.
     Suppressions,
     /// `fallow trace` for a dependency.
     TraceDependency,
@@ -82,7 +82,7 @@ pub enum CommandKind {
     TracePath,
     /// `fallow trace` for a re-export chain.
     TraceChain,
-    /// `fallow trace-error`.
+    /// `fallow trace error`.
     TraceError,
     /// `fallow security`.
     Security,
@@ -94,15 +94,15 @@ pub enum CommandKind {
     CoverageUpload,
     /// `fallow guard`.
     Guard,
-    /// `fallow rule-pack`.
+    /// `fallow config rule-pack`.
     RulePack,
-    /// `fallow baselines prune`.
+    /// `fallow config baselines prune`.
     BaselinesPrune,
     /// `fallow mutation`.
     Mutation,
     /// `fallow similar-code`.
     SimilarCode,
-    /// `fallow plugin-check`.
+    /// `fallow config plugins`.
     PluginCheck,
     /// The MCP decision surface.
     DecisionSurface,
@@ -115,11 +115,11 @@ pub enum CommandKind {
 /// How a run selects its analyses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionInput {
-    /// `--only` and `--skip` lists.
+    /// `--only-analyses` and `--skip-analyses` lists.
     Lists {
-        /// The analyses that `--only` names.
+        /// The analyses that `--only-analyses` names.
         only: Vec<PlannedAnalysis>,
-        /// The analyses that `--skip` names.
+        /// The analyses that `--skip-analyses` names.
         skip: Vec<PlannedAnalysis>,
         /// The input that carries the lists.
         origin: Origin,
@@ -203,8 +203,8 @@ pub struct RunInputs {
     /// The production mode of the health analysis.
     pub production_health: Option<Given<bool>>,
     /// The production mode of the duplication analysis.
-    pub production_dupes: Option<Given<bool>>,
-    /// The analysis flags of the run, such as `--unused-exports`, with the
+    pub production_duplication: Option<Given<bool>>,
+    /// The analysis flags of the run, such as `--only-rules unused-export`, with the
     /// analysis that each flag belongs to.
     pub analysis_flags: Vec<(PlannedAnalysis, Origin)>,
     /// The type-aware settings that the surface gives.
@@ -246,7 +246,7 @@ impl RunInputs {
             production: None,
             production_dead_code: None,
             production_health: None,
-            production_dupes: None,
+            production_duplication: None,
             analysis_flags: Vec::new(),
             type_aware: TypeAwareInputs::default(),
             audit_base: None,

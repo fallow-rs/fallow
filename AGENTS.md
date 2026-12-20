@@ -120,8 +120,12 @@ ownership and high-value paths. Important invariants:
 - Run the local build (`cargo run --bin fallow --`), not an installed `fallow`.
   The Claude Bash guard hook refuses an installed binary.
 - Pass `--format json --quiet` and read flags from `fallow <command> --help`.
+- In every format, a failed analysis gate exits 1 (`security --gate` exits 8).
+  Use `--report-only` to keep findings and verdicts without enforcing gates.
+  An incomplete required comparison exits 2 even when a report is available.
 - Apply a fix only after a `fix --dry-run` preview and an approval of that
-  preview. Then run `fix --yes` in a non-interactive process.
+  preview. In a non-interactive process, pass the saved JSON preview to
+  `fix --plan <FILE>`.
 - The released skill `npm/fallow/skills/fallow/SKILL.md` holds the full agent
   CLI contract: fix previews, exit codes, and `gate_outcomes`.
 

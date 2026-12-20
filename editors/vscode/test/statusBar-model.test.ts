@@ -23,7 +23,10 @@ const params = (overrides: Partial<AnalysisCompleteParams> = {}): AnalysisComple
 });
 
 const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => ({
-  schema_version: 15,
+  schema_version: 1,
+  protocol_version: 1,
+  exit_code: verdict === "fail" ? 1 : 0,
+  type_aware: { enabled: false, version: null },
   version: "3.43.2",
   command: "audit",
   verdict,
@@ -31,11 +34,15 @@ const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => 
   base_ref: "main",
   elapsed_ms: 10,
   summary: {
-    dead_code_issues: introduced,
+    by_rule: {},
+    total_findings: introduced,
+    dead_code_findings: introduced,
     dead_code_has_errors: false,
     complexity_findings: 0,
     max_cyclomatic: null,
     duplication_clone_groups: 0,
+    invalid_suppression_marker_findings: 0,
+    invalid_threshold_override_findings: 0,
   },
   attribution: {
     gate: "new-only",
@@ -45,6 +52,10 @@ const audit = (verdict: AuditOutput["verdict"], introduced = 0): AuditOutput => 
     complexity_inherited: 0,
     duplication_introduced: 0,
     duplication_inherited: 0,
+    invalid_suppression_marker_introduced: 0,
+    invalid_suppression_marker_inherited: 0,
+    invalid_threshold_override_introduced: 0,
+    invalid_threshold_override_inherited: 0,
     styling_introduced: 0,
     styling_inherited: 0,
     duplication_demoted: 0,
@@ -76,7 +87,7 @@ const resultModel = (overrides: Partial<StatusModel> = {}): StatusModel => ({
   ...initialStatusModel(),
   analysis: {
     kind: "result",
-    params: params({ totalIssues: 9, unusedExports: 9, cloneGroups: 3, duplicationPercentage: 2.34 }),
+    params: params({ totalFindings: 9, unusedExports: 9, cloneGroups: 3, duplicationPercentage: 2.34 }),
   },
   health: { grade: "C", label: "C (72)" },
   ...overrides,

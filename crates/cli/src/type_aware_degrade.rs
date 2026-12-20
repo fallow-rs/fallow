@@ -10,7 +10,7 @@
 //!
 //! When no sidecar was found, the dead-code run also lowers the findings that
 //! the type-aware pass can disprove to `warn` (#4606), also under
-//! `--fail-on-issues`. The project asked for the type-aware result, so a
+//! `--fail-on-findings`. The project asked for the type-aware result, so a
 //! finding that the pass could remove does not fail the gate. A sidecar that
 //! started and then failed or timed out keeps the configured severities. The
 //! LSP does not lower these findings.
@@ -21,30 +21,7 @@ use std::process::ExitCode;
 use fallow_config::{OutputFormat, ResolvedConfig, TypeAwareRequire};
 use fallow_types::envelope::TypeAwareMeta;
 
-/// Warning text for a run that fell back to syntactic findings.
-pub fn degraded_message(root: &Path, error: &str, refinable_lowered: bool) -> String {
-    let lowered = if refinable_lowered {
-        "; unused exports, types, class members and private type leaks are reported as warn"
-    } else {
-        ""
-    };
-    format!(
-        "type-aware refinement unavailable for {}: {error}; showing conservative syntactic findings{lowered}",
-        root.display()
-    )
-}
-
-/// Metadata for a degraded pass, so `_meta.type_aware.warnings` and
-/// `warning_count` carry the reason for machine consumers.
-pub fn degraded_meta(message: String, require: TypeAwareRequire) -> TypeAwareMeta {
-    TypeAwareMeta {
-        required_completeness: Some(require.into()),
-        executed: false,
-        warning_count: 1,
-        warnings: vec![message],
-        ..TypeAwareMeta::default()
-    }
-}
+pub use fallow_engine::programmatic::gates::semantic::{degraded_message, degraded_meta};
 
 /// Inputs for [`degrade_or_fail`].
 pub struct DegradeContext<'a> {
@@ -86,7 +63,7 @@ pub fn degrade_or_fail(ctx: &DegradeContext<'_>) -> Result<TypeAwareMeta, ExitCo
 /// the base rules and in each override, so these findings do not fail the
 /// gate. A sidecar that started and then failed keeps the configured rules.
 pub fn degrade_dead_code(
-    error: &fallow_api::TypeAwareError,
+    error: &fallow_type_aware::TypeAwareError,
     config: &mut ResolvedConfig,
     quiet: bool,
     output: OutputFormat,

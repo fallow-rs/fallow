@@ -33,9 +33,10 @@ use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::RouteCollision;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
-use super::route_tree::{classify_route_file, collect_pkg_roots};
+use super::route_tree::classify_route_file_with_index;
+use super::workspace_index::WorkspaceRootIndex;
 
 /// The collision bucket key: `(app_root, slot_key, url)`.
 type BucketKey = (String, String, String);
@@ -60,9 +61,8 @@ pub fn find_route_collisions(
         return Vec::new();
     }
 
-    let pkg_roots = collect_pkg_roots(config, workspaces);
-    let pkg_root_refs: Vec<&Path> = pkg_roots.iter().map(PathBuf::as_path).collect();
-    let buckets = collect_route_collision_buckets(graph, &pkg_root_refs);
+    let pkg_roots = WorkspaceRootIndex::from_config_and_workspaces(config, workspaces);
+    let buckets = collect_route_collision_buckets(graph, &pkg_roots);
 
     let mut findings = Vec::new();
     for ((_, _, url), files) in buckets {
@@ -74,11 +74,12 @@ pub fn find_route_collisions(
 
 fn collect_route_collision_buckets<'a>(
     graph: &'a ModuleGraph,
-    pkg_root_refs: &[&Path],
+    pkg_roots: &WorkspaceRootIndex<'_>,
 ) -> FxHashMap<BucketKey, Vec<(FileId, &'a Path)>> {
     let mut buckets: FxHashMap<BucketKey, Vec<(FileId, &Path)>> = FxHashMap::default();
     for module in graph.modules() {
-        let Some(classified) = classify_route_file(module.path.as_path(), pkg_root_refs) else {
+        let Some(classified) = classify_route_file_with_index(module.path.as_path(), pkg_roots)
+        else {
             continue;
         };
         if !classified.is_url_leaf() {
@@ -105,7 +106,7 @@ fn append_route_collision_bucket(
     // Path-sort for stable `conflicting_paths` / fingerprints (ADR-004).
     files.sort_by(|a, b| a.1.cmp(b.1));
     for &(file_id, path) in &files {
-        if suppressions.is_file_suppressed(file_id, IssueKind::RouteCollision) {
+        if suppressions.is_file_suppressed(file_id, Rule::RouteCollision) {
             continue;
         }
         let conflicting_paths: Vec<PathBuf> = files

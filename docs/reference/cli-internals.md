@@ -10,11 +10,13 @@ inventory.
 - `crates/cli/src/lib.rs` owns the run entry point and the multicall surface.
 - `crates/cli/src/cli_args.rs` owns the Clap definitions.
 - `crates/cli/src/dispatch.rs` owns subcommand dispatch.
-- `crates/cli/src/check/`, `audit.rs`, `dupes.rs`, `health/`, `security.rs`,
+- `crates/cli/src/check/`, `audit.rs`, `duplication.rs`, `health/`, `security.rs`,
   and `coverage/` translate CLI options into engine or API calls.
 - `crates/cli/src/report/` owns terminal rendering and CLI format dispatch.
-- `crates/cli/src/fix/` owns mutation planning and application.
-- `crates/api/` owns reusable typed execution and output assembly.
+- `crates/cli/src/fix/` reads the approval, prompts at a terminal and renders
+  the report. `fallow_engine::programmatic::fix::run` runs the edit planner
+  in `crates/engine/src/fix_plan/`, validates the plan and verifies each write.
+- `fallow_engine::programmatic` runs typed analyses. `crates/output/` builds the reports.
 - `crates/engine/` owns analysis, duplication, health, discovery, and
   command-neutral project state.
 - `crates/output/` owns serialized report types and stable envelopes.
@@ -25,7 +27,7 @@ an exit code.
 
 A decision that more than one command or surface makes has one implementation.
 The scope filters are `fallow_engine::dead_code::apply_scope`,
-`fallow_engine::duplicates::apply_scope` and `fallow_engine::diff_scope`. The
+`fallow_engine::duplication::apply_scope` and `fallow_engine::diff_scope`. The
 three dead-code scope filters share one visitor, `retain_in_scope` in
 `crates/engine/src/result_scope.rs`, and each scope is a `ResultScope` type.
 The change scope of a run is `fallow_engine::change_scope::ChangeScope`. Every
@@ -47,11 +49,11 @@ and a package map that hid a base finding would report the head finding as
 introduced.
 
 A key of the package map is a workspace root exactly as discovery reports it,
-which is what `fallow list --workspaces` prints. A symlinked workspace is
+which is what `fallow project workspaces` prints. A symlinked workspace is
 mapped under its link path. The nearest workspace owns a file; unlisted
 workspaces and root files remain in full scope. Dependency-level findings
 retain their existing global behavior, while manifest-owned findings follow
-their owner path. The map scopes `check`, `dead-code`, `dupes`, and those
+their owner path. The map scopes `check`, `dead-code`, `duplication`, and those
 sections of a combined run. It does not scope `health` or `security`, alone or
 in a combined run. A `--diff-file` or `--workspace` scope applies on top of the
 map, so a finding must be in both.
@@ -77,7 +79,7 @@ the reason `unknown-workspace`, `git-failed`, `git-missing`, or
 
 The analyses of one run share one resolution: the CLI keeps it in
 `requests::package_baseline_cache`, and the programmatic API keeps it on the
-call context. `check`, the API runtimes, and `dupes` resolve the map right after
+call context. `check`, the API runtimes, and `duplication` resolve the map right after
 the session discovers the workspaces, before the analysis, so a map error fails
 fast. Git resolves each distinct ref once per run.
 
@@ -104,13 +106,13 @@ after the scope, so a baseline saved under the map is partial, records the
 `package-baselines` scope reason, and prints a warning that names
 `--no-package-baselines`. The file records the saving run's `scope_reasons`;
 a later run that lacks one of them prints a warning before the comparison,
-because it can report findings outside the saved scope as new. `dupes` compares its
+because it can report findings outside the saved scope as new. `duplication` compares its
 baseline with the report before the package map narrows it, so the baseline
 sees every clone group and no scope reason is recorded.
 
 For example, `.fallowrc.json` can contain
 `"workspaces": { "changedSince": { "packages/web": "main" } }`. JSON `check`,
-`dead-code`, `dupes`, and combined reports include optional
+`dead-code`, `duplication`, and combined reports include optional
 `package_baselines` provenance when the map applies; SARIF, CodeClimate,
 compact, Markdown, and badge output do not carry it. Each row has an exact
 project-relative `workspace_root` and its `reference`. The rows list the
@@ -146,15 +148,15 @@ load, and the error exits 2. An explicit file adds
 discovered file names the path itself.
 
 The bare run, `audit`, `decision-surface`, `dead-code`, `architecture`,
-`dupes`, `health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
-`suppressions`, `trace`, `trace-error`, `security`, `inspect`, `coverage
+`duplication`, `health`, `list`, `workspaces`, `fix`, `watch`, `viz`, `flags`,
+`suppressions`, `trace`, `trace error`, `security`, `inspect`, `coverage
 analyze`, the coverage uploads, `guard`, `rule-pack list` and `rule-pack test`,
 `baselines prune`, `plugin-check`, `mutation` and `similar-code` resolve one
 run:
 
 1. `run_inputs::command_run_inputs` maps the parsed command line to
-   `fallow_config::RunInputs`: the `CommandKind`, the selection of `--only`
-   and `--skip`, the global flags and the production flags that the command
+   `fallow_config::RunInputs`: the `CommandKind`, the selection of `--only-analyses`
+   and `--skip-analyses`, the global flags and the production flags that the command
    reads. `main` captures one `EnvSnapshot` for the inputs.
 2. `DispatchContext::begin_run` calls
    `fallow_engine::resolved_run::resolve_run` once, at the point where the
@@ -168,7 +170,7 @@ run:
    config shape for telemetry, the cache notice candidate, the workspace
    discovery diagnostics and the security category warning. The notice counts
    the diagnostics of workspace discovery only, not the undeclared workspaces.
-   `dead-code`, `dupes` and `health` call it after their flag checks, so a flag
+   `dead-code`, `duplication` and `health` call it after their flag checks, so a flag
    usage error prints before the `loaded config` line. A config that fails
    validation and a failed workspace discovery also exit 2 there.
    `DispatchContext::resolve_run` does both steps at once for `audit`. The bare
@@ -177,7 +179,7 @@ run:
 4. The command reads its plan, its production modes, its cache directory and
    its coverage config from the run. Each analysis takes the resolved config of
    its production mode from the run through the `run` field of `CheckOptions`
-   and `DupesOptions`, and through the `*_in` variants of the health entry
+   and `DuplicationOptions`, and through the `*_in` variants of the health entry
    points. The dead-code session opens with `Runnable::open_session_adjusted`,
    so a command setting cannot change a decided field.
 5. `list`, `fix`, `viz`, `flags` and `suppressions` call
@@ -198,12 +200,12 @@ run:
    symbol, and passes `--allow-remote-extends` to each child process.
    `coverage analyze`, `coverage upload-inventory` and
    `coverage upload-static-findings` resolve through `coverage::RunContext`,
-   which clones the run inputs of the command line. Without `--production`,
-   `coverage analyze` reads the production mode from the config.
-   `coverage upload-inventory` and `coverage upload-static-findings` read the
-   global `--production` and `--no-production` flags. `mutation`
-   and `similar-code` run through `fallow-api` with the host of
+   which clones the run inputs of the command line. All three use the
+   dead-code production mode from the flags, environment and config.
+   `mutation` and `similar-code` use the companion clients with the host from
    `run_inputs::cli_host`, so their runs resolve as `Surface::Cli`.
+   Mutation planning, execution, `test-run` and `verify-tests` forward the
+   resolved production mode to the runner through `production_override`.
 7. The base side of `fallow security --gate newly-reachable` resolves with
    `fallow_engine::resolved_run::resolve_base_run` and `BaseConfig::BaseCopy`,
    so it reads the config file of the base commit.
@@ -241,37 +243,37 @@ sets `exit_reason: false` on the section print options. The bare combined run
 also sets it to false on each section, and prints one line for the whole run
 after every gate set the exit code.
 
-A bare machine run without `--fail-on-issues` publishes the
-`FAIL_ON_ISSUES_GATES` entries with `enforced: false` and exits 0 on them.
-When such a run exits 0 and one of these entries fails, the combined printer
-prints a `[W] Exit code 0:` line from
-`report::gate_outcome_text::unenforced_gates_line`. The line names the gates,
-the `--format` value and `--fail-on-issues`. It is printed also under
-`--quiet`. A run that exits 1 for another gate does not print it, because the
-line states exit code 0.
+The combined run enforces the same gates in every format. The CLI applies
+`--report-only` to the exit code and to each entry of `gate_outcomes`.
+`--fail-on-findings` and `--ci` still promote warnings and arm the clone count
+gate. An incomplete required comparison returns 2 after any available report
+is written. This includes an automatic shallow audit against HEAD itself,
+a Git scope that could not be applied, and a required baseline check with
+incomparable scopes. A valid empty diff passes.
 
 ## High-value paths
 
 - `crates/cli/src/audit.rs`: the CLI runners and the review brief of the
   changed-code audit. The audit itself (base snapshot, rename remap,
-  attribution, dependency scope, verdict) is `crates/api/src/audit_run/`,
-  which `fallow audit`, the MCP `audit` tool and `fallow_api::run_audit`
+  attribution, dependency scope, verdict) is `crates/engine/src/audit/audit_run/`,
+  which `fallow audit`, the MCP `audit` tool and `fallow_engine::programmatic::run_audit`
   share.
 - `crates/cli/src/base_worktree.rs`: temporary base snapshots and cleanup.
 - `crates/cli/src/check/`: dead-code filters, severities, workspaces, and
   baselines.
 - `crates/cli/src/report/`: human and machine-readable rendering.
-- `crates/cli/src/fix/`: dry-run plans and confirmed mutations.
-- `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow agent`),
+- `crates/engine/src/programmatic/runtime/fix.rs` runs the preview, approval
+  checks, writes and finding recheck for `fallow fix`.
+- `crates/cli/src/agent_install/`: one-pass agent onboarding (`fallow setup agent`),
   composed over `setup_hooks.rs` and `init.rs`; `build.rs` embeds the shipped
   skill for installs without `node_modules/fallow`.
-- `crates/cli/src/doctor.rs`: human and JSON rendering plus exit semantics for
-  the read-only readiness report assembled by `crates/api/src/doctor.rs`.
-- `crates/cli/src/coverage/` and `license/`: runtime coverage and license
+- `crates/cli/src/doctor/mod.rs`: human and JSON rendering plus exit semantics for
+  the read-only readiness report assembled by `crates/cli/src/doctor/checks.rs`.
+- `crates/coverage-runner/src/coverage/` and `crates/connect/src/license/`: runtime coverage and license
   command orchestration.
-- `crates/cli/src/viz/mod.rs`: the self-contained HTML map, plus the DOT and
-  Mermaid text renderings of the import graph.
-- `crates/cli/src/telemetry.rs`: local opt-in telemetry state and spooling.
+- `crates/cli/src/viz/command.rs` sends the graph to `crates/viz/` for HTML,
+  DOT or Mermaid rendering and writes the result.
+- `crates/connect/src/telemetry.rs`: local opt-in telemetry state and spooling.
 - `crates/cli/src/cli_impact.rs`, `impact.rs` and `impact_store.rs`: local
   Impact history, attribution, aggregation, and the status-bar surface. Each
   change of a project store goes through `transact` in `impact_store.rs`.
@@ -299,11 +301,23 @@ line states exit code 0.
   dependencies and duplicate exports do not write it.
   `ensure_unique_result_fingerprints` rewrites only the two location-based
   keys. Do not change their inputs: a change reopens every GitHub alert.
+- `SarifDocument` (`crates/output/src/sarif_document.rs`) is the one SARIF
+  report type. It holds the document without its results and gives the results
+  one at a time while a writer serializes it. Print it with `emit_json`. Call
+  `to_value` only when a caller must change a finished result. To add run
+  members, change `envelope_mut()`. The results read source lines during the
+  write, so write a report file through `write_guard::stage_file`: the
+  destination can be one of those sources. The report stays in memory or in a
+  temp file until `StagedFile::commit` (`crates/io/src/staged_file.rs`) writes
+  it into the open destination. Do not rename a temp file over a report file:
+  a rename loses its access control list and its hard links. `sarif_parity_tests.rs` compares the
+  bytes with a tree that a separate test builder makes, and the results and
+  rules with the analysis results.
 - The canonical key of a dead-code finding (`IdentifiedFinding::canonical_key`
   in `fallow_types::identity`) is the readable input of its `finding_id`:
   `<rule>:<path>:<name>...`, never a line or a suppression reason. The
   dead-code baseline (`crates/engine/src/baseline/mod.rs`) and the audit new-only
-  keys (`crates/api/src/audit_keys.rs`) use only this key, so the id, the
+  keys (`crates/engine/src/audit/audit_keys.rs`) use only this key, so the id, the
   baseline and the audit cannot drift. Do not build a dead-code key by hand.
   - A saved baseline carries `"identity": "dc1"`, stores the key once for
     each occurrence, and matches by count. A baseline without `identity` is a
@@ -341,10 +355,10 @@ line states exit code 0.
     namespace-escape findings of that file. The detector records such files in
     `CascadeState::suppressed_unused_files`. A suppression comment therefore
     never adds a finding (drift invariant I6).
-  - An issue-type selection without unused files, a scope, an
+  - A rule selection without unused files, a scope, an
     `ignoreFindings` pattern or an `off` rule that removes the file from the
-    report hides nothing in that file. The issue-type filters clear
-    `suppressed_unused_files` too. The CLI therefore runs the issue-type
+    report hides nothing in that file. The rule filters clear
+    `suppressed_unused_files` too. The CLI therefore runs the rule
     filters before the rule pass, as the programmatic runtime does.
   - With `--changed-since` or `--workspace`, `cascade_hidden` counts only the
     findings in the scoped files, because the scope runs before the filter.
@@ -352,7 +366,7 @@ line states exit code 0.
     `AnalysisResults::cascade_hidden` counts them.
   - SARIF writes the count as `cascadeHidden` in the run `properties`
     (`fallow_output::dead_code_sarif`), and markdown adds one note line
-    (`fallow_api::build_markdown`). Both are absent when the count is zero.
+    (`fallow_output::build_markdown`). Both are absent when the count is zero.
     CodeClimate, compact and GitHub annotations do not carry the count.
   - The grouped envelope copies `cascade_hidden` to its root, as it does
     with `unused_load_data_keys_global_abstain`. The groups are new result
@@ -374,12 +388,12 @@ line states exit code 0.
 - `dead-code --finding-id <id>` (repeatable or comma-separated) reports only
   the requested findings. `fallow_engine::dead_code::FindingIdFilter` owns the
   syntax check and the filter; `FindingIdTrace` owns the evidence. The CLI
-  (`execute_check`) and `fallow_api::run_dead_code_with_baseline` use the same
+  (`execute_check`) and `fallow_engine::programmatic::run_dead_code_with_baseline` use the same
   two types, so the answer is equal on every surface (drift invariant I11).
   The order is fixed:
   1. The trace records the requested ids on the full result set, before the
      scope filters.
-  2. Scope, issue-type filters and rule severities run. The requested ids that
+  2. Scope, rule filters and rule severities run. The requested ids that
      disappear here go to `filtered`.
   3. Type-aware refinement runs outside a stage: a finding it removes is gone,
      not filtered.
@@ -392,7 +406,7 @@ line states exit code 0.
   `inconclusive_reasons`. `conclusive` is false when the run used a scope
   channel (the same set as the baseline `scope_reasons`: diff,
   `--changed-since`, `--workspace`, `--changed-workspaces`, a positional path,
-  `--file`, an issue-type filter, production mode, `includeEntryExports` from
+  `--file`, a rule filter, production mode, `includeEntryExports` from
   the flag or the config), `--baseline`, when the rule
   of a missing id is `off` in `rules` or in any `overrides[].rules`
   (`rule-off`), or when a requested id was filtered (`filtered`). Production
@@ -462,7 +476,7 @@ line states exit code 0.
   `rules.coverage-gaps` and health trends. The auto-detected map's content
   participates in the base-snapshot cache key exactly like `--coverage`.
 - New-only estimated CRAP: under `--gate new-only`, `audit_run::attribute`
-  calls `demote_estimated_crap_gates` (`crates/api/src/audit_complexity.rs`)
+  calls `demote_estimated_crap_gates` (`crates/engine/src/audit/audit_complexity.rs`)
   before the comparison. A complexity finding that exceeds only CRAP, with
   `coverage_source` `estimated` or `estimated_component_inherited`, gets
   `effective_severity: warn`. The finding stays in the report, and SARIF,
@@ -492,7 +506,7 @@ line states exit code 0.
   holds the path, and git reports a rename only for a whole file. A refactor
   that splits a file gives each moved function a new key.
   `classify_complexity_attribution_with_moves`
-  (`crates/api/src/audit_complexity.rs`) then gives a head finding without a
+  (`crates/engine/src/audit/audit_complexity.rs`) then gives a head finding without a
   base finding the base finding of the same function name from another
   changed or deleted file. The base health pass covers the whole project and
   the head pass covers the changed files, so `audit_run::compare` passes the
@@ -506,7 +520,7 @@ line states exit code 0.
   introduced. A placeholder name (`<arrow>`, `<anonymous>`)
   needs equal cyclomatic and cognitive values and an equal line count.
 - Moved unused code and moved clone groups under new-only:
-  `crates/api/src/audit_moved.rs` finds the base key that a moved finding
+  `crates/engine/src/audit/audit_moved.rs` finds the base key that a moved finding
   left behind, and `audit_run::compare` then makes the head finding
   inherited. A base key is a candidate when no head finding has it and its
   path is a changed or deleted file. Each base key covers one head finding,
@@ -520,11 +534,9 @@ line states exit code 0.
     code unused, and the finding stays introduced. When two findings compete
     for one base key, the finding with the lower severity is inherited. The
     step does not compare the code.
-  - Clone groups: the base key has the same token count, line count and
-    fragment hash as the head key, under other files that are all changed
-    paths. The fragment hash covers the text of each instance and does not
-    depend on the instance order, so only a group with unchanged text
-    matches.
+  - Clone groups use the same content fingerprint and instance count as
+    `duplication`. Audit also records the sorted file paths so that it can match
+    moves between changed files.
 - Audit unused code outside the changed files: under `--gate new-only`, the
   head and base dead-code passes keep every unused file and unused export.
   They pass `ChangeScopeOwner::CallerKeepingUnusedCode`
@@ -533,14 +545,14 @@ line states exit code 0.
   then calls `filter_results_by_changed_files_keeping_unused_code` in
   `crates/engine/src/changed_files.rs`.
   `audit_run::attribute` calls `scope_unchanged_unused_code`
-  (`crates/api/src/audit_run/scope.rs`): such a finding outside the changed
+  (`crates/engine/src/audit/audit_run/scope.rs`): such a finding outside the changed
   files stays only when the base snapshot does not report its key. The base
   pass uses the head config, so a removed entry point is not visible there.
   When the change touches the config file of the head run,
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
   one more syntactic dead-code pass with the config of the base commit and
   stores its unused-code keys in `AuditKeySnapshot::own_config_unused_code`.
-  `own_config_unused_code_keys` (`crates/api/src/audit_run/own_config.rs`)
+  `own_config_unused_code_keys` (`crates/engine/src/audit/audit_run/own_config.rs`)
   also adds each unused file or unused export of the base pass with the head
   config that the base config ignores (`ignorePatterns`, `ignoreFindings`,
   `ignoreExports`, or an override that turns the rule off), and each unused
@@ -554,10 +566,10 @@ line states exit code 0.
   that the change turns on does not gate old findings. The programmatic
   backend gives the same verdict: its audit sections use the same change
   scope owner, and its base pass runs the same second pass with the base
-  config (`crates/api/src/runtime/audit_own_config.rs`).
+  config (`crates/engine/src/programmatic/runtime/audit_own_config.rs`).
 - Audit test-file complexity: under every gate, unless the test-file gate is
   on, `audit_run::attribute` calls
-  `exempt_test_file_gates` (`crates/api/src/audit_complexity.rs`) before the
+  `exempt_test_file_gates` (`crates/engine/src/audit/audit_complexity.rs`) before the
   comparison. It reuses `fallow_engine::test_paths::is_test_path` on the path
   below the project root, so specs, test directories, end-to-end suites, mocks
   and fixtures match. Each such finding gets `effective_severity: warn` and
@@ -572,7 +584,7 @@ line states exit code 0.
   `audit.gateTestFiles` is `true` and `--no-gate-test-files` is not set
   (`audit_gate_test_files` in `crates/cli/src/dispatch_audit_inputs.rs`).
 - New-only growth of an exceeded metric: `ComplexityClass::of_match`
-  (`crates/api/src/audit_complexity.rs`) makes a matched finding introduced
+  (`crates/engine/src/audit/audit_complexity.rs`) makes a matched finding introduced
   only in two cases. In the first case, the head finding exceeds a metric that
   the base finding did not exceed, and that metric grew. In the second case,
   a metric that the head finding exceeds grew, and the severity tier
@@ -593,7 +605,7 @@ line states exit code 0.
   `fallow health` and bare `fallow`: `--coverage` / `--coverage-root`, then
   `FALLOW_COVERAGE` / `FALLOW_COVERAGE_ROOT`, then `health.coverage` /
   `health.coverageRoot`, then auto-detection.
-  `fallow_api::coverage::resolve_coverage_inputs` is the single, pure owner of
+  `fallow_engine::programmatic::coverage::resolve_coverage_inputs` is the single, pure owner of
   that order (#2368); `resolve_coverage_inputs` in `crates/cli/src/dispatch.rs`
   reads the env vars at the CLI boundary, loads config lazily, and delegates,
   and the MCP `audit` / `check_health` typed route delegates the same way. The
@@ -602,14 +614,14 @@ line states exit code 0.
   path that does not exist fails audit with the same structured exit 2 as
   health, and a relative winning root is rejected before analysis starts.
   Resolution is scoped to runs that score health: bare combined mode resolves
-  coverage only when `--only` / `--skip` keep health in the run, so
-  `fallow --only check` neither loads config for coverage nor rejects a
+  coverage only when `--only-analyses` / `--skip-analyses` keep health in the run, so
+  `fallow --only-analyses dead-code` neither loads config for coverage nor rejects a
   `health.coverageRoot` it never reads.
 - Audit base-ref auto-detection is engine-owned.
   `fallow_engine::repo_refs::auto_detect_audit_base_ref` is the single owner of
   the upstream / remote-default / local-branch order, and both
   `crates/cli/src/audit_base_ref.rs` and the typed `audit` and
-  `decision_surface` routes in `crates/api/src/runtime/` delegate to it. The
+  `decision_surface` routes in `crates/engine/src/programmatic/runtime/` delegate to it. The
   CLI previously kept a second copy with its own git probe, which is how the
   two routes drifted into disagreeing about the same repository (#2699). Do not
   reintroduce base-ref detection, or a git probe serving it, outside
@@ -639,18 +651,12 @@ line states exit code 0.
   review; the content-free "reviewed" row that follows a resolution reply is
   GitHub's own wrapper around a standalone review-comment reply, and no
   available endpoint avoids it.
-- Review comments close with a `fallow-fingerprint:v3:` marker. The dead-code
-  fingerprint in it is the hash of the `finding_id`
-  (`crates/api/src/dead_code_codeclimate.rs::dead_code_issue`), so it holds no
-  line. `CodeClimateIssue::legacy_fingerprint` keeps the older line-based value
-  in memory only (it is not serialized), and the review envelope publishes it
-  per comment as `legacy_fingerprint`. The CI comment and review renderers
-  must take typed CodeClimate issues: a round trip through the CodeClimate
-  JSON drops the legacy value. `ci post-review` and `ci reconcile-review`
-  read v1, v2 and v3 markers (`extract_fallow_fingerprint`) and treat an open
-  lifecycle whose marker holds a comment's `legacy_fingerprint` as that
-  comment (`envelope_legacy_fingerprints`, `reconcile_sets`). Remove the
-  legacy field and this matching one release after the v3 marker shipped.
+- Review comments end with a `fallow-fingerprint:v4:` marker. The dead-code
+  fingerprint is a hash of the `finding_id`. A line change alone keeps the
+  fingerprint. A v4 job ignores a v3 marker and can post the finding again.
+- The CI integrations read `summary.total_findings` and the root `exit_code`.
+  The list of failed gates describes the result. A report-only run can have
+  a failed gate and exit code 0.
 - A comment body can quote project text, so a provider comment gets its
   lifecycle marker only from the trailer line (`trailer_marker_line`): the
   last non-blank line, or the line before a final `fallow-review-id` marker.
@@ -669,7 +675,7 @@ line states exit code 0.
   severity label, and says when the gate does not count the finding:
   `` **error** · inherited · not gated (`--gate new-only`) ``. The health
   CodeClimate builder copies the attribution and the gate exemption into
-  `CodeClimateIssue::audit` (in memory only, like `legacy_fingerprint`). The
+  `CodeClimateFinding::audit` (in memory only). The
   dead-code builder reads the `introduced` flag of each finding. The
   duplication issues get the flag of their clone group from
   `set_duplication_audit_attribution`; for a saved audit, the flags come from
@@ -698,32 +704,32 @@ line states exit code 0.
 - `--complexity-breakdown` is opt-in. Per-decision `contributions` are
   omitted by default and cloned only when requested; CLI and MCP health
   options forward the same choice to the engine findings builder.
-- `fix` remains preview-first. Non-interactive mutation requires explicit
-  confirmation.
+- `fix --dry-run --format json` includes the validated writes in `plan`.
+  `fix --plan <FILE>` compares the complete saved preview with a local plan
+  before staging any file on disk. Only the local planner supplies writes.
+  The SHA-256 policy hash includes the merged config and scope. The analysis
+  fingerprint also covers the effective analysis settings and resolver inputs.
+  `--plan -` reads the same JSON from standard input. The CLI rejects
+  `--yes` and `--force` without a plan before it opens a report file or
+  reads a diff. At a terminal, the prompt binds consent to the in-memory
+  preview. Apply recomputes the plan after confirmation.
+- After writes, `recheck` compares the original finding ids with the raw
+  analysis of the edited files and the scoped report. When a fix writes a
+  config, the raw analysis uses the original policy and the report uses the
+  new config. This separates hidden findings from absent findings.
 - Source edits of `fallow fix`: each source fixer (class members, exports,
   enum members) reads a file through `read_source_snapshot`
-  (`crates/cli/src/fix/source_edits.rs`) and gets the text that the analysis
-  read, also after another fixer queued edits for the file. The fixer queues
-  byte edits against that text, and `FixPlan::commit` applies the edits of a
-  file one time. An edit that overlaps a queued edit is not applied. Its
-  finding gets the `no_safe_edit` skip entry of
-  `crates/cli/src/fix/unplanned.rs`. The fixers of `package.json`, `pnpm-workspace.yaml` and the
-  config file still stage whole files.
-- Module marker of `fallow fix`: `SourceFacts::is_module` is true for a text
-  with a top-level `import` or `export` statement, and for each Vue, Svelte
-  or Astro file. When the kept groups of a file make a module a script,
-  `SourceSnapshots::check_edits` marks the file, and the rewrite ends with
-  `export {};` (`post_edit::module_marker_suffix`). The single-document plan
-  of the language server (`plan_export_keyword_removals`) returns the same
-  text as a second edit. Without the statement TypeScript reads the file as a
-  global script, and two such files that declare one name fail with TS2451.
-- Order of the fixers in `fallow fix`: the source fixers queue their edits,
-  then the post-edit check runs, then `plan_config_fixes` plans the
-  `ignoreExports` rules, then `unplanned::record_unplanned_findings` adds a
-  skip entry for each auto-fixable finding without an entry. The config fix
-  runs after the check because a location whose export the run removes gets
-  no rule. Its entries keep their place in `fixes` through a slot entry that
-  `apply_all_fixes` pushes.
+  (`crates/engine/src/fix_plan/snapshot_input.rs`) and gets the text that the
+  analysis read, also after another fixer queued edits for the file. The fixer
+  queues byte edits against that text, and `crates/engine/src/programmatic/runtime/fix_commit.rs`
+  applies the planned edits of a file one time. An edit that overlaps a queued
+  edit stays out of the plan. An auto-fixable finding left without an edit gets a `no_safe_edit` skip record. The fixers of `package.json`,
+  `pnpm-workspace.yaml` and the config file still stage whole files.
+- The planner computes `ignoreExports` after checking source edits. Only
+  duplicate exports left in at least two files need rules. Glob characters
+  in paths are escaped. When the config is above the analysis root, the
+  planner writes paths relative to its directory. The edit includes
+  `config_above_root: true` and `config_root` relative to the analysis root.
 - Post-edit check of `fallow fix`: before the plan writes, or before a
   preview prints its JSON, `SourceSnapshots::check_edits`
   (`crates/engine/src/fix_plan/snapshots/verify.rs`) applies the queued edits
@@ -744,10 +750,9 @@ line states exit code 0.
   checks; after that, each group of a failing half goes. It also drops each group that
   shares a line with a dropped group, because the fix entries are matched to
   a group by their path and line. A file of a parsed type that does not parse
-  before the edit keeps all its text. Each fix entry of a dropped group becomes a skip entry
-  (`applied: false`, `skipped: true`, `skip_reason: "post_edit_check"`, with
-  the violation in `help`), and a human format prints one
-  `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
+  before the edit keeps all its text. Each dropped entry carries `skipped: true`,
+  `applied: false`, `skip_reason: "post_edit_check"` and a reason in `help`.
+  Human output prints one `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
   (`FixPlan::preview`) and their `Would keep` and `Kept` lines
   (`FixPlan::note`) in the plan. The orchestrator prints them after the
   check in path and line order, without the edit lines of dropped edits.
@@ -757,16 +762,15 @@ line states exit code 0.
   name, such as `const Foo` and `type Foo`, do not merge, so the type keeps
   its `export`. The enum fixer removes a whole enum only
   when the enum itself is an unused export; another enum with all members
-  unused keeps an empty body. The language server quick fix and CI review
-  suggestions use `SourceFacts::check_edits_keeping_module` for export removals.
-  When the edit needs a separate `export {};` to keep the file a module, the
-  quick fix appends it. GitHub and GitLab keep the review comment and omit
-  the one-line suggestion. Guards such as `KeptReExport`,
-  `SharedDeclarationInUse` and the enum value pins produce a skip record or
-  a safe edit. The post-edit check catches cases that the guards miss.
-  `fix_output_keeps_program_meaning` runs `fix --yes` on each fixture with a
+  unused keeps an empty body. When source edits remove the last import or
+  export, the planner appends `export {};` to keep the file a module and
+  sets `adds_module_marker: true` on its export removals. The language
+  server uses `SourceFacts::check_edits_keeping_module` to include the
+  insertion as a second edit. GitHub and GitLab omit the one-line suggestion
+  when this insertion is necessary.
+  `fix_output_keeps_program_meaning` runs `fix --plan <FILE>` on each fixture with a
   planned source fix and checks the result.
-- `fallow impact statusline` stays path-free, read-only, plain text, and
+- `fallow project impact statusline` stays path-free, read-only, plain text, and
   epilogue-free. Its trend compares only whole-project scans.
 - `fallow doctor` stays path-free, local, read-only, and epilogue-free. It may
   discover a trusted optional companion, but must not start it. Required
@@ -779,7 +783,7 @@ line states exit code 0.
   a clone group with a new key, none of whose instances overlap an added
   line, is demoted to inherited. Without an opt-in shared diff, the
   merge-base worktree diff decides (`attribute_clone_regions` in
-  `crates/api/src/audit_run/outcome.rs`). The CLI and the programmatic
+  `crates/engine/src/audit/audit_run/outcome.rs`). The CLI and the programmatic
   runtime run the same function.
   When an opt-in shared diff (`--diff-file`, `--diff-stdin`, or
   `$FALLOW_DIFF_FILE`) is active, it has already filtered the head duplication
@@ -796,9 +800,9 @@ line states exit code 0.
   tab that git writes after a path with a space. `DiffIndex::from_unified_diff`
   and the change anchors of the walkthrough consume its events. One audit run
   reads its merge-base worktree diff at most one time (`RunChange::diff_index`
-  in `crates/api/src/audit_run/outcome.rs`).
+  in `crates/engine/src/audit/audit_run/outcome.rs`).
 - Clone regions (issues #4967, #4968): the audit grades clone regions, not
-  clone groups (`crates/api/src/audit_run/clone_regions.rs`). The detector
+  clone groups (`crates/engine/src/audit/audit_run/clone_regions.rs`). The detector
   keeps each maximal repeat, so one paste can give a long group with fewer
   copies and a short group with more copies. The groups whose instances
   overlap in a file are one region. Each member group gets one state:
@@ -806,7 +810,7 @@ line states exit code 0.
     with its text (issue #4670);
   - demoted: the key is new, and no instance holds an added line (#2164);
   - edited: each instance maps to a different instance of one base group,
-    and each instance grows by fewer lines than `duplicates.minLines` (its
+    and each instance grows by fewer lines than `duplication.minLines` (its
     head line count minus the line count of its mapped base span). The rule
     reads the line count only: a rewrite that keeps the size of every copy
     is an edit, also when it rewrites many lines with new identical text;
@@ -839,18 +843,18 @@ line states exit code 0.
   gate.
 - Audit clone-group gate: the `introduced-clone-group` rule decides how a
   clone group takes part in the verdict (`duplication_verdict_flags` in
-  `crates/api/src/audit_run/outcome.rs`). Under `new-only`, only an
+  `crates/engine/src/audit/audit_run/outcome.rs`). Under `new-only`, only an
   introduced group counts, and the attribution counts each region one time; under `all`, every group in the changed files
   counts. `error` fails the verdict, `warn` (the default) gives `warn`, and
   `off` removes the group from the verdict but keeps it in the report. With
   `overrides`, the rule resolves for each instance file and the most severe
   result applies. So an override cannot exempt a clone group that has a copy
-  outside the override. For generated code, use `duplicates.ignore` or
-  `ignorePatterns`. The `duplicates.threshold` gate stays independent: it
+  outside the override. For generated code, use `duplication.ignore` or
+  `ignorePatterns`. The `duplication.threshold` gate stays independent: it
   reads the same counted groups and also fails a run where the rule is
   `off`. The rule adds no suppression token; `code-duplication` suppresses a
   clone instance before attribution.
-- Audit diff-risk rules: `crates/api/src/diff_risk/` computes `weakened-tests`,
+- Audit diff-risk rules: `crates/engine/src/diff_risk/` computes `weakened-test`,
   `added-suppression`, `test-only-branch`, `diverged-clone-sibling` and
   `added-dependency` inside `audit_run::run`, so the CLI, the MCP `audit` tool
   and `run_audit` share one result. The pass reads base text at the merge
@@ -878,9 +882,9 @@ line states exit code 0.
   Fallow config file gives the signal when the head config has a proof rule,
   or when its merge-base version loads a pack whose base text names one. A config change that switches `policy-violation` off gives a
   `threshold-lowered` signal. The same pass compares the gate settings and
-  seals of the config chain (`crates/api/src/diff_risk/policy_change.rs`):
+  seals of the config chain (`crates/engine/src/diff_risk/policy_change.rs`):
   `audit.failOnWeakening` as a set of armed kinds, `audit.gate`,
-  `audit.failOnWarnings`, and the `sealed` flag of each source. The loader
+  `audit.failOnFindings`, and the `sealed` flag of each source. The loader
   reads `sealed` per source and does not merge it, so the detector pairs
   sources by path. The head root pairs with the base root only when the
   base root left the head chain. The records go to the top-level
@@ -893,14 +897,14 @@ line states exit code 0.
   and the readable values are the same on both sides, the base value is the
   default, or the head value is the most strict value. An `npm:` source
   counts as changed when a changed install file can give it other content
-  (`crates/api/src/diff_risk/npm_source.rs`): a `package.json` or lockfile
+  (`crates/engine/src/diff_risk/npm_source.rs`): a `package.json` or lockfile
   entry of the package, or any change of a file that changes every install,
   such as `.npmrc`, `pnpm-workspace.yaml` or a patch. The detector reads a
   `--config` path without following a symlink at that path. An opaque base source that leaves the chain or changes gives an
   `unknown` seal record, because it can hold a seal. An armed
   `policy-relaxed` gate fails on an `unknown` record. The keys
   `boundaries`, `bannedDependencies` and `rulePacks` get no static
-  comparison (`crates/api/src/diff_risk/policy_witness.rs`). The detector
+  comparison (`crates/engine/src/diff_risk/policy_witness.rs`). The detector
   merges each key over the readable sources as the loader does, with each
   `bannedDependencies` list turned into an object first. It compares the
   parsed JSON of each changed rule pack file. A listed pack that is a
@@ -961,7 +965,7 @@ line states exit code 0.
   initializer. The coverage-gap note of an untested export uses the same
   mocked-only check. The `change` label of a row compares the export name
   with the export names of the file at the merge base of the diff
-  (`export_names_at_base` in `crates/api/src/audit_run/base_files.rs`, one
+  (`export_names_at_base` in `crates/engine/src/audit/audit_run/base_files.rs`, one
   `git cat-file --batch` reader). A renamed file is read at its old path.
   When git cannot read the base file, the label falls back to the diff
   lines, and that fallback labels a one-line edit `new`. `e2e_runner` in the
@@ -971,7 +975,7 @@ line states exit code 0.
   test-only or misplaced dependency, unused catalog entry) is in audit scope
   only when the changeset touches the manifest or catalog file that declares
   it. The rule applies to the head run and to the base snapshot
-  (`scope_dependency_findings` in `crates/api/src/audit_run/scope.rs`).
+  (`scope_dependency_findings` in `crates/engine/src/audit/audit_run/scope.rs`).
   `--changed-since` on the other commands keeps every dependency finding.
 - Audit unprovable classes: a run does not report a dead-code class that it
   cannot prove. Today this is `unused_catalog_entries` while a workspace
@@ -1087,8 +1091,8 @@ line states exit code 0.
   `build_tracing_filter` in `crates/cli/src/cli_startup.rs` turns that target
   off when the run is quiet (`--quiet`, `--ci` or `FALLOW_QUIET`) and
   `RUST_LOG` is not set. Use the target for a new warning of this type. Do not
-  use it for a config-load warning, such as an unknown rule key, because a
-  quiet run must still show those.
+  use it for a config warning. A quiet run must still show a warning for
+  an unknown key under `workspaces`.
 - `ignoreFindings` also covers parse degradations.
   `record_source_parse_degradations` drops the degradation of a covered file
   before the registry write and the stderr warning, so the envelope, the
@@ -1114,16 +1118,6 @@ line states exit code 0.
 `health --group-by` runs these steps in order:
 
 1. The findings, hotspot and target stages apply `--top` to the project lists.
-   `finalize_health_findings` counts the blocking findings before the cut
-   (`HealthAnalysisResult::findings_gate`). An armed findings gate reads that
-   count, not `report.findings`, which `--top` cuts and which a run without
-   the complexity section leaves empty. `--min-severity`, `--fail-on-issues`
-   and `--ci` arm a gate on every run. Without them, the default gate is
-   armed only for what the run lists (`default_findings_gate_count` in
-   `crates/cli/src/health/mod.rs`): the complexity count when `sections`
-   contains `complexity`, the styling findings when it contains `css`. A run
-   that lists neither exits 0 on findings and publishes `health-findings` as
-   `skipped` with `enforced: false`.
    When `--group-by` is active and `--top` removes entries, each stage also
    keeps the complete list (`group_findings`, `GroupUntruncatedLists`).
    Project targets use the truncated hotspots, as an ungrouped run does.
@@ -1149,9 +1143,9 @@ line states exit code 0.
 
    The three scoped duplication lenses use different rules:
    - `health --group-by` measures the lines of each group, as above.
-   - `dupes --group-by` assigns each clone group to the largest owner (the
+   - `duplication --group-by` assigns each clone group to the largest owner (the
      owner with the most instances), because it routes each finding to one
-     owner. See `report/dupes_grouping.rs`.
+     owner. See `report/duplication_grouping.rs`.
    - `health --workspace` keeps only the clone instances inside the
      workspace and drops a clone group with fewer than two instances there.
      It measures copy-paste inside the workspace, not copy-paste across the
@@ -1166,7 +1160,7 @@ line states exit code 0.
    snapshot.
 
 Markdown and the GitHub job summary render the group table through one JSON
-renderer (`fallow_api::build_health_groups_markdown`), so `report --from`
+renderer (`fallow_output::build_health_groups_markdown`), so `report --from`
 on a saved grouped envelope gives the same summary as the live run.
 
 The health envelope names the sections that the run produced in `sections`
@@ -1181,15 +1175,15 @@ is the only count.
 When a run does not list findings but `summary.functions_above_threshold` is
 not zero, the complexity section gives that count and names `--complexity`.
 It does not say that no function exceeds a threshold. One rule,
-`fallow_api::ComplexityListing::count_unlisted`, decides this for both
+`fallow_output::ComplexityListing::count_unlisted`, decides this for both
 renderers:
 
 - A run whose `sections` does not contain `complexity` gives the count, also
   with a baseline. This applies to `--score`, `--hotspots`, `--file-scores`
   and `--targets`.
 - A run whose `sections` contains `complexity` and lists no finding is clean
-  when a baseline accepts every finding. It gives the count when `--top 0`
-  cut the list: without a baseline, or with `remaining_findings` above 0.
+  only when no function above a threshold remains after the baseline. A run
+  that `--top 0` cut to an empty list still gives the count.
 - An envelope without `sections` (from an older fallow, read with
   `report --from`) keeps the earlier rule: a run without `vital_signs`
   (score-only) gives the count, and another run gives the count only without
@@ -1209,7 +1203,7 @@ one entry. The note (`ComplexityListing::not_listed_note`) then says "The
 baseline accepts 2. 1 is new.". It asks for a `--complexity` run only when a
 function is new. An envelope without the member keeps the earlier note: the
 count includes the functions that the baseline accepts. `dead-code` and
-`dupes` do not set the member.
+`duplication` do not set the member.
 
 ## Saved markdown render
 
@@ -1225,11 +1219,11 @@ of the live run in the same order:
   kind, sorted into the order of the analysis, and grouped again with the
   saved `grouped_by` mode. `cli_report::GROUPED_SAVED_KINDS` lists the grouped
   kinds with their flat kind and current schema version.
-- `dupes`: the duplication report. The live markdown of a grouped run is not
+- `duplication`: the duplication report. The live markdown of a grouped run is not
   grouped, so the saved render is not grouped.
 - `health`: the full `HealthReport`, then the `## Health by <mode>` section
   from the envelope, then the type-aware evidence.
-- the bare combined run: the `check`, `dupes` and `health` sections in that
+- the bare combined run: the `check`, `duplication` and `health` sections in that
   order.
 
 The full health report reads back because the health output types in
@@ -1282,17 +1276,17 @@ that root, not the absolute path of the runner. The order is:
    `gate_outcomes["mutation-min-score"]` to the envelope, so the status note,
    the summary and annotation gate lines and the decision gate rows read it.
    An input error exits 2 with `FALLOW_MUTATION_REPORT_INVALID: <message>`.
-5. `MutationEvidence::codeclimate_issues`, called once. It builds the
+5. `MutationEvidence::codeclimate_findings`, called once. It builds the
    survivor issues, applies the shared diff filter
-   (`diff_filter::filter_issues_from_env`), caps them at
+   (`diff_filter::filter_findings_from_env`), caps them at
    `MUTATION_MAX_INLINE`, and sets `inline_overflow` in the view. The filter
    runs before the cap, so a survivor outside the diff never takes an inline
    slot.
 6. `print_saved_target` renders the target.
 
-`crates/cli/src/report/mutation_evidence.rs` reads the report with the
-`SavedReport` type of `mutation_inspect.rs`, so the two readers cannot
-disagree. It checks the SHA-256 digest of each file under the resolved root.
+`crates/cli/src/report/mutation_evidence.rs` and the mutation runner use
+`SavedReport` from `fallow_engine::programmatic::mutation_report`.
+The evidence reader checks the SHA-256 digest of each file under the resolved root.
 A survivor in a changed or missing file is dropped and counted in
 `stale_hidden`. A file that is not valid JSON, or a `mutation` report that
 does not parse, is the `Unreadable` state with a stderr warning and exit 0,
@@ -1347,16 +1341,19 @@ produce function findings. These rows describe metrics, not findings.
 ## Viz lenses and availability
 
 `fallow viz` runs one engine-owned project analysis with complexity artifacts
-and the graph retained, then feeds `fallow_engine::viz::VizData` into a
-self-contained HTML shell. `render_html` inlines the CSS, the frontend bundle,
-and the payload into one file, so producer and consumer always ship together
-and the payload carries no version of its own. The prebuilt TypeScript
-frontend lives in `tools/viz-frontend/` and is embedded from
-`crates/cli/viz-assets/viz.js` and `viz.css`; rebuild it with
-`cd tools/viz-frontend && npm ci && npm run build` rather than editing the bundle.
+and the graph retained. The CLI calls `fallow-viz` in process by default.
+Without the `viz` feature, it looks beside the host executable for the signed
+`fallow-viz` extension before analysis. The extension renders one document
+over Wire v1. The CLI retains the output path and checks each file write.
+
+For HTML, `crates/viz/src/render.rs` embeds the serialized
+`fallow_engine::viz::VizData`, CSS and frontend script in one file.
+DOT and Mermaid use only paths, file status and edges.
+Run `cd tools/viz-frontend && npm ci && npm run build` to build
+`crates/viz/assets/viz.js` and `viz.css`.
 
 The payload travels in `type="application/json"` script tags, not as a
-script literal. `crates/cli/src/viz/payload.rs` writes the core (files,
+script literal. `crates/viz/src/payload.rs` writes the core (files,
 edges, summary and each availability) into `#fallow-data`, and each large
 finding list into its own `data-fallow-lazy` tag. The per-file function
 lists travel as one column that aligns with `files`. The frontend
@@ -1368,7 +1365,7 @@ one fixture for this encoding. Code that the first paint runs must not read
 a lazy section, or the deferral is lost.
 
 The page body starts with a static frame from `tools/viz-frontend/src/shell.html`,
-which the frontend build copies to `crates/cli/viz-assets/shell.html`. It has
+which the frontend build copies to `crates/viz/assets/shell.html`. It has
 the page rows (top bar with the project name, toolbar, context strip, stage and
 status line) with the ids in `tools/viz-frontend/src/shell.ts`, so each row takes the
 same box before and after the script replaces the frame. Keep counts and other
@@ -1445,8 +1442,8 @@ A `RunRequest` holds a `RunCommand` and one `AnalysisRequest` for each
 analysis:
 
 - `RunCommand::Combined`: no command key applies. The bare `fallow` run,
-  `fallow_api::run_combined`, the health score and the editor use it.
-- `RunCommand::Audit`: the `audit.deadCode`, `audit.health` and `audit.dupes`
+  `fallow_engine::programmatic::run_combined`, the health score and the editor use it.
+- `RunCommand::Audit`: the `audit.deadCode`, `audit.health` and `audit.duplication`
   keys apply.
 - `Named`: the run names the analysis. The analysis runs.
 - `Default`: the run does not name the analysis. The config decides.
@@ -1454,25 +1451,32 @@ analysis:
 
 The constructors map each surface to a request:
 
-- `RunRequest::from_lists`: the `--only` and `--skip` lists of the bare run and
+- `RunRequest::from_lists`: the `--only-analyses` and `--skip-analyses` lists of the bare run and
   of `fallow audit`. A non-empty `only` names each listed analysis and
   excludes the others. Otherwise `skip` excludes each listed analysis.
-- `RunRequest::from_booleans`: the options of `fallow_api::run_combined`.
+- `RunRequest::from_booleans`: the options of `fallow_engine::programmatic::run_combined`.
   `false` excludes the analysis. `true` names the analysis only when it is the
   one option that is `true`. Otherwise the config decides.
-- `RunRequest::from_options`: the options of `fallow_api::run_audit`.
+- `RunRequest::from_options`: the options of `fallow_engine::programmatic::run_audit`.
   `Some(true)` names, `Some(false)` excludes and `None` gives `Default`.
 - `RunRequest::all_named`: the review brief, which runs every analysis.
 
 `from_lists` and `from_booleans` have different rules for `Named` on purpose.
 Do not merge them. The tests in `run_plan_tests.rs` pin both.
 
+`dead-code` and `architecture` use `--only-rules` and `--skip-rules`.
+`resolve_rule_names` checks each code against the command and expands
+the groups into a `RuleSet`. A positive selection enables the opt-in
+rules it names. An exclusion leaves the other rules at their configured
+severities. Apply the same selection after type-aware analysis because
+that pass can add findings.
+
 `planned_lists` in `crates/cli/src/combined/mod.rs` maps the `AnalysisKind`
 lists to `PlannedAnalysis` lists. The `Architecture` mapping is asymmetric:
 
-- In `--only`, `architecture` maps to the dead-code analysis, because the
+- In `--only-analyses`, `architecture` maps to the dead-code analysis, because the
   architecture findings are a part of it.
-- In `--skip`, `architecture` maps to no analysis. The dead-code analysis
+- In `--skip-analyses`, `architecture` maps to no analysis. The dead-code analysis
   still runs, and `resolve_architecture_selection` removes only its
   architecture findings. That function reads no config key.
 
@@ -1482,9 +1486,9 @@ lists to `PlannedAnalysis` lists. The `Architecture` mapping is asymmetric:
 2. `Excluded` gives `Skipped(SkipReason::NotRequested)`.
 3. For `Default` with `RunCommand::Audit`, the `audit` key decides first.
    `false` gives `Skipped(SkipReason::Config(key))`. `true` gives `Run`, also
-   when `duplicates.enabled` is `false`.
-4. For the duplication analysis, `duplicates.enabled: false` gives
-   `Skipped(SkipReason::Config(ConfigKey::DuplicatesEnabled))`.
+   when `duplication.enabled` is `false`.
+4. For the duplication analysis, `duplication.enabled: false` gives
+   `Skipped(SkipReason::Config(ConfigKey::DuplicationEnabled))`.
 5. Otherwise the analysis runs.
 
 `RunRequest::reads_config` tells whether the plan depends on the config. The
@@ -1492,37 +1496,37 @@ bare run (`load_run_plan` in `crates/cli/src/cli_production.rs`) and the API
 runtime load the config only when it does.
 
 `AnalysisSelection::off_by` tells which key turned an analysis off. The
-`--dupes-baseline` flag uses it:
+`--duplication-baseline` flag of `fallow audit` uses it:
 
-- When `duplicates.enabled` alone turned duplication off, the flag gives a
+- When `duplication.enabled` alone turned duplication off, the flag gives a
   note and the exit code does not change.
-- When `audit.dupes: false` turned duplication off, the flag is an error with
+- When `audit.duplication: false` turned duplication off, the flag is an error with
   exit code 2.
 
 The health score and the editor analysis call
-`DuplicatesConfig::runs_by_default`, which is the plan of a `Combined` request
+`DuplicationConfig::runs_by_default`, which is the plan of a `Combined` request
 with every analysis `Default`. The flags of a run do not change that answer:
-`--only dupes,health` prints the clone groups and keeps the score without a
+`--only-analyses duplication,health` prints the clone groups and keeps the score without a
 duplication penalty.
 
 An audit and a bare `fallow` run write an Impact record only for a full
 selection. Both commands use one rule, `AuditAnalysisSelection::records_impact`:
 
-- `is_full_without_dupes` must be true: the dead-code and health analyses run,
+- `is_full_without_duplication` must be true: the dead-code and health analyses run,
   with every dead-code finding.
-- The duplication analysis must also run, or `duplicates_off_in_config` must
-  be true. That field holds `!DuplicatesConfig::runs_by_default()`, so it does
+- The duplication analysis must also run, or `duplication_off_in_config` must
+  be true. That field holds `!DuplicationConfig::runs_by_default()`, so it does
   not depend on the flags.
 
-With `duplicates.enabled: false`, `--skip dupes` and `--only dead-code,health`
-narrow nothing, so both commands write a record. When `--only` and `--skip`
+With `duplication.enabled: false`, `--skip-analyses duplication` and `--only-analyses dead-code,health`
+narrow nothing, so both commands write a record. When `--only-analyses` and `--skip-analyses`
 leave out duplication, the project has duplication on, and Impact writes no
-record in either command. `audit.dupes: false` writes no audit record, because
+record in either command. `audit.duplication: false` writes no audit record, because
 the bare run ignores that key and runs duplication.
 
 A record fills the stored clone frontier only when its run executed the
 duplication analysis. With duplication off, a run with
-`--only dead-code,dupes,health` executes it, and so does a run before the
+`--only-analyses dead-code,duplication,health` executes it, and so does a run before the
 config change. `AttributionInput::clones` is `None` when the run did not
 execute duplication. Impact then credits no clone group as resolved and keeps
 the clone frontier. A later run with duplication compares with that frontier:
@@ -1532,12 +1536,12 @@ list, so it credits each stored clone group that touches the changed files.
 
 Do not read a selection key outside the config crate. The tests in
 `crates/cli/src/selection_key_guard_tests.rs` fail when a production file
-reads `duplicates.enabled`, `audit.deadCode`, `audit.health` or `audit.dupes`:
+reads `duplication.enabled`, `audit.deadCode`, `audit.health` or `audit.duplication`:
 
-- A text needle finds `.duplicates.enabled` in every Rust file under `crates/`.
+- A text needle finds `.duplication.enabled` in every Rust file under `crates/`.
 - A `syn` visitor finds each read of a selection key outside test code: a
-  field read on a `duplicates` or `audit` field access, on a binding of a
-  `DuplicatesConfig` or `AuditConfig` type, or on an untyped `let` of such a
+  field read on a `duplication` or `audit` field access, on a binding of a
+  `DuplicationConfig` or `AuditConfig` type, or on an untyped `let` of such a
   field access. It also finds a destructure that binds a key, and the same
   token sequence inside a macro body.
 - `SELECTION_KEY_OWNERS` names each file that may read a key, with the fact it
@@ -1581,15 +1585,26 @@ directory has no parse cache yet.
 
 ## Audit cache maintenance
 
-`fallow audit-cache` maintains the reusable base-snapshot caches
+`fallow config cache` maintains the reusable base-snapshot caches
 (`$TMPDIR/fallow-audit-snapshots-<euid>/fallow-audit-base-cache-*` on Unix,
 `$TMPDIR/fallow-audit-base-cache-*` on Windows) that `fallow audit` builds
-and garbage-collects. Two subcommands with distinct semantics:
+and garbage-collects.
 
-- `audit-cache remove`: delete every cache owned by an explicit `--root`,
+One process uses the reusable directory for one snapshot. An audit that
+compares with two base commits (a branch that merged the default branch)
+builds each later snapshot in a directory of its own, and removes it after
+the analysis. One command keeps its directory listings, manifest texts and
+canonical paths by path until it ends. Two commits at one path would
+therefore mix their files. `BaseWorktree::create` applies the rule, so a
+new cache that uses a path as its key needs no clear between two base commits.
+
+`fallow config cache` has two subcommands with distinct semantics:
+
+- `cache status` reports how many snapshots belong to the root.
+- `cache clear`: delete every cache owned by an explicit `--root`,
   warm or not. Requires `--root` and `--yes` (non-interactive), exits 2 on
   incomplete removal because it promises completeness.
-- `audit-cache prune`: apply the same GC policy every audit run applies
+- `cache prune`: apply the same GC policy every audit run applies
   silently (orphaned-sidecar cleanup, age-based reclaim, cross-repo reclaim
   of abandoned entries, per-repository size cap), report every considered entry with sizes, and exit
   0 whenever the command ran, including lock-contention skips and per-entry
@@ -1724,20 +1739,19 @@ Shared invariants (`crates/cli/src/base_worktree.rs`):
 
 ## Trace targets
 
-- `fallow trace` has three targets. `dispatch_trace_command`
+- `fallow trace` has four targets. `dispatch_trace_command`
   (`crates/cli/src/dispatch.rs`) runs `trace_path::run_trace_path` for `--path`
   and `trace_chain::run_trace` for a `FILE:SYMBOL`. `--dependency` goes to
   `dispatch_trace_dependency` and `trace_dependency::run_trace_dependency`.
+  `trace error` calls `trace_error::run_trace_error`.
 - `fallow trace --dependency` and `fallow dead-code --trace-dependency` build
   the base `DependencyTrace` with one engine function,
   `fallow_engine::trace::build_dependency_trace`. The programmatic API uses
   it too. Do not add a fourth copy of the source, credit and manifest steps.
-- The dependency runner honors `--production`, `--no-production`, the
-  `FALLOW_PRODUCTION*` variables and `--workspace` as `fallow dead-code` does:
-  the resolver decides the production mode of the `TraceDependency` run, and
-  the workspace scope is validated with `check::resolve_workspace_scope`. The
-  scope does not narrow the trace. The `--path`, symbol and `trace-error`
-  runners read the production mode from the config only.
+- All four trace modes honor `--production` and `--no-production`, then
+  `FALLOW_PRODUCTION_DEAD_CODE`, then `FALLOW_PRODUCTION`, then config.
+  The dependency runner validates `--workspace` with
+  `check::resolve_workspace_scope`. The scope does not narrow the trace.
 - The usage walk (`crates/engine/src/trace_usage_impl.rs`) reads
   `ModuleInfo.import_binding_references`, `imported_call_sites`, imports,
   re-exports, dynamic imports and `require` calls. It needs modules that
@@ -1790,10 +1804,9 @@ the request.
   and `--output-file`. It also rejects a file inside an input folder, such
   as a folder of runtime coverage captures, because the run would read the
   report as one more capture.
-- A bare run with a human format fails on the findings rules also without
-  `--fail-on-issues`. Its file marks these rules enforced in
-  `gate_outcomes`, with the function that the exit-reason line uses
-  (`enforce_human_section_rules`).
+- All formats and the JSON file use the same `gate_outcomes`. A bare run
+  fails if any entry has `status: fail` and `enforced: true`. The
+  `--report-only` flag keeps the verdicts and disables enforcement.
 - `json_file::finish` changes the exit code to 2 when the write failed, or
   when the run ended without a JSON report. A run that already exited 2
   keeps its own error. The message is on stderr, because stdout already
@@ -1807,7 +1820,7 @@ clap propagates each global option (`global = true`) to every subcommand, so
 `fallow init --save-baseline x` parses. `GLOBAL_OPTION_SUPPORT` in
 `crates/cli/src/global_option_support.rs` has one row per global option. A
 row states for each command whether the command uses the option, ignores
-it, or rejects it. A row names a command by its path, such as `dupes` or
+it, or rejects it. A row names a command by its path, such as `duplication` or
 `impact statusline`. A subcommand without an entry of its own has the support
 of its parent command. The command line of a rejected pair exits with code 2
 before a command runs, and the run records a `Validation` failure in the
@@ -1821,7 +1834,7 @@ the file, or the command line fails. A command that does not read
 `--churn-file`, `--type-aware-project`, `--config` or `--diff-file` rejects
 it with "`fallow <command>` does not read `<option>`". Two exceptions are on
 purpose: a command that reads no project accepts `--root`, because a caller
-can pass it to each command, and `audit-cache` ignores `--config`, so a config
+can pass it to each command, and `cache` ignores `--config`, so a config
 that does not load cannot block the cleanup. With `--type-aware` on the
 command line, a `--type-aware-project` path that does not exist fails at
 startup, also when no command reads the project. A command that reads
@@ -1853,14 +1866,14 @@ A command keeps its own check for a rule that depends on more than the
 command and the option. Examples: `similar-code` checks the options of each
 subcommand, `architecture --shared-state` rejects `--sarif-file`, and a bare
 run without the dead-code analysis rejects `--sarif-file` and the regression
-options. With `--only` or `--skip`, a bare run without the duplication analysis
-rejects the global `--dupes-*` options, a bare run without the health
+options. With `--only-analyses` or `--skip-analyses`, a bare run without the duplication analysis
+rejects the global `--duplication-*` options, a bare run without the health
 analysis rejects `--churn-file`, and a bare run without the dead-code and the
-health analysis rejects `--type-aware-project`. With `duplicates.enabled:
-false` in the config, a global `--dupes-*` option gives an inert-flag notice
-and keeps the exit code, as `--dupes-baseline` does. The options of the
-bare run that are not global (`--only`, `--score`, `--dupes-baseline` and the
-others) are not in the table. `doctor` and `similar-code` reject them through
+health analysis rejects `--type-aware-project`. With `duplication.enabled:
+false` in the config, a global `--duplication-*` option gives an inert-flag notice
+and keeps the exit code, as `--duplication-baseline` does on `fallow audit`.
+The options of the bare run that are not global (`--only-analyses`,
+`--skip-analyses` and the others) are not in the table. `doctor` and `similar-code` reject them through
 `first_bare_run_option`.
 
 Tests guard the table. A unit test walks `Cli::command()` and fails for a
@@ -1883,14 +1896,14 @@ analysis on from the flag, the environment and the config, and with it off.
 `fallow schema` prints the capability manifest for agents. `fallow schema
 --cli-reference` prints the CLI reference: one JSON document from which a
 documentation generator writes a page per command, the option tables, the
-exit code table, the environment variable table and a page per issue type.
+exit code table, the environment variable table and a page per rule.
 `crates/cli/src/schema/cli_reference.rs` builds it. The generator commits the
 output as `docs/cli-reference.json`, and `npm run generate:contracts:check`
 fails when the file is stale.
 
 The document has these top-level fields:
 
-- `schema_version`: the version of the document shape. A change that removes
+- `schema_version`: version 2 of the document shape. A change that removes
   or renames a field raises it. A new field does not.
 - `version`, `name`, `about`, `usage`: the binary and its root usage line.
 - `root_command`: the positionals and the options of bare `fallow` that are
@@ -1918,13 +1931,29 @@ The document has these top-level fields:
 - `environment_variables[]`: the registry of `fallow schema`, as `name` and
   `description` pairs.
 - `output_formats[]`: the values of `--format` with their aliases and help.
-- `issue_types[]`: the issue type rows of `fallow schema`, each with an
+- `rules[]`: the rule rows of `fallow schema`. Each row has an
   `explanation` object that holds the text of
   `fallow explain <id> --format json`. `example` and `how_to_fix` are null
-  for an issue type that has no guide of its own. `example_files` and
+  for a rule that has no guide of its own. `example_files` and
   `example_base_files` hold the visible files of the example project in
-  `crates/api/rule-examples/<id>/`, and are empty for an issue type that
+  `crates/output/rule-examples/<id>/`, and are empty for a rule that
   has none.
+
+`fallow schema rules` prints the npm rule registry. It lists every
+`RuleDef` from `fallow explain`, including diagnostics with no severity
+setting. A row has `configurable: true`
+when `rules.<id>` accepts a severity. Group keys appear separately in
+`fallow schema` under `rule_groups`.
+A rule setting takes precedence over a group setting in the same object.
+
+The `rule_id` adds the `fallow/` namespace to `id`. SARIF uses it as
+`ruleId` and CodeClimate as `check_name`. The `sarif_rule_ids` and
+`codeclimate_check_names` arrays list the identifiers for each format.
+If `only_rules` is present and non-null, it equals `id` and
+the listed command accepts it in `--only-rules` and `--skip-rules`.
+The CLI uses `findings[].rule` for individual findings and
+`summary.by_rule` for their counts. Some summary fields combine more than
+one result member.
 
 Each option has `id`, `long`, `short`, `aliases[]` (each with `visible`),
 `value_name`, `action`, `takes_value`, `multiple`, `possible_values[]` (each
@@ -1939,8 +1968,8 @@ true when the command writes JSON for each `--format`, false when it follows
 
 The help groups come from `TOP_LEVEL_AFTER_LONG_HELP`. The exit codes of a
 command come from `COMMAND_EXIT_CODES`, which names the constants of the
-command module. A test walks the clap tree and the issue type registry, so a
-command, an option or an issue type that the document misses fails the build.
+command module. A test walks the clap tree and the rule registry, so a
+command, an option or a rule that the document misses fails the build.
 Another test compares the tables of `docs/environment-variables.md` with the
 environment variable registry.
 

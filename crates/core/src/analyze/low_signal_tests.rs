@@ -12,7 +12,7 @@ use rustc_hash::FxHashSet;
 
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
-use crate::suppress::IssueKind;
+use crate::suppress::Rule;
 use crate::test_side::TestSideMatcher;
 
 use super::DeadCodeDetectorInput;
@@ -26,7 +26,7 @@ pub(super) fn run_low_signal_test_detector(
     input: DeadCodeDetectorInput<'_>,
 ) -> Vec<LowSignalTestFinding> {
     let config = input.config;
-    if config.production {
+    if config.production() {
         return Vec::new();
     }
     if config.rules.low_signal_tests == Severity::Off
@@ -79,7 +79,7 @@ pub(super) fn run_low_signal_test_detector(
         for raw in raw_list {
             if input
                 .suppressions
-                .is_suppressed(file_id, raw.line, IssueKind::LowSignalTest)
+                .is_suppressed(file_id, raw.line, Rule::LowSignalTest)
             {
                 continue;
             }

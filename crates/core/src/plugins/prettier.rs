@@ -3,7 +3,6 @@
 //! Detects Prettier projects and marks config files as always used.
 //! Parses prettier config to extract plugins as referenced dependencies.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["prettier"];
@@ -69,7 +68,9 @@ define_plugin! {
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "prettier",
     script_config_binaries: &["prettier"],
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
 
         if let Some(ext) = config_path.extension().and_then(|e| e.to_str()) {
@@ -124,21 +125,15 @@ define_plugin! {
                 .push(crate::resolve::extract_package_name(&config_package));
             return result;
         }
-        let (parse_source, parse_path_buf) = if is_json {
-            (config_parser::wrap_json_as_expression(source), config_path.with_extension("js"))
-        } else {
-            (source.to_string(), config_path.to_path_buf())
-        };
-        let parse_path: &std::path::Path = &parse_path_buf;
 
-        let imports = config_parser::extract_imports(&parse_source, parse_path);
+        let imports = ast.imports();
         for imp in &imports {
             let dep = crate::resolve::extract_package_name(imp);
             result.referenced_dependencies.push(dep);
         }
 
         let plugins =
-            config_parser::extract_config_shallow_strings(&parse_source, parse_path, "plugins");
+            ast.shallow_strings("plugins");
         for plugin in &plugins {
             let dep = crate::resolve::extract_package_name(plugin);
             result.referenced_dependencies.push(dep);
@@ -156,7 +151,7 @@ mod tests {
 
     #[test]
     fn extensionless_prettierrc_reads_yaml() {
-        let result = PrettierPlugin.resolve_config(
+        let result = PrettierPlugin.resolve_fixture(
             Path::new(".prettierrc"),
             "plugins:\n  - prettier-plugin-yaml-form\n",
             Path::new("/project"),
@@ -187,7 +182,8 @@ mod tests {
     fn resolve_config_json_plugins() {
         let source = r#"{"plugins": ["prettier-plugin-svelte", "prettier-plugin-tailwindcss"]}"#;
         let plugin = PrettierPlugin;
-        let result = plugin.resolve_config(Path::new(".prettierrc"), source, Path::new("/project"));
+        let result =
+            plugin.resolve_fixture(Path::new(".prettierrc"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"prettier-plugin-svelte".to_string()));
@@ -202,7 +198,7 @@ mod tests {
             };
         "#;
         let plugin = PrettierPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("prettier.config.js"),
             source,
             Path::new("/project"),
@@ -219,7 +215,8 @@ mod tests {
     fn resolve_config_empty() {
         let source = r#"{"singleQuote": true}"#;
         let plugin = PrettierPlugin;
-        let result = plugin.resolve_config(Path::new(".prettierrc"), source, Path::new("/project"));
+        let result =
+            plugin.resolve_fixture(Path::new(".prettierrc"), source, Path::new("/project"));
 
         assert!(result.referenced_dependencies.is_empty());
     }
@@ -228,7 +225,7 @@ mod tests {
     fn resolve_package_json_string_config() {
         let source = r#""@scope/prettier-config""#;
         let plugin = PrettierPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("prettier.config.json"),
             source,
             Path::new("/project"),
@@ -245,7 +242,7 @@ mod tests {
         let source = "plugins:\n  - prettier-plugin-svelte\n  - prettier-plugin-tailwindcss\n";
         let plugin = PrettierPlugin;
         let result =
-            plugin.resolve_config(Path::new(".prettierrc.yaml"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".prettierrc.yaml"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"prettier-plugin-svelte".to_string()));
@@ -257,7 +254,7 @@ mod tests {
         let source = "plugins = [\"prettier-plugin-tailwindcss\", \"@ianvs/prettier-plugin-sort-imports\"]\n";
         let plugin = PrettierPlugin;
         let result =
-            plugin.resolve_config(Path::new(".prettierrc.toml"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".prettierrc.toml"), source, Path::new("/project"));
 
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"prettier-plugin-tailwindcss".to_string()));
@@ -269,7 +266,7 @@ mod tests {
         let source = "singleQuote: true\nsemi: false\n";
         let plugin = PrettierPlugin;
         let result =
-            plugin.resolve_config(Path::new(".prettierrc.yaml"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".prettierrc.yaml"), source, Path::new("/project"));
 
         assert!(result.referenced_dependencies.is_empty());
     }
@@ -279,7 +276,7 @@ mod tests {
         let source = "plugins: [unterminated\n";
         let plugin = PrettierPlugin;
         let result =
-            plugin.resolve_config(Path::new(".prettierrc.yaml"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new(".prettierrc.yaml"), source, Path::new("/project"));
 
         assert!(result.referenced_dependencies.is_empty());
     }

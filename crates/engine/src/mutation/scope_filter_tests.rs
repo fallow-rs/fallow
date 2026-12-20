@@ -1,3 +1,4 @@
+use fallow_config::ResolvedConfigFlags;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,8 +30,10 @@ fn write_project(config_json: &str, files: &[(&str, &str)]) -> (tempfile::TempDi
 
 fn load_session(root: &Path) -> AnalysisSession {
     AnalysisSession::load_with_config(root, None, |config| {
-        config.no_cache = true;
-        config.security_facts_requested = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED);
     })
     .expect("session loads")
 }
@@ -252,7 +255,7 @@ fn explicit_paths_override_include_and_report_mutation_ignored_reason() {
 }
 
 #[test]
-fn mutation_ignore_does_not_hide_files_from_dead_code_health_or_dupes() {
+fn mutation_ignore_does_not_hide_files_from_dead_code_health_or_duplication() {
     let dup_body = "\
 export function compute(x: number, y: number) {
     const a = x + y;
@@ -271,7 +274,7 @@ export function compute(x: number, y: number) {
                 "include": ["src/**"],
                 "ignore": ["scripts/**"]
             },
-            "duplicates": {
+            "duplication": {
                 "minTokens": 10,
                 "minLines": 3
             }
@@ -311,17 +314,17 @@ export function compute(x: number, y: number) {
         "health analysis still discovers and includes scripts/dup_b.ts"
     );
 
-    let dupes = crate::duplicates::find_duplicates(
+    let duplication = crate::duplication::find_duplication(
         session.root(),
         session.files(),
-        &session.config().duplicates,
+        &session.config().duplication,
     );
     assert!(
-        dupes.clone_groups.iter().any(|group| group
+        duplication.clone_groups.iter().any(|group| group
             .instances
             .iter()
             .any(|inst| inst.file.ends_with("scripts/dup_b.ts"))),
-        "dupes analysis still analyzes scripts/dup_b.ts"
+        "duplication analysis still analyzes scripts/dup_b.ts"
     );
 }
 
@@ -329,8 +332,10 @@ export function compute(x: number, y: number) {
 fn uncompilable_mutation_glob_set_fails_loud_instead_of_widening_scope() {
     let (_dir, root) = write_project("{}", SAMPLE_FILES);
     let session = AnalysisSession::load_with_config(&root, None, |config| {
-        config.no_cache = true;
-        config.security_facts_requested = true;
+        config.runtime = config.runtime.with(ResolvedConfigFlags::NO_CACHE);
+        config.runtime = config
+            .runtime
+            .with(ResolvedConfigFlags::SECURITY_FACTS_REQUESTED);
         config.mutation.include = vec!["[invalid".to_owned()];
     })
     .expect("session loads");

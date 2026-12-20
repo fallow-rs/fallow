@@ -58,7 +58,7 @@ pub(super) fn append_file_lines_findings(
         });
         let suppressed = crate::suppress::is_file_suppressed(
             &module.suppressions,
-            crate::suppress::IssueKind::Complexity,
+            crate::suppress::Rule::LongFile,
         );
         if !matches.is_empty() {
             let (applied, _) = resolver.resolve(relative, fallow_output::FILE_LINES_FINDING_NAME);

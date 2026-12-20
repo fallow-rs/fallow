@@ -1,7 +1,7 @@
 use fallow_config::Severity;
 use fallow_types::output_dead_code::{DuplicatePropShapeFinding, ThinWrapperFinding};
 
-use crate::suppress::IssueKind;
+use crate::suppress::Rule;
 
 use super::{
     FrameworkSpecificFindingsInput, duplicate_prop_shape::find_duplicate_prop_shapes,
@@ -20,10 +20,9 @@ pub(super) fn populate_thin_wrapper_findings(input: &mut FrameworkSpecificFindin
         return;
     }
     let findings = collect_thin_wrapper_findings(input);
-    input.results.thin_wrappers =
-        retain_unsuppressed(input, findings, IssueKind::ThinWrapper, |f| {
-            Some((f.wrapper.file.as_path(), f.wrapper.line))
-        });
+    input.results.thin_wrappers = retain_unsuppressed(input, findings, Rule::ThinWrapper, |f| {
+        Some((f.wrapper.file.as_path(), f.wrapper.line))
+    });
 }
 
 fn collect_thin_wrapper_findings(
@@ -93,7 +92,7 @@ pub(super) fn populate_duplicate_prop_shape_findings(
         .map(DuplicatePropShapeFinding::with_actions)
         .collect();
     input.results.duplicate_prop_shapes =
-        retain_unsuppressed(input, findings, IssueKind::DuplicatePropShape, |f| {
+        retain_unsuppressed(input, findings, Rule::DuplicatePropShape, |f| {
             Some((f.shape.file.as_path(), f.shape.line))
         });
 }

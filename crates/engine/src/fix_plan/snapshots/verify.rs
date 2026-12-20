@@ -67,7 +67,7 @@ type ReExportIndex<'a> = FxHashMap<(&'a Path, &'a str), Vec<&'a NamedReExport>>;
 impl SourceSnapshots {
     /// Check the queued edits of each file, drop each group that fails, and
     /// return the dropped groups.
-    pub fn check_edits(&mut self, input: &PostEditInput<'_>) -> Vec<DroppedEdit> {
+    pub(crate) fn check_edits(&mut self, input: &PostEditInput<'_>) -> Vec<DroppedEdit> {
         let mut re_exports: ReExportIndex<'_> = FxHashMap::default();
         for re_export in input.re_exports {
             re_exports

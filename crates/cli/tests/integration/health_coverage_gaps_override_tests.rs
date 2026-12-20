@@ -18,7 +18,7 @@ fn write(root: &Path, path: &str, content: &str) {
     std::fs::write(path, content).expect("write file");
 }
 
-/// The project of the issue: `src/greet.js` and `src/index.js` have no test.
+/// The project of the finding: `src/greet.js` and `src/index.js` have no test.
 fn issue_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path();
@@ -57,7 +57,7 @@ fn health(root: &Path, extra: &[&str]) -> (CommandOutput, Value) {
     let mut args = vec!["--format", "json", "--quiet"];
     args.extend_from_slice(extra);
     let output = run_fallow_in_root("health", root, &args);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     (output, json)
 }
 
@@ -247,7 +247,14 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported() {
             )
         })
         .collect();
-    assert_eq!(entries, [("coverage-gaps", "base-rule-off")], "{dead_code}");
+    assert_eq!(
+        entries,
+        [
+            ("untested-file", "base-rule-off"),
+            ("untested-export", "base-rule-off")
+        ],
+        "{dead_code}"
+    );
 }
 
 #[test]
@@ -268,10 +275,46 @@ fn the_combined_run_applies_the_override_to_its_gate() {
         "--format",
         "json",
         "--quiet",
-        "--fail-on-issues",
+        "--fail-on-findings",
     ]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(gate(&json)["status"], "pass", "{json}");
     assert_eq!(gate(&json)["enforced"], true, "{json}");
     assert_eq!(output.code, 0, "{json}");
+}
+
+#[test]
+fn config_activates_only_the_named_coverage_rule() {
+    let dir = issue_project();
+    let root = dir.path();
+    for (code, files) in [("untested-file", true), ("untested-export", false)] {
+        set_config(root, &json!({"rules":{code:"error"}}));
+        let (output, report) = health(root, &[]);
+        assert_eq!(output.code, 1, "{report}");
+        assert_eq!(gap_files(&report).is_empty(), !files, "{report}");
+        assert_eq!(gap_exports(&report).is_empty(), files, "{report}");
+    }
+}
+
+#[test]
+fn migrating_v3_coverage_off_preserves_the_flag() {
+    for old in ["coverage-gap", "coverage-gaps"] {
+        for preserve in [false, true] {
+            let dir = issue_project();
+            let root = dir.path();
+            let (_, reference) = health(root, &["--coverage-gaps"]);
+            assert!(!gap_files(&reference).is_empty() && !gap_exports(&reference).is_empty());
+            set_config(root, &json!({"rules":{old:"off"}}));
+            let mut args = vec!["migrate", "v4", "--write"];
+            if preserve {
+                args.push("--preserve-v3-defaults");
+            }
+            let migration = crate::common::run_fallow_raw_in_dir(root, &args);
+            assert_eq!(migration.code, 0, "{:?}", migration.stderr);
+            let (output, report) = health(root, &["--coverage-gaps"]);
+            assert_eq!(output.code, 0, "{report}");
+            assert_eq!(gap_files(&report), gap_files(&reference));
+            assert_eq!(gap_exports(&report), gap_exports(&reference));
+        }
+    }
 }

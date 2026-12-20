@@ -1,7 +1,6 @@
 //! Integration coverage for project-configured security request receivers
 //! (issue #1125).
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding, TaintConfidence};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -12,7 +11,7 @@ const HANDLERS: &str = "src/handlers.ts";
 fn analyze_with_request_receivers(receivers: Vec<&str>) -> AnalysisResults {
     let root = fixture_path(FIXTURE);
     let mut config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     config.security.request_receivers = receivers.into_iter().map(str::to_string).collect();
     crate::run(&config).expect("analysis should succeed")

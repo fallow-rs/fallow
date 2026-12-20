@@ -16,7 +16,7 @@ import { test } from "node:test";
 
 const scripts = resolve(dirname(fileURLToPath(import.meta.url)), "../scripts");
 const TEST_TIMEOUT_MS = 15000;
-const cleanResult = readFileSync(resolve(scripts, "../tests/fixtures/check-clean.json"), "utf8");
+const cleanResult = readFileSync(resolve(scripts, "../tests/fixtures/dead-code-clean.json"), "utf8");
 const fixture = (t) => {
   const root = mkdtempSync(join(tmpdir(), "fallow-artifacts-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -65,7 +65,7 @@ test("analysis error message stays one escaped error command", (t) => {
   const errorResult = join(root, "error.json");
   writeFileSync(
     errorResult,
-    JSON.stringify({ error: true, message: "bad key `x\r\n::warning::injected`", exit_code: 2 }),
+    JSON.stringify({ protocol_version: 1, error: true, message: "bad key `x\r\n::warning::injected`", exit_code: 2 }),
   );
   const result = run("analyze.sh", { MOCK_CLEAN_RESULT: errorResult });
   assert.equal(result.status, 2, result.stdout + result.stderr);
@@ -123,35 +123,14 @@ test("analysis replays stderr of a successful run as escaped debug lines", (t) =
   assert.deepEqual(commandsOutsidePause(result.stdout + "\n" + result.stderr), []);
 });
 
-test("rejected dependency spec remains one escaped warning and selects v3", (t) => {
-  const { work, run } = fixture(t);
-  writeFileSync(
-    join(work, "package.json"),
-    JSON.stringify({ devDependencies: { fallow: "bad%\r\n::error::injected" } }),
-  );
-  const result = run("install.sh", { FALLOW_INSTALL_DRY_RUN: "true", FALLOW_VERSION: "" });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(
-    result.stdout,
-    /::warning::Ignoring unsupported fallow package.json spec 'bad%25%0D%0A::error::injected'/,
-  );
-  assert.doesNotMatch(result.stdout, /^::error::injected/m);
-  assert.match(result.stdout, /^DRY RUN: npm install -g --ignore-scripts fallow@\^3$/m);
-});
-
 const outputs = {
   "analyze.sh": [
     "fallow-results.json",
-    "fallow-results-raw.json",
     "fallow-results-scoped.json",
     "fallow-results.sarif",
     "fallow-stderr.log",
-    "fallow-analysis-args.sh",
     "fallow-changed-files.json",
     "fallow-pr.diff",
-    "fallow-stale-baseline-gate-raw.json",
-    "fallow-stale-baseline-gate.json",
-    "fallow-stale-baseline-gate-stderr.log",
   ],
   "comment.sh": [
     "fallow-pr-comment.md",
@@ -229,25 +208,21 @@ for (const [script, names] of Object.entries(outputs)) {
 }
 
 for (const script of ["summary.sh", "annotate.sh"]) {
-  for (const native of ["true", "false"]) {
-    test(`${script} rejects a scoped-result symlink with native=${native}`, (t) => {
-      const { root, work, run } = fixture(t);
-      const sentinel = join(root, "sentinel");
-      writeFileSync(sentinel, "keep scoped target\n");
-      writeFileSync(join(work, "fallow-results.json"), '{"unused_files":[{"path":"src/a.ts"}]}');
-      writeFileSync(join(work, "fallow-changed-files.json"), '["src/a.ts"]');
-      symlinkSync(sentinel, join(work, "fallow-results-scoped.json"));
-      const result = run(script, {
-        HAS_NATIVE_REPORT: native,
-        CHANGED_SINCE: "main",
-        FALLOW_COMMAND: "dead-code",
-        ACTION_JQ_DIR: resolve(scripts, "../jq"),
-        GITHUB_STEP_SUMMARY: join(root, "summary"),
-      });
-      assert.equal(readFileSync(sentinel, "utf8"), "keep scoped target\n");
-      assert.equal(result.status, 2, result.stdout + result.stderr);
+  test(`${script} rejects a scoped-result symlink`, (t) => {
+    const { root, work, run } = fixture(t);
+    const sentinel = join(root, "sentinel");
+    writeFileSync(sentinel, "keep scoped target\n");
+    writeFileSync(join(work, "fallow-results.json"), '{"unused_files":[{"path":"src/a.ts"}]}');
+    writeFileSync(join(work, "fallow-changed-files.json"), '["src/a.ts"]');
+    symlinkSync(sentinel, join(work, "fallow-results-scoped.json"));
+    const result = run(script, {
+      CHANGED_SINCE: "main",
+      FALLOW_COMMAND: "dead-code",
+      GITHUB_STEP_SUMMARY: join(root, "summary"),
     });
-  }
+    assert.equal(readFileSync(sentinel, "utf8"), "keep scoped target\n");
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+  });
 }
 
 test("analysis rejects dangling links, internal links, directories and FIFOs", (t) => {
@@ -273,12 +248,12 @@ test("analysis creates and replaces regular artifacts in default and nested dire
   for (const dir of [".", "reports/nested"]) {
     for (const iteration of [1, 2]) {
       if (iteration === 2) {
-        writeFileSync(join(work, dir, "fallow-results.json"), '{"total_issues":99}');
+        writeFileSync(join(work, dir, "fallow-results.json"), '{"total_findings":99}');
       }
       const result = run("analyze.sh", { INPUT_ARTIFACTS_DIR: dir });
       assert.equal(result.status, 0, `${iteration}: ${result.stdout}${result.stderr}`);
       assert.equal(
-        JSON.parse(readFileSync(join(work, dir, "fallow-results.json"), "utf8")).total_issues,
+        JSON.parse(readFileSync(join(work, dir, "fallow-results.json"), "utf8")).total_findings,
         0,
       );
     }
@@ -326,4 +301,16 @@ test("analysis refuses unwritable destinations and uncreatable parents", (t) => 
   const result = run("analyze.sh", { INPUT_ARTIFACTS_DIR: "blocked/nested" });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.equal(readFileSync(join(work, "blocked"), "utf8"), "keep parent file\n");
+});
+
+test("an empty version ignores a project dependency with workflow commands", (t) => {
+  const { work, run } = fixture(t);
+  writeFileSync(
+    join(work, "package.json"),
+    JSON.stringify({ devDependencies: { fallow: "bad%\r\n::error::injected" } }),
+  );
+  const result = run("install.sh", { FALLOW_INSTALL_DRY_RUN: "true", FALLOW_VERSION: "" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /injected/);
+  assert.match(result.stdout, /fallow@\^4/);
 });

@@ -12,14 +12,14 @@ use fallow_types::workspace::WorkspaceDiagnostic;
 use rustc_hash::FxHashSet;
 
 pub use crate::HEALTH_SCHEMA_VERSION;
-use crate::dupes_output::CloneMetadata;
+use crate::duplication_output::CloneMetadata;
 use crate::{AuditAttribution, AuditSummary, AuditVerdict};
 use crate::{
-    CheckOutput, DupesOutput, FeatureFlagFinding, FeatureFlagsOutput as FeatureFlagsOutputContract,
-    GroupByMode, HealthGroup, HealthGrouping, HealthJsonOutputInput, HealthOutputInput,
-    HealthReport, health_meta,
+    CheckOutput, FeatureFlagFinding, FeatureFlagsOutput as FeatureFlagsOutputContract, GroupByMode,
+    HealthGroup, HealthGrouping, HealthJsonOutputInput, HealthOutputInput, HealthReport,
+    health_meta,
 };
-use crate::{CloneFamilyFinding, CloneGroupFinding, DupesReportPayload, DuplicationGroup};
+use crate::{CloneFamilyFinding, CloneGroupFinding, DuplicationGroup, DuplicationReportPayload};
 
 /// Concrete dead-code output contract returned by typed programmatic runs.
 pub type DeadCodeOutput = CheckOutput;
@@ -34,7 +34,8 @@ pub type BoundaryViolationsOutput = CheckOutput;
 pub type ArchitectureOutput = CheckOutput;
 
 /// Concrete duplication output contract returned by typed programmatic runs.
-pub type DuplicationOutput<M> = DupesOutput<DupesReportPayload<M>, DuplicationGroup<M>>;
+pub type DuplicationOutput<M> =
+    crate::DuplicationOutput<DuplicationReportPayload<M>, DuplicationGroup<M>>;
 
 /// Concrete feature-flag output contract returned by typed programmatic runs.
 pub type FeatureFlagsOutput = FeatureFlagsOutputContract;
@@ -114,6 +115,10 @@ pub struct HealthJsonReportInput<'a> {
 /// Typed programmatic combined output before JSON serialization.
 #[derive(Debug, Clone)]
 pub struct CombinedProgrammaticOutput<M: CloneMetadata> {
+    /// Process status, including incomplete comparisons that finish after rendering.
+    pub exit_code: u8,
+    /// Gate decisions of this run.
+    pub gate_outcomes: Option<crate::GateOutcomes>,
     /// Dead-code section; `None` when the run skipped it.
     pub dead_code: Option<DeadCodeProgrammaticOutput>,
     /// Duplication section; `None` when the run skipped it.
@@ -140,6 +145,27 @@ pub struct CombinedProgrammaticOutput<M: CloneMetadata> {
     pub skipped: Vec<crate::SkippedAnalysis>,
 }
 
+/// Groups retain their findings for hosts that render more than one view.
+#[derive(Clone)]
+pub struct CheckGrouping {
+    /// Ownership dimension of the report.
+    pub mode: crate::GroupByMode,
+    /// Findings partitioned by key.
+    pub groups: std::sync::Arc<[crate::grouped_output::ResultGroup]>,
+    /// Whether this project permits configuration fixes.
+    pub config_fixable: bool,
+}
+
+impl std::fmt::Debug for CheckGrouping {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CheckGrouping")
+            .field("mode", &self.mode)
+            .field("group_count", &self.groups.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Typed programmatic dead-code output before JSON serialization.
 ///
 /// This is the API boundary embedders should use when they need access to the
@@ -147,6 +173,10 @@ pub struct CombinedProgrammaticOutput<M: CloneMetadata> {
 /// their JSON boundary.
 #[derive(Debug, Clone)]
 pub struct DeadCodeProgrammaticOutput {
+    /// Per-group results for a grouped report.
+    pub grouping: Option<CheckGrouping>,
+    /// Process status, including incomplete comparisons that finish after rendering.
+    pub exit_code: u8,
     /// Typed dead-code envelope produced by the run.
     pub output: DeadCodeOutput,
     /// Project root used when serializing stable JSON paths.
@@ -159,7 +189,7 @@ pub struct DeadCodeProgrammaticOutput {
 }
 
 impl DeadCodeProgrammaticOutput {
-    /// Full typed dead-code issue arrays retained by this run.
+    /// Full typed dead-code finding arrays retained by this run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -188,7 +218,7 @@ pub struct CircularDependenciesProgrammaticOutput {
 }
 
 impl CircularDependenciesProgrammaticOutput {
-    /// Full typed issue arrays retained by this family run.
+    /// Full typed finding arrays retained by this family run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -217,6 +247,10 @@ impl From<DeadCodeProgrammaticOutput> for CircularDependenciesProgrammaticOutput
 /// `kind: "architecture"` and its own `schema_version`.
 #[derive(Debug, Clone)]
 pub struct ArchitectureProgrammaticOutput {
+    /// Per-group results for a grouped report.
+    pub grouping: Option<CheckGrouping>,
+    /// Process status, including incomplete comparisons that finish after rendering.
+    pub exit_code: u8,
     /// Typed check envelope scoped to the architecture findings.
     pub output: ArchitectureOutput,
     /// Project root used when serializing stable JSON paths.
@@ -226,7 +260,7 @@ pub struct ArchitectureProgrammaticOutput {
 }
 
 impl ArchitectureProgrammaticOutput {
-    /// Full typed issue arrays retained by this run.
+    /// Full typed finding arrays retained by this run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -236,6 +270,8 @@ impl ArchitectureProgrammaticOutput {
 impl From<DeadCodeProgrammaticOutput> for ArchitectureProgrammaticOutput {
     fn from(value: DeadCodeProgrammaticOutput) -> Self {
         Self {
+            grouping: value.grouping,
+            exit_code: value.exit_code,
             output: value.output,
             root: value.root,
             telemetry_analysis_run_id: value.telemetry_analysis_run_id,
@@ -258,7 +294,7 @@ pub struct BoundaryViolationsProgrammaticOutput {
 }
 
 impl BoundaryViolationsProgrammaticOutput {
-    /// Full typed issue arrays retained by this family run.
+    /// Full typed finding arrays retained by this family run.
     #[must_use]
     pub fn results(&self) -> &AnalysisResults {
         &self.output.results
@@ -296,14 +332,18 @@ impl From<DeadCodeProgrammaticOutput> for BoundaryViolationsProgrammaticOutput {
 /// Typed programmatic duplication output before JSON serialization.
 #[derive(Debug, Clone)]
 pub struct DuplicationProgrammaticOutput<M: CloneMetadata> {
+    /// Process status, including incomplete comparisons that finish after rendering.
+    pub exit_code: u8,
+    /// Files skipped by each built-in ignore pattern, when requested.
+    pub default_ignore_skips: Option<fallow_types::duplication::DefaultIgnoreSkips>,
     /// Typed duplication envelope produced by the run.
     pub output: DuplicationOutput<M>,
     /// Project root used when serializing stable JSON paths.
     pub root: PathBuf,
     /// Maximum allowed duplication percentage from the resolved config;
-    /// 0 disables the percentage gate.
-    pub threshold: f64,
-    /// The clone groups that `duplicates.ignoredClones` hid from the report.
+    /// An absent threshold disables the percentage gate.
+    pub threshold: Option<f64>,
+    /// The clone groups that `duplication.ignoredClones` hid from the report.
     /// The audit reads them, so an accepted clone stays accepted.
     pub ignored_clone_groups: Vec<crate::IgnoredCloneGroup>,
     /// Analysis run id stamped into telemetry metadata when present.
@@ -313,7 +353,7 @@ pub struct DuplicationProgrammaticOutput<M: CloneMetadata> {
 impl<M: CloneMetadata> DuplicationProgrammaticOutput<M> {
     /// Typed duplication report payload retained by this run.
     #[must_use]
-    pub const fn report(&self) -> &DupesReportPayload<M> {
+    pub const fn report(&self) -> &DuplicationReportPayload<M> {
         &self.output.report
     }
 
@@ -472,6 +512,12 @@ impl TraceCloneProgrammaticOutput {
 /// Typed programmatic health / complexity output before JSON serialization.
 #[derive(Debug, Clone)]
 pub struct HealthProgrammaticOutput {
+    /// Process status, including incomplete comparisons that finish after rendering.
+    pub exit_code: u8,
+    /// Gate decisions of this run.
+    pub gate_outcomes: Option<crate::GateOutcomes>,
+    /// Semantic evidence for coupling and completeness.
+    pub type_aware: Option<fallow_types::envelope::TypeAwareMeta>,
     /// Typed health report produced by the run.
     pub report: HealthReport,
     /// Grouped findings when a grouping mode was requested.
@@ -499,9 +545,13 @@ pub struct HealthProgrammaticOutput {
 /// Typed programmatic audit output before JSON serialization.
 #[derive(Debug, Clone)]
 pub struct AuditProgrammaticOutput<M: CloneMetadata> {
+    /// Process status, including incomplete comparisons that finish after rendering.
+    pub exit_code: u8,
+    /// Gate decisions of this run.
+    pub gate_outcomes: Option<crate::GateOutcomes>,
     /// Overall audit verdict.
     pub verdict: AuditVerdict,
-    /// Per-category issue counts.
+    /// Per-category finding counts.
     pub summary: AuditSummary,
     /// New-vs-inherited counts and the configured gate.
     pub attribution: AuditAttribution,
@@ -553,7 +603,7 @@ pub struct AuditProgrammaticKeySnapshot {
     /// Base-run complexity attribution keys.
     pub health: FxHashSet<String>,
     /// Base-run duplication group attribution keys.
-    pub dupes: FxHashSet<String>,
+    pub duplication: FxHashSet<String>,
 }
 
 /// Typed programmatic decision-surface output before JSON serialization.
@@ -561,6 +611,8 @@ pub struct AuditProgrammaticKeySnapshot {
 pub struct DecisionSurfaceProgrammaticOutput {
     /// Typed decision surface produced by the run.
     pub surface: crate::DecisionSurface,
+    /// Exit code of the run: 2 when a shallow clone gave no base.
+    pub exit_code: u8,
     /// Analysis wall time, emitted as `elapsed_ms` when serialized.
     pub elapsed: std::time::Duration,
     /// Analysis run id stamped into telemetry metadata when present.
@@ -573,6 +625,16 @@ pub struct DecisionSurfaceProgrammaticOutput {
 ///
 /// Returns a serde error when the report cannot be converted to JSON.
 pub fn serialize_health_report_json(
+    input: HealthJsonReportInput<'_>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    health_report_render_model(input).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn health_report_render_model(
     input: HealthJsonReportInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
     let root_prefix = format!("{}/", input.root.display());

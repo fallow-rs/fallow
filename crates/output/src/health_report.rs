@@ -127,10 +127,9 @@ pub struct HealthReport {
     /// `threshold_overrides`. Absent when the project has no such comment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inline_threshold_overrides: Vec<crate::InlineThresholdOverrideState>,
-    /// `fallow-override-threshold-next-line` comments with a problem. Such a
-    /// comment has no effect.
+    /// Invalid threshold comments in the health finding list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inline_threshold_override_problems: Vec<crate::InlineThresholdOverrideProblem>,
+    pub threshold_findings: Vec<crate::InvalidThresholdOverrideFinding>,
     /// Functions whose estimated CRAP score reaches the threshold, but that
     /// the coverage map does not match. Present only when a coverage map is
     /// loaded and `health.crapCoverage` is `measured` or the

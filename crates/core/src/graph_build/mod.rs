@@ -29,7 +29,7 @@ pub fn consumer_checked_entries(
     files: &[DiscoveredFile],
     workspaces: &[WorkspaceInfo],
 ) -> FxHashSet<FileId> {
-    if !config.include_entry_exports && !config.workspace_settings.any_include_entry_exports() {
+    if !config.include_entry_exports() && !config.workspace_settings.any_include_entry_exports() {
         return FxHashSet::default();
     }
     config.workspace_settings.bind(&config.root, workspaces);
@@ -157,7 +157,7 @@ fn named_import_targets(module: &ResolvedModule) -> impl Iterator<Item = FileId>
         .iter()
         .filter(|import| {
             !import.target.is_commonjs_require()
-                && !matches!(import.info.imported_name, ImportedName::SideEffect)
+                && !matches!(import.info.imported_name(), ImportedName::SideEffect)
         })
         .filter_map(|import| import.target.internal_file_id());
     let re_exports = module

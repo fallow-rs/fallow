@@ -8,14 +8,14 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{commit_all, copy_fixture, git, parse_json, run_fallow_in_root};
+use crate::common::{commit_all, copy_fixture, git, parse_analysis, run_fallow_in_root};
 
 const FIXTURE: &str = "low-signal-tests";
 
 fn dead_code(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    parse_json(&run_fallow_in_root("dead-code", root, &args))
+    parse_analysis(&run_fallow_in_root("dead-code", root, &args))
 }
 
 fn write_config(root: &Path, config: &str) {
@@ -38,7 +38,7 @@ fn default_config_reports_no_low_signal_tests() {
 #[test]
 fn warn_rule_reports_all_five_categories_with_title_path_and_honors_suppression() {
     let dir = copy_fixture(FIXTURE);
-    write_config(dir.path(), r#"{ "rules": { "low-signal-tests": "warn" } }"#);
+    write_config(dir.path(), r#"{ "rules": { "low-signal-test": "warn" } }"#);
     let json = dead_code(dir.path(), &[]);
     let findings = json["low_signal_tests"]
         .as_array()
@@ -104,7 +104,7 @@ fn keep_glob_silences_test_file_that_reaches_matching_source() {
     write_config(
         dir.path(),
         r#"{
-          "rules": { "low-signal-tests": "warn" },
+          "rules": { "low-signal-test": "warn" },
           "lowSignalTests": { "keep": ["src/critical.ts"] }
         }"#,
     );
@@ -132,7 +132,7 @@ fn categories_filter_restricts_reported_categories() {
     write_config(
         dir.path(),
         r#"{
-          "rules": { "low-signal-tests": "warn" },
+          "rules": { "low-signal-test": "warn" },
           "lowSignalTests": { "categories": ["smoke", "duplicate-table-case"] }
         }"#,
     );
@@ -154,7 +154,7 @@ fn unknown_category_returns_config_error_with_suggestion() {
     write_config(
         dir.path(),
         r#"{
-          "rules": { "low-signal-tests": "warn" },
+          "rules": { "low-signal-test": "warn" },
           "lowSignalTests": { "categories": ["smok"] }
         }"#,
     );
@@ -179,7 +179,7 @@ fn production_mode_is_silent_and_keeps_suppression_valid() {
         format!("// fallow-ignore-next-line low-signal-test\n{source}"),
     )
     .expect("write index");
-    write_config(dir.path(), r#"{ "rules": { "low-signal-tests": "warn" } }"#);
+    write_config(dir.path(), r#"{ "rules": { "low-signal-test": "warn" } }"#);
     let json = dead_code(dir.path(), &["--production"]);
     assert!(
         json.get("low_signal_tests").is_none()
@@ -195,7 +195,7 @@ fn production_mode_is_silent_and_keeps_suppression_valid() {
     assert!(
         !stale
             .iter()
-            .any(|s| s["origin"]["issue_kind"] == "low-signal-test"),
+            .any(|s| s["origin"]["finding_kind"] == "low-signal-test"),
         "low-signal-test suppression must not become stale in production mode"
     );
 }
@@ -203,10 +203,7 @@ fn production_mode_is_silent_and_keeps_suppression_valid() {
 #[test]
 fn audit_marks_new_low_signal_test_as_introduced_and_gates_at_error() {
     let dir = copy_fixture(FIXTURE);
-    write_config(
-        dir.path(),
-        r#"{ "rules": { "low-signal-tests": "error" } }"#,
-    );
+    write_config(dir.path(), r#"{ "rules": { "low-signal-test": "error" } }"#);
     git(dir.path(), &["init", "-q", "-b", "main"]);
     commit_all(dir.path(), "base");
     git(dir.path(), &["checkout", "-q", "-b", "feat/add-test"]);
@@ -240,7 +237,7 @@ describe("auth", () => {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         output.code, 1,
         "audit must fail when a new low-signal-test finding is introduced at error severity; output: {}",

@@ -1,11 +1,10 @@
 //! The manifests that the packages of one config file count as used for.
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{AggregatedPluginResult, Plugin, PluginResult};
@@ -200,13 +199,20 @@ impl RootConfigScope<'_, '_> {
 /// inline config key of `plugin`.
 fn has_own_config(plugin: &dyn Plugin, dir: &Path, project_root: &Path) -> bool {
     let matchers = super::cached_plugin_config_matchers(plugin);
-    let has_config_file = std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.flatten().any(|entry| {
-            entry.file_type().is_ok_and(|kind| !kind.is_dir())
-                && entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|file| matchers.iter().any(|m| m.is_match(file)))
+    let has_config_file = crate::discover::project_read::with_listed_dir_entries(dir, |entries| {
+        entries.iter().any(|entry| {
+            entry.is_non_dir && matchers.iter().any(|m| m.is_match(entry.name.as_ref()))
+        })
+    })
+    .unwrap_or_else(|| {
+        std::fs::read_dir(dir).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry.file_type().is_ok_and(|kind| !kind.is_dir())
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|file| matchers.iter().any(|m| m.is_match(file)))
+            })
         })
     });
     has_config_file
@@ -420,15 +426,17 @@ pub fn scope_tsconfig_import_helpers(
         return;
     }
 
-    let graph = inspect_tsconfig_graph(result, project_root);
-    let mut changed = append_referenced_tslib_credits(result, &graph, project_root);
+    let loader = TsconfigLoader::new(project_root);
+    let graph = inspect_tsconfig_graph(result, project_root, &loader);
+    let mut changed = append_referenced_tslib_credits(result, &graph, project_root, &loader);
+    let mut dir_has_tsconfig: FxHashMap<&Path, bool> = FxHashMap::default();
     let references = std::mem::take(&mut result.dependency_references);
     for reference in references {
         if reference.plugin == "typescript" && reference.name == TSLIB {
             if reference
                 .config
                 .as_deref()
-                .is_some_and(|config| is_pruned_base_tsconfig(config, &graph))
+                .is_some_and(|config| is_pruned_base_tsconfig(config, &graph, &loader))
             {
                 changed = true;
                 continue;
@@ -436,8 +444,14 @@ pub fn scope_tsconfig_import_helpers(
             if reference.manifest.is_none()
                 && !workspace_roots.is_empty()
                 && let Some(config) = reference.config.as_deref()
-                && let Some(manifests) =
-                    root_tsconfig_manifests(config, &graph, project_root, workspace_roots)
+                && let Some(manifests) = root_tsconfig_manifests(
+                    config,
+                    &graph,
+                    project_root,
+                    workspace_roots,
+                    &loader,
+                    &mut dir_has_tsconfig,
+                )
             {
                 changed = true;
                 result
@@ -474,21 +488,79 @@ fn is_tsconfig_file(path: &Path) -> bool {
             .is_some_and(|middle| !middle.is_empty())
 }
 
-fn canonical_key(path: &Path) -> PathBuf {
-    dunce::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path))
+struct TsconfigLoader<'a> {
+    project_root: &'a Path,
+    parsed: RwLock<FxHashMap<PathBuf, Option<Arc<serde_json::Value>>>>,
+    canonical: RwLock<FxHashMap<PathBuf, PathBuf>>,
 }
 
-fn canonical_nearest_package_dir(config_path: &Path, project_root: &Path) -> Option<PathBuf> {
-    let canonical_root = canonical_key(project_root);
-    let canonical_cfg = canonical_key(config_path);
+impl<'a> TsconfigLoader<'a> {
+    fn new(project_root: &'a Path) -> Self {
+        Self {
+            project_root,
+            parsed: RwLock::default(),
+            canonical: RwLock::default(),
+        }
+    }
+
+    fn canonical_key(&self, path: &Path) -> PathBuf {
+        if let Ok(cache) = self.canonical.read()
+            && let Some(cached) = cache.get(path)
+        {
+            return cached.clone();
+        }
+        let resolved = canonical_key(path);
+        if let Ok(mut cache) = self.canonical.write() {
+            cache.insert(path.to_path_buf(), resolved.clone());
+        }
+        resolved
+    }
+
+    fn load(&self, path: &Path) -> Option<Arc<serde_json::Value>> {
+        let key = normalize_lexically(path);
+        if let Ok(cache) = self.parsed.read()
+            && let Some(cached) = cache.get(&key)
+        {
+            return cached.clone();
+        }
+        let parsed = crate::discover::project_read::read_project_file(self.project_root, path)
+            .and_then(|content| {
+                fallow_config::jsonc::parse_to_value::<serde_json::Value>(
+                    content.trim_start_matches('\u{FEFF}'),
+                )
+                .ok()
+            })
+            .map(Arc::new);
+        if let Ok(mut cache) = self.parsed.write() {
+            cache.insert(key, parsed.clone());
+        }
+        parsed
+    }
+}
+
+fn canonical_key(path: &Path) -> PathBuf {
+    fallow_io::canonical_cache::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path))
+}
+
+fn canonical_nearest_package_dir(
+    config_path: &Path,
+    project_root: &Path,
+    loader: &TsconfigLoader<'_>,
+) -> Option<PathBuf> {
+    let canonical_root = loader.canonical_key(project_root);
+    let canonical_cfg = loader.canonical_key(config_path);
     let pkg_dir = nearest_package_dir(&canonical_cfg, &canonical_root)?;
     let relative = pkg_dir.strip_prefix(&canonical_root).ok()?;
     Some(project_root.join(relative))
 }
 
-fn is_pruned_base_tsconfig(config: &Path, graph: &TsconfigGraphFacts) -> bool {
+fn is_pruned_base_tsconfig(
+    config: &Path,
+    graph: &TsconfigGraphFacts,
+    loader: &TsconfigLoader<'_>,
+) -> bool {
     config.file_name() != Some(OsStr::new("tsconfig.json"))
-        && graph.base_only.contains(&canonical_key(config))
+        && graph.base_only.contains(&loader.canonical_key(config))
 }
 
 fn is_solution_only_merged(merged: &fallow_config::MergedTsconfig) -> bool {
@@ -501,19 +573,20 @@ fn is_solution_only_merged(merged: &fallow_config::MergedTsconfig) -> bool {
             .is_none()
 }
 
-/// Collect initial tsconfig queue seeds and explicit compiled targets
+/// Collect initial tsconfig frontier seeds and explicit compiled targets
 /// (script targets and `references`) for [`inspect_tsconfig_graph`].
 fn seed_tsconfig_queue(
     result: &AggregatedPluginResult,
-) -> (FxHashSet<PathBuf>, VecDeque<PathBuf>, FxHashSet<PathBuf>) {
+    loader: &TsconfigLoader<'_>,
+) -> (FxHashSet<PathBuf>, Vec<PathBuf>, FxHashSet<PathBuf>) {
     let mut visited: FxHashSet<PathBuf> = FxHashSet::default();
-    let mut queue: VecDeque<PathBuf> = VecDeque::new();
+    let mut frontier: Vec<PathBuf> = Vec::new();
     let mut explicit_targets: FxHashSet<PathBuf> = FxHashSet::default();
 
     let mut enqueue = |path: &Path| {
         let normalized = normalize_lexically(path);
-        if visited.insert(canonical_key(&normalized)) {
-            queue.push_back(normalized);
+        if visited.insert(loader.canonical_key(&normalized)) {
+            frontier.push(normalized);
         }
     };
 
@@ -537,10 +610,62 @@ fn seed_tsconfig_queue(
         .iter()
         .chain(result.tsconfig_references.iter())
     {
-        explicit_targets.insert(canonical_key(path));
+        explicit_targets.insert(loader.canonical_key(path));
         enqueue(path);
     }
-    (visited, queue, explicit_targets)
+    (visited, frontier, explicit_targets)
+}
+
+struct InspectedTsconfig {
+    cfg: PathBuf,
+    cfg_key: PathBuf,
+    extended_keys: Vec<PathBuf>,
+    is_solution_only: bool,
+    is_extra_tslib: bool,
+    refs: Vec<(PathBuf, PathBuf)>,
+}
+
+fn inspect_single_tsconfig(
+    cfg: &Path,
+    loader: &TsconfigLoader<'_>,
+    resolved_keys: &FxHashSet<PathBuf>,
+    project_root: &Path,
+) -> Option<InspectedTsconfig> {
+    let raw = loader.load(cfg)?;
+    let cfg_key = loader.canonical_key(cfg);
+    let mut extended_keys = Vec::new();
+    let mut is_solution_only = false;
+    let mut is_extra_tslib = false;
+    let load_fn = |path: &Path| loader.load(path);
+    if let Some(merged) = fallow_config::MergedTsconfig::read_with_loader(cfg, &load_fn) {
+        for parent in merged.extended_configs() {
+            let parent_key = loader.canonical_key(parent);
+            if parent_key != cfg_key {
+                extended_keys.push(parent_key);
+            }
+        }
+        is_solution_only = is_solution_only_merged(&merged);
+        is_extra_tslib = !resolved_keys.contains(&cfg_key)
+            && merged.compiler_option_bool("importHelpers") == Some(true);
+    }
+    let base_dir = cfg.parent().unwrap_or(project_root);
+    let refs = crate::plugins::typescript::extract_reference_paths_from_value(&raw)
+        .into_iter()
+        .map(|ref_path| {
+            let ref_tsconfig =
+                crate::plugins::typescript::resolve_reference_tsconfig(base_dir, &ref_path);
+            let ref_key = loader.canonical_key(&ref_tsconfig);
+            (ref_tsconfig, ref_key)
+        })
+        .collect();
+    Some(InspectedTsconfig {
+        cfg: cfg.to_path_buf(),
+        cfg_key,
+        extended_keys,
+        is_solution_only,
+        is_extra_tslib,
+        refs,
+    })
 }
 
 /// Inspect every resolved, script-targeted, and referenced tsconfig once
@@ -548,73 +673,65 @@ fn seed_tsconfig_queue(
 fn inspect_tsconfig_graph(
     result: &AggregatedPluginResult,
     project_root: &Path,
+    loader: &TsconfigLoader<'_>,
 ) -> TsconfigGraphFacts {
-    let resolved_keys: FxHashSet<PathBuf> = result
-        .resolved_config_files
-        .iter()
-        .map(|path| canonical_key(path))
-        .collect();
-    let (mut visited, mut queue, mut explicit_targets) = seed_tsconfig_queue(result);
-
-    let parsed_cache: RefCell<FxHashMap<PathBuf, Option<Arc<serde_json::Value>>>> =
-        RefCell::default();
-    let load = |path: &Path| -> Option<Arc<serde_json::Value>> {
-        let key = normalize_lexically(path);
-        if let Some(cached) = parsed_cache.borrow().get(&key) {
-            return cached.clone();
-        }
-        let parsed = crate::discover::project_read::read_project_file(project_root, path)
-            .and_then(|content| {
-                fallow_config::jsonc::parse_to_value::<serde_json::Value>(
-                    content.trim_start_matches('\u{FEFF}'),
-                )
-                .ok()
-            })
-            .map(Arc::new);
-        parsed_cache.borrow_mut().insert(key, parsed.clone());
-        parsed
+    let resolved_keys: FxHashSet<PathBuf> = if result.resolved_config_files.len() >= 8 {
+        result
+            .resolved_config_files
+            .par_iter()
+            .map(|path| loader.canonical_key(path))
+            .collect()
+    } else {
+        result
+            .resolved_config_files
+            .iter()
+            .map(|path| loader.canonical_key(path))
+            .collect()
     };
+    let (mut visited, mut frontier, mut explicit_targets) = seed_tsconfig_queue(result, loader);
 
     let mut extended_configs: FxHashSet<PathBuf> = FxHashSet::default();
     let mut solution_only: FxHashSet<PathBuf> = FxHashSet::default();
     let mut extra_tslib_configs: Vec<PathBuf> = Vec::new();
     let mut extra_reads = 0usize;
 
-    while let Some(cfg) = queue.pop_front() {
-        let Some(raw) = load(&cfg) else {
-            continue;
+    while !frontier.is_empty() {
+        let wave: Vec<InspectedTsconfig> = if frontier.len() > 1 {
+            frontier
+                .par_iter()
+                .filter_map(|cfg| {
+                    inspect_single_tsconfig(cfg, loader, &resolved_keys, project_root)
+                })
+                .collect()
+        } else {
+            frontier
+                .iter()
+                .filter_map(|cfg| {
+                    inspect_single_tsconfig(cfg, loader, &resolved_keys, project_root)
+                })
+                .collect()
         };
-        let cfg_key = canonical_key(&cfg);
-        if let Some(merged) = fallow_config::MergedTsconfig::read_with_loader(&cfg, &load) {
-            for parent in merged.extended_configs() {
-                let parent_key = canonical_key(parent);
-                if parent_key != cfg_key {
-                    extended_configs.insert(parent_key);
+        let mut next_frontier = Vec::new();
+        for item in wave {
+            extended_configs.extend(item.extended_keys);
+            if item.is_solution_only {
+                solution_only.insert(item.cfg_key);
+            }
+            if item.is_extra_tslib {
+                extra_tslib_configs.push(item.cfg);
+            }
+            for (ref_tsconfig, ref_key) in item.refs {
+                explicit_targets.insert(ref_key.clone());
+                if extra_reads < MAX_EXTRA_REF_READS
+                    && crate::plugins::config_parser::is_inside_root(&ref_tsconfig, project_root)
+                    && visited.insert(ref_key)
+                {
+                    extra_reads += 1;
+                    next_frontier.push(ref_tsconfig);
                 }
             }
-            if is_solution_only_merged(&merged) {
-                solution_only.insert(cfg_key.clone());
-            }
-            if !resolved_keys.contains(&cfg_key)
-                && merged.compiler_option_bool("importHelpers") == Some(true)
-            {
-                extra_tslib_configs.push(cfg.clone());
-            }
         }
-        let base_dir = cfg.parent().unwrap_or(project_root);
-        for ref_path in crate::plugins::typescript::extract_reference_paths_from_value(&raw) {
-            let ref_tsconfig =
-                crate::plugins::typescript::resolve_reference_tsconfig(base_dir, &ref_path);
-            let ref_key = canonical_key(&ref_tsconfig);
-            explicit_targets.insert(ref_key.clone());
-            if extra_reads < MAX_EXTRA_REF_READS
-                && crate::plugins::config_parser::is_inside_root(&ref_tsconfig, project_root)
-                && visited.insert(ref_key)
-            {
-                extra_reads += 1;
-                queue.push_back(ref_tsconfig);
-            }
-        }
+        frontier = next_frontier;
     }
 
     extended_configs.retain(|key| !explicit_targets.contains(key));
@@ -631,13 +748,14 @@ fn append_referenced_tslib_credits(
     result: &mut AggregatedPluginResult,
     graph: &TsconfigGraphFacts,
     project_root: &Path,
+    loader: &TsconfigLoader<'_>,
 ) -> bool {
     let mut added = false;
     for config in &graph.extra_tslib_configs {
-        if is_pruned_base_tsconfig(config, graph) {
+        if is_pruned_base_tsconfig(config, graph, loader) {
             continue;
         }
-        let manifests = match canonical_nearest_package_dir(config, project_root) {
+        let manifests = match canonical_nearest_package_dir(config, project_root, loader) {
             Some(pkg_dir) => manifest_chain(&pkg_dir, project_root),
             None => vec![project_root.join("package.json")],
         };
@@ -663,14 +781,18 @@ fn append_referenced_tslib_credits(
 /// Only a non-solution root `tsconfig.json` falls back to workspaces without
 /// their own `tsconfig.json`; other root configs (such as `tsconfig.app.json`
 /// or `tsconfig.build.json`) credit only the root manifest.
-fn root_tsconfig_manifests(
+fn root_tsconfig_manifests<'a>(
     config_path: &Path,
     graph: &TsconfigGraphFacts,
     project_root: &Path,
-    workspace_roots: &[&Path],
+    workspace_roots: &[&'a Path],
+    loader: &TsconfigLoader<'_>,
+    dir_has_tsconfig: &mut FxHashMap<&'a Path, bool>,
 ) -> Option<Vec<PathBuf>> {
     let is_root_default = config_path.file_name() == Some(OsStr::new("tsconfig.json"))
-        && !graph.solution_only.contains(&canonical_key(config_path));
+        && !graph
+            .solution_only
+            .contains(&loader.canonical_key(config_path));
     if !is_root_default {
         return Some(vec![project_root.join("package.json")]);
     }
@@ -678,7 +800,7 @@ fn root_tsconfig_manifests(
     let applicable: Vec<&Path> = workspace_roots
         .iter()
         .copied()
-        .filter(|ws_root| tsconfig_applies_to_workspace(config_dir, ws_root))
+        .filter(|ws_root| tsconfig_applies_to_workspace(config_dir, ws_root, dir_has_tsconfig))
         .collect();
     if applicable.len() == workspace_roots.len() {
         return None;
@@ -690,14 +812,22 @@ fn root_tsconfig_manifests(
     )
 }
 
-fn tsconfig_applies_to_workspace(config_dir: &Path, workspace_root: &Path) -> bool {
+fn tsconfig_applies_to_workspace<'a>(
+    config_dir: &Path,
+    workspace_root: &'a Path,
+    dir_has_tsconfig: &mut FxHashMap<&'a Path, bool>,
+) -> bool {
     if !workspace_root.starts_with(config_dir) {
         return false;
     }
     workspace_root
         .ancestors()
         .take_while(|dir| *dir != config_dir)
-        .all(|dir| !dir.join("tsconfig.json").is_file())
+        .all(|dir| {
+            !*dir_has_tsconfig.entry(dir).or_insert_with(|| {
+                crate::discover::project_read::is_probed_file(&dir.join("tsconfig.json"))
+            })
+        })
 }
 
 fn reconcile_tslib_credits(result: &mut AggregatedPluginResult) {

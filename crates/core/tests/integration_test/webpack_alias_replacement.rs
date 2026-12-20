@@ -5,6 +5,7 @@
 //! without the alias, so the replacement file has no consumer in the graph.
 
 use super::common::create_config;
+use fallow_config::ResolvedConfigFlags;
 
 fn write(path: &std::path::Path, contents: &str) {
     if let Some(parent) = path.parent() {
@@ -107,7 +108,9 @@ fn relative_key_replacement_exports_are_used_with_include_entry_exports() {
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
@@ -142,7 +145,9 @@ fn installed_package_key_replacement_exports_are_used_with_include_entry_exports
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(
@@ -177,7 +182,9 @@ fn missing_package_key_keeps_precise_export_tracking() {
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
@@ -210,7 +217,9 @@ fn path_alias_key_keeps_precise_export_tracking() {
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
@@ -240,7 +249,9 @@ fn exact_match_installed_package_key_seeds_the_replacement() {
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert!(

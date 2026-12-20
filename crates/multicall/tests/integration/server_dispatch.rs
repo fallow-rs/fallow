@@ -87,7 +87,7 @@ fn lsp_server_subcommand_completes_initialize_handshake() {
     );
 }
 
-/// `fallow agent install` accepts the running binary as the MCP launcher only
+/// `fallow setup agent install` accepts the running binary as the MCP launcher only
 /// when `mcp-server --version` prints the MCP server version. The multicall
 /// build prints it, so the install must name the multicall binary with
 /// `mcp-server`, also when no other launcher exists.
@@ -112,11 +112,18 @@ fn agent_install_resolves_the_multicall_binary_as_mcp_launcher() {
     let source = std::path::Path::new(MULTICALL);
     let multicall = bin_dir.join(source.file_name().expect("multicall file name"));
     #[cfg(unix)]
-    fallow_api::stub_executable::copy_stub_executable(source, &multicall);
+    fallow_engine::stub_executable::copy_stub_executable(source, &multicall);
     #[cfg(not(unix))]
     std::fs::copy(source, &multicall).expect("copy multicall binary");
     let out = Command::new(&multicall)
-        .args(["agent", "install", "--dry-run", "--harness", "codex"])
+        .args([
+            "setup",
+            "agent",
+            "install",
+            "--dry-run",
+            "--harness",
+            "codex",
+        ])
         .arg("--root")
         .arg(&root)
         .args(["--format", "json"])

@@ -91,7 +91,7 @@ test("security findings group by category and keep their stable ID", () => {
   );
 });
 
-test("health and dupes findings get stable IDs from their identifying fields", () => {
+test("health and duplication findings get stable IDs from their identifying fields", () => {
   const report = {
     clone_groups: [{ fingerprint: "abc", instances: [{ file: "src/a.ts", start_line: 4 }] }],
     coverage_gaps: {
@@ -436,6 +436,25 @@ test("the tracked ledger is valid and its summary is current", () => {
   assert.deepEqual(ledgerErrors(ledger), []);
   const summary = readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision-summary.md"), "utf8");
   assert.equal(summary, renderSummary(ledger));
+});
+
+test("default security categories meet the measured precision floor", () => {
+  const { rows } = JSON.parse(
+    readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision.json"), "utf8"),
+  );
+  const { security_categories } = JSON.parse(
+    readFileSync(resolve(REPO_ROOT, "npm/fallow/capabilities.json"), "utf8"),
+  );
+  const defaults = security_categories.categories.filter((c) => c.default_without_source);
+  assert.ok(defaults.length > 0);
+  for (const { id } of defaults) {
+    const measurement = rows.find(
+      (r) => r.command === "security" && r.args.length === 0 && r.rule === id,
+    );
+    assert.ok(measurement, `Missing security measurement for ${id}`);
+    const { result } = stratifiedPrecision(measurement.projects);
+    assert.ok(result && result.estimate >= 90, `${id} needs at least 90% precision`);
+  }
 });
 
 const review = (pairs) => ({
@@ -873,4 +892,22 @@ test("carry writes one carried file per earlier review and the new findings", ()
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a v4 report without findings rows is an error, not an empty precision map", () => {
+  const report = { kind: "dead-code", protocol_version: 1 };
+
+  assert.equal(findingsByRule({ ...report, findings: [] }).size, 0);
+  assert.throws(() => findingsByRule(report), /dead-code report has no findings array/);
+});
+
+test("v4 security rows group by category", () => {
+  const details = { category: "ssrf", path: "a.ts", line: 1, col: 1 };
+  const rules = findingsByRule({
+    kind: "security",
+    protocol_version: 1,
+    findings: [{ rule: "ssrf", finding_id: "sec1:ssrf:1", details }],
+  });
+
+  assert.deepEqual([...rules.keys()], ["ssrf"]);
 });

@@ -1,8 +1,8 @@
 //! Manual review diagnostics for parameters that each visible call passes in
 //! one way.
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use fallow_api::editor_results::ConstantParameterFinding;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+use crate::editor::editor_results::ConstantParameterFinding;
 use fallow_types::output_dead_code::EffectiveSeverity;
 use ls_types::{
     Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString,
@@ -93,7 +93,7 @@ pub fn constant_parameter_diagnostic(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         ConstantParameter, ConstantParameterCallSite, ConstantParameterReason,
         ConstantParameterValue, ConstantParameterValueKind,
     };

@@ -8,9 +8,9 @@
 //! `PostCSS`, so a project can have the config file without a declared `postcss`
 //! package. The config file alone also activates the plugin.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
-use super::config_parser;
 use super::registry::find_config_file;
 use super::{Plugin, PluginResult};
 
@@ -75,23 +75,16 @@ impl Plugin for PostCssPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
-        let extension = config_path.extension().and_then(|ext| ext.to_str());
-        let is_extensionless_rc = config_path
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, _root: &Path) -> PluginResult {
+        let extension = ast.path.extension().and_then(|ext| ext.to_str());
+        let is_extensionless_rc = ast
+            .path
             .file_name()
             .is_some_and(|name| name == ".postcssrc");
         if is_extensionless_rc || matches!(extension, Some("yaml" | "yml")) {
-            return resolve_yaml_config(source);
+            return resolve_yaml_config(ast.source);
         }
-        let (parse_source, parse_path) = if extension == Some("json") {
-            (
-                config_parser::wrap_json_as_expression(source),
-                config_path.with_extension("js"),
-            )
-        } else {
-            (source.to_string(), config_path.to_path_buf())
-        };
-        config_parser::with_config_ast(&parse_source, &parse_path, |ast| {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -155,7 +148,7 @@ mod tests {
 
     fn resolve(file: &str, source: &str) -> Vec<String> {
         PostCssPlugin
-            .resolve_config(
+            .resolve_fixture(
                 std::path::Path::new("/project").join(file).as_path(),
                 source,
                 std::path::Path::new("/project"),
@@ -218,7 +211,7 @@ mod tests {
             };
         "#;
         let plugin = PostCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("postcss.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -239,7 +232,7 @@ mod tests {
             };
         ";
         let plugin = PostCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("postcss.config.js"),
             source,
             std::path::Path::new("/project"),

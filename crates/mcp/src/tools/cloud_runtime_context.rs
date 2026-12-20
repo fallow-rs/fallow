@@ -160,9 +160,7 @@ pub fn build_get_cloud_runtime_context_args(
         params.threads,
     );
     push_remote_extends(&mut args, params.allow_remote_extends);
-    if params.production == Some(true) {
-        args.push("--production".to_string());
-    }
+    super::push_production(&mut args, params.production);
 
     push_trimmed_flag(&mut args, "--project-id", params.project_id.as_deref());
     push_trimmed_flag(&mut args, "--environment", params.environment.as_deref());

@@ -31,11 +31,11 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
-        resolve_changeset_config(config_path, source, root, root)
+    resolve_config(ast, root) {
+        resolve_changeset_config(ast.path, ast.source, root, root)
     },
-    resolve_config_in_project(config_path, source, root, project_root) {
-        resolve_changeset_config(config_path, source, root, project_root)
+    resolve_config_in_project(ast, root, project_root) {
+        resolve_changeset_config(ast.path, ast.source, root, project_root)
     },
 }
 
@@ -228,7 +228,7 @@ mod tests {
     use crate::plugins::entry_rules_match;
 
     fn resolve(source: &str) -> crate::plugins::PluginResult {
-        ChangesetsPlugin.resolve_config(
+        ChangesetsPlugin.resolve_fixture(
             Path::new("/project/.changeset/config.json"),
             source,
             Path::new("/project"),
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn resolves_parent_root_specifier_to_index_and_marks_package_relative() {
-        let result = ChangesetsPlugin.resolve_config(
+        let result = ChangesetsPlugin.resolve_fixture(
             Path::new("/project/tools/.changeset/config.json"),
             r#"{
                 "changelog": "..",

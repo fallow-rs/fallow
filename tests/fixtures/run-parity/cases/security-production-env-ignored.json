@@ -21,13 +21,15 @@
       "not_expressible": "The editor has no security input for the language server"
     },
     "node": {
-      "not_expressible": "The Node bindings have no security function"
+      "function": "security",
+      "options": {}
     },
     "api": {
-      "not_expressible": "The Rust API has no security entry point"
+      "entry": "security"
     },
     "mcp": {
-      "not_expressible": "The MCP server has no typed security tool"
+      "tool": "security",
+      "params": {}
     }
   },
   "expected": {

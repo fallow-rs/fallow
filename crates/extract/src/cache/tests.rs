@@ -1,5 +1,6 @@
 //! Tests for the incremental parse cache.
 
+use fallow_types::extract::ModuleFlags;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -308,19 +309,11 @@ fn module_to_cached_roundtrip_named_export() {
             ..Default::default()
         }
         .into_option(),
-        exports: vec![ExportInfo {
-            name: ExportName::Named("foo".to_string()),
-            local_name: Some("foo".to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(10, 20),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![ExportInfo::named(
+            "foo".to_string(),
+            false,
+            Span::new(10, 20),
+        )]
         .into(),
         content_hash: 123,
         ..ModuleInfo::empty(FileId(0))
@@ -347,7 +340,7 @@ fn module_to_cached_roundtrip_named_export() {
         restored.exports[0].name,
         ExportName::Named("foo".to_string())
     );
-    assert!(!restored.exports[0].is_type_only);
+    assert!(!restored.exports[0].is_type_only());
     assert_eq!(restored.exports[0].span.start, 10);
     assert_eq!(restored.exports[0].span.end, 20);
     assert_eq!(restored.content_hash, 123);
@@ -356,19 +349,11 @@ fn module_to_cached_roundtrip_named_export() {
 #[test]
 fn module_to_cached_roundtrip_default_export() {
     let module = ModuleInfo {
-        exports: vec![ExportInfo {
-            name: ExportName::Default,
-            local_name: None,
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 10),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![ExportInfo::new(
+            ExportName::Default,
+            false,
+            Span::new(0, 10),
+        )]
         .into(),
         content_hash: 456,
         ..ModuleInfo::empty(FileId(0))
@@ -385,50 +370,41 @@ fn module_to_cached_roundtrip_default_export() {
 fn module_to_cached_roundtrip_imports() {
     let module = ModuleInfo {
         imports: vec![
-            ImportInfo {
-                source: "./utils".to_string(),
-                imported_name: ImportedName::Named("foo".to_string()),
-                local_name: "foo".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 10),
-                source_span: Span::new(5, 10),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Default,
-                local_name: "React".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(15, 30),
-                source_span: Span::new(20, 30),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "./all".to_string(),
-                imported_name: ImportedName::Namespace,
-                local_name: "all".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(35, 50),
-                source_span: Span::new(40, 50),
-                statement_span: oxc_span::Span::default(),
-            },
-            ImportInfo {
-                source: "./styles.css".to_string(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(55, 70),
-                source_span: Span::new(60, 70),
-                statement_span: oxc_span::Span::default(),
-            },
+            ImportInfo::named("./utils".to_string(), "foo".to_string()).with_spans(
+                Span::new(0, 10),
+                Span::new(5, 10),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "react".to_string(),
+                ImportedName::Default,
+                "React".to_string(),
+            )
+            .with_spans(
+                Span::new(15, 30),
+                Span::new(20, 30),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "./all".to_string(),
+                ImportedName::Namespace,
+                "all".to_string(),
+            )
+            .with_spans(
+                Span::new(35, 50),
+                Span::new(40, 50),
+                oxc_span::Span::default(),
+            ),
+            ImportInfo::new(
+                "./styles.css".to_string(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(
+                Span::new(55, 70),
+                Span::new(60, 70),
+                oxc_span::Span::default(),
+            ),
         ],
         content_hash: 789,
         ..ModuleInfo::empty(FileId(0))
@@ -439,18 +415,21 @@ fn module_to_cached_roundtrip_imports() {
 
     assert_eq!(restored.imports.len(), 4);
     assert_eq!(
-        restored.imports[0].imported_name,
-        ImportedName::Named("foo".to_string())
+        restored.imports[0].imported_name(),
+        ImportedName::Named("foo")
     );
     assert_eq!(restored.imports[0].span.start, 0);
     assert_eq!(restored.imports[0].span.end, 10);
-    assert_eq!(restored.imports[1].imported_name, ImportedName::Default);
+    assert_eq!(restored.imports[1].imported_name(), ImportedName::Default);
     assert_eq!(restored.imports[1].span.start, 15);
     assert_eq!(restored.imports[1].span.end, 30);
-    assert_eq!(restored.imports[2].imported_name, ImportedName::Namespace);
+    assert_eq!(restored.imports[2].imported_name(), ImportedName::Namespace);
     assert_eq!(restored.imports[2].span.start, 35);
     assert_eq!(restored.imports[2].span.end, 50);
-    assert_eq!(restored.imports[3].imported_name, ImportedName::SideEffect);
+    assert_eq!(
+        restored.imports[3].imported_name(),
+        ImportedName::SideEffect
+    );
     assert_eq!(restored.imports[3].span.start, 55);
     assert_eq!(restored.imports[3].span.end, 70);
 }
@@ -583,7 +562,7 @@ fn module_to_cached_roundtrip_dynamic_imports() {
             }),
         ]
         .into(),
-        has_cjs_exports: true,
+        module_flags: ModuleFlags::HAS_CJS_EXPORTS,
         class_heritage: vec![ClassHeritageInfo {
             export_name: "Service".to_string(),
             super_class: Some("BaseService".to_string()),
@@ -689,20 +668,15 @@ fn module_to_cached_roundtrip_dynamic_imports() {
         ][..]
     );
     assert_eq!(restored.class_heritage, module.class_heritage);
-    assert!(restored.has_cjs_exports);
+    assert!(restored.has_cjs_exports());
 }
 
 #[test]
 fn module_to_cached_roundtrip_members() {
     let module = ModuleInfo {
-        exports: vec![ExportInfo {
-            name: ExportName::Named("Color".to_string()),
-            local_name: Some("Color".to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 50),
-            members: vec![
+        exports: vec![{
+            let mut export_info = ExportInfo::named("Color".to_string(), false, Span::new(0, 50));
+            export_info.set_members(vec![
                 MemberInfo {
                     name: "Red".to_string(),
                     kind: MemberKind::EnumMember,
@@ -742,11 +716,8 @@ fn module_to_cached_roundtrip_members() {
                     is_static: false,
                     pairs_with_symbol_dispose: false,
                 },
-            ],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
+            ]);
+            export_info
         }]
         .into(),
         ..ModuleInfo::empty(FileId(0))
@@ -755,11 +726,17 @@ fn module_to_cached_roundtrip_members() {
     let cached = module_to_cached_from_parts(&module, 0, 0);
     let restored = restore_from_disk(&cached, FileId(0));
 
-    assert_eq!(restored.exports[0].members.len(), 3);
-    assert_eq!(restored.exports[0].members[0].kind, MemberKind::EnumMember);
-    assert_eq!(restored.exports[0].members[1].kind, MemberKind::ClassMethod);
+    assert_eq!(restored.exports[0].members().len(), 3);
     assert_eq!(
-        restored.exports[0].members[2].kind,
+        restored.exports[0].members()[0].kind,
+        MemberKind::EnumMember
+    );
+    assert_eq!(
+        restored.exports[0].members()[1].kind,
+        MemberKind::ClassMethod
+    );
+    assert_eq!(
+        restored.exports[0].members()[2].kind,
         MemberKind::ClassProperty
     );
 }
@@ -920,13 +897,13 @@ fn retain_paths_with_empty_files_clears_cache() {
 
 #[test]
 fn module_to_cached_roundtrip_suppressions_with_kinds() {
-    use crate::suppress::{IssueKind, Suppression};
+    use crate::suppress::{Rule, Suppression};
 
     let module = ModuleInfo {
         suppressions: vec![
             Suppression::all(0, 1),
-            Suppression::issue(5, 4, IssueKind::UnusedExport),
-            Suppression::issue(10, 9, IssueKind::UnusedFile),
+            Suppression::finding(5, 4, Rule::UnusedExport),
+            Suppression::finding(10, 9, Rule::UnusedFile),
             Suppression::policy_rule(12, 11, "team-policy", "no-child-process"),
         ],
         ..ModuleInfo::empty(FileId(0))
@@ -937,16 +914,16 @@ fn module_to_cached_roundtrip_suppressions_with_kinds() {
 
     assert_eq!(restored.suppressions.len(), 4);
     assert_eq!(restored.suppressions[0].line, 0);
-    assert!(restored.suppressions[0].issue_kind_target().is_none());
+    assert!(restored.suppressions[0].finding_kind_target().is_none());
     assert_eq!(restored.suppressions[1].line, 5);
     assert_eq!(
-        restored.suppressions[1].issue_kind_target(),
-        Some(IssueKind::UnusedExport)
+        restored.suppressions[1].finding_kind_target(),
+        Some(Rule::UnusedExport)
     );
     assert_eq!(restored.suppressions[2].line, 10);
     assert_eq!(
-        restored.suppressions[2].issue_kind_target(),
-        Some(IssueKind::UnusedFile)
+        restored.suppressions[2].finding_kind_target(),
+        Some(Rule::UnusedFile)
     );
     assert_eq!(restored.suppressions[3].line, 12);
     let policy = restored.suppressions[3]
@@ -1012,18 +989,11 @@ fn module_to_cached_roundtrip_visibility() {
     ];
     for (visibility, encoded) in cases {
         let module = ModuleInfo {
-            exports: vec![ExportInfo {
-                name: ExportName::Named("tagged".to_string()),
-                local_name: Some("tagged".to_string()),
-                is_type_only: false,
-                visibility,
-                expected_unused_reason: None,
-                span: Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
+            exports: vec![{
+                let mut export_info =
+                    ExportInfo::named("tagged".to_string(), false, Span::new(0, 20));
+                export_info.visibility = visibility;
+                export_info
             }]
             .into(),
             ..ModuleInfo::empty(FileId(0))
@@ -2091,41 +2061,18 @@ fn an_entry_without_call_facts_records_that_they_are_absent() {
     let cached = module_to_cached(
         &module_with_call_facts(),
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     assert!(cached.call_facts.is_none());
-    let module = cached_hit_to_module(
-        &cached,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("a run that reads no call facts hits the entry");
+    let module = cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::empty())
+        .expect("a run that reads no call facts hits the entry");
     assert!(module.function_contracts.is_none());
     assert!(
-        cached_hit_to_module(
-            &cached,
-            FileId(0),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: true,
-                flags: false,
-                component_contracts: false,
-                security: false
-            }
-        )
-        .is_none(),
+        cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::CALL_FACTS).is_none(),
         "a run that reads call facts must parse the file again"
     );
 }
@@ -2135,13 +2082,12 @@ fn a_run_without_call_facts_does_not_decode_the_blob() {
     let cached = module_to_cached(
         &module_with_call_facts(),
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            CALL_FACTS: true,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     assert!(
         cached
@@ -2149,18 +2095,7 @@ fn a_run_without_call_facts_does_not_decode_the_blob() {
             .as_deref()
             .is_some_and(|blob| !blob.is_empty())
     );
-    let module = cached_hit_to_module(
-        &cached,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("hit");
+    let module = cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::empty()).expect("hit");
     assert!(module.function_contracts.is_none());
     assert!(
         cached_to_module_opts(&cached, FileId(0), false, false)
@@ -2180,27 +2115,16 @@ fn a_module_with_no_call_facts_gets_an_empty_blob() {
     let cached = module_to_cached(
         &module,
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            CALL_FACTS: true,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     assert_eq!(cached.call_facts.as_deref(), Some(&[][..]));
-    let restored = cached_hit_to_module(
-        &cached,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("an empty blob gives usable facts");
+    let restored = cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::CALL_FACTS)
+        .expect("an empty blob gives usable facts");
     assert!(restored.function_contracts.is_none());
 }
 
@@ -2209,43 +2133,16 @@ fn a_call_facts_blob_that_does_not_decode_is_a_miss() {
     let mut cached = module_to_cached(
         &module_with_call_facts(),
         fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true,
-        },
+        fallow_types::flag_set!(crate::ParseNeeds {
+            CALL_FACTS: true,
+            FLAGS: true,
+            COMPONENT_CONTRACTS: true,
+            SECURITY: true,
+        }),
     );
     cached.call_facts = Some(vec![0xff; 3].into_boxed_slice());
-    assert!(
-        cached_hit_to_module(
-            &cached,
-            FileId(0),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: true,
-                flags: false,
-                component_contracts: false,
-                security: false
-            }
-        )
-        .is_none()
-    );
-    assert!(
-        cached_hit_to_module(
-            &cached,
-            FileId(0),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: false,
-                component_contracts: false,
-                security: false
-            }
-        )
-        .is_some()
-    );
+    assert!(cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::CALL_FACTS).is_none());
+    assert!(cached_hit_to_module(&cached, FileId(0), crate::ParseNeeds::empty()).is_some());
 }
 
 #[test]
@@ -2253,18 +2150,16 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
     let module = module_with_call_facts();
     let path = Path::new("/project/src/format.ts");
     let mut store = CacheStore::new(Path::new("/project"));
-    assert!(store.record_module(
-        path,
-        &module,
-        fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &module,
+            fingerprint(),
+            crate::ParseNeeds::FLAGS
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     assert!(
         store
             .get_by_path_only(path)
@@ -2277,41 +2172,26 @@ fn a_reader_of_call_facts_adds_them_to_an_entry_without_them() {
             path,
             &module,
             fingerprint(),
-            crate::ParseNeeds {
-                complexity: false,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true
-            }
+            crate::ParseNeeds::FLAGS
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
         ),
         "an unchanged entry that gains nothing stays as it is"
     );
-    assert!(store.record_module(
-        path,
-        &module,
-        fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &module,
+            fingerprint(),
+            crate::ParseNeeds::CALL_FACTS
+                .with(crate::ParseNeeds::FLAGS)
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     let entry = store.get_by_path_only(path).expect("entry");
-    let restored = cached_hit_to_module(
-        entry,
-        FileId(0),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: false,
-            component_contracts: false,
-            security: false,
-        },
-    )
-    .expect("facts stored");
+    let restored = cached_hit_to_module(entry, FileId(0), crate::ParseNeeds::CALL_FACTS)
+        .expect("facts stored");
     assert_eq!(restored.function_contracts, module.function_contracts);
 }
 
@@ -2320,18 +2200,17 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
     let module = module_with_call_facts();
     let path = Path::new("/project/src/format.ts");
     let mut store = CacheStore::new(Path::new("/project"));
-    assert!(store.record_module(
-        path,
-        &module,
-        fingerprint(),
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: true,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &module,
+            fingerprint(),
+            crate::ParseNeeds::CALL_FACTS
+                .with(crate::ParseNeeds::FLAGS)
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     let blob = store
         .get_by_path_only(path)
         .expect("entry")
@@ -2341,18 +2220,16 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
     let mut without_facts = module.clone();
     without_facts.function_contracts = None;
     let moved = fallow_types::source_fingerprint::SourceFingerprint::new(11, 20);
-    assert!(store.record_module(
-        path,
-        &without_facts,
-        moved,
-        crate::ParseNeeds {
-            complexity: false,
-            call_facts: false,
-            flags: true,
-            component_contracts: true,
-            security: true
-        }
-    ));
+    assert!(
+        store.record_module(
+            path,
+            &without_facts,
+            moved,
+            crate::ParseNeeds::FLAGS
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
+        )
+    );
     assert_eq!(
         store.get_by_path_only(path).expect("entry").call_facts,
         blob
@@ -2363,13 +2240,10 @@ fn a_run_without_call_facts_keeps_the_stored_facts() {
             path,
             &without_facts,
             moved,
-            crate::ParseNeeds {
-                complexity: true,
-                call_facts: false,
-                flags: true,
-                component_contracts: true,
-                security: true
-            }
+            crate::ParseNeeds::COMPLEXITY
+                .with(crate::ParseNeeds::FLAGS)
+                .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+                .with(crate::ParseNeeds::SECURITY)
         ),
         "a run that adds complexity rewrites the entry"
     );
@@ -2583,12 +2457,10 @@ fn a_run_without_security_facts_keeps_the_stored_facts() {
     );
     assert!(!module.security_sinks().is_empty());
     let path = Path::new("/project/src/app.ts");
-    let needs = |security: bool| crate::ParseNeeds {
-        complexity: !security,
-        call_facts: false,
-        flags: false,
-        component_contracts: false,
-        security,
+    let needs = |security: bool| {
+        crate::ParseNeeds::empty()
+            .with_value(crate::ParseNeeds::COMPLEXITY, !security)
+            .with_value(crate::ParseNeeds::SECURITY, security)
     };
     let mut store = CacheStore::new(Path::new("/project"));
     assert!(store.record_module(path, &module, fingerprint(), needs(true)));
@@ -2661,11 +2533,9 @@ fn a_cache_hit_skips_flag_and_component_scans_without_losing_their_facts() {
     let cached = module_to_cached(&module, fingerprint(), all);
     let bytes = bitcode::encode(&cached);
     let mut entry = bitcode::decode(&bytes).unwrap();
-    let lean = crate::ParseNeeds {
-        flags: false,
-        component_contracts: false,
-        ..all
-    };
+    let lean = all
+        .without(crate::ParseNeeds::FLAGS)
+        .without(crate::ParseNeeds::COMPONENT_CONTRACTS);
     let first = cached_hit_to_module(&entry, FileId(1), lean).unwrap();
     assert!(first.flag_uses.is_empty());
     assert!(first.component_contracts.is_none());
@@ -2705,10 +2575,7 @@ fn a_refresh_discards_corrupt_blocks_even_if_the_pass_skips_them() {
     entry.flags = Some(vec![0xff; 3].into_boxed_slice());
     let mut store = CacheStore::new(Path::new(""));
     store.insert(path, entry);
-    let needs = crate::ParseNeeds {
-        flags: false,
-        ..crate::ParseNeeds::ALL
-    };
+    let needs = crate::ParseNeeds::ALL.without(crate::ParseNeeds::FLAGS);
     let read = |cache: &CacheStore| {
         cached_hit_to_module(cache.get_by_path_only(path).unwrap(), FileId(0), needs)
     };

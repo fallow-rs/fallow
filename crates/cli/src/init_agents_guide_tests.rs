@@ -1,3 +1,4 @@
+use crate::init::InitFlags;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -6,12 +7,7 @@ use super::{AGENTS_GUIDE_TEMPLATE, InitOptions, run_init};
 fn agents_opts(root: &Path) -> InitOptions<'_> {
     InitOptions {
         root,
-        use_toml: false,
-        agents: true,
-        hooks: false,
-        branch: None,
-        decline: false,
-        quiet: false,
+        flags: InitFlags::AGENTS,
     }
 }
 

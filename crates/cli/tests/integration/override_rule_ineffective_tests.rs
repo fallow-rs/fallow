@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_raw};
 
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
@@ -32,7 +32,7 @@ fn run(root: &Path, args: &[&str]) -> CommandOutput {
 fn json_run(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["dead-code", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
-    parse_json(&run(root, &args))
+    parse_analysis(&run(root, &args))
 }
 
 fn count(envelope: &Value, key: &str) -> usize {
@@ -92,24 +92,24 @@ fn issue_project() -> tempfile::TempDir {
         root,
         &json!({
             "entry": ["src/index.js", "tools/*.js"],
-            "rules": { "dev-dependencies-in-production": "error" },
-            "overrides": [override_off("dev-dependencies-in-production", "tools/**")],
+            "rules": { "dev-dependency-in-production": "error" },
+            "overrides": [override_off("dev-dependency-in-production", "tools/**")],
         }),
     );
     dir
 }
 
 #[test]
-fn issue_repro_reports_the_override_and_keeps_the_finding() {
+fn finding_repro_reports_the_override_and_keeps_the_finding() {
     let dir = issue_project();
     let output = run(dir.path(), &["dead-code", "--format", "json", "--quiet"]);
     assert_eq!(output.code, 1, "the finding still fails: {}", output.stdout);
-    let envelope = parse_json(&output);
+    let envelope = parse_analysis(&output);
     assert_eq!(count(&envelope, "dev_dependencies_in_production"), 1);
     assert_eq!(
         entries(&envelope),
         vec![entry(
-            "dev-dependencies-in-production",
+            "dev-dependency-in-production",
             "tools/**",
             "project-level"
         )]
@@ -124,16 +124,16 @@ fn issue_repro_reports_the_override_and_keeps_the_finding() {
     assert_ne!(diagnostic["degrades_analysis"], true);
     assert_eq!(
         diagnostic["message"],
-        "overrides.rules.dev-dependencies-in-production has no effect for files matching \
-         [tools/**]: dev-dependencies-in-production is a project-level rule, so fallow reads \
+        "overrides.rules.dev-dependency-in-production has no effect for files matching \
+         [tools/**]: dev-dependency-in-production is a project-level rule, so fallow reads \
          only the top-level severity. To hide one package, add it to `ignoreDependencies`. That \
          entry applies to the whole project. To change the rule for all packages, set \
-         `rules.dev-dependencies-in-production`."
+         `rules.dev-dependency-in-production`."
     );
 }
 
 /// One finding for each project-level rule. `--production` shows
-/// `type-only-dependencies`, so that row has its own test.
+/// `type-only-dependency`, so that row has its own test.
 fn project_level_fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path();
@@ -228,15 +228,15 @@ fn base_off_fixture() -> tempfile::TempDir {
 }
 
 const BASE_OFF_RULES: [(&str, &str); 9] = [
-    ("unused-files", "unused_files"),
-    ("unused-exports", "unused_exports"),
-    ("unused-types", "unused_types"),
-    ("private-type-leaks", "private_type_leaks"),
-    ("unused-enum-members", "unused_enum_members"),
-    ("unused-class-members", "unused_class_members"),
-    ("unresolved-imports", "unresolved_imports"),
-    ("circular-dependencies", "circular_dependencies"),
-    ("deprecated-exports-in-use", "deprecated_exports_in_use"),
+    ("unused-file", "unused_files"),
+    ("unused-export", "unused_exports"),
+    ("unused-type", "unused_types"),
+    ("private-type-leak", "private_type_leaks"),
+    ("unused-enum-member", "unused_enum_members"),
+    ("unused-class-member", "unused_class_members"),
+    ("unresolved-import", "unresolved_imports"),
+    ("circular-dependency", "circular_dependencies"),
+    ("deprecated-export-in-use", "deprecated_exports_in_use"),
 ];
 
 #[test]
@@ -244,8 +244,15 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
     let dir = base_off_fixture();
     let root = dir.path();
     for (rule, key) in BASE_OFF_RULES {
+        let report = || {
+            if key == "circular_dependencies" {
+                parse_analysis(&run(root, &["architecture", "--format", "json", "--quiet"]))
+            } else {
+                json_run(root, &[])
+            }
+        };
         set_config(root, &json!({ "rules": { rule: "error" } }));
-        let control = json_run(root, &[]);
+        let control = report();
         assert!(count(&control, key) >= 1, "control for {rule}: {control}");
         assert!(entries(&control).is_empty(), "{rule}: {control}");
 
@@ -257,7 +264,7 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
                     "overrides": [{ "files": ["src/**"], "rules": { rule: severity } }],
                 }),
             );
-            let raised = json_run(root, &[]);
+            let raised = report();
             assert_eq!(count(&raised, key), 0, "{rule} {severity}: {raised}");
             assert_eq!(
                 entries(&raised),
@@ -274,7 +281,7 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
                 "overrides": [override_off(rule, "src/**")],
             }),
         );
-        let scoped_off = json_run(root, &[]);
+        let scoped_off = report();
         assert_eq!(count(&scoped_off, key), 0, "{rule}: {scoped_off}");
         assert!(entries(&scoped_off).is_empty(), "{rule}: {scoped_off}");
 
@@ -285,29 +292,28 @@ fn a_raised_override_of_a_top_level_off_rule_is_reported_and_the_remedy_works() 
                 "overrides": [override_off(rule, "other/**")],
             }),
         );
-        let other_path = json_run(root, &[]);
+        let other_path = report();
         assert!(count(&other_path, key) >= 1, "{rule}: {other_path}");
         assert!(entries(&other_path).is_empty(), "{rule}: {other_path}");
     }
 }
 
-/// A flag starts the detector after config load, so the override then works.
-/// A static entry would be false in these runs.
+/// A selection lets the path override apply only if the project left the rule enabled or unset.
 #[test]
-fn an_opt_in_flag_keeps_the_override_and_reports_no_entry() {
+fn selection_respects_a_disabled_base_rule_even_with_a_positive_override() {
     let dir = base_off_fixture();
     let root = dir.path();
     for (rule, key, flag, severity) in [
         (
-            "private-type-leaks",
+            "private-type-leak",
             "private_type_leaks",
-            "--private-type-leaks",
+            "--only-rules=private-type-leak",
             "error",
         ),
         (
-            "deprecated-exports-in-use",
+            "deprecated-export-in-use",
             "deprecated_exports_in_use",
-            "--deprecated-exports-in-use",
+            "--only-rules=deprecated-export-in-use",
             "warn",
         ),
     ] {
@@ -324,15 +330,31 @@ fn an_opt_in_flag_keeps_the_override_and_reports_no_entry() {
             vec![entry(rule, "src/**", "base-rule-off")],
             "control for {flag}"
         );
-        let with_flag = json_run(root, &[flag]);
-        assert!(entries(&with_flag).is_empty(), "{flag}: {with_flag}");
-        let findings = with_flag[key].as_array().expect("findings");
-        assert_eq!(findings.len(), 1, "{flag}: {with_flag}");
+        let selected = json_run(root, &[flag]);
+        assert_eq!(count(&selected, key), 0, "{flag}: {selected}");
+        assert_eq!(entries(&selected), entries(&without_flag), "{flag}");
+        assert!(
+            selected["workspace_diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|note| note["kind"] == "requested-rule-off" && note["rule"] == rule),
+            "{flag}: {selected}"
+        );
+
+        set_config(
+            root,
+            &json!({"overrides": [{ "files": ["src/**"], "rules": { rule: severity } }]}),
+        );
+        let unset = json_run(root, &[flag]);
+        assert!(entries(&unset).is_empty(), "{flag}: {unset}");
+        let findings = unset[key].as_array().expect("findings");
+        assert_eq!(findings.len(), 1, "{flag}: {unset}");
         assert_eq!(findings[0]["effective_severity"], severity, "{flag}");
     }
 }
 
-/// An override that does work reports nothing. The `duplicate-exports` row is
+/// An override that does work reports nothing. The `duplicate-export` row is
 /// the positive control in the same run.
 #[test]
 fn an_override_with_an_effect_reports_no_entry() {
@@ -341,21 +363,21 @@ fn an_override_with_an_effect_reports_no_entry() {
     set_config(
         root,
         &json!({
-            "rules": { "unused-exports": "error", "circular-dependencies": "error" },
+            "rules": { "unused-export": "error", "circular-dependency": "error" },
             "overrides": [{
                 "files": ["src/**"],
                 "rules": {
-                    "unused-exports": "off",
-                    "circular-dependencies": "off",
+                    "unused-export": "off",
+                    "circular-dependency": "off",
                     "package-cycle": "off",
-                    "duplicate-exports": "warn",
+                    "duplicate-export": "warn",
                 },
             }],
         }),
     );
     assert_eq!(
         entries(&json_run(root, &[])),
-        vec![entry("duplicate-exports", "src/**", "project-level")]
+        vec![entry("duplicate-export", "src/**", "project-level")]
     );
 }
 
@@ -368,7 +390,7 @@ fn equal_entries_report_once_and_keep_config_order() {
         &json!({
             "overrides": [
                 override_off("re-export-cycle", "src/**"),
-                override_off("duplicate-exports", "src/**"),
+                override_off("duplicate-export", "src/**"),
                 override_off("re-export-cycle", "src/**"),
                 override_off("re-export-cycle", "lib/**"),
             ],
@@ -378,7 +400,7 @@ fn equal_entries_report_once_and_keep_config_order() {
         entries(&json_run(root, &[])),
         vec![
             entry("re-export-cycle", "src/**", "project-level"),
-            entry("duplicate-exports", "src/**", "project-level"),
+            entry("duplicate-export", "src/**", "project-level"),
             entry("re-export-cycle", "lib/**", "project-level"),
         ]
     );
@@ -392,22 +414,22 @@ fn a_run_without_dependency_findings_omits_the_dependency_rows() {
         root,
         &json!({
             "overrides": [
-                override_off("unused-dependencies", "**"),
-                override_off("type-only-dependencies", "**"),
-                override_off("duplicate-exports", "**"),
+                override_off("unused-dependency", "**"),
+                override_off("type-only-dependency", "**"),
+                override_off("duplicate-export", "**"),
             ],
         }),
     );
     let all = [
-        entry("unused-dependencies", "**", "project-level"),
-        entry("type-only-dependencies", "**", "project-level"),
-        entry("duplicate-exports", "**", "project-level"),
+        entry("unused-dependency", "**", "project-level"),
+        entry("type-only-dependency", "**", "project-level"),
+        entry("duplicate-export", "**", "project-level"),
     ];
     assert_eq!(entries(&json_run(root, &[])), all);
     assert_eq!(entries(&json_run(root, &["--production"])), all);
-    assert_eq!(entries(&json_run(root, &["--unused-deps"])), all);
+    assert_eq!(entries(&json_run(root, &["--only-rules=unused-deps"])), all);
     assert_eq!(
-        entries(&json_run(root, &["--unused-exports"])),
+        entries(&json_run(root, &["--only-rules=unused-export"])),
         all[2..].to_vec()
     );
     assert_eq!(
@@ -416,11 +438,11 @@ fn a_run_without_dependency_findings_omits_the_dependency_rows() {
     );
 }
 
-const RULE: &str = "duplicate-exports";
+const RULE: &str = "duplicate-export";
 const GLOB: &str = "src/**";
-const NOTE: &str = "Note: override rule had no effect: duplicate-exports for [src/**] \
+const NOTE: &str = "Note: override rule had no effect: duplicate-export for [src/**] \
      (project-level rule; add the file and export names to ignoreExports).";
-const MARKDOWN_LINE: &str = "- `duplicate-exports` for `src/**`: project-level rule; add the file \
+const MARKDOWN_LINE: &str = "- `duplicate-export` for `src/**`: project-level rule; add the file \
      and export names to ignoreExports";
 
 fn parity_project() -> tempfile::TempDir {
@@ -457,7 +479,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
     let any_note = output.stderr.contains("Note: override rule");
     match format {
         "json" => {
-            let envelope = parse_json(output);
+            let envelope = parse_analysis(output);
             let diagnostics = envelope
                 .pointer("/dead_code/workspace_diagnostics")
                 .or_else(|| envelope.get("workspace_diagnostics"))
@@ -472,7 +494,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
             assert!(!any_note, "{context}");
         }
         "sarif" => {
-            let sarif = parse_json(output);
+            let sarif = parse_analysis(output);
             let notification = sarif["runs"]
                 .as_array()
                 .expect("runs")
@@ -509,7 +531,7 @@ fn assert_carried(output: &CommandOutput, format: &str, label: &str) {
             assert!(!any_note, "{context}");
         }
         "review-github" | "review-gitlab" => {
-            let envelope = parse_json(output);
+            let envelope = parse_analysis(output);
             let body = envelope["body"].as_str().unwrap_or_default();
             assert!(
                 body.contains("## Override rules with no effect"),
@@ -628,7 +650,7 @@ fn the_entry_reaches_every_format_of_report_from() {
 /// The rendered Markdown of one format, from the review body or from stdout.
 fn rendered_markdown(output: &CommandOutput, format: &str) -> String {
     if format.starts_with("review-") {
-        let envelope = parse_json(output);
+        let envelope = parse_analysis(output);
         return envelope["body"].as_str().unwrap_or_default().to_owned();
     }
     output.stdout.clone()
@@ -645,7 +667,7 @@ fn a_hostile_config_value_stays_in_one_code_span_in_every_markdown_format() {
 
     let saved = run_fallow_raw(&command_args("dead-code", &root, "json"));
     assert!(saved.stdout.contains("# injected"), "{}", saved.stdout);
-    let mut envelope = parse_json(&saved);
+    let mut envelope = parse_analysis(&saved);
     let saved_path = dir.path().join("saved.json");
     std::fs::write(&saved_path, &saved.stdout).expect("write saved envelope");
     let saved_path = saved_path.to_string_lossy().into_owned();

@@ -128,17 +128,7 @@ fn is_declared_dependency(ctx: &ResolveContext<'_>, pkg: &str) -> bool {
 
 fn whole_module_edge(source: &str, file_id: FileId) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: source.to_owned(),
-            imported_name: ImportedName::Namespace,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::new(source.to_owned(), ImportedName::Namespace, String::new()),
         target: ResolveResult::InternalModule(file_id),
     }
 }

@@ -7,9 +7,7 @@
 use std::process::ExitCode;
 
 use fallow_types::envelope::{RegressionStatus, RegressionToleranceKind};
-use fallow_types::flag_retirement::{
-    FlagRegressionMetric, FlagRegressionResult, RetirementReason, RetirementSummary,
-};
+use fallow_types::flag_retirement::{FlagRegressionMetric, FlagRegressionResult, RetirementReason};
 
 use super::baseline::{RegressionOpts, load_regression_baseline_for};
 use super::counts::FlagsCounts;
@@ -19,27 +17,6 @@ use crate::error::emit_input_error;
 
 /// Metric name of the distinct flag count.
 pub const DISTINCT_FLAGS_METRIC: &str = "distinct_flags";
-
-impl FlagsCounts {
-    /// The counts of one retirement report. `total_flags` is the number of
-    /// per-site findings in scope, before `--top`.
-    #[must_use]
-    pub fn from_summary(summary: &RetirementSummary, total_flags: usize) -> Self {
-        Self {
-            total_flags,
-            distinct_flags: summary.distinct_flags,
-            by_reason: summary
-                .by_reason
-                .iter()
-                .map(|(reason, count)| (reason.code().to_string(), *count))
-                .collect(),
-        }
-    }
-
-    fn reason_count(&self, reason: RetirementReason) -> usize {
-        self.by_reason.get(reason.code()).copied().unwrap_or(0)
-    }
-}
 
 /// Compare the current counts with the flags section of the baseline file.
 ///
@@ -58,10 +35,11 @@ pub fn compare_flags_regression(
         return Ok(None);
     }
     if opts.scoped {
+        crate::requests::incomplete_comparison();
         let reason = "--changed-since or --workspace is active; regression check skipped \
                       (counts not comparable to full-project baseline)";
         if !opts.quiet {
-            eprintln!("Warning: {reason}");
+            eprintln!("Error: {reason}");
         }
         return Ok(Some(FlagRegressionResult {
             status: RegressionStatus::Skipped,

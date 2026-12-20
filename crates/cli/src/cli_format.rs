@@ -1,7 +1,7 @@
 use clap::ValueEnum;
 use fallow_config::OutputFormat;
 
-use super::{Cli, Command, CoverageCli, ImpactCli, RulePackCli};
+use super::{Cli, Command, ImpactCli, RulePackCli};
 use crate::cli_hooks::HooksCli;
 use crate::json_style::{JsonStyle, LeanStyle};
 
@@ -64,7 +64,7 @@ pub struct FormatConfig {
     pub output: OutputFormat,
     pub payload_is_json: bool,
     pub quiet: bool,
-    pub fail_on_issues: bool,
+    pub fail_on_findings: bool,
     pub json_style: JsonStyle,
 }
 
@@ -79,12 +79,12 @@ pub fn parse_format_arg(value: &str) -> Option<Format> {
 }
 
 /// Read `FALLOW_QUIET` env var: "1" or "true" means quiet.
-pub fn quiet_from_env() -> bool {
+fn quiet_from_env() -> bool {
     std::env::var("FALLOW_QUIET").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 pub fn resolve_format(cli: &Cli) -> FormatConfig {
-    let (output, quiet, fail_on_issues) = selected_format(cli);
+    let (output, quiet, fail_on_findings) = selected_format(cli);
     let output = resolve_command_output(cli, output);
     let payload_is_json = command_payload_is_json(cli, output);
 
@@ -92,19 +92,19 @@ pub fn resolve_format(cli: &Cli) -> FormatConfig {
         output,
         payload_is_json,
         quiet,
-        fail_on_issues,
+        fail_on_findings,
         json_style: resolve_json_style(cli),
     }
 }
 
 /// The output format that the user selected, before a command that always
-/// prints JSON replaces it. `fallow config` prints JSON on stdout for each
+/// prints JSON replaces it. `fallow config show` prints JSON on stdout for each
 /// format, and prints its notes on stderr only for the human format.
 pub fn selected_output(cli: &Cli) -> OutputFormat {
     selected_format(cli).0
 }
 
-/// The output format, the quiet mode and the fail-on-issues mode that the
+/// The output format, the quiet mode and the fail-on-findings mode that the
 /// flags, `FALLOW_FORMAT`, `FALLOW_QUIET` and `--ci` select.
 fn selected_format(cli: &Cli) -> (OutputFormat, bool, bool) {
     let cli_format_was_explicit = std::env::args_os().any(|arg| {
@@ -123,16 +123,15 @@ fn selected_format(cli: &Cli) -> (OutputFormat, bool, bool) {
     };
 
     let quiet = cli.quiet || quiet_from_env();
-    apply_ci_defaults(
-        cli.ci,
-        cli.fail_on_issues,
-        format.into(),
-        quiet,
-        cli_format_was_explicit,
-    )
+    apply_ci_defaults(cli, format.into(), quiet, cli_format_was_explicit)
 }
 
 fn resolve_json_style(cli: &Cli) -> JsonStyle {
+    if cli.summary {
+        return JsonStyle::Summary {
+            pretty: cli.json.pretty,
+        };
+    }
     if cli.json.lean {
         return JsonStyle::Lean(LeanStyle {
             pretty: cli.json.pretty,
@@ -153,7 +152,7 @@ fn lean_table_cap(cli: &Cli) -> Option<usize> {
         return None;
     }
     let top = match cli.command.as_ref() {
-        Some(Command::Health { top, .. }) => *top,
+        Some(Command::Health(args)) => args.top,
         _ => None,
     };
     Some(top.unwrap_or(fallow_output::LEAN_TABLE_CAP))
@@ -161,6 +160,30 @@ fn lean_table_cap(cli: &Cli) -> Option<usize> {
 
 /// Error text when `--pretty` or `--lean` cannot apply to this run.
 pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static str> {
+    if cli.summary {
+        if cli.json.lean {
+            return Some(
+                "Choose --summary for counts or --lean for a compact report with findings.",
+            );
+        }
+        let details = match cli.command.as_ref() {
+            Some(Command::Check(args)) => {
+                args.trace.is_some()
+                    || args.trace_file.is_some()
+                    || args.trace_dependency.is_some()
+                    || args.impact_closure.is_some()
+                    || args.symbol_impact.is_some()
+            }
+            Some(Command::Duplication(args)) => args.trace.is_some(),
+            Some(Command::Audit(args)) => {
+                args.walkthrough_guide || args.walkthrough_file.is_some() || args.walkthrough
+            }
+            _ => false,
+        };
+        if details {
+            return Some("Remove --summary to get a trace or walkthrough.");
+        }
+    }
     if cli.json.pretty && !fmt.payload_is_json && cli.json_file.is_none() {
         return Some(
             "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty.",
@@ -181,9 +204,9 @@ pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static
 /// decides `--lean` for each command.
 fn unsupported_lean_use(cli: &Cli) -> Option<&'static str> {
     match cli.command.as_ref() {
-        Some(Command::Health { top, .. }) => (cli.json.lean
+        Some(Command::Health(args)) => (cli.json.lean
             && cli.json.full_tables
-            && top.is_some())
+            && args.top.is_some())
         .then_some(
             "--full-tables keeps every table row, but --top cuts the tables. Remove one of them.",
         ),
@@ -193,26 +216,22 @@ fn unsupported_lean_use(cli: &Cli) -> Option<&'static str> {
 
 /// Resolve commands that always use JSON, including for structured errors.
 fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
+    if crate::ext_dispatch::command_name(cli.command.as_ref()) == Some("ci") {
+        return OutputFormat::Json;
+    }
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::ConfigSchema
-            | Command::PluginSchema
-            | Command::RulePackSchema
-            | Command::Ci { .. }
-            | Command::RulePack {
-                subcommand: RulePackCli::Schema,
-            }
-            | Command::Config(crate::cli_args::ConfigArgs { path: false, .. })
-            | Command::Coverage {
-                subcommand:
-                    CoverageCli::Setup {
-                        args: crate::setup_cli::CoverageSetupCli { json: true, .. },
-                    }
-                    | CoverageCli::ReviewPacket { .. }
-                    | CoverageCli::DeploymentChanges { .. },
-            },
+            | Command::Config(
+                crate::cli_args::ConfigCli::RulePack {
+                    subcommand: RulePackCli::Schema,
+                }
+                | crate::cli_args::ConfigCli::Show(crate::cli_args::ConfigArgs {
+                    path: false, ..
+                }),
+            ),
         ) => OutputFormat::Json,
+        Some(Command::Runtime(command)) if command.force_json() => OutputFormat::Json,
         _ => selected,
     }
 }
@@ -220,29 +239,23 @@ fn resolve_command_output(cli: &Cli, selected: OutputFormat) -> OutputFormat {
 /// Whether the selected command's successful payload is JSON. Human-only
 /// commands may still use `--format json` for structured errors.
 pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
+    if crate::ext_dispatch::command_name(cli.command.as_ref()) == Some("ci") {
+        return true;
+    }
     match cli.command.as_ref() {
         Some(
             Command::Schema(_)
-            | Command::ConfigSchema
-            | Command::PluginSchema
-            | Command::RulePackSchema
-            | Command::Ci { .. }
-            | Command::RulePack {
+            | Command::Config(crate::cli_args::ConfigCli::RulePack {
                 subcommand: RulePackCli::Schema,
-            },
+            }),
         ) => true,
-        Some(Command::Config(args)) => !args.path,
-        Some(Command::Coverage {
-            subcommand: CoverageCli::Setup { args },
-        }) => args.json,
+        Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => !args.path,
+        Some(Command::Migrate(args)) if args.upgrade.is_none() => false,
+        Some(Command::Runtime(command)) => command
+            .payload_json()
+            .unwrap_or(matches!(selected, OutputFormat::Json)),
         Some(
-            Command::Coverage {
-                subcommand:
-                    CoverageCli::UploadInventory { .. }
-                    | CoverageCli::UploadSourceMaps { .. }
-                    | CoverageCli::UploadStaticFindings { .. },
-            }
-            | Command::Impact {
+            Command::Project(crate::cli_args::ProjectCli::Impact {
                 subcommand:
                     Some(
                         ImpactCli::Enable
@@ -252,38 +265,36 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
                         | ImpactCli::Statusline,
                     ),
                 ..
-            }
-            | Command::Init { .. }
-            | Command::CiTemplate { .. }
-            | Command::Migrate { upgrade: None, .. }
-            | Command::SetupHooks { .. }
-            | Command::Hooks {
-                subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
-            },
+            })
+            | Command::Init(_)
+            | Command::Setup(
+                crate::cli_args::SetupCli::CiTemplate { .. }
+                | crate::cli_args::SetupCli::Hooks {
+                    subcommand: HooksCli::Install { .. } | HooksCli::Uninstall { .. },
+                },
+            ),
         ) => false,
         _ => matches!(selected, OutputFormat::Json),
     }
 }
 
 /// Apply CI defaults: if `--ci` is set, override format to SARIF unless the
-/// output was explicit, enable fail-on-issues, and set quiet.
-pub fn apply_ci_defaults(
-    ci: bool,
-    mut fail_on_issues: bool,
+/// output was explicit, enable fail-on-findings, and set quiet.
+fn apply_ci_defaults(
+    cli: &Cli,
     output: OutputFormat,
     quiet: bool,
     cli_format_was_explicit: bool,
 ) -> (OutputFormat, bool, bool) {
-    if ci {
+    if cli.ci {
         let ci_output = if !cli_format_was_explicit && format_from_env().is_none() {
             OutputFormat::Sarif
         } else {
             output
         };
-        fail_on_issues = true;
-        (ci_output, true, fail_on_issues)
+        (ci_output, true, true)
     } else {
-        (output, quiet, fail_on_issues)
+        (output, quiet, cli.fail_on_findings)
     }
 }
 

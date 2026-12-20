@@ -284,7 +284,7 @@ const analysisText = (model: StatusModel): string => {
     case "result": {
       const grade =
         model.showHealthGrade && model.health ? `${SEPARATOR}${model.health.grade}` : "";
-      return `${BRAND} ${model.analysis.params.totalIssues}${grade}`;
+      return `${BRAND} ${model.analysis.params.totalFindings}${grade}`;
     }
     default: {
       const never: never = model.analysis;
@@ -390,7 +390,7 @@ const workspaceHoverLine = (workspace: WorkspaceSummary): string | null => {
 
 const findingsHoverLine = (findings: FindingsVisibility): string => {
   if (findings.mutedAll) {
-    return "$(eye-closed) Findings in the editor: hidden. CI and `fallow check` still report every finding.";
+    return "$(eye-closed) Findings in the editor: hidden. CI and `fallow dead-code` still report every finding.";
   }
   if (findings.mutedCategoryCount > 0) {
     return `$(eye) Findings in the editor: visible (${plural(findings.mutedCategoryCount, "category", "categories")} hidden).`;
@@ -444,7 +444,7 @@ const analysisA11y = (model: StatusModel): string => {
     case "error":
       return "analysis failed";
     case "result": {
-      const findings = plural(model.analysis.params.totalIssues, "finding");
+      const findings = plural(model.analysis.params.totalFindings, "finding");
       return model.health ? `${findings}, health grade ${model.health.grade}` : findings;
     }
     default: {
@@ -538,7 +538,7 @@ export const buildStatusMenuEntries = (model: StatusModel): StatusMenuEntry[] =>
         }
       : {
           label: "$(eye-closed) Hide findings in the editor",
-          description: "CI and fallow check are unaffected",
+          description: "CI and fallow dead-code are unaffected",
           command: "fallow.toggleAllDiagnostics",
         },
   ];

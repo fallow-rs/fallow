@@ -72,7 +72,7 @@ describe("node-test adapter with the Node flags of the test script", () => {
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const init = (options) =>
     request({
       type: "init",
@@ -264,7 +264,7 @@ describe("node-test adapter with a test that starts a Node child process", () =>
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   before(async () => {
     project = createSubprocessProject();
@@ -346,7 +346,7 @@ describe("node-test adapter enforces loop_budget_ms inside beforeEach and afterE
   let workspace;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   before(async () => {
     workspace = mkdtempSync(join(tmpdir(), "fallow-mutation-node-hook-loop-"));

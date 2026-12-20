@@ -6,6 +6,7 @@
 //! When no manifest that the config can use lists the package, the package is
 //! an unlisted dependency. The finding points at the config file.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::Path;
 
 use fallow_types::results::AnalysisResults;
@@ -275,7 +276,7 @@ fn production_run_skips_a_development_tsconfig_plugin() {
     workspace_with_tsconfig(&root, "", "", "packages/app");
 
     let mut config = create_config(root.clone());
-    config.production = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
     let results = crate::run(&config).expect("analysis");
 
     assert!(unlisted_sites(&results, &root).is_empty());
@@ -287,7 +288,7 @@ fn production_run_keeps_the_expo_system_ui_requirement() {
     expo_app(&root, "", EXPO_TOP_LEVEL_STYLE);
 
     let mut config = create_config(root.clone());
-    config.production = true;
+    config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
     let results = crate::run(&config).expect("analysis");
 
     assert_eq!(

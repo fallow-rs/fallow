@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::common::{canonical_report, parse_json, run_fallow, run_fallow_in_root};
+use crate::common::{canonical_report, parse_analysis, run_fallow, run_fallow_in_root};
 
 const FIXTURE: &str = "deprecated-export-in-use";
 
@@ -42,7 +42,7 @@ fn json_reports_count_capped_sample_and_plain_message() {
         FIXTURE,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     let old = finding(&json, "oldHelper").expect("oldHelper is reported");
     assert_eq!(old["consumer_count"], 12);
@@ -91,7 +91,7 @@ fn per_path_override_resolves_on_the_export_site() {
         FIXTURE,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(
         finding(&json, "offOld").is_none(),
         "the override turns the rule off for the file that declares the export"
@@ -106,7 +106,7 @@ fn deprecated_unused_export_carries_the_decoration() {
         FIXTURE,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let unused = json["unused_exports"].as_array().unwrap();
     let dead = unused
         .iter()
@@ -124,7 +124,13 @@ fn deprecated_unused_export_carries_the_decoration() {
     let human = run_fallow(
         "dead-code",
         FIXTURE,
-        &["--unused-exports", "--top", "50", "--quiet", "--no-cache"],
+        &[
+            "--only-rules=unused-export",
+            "--top",
+            "50",
+            "--quiet",
+            "--no-cache",
+        ],
     );
     assert!(
         human.stdout.contains("deadOld (marked @deprecated)"),
@@ -135,7 +141,7 @@ fn deprecated_unused_export_carries_the_decoration() {
 
 #[test]
 fn ci_formats_carry_the_rule_and_a_plain_text_message() {
-    let sarif = parse_json(&run_fallow(
+    let sarif = parse_analysis(&run_fallow(
         "dead-code",
         FIXTURE,
         &["--format", "sarif", "--quiet", "--no-cache"],
@@ -159,7 +165,7 @@ fn ci_formats_carry_the_rule_and_a_plain_text_message() {
     assert!(!text.contains("{@link"));
     assert_eq!(old["level"], "warning");
 
-    let codeclimate = parse_json(&run_fallow(
+    let codeclimate = parse_analysis(&run_fallow(
         "dead-code",
         FIXTURE,
         &["--format", "codeclimate", "--quiet", "--no-cache"],
@@ -201,13 +207,13 @@ fn ci_formats_carry_the_rule_and_a_plain_text_message() {
 }
 
 #[test]
-fn filter_flag_opts_in_and_reports_only_this_issue_type() {
+fn default_warns_and_filter_reports_only_deprecated_exports() {
     let dir = tempfile::tempdir().expect("temporary project");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"deprecated-opt-in","private":true,"main":"src/index.ts"}"#,
+        r#"{"name":"deprecated-default","private":true,"main":"src/index.ts"}"#,
     )
     .unwrap();
     std::fs::write(
@@ -221,18 +227,14 @@ fn filter_flag_opts_in_and_reports_only_this_issue_type() {
     )
     .unwrap();
 
-    let default_run = parse_json(&run_fallow_in_root(
+    let default_run = parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--format", "json", "--quiet", "--no-cache"],
     ));
     assert_eq!(
-        default_run["deprecated_exports_in_use"]
-            .as_array()
-            .unwrap()
-            .len(),
-        0,
-        "the rule defaults to off"
+        finding(&default_run, "old").unwrap()["effective_severity"],
+        "warn"
     );
     assert_eq!(default_run["unused_exports"].as_array().unwrap().len(), 1);
 
@@ -240,21 +242,21 @@ fn filter_flag_opts_in_and_reports_only_this_issue_type() {
         "dead-code",
         root,
         &[
-            "--deprecated-exports-in-use",
+            "--only-rules=deprecated-export-in-use",
             "--format",
             "json",
             "--quiet",
             "--no-cache",
         ],
     );
-    assert_eq!(output.code, 0, "the opt-in severity is warn");
-    let json = parse_json(&output);
+    assert_eq!(output.code, 0, "the default severity is warn");
+    let json = parse_analysis(&output);
     assert_eq!(
         json["deprecated_exports_in_use"].as_array().unwrap().len(),
         1
     );
     assert_eq!(json["unused_exports"].as_array().unwrap().len(), 0);
-    assert_eq!(json["total_issues"], 1);
+    assert_eq!(json["total_findings"], 1);
 }
 
 #[test]
@@ -266,7 +268,7 @@ fn cold_and_warm_cache_runs_are_byte_identical() {
     let warm = run_fallow_in_root("dead-code", dir.path(), &args);
     assert_eq!(canonical_report(&cold), canonical_report(&warm));
     assert!(
-        parse_json(&warm)["deprecated_exports_in_use"]
+        parse_analysis(&warm)["deprecated_exports_in_use"]
             .as_array()
             .is_some_and(|findings| !findings.is_empty())
     );

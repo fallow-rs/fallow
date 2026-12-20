@@ -100,7 +100,7 @@ fn declared_local_name(indexes: &MemberPassIndexes<'_>, key: &ExportKey) -> Opti
         .exports
         .iter()
         .find(|export| export.name.matches_str(key.export_name.as_str()))
-        .and_then(|export| export.local_name.as_deref())
+        .and_then(|export| export.local_name())
         .unwrap_or(key.export_name.as_str());
     Some(local.to_string())
 }

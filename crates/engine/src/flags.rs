@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::flag_registry::RegistryIndex;
 use crate::flag_retirement::{RetirementFacts, RetirementSiteInput};
 use crate::session::AnalysisSession;
-use crate::suppress::{IssueKind, is_file_suppressed, is_suppressed};
+use crate::suppress::{Rule, is_file_suppressed, is_suppressed};
 use fallow_types::flag_retirement::{FlagSiteRole, RetirementFlagKind};
 
 /// Typed result from running feature flag analysis.
@@ -153,7 +153,7 @@ fn collect_unread_definitions(
         ) else {
             continue;
         };
-        if is_file_suppressed(&module.suppressions, IssueKind::FeatureFlag)
+        if is_file_suppressed(&module.suppressions, Rule::FeatureFlag)
             || unreachable.contains(path.as_path())
         {
             continue;
@@ -198,7 +198,7 @@ fn collect_unread_registry_members(
         let member = &finding.member;
         if member.path != path
             || member.parent_name != registry.export_name
-            || is_suppressed(&module.suppressions, member.line, IssueKind::FeatureFlag)
+            || is_suppressed(&module.suppressions, member.line, Rule::FeatureFlag)
         {
             continue;
         }
@@ -238,7 +238,7 @@ fn collect_constant_sites(sites: &mut Vec<RetirementSiteInput>, module: &ModuleI
         return;
     };
     if registry_facts.constants.is_empty()
-        || is_file_suppressed(&module.suppressions, IssueKind::FeatureFlag)
+        || is_file_suppressed(&module.suppressions, Rule::FeatureFlag)
     {
         return;
     }
@@ -256,13 +256,13 @@ fn collect_constant_sites(sites: &mut Vec<RetirementSiteInput>, module: &ModuleI
         unread: None,
     };
     for constant in &registry_facts.constants {
-        if is_suppressed(&module.suppressions, constant.line, IssueKind::FeatureFlag) {
+        if is_suppressed(&module.suppressions, constant.line, Rule::FeatureFlag) {
             continue;
         }
         let reads: Vec<RetirementSiteInput> = constant
             .reads
             .iter()
-            .filter(|read| !is_suppressed(&module.suppressions, read.line, IssueKind::FeatureFlag))
+            .filter(|read| !is_suppressed(&module.suppressions, read.line, Rule::FeatureFlag))
             .map(|read| RetirementSiteInput {
                 facts: read.facts,
                 ..site(&constant.name, read.line, read.col)
@@ -438,10 +438,9 @@ fn collect_flags_from_modules(
 }
 
 fn collect_builtin_flags(flags: &mut Vec<FeatureFlag>, module: &ModuleInfo, path: &Path) {
-    let file_suppressed = is_file_suppressed(&module.suppressions, IssueKind::FeatureFlag);
+    let file_suppressed = is_file_suppressed(&module.suppressions, Rule::FeatureFlag);
     for flag_use in &module.flag_uses {
-        if file_suppressed
-            || is_suppressed(&module.suppressions, flag_use.line, IssueKind::FeatureFlag)
+        if file_suppressed || is_suppressed(&module.suppressions, flag_use.line, Rule::FeatureFlag)
         {
             continue;
         }
@@ -459,15 +458,11 @@ fn collect_registry_flags(
     let Some(facts) = module.flag_registry_facts.as_ref() else {
         return;
     };
-    if facts.reads.is_empty() || is_file_suppressed(&module.suppressions, IssueKind::FeatureFlag) {
+    if facts.reads.is_empty() || is_file_suppressed(&module.suppressions, Rule::FeatureFlag) {
         return;
     }
     for read in &facts.reads {
-        if is_suppressed(
-            &module.suppressions,
-            read.flag_use.line,
-            IssueKind::FeatureFlag,
-        ) {
+        if is_suppressed(&module.suppressions, read.flag_use.line, Rule::FeatureFlag) {
             continue;
         }
         let Some(key) = index.resolve(module, path, read) else {
@@ -524,7 +519,9 @@ mod tests {
 
     fn flag_session(root: &Path) -> crate::EngineResult<AnalysisSession> {
         AnalysisSession::load_with_config(root, None, |config| {
-            config.feature_flags_requested = true;
+            config.runtime = config
+                .runtime
+                .with(fallow_config::ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
         })
     }
 

@@ -1,5 +1,7 @@
 //! Attach optional facts while reusing the semantic pass.
 use super::*;
+use crate::parse::CandidateFlags;
+use crate::visitor::VisitorFlags;
 
 pub fn compute_semantic_usage_for_extractor_with_mode(
     program: &Program<'_>,
@@ -25,23 +27,26 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
         template_used,
         SemanticReferenceCandidates {
             mode: gates.mode,
-            call_facts: gates.call_facts,
-            component_contracts: gates.component_contracts,
+            flags: fallow_types::flag_set!(CandidateFlags {
+                CALL_FACTS: gates.call_facts,
+                COMPONENT_CONTRACTS: gates.component_contracts,
+                TEMPLATE_READS_ROOT: extractor.template_reads_root(),
+                PROOF_ROOTS: !extractor.proof_root_candidates().is_empty(),
+                BLOCK_WRAPPERS: extractor.flags.contains(VisitorFlags::SFC_SCRIPT),
+                CJS_ROOTS: extractor.has_cjs_facts()
+                    && extractor.cjs_shadowed_root_spans.is_empty(),
+            }),
             module_bindings: &module_binding_candidates,
             subclass_bindings: &subclass_candidates,
             callback_captures: &callback_candidates,
             imported_calls: &imported_call_candidates,
             opaque_loads: &opaque_loads,
-            template_reads_root: extractor.template_reads_root(),
-            proof_roots: !extractor.proof_root_candidates().is_empty(),
-            block_wrappers: extractor.sfc_script,
             sink_callee_roots: extractor.sink_callee_roots(),
             callee_uses: CalleeUseScope {
                 uses: extractor.callee_uses(),
                 root_starts: extractor.callee_root_starts(),
-                sfc_block: extractor.sfc_shares_imports,
+                sfc_block: extractor.flags.contains(VisitorFlags::SFC_SHARES_IMPORTS),
             },
-            cjs_roots: extractor.has_cjs_facts() && extractor.cjs_shadowed_root_spans.is_empty(),
         },
     );
     extractor.svelte_context_sites = std::mem::take(&mut semantic_usage.svelte_context_sites);
@@ -172,14 +177,24 @@ pub(super) fn imported_call_reference_spans(
     spans
 }
 
-#[derive(Default, Clone, Copy)]
-pub(super) struct BindingReferenceFlags {
-    pub(super) found: bool,
-    pub(super) has_references: bool,
-    pub(super) has_type_references: bool,
-    pub(super) has_value_references: bool,
-    /// A reference that is not the local name of an `export { x }` specifier.
-    pub(super) has_non_export_specifier_references: bool,
+fallow_types::flag_set! {
+    pub(super) struct BindingReferenceFlags {
+        FOUND,
+        HAS_REFERENCES,
+        HAS_TYPE_REFERENCES,
+        HAS_VALUE_REFERENCES,
+        HAS_NON_EXPORT_SPECIFIER_REFERENCES,
+    }
+}
+
+impl BindingReferenceFlags {
+    fn record(&mut self, reference: &oxc_semantic::Reference) {
+        self.insert(fallow_types::flag_set!(BindingReferenceFlags {
+            HAS_REFERENCES: true,
+            HAS_TYPE_REFERENCES: reference.is_type(),
+            HAS_VALUE_REFERENCES: reference.is_value(),
+        }));
+    }
 }
 
 /// Aggregate references for every wanted import or require binding name in one
@@ -194,8 +209,8 @@ pub(super) fn collect_binding_reference_usage<'a>(
     let mut usage: rustc_hash::FxHashMap<&'a str, BindingReferenceFlags> =
         rustc_hash::FxHashMap::default();
     for import in imports {
-        if !import.local_name.is_empty() {
-            usage.entry(import.local_name.as_str()).or_default();
+        if !import.local_name().is_empty() {
+            usage.entry(import.local_name()).or_default();
         }
     }
     for local_name in require_namespace_bindings {
@@ -212,32 +227,31 @@ pub(super) fn collect_binding_reference_usage<'a>(
         let Some(flags) = usage.get_mut(scoping.symbol_name(symbol_id)) else {
             continue;
         };
-        flags.found = true;
+        flags.insert(BindingReferenceFlags::FOUND);
         for reference in scoping.get_resolved_references(symbol_id) {
-            flags.has_references = true;
-            flags.has_type_references |= reference.is_type();
-            flags.has_value_references |= reference.is_value();
-            flags.has_non_export_specifier_references |= !matches!(
+            flags.record(reference);
+            if !matches!(
                 nodes.parent_kind(reference.node_id()),
                 AstKind::ExportSpecifier(_)
-            );
+            ) {
+                flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
+            }
         }
     }
     let unresolved = scoping.root_unresolved_references();
-    if !unresolved.is_empty() {
-        for (name, flags) in &mut usage {
-            if !flags.found {
-                continue;
-            }
-            if let Some(reference_ids) = unresolved.get(*name) {
-                for reference_id in reference_ids {
-                    let reference = scoping.get_reference(*reference_id);
-                    flags.has_references = true;
-                    flags.has_type_references |= reference.is_type();
-                    flags.has_value_references |= reference.is_value();
-                    flags.has_non_export_specifier_references = true;
-                }
-            }
+    if unresolved.is_empty() {
+        return usage;
+    }
+    for (name, flags) in &mut usage {
+        if !flags.contains(BindingReferenceFlags::FOUND) {
+            continue;
+        }
+        let Some(reference_ids) = unresolved.get(*name) else {
+            continue;
+        };
+        for reference_id in reference_ids {
+            flags.record(scoping.get_reference(*reference_id));
+            flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
         }
     }
     usage
@@ -253,16 +267,13 @@ pub(super) fn export_specifier_only_bindings(
     imports
         .iter()
         .filter(|import| {
-            binding_usage
-                .get(import.local_name.as_str())
-                .is_some_and(|flags| {
-                    flags.found
-                        && flags.has_references
-                        && !flags.has_non_export_specifier_references
-                })
-                && !template_used.contains(&import.local_name)
+            binding_usage.get(import.local_name()).is_some_and(|flags| {
+                flags.contains(BindingReferenceFlags::FOUND)
+                    && flags.contains(BindingReferenceFlags::HAS_REFERENCES)
+                    && !flags.contains(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES)
+            }) && !template_used.contains(import.local_name())
         })
-        .map(|import| import.local_name.clone())
+        .map(|import| import.local_name().to_owned())
         .collect()
 }
 
@@ -292,20 +303,19 @@ pub(super) fn append_forward_only_import_binding_facts(
     let mut seen = rustc_hash::FxHashSet::default();
     let mut duplicated = rustc_hash::FxHashSet::default();
     for import in &info.imports {
-        if names.contains(import.local_name.as_str()) && !seen.insert(import.local_name.as_str()) {
-            duplicated.insert(import.local_name.as_str());
+        if names.contains(import.local_name()) && !seen.insert(import.local_name()) {
+            duplicated.insert(import.local_name());
         }
     }
     let facts: Vec<SemanticFact> = info
         .imports
         .iter()
         .filter(|import| {
-            names.contains(import.local_name.as_str())
-                && !duplicated.contains(import.local_name.as_str())
+            names.contains(import.local_name()) && !duplicated.contains(import.local_name())
         })
         .filter_map(|import| {
-            let imported_name = match &import.imported_name {
-                ImportedName::Named(name) => name.as_str(),
+            let imported_name = match import.imported_name() {
+                ImportedName::Named(name) => name,
                 ImportedName::Default => "default",
                 ImportedName::Namespace | ImportedName::SideEffect => return None,
             };
@@ -313,7 +323,7 @@ pub(super) fn append_forward_only_import_binding_facts(
                 .contains(&(import.source.as_str(), imported_name))
                 .then(|| {
                     SemanticFact::ForwardOnlyImportBinding(ForwardOnlyImportBindingFact {
-                        local_name: import.local_name.clone(),
+                        local_name: import.local_name().to_owned(),
                     })
                 })
         })
@@ -331,12 +341,12 @@ pub(super) fn proof_scope_facts(
     semantic: &oxc_semantic::Semantic<'_>,
     candidates: &SemanticReferenceCandidates<'_>,
 ) -> (rustc_hash::FxHashSet<Span>, Vec<&'static str>) {
-    let unresolved = if candidates.proof_roots {
+    let unresolved = if candidates.flags.contains(CandidateFlags::PROOF_ROOTS) {
         unresolved_reference_spans(semantic, candidates.module_bindings)
     } else {
         rustc_hash::FxHashSet::default()
     };
-    let wrappers = if candidates.block_wrappers {
+    let wrappers = if candidates.flags.contains(CandidateFlags::BLOCK_WRAPPERS) {
         crate::visitor::root_value_wrapper_bindings(semantic.scoping())
     } else {
         Vec::new()
@@ -434,7 +444,7 @@ pub(super) fn local_callee_use_sites(
     let value_imports: rustc_hash::FxHashSet<&str> = imports
         .iter()
         .filter(|import| !import.is_type_only)
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect();
     if scope.uses.is_empty() || (value_imports.is_empty() && !scope.sfc_block) {
         return rustc_hash::FxHashSet::default();

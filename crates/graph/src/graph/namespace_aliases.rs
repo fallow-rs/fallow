@@ -134,10 +134,10 @@ fn resolve_namespace_target(
     alias: &NamespaceObjectAlias,
 ) -> Option<NamespaceTarget> {
     alias_module.resolved_imports.iter().find_map(|import| {
-        if import.info.local_name != alias.namespace_local {
+        if import.info.local_name() != alias.namespace_local {
             return None;
         }
-        if !matches!(import.info.imported_name, ImportedName::Namespace) {
+        if !matches!(import.info.imported_name(), ImportedName::Namespace) {
             return None;
         }
         Some(NamespaceTarget {
@@ -230,7 +230,7 @@ fn collect_credits_for_consumer_import(input: &mut ConsumerCreditInput<'_>) {
     let pending = &mut *input.pending;
     let reference_paths = &mut *input.reference_paths;
 
-    let consumer_local = import.info.local_name.as_str();
+    let consumer_local = import.info.local_name();
     if consumer_local.is_empty() {
         return;
     }
@@ -258,7 +258,7 @@ fn collect_credits_for_consumer_import(input: &mut ConsumerCreditInput<'_>) {
                 barrel
                     .re_exports
                     .iter()
-                    .any(|edge| edge.imported_name == "*" && edge.exported_name == access.member)
+                    .any(|edge| edge.imports_star() && edge.exported_name(graph) == access.member)
             });
         if !target_has_chained_re_export {
             continue;
@@ -337,7 +337,7 @@ impl AliasChain {
                 .re_exports
                 .iter()
                 .filter(|edge| {
-                    edge.imported_name == "*" && edge.exported_name == state.credited_name
+                    edge.imports_star() && edge.exported_name(graph) == state.credited_name
                 })
                 .map(|edge| edge.source_file)
                 .collect();

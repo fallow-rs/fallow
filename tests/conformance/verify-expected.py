@@ -4,7 +4,7 @@
 Usage:
     python3 verify-expected.py <actual.json> <expected.json>
 
-The expected.json file contains a subset of fields. Each issue type is
+The expected.json file contains a subset of fields. Each rule is
 compared by matching (path, export_name) tuples — line numbers, columns,
 and span offsets are ignored since they may shift with code changes.
 
@@ -121,17 +121,37 @@ def main():
         expected = json.load(f)
 
     errors = []
+    fields = {
+        "unused-file": "unused_files",
+        "unused-dependency": "unused_dependencies",
+        "unused-dev-dependency": "unused_dev_dependencies",
+        "unresolved-import": "unresolved_imports",
+        "unused-export": "unused_exports",
+        "unused-type": "unused_types",
+        "circular-dependency": "circular_dependencies",
+        "duplicate-export": "duplicate_exports",
+        "duplicate-export-alias": "duplicate_export_aliases",
+    }
+    rows = actual.get("findings")
+    if actual.get("protocol_version") != 1 or not isinstance(rows, list):
+        sys.exit("the actual output is not a v4 report with a findings list")
+    if len(rows) != actual.get("summary", {}).get("total_findings"):
+        sys.exit("the findings differ from summary.total_findings")
+    for finding in rows:
+        field = fields.get(finding["rule"])
+        if field:
+            actual.setdefault(field, []).append(finding["details"])
 
-    # Check total_issues count
-    if "total_issues" in expected:
-        actual_total = actual.get("total_issues", 0)
-        expected_total = expected["total_issues"]
+    # Check total_findings count
+    if "total_findings" in expected:
+        actual_total = actual.get("total_findings", 0)
+        expected_total = expected["total_findings"]
         if actual_total != expected_total:
             errors.append(
-                f"  total_issues: expected={expected_total}, actual={actual_total}"
+                f"  total_findings: expected={expected_total}, actual={actual_total}"
             )
 
-    # Compare each issue type
+    # Compare each rule
     comparisons = [
         ("unused_files", normalize_files),
         ("unused_dependencies", normalize_dependencies),

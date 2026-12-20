@@ -7,7 +7,6 @@
 //! Each case must end as a candidate or as a blind spot. A case must never be a
 //! silent miss.
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFindingKind};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -190,7 +189,7 @@ const CASES: &[(&str, Expected)] = &[
 fn analyze() -> AnalysisResults {
     let root = fixture_path("security-evasion-shapes");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }

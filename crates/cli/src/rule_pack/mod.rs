@@ -1,4 +1,4 @@
-//! `fallow rule-pack` subcommands: init, list, test, schema.
+//! `fallow config rule-pack` subcommands: init, list, test, schema.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,14 +39,14 @@ impl RulePackContext<'_> {
 }
 
 fn render_json(
-    value: &serde_json::Value,
+    value: serde_json::Value,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(value)
+    json_style.serialize_report(value)
 }
 
 fn emit_json(
-    value: &serde_json::Value,
+    value: serde_json::Value,
     kind: &str,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
@@ -95,9 +95,9 @@ mod tests {
     #[test]
     fn rule_pack_json_respects_explicit_style() {
         let value = serde_json::json!({"kind": "rule-pack-test", "rules": []});
-        let compact = super::render_json(&value, crate::json_style::JsonStyle::Compact)
+        let compact = super::render_json(value.clone(), crate::json_style::JsonStyle::Compact)
             .expect("compact rule-pack JSON should serialize");
-        let pretty = super::render_json(&value, crate::json_style::JsonStyle::Pretty)
+        let pretty = super::render_json(value, crate::json_style::JsonStyle::Pretty)
             .expect("pretty rule-pack JSON should serialize");
 
         assert!(

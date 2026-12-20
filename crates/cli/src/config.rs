@@ -1,4 +1,4 @@
-//! `fallow config` subcommand: show the resolved config and which file was loaded.
+//! `fallow config show` subcommand: show the resolved config and which file was loaded.
 //!
 //! Mirrors `eslint --print-config`, `dprint output-resolved-config`, and similar
 //! ecosystem patterns. Closes the "is my config even loaded?" silent-failure gap.
@@ -11,7 +11,7 @@ use fallow_config::{FallowConfig, OutputFormat};
 use crate::error::emit_input_error;
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE as EXIT_NO_CONFIG;
 
-/// Run the `fallow config` subcommand.
+/// Run the `fallow config show` subcommand.
 ///
 /// - `path_only = false` (default): print the JSON-serialized config (with
 ///   `extends` resolved) to stdout, and the `loaded config: <path>` provenance
@@ -43,7 +43,8 @@ fn run_config(
         output,
         quiet,
         json_style: crate::json_style::JsonStyle::Compact,
-        allow_remote_extends: false,
+        options: fallow_engine::project_config::ConfigFileOptions::default(),
+        explain: false,
     })
 }
 
@@ -52,10 +53,11 @@ pub struct RunConfigInput<'a> {
     pub(crate) root: &'a Path,
     pub(crate) explicit_config: Option<&'a Path>,
     pub(crate) path_only: bool,
+    pub(crate) explain: bool,
     pub(crate) output: OutputFormat,
     pub(crate) quiet: bool,
     pub(crate) json_style: crate::json_style::JsonStyle,
-    pub(crate) allow_remote_extends: bool,
+    pub(crate) options: fallow_engine::project_config::ConfigFileOptions,
 }
 
 pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
@@ -63,17 +65,13 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
     let result = fallow_engine::project_config::load_config_file(
         input.root,
         input.explicit_config,
-        fallow_engine::project_config::ConfigFileOptions::new(
-            input.allow_remote_extends,
-            &fallow_config::EnvSnapshot::capture(),
-        ),
+        input.options,
     )
     .map(|file| file.path.map(|path| (file.config, path)))
     .map_err(|err| crate::runtime_support::config_load_error_message(&err));
 
     match result {
         Ok(Some((config, path))) => {
-            crate::runtime_support::warn_unknown_security_categories(&config.security);
             if let Err(errors) = config.validate_resolved_boundaries(input.root) {
                 let joined = errors
                     .iter()
@@ -83,12 +81,18 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 let msg = format!("invalid boundary configuration:\n  - {joined}");
                 return emit_input_error(&msg, output);
             }
+            crate::runtime_support::warn_ignored_plugins(
+                config.plugin_notice(input.root).as_slice(),
+            );
+            if input.explain {
+                crate::runtime_support::explain_config_paths(&config);
+            }
             if input.path_only {
                 // Machine payload for `--path`: the config file path on stdout.
                 println!("{}", path.display());
             } else {
                 // The resolved config JSON is the machine payload on stdout; the
-                // provenance line is chrome and goes to stderr so `fallow config
+                // provenance line is chrome and goes to stderr so `fallow config show
                 // | jq` (any format) gets clean, parseable JSON.
                 if !input.quiet {
                     eprintln!("loaded config: {}", path.display());
@@ -111,10 +115,10 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
                 // the not-found exit code for scripts that probe for a config.
                 return ExitCode::from(EXIT_NO_CONFIG);
             }
-            // `fallow config` answers "what am I running with?" On a zero-config
+            // `fallow config show` answers "what am I running with?" On a zero-config
             // project (fully supported) that is the resolved default config, and
             // the command succeeds: exit 0 with the defaults on stdout so
-            // `fallow config | jq` works and an agent does not read a non-zero
+            // `fallow config show | jq` works and an agent does not read a non-zero
             // code as an error. The provenance line stays stderr chrome.
             if !input.quiet {
                 eprintln!("no config file found, using defaults");
@@ -131,7 +135,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
     }
 }
 
-/// Run `fallow config`: the view of the run with `--resolved`, else the
+/// Run `fallow config show`: the view of the run with `--resolved`, else the
 /// loaded config file.
 pub fn run_config_command(
     dispatch: &crate::DispatchContext<'_>,
@@ -142,20 +146,24 @@ pub fn run_config_command(
     }
     run_config_with_options(RunConfigInput {
         root: dispatch.root,
+        explain: dispatch.cli.explain,
         explicit_config: dispatch.cli.config.as_deref(),
         path_only: args.path,
         output: dispatch.output,
         quiet: dispatch.quiet,
         json_style: dispatch.json_style,
-        allow_remote_extends: dispatch.cli.allow_remote_extends,
+        options: fallow_engine::project_config::ConfigFileOptions::new(
+            dispatch.cli.allow_remote_extends,
+            &fallow_config::EnvSnapshot::capture(),
+        ),
     })
 }
 
-/// Run `fallow config --resolved`: resolve the run of the command that
+/// Run `fallow config show --resolved`: resolve the run of the command that
 /// `--for` names, without its side effects, and print the view of the run as
 /// JSON on stdout for each output format. A path under the root prints
 /// relative to the root. The run notices print as notes on stderr when the
-/// user selected the human format. A resolve error, and `--only` or `--skip`
+/// user selected the human format. A resolve error, and `--only-analyses` or `--skip-analyses`
 /// with a `--for` command of one analysis, print as a structured error and
 /// give exit code 2.
 pub fn run_resolved_view(
@@ -179,6 +187,10 @@ pub fn run_resolved_view(
             );
         }
     };
+    if let Err(message) = crate::check::validate_resolved_type_aware_inputs(&run) {
+        return emit_input_error(&message, output);
+    }
+    crate::runtime_support::warn_ignored_plugins(run.notices());
     let mut view = match serde_json::to_value(run.view()) {
         Ok(view) => view,
         Err(e) => return emit_input_error(&format!("failed to serialize the run: {e}"), output),
@@ -186,7 +198,7 @@ pub fn run_resolved_view(
     let notes = crate::cli_format::selected_output(dispatch.cli);
     crate::report::notices::print_run_notices(run.notices(), notes, dispatch.quiet);
     relativize_paths(&mut view, run.root().value());
-    match dispatch.json_style.serialize(&view) {
+    match dispatch.json_style.serialize_report(view) {
         Ok(json) => {
             crate::report::sink::stdoutln!("{json}");
             ExitCode::SUCCESS
@@ -195,20 +207,20 @@ pub fn run_resolved_view(
     }
 }
 
-/// The error for `--only` or `--skip` with a `--for` command that runs one
+/// The error for `--only-analyses` or `--skip-analyses` with a `--for` command that runs one
 /// analysis: that command has no selection, so the flag would have no effect.
 fn single_analysis_list_error(args: &crate::cli_args::ConfigArgs) -> Option<String> {
     use crate::cli_args::ForCommand;
     let command = match args.for_command? {
         ForCommand::Combined | ForCommand::Audit => return None,
         ForCommand::DeadCode => "dead-code",
-        ForCommand::Dupes => "dupes",
+        ForCommand::Duplication => "duplication",
         ForCommand::Health => "health",
     };
     let flag = if !args.only.is_empty() {
-        "--only"
+        "--only-analyses"
     } else if !args.skip.is_empty() {
-        "--skip"
+        "--skip-analyses"
     } else {
         return None;
     };
@@ -261,7 +273,7 @@ mod tests {
 
     #[test]
     fn run_config_no_file_prints_defaults_and_succeeds() {
-        // A zero-config project is fully supported: `fallow config` answers
+        // A zero-config project is fully supported: `fallow config show` answers
         // "what am I running with?" with the resolved defaults and exits 0, so an
         // agent does not misread a non-zero code as an error.
         let dir = tempfile::tempdir().unwrap();

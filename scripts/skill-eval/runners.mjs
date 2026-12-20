@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -17,11 +25,17 @@ export const resolveCliBinary = (name) => {
   return name;
 };
 
-const extractClaudeResult = (stdout) => {
+const uniqueModels = (ids) => [
+  ...new Set(ids.filter((id) => typeof id === "string" && id.trim().length > 0)),
+];
+
+export const extractClaudeResult = (stdout) => {
   try {
     const parsed = JSON.parse(stdout);
+    const modelIds = uniqueModels([parsed?.model, ...Object.keys(parsed?.modelUsage ?? {})]);
     if (parsed?.is_error) {
       return {
+        modelIds,
         responseText: typeof parsed.result === "string" ? parsed.result : "",
         usage: parsed.usage ?? null,
         costUsd: parsed.total_cost_usd ?? null,
@@ -31,6 +45,7 @@ const extractClaudeResult = (stdout) => {
     }
     if (typeof parsed.result === "string") {
       return {
+        modelIds,
         responseText: parsed.result,
         usage: parsed.usage ?? null,
         costUsd: parsed.total_cost_usd ?? null,
@@ -41,10 +56,20 @@ const extractClaudeResult = (stdout) => {
   } catch {
     // Fall back to raw stdout when Claude emits plain text.
   }
-  return { responseText: stdout.trim(), usage: null, costUsd: null, turns: null, error: null };
+  return {
+    modelIds: [],
+    responseText: stdout.trim(),
+    usage: null,
+    costUsd: null,
+    turns: null,
+    error: null,
+  };
 };
 
-const extractCodexUsage = (stdout) => {
+// Codex can omit the model from exec --json. Each case has a fresh CODEX_HOME
+// that holds its turn context until the sandbox is removed.
+export const extractCodexUsage = (stdout, codexHomeDir) => {
+  const models = [];
   let usage = null;
   let turns = 0;
   for (const line of stdout.split("\n")) {
@@ -52,6 +77,7 @@ const extractCodexUsage = (stdout) => {
     if (!trimmed.startsWith("{")) continue;
     try {
       const event = JSON.parse(trimmed);
+      models.push(event.model, event.model_id);
       if (event.type === "turn.completed") {
         turns += 1;
         if (event.usage) {
@@ -62,7 +88,22 @@ const extractCodexUsage = (stdout) => {
       // Ignore non-JSON lines.
     }
   }
-  return { usage, turns: turns > 0 ? turns : null };
+  const sessions = join(codexHomeDir, "sessions");
+  if (existsSync(sessions)) {
+    for (const file of readdirSync(sessions, { recursive: true })) {
+      if (!file.endsWith(".jsonl")) continue;
+      for (const line of readFileSync(join(sessions, file), "utf8").split("\n")) {
+        if (!line.includes("turn_context")) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event.type === "turn_context") models.push(event.payload?.model);
+        } catch {
+          // A timeout can leave the last record incomplete.
+        }
+      }
+    }
+  }
+  return { modelIds: uniqueModels(models), usage, turns: turns > 0 ? turns : null };
 };
 
 const tomlString = (value) => JSON.stringify(value);
@@ -91,6 +132,7 @@ const prepareCodexHome = ({ codexHomeDir, skillDir, skillName, mode }) => {
 
 /** Build deterministic `codex exec` arguments with isolated shell env and stdin prompt. */
 export const buildCodexArgs = ({
+  recordSession = false,
   workspaceDir,
   traceDir,
   fallowTmpDir = null,
@@ -103,7 +145,7 @@ export const buildCodexArgs = ({
 }) => {
   const args = [
     "exec",
-    "--ephemeral",
+    ...(recordSession ? [] : ["--ephemeral"]),
     "--ignore-user-config",
     "--ignore-rules",
     "--skip-git-repo-check",
@@ -128,6 +170,9 @@ export const buildCodexArgs = ({
       "-c",
       `mcp_servers.fallow.env=${tomlInlineTable(mcpServer.env)}`,
     );
+    if (mcpServer.d3) {
+      args.push("-c", 'mcp_servers.fallow.default_tools_approval_mode="approve"');
+    }
   }
   args.push(
     "--sandbox",
@@ -151,6 +196,7 @@ export const buildCodexArgs = ({
 
 /** Run a single eval case with Codex CLI (`codex exec`). */
 export const runWithCodex = ({
+  recordSession = false,
   prompt,
   workspaceDir,
   traceDir,
@@ -169,6 +215,7 @@ export const runWithCodex = ({
   prepareCodexHome({ codexHomeDir, skillDir, skillName, mode });
   const lastMessageFile = join(metaDir, "codex-last-message.txt");
   const args = buildCodexArgs({
+    recordSession,
     workspaceDir,
     traceDir,
     fallowTmpDir,
@@ -194,15 +241,19 @@ export const runWithCodex = ({
     maxBuffer: 16 * 1024 * 1024,
   });
 
+  // Keep the Codex JSON event stream out of D3 results if the last message is missing.
   const responseText = existsSync(lastMessageFile)
     ? readFileSync(lastMessageFile, "utf8").trim()
-    : (result.stdout ?? "").trim();
-  const codexStats = extractCodexUsage(result.stdout ?? "");
+    : mcpServer?.d3
+      ? ""
+      : (result.stdout ?? "").trim();
+  const codexStats = extractCodexUsage(result.stdout ?? "", codexHomeDir);
 
   return {
     exitCode: result.status ?? (result.error ? 2 : 1),
     responseText,
     durationMs: Date.now() - started,
+    modelIds: codexStats.modelIds,
     usage: codexStats.usage,
     turns: codexStats.turns,
     stderr: (result.stderr ?? "").slice(0, 600),
@@ -294,6 +345,7 @@ export const runWithClaude = ({
     exitCode: result.status ?? (result.error ? 2 : 1),
     responseText: extracted.responseText,
     durationMs: Date.now() - started,
+    modelIds: extracted.modelIds,
     usage: extracted.usage,
     costUsd: extracted.costUsd,
     turns: extracted.turns,

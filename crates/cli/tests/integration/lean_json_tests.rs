@@ -120,7 +120,7 @@ fn combined_json(root: &Path, extra: &[&str]) -> Value {
     args.extend(extra.iter().map(ToString::to_string));
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let output = run_fallow_raw(&refs);
-    assert_eq!(output.code, 0, "combined JSON exits 0: {}", output.stderr);
+    assert_eq!(output.code, 1, "the fixture has errors: {}", output.stderr);
     parse(&output.stdout)
 }
 
@@ -224,7 +224,7 @@ fn non_empty_array_keys(object: &Value) -> Vec<String> {
 fn assert_no_empty_arrays(object: &Value, label: &str) {
     for (key, value) in object.as_object().expect("JSON object") {
         assert!(
-            value.as_array().is_none_or(|items| !items.is_empty()),
+            key == "findings" || value.as_array().is_none_or(|items| !items.is_empty()),
             "{label}.{key} is an empty array in a lean document"
         );
     }
@@ -232,18 +232,15 @@ fn assert_no_empty_arrays(object: &Value, label: &str) {
 
 // trim 1: `_meta.rules` under `--explain`
 
-/// The rule codes whose result array holds a finding in `results`.
 fn reported_rule_codes(results: &Value) -> Vec<String> {
-    let mut codes: Vec<String> = fallow_output::issue_output_contracts()
-        .filter(|contract| {
-            results
-                .get(contract.result_key)
-                .and_then(Value::as_array)
-                .is_some_and(|items| !items.is_empty())
-        })
-        .map(|contract| contract.code.to_string())
+    let mut codes: Vec<_> = results["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|row| row["rule"].as_str().expect("rule").to_owned())
         .collect();
     codes.sort();
+    codes.dedup();
     codes
 }
 
@@ -279,7 +276,7 @@ fn explain_rules_are_absent_when_nothing_is_reported() {
     );
     assert_eq!(output.code, 0, "clean project: {}", output.stdout);
     let document = parse(&output.stdout);
-    assert_eq!(document["total_issues"], 0);
+    assert_eq!(document["total_findings"], 0);
     assert!(
         document["_meta"].get("rules").is_none(),
         "a run without findings lists no rules: {}",
@@ -322,9 +319,9 @@ fn explain_rules_follow_findings_in_grouped_output() {
 fn explain_rules_follow_findings_in_combined_check_section() {
     let project = health_fixture();
     let document = combined_json(project.path(), &["--explain"]);
-    let expected = reported_rule_codes(&document["check"]);
+    let expected = reported_rule_codes(&document["dead_code"]);
     assert!(!expected.is_empty(), "the fixture has unused exports");
-    assert_eq!(rule_codes(&document["_meta"]["check"]), expected);
+    assert_eq!(rule_codes(&document["_meta"]["dead_code"]), expected);
 }
 
 // `--lean`
@@ -363,7 +360,7 @@ fn full_tables_requires_lean() {
 
 #[test]
 fn lean_is_rejected_on_commands_without_a_lean_envelope() {
-    for command in ["dupes", "audit", "architecture", "fix"] {
+    for command in ["duplication", "audit", "architecture", "fix"] {
         for pretty in [false, true] {
             let mut args = vec!["--format", "json", "--lean", "--quiet"];
             if pretty {
@@ -456,12 +453,12 @@ fn lean_dead_code_drops_empty_arrays_and_zero_counts() {
         "schema_version",
         "version",
         "elapsed_ms",
-        "total_issues",
+        "total_findings",
     ] {
         assert!(lean.get(key).is_some(), "lean keeps {key}");
     }
     assert_eq!(lean["schema_version"], full["schema_version"]);
-    assert_eq!(lean["total_issues"], full["total_issues"]);
+    assert_eq!(lean["total_findings"], full["total_findings"]);
     assert_no_empty_arrays(&lean, "root");
     assert_eq!(
         non_empty_array_keys(&lean)
@@ -503,8 +500,16 @@ fn lean_dead_code_drops_empty_arrays_and_zero_counts() {
 
 #[test]
 fn lean_groups_workspace_diagnostics_by_kind() {
-    let full = dead_code_json(&[]);
-    let lean = dead_code_json(&["--lean"]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"ignoreDependencies":["absent-first-*","absent-second-*"]}"#,
+    )
+    .unwrap();
+    let config = path.to_str().unwrap();
+    let full = dead_code_json(&["--config", config]);
+    let lean = dead_code_json(&["--config", config, "--lean"]);
     let entries = full["workspace_diagnostics"]
         .as_array()
         .expect("basic-project has workspace diagnostics");
@@ -568,7 +573,7 @@ fn lean_grouped_dead_code_drops_empty_group_arrays() {
     for (lean_group, full_group) in lean_groups.iter().zip(full_groups) {
         assert_no_empty_arrays(lean_group, "groups[]");
         assert_eq!(lean_group["key"], full_group["key"]);
-        assert_eq!(lean_group["total_issues"], full_group["total_issues"]);
+        assert_eq!(lean_group["total_findings"], full_group["total_findings"]);
     }
     assert_actions_restore(&full, &lean);
 }
@@ -646,12 +651,12 @@ fn lean_combined_trims_every_section() {
     assert_eq!(lean["profile"], "lean");
     assert_eq!(lean["schema_version"], full["schema_version"]);
     assert_no_empty_arrays(&lean, "root");
-    for section in ["check", "dupes", "health"] {
+    for section in ["dead_code", "duplication", "health"] {
         if let Some(value) = lean.get(section) {
             assert_no_empty_arrays(value, section);
         }
     }
-    for (key, count) in lean["check"]["summary"].as_object().expect("summary") {
+    for (key, count) in lean["dead_code"]["summary"].as_object().expect("summary") {
         assert_ne!(count, 0, "check.summary.{key} is zero in a lean document");
     }
     assert_eq!(
@@ -662,7 +667,10 @@ fn lean_combined_trims_every_section() {
         lean["health"]["file_scores_omitted"],
         HEALTH_FIXTURE_FILES - 10
     );
-    assert_eq!(lean["check"]["total_issues"], full["check"]["total_issues"]);
+    assert_eq!(
+        lean["dead_code"]["total_findings"],
+        full["dead_code"]["total_findings"]
+    );
 
     let full_tables = combined_json(project.path(), &["--lean", "--full-tables"]);
     assert_actions_restore(&full, &full_tables);

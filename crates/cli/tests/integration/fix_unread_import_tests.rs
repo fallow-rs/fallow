@@ -34,7 +34,7 @@ fn read(root: &Path, path: &str) -> String {
 }
 
 fn apply(root: &Path) {
-    let applied = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+    let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied.code, 0, "{}", applied.stderr);
 }
 
@@ -173,7 +173,7 @@ fn fix_removes_an_unread_binding_and_a_list_binding_of_one_import() {
     );
     // Nothing imports the forwarded `a`, so the forward credits nothing and
     // the same run also removes both exports in `a.ts` (#6694), leaving no
-    // module syntax until `fix` appends `export {}` (#6705).
+    // module syntax until `fix` appends `export {}` (#6706).
     assert_eq!(
         read(root, "src/a.ts"),
         "function a() {}\nfunction x() {}\nexport {}\n"

@@ -1,10 +1,22 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cargoFallowBin, cargoTargetDir } from "./cargo-target.mjs";
 import { parseOptions } from "./lib/options.mjs";
+import { addWorktree, git, removeWorktree, runLogged } from "./lib/worktree.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "..");
@@ -13,9 +25,20 @@ const FIXTURES_RELATIVE = join("benchmarks", "fixtures", "real-world");
 const DEFAULT_PROJECTS = ["fastify", "vue-core", "svelte", "next.js"];
 // Bare `fallow` does not run the opt-in `security` analysis, so it is listed
 // on its own.
-const DEFAULT_COMMANDS = ["bare", "security", "health", "dupes"];
+const DEFAULT_COMMANDS = ["bare", "security", "health", "duplication"];
+// `duplication` reads the token cache, not the parse cache that the probe counts,
+// so the replay mode refuses it. Bare fallow runs duplication too.
+const DEFAULT_REPLAY_COMMANDS = ["bare", "security", "health"];
 const BARE_COMMAND = "bare";
-const FIXED_ARGS = ["--format", "json", "--quiet", "--no-cache"];
+const REPORT_ARGS = ["--format", "json", "--quiet"];
+const FIXED_ARGS = [...REPORT_ARGS, "--no-cache"];
+// The probe reads the parse cache counts. `dead-code` prints them with
+// `--performance`; some commands reject the flag or print other timings.
+const PROBE_ARGS = ["dead-code", "--performance"];
+// A parse cache with another version is the expected result of a correct
+// version bump, so the replay of that cache is NOT_REUSED, not an error.
+const VERSION_MISMATCH = "version-mismatch";
+const BUILD_COMMAND = ["cargo", ["build", "-p", "fallow-cli", "--bin", "fallow"]];
 // JSON Pointers from docs/output-schema.json. A "*" selects array elements only.
 // Keep deadlines, clock inputs, estimates and historical timestamps comparable.
 const RUN_ID = "/_meta/telemetry/analysis_run_id";
@@ -52,29 +75,63 @@ const MAX_BUFFER = 512 * 1024 * 1024;
 const TIME_BIN = "/usr/bin/time";
 
 const usage = () => `Usage: node scripts/compare-binaries.mjs --base BIN --head BIN [options]
+       node scripts/compare-binaries.mjs --base-ref REF [--head-ref REF] [options]
 
 Runs two fallow binaries on the same projects and compares the JSON output.
 Only known run times and the telemetry run ID are normalized.
 
 Options:
-  --base BIN        Baseline fallow binary. Required.
-  --head BIN        Candidate fallow binary. Required.
+  --base BIN        Baseline fallow binary.
+  --head BIN        Candidate fallow binary.
+  --base-ref REF    Build the baseline from a git ref instead of --base.
+  --head-ref REF    Build the candidate from a git ref instead of --head.
+                    With --base-ref and no candidate, the script builds the
+                    working tree.
+  --cache-replay    Check that the candidate reads no stale cache of the
+                    baseline. See "Cache replay" below.
   --project DIR     Project root. Repeatable. Default: ${DEFAULT_PROJECTS.join(", ")}
                     under ${FIXTURES_RELATIVE}
   --command CMD     fallow subcommand with optional arguments, for example
-                    "dupes --mode semantic". Use "${BARE_COMMAND}" for bare fallow.
+                    "duplication --mode semantic". Use "${BARE_COMMAND}" for bare fallow.
                     Repeatable. Default: ${DEFAULT_COMMANDS.join(", ")}
+                    With --cache-replay: ${DEFAULT_REPLAY_COMMANDS.join(", ")}
   --out-dir DIR     Normalized output and diffs. Default: target/compare-binaries
   --timeout-ms N    Timeout for one run. Default: ${DEFAULT_TIMEOUT_MS}
 
-Each run uses: --root <project> ${FIXED_ARGS.join(" ")}
+Each run of the default mode uses: --root <project> ${FIXED_ARGS.join(" ")}
 SKIP_FALLOW_AGENT_GUARD=1 and FALLOW_SUGGESTIONS=off. The exit code is 1 on
 any DIFF, stderr or exit-code mismatch, tool error or missing report.
+
+A ref build runs "${BUILD_COMMAND[0]} ${BUILD_COMMAND[1].join(" ")}" in a temporary
+git worktree with CARGO_TARGET_DIR=<target>/compare-binaries. The script
+copies each binary to <out-dir>/bin and writes the build log to
+<out-dir>/build.
+
+Cache replay:
+  Each project and command pair gets a new cache directory in the system
+  temp directory, set as an absolute FALLOW_CACHE_DIR, so the analysis caches
+  stay out of the project. A command option that writes a file, such as
+  "health --save-snapshot", still writes to the project.
+  1. Seed: the baseline runs with the cache on.
+  2. Probe: the candidate runs "${PROBE_ARGS.join(" ")}", with the config
+     option of the command, on a copy of the seeded cache and with --no-cache.
+     Its parse cache counts show if the cache was reused.
+  3. Replay: the candidate runs with the cache on, on the seeded cache.
+  4. Reference: the candidate runs with --no-cache.
+  Result lines: IDENTICAL (each run on the cache equals its cache-free run),
+  STALE (the replay or the probe differs), NOT_REUSED (the candidate refused
+  the parse cache for its version), ERROR (a run failed, or the replay reused
+  no cache). The exit code is 1 on STALE, ERROR or a replay and reference
+  exit-code mismatch. The stderr of the replay and the reference is not
+  compared. The duplication command is not supported.
 `;
 
 const OPTION_SPEC = {
   "--base": { key: "base", type: "string" },
   "--head": { key: "head", type: "string" },
+  "--base-ref": { key: "baseRef", type: "string" },
+  "--head-ref": { key: "headRef", type: "string" },
+  "--cache-replay": { key: "cacheReplay", type: "flag" },
   "--project": { key: "projects", type: "string", repeat: true },
   "--command": { key: "commands", type: "string", repeat: true },
   "--out-dir": { key: "outDir", type: "string" },
@@ -83,25 +140,52 @@ const OPTION_SPEC = {
   "-h": { key: "help", type: "flag" },
 };
 
-const applyDefaults = (opts) => {
-  if (!opts.base || !opts.head) {
+/**
+ * The binaries to build, as `{ side, ref }`. A `ref` of null is the working
+ * tree. A side with a binary path needs no build.
+ */
+const planBuilds = (opts) => {
+  const builds = [];
+  for (const side of ["base", "head"]) {
+    const ref = opts[`${side}Ref`];
+    if (ref === null) continue;
+    if (opts[side]) throw new Error(`use --${side} or --${side}-ref, not both`);
+    if (!ref.trim()) throw new Error(`--${side}-ref must not be empty`);
+    builds.push({ side, ref });
+  }
+  const headMissing = !opts.head && opts.headRef === null;
+  if (opts.baseRef === null && (!opts.base || headMissing)) {
     throw new Error("--base and --head are required");
   }
+  if (headMissing) builds.push({ side: "head", ref: null });
+  return builds;
+};
+
+const applyDefaults = (opts) => {
+  opts.builds = planBuilds(opts);
   if (opts.projects.some((project) => !project.trim())) {
     throw new Error("--project must not be empty");
   }
   if (opts.commands.some((command) => !command.trim())) {
     throw new Error("--command must not be empty");
   }
-  opts.base = resolve(opts.base);
-  opts.head = resolve(opts.head);
+  opts.base = opts.base && resolve(opts.base);
+  opts.head = opts.head && resolve(opts.head);
   opts.outDir = resolve(opts.outDir);
   opts.projects =
     opts.projects.length > 0
       ? opts.projects.map((project) => resolve(project))
       : DEFAULT_PROJECTS.map((project) => join(defaultFixturesDir(), project));
+  if (
+    opts.cacheReplay &&
+    opts.commands.some((command) => commandArgs(command)[0] === "duplication")
+  ) {
+    throw new Error(
+      "--cache-replay cannot check the duplication command: the probe reads the parse cache only. Use the bare command, which runs duplication too.",
+    );
+  }
   if (opts.commands.length === 0) {
-    opts.commands = [...DEFAULT_COMMANDS];
+    opts.commands = [...(opts.cacheReplay ? DEFAULT_REPLAY_COMMANDS : DEFAULT_COMMANDS)];
   }
   return opts;
 };
@@ -110,6 +194,9 @@ export const parseArgs = (argv) => {
   const defaults = {
     base: "",
     head: "",
+    baseRef: null,
+    headRef: null,
+    cacheReplay: false,
     projects: [],
     commands: [],
     outDir: DEFAULT_OUT_DIR,
@@ -230,17 +317,30 @@ const readReport = (proc) => {
   return `${JSON.stringify(normalize(report), null, 2)}\n`;
 };
 
-const runOnce = (bin, project, args, timeoutMs) => {
-  const fallowArgs = [...args, "--root", project, ...FIXED_ARGS];
+// The next steps read local state, such as the Impact history that each run
+// adds to, so the base and head runs can print different steps.
+const RUN_ENV = { SKIP_FALLOW_AGENT_GUARD: "1", FALLOW_SUGGESTIONS: "off" };
+
+/** The arguments and environment of a run with the cache off, or on in `cacheDir`. */
+const cacheSetup = (cacheDir) =>
+  cacheDir
+    ? { fixedArgs: REPORT_ARGS, env: { ...process.env, ...RUN_ENV, FALLOW_CACHE_DIR: cacheDir } }
+    : { fixedArgs: FIXED_ARGS, env: { ...process.env, ...RUN_ENV } };
+
+/**
+ * Run `bin` once on `project`. Without `cacheDir` the run uses --no-cache.
+ * With `cacheDir` the cache is on and FALLOW_CACHE_DIR points at it.
+ */
+const runOnce = (bin, project, args, timeoutMs, cacheDir = null) => {
+  const { fixedArgs, env } = cacheSetup(cacheDir);
+  const fallowArgs = [...args, "--root", project, ...fixedArgs];
   const timed = existsSync(TIME_BIN);
   const started = process.hrtime.bigint();
   const proc = spawnSync(timed ? TIME_BIN : bin, timed ? ["-p", bin, ...fallowArgs] : fallowArgs, {
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: MAX_BUFFER,
-    // The next steps read local state, such as the Impact history that each
-    // run adds to, so the base and head runs can print different steps.
-    env: { ...process.env, SKIP_FALLOW_AGENT_GUARD: "1", FALLOW_SUGGESTIONS: "off" },
+    env,
   });
   const wallMs = Number(process.hrtime.bigint() - started) / 1e6;
   const rawStderr = proc.stderr ?? "";
@@ -290,11 +390,13 @@ const writeArtifacts = (dir, name, result) => {
       writeFileSync(join(dir, `${name}.${side}.stderr.txt`), run.stderr);
     }
   }
-  return result.verdict === "DIFF" ? writeDiff(files, join(dir, `${name}.diff`)) : null;
+  return result.verdict === "DIFF"
+    ? writeDiff(files.base, files.head, join(dir, `${name}.diff`))
+    : null;
 };
 
-const writeDiff = (files, diffPath) => {
-  const diff = spawnSync("diff", ["-u", files.base, files.head], {
+const writeDiff = (from, to, diffPath) => {
+  const diff = spawnSync("diff", ["-u", from, to], {
     encoding: "utf8",
     maxBuffer: MAX_BUFFER,
   });
@@ -324,6 +426,191 @@ const comparePair = (opts, project, command) => {
   return result.verdict === "IDENTICAL" && !result.exitMismatch && !result.stderrMismatch;
 };
 
+const toCacheUse = (doc) => ({
+  hits: doc.cache_hits,
+  misses: doc.cache_misses,
+  rejection: doc.cache_rejection?.reason ?? null,
+});
+
+const isTimings = (doc) =>
+  doc !== null && typeof doc === "object" && Number.isInteger(doc.cache_hits);
+
+const tryJson = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Read the parse cache counts from the `--performance` JSON on stderr.
+ * Returns `{ hits, misses, rejection }`, or null when stderr has no such
+ * document. The document is one line of stderr, or all of stderr.
+ */
+export const parseCacheUse = (stderr) => {
+  const doc = [...stderr.split(/\r?\n/), stderr].map(tryJson).find(isTimings);
+  return doc ? toCacheUse(doc) : null;
+};
+
+/**
+ * Classify one cache replay. `reuse` is the result of `parseCacheUse` for
+ * the probe run, or null when the probe printed no counts. The probe report
+ * must equal the report of the cache-free probe: the probe prints every
+ * dead-code finding, so it shows stale facts that the command filters out.
+ */
+export const replayVerdict = ({ seed, probe, probeReference, replay, reference, reuse }) => {
+  const runs = [seed, probe, probeReference, replay, reference];
+  if (runs.some((run) => run.error || !run.normalized)) return "ERROR";
+  const same =
+    replay.normalized === reference.normalized && probe.normalized === probeReference.normalized;
+  if (reuse?.rejection === VERSION_MISMATCH) return same ? "NOT_REUSED" : "STALE";
+  if (!reuse || reuse.rejection || reuse.hits === 0) return "ERROR";
+  return same ? "IDENTICAL" : "STALE";
+};
+
+const REPLAY_RUNS = ["seed", "replay", "reference", "probe", "probeReference"];
+// Each pair of a run on the seeded cache and its cache-free run.
+const REPLAY_PAIRS = [
+  ["replay", "reference"],
+  ["probe", "probeReference"],
+];
+
+const formatReuse = (reuse) => {
+  if (!reuse) return "reuse unknown";
+  if (reuse.rejection) return `reuse refused: ${reuse.rejection}`;
+  return `reuse ${reuse.hits} cached ${reuse.misses} parsed`;
+};
+
+const replayNote = (result) => {
+  const failed = REPLAY_RUNS.find((side) => result[side].error);
+  if (failed) return `  ${failed}: ${result[failed].error}`;
+  if (result.verdict !== "ERROR") return null;
+  if (!result.seededFiles) return "  seed: the baseline wrote no cache";
+  return `  probe: the replay reused no cache (${formatReuse(result.reuse)})`;
+};
+
+const formatReplayLine = (project, command, result) => {
+  const exits = `exit ${result.replay.status}/${result.reference.status}`;
+  const mismatch = result.exitMismatch ? " EXIT-MISMATCH" : "";
+  return `${result.verdict.padEnd(10)} ${project.padEnd(12)} ${command.padEnd(10)} ${exits}${mismatch}  ${formatReuse(result.reuse)}`;
+};
+
+const writeReplayArtifacts = (dir, name, result) => {
+  mkdirSync(dir, { recursive: true });
+  const files = {};
+  for (const side of REPLAY_RUNS) {
+    const run = result[side];
+    files[side] = join(dir, `${name}.${side}.json`);
+    writeFileSync(files[side], run.normalized ?? run.raw);
+    writeFileSync(join(dir, `${name}.${side}.stderr.txt`), run.stderr);
+  }
+  const exits = Object.fromEntries(REPLAY_RUNS.map((side) => [side, result[side].status]));
+  const summary = { verdict: result.verdict, exits, reuse: result.reuse };
+  writeFileSync(join(dir, `${name}.replay-summary.json`), `${JSON.stringify(summary, null, 2)}\n`);
+  if (result.verdict !== "STALE") return [];
+  return REPLAY_PAIRS.filter(
+    ([cached, free]) => result[cached].normalized !== result[free].normalized,
+  ).map(([cached, free]) => {
+    const suffix = cached === "replay" ? "diff" : `${cached}.diff`;
+    return writeDiff(files[free], files[cached], join(dir, `${name}.${suffix}`));
+  });
+};
+
+/**
+ * The probe arguments for a command with `args`. The config file is part of
+ * the cache key, so the probe takes the config option of the command.
+ */
+export const probeArgs = (args) => {
+  const config = [];
+  for (const [index, arg] of args.entries()) {
+    if (arg === "--config" || arg === "-c") config.push(...args.slice(index, index + 2));
+    else if (arg.startsWith("--config=")) config.push(arg);
+  }
+  return [...PROBE_ARGS, ...config];
+};
+
+/** Seed a new cache with the baseline, then replay it with the candidate. */
+const replayPair = (opts, project, command) => {
+  const args = commandArgs(command);
+  // A relative FALLOW_CACHE_DIR resolves inside the project root.
+  const work = mkdtempSync(join(resolve(tmpdir()), "compare-binaries-cache-"));
+  try {
+    const cacheDir = join(work, "cache");
+    const probeDir = join(work, "probe");
+    mkdirSync(cacheDir);
+    const seed = runOnce(opts.base, project, args, opts.timeoutMs, cacheDir);
+    const seededFiles = readdirSync(cacheDir).length > 0;
+    cpSync(cacheDir, probeDir, { recursive: true });
+    const probing = probeArgs(args);
+    const probe = runOnce(opts.head, project, probing, opts.timeoutMs, probeDir);
+    const probeReference = runOnce(opts.head, project, probing, opts.timeoutMs);
+    const replay = runOnce(opts.head, project, args, opts.timeoutMs, cacheDir);
+    const reference = runOnce(opts.head, project, args, opts.timeoutMs);
+    const reuse = seededFiles ? parseCacheUse(probe.stderr) : null;
+    const result = { seed, probe, probeReference, replay, reference, reuse, seededFiles };
+    result.verdict = seededFiles ? replayVerdict(result) : "ERROR";
+    result.exitMismatch = replay.status !== reference.status;
+    return result;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+};
+
+const comparePairReplay = (opts, project, command) => {
+  const result = replayPair(opts, project, command);
+  const dir = join(opts.outDir, basename(project));
+  const diffPaths = writeReplayArtifacts(dir, slug(command), result);
+  console.log(formatReplayLine(basename(project), command, result));
+  const note = replayNote(result);
+  if (note) console.error(note);
+  for (const diffPath of diffPaths) console.log(`  diff: ${diffPath}`);
+  return ["IDENTICAL", "NOT_REUSED"].includes(result.verdict) && !result.exitMismatch;
+};
+
+/**
+ * Build the fallow binary of `ref` (null for the working tree of `source`)
+ * and copy it to `<outDir>/bin`. A ref build runs in a temporary worktree.
+ * Returns the path of the copy.
+ */
+export const buildBinary = ({
+  source,
+  side,
+  ref,
+  outDir,
+  build = BUILD_COMMAND,
+  env = process.env,
+}) => {
+  const logPath = join(outDir, "build", `${side}.log`);
+  mkdirSync(dirname(logPath), { recursive: true });
+  const commit = ref === null ? null : git(source, ["rev-parse", "--verify", `${ref}^{commit}`]);
+  const buildEnv =
+    commit === null
+      ? env
+      : { ...env, CARGO_TARGET_DIR: join(cargoTargetDir(source, env), "compare-binaries") };
+  const tree = commit === null ? source : addWorktree(source, commit, `compare-binaries-${side}-`);
+  try {
+    const status = runLogged(build, { cwd: tree, env: buildEnv, logPath });
+    if (status !== 0) {
+      throw new Error(`build of the ${side} ${ref ?? "working tree"} failed; log: ${logPath}`);
+    }
+  } finally {
+    if (commit !== null) removeWorktree(source, tree);
+  }
+  const label = commit === null ? "working-tree" : commit.slice(0, 12);
+  const bin = join(outDir, "bin", `fallow-${side}-${label}`);
+  mkdirSync(dirname(bin), { recursive: true });
+  copyFileSync(cargoFallowBin(source, "debug", buildEnv), bin);
+  return bin;
+};
+
+const buildBinaries = (opts) => {
+  for (const { side, ref } of opts.builds) {
+    console.error(`building the ${side} binary from ${ref ?? "the working tree"}`);
+    opts[side] = buildBinary({ source: REPO_ROOT, side, ref, outDir: opts.outDir });
+  }
+};
+
 const assertInputsExist = (opts) => {
   const missing = [opts.base, opts.head].filter((bin) => !existsSync(bin));
   if (missing.length > 0) {
@@ -342,10 +629,11 @@ const compareAll = (opts) => {
   if (!opts.projects.length || !opts.commands.length) {
     throw new Error("no comparisons selected");
   }
+  const compare = opts.cacheReplay ? comparePairReplay : comparePair;
   let ok = true;
   for (const project of opts.projects) {
     for (const command of opts.commands) {
-      if (!comparePair(opts, project, command)) ok = false;
+      if (!compare(opts, project, command)) ok = false;
     }
   }
   console.log(`output: ${opts.outDir}`);
@@ -358,6 +646,7 @@ const main = () => {
     console.log(usage());
     return;
   }
+  buildBinaries(opts);
   assertInputsExist(opts);
   if (!compareAll(opts)) {
     process.exitCode = 1;

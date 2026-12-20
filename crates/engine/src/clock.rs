@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 /// Environment override for the run's reference epoch, in unix seconds.
-pub const CLOCK_EPOCH_ENV: &str = "FALLOW_CLOCK_EPOCH";
+pub(crate) const CLOCK_EPOCH_ENV: &str = "FALLOW_CLOCK_EPOCH";
 
 /// Seconds in one day.
 const SECS_PER_DAY: u64 = 86_400;
@@ -23,7 +23,7 @@ const SECS_PER_DAY: u64 = 86_400;
 /// Where a run's reference epoch came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisClockSource {
-    /// Pinned by [`CLOCK_EPOCH_ENV`].
+    /// Pinned by `FALLOW_CLOCK_EPOCH`.
     Environment,
     /// HEAD's committer timestamp: identical for every run over one commit.
     HeadCommit,

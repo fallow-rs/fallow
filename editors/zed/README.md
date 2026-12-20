@@ -54,28 +54,28 @@ To point Zed at a specific binary:
 }
 ```
 
-Fallow currently reads issue toggles from LSP initialization options:
+Fallow currently reads rule toggles from LSP initialization options:
 
 ```json
 {
   "lsp": {
     "fallow": {
       "initialization_options": {
-        "issueTypes": {
-          "unused-files": true,
-          "unused-exports": true,
-          "unused-types": true,
-          "unused-dependencies": true,
-          "unused-dev-dependencies": true,
-          "unused-optional-dependencies": true,
-          "unused-enum-members": true,
-          "unused-class-members": true,
-          "unresolved-imports": true,
-          "unlisted-dependencies": true,
-          "duplicate-exports": true,
-          "type-only-dependencies": true,
-          "circular-dependencies": true,
-          "stale-suppressions": true
+        "rules": {
+          "unused-file": true,
+          "unused-export": true,
+          "unused-type": true,
+          "unused-dependency": true,
+          "unused-dev-dependency": true,
+          "unused-optional-dependency": true,
+          "unused-enum-member": true,
+          "unused-class-member": true,
+          "unresolved-import": true,
+          "unlisted-dependency": true,
+          "duplicate-export": true,
+          "type-only-dependency": true,
+          "circular-dependency": true,
+          "stale-suppression": true
         }
       }
     }
@@ -83,7 +83,7 @@ Fallow currently reads issue toggles from LSP initialization options:
 }
 ```
 
-`issueTypes` uses Fallow config keys, which are plural for many rules. To give
+`rules` uses the rule names of the Fallow config, such as `unused-export`. To give
 the whole team the same quieter editor baseline, commit exact LSP diagnostic
 codes in `.zed/settings.json` instead:
 
@@ -104,9 +104,8 @@ codes in `.zed/settings.json` instead:
 }
 ```
 
-Diagnostic codes are singular where shown above. The security codes are
-exactly `security-sink` and `security-client-server-leak`. A mute affects only
-editor diagnostics; CLI, audit, and CI output remain unchanged. After changing
+Mute individual security codes such as `sql-injection` and `client-server-leak`.
+A mute affects only editor diagnostics. After changing
 an initialization option, run `editor: restart language server` from Zed's
 command palette.
 
@@ -163,22 +162,22 @@ from the editor menu. It does not run or render the complete Health report.
 
 ### Security candidate diagnostics
 
-Security candidates are deliberately opt-in. Enable either or both project
-rules in `.fallowrc.json`:
+Enable security diagnostics for individual codes or groups in `.fallowrc.json`.
+This example enables both groups.
 
 ```json
 {
   "rules": {
-    "security-sink": "warn",
-    "security-client-server-leak": "warn"
+    "security-sinks": "warn",
+    "server-leaks": "warn"
   }
 }
 ```
 
-The LSP reuses this project configuration and publishes matching candidates as
-information diagnostics. Setting the same keys to `true` under `issueTypes`
-does not enable rules that remain `off` in the Fallow config. Candidates are
-items to verify, not confirmed vulnerabilities.
+The LSP publishes matching candidates as information diagnostics. To enable
+`hardcoded-secret` or `secret-to-network`, set the individual code to `warn`
+or `error` in the project config. An editor setting cannot enable a rule
+that the project disables.
 
 ## Full Health and Security reports
 
@@ -189,12 +188,12 @@ project root, for example in Zed's terminal:
 ```bash
 npm install --save-dev fallow
 npx fallow health
-npx fallow security --fail-on-issues
+npx fallow security --fail-on-findings
 ```
 
 For these commands, exit code `0` is a successful clean run, `1` is a
 successful run with findings, and `2` is a configuration, input, or execution
-error. Without `--fail-on-issues`, `fallow security` remains advisory and can
+error. Without `--fail-on-findings`, `fallow security` remains advisory and can
 exit `0` with candidates.
 
 The current Zed extension API does not provide contribution points for a

@@ -38,7 +38,7 @@ pub(super) fn generate_jsonc(result: &MigrationResult, has_local_schema: bool) -
         "ignoreExportsUsedInFile",
         "audit",
         "rules",
-        "duplicates",
+        "duplication",
     ];
     entries.sort_by_key(|(k, _)| {
         key_order
@@ -52,11 +52,9 @@ pub(super) fn generate_jsonc(result: &MigrationResult, has_local_schema: bool) -
         let is_last = i == total - 1;
         let serialized = serde_json::to_string_pretty(value).unwrap_or_default();
         let indented = indent_json_value(&serialized, 2);
-        if is_last {
-            let _ = writeln!(output, "  \"{key}\": {indented}");
-        } else {
-            let _ = writeln!(output, "  \"{key}\": {indented},");
-        }
+        let key = serde_json::Value::String((*key).clone());
+        let comma = if is_last { "" } else { "," };
+        let _ = writeln!(output, "  {key}: {indented}{comma}");
     }
 
     output.push_str("}\n");

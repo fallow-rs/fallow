@@ -167,7 +167,7 @@ fn join(gates: &[&GateLine]) -> String {
 /// Informational on purpose. Whether a tripped gate should fail the build is
 /// the consumer's decision, not this renderer's: `enforced` describes the
 /// CLI's own exit code, and the GitHub Action deliberately does not pass
-/// `--fail-on-issues` to the CLI, so the action can fail a job on a gate that
+/// `--fail-on-findings` to the CLI, so the action can fail a job on a gate that
 /// the CLI did not enforce. The line therefore says only what each gate
 /// concluded, never whether it fails the run; the job status says that.
 pub fn summary_line(envelope: &Value) -> Option<String> {
@@ -200,7 +200,11 @@ pub fn summary_line(envelope: &Value) -> Option<String> {
 /// `error` severity. An unenforced gate of another kind, for example a stale
 /// baseline, leaves the verdict at "Review needed", as in the comment.
 pub fn verdict_gate_failed(envelope: &Value) -> bool {
-    const FINDINGS_GATES: [&str; 2] = ["error-severity-findings", "health-findings"];
+    const FINDINGS_GATES: [&str; 3] = [
+        "error-severity-findings",
+        "health-findings",
+        "duplication-findings",
+    ];
     envelope
         .get("gate_outcomes")
         .and_then(Value::as_object)
@@ -232,7 +236,7 @@ const GATES_WITH_OWN_LINE: [&str; 5] = [
 /// `--quiet` show no report, so without this line a CI log shows exit 1 and no
 /// cause.
 ///
-/// `fail_on_issues` is true under `--fail-on-issues` and `--ci`. Those flags
+/// `fail_on_findings` is true under `--fail-on-findings` and `--ci`. Those flags
 /// promote a `warn` rule to `error`, so the line then names the flag instead of
 /// the advice to set a rule to `warn`.
 ///
@@ -242,7 +246,7 @@ const GATES_WITH_OWN_LINE: [&str; 5] = [
 pub fn exit_reason_line(
     gates: Option<&fallow_output::GateOutcomes>,
     code: u8,
-    fail_on_issues: bool,
+    fail_on_findings: bool,
     own_lines: &[fallow_output::GateName],
 ) -> Option<String> {
     if code == 0 {
@@ -265,10 +269,10 @@ pub fn exit_reason_line(
     let refs: Vec<&GateLine> = failed.iter().collect();
     let noun = if refs.len() == 1 { "gate" } else { "gates" };
     let mut line = format!("Exit code {code}: {noun} {} failed.", join(&refs));
-    if fail_on_issues {
+    if fail_on_findings {
         if failed.iter().any(|gate| exit_hint(&gate.name).is_some()) {
             line.push(' ');
-            line.push_str(FAIL_ON_ISSUES_HINT);
+            line.push_str(FAIL_ON_FINDINGS_HINT);
         }
         return Some(line);
     }
@@ -279,49 +283,8 @@ pub fn exit_reason_line(
     Some(line)
 }
 
-/// The stderr line of a bare machine run that exits 0 although a findings gate
-/// failed, or `None` when no such gate failed.
-///
-/// Without `--fail-on-issues`, bare `fallow` in a machine format publishes the
-/// findings gates with `enforced: false` and exits 0, while `fallow dead-code`
-/// exits 1 on the same findings. Without this line, the exit code looks like a
-/// pass (#3826). `format` is the `--format` spelling, so the line names the
-/// run the way the user typed it.
-pub fn unenforced_gates_line(
-    gates: Option<&fallow_output::GateOutcomes>,
-    format: &str,
-) -> Option<String> {
-    let envelope = serde_json::json!({ "gate_outcomes": gates? });
-    let failed: Vec<GateLine> = read_gate_outcomes(&envelope)
-        .into_iter()
-        .filter(|gate| {
-            gate.status == "fail"
-                && !gate.enforced
-                && crate::gates::FAIL_ON_ISSUES_GATES
-                    .iter()
-                    .any(|name| name.as_str() == gate.name)
-        })
-        .collect();
-    if failed.is_empty() {
-        return None;
-    }
-    let refs: Vec<&GateLine> = failed.iter().collect();
-    let (noun, pronoun) = if refs.len() == 1 {
-        ("gate", "it")
-    } else {
-        ("gates", "them")
-    };
-    Some(format!(
-        "Exit code 0: {noun} {} failed, but bare fallow does not enforce {pronoun} in \
-         --format {format}. To exit 1 on {pronoun}, pass --fail-on-issues.",
-        join(&refs)
-    ))
-}
-
-/// The hint for a findings gate under `--fail-on-issues` or `--ci`. Standard
-/// `warn` rules are promoted to `error`, while advisory `css-*` and component
-/// health rules stay `warn`.
-const FAIL_ON_ISSUES_HINT: &str = "Under --fail-on-issues (also set by --ci), warn rules fail \
+/// The findings gate promotes warnings except for advisory CSS and component rules.
+const FAIL_ON_FINDINGS_HINT: &str = "Under --fail-on-findings (also set by --ci), warn rules fail \
      the run except advisory css-* and component health rules. To report findings without a \
      failure, remove the flag and set the rules to \"warn\".";
 
@@ -329,10 +292,10 @@ const FAIL_ON_ISSUES_HINT: &str = "Under --fail-on-issues (also set by --ci), wa
 fn exit_hint(name: &str) -> Option<&'static str> {
     match name {
         "health-findings" => Some(
-            "To report health findings without a failure, set the complexity-* or css-* rules \
-             to \"warn\", or run `fallow health --report-only`.",
+            "To report health findings without a failure, set the affected rules to \"warn\", \
+             or run `fallow health --report-only`.",
         ),
-        "error-severity-findings" => {
+        "error-severity-findings" | "duplication-findings" => {
             Some("To report a finding type without a failure, set its rule to \"warn\".")
         }
         _ => None,
@@ -355,12 +318,8 @@ pub fn summary_line_for_gates(gates: Option<&fallow_output::GateOutcomes>) -> Op
 /// The same verdict as a GitHub workflow-command annotation, or `None` when the
 /// run armed no gate.
 ///
-/// Always `::notice::`, never `::error::`. The render cannot know whether the
-/// consumer armed the gate through its own inputs, and `audit-verdict` is
-/// always enforced by the CLI while `command: audit` with `fail-on-issues:
-/// false` is a passing reporting job, so an error-level line here paints a red
-/// annotation on a green run. The integration owns the `::error::` and the
-/// failing exit; this line owns the fact.
+/// Use a notice because a failed verdict can be advisory. The integration
+/// reports an error when an enforced gate fails.
 pub fn annotation_line(envelope: &Value) -> Option<String> {
     let line = summary_line(envelope)?;
     Some(format!("::notice::Fallow: {line}"))
@@ -461,6 +420,7 @@ fn known_gate_label(name: &str) -> Option<&'static str> {
         "type-aware-require" => "Type-aware completeness",
         "type-aware-fallback" => "Type-aware sidecar not found",
         "parse-error" => "Parse errors",
+        "empty-analysis" => "No source files",
         "mutation-min-score" => "Mutation score",
         "mutation-min-coverage" => "Mutation coverage",
         "guardrail-weakening" => "Guardrail weakening",
@@ -522,7 +482,7 @@ mod tests {
 
     /// The render never escalates. `enforced` is the CLI's statement about its
     /// own exit code, and the integrations deliberately do not pass
-    /// `--fail-on-issues` to the CLI, so an error-level annotation here would
+    /// `--fail-on-findings` to the CLI, so an error-level annotation here would
     /// paint a red line on a job the repository configured to pass.
     #[test]
     fn a_file_judging_gate_names_each_file_and_caps_the_list() {
@@ -1010,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn under_fail_on_issues_the_exit_reason_names_the_flag_not_the_warn_advice() {
+    fn under_fail_on_findings_the_exit_reason_names_the_flag_not_the_warn_advice() {
         use fallow_output::{GateName, GateOutcome, GateStatus};
         let gates = typed_gates(&[
             (
@@ -1023,10 +983,10 @@ mod tests {
             ),
         ]);
         let line = exit_reason_line(Some(&gates), 1, true, &[]).expect("two gates failed");
-        assert!(line.contains("--fail-on-issues"), "{line}");
+        assert!(line.contains("--fail-on-findings"), "{line}");
         assert!(!line.contains("set its rule"), "{line}");
         assert!(!line.contains("--report-only"), "{line}");
-        assert_eq!(line.matches("--fail-on-issues").count(), 1, "{line}");
+        assert_eq!(line.matches("--fail-on-findings").count(), 1, "{line}");
         assert!(line.contains("remove the flag"), "{line}");
     }
 
@@ -1059,53 +1019,5 @@ mod tests {
         assert!(
             exit_reason_line(Some(&only_regression), 1, false, &[GateName::Regression]).is_none()
         );
-    }
-
-    #[test]
-    fn the_unenforced_line_names_only_failing_findings_gates_that_are_not_enforced() {
-        use fallow_output::{GateName, GateOutcome, GateStatus};
-        let gates = typed_gates(&[
-            (
-                GateName::ErrorSeverityFindings,
-                crate::gates::error_severity_outcome(2, false),
-            ),
-            (
-                GateName::HealthFindings,
-                crate::gates::health_findings_outcome(0, false),
-            ),
-            (
-                GateName::StaleBaseline,
-                GateOutcome::measured(GateStatus::Fail, false, 1.0, 0.0),
-            ),
-        ]);
-        assert_eq!(
-            unenforced_gates_line(Some(&gates), "sarif").as_deref(),
-            Some(
-                "Exit code 0: gate error-severity-findings (2 at or above error) failed, but \
-                 bare fallow does not enforce it in --format sarif. To exit 1 on it, pass \
-                 --fail-on-issues."
-            )
-        );
-
-        let both = typed_gates(&[
-            (
-                GateName::ErrorSeverityFindings,
-                crate::gates::error_severity_outcome(2, false),
-            ),
-            (
-                GateName::HealthFindings,
-                crate::gates::health_findings_outcome(3, false),
-            ),
-        ]);
-        let line = unenforced_gates_line(Some(&both), "json").expect("two gates failed");
-        assert!(line.contains("gates error-severity-findings"), "{line}");
-        assert!(line.contains("enforce them"), "{line}");
-
-        let enforced = typed_gates(&[(
-            GateName::ErrorSeverityFindings,
-            crate::gates::error_severity_outcome(2, true),
-        )]);
-        assert!(unenforced_gates_line(Some(&enforced), "json").is_none());
-        assert!(unenforced_gates_line(None, "json").is_none());
     }
 }

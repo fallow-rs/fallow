@@ -2,7 +2,7 @@
 
 #![expect(clippy::expect_used, reason = "tests use expect for fixture setup")]
 
-use crate::common::{parse_json, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{parse_analysis, run_fallow_raw_with_type_aware_sidecar};
 
 #[test]
 fn production_semantics_cannot_credit_excluded_test_consumers() {
@@ -48,9 +48,9 @@ fn production_semantics_cannot_credit_excluded_test_consumers() {
                 "--root",
                 &root_arg,
                 "--type-aware",
-                "--unused-exports",
-                "--unused-types",
-                "--unused-class-members",
+                "--only-rules=unused-export",
+                "--only-rules=unused-type",
+                "--only-rules=unused-class-member",
                 "--format",
                 "json",
                 "--quiet",
@@ -63,7 +63,7 @@ fn production_semantics_cannot_credit_excluded_test_consumers() {
             }
             let output = run_fallow_raw_with_type_aware_sidecar(&args);
             assert_ne!(output.code, 2, "{}", output.stderr);
-            let json = parse_json(&output);
+            let json = parse_analysis(&output);
             assert_eq!(json["_meta"]["type_aware"]["executed"], true);
             assert_findings(&json, true);
         }
@@ -74,16 +74,16 @@ fn production_semantics_cannot_credit_excluded_test_consumers() {
         "--root",
         &root_arg,
         "--type-aware",
-        "--unused-exports",
-        "--unused-types",
-        "--unused-class-members",
+        "--only-rules=unused-export",
+        "--only-rules=unused-type",
+        "--only-rules=unused-class-member",
         "--format",
         "json",
         "--quiet",
         "--no-cache",
     ]);
     assert_ne!(output.code, 2, "{}", output.stderr);
-    assert_findings(&parse_json(&output), false);
+    assert_findings(&parse_analysis(&output), false);
 }
 
 fn assert_findings(json: &serde_json::Value, excluded: bool) {

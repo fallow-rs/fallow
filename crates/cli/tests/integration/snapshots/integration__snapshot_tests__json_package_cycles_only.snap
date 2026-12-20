@@ -4,12 +4,13 @@ expression: redact_version(&json_str)
 ---
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
-  "total_issues": 2,
+  "total_findings": 2,
   "summary": {
-    "total_issues": 2,
+    "total_findings": 2,
     "unused_files": 0,
     "unused_exports": 0,
     "unused_types": 0,
@@ -58,59 +59,22 @@ expression: redact_version(&json_str)
     "mixed_client_server_barrels": 0,
     "misplaced_directives": 0,
     "route_collisions": 0,
-    "dynamic_segment_name_conflicts": 0
+    "dynamic_segment_name_conflicts": 0,
+    "by_rule": {
+      "package-cycle": 2
+    }
   },
-  "unused_files": [],
-  "unused_exports": [],
-  "unused_types": [],
-  "private_type_leaks": [],
-  "deprecated_exports_in_use": [],
-  "unused_dependencies": [],
-  "unused_dev_dependencies": [],
-  "unused_optional_dependencies": [],
-  "unused_enum_members": [],
-  "unused_class_members": [],
-  "unresolved_imports": [],
-  "unlisted_dependencies": [],
-  "unlisted_binaries": [],
-  "duplicate_exports": [],
-  "type_only_dependencies": [],
-  "test_only_dependencies": [],
-  "dev_dependencies_in_production": [],
-  "circular_dependencies": [],
-  "re_export_cycles": [],
-  "package_cycles": [
+  "exit_code": 0,
+  "findings": [
     {
-      "packages": [
-        "@repro/a",
-        "@repro/b"
-      ],
-      "package_roots": [
-        "packages/a",
-        "packages/b"
-      ],
-      "length": 2,
-      "edges": [
-        {
-          "from_package": "@repro/a",
-          "to_package": "@repro/b",
-          "path": "packages/a/src/x.ts",
-          "target_path": "packages/b/src/y.ts",
-          "line": 1,
-          "col": 9,
-          "type_only": false
-        },
-        {
-          "from_package": "@repro/b",
-          "to_package": "@repro/a",
-          "path": "packages/b/src/z.ts",
-          "target_path": "packages/a/src/w.ts",
-          "line": 1,
-          "col": 14,
-          "type_only": true
-        }
-      ],
-      "group_truncated": false,
+      "rule": "package-cycle",
+      "finding_id": "f1:package-cycle:c2de12f8235b8623",
+      "severity": "warn",
+      "location": {
+        "path": "packages/a/src/x.ts",
+        "line": 1,
+        "col": 9
+      },
       "actions": [
         {
           "type": "refactor-cycle",
@@ -124,39 +88,49 @@ expression: redact_version(&json_str)
           "description": "Suppress with an inline comment above the import. The cycle is gone when every import on one hop is suppressed",
           "comment": "// fallow-ignore-next-line package-cycle"
         }
-      ]
+      ],
+      "details": {
+        "packages": [
+          "@repro/a",
+          "@repro/b"
+        ],
+        "package_roots": [
+          "packages/a",
+          "packages/b"
+        ],
+        "length": 2,
+        "edges": [
+          {
+            "from_package": "@repro/a",
+            "to_package": "@repro/b",
+            "path": "packages/a/src/x.ts",
+            "target_path": "packages/b/src/y.ts",
+            "line": 1,
+            "col": 9,
+            "type_only": false
+          },
+          {
+            "from_package": "@repro/b",
+            "to_package": "@repro/a",
+            "path": "packages/b/src/z.ts",
+            "target_path": "packages/a/src/w.ts",
+            "line": 1,
+            "col": 14,
+            "type_only": true
+          }
+        ],
+        "group_truncated": false
+      }
     },
     {
-      "packages": [
-        "@repro/a",
-        "example (examples/one)"
-      ],
-      "package_roots": [
-        "packages/a",
-        "examples/one"
-      ],
-      "length": 2,
-      "edges": [
-        {
-          "from_package": "@repro/a",
-          "to_package": "example (examples/one)",
-          "path": "packages/a/src/demo.ts",
-          "target_path": "examples/one/src/main.ts",
-          "line": 2,
-          "col": 0,
-          "type_only": false
-        },
-        {
-          "from_package": "example (examples/one)",
-          "to_package": "@repro/a",
-          "path": "examples/one/src/main.ts",
-          "target_path": "packages/a/src/w.ts",
-          "line": 1,
-          "col": 0,
-          "type_only": false
-        }
-      ],
-      "group_truncated": true,
+      "rule": "package-cycle",
+      "finding_id": "f1:package-cycle:d6120af5f3849ca0",
+      "severity": "warn",
+      "location": {
+        "path": "packages/a/src/demo.ts",
+        "line": 2,
+        "col": 0
+      },
       "actions": [
         {
           "type": "refactor-cycle",
@@ -170,22 +144,43 @@ expression: redact_version(&json_str)
           "description": "Suppress with an inline comment above the import. The cycle is gone when every import on one hop is suppressed",
           "comment": "// fallow-ignore-next-line package-cycle"
         }
-      ]
+      ],
+      "details": {
+        "packages": [
+          "@repro/a",
+          "example (examples/one)"
+        ],
+        "package_roots": [
+          "packages/a",
+          "examples/one"
+        ],
+        "length": 2,
+        "edges": [
+          {
+            "from_package": "@repro/a",
+            "to_package": "example (examples/one)",
+            "path": "packages/a/src/demo.ts",
+            "target_path": "examples/one/src/main.ts",
+            "line": 2,
+            "col": 0,
+            "type_only": false
+          },
+          {
+            "from_package": "example (examples/one)",
+            "to_package": "@repro/a",
+            "path": "examples/one/src/main.ts",
+            "target_path": "packages/a/src/w.ts",
+            "line": 1,
+            "col": 0,
+            "type_only": false
+          }
+        ],
+        "group_truncated": true
+      }
     }
   ],
-  "boundary_violations": [],
-  "boundary_coverage_violations": [],
-  "boundary_call_violations": [],
-  "policy_violations": [],
-  "stale_suppressions": [],
-  "unused_catalog_entries": [],
-  "empty_catalog_groups": [],
-  "unresolved_catalog_references": [],
-  "unused_dependency_overrides": [],
-  "misconfigured_dependency_overrides": [],
-  "invalid_client_exports": [],
-  "mixed_client_server_barrels": [],
-  "misplaced_directives": [],
-  "route_collisions": [],
-  "dynamic_segment_name_conflicts": []
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

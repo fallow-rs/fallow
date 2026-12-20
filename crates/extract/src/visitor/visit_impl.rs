@@ -1,5 +1,6 @@
 //! `Visit` trait implementation for `ModuleInfoExtractor`.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_ast_visit::walk;
@@ -227,17 +228,23 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_top_level_runtime_statement(program);
         self.record_program_directives(program);
         self.record_html_tag_provenance(program);
-        self.is_module_file = program_has_module_syntax(program);
-        self.declaration_scope = program_declaration_scope(program, self.is_module_file);
+        self.flags = self.flags.with_value(
+            VisitorFlags::IS_MODULE_FILE,
+            program_has_module_syntax(program),
+        );
+        self.declaration_scope =
+            program_declaration_scope(program, self.flags.contains(VisitorFlags::IS_MODULE_FILE));
         self.record_triple_slash_references(program);
-        self.capture_subclass_provenance = program.body.iter().any(|statement| match statement {
+        self.flags = self.flags.with_value(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE, program.body.iter().any(|statement| match statement {
             Statement::ClassDeclaration(class) => class.heritage.is_some(),
             Statement::ExportDeclaration(export) => matches!(&export.declaration, Declaration::ClassDeclaration(class) if class.heritage.is_some()),
             _ => false,
-        });
-        self.capture_factory_properties =
+        }));
+        self.flags = self.flags.with_value(
+            VisitorFlags::CAPTURE_FACTORY_PROPERTIES,
             visit_factory_properties::program_has_object_factory(program)
-                || visit_factory_properties::program_has_captured_callback(program);
+                || visit_factory_properties::program_has_captured_callback(program),
+        );
         self.prepare_factory_property_imports(program);
         self.record_program_namespace_import_locals(program);
         self.record_program_module_require_names(program);
@@ -756,7 +763,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if is_namespace {
             self.namespace_depth -= 1;
             if let Some(ns_export) = self.exports.last_mut() {
-                ns_export.members = std::mem::take(&mut self.pending_namespace_members);
+                ns_export.set_members(std::mem::take(&mut self.pending_namespace_members));
             }
         }
     }
@@ -794,30 +801,26 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.ambient_module_depth > 0 {
             let source = &decl.source;
             if decl.specifiers.is_empty() {
-                self.imports.push(ImportInfo {
-                    source: source.value.text().into_owned(),
-                    imported_name: ImportedName::SideEffect,
-                    local_name: String::new(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: decl.span,
-                    source_span: source.span,
-                    statement_span: decl.span,
-                });
+                self.push_import(
+                    ImportInfo::new(
+                        source.value.text().into_owned(),
+                        ImportedName::SideEffect,
+                        String::new(),
+                    )
+                    .with_spans(decl.span, source.span, decl.span)
+                    .with_type_only(true),
+                );
             } else {
                 for spec in &decl.specifiers {
-                    self.imports.push(ImportInfo {
-                        source: source.value.text().into_owned(),
-                        imported_name: ImportedName::Named(spec.local.name().to_string()),
-                        local_name: String::new(),
-                        is_type_only: true,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: spec.span,
-                        source_span: source.span,
-                        statement_span: decl.span,
-                    });
+                    self.push_import(
+                        ImportInfo::new(
+                            source.value.text().into_owned(),
+                            ImportedName::Named(spec.local.name().to_string()),
+                            String::new(),
+                        )
+                        .with_spans(spec.span, source.span, decl.span)
+                        .with_type_only(true),
+                    );
                 }
             }
             walk::walk_export_from_declaration(self, decl);
@@ -828,17 +831,15 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // `import {} from './x'`. Without an import record no edge reaches
         // the file, and it is reported as unused (issue #6695).
         if decl.specifiers.is_empty() {
-            self.imports.push(ImportInfo {
-                source: decl.source.value.text().into_owned(),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: decl.export_kind.is_type(),
-                is_type_only_star: false,
-                from_style: false,
-                span: decl.span,
-                source_span: decl.source.span,
-                statement_span: decl.span,
-            });
+            self.push_import(
+                ImportInfo::new(
+                    decl.source.value.text().into_owned(),
+                    ImportedName::SideEffect,
+                    String::new(),
+                )
+                .with_spans(decl.span, decl.source.span, decl.span)
+                .with_type_only(decl.export_kind.is_type()),
+            );
         }
         self.record_export_re_exports(decl, decl.export_kind.is_type());
         walk::walk_export_from_declaration(self, decl);
@@ -922,18 +923,14 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             decl.declaration,
             ExportDefaultDeclarationKind::TSInterfaceDeclaration(_)
         );
-        self.exports.push(ExportInfo {
-            name: ExportName::Default,
-            local_name,
-            is_type_only,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: decl.span,
-            members,
-            super_class,
-            deprecated: false,
-            deprecated_reason: None,
+        self.exports.push({
+            let mut export_info = ExportInfo::new(ExportName::Default, is_type_only, decl.span)
+                .with_local_name(local_name);
+            export_info.set_members(members);
+            if let Some(value) = super_class {
+                export_info.set_super_class(value);
+            }
+            export_info
         });
 
         walk::walk_export_default_declaration(self, decl);
@@ -1028,29 +1025,19 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         if self.ambient_module_depth > 0 {
             let source = decl.source.value.text().into_owned();
             let is_type_only_star = decl.export_kind.is_type();
-            self.imports.push(ImportInfo {
-                source: source.clone(),
-                imported_name: ImportedName::Namespace,
-                local_name: String::new(),
-                is_type_only: true,
-                is_type_only_star,
-                from_style: false,
-                span: decl.span,
-                source_span: decl.source.span,
-                statement_span: decl.span,
-            });
+            self.push_import(
+                ImportInfo::new(source.clone(), ImportedName::Namespace, String::new())
+                    .with_spans(decl.span, decl.source.span, decl.span)
+                    .with_type_only(true)
+                    .with_type_only_star(is_type_only_star),
+            );
             if decl.exported.is_some() {
-                self.imports.push(ImportInfo {
-                    source,
-                    imported_name: ImportedName::Default,
-                    local_name: String::new(),
-                    is_type_only: true,
-                    is_type_only_star,
-                    from_style: false,
-                    span: decl.span,
-                    source_span: decl.source.span,
-                    statement_span: decl.span,
-                });
+                self.push_import(
+                    ImportInfo::new(source, ImportedName::Default, String::new())
+                        .with_spans(decl.span, decl.source.span, decl.span)
+                        .with_type_only(true)
+                        .with_type_only_star(is_type_only_star),
+                );
             }
             walk::walk_export_all_declaration(self, decl);
             return;
@@ -1084,7 +1071,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // of a component body (Vue `<script setup>`, Svelte instance script,
         // Astro frontmatter) is a function after compilation, so it is lazy.
         if self.function_depth == 0
-            && !self.top_level_is_component_body
+            && !self
+                .flags
+                .contains(VisitorFlags::TOP_LEVEL_IS_COMPONENT_BODY)
             && let Expression::ImportExpression(import_expr) = expr.argument.without_parentheses()
             && import_expr.phase.is_none()
         {
@@ -1307,8 +1296,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         for quasi in &tpl.quasis {
             self.record_bin_path_references(quasi.value.raw.as_str());
         }
-        let suppress = self.in_tagged_template_quasi;
-        self.in_tagged_template_quasi = false;
+        let suppress = self.flags.contains(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
+        self.flags = self.flags.without(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
         if !suppress {
             for interpolation in &tpl.expressions {
                 self.record_string_coercion_to_string(interpolation);
@@ -1363,17 +1352,11 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             |q| ImportedName::Named(ts_import_type_qualifier_root(q).to_string()),
         );
 
-        self.imports.push(ImportInfo {
-            source,
-            imported_name,
-            local_name: String::new(),
-            is_type_only: true,
-            is_type_only_star: false,
-            from_style: false,
-            span: node.span,
-            source_span,
-            statement_span: oxc_span::Span::default(),
-        });
+        self.push_import(
+            ImportInfo::new(source, imported_name, String::new())
+                .with_spans(node.span, source_span, oxc_span::Span::default())
+                .with_type_only(true),
+        );
 
         walk::walk_ts_import_type(self, node);
     }
@@ -1775,7 +1758,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_worker_env_bodies(class);
         self.record_decorator_metadata(class);
 
-        if let Some(meta) = extract_angular_component_metadata(class).filter(|_| !self.sfc_script) {
+        if let Some(meta) = extract_angular_component_metadata(class)
+            .filter(|_| !self.flags.contains(VisitorFlags::SFC_SCRIPT))
+        {
             self.record_angular_selector(class, &meta);
             self.record_angular_component_field_array_types(class);
             self.record_angular_template_assets(&meta);
@@ -1895,10 +1880,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             }
         }
         self.capture_tagged_template_sink(expr);
-        let prev_tagged = self.in_tagged_template_quasi;
-        self.in_tagged_template_quasi = true;
+        let prev_tagged = self.flags.contains(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
+        self.flags = self.flags.with(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI);
         walk::walk_tagged_template_expression(self, expr);
-        self.in_tagged_template_quasi = prev_tagged;
+        self.flags = self
+            .flags
+            .with_value(VisitorFlags::IN_TAGGED_TEMPLATE_QUASI, prev_tagged);
     }
 
     fn visit_jsx_attribute(&mut self, attr: &oxc_ast::ast::JSXAttribute<'a>) {
@@ -1912,12 +1899,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
-        self.has_jsx = true;
+        self.flags = self.flags.with(VisitorFlags::HAS_JSX);
         walk::walk_jsx_fragment(self, fragment);
     }
 
     fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
-        self.has_jsx = true;
+        self.flags = self.flags.with(VisitorFlags::HAS_JSX);
         // Record a render edge for a component tag (capitalized or
         // member-expression) plus the passed attribute names + spread presence.
         // Lowercase host elements are skipped for render purposes. No-op on

@@ -25,6 +25,8 @@ pub enum PermutationSite {
     Dotdirs = 3,
     /// Workspaces that the workspace discovery collected.
     Workspaces = 4,
+    /// Package directories that no workspace pattern declares, before the sort.
+    UndeclaredWorkspaces = 5,
 }
 
 /// Permute `items` when the hook is on. Otherwise do nothing.

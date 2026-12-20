@@ -79,7 +79,7 @@ pub fn find_unused_component_outputs(
         collect_module_unused_component_outputs(&ctx, node, module, &mut findings);
     }
 
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))
@@ -199,7 +199,7 @@ fn external_template_modules<'a>(
     let Some(component) = modules_by_id.get(&from) else {
         return Vec::new();
     };
-    if !component.has_angular_component_template_url {
+    if !component.has_angular_component_template_url() {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -223,7 +223,7 @@ fn external_template_modules<'a>(
 /// module. Conservative: any exported class with a `super_class`, or any
 /// `class_heritage` entry with a `super_class`, abstains the whole component.
 fn component_has_extends(module: &ModuleInfo) -> bool {
-    module.exports.iter().any(|e| e.super_class.is_some())
+    module.exports.iter().any(|e| e.super_class().is_some())
         || module
             .class_heritage
             .iter()

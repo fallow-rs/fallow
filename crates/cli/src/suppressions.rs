@@ -1,4 +1,4 @@
-//! `fallow suppressions` subcommand: read-only suppression inventory.
+//! `fallow project suppressions` subcommand: read-only suppression inventory.
 //!
 //! Lists every `fallow-ignore-next-line` / `fallow-ignore-file` marker present
 //! in analyzed files, grouped per file with line, kind, level, and reason,
@@ -6,21 +6,21 @@
 //! a detector: exits 0 on normal inventory output, and exits 2 on invalid
 //! input or when `--type-aware-require complete` fails.
 
+use fallow_engine::programmatic::{self, SuppressionScope, SuppressionsError};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fallow_config::{OutputFormat, ResolvedConfig, Severity};
+use fallow_config::{OutputFormat, ResolvedConfig};
 use fallow_output::{
     SuppressionInventoryFile, SuppressionInventoryLevel, SuppressionInventoryOutput,
-    SuppressionInventoryOutputInput, build_suppression_inventory_output,
     serialize_suppression_inventory_json_output,
 };
-use fallow_types::results::{ActiveSuppression, AnalysisResults};
+use fallow_types::results::AnalysisResults;
 
 use crate::error::emit_input_error;
 
-/// Options for the `fallow suppressions` subcommand.
+/// Options for the `fallow project suppressions` subcommand.
 pub struct SuppressionsOptions<'a> {
     pub root: &'a Path,
     pub output: OutputFormat,
@@ -41,7 +41,7 @@ pub struct SuppressionsOptions<'a> {
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
 }
 
-/// Dispatch `fallow suppressions` from the parsed CLI context.
+/// Dispatch `fallow project suppressions` from the parsed CLI context.
 pub fn run_from_dispatch(dispatch: &crate::DispatchContext<'_>, file: &[PathBuf]) -> ExitCode {
     let pending = match dispatch.begin_run() {
         Ok(pending) => pending,
@@ -64,7 +64,7 @@ pub fn run_from_dispatch(dispatch: &crate::DispatchContext<'_>, file: &[PathBuf]
     })
 }
 
-/// Run the `fallow suppressions` subcommand. Read-only inventory: exits 0
+/// Run the `fallow project suppressions` subcommand. Read-only inventory: exits 0
 /// whenever the analysis itself succeeds, regardless of what it lists.
 pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
     let start = Instant::now();
@@ -84,7 +84,7 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
             config_override: None,
             projects: opts.type_aware_projects,
             require: opts.type_aware_require,
-            issue_filters_active: false,
+            finding_filters_active: false,
         },
         &mut config,
     ) {
@@ -94,38 +94,33 @@ pub fn run_suppressions(opts: &SuppressionsOptions<'_>) -> ExitCode {
         Ok(session) => session,
         Err(err) => return emit_input_error(&format!("Analysis error: {err}"), opts.output),
     };
-    // The dead-code execute path is what populates `active_suppressions` and
-    // `stale_suppressions`; presence capture is uniform across all suppression
-    // kinds (complexity and code-duplication markers included).
-    let mut results = match session.analyze_dead_code_with_artifacts(false, false) {
-        Ok(artifacts) => artifacts.results,
-        Err(err) => return emit_input_error(&format!("Analysis error: {err}"), opts.output),
+    let scope = match suppression_scope(opts, session.config()) {
+        Ok(scope) => scope,
+        Err(code) => return code,
     };
-
-    let mut active = std::mem::take(&mut results.active_suppressions);
-    if let Err(code) = apply_suppression_scopes(&mut active, opts, session.config()) {
-        return code;
-    }
-    let stale_unchecked_kinds =
-        match refine_suppressed_staleness(&mut config, &mut results, &active, opts) {
-            Ok(kinds) => kinds,
-            Err(code) => return code,
-        };
     crate::requests::measure_changed_since_scope(session.files());
-    crate::telemetry::note_result_count(active.len());
-
-    let output = build_suppression_inventory_output(SuppressionInventoryOutputInput {
-        active: &active,
-        // The stale join keys on the scoped active set, so the raw run-level
-        // findings are safe to pass unscoped.
-        stale: &results.stale_suppressions,
-        root: &session.config().root,
-        // The `changed-since` channel only: `init_cli_diff_filter` runs before
-        // dispatch for every command, so the broader reader would publish an
-        // applied `diff-filter` this command never consulted.
+    let request = programmatic::SuppressionsOptions {
+        session: &session,
+        scope,
         request_outcomes: crate::requests::changed_since_request_outcomes(),
-        stale_unchecked_kinds,
-    });
+    };
+    let output = match programmatic::suppressions::run_suppressions(request, |results| {
+        refine_suppressed_staleness(&mut config, results, opts)
+    }) {
+        Ok(output) => output,
+        Err(SuppressionsError::Analysis(error)) => {
+            return emit_input_error(&format!("Analysis error: {error}"), opts.output);
+        }
+        Err(SuppressionsError::Refinement(code)) => return code,
+        Err(SuppressionsError::Incomplete(unchecked)) => {
+            return crate::error::emit_input_error_with_style(
+                &SuppressionsError::<std::convert::Infallible>::Incomplete(unchecked).to_string(),
+                opts.output,
+                opts.json_style,
+            );
+        }
+    };
+    crate::run_facts::observe(|facts| facts.note_result_count(output.summary.total));
 
     let elapsed = start.elapsed();
     match opts.output {
@@ -142,7 +137,7 @@ fn validate_suppressions_output(output: OutputFormat) -> Result<(), ExitCode> {
         Ok(())
     } else {
         Err(emit_input_error(
-            "fallow suppressions supports --format human or json only.",
+            "fallow project suppressions supports --format human or json only.",
             output,
         ))
     }
@@ -154,52 +149,18 @@ fn load_suppressions_config<'a>(
     crate::cli_production::dead_code_config(opts.run)
 }
 
-/// Refine scoped suppressed refinable candidates via the type-aware companion
-/// when `typeAware.enabled` is active, returning any candidate kinds whose
-/// type-aware staleness could not be verified (degradation, capacity, or
-/// unresolved project/symbol).
-///
-/// When `typeAware.require` is `complete` and any suppressed group remains
-/// unchecked after refinement, emits a completeness error and returns exit
-/// code 2.
 fn refine_suppressed_staleness(
     config: &mut ResolvedConfig,
     results: &mut AnalysisResults,
-    active: &[ActiveSuppression],
     opts: &SuppressionsOptions<'_>,
-) -> Result<Vec<String>, ExitCode> {
-    if !config.type_aware.enabled || results.suppressed_semantic_groups.is_empty() {
-        return Ok(Vec::new());
-    }
-    let scoped_markers: rustc_hash::FxHashSet<(&Path, u32)> = active
-        .iter()
-        .map(|s| (s.path.as_path(), s.comment_line))
-        .collect();
-    results.suppressed_semantic_groups.retain(|group| {
-        scoped_markers.contains(&(group.stale_entry.path.as_path(), group.stale_entry.line))
-            && config
-                .resolve_rules_for_path(&group.stale_entry.path)
-                .stale_suppressions
-                != Severity::Off
-    });
-    if results.suppressed_semantic_groups.is_empty() {
-        return Ok(Vec::new());
-    }
-    // `fallow suppressions` reports only the suppression inventory, so drop
-    // unsuppressed candidates before refinement to dedicate the full query
-    // budget to scoped suppressed markers.
-    results.unused_class_members.clear();
-    results.unused_exports.clear();
-    results.unused_types.clear();
-    results.test_only_exports.clear();
-
+) -> Result<(), ExitCode> {
     let type_aware_projects: Vec<PathBuf> = config
         .type_aware
         .projects
         .iter()
         .map(PathBuf::from)
         .collect();
-    if let Err(error) = fallow_api::refine_type_aware_results_with_config(
+    if let Err(error) = fallow_type_aware::refine_type_aware_results_with_config(
         config,
         results,
         &type_aware_projects,
@@ -211,50 +172,17 @@ fn refine_suppressed_staleness(
         crate::type_aware_degrade::degrade_dead_code(&error, config, opts.quiet, opts.output)?;
     }
 
-    let mut unchecked: Vec<String> = results
-        .suppressed_semantic_groups
-        .iter()
-        .flat_map(|group| {
-            group
-                .candidates
-                .iter()
-                .map(|c| c.issue_kind_kebab().to_owned())
-        })
-        .collect();
-    unchecked.sort_unstable();
-    unchecked.dedup();
-    if config.type_aware.require == fallow_config::TypeAwareRequire::Complete
-        && !unchecked.is_empty()
-    {
-        return Err(crate::error::emit_input_error_with_style(
-            &format!(
-                "Type-aware completeness failed: Fallow could not verify type-aware staleness for: {}. Pass --type-aware-require best-effort to report unchecked kinds instead.",
-                unchecked.join(", ")
-            ),
-            opts.output,
-            opts.json_style,
-        ));
-    }
-    Ok(unchecked)
+    Ok(())
 }
 
-/// Apply `--changed-since`, `--workspace` / `--changed-workspaces`, and
-/// `--file` scoping to the active suppression set, mirroring `fallow flags`.
-fn apply_suppression_scopes(
-    active: &mut Vec<ActiveSuppression>,
+fn suppression_scope(
     opts: &SuppressionsOptions<'_>,
     config: &fallow_config::ResolvedConfig,
-) -> Result<(), ExitCode> {
-    // The recording resolver, for the same reason `fallow flags` uses it: an
-    // unresolvable ref widens this inventory to the whole project, and only the
-    // envelope survives `--quiet` (issue #2734).
-    if let Some(git_ref) = opts.changed_since
-        && let Some(changed) = crate::requests::resolve_changed_since(opts.root, git_ref)
-    {
-        active.retain(|s| changed.contains(&s.path));
-    }
-
-    let ws_scope = crate::check::resolve_workspace_scope(
+) -> Result<SuppressionScope, ExitCode> {
+    let changed = opts
+        .changed_since
+        .and_then(|git_ref| crate::requests::resolve_changed_since(opts.root, git_ref));
+    let workspaces = crate::check::resolve_workspace_scope(
         opts.root,
         opts.workspace,
         opts.changed_workspaces,
@@ -262,24 +190,16 @@ fn apply_suppression_scopes(
         &config.ignore_workspaces,
         opts.output,
     )?;
-    if let Some(ref ws_roots) = ws_scope {
-        active.retain(|s| ws_roots.contains(&s.path));
-    }
-
-    apply_file_scope(active, opts);
-    Ok(())
-}
-
-/// Retain only suppressions in the `--file` selection. Relative paths resolve
-/// against the project root; a missing file warns but never errors.
-fn apply_file_scope(active: &mut Vec<ActiveSuppression>, opts: &SuppressionsOptions<'_>) {
-    if opts.file.is_empty() {
-        return;
-    }
-
-    let resolved_files = crate::path_util::resolve_file_inputs(opts.root, opts.file, opts.quiet);
-    let file_set: rustc_hash::FxHashSet<PathBuf> = resolved_files.into_iter().collect();
-    active.retain(|s| file_set.contains(&s.path));
+    let files = (!opts.file.is_empty()).then(|| {
+        crate::path_util::resolve_file_inputs(opts.root, opts.file, opts.quiet)
+            .into_iter()
+            .collect()
+    });
+    Ok(SuppressionScope {
+        changed,
+        workspaces,
+        files,
+    })
 }
 
 /// Human-facing kind label: blanket markers read as the word "blanket". The
@@ -312,7 +232,7 @@ fn print_file_path(display: &str) {
     }
 }
 
-/// Human-readable output for `fallow suppressions`.
+/// Human-readable output for `fallow project suppressions`.
 fn print_suppressions_human(
     output: &SuppressionInventoryOutput,
     elapsed: std::time::Duration,
@@ -363,8 +283,14 @@ fn print_suppressions_human(
             .iter()
             .map(String::as_str)
             .partition(|kind| {
-                fallow_types::suppress::IssueKind::parse(kind)
-                    .is_some_and(fallow_types::suppress::IssueKind::is_non_core_stale_kind)
+                fallow_types::suppress::Rule::parse(kind)
+                    .is_some_and(fallow_types::suppress::Rule::is_non_core_stale_kind)
+                    || fallow_types::suppress::RuleGroup::parse(kind).is_some_and(|group| {
+                        group
+                            .members()
+                            .iter()
+                            .all(fallow_types::suppress::Rule::is_non_core_stale_kind)
+                    })
             });
         if let Some(note) = format_non_core_unchecked_note(&non_core_unchecked) {
             eprintln!("  {}", note.dimmed());
@@ -390,14 +316,14 @@ fn format_non_core_unchecked_note(kinds: &[&str]) -> Option<String> {
     }
     if kinds == ["code-duplication"] {
         return Some(
-            "The stale count leaves out code-duplication markers: `fallow dupes` checks them."
+            "The stale count leaves out code-duplication markers: `fallow duplication` checks them."
                 .to_owned(),
         );
     }
     let list = kinds.join(", ");
     if kinds.contains(&"code-duplication") {
         Some(format!(
-            "The stale count leaves out unchecked marker kinds: {list} (`fallow dupes` checks code-duplication markers)."
+            "The stale count leaves out unchecked marker kinds: {list} (`fallow duplication` checks code-duplication markers)."
         ))
     } else {
         Some(format!(
@@ -443,7 +369,7 @@ fn inventory_level_tag(entry: &fallow_output::SuppressionInventoryEntry) -> Stri
     }
 }
 
-/// JSON output for `fallow suppressions`.
+/// JSON output for `fallow project suppressions`.
 #[expect(
     clippy::expect_used,
     reason = "suppression inventory JSON output is built from serializable literals"
@@ -461,7 +387,7 @@ fn print_suppressions_json(
     println!(
         "{}",
         json_style
-            .serialize(&value)
+            .serialize_report(value)
             .expect("JSON serialization should not fail")
     );
 }
@@ -531,7 +457,7 @@ mod tests {
     #[test]
     fn file_scope_retains_matching_paths_only() {
         let root = Path::new("/proj");
-        let mut active = vec![supp("/proj/src/a.ts"), supp("/proj/src/b.ts")];
+
         let files = vec![PathBuf::from("src/a.ts")];
         let fixture = fixture_root();
         let opts = SuppressionsOptions {
@@ -540,10 +466,21 @@ mod tests {
             ..suppressions_opts(&fixture, OutputFormat::Json)
         };
 
-        apply_file_scope(&mut active, &opts);
-
-        assert_eq!(active.len(), 1);
-        assert!(active[0].path.ends_with("src/a.ts"));
+        let scope = suppression_scope(
+            &opts,
+            &fallow_config::FallowConfig::default().resolve(
+                root.to_path_buf(),
+                OutputFormat::Json,
+                1,
+                true,
+                true,
+                None,
+            ),
+        )
+        .unwrap();
+        let paths = scope.files.unwrap();
+        assert_eq!(paths.len(), 1);
+        assert!(paths.contains(Path::new("/proj/src/a.ts")));
     }
 
     #[test]
@@ -556,31 +493,19 @@ mod tests {
     fn format_non_core_unchecked_note_covers_duplication_mixed_and_other_kinds() {
         assert_eq!(format_non_core_unchecked_note(&[]), None);
 
-        let dupes_only = format_non_core_unchecked_note(&["code-duplication"])
+        let duplication_only = format_non_core_unchecked_note(&["code-duplication"])
             .expect("duplication-only note should be emitted");
-        assert!(dupes_only.contains("code-duplication"));
-        assert!(dupes_only.contains("`fallow dupes`"));
+        assert!(duplication_only.contains("code-duplication"));
+        assert!(duplication_only.contains("`fallow duplication`"));
 
         let mixed = format_non_core_unchecked_note(&["code-duplication", "unused-dependency"])
             .expect("mixed note should be emitted");
         assert!(mixed.contains("code-duplication, unused-dependency"));
-        assert!(mixed.contains("`fallow dupes`"));
+        assert!(mixed.contains("`fallow duplication`"));
 
         let other_only = format_non_core_unchecked_note(&["complexity", "unused-dependency"])
             .expect("other-only note should be emitted");
         assert!(other_only.contains("complexity, unused-dependency"));
-        assert!(!other_only.contains("`fallow dupes`"));
-    }
-
-    fn supp(path: &str) -> ActiveSuppression {
-        ActiveSuppression {
-            path: PathBuf::from(path),
-            kind: Some("unused-export".to_owned()),
-            is_file_level: false,
-            reason: None,
-            comment_line: 1,
-            range_end_line: None,
-            range_problem: None,
-        }
+        assert!(!other_only.contains("`fallow duplication`"));
     }
 }

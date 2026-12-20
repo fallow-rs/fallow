@@ -1,55 +1,17 @@
 #!/usr/bin/env bash
-# Shared drift guard: every canonical dead-code IssueKind must surface in the
-# tables that are supposed to carry the full dead-code set. A new fallow
-# IssueKind that is not wired into one of those surfaces would otherwise vanish
-# silently from PR/MR output (the class of gap this guard exists to catch). The
-# gated surfaces:
-#
-#   action/jq/filter-changed.jq     (all)   per-changed-file filter + recount
-#   editors/vscode DIAGNOSTIC_CATEGORIES    LSP diagnostic-code catalog
-#
-# The other action/jq files are frozen legacy renderers for fallow before
-# 3.4.2. Those binaries do not emit newer kinds, so this guard does not gate
-# them. The native renderers in crates/cli/src/report/github_{summary,
-# annotations}.rs carry the kind coverage for 3.4.2 and later, and their Rust
-# tests check it.
-#
-# Sourced by both action/tests/run.sh and ci/tests/run.sh. The GitLab suite
-# checks only the helpers, because the GitLab scripts use the typed Rust
-# formats and have no jq surface. Relies on the
-# `pass` / `fail` helpers defined by the sourcing runner, plus `$GUARD_DIR`
-# (the directory containing this script) being set by the caller.
-#
-# Canonical set: the dead-code issue-type ids, result keys, and count policy
-# from `fallow schema` (issue_types[].command == "dead-code"). When the binary
-# is unavailable or too old to expose result metadata, the fallback derives the
-# same row contract from crates/types/src/issue_meta_results.rs `ISSUE_RESULT_META`.
-#
-# Non-dead-code kinds (security-*, code-duplication, complexity, coverage-gaps,
-# feature-flag) are NOT summarised by these dead-code surfaces: they belong to
-# the dupes / health / flags / security surfaces. They have no mapping entry
-# and are reported as deliberate skips rather than failures.
-#
-# Per-surface expectation. Each surface declares whether it SHOULD carry every
-# dead-code kind ("all") or a documented subset. A surface keyed "all" fails
-# the moment any canonical kind is absent. A subset surface lists the kebab ids
-# it is permitted to omit; those ids are skipped (reported, never failed) while
-# every OTHER kind is still gated. This means a brand-new 38th IssueKind that
-# fails to reach a subset surface STILL fails the guard; only the explicitly
-# enumerated, documented omissions are tolerated.
-
+# Check the VS Code diagnostic catalog against the rule table.
 FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="__unset__"
 
 fallow_dead_code_source_rows() {
   local repo_root source_file
   repo_root="$(cd "$GUARD_DIR/../.." && pwd)"
-  source_file="$repo_root/crates/types/src/issue_meta_results.rs"
+  source_file="$repo_root/crates/types/src/finding_meta_results.rs"
   if [ ! -f "$source_file" ]; then
     return 1
   fi
 
   awk '
-    /IssueResultMeta[[:space:]]*\{/ {
+    /FindingResultMeta[[:space:]]*\{/ {
       in_meta = 1
       code = ""
       result_key = ""
@@ -94,56 +56,19 @@ fallow_dead_code_schema_rows() {
     return
   fi
 
-  local repo_root bin rows target_dir
-  repo_root="$(cd "$GUARD_DIR/../.." && pwd)"
-  bin="${FALLOW_BIN:-}"
-  if [ -z "$bin" ]; then
-    # Cargo builds into $CARGO_TARGET_DIR when it is set, and into target/
-    # of the repository when it is not. A relative value is relative to the
-    # repository root, as in scripts/cargo-target.mjs.
-    target_dir="${CARGO_TARGET_DIR:-}"
-    case "$target_dir" in
-      "" | /*) ;;
-      *) target_dir="$repo_root/$target_dir" ;;
-    esac
-    for cand in ${target_dir:+"$target_dir/debug/fallow" "$target_dir/release/fallow"} \
-      "$repo_root/target/debug/fallow" "$repo_root/target/release/fallow"; do
-      if [ -x "$cand" ]; then bin="$cand"; break; fi
-    done
-  fi
-
-  rows=""
-  if [ -n "$bin" ] && [ -x "$bin" ] && command -v jq > /dev/null 2>&1; then
-    rows="$("$bin" schema 2>/dev/null \
-      | jq -r '
-        [.issue_types[] | select(.command == "dead-code")] as $rows
-        | if (($rows | length) > 0 and all($rows[]; has("result_key") and has("counts_in_total") and has("summary_label") and has("summary_docs_anchor"))) then
-            $rows[] | [
-              .id,
-              (.result_key // ""),
-              (.counts_in_total | tostring),
-              (.summary_label // ""),
-              (.summary_docs_anchor // "")
-            ] | @tsv
-          else
-            empty
-          end
-      ' 2>/dev/null)"
-  fi
-
-  if [ -z "$rows" ]; then
-    rows="$(fallow_dead_code_source_rows 2>/dev/null)"
-  fi
-
+  # This guard checks the extension's legacy collection adapter. Only the
+  # internal result metadata names those fields.
+  local rows
+  rows="$(fallow_dead_code_source_rows)" || return 1
   FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE="$rows"
   printf '%s\n' "$rows"
   [ -n "$rows" ]
 }
 
 issuekind_schema_field() {
-  local id="$1" field="$2" rows row_id row_key row_counts row_label row_anchor
+  local id="$1" field="$2" rows row_id row_key row_counts
   rows="$(fallow_dead_code_schema_rows)" || return 1
-  while IFS=$'\t' read -r row_id row_key row_counts row_label row_anchor; do
+  while IFS=$'\t' read -r row_id row_key row_counts; do
     [ -z "$row_id" ] && continue
     if [ "$row_id" != "$id" ]; then
       continue
@@ -151,78 +76,11 @@ issuekind_schema_field() {
     case "$field" in
       result_key) printf '%s\n' "$row_key" ;;
       counts_in_total) printf '%s\n' "$row_counts" ;;
-      summary_label) printf '%s\n' "$row_label" ;;
-      summary_docs_anchor) printf '%s\n' "$row_anchor" ;;
       *) return 1 ;;
     esac
     return 0
   done <<< "$rows"
   return 1
-}
-
-# Legacy kebab-id -> summary-check.jq JSON key fallback used only when
-# `fallow schema` is unavailable. Irregular pluralisation makes mechanical
-# conversion unsafe, so this remains explicit for the fallback path.
-issuekind_json_key_fallback() {
-  case "$1" in
-    unused-file) echo "unused_files" ;;
-    unused-export) echo "unused_exports" ;;
-    unused-type) echo "unused_types" ;;
-    private-type-leak) echo "private_type_leaks" ;;
-    deprecated-export-in-use) echo "deprecated_exports_in_use" ;;
-    package-cycle) echo "package_cycles" ;;
-    unused-dependency) echo "unused_dependencies" ;;
-    unused-dev-dependency) echo "unused_dev_dependencies" ;;
-    unused-optional-dependency) echo "unused_optional_dependencies" ;;
-    type-only-dependency) echo "type_only_dependencies" ;;
-    test-only-dependency) echo "test_only_dependencies" ;;
-    dev-dependency-in-production) echo "dev_dependencies_in_production" ;;
-    unused-enum-member) echo "unused_enum_members" ;;
-    unused-class-member) echo "unused_class_members" ;;
-    unused-namespace-member) echo "unused_namespace_members" ;;
-    unused-protected-class-member) echo "unused_protected_class_members" ;;
-    namespace-escape) echo "namespace_escapes" ;;
-    test-only-export) echo "test_only_exports" ;;
-    low-signal-test) echo "low_signal_tests" ;;
-    unused-store-member) echo "unused_store_members" ;;
-    unresolved-import) echo "unresolved_imports" ;;
-    unlisted-dependency) echo "unlisted_dependencies" ;;
-    unlisted-binary) echo "unlisted_binaries" ;;
-    duplicate-export) echo "duplicate_exports" ;;
-    duplicate-export-alias) echo "duplicate_export_aliases" ;;
-    circular-dependency) echo "circular_dependencies" ;;
-    re-export-cycle) echo "re_export_cycles" ;;
-    boundary-violation) echo "boundary_violations" ;;
-    boundary-coverage) echo "boundary_coverage_violations" ;;
-    boundary-call-violation) echo "boundary_call_violations" ;;
-    policy-violation) echo "policy_violations" ;;
-    stale-suppression) echo "stale_suppressions" ;;
-    unused-catalog-entry) echo "unused_catalog_entries" ;;
-    empty-catalog-group) echo "empty_catalog_groups" ;;
-    unresolved-catalog-reference) echo "unresolved_catalog_references" ;;
-    unused-dependency-override) echo "unused_dependency_overrides" ;;
-    misconfigured-dependency-override) echo "misconfigured_dependency_overrides" ;;
-    invalid-client-export) echo "invalid_client_exports" ;;
-    mixed-client-server-barrel) echo "mixed_client_server_barrels" ;;
-    misplaced-directive) echo "misplaced_directives" ;;
-    unprovided-inject) echo "unprovided_injects" ;;
-    unrendered-component) echo "unrendered_components" ;;
-    unused-component-prop) echo "unused_component_props" ;;
-    absent-component-prop) echo "absent_component_props" ;;
-    constant-parameter) echo "constant_parameters" ;;
-    unused-component-emit) echo "unused_component_emits" ;;
-    unused-component-input) echo "unused_component_inputs" ;;
-    unused-component-output) echo "unused_component_outputs" ;;
-    unused-svelte-event) echo "unused_svelte_events" ;;
-    unused-effect-layer) echo "unused_effect_layers" ;;
-    unused-tagged-error) echo "unused_tagged_errors" ;;
-    unproduced-catch-tag) echo "unproduced_catch_tags" ;;
-    unused-server-action) echo "unused_server_actions" ;;
-    unused-load-data-key) echo "unused_load_data_keys" ;;
-    route-collision) echo "route_collisions" ;;
-    dynamic-segment-name-conflict) echo "dynamic_segment_name_conflicts" ;;
-    *) return 1 ;;
-  esac
 }
 
 issuekind_json_key() {
@@ -242,7 +100,7 @@ issuekind_json_key() {
     fi
     return 1
   fi
-  issuekind_json_key_fallback "$1"
+  return 1
 }
 
 # Map a canonical kebab id to the VS Code diagnostic CODE that filters it in
@@ -258,14 +116,12 @@ issuekind_diagnostic_code() {
   esac
 }
 
-# Resolve the canonical dead-code id list. Prefer `fallow schema` so the set is
-# command-tagged; fall back to the checked-in result metadata table so shell-only
-# guard runs still gate every counted serialized result key.
+# Resolve the canonical dead-code id list from the typed result metadata.
 fallow_dead_code_ids() {
-  local rows row_id _row_key _row_counts _row_label _row_anchor
+  local rows row_id _row_key _row_counts
   if rows="$(fallow_dead_code_schema_rows)" && [ -n "$rows" ]; then
-    echo "__SOURCE__ fallow schema or issue_meta.rs result metadata" >&2
-    while IFS=$'\t' read -r row_id _row_key _row_counts _row_label _row_anchor; do
+    echo "__SOURCE__ finding_meta_results.rs result metadata" >&2
+    while IFS=$'\t' read -r row_id _row_key _row_counts; do
       [ -n "$row_id" ] && printf '%s\n' "$row_id"
     done <<< "$rows"
     return 0
@@ -273,159 +129,6 @@ fallow_dead_code_ids() {
   return 1
 }
 
-# Does the JSON result key appear in this jq source? Surfaces reference keys in
-# two distinct ways and the guard must recognise BOTH:
-#   * quoted string token   -> "unused_files"      (summary-check.jq table_row)
-#   * jq member access       -> .unused_files,
-#                               .check.unused_files,
-#                               .dead_code.unused_files[]?   (combined/audit/
-#                               annotations/filter surfaces)
-# The member-access form is matched as a literal `.` immediately followed by the
-# key, bounded so `.unused_file` never matches `.unused_files`. The trailing
-# bound also accepts end-of-line.
-issuekind_strip_jq_comments() {
-  awk '
-    {
-      out = ""
-      in_string = 0
-      escaped = 0
-      for (i = 1; i <= length($0); i++) {
-        char = substr($0, i, 1)
-        if (in_string) {
-          out = out char
-          if (escaped) {
-            escaped = 0
-          } else if (char == "\\") {
-            escaped = 1
-          } else if (char == "\"") {
-            in_string = 0
-          }
-          continue
-        }
-        if (char == "\"") {
-          in_string = 1
-          out = out char
-          continue
-        }
-        if (char == "#") {
-          break
-        }
-        out = out char
-      }
-      print out
-    }
-  '
-}
-
-issuekind_key_present() {
-  local jq_src="$1" key="$2" stripped
-  stripped="$(printf '%s' "$jq_src" | issuekind_strip_jq_comments)"
-  grep -qE "\"${key}\"|\.${key}([^A-Za-z0-9_]|$)" <<< "$stripped"
-}
-
-# Is <kebab-id> in the space-separated allowed-omission list <allow>? Used to
-# tolerate the documented per-surface subset exceptions.
-issuekind_in_allowlist() {
-  local id="$1" allow="$2" entry
-  for entry in $allow; do
-    [ "$entry" = "$id" ] && return 0
-  done
-  return 1
-}
-
-# Run the guard against one dead-code surface.
-#   $1 label        human label for pass/fail output
-#   $2 jq_file      path to the jq surface to scan
-#   $3 expectation  "all" (default) to require every canonical dead-code kind,
-#                   or "allow:<kebab-id> <kebab-id> ..." to permit a documented
-#                   subset to be omitted while still gating every other kind.
-assert_issuekind_summary_coverage() {
-  local label="$1" jq_file="$2" expectation="${3:-all}"
-  local jq_src ids id key allow="" allowed=() skipped=() missing=() unmapped=()
-
-  case "$expectation" in
-    all) ;;
-    allow:*) allow="${expectation#allow:}" ;;
-    *)
-      fail "$label: guard expectation is valid" \
-        "unknown expectation '$expectation' (use 'all' or 'allow:<ids>')"
-      return
-      ;;
-  esac
-
-  if [ ! -f "$jq_file" ]; then
-    fail "$label: surface file present" "missing file: $jq_file"
-    return
-  fi
-  jq_src="$(cat "$jq_file")"
-  ids="$(fallow_dead_code_ids 2>/dev/null)"
-
-  if [ -z "$ids" ]; then
-    fail "$label: canonical IssueKind set resolved" "no dead-code ids derived"
-    return
-  fi
-
-  while IFS= read -r id; do
-    [ -z "$id" ] && continue
-    if ! key="$(issuekind_json_key "$id")"; then
-      # Non-dead-code kinds (security, dupes, health, flags) live on other
-      # surfaces; only the suppress.rs fallback yields them. Skip, don't fail.
-      #
-      # Native Rust reports and LSP diagnostics cover these opt-in families;
-      # frozen jq adapters do not acquire newer renderer contracts.
-      case "$id" in
-        security-*|code-duplication|complexity|coverage-gaps|feature-flag|prop-drilling|thin-wrapper|duplicate-prop-shape)
-          skipped+=("$id") ;;
-        *)
-          # A dead-code id with no mapping is a guard gap: the mapping table
-          # must grow with the enum.
-          unmapped+=("$id") ;;
-      esac
-      continue
-    fi
-    if issuekind_key_present "$jq_src" "$key"; then
-      continue
-    fi
-    # Key absent. If this surface is permitted to omit it, record it as an
-    # allowed-and-documented exception; otherwise it is a real drift miss.
-    if [ -n "$allow" ] && issuekind_in_allowlist "$id" "$allow"; then
-      allowed+=("$key")
-    else
-      missing+=("$id -> $key")
-    fi
-  done <<< "$ids"
-
-  if [ "${#skipped[@]}" -gt 0 ]; then
-    echo "    (skipped non-dead-code kinds, not carried by this surface: ${skipped[*]})"
-  fi
-  if [ "${#allowed[@]}" -gt 0 ]; then
-    echo "    (documented omissions tolerated for this surface: ${allowed[*]})"
-  fi
-
-  if [ "${#unmapped[@]}" -gt 0 ]; then
-    fail "$label: every dead-code IssueKind has a JSON key mapping" \
-      "no mapping for: ${unmapped[*]} (add to issuekind_json_key)"
-    return
-  fi
-
-  if [ "${#missing[@]}" -gt 0 ]; then
-    fail "$label: every gated dead-code IssueKind appears in the surface" \
-      "absent JSON key(s): ${missing[*]}"
-    return
-  fi
-
-  pass "$label: every gated dead-code IssueKind appears in the surface"
-}
-
-# Assert the VS Code extension's DIAGNOSTIC_CATEGORIES, the LSP diagnostic-code
-# catalog that drives the mute filter, carries every canonical dead-code
-# IssueKind that actually has an LSP diagnostic. DIAGNOSTIC_CATEGORIES keys on
-# the singular kebab rule-id (e.g. `code: "unused-file"`), which equals the
-# `fallow schema` issue-type id for LSP-visible rows. Same single source as the
-# jq surfaces, with documented skips for rule identities that are SARIF /
-# CodeClimate / audit-only and deliberately have `lsp: false` in IssueKindMeta.
-# This closes the last LSP surface a new diagnostic kind could silently miss.
-# The catalog is provider-agnostic, so this runs once (from the GitHub runner).
 assert_issuekind_vscode_category_coverage() {
   local label="$1" ts_file="$2"
   local ts_src ids id code key wiring_file wiring_src missing=() missing_wiring=() skipped=() unmapped=()
@@ -441,28 +144,18 @@ assert_issuekind_vscode_category_coverage() {
     return
   fi
   wiring_src="$(cat "$wiring_file")"
+  FALLOW_DEAD_CODE_SCHEMA_ROWS_CACHE=$(fallow_dead_code_schema_rows) || return 1
   ids="$(fallow_dead_code_ids 2>/dev/null)"
 
   if [ -z "$ids" ]; then
-    fail "$label: canonical IssueKind set resolved" "no dead-code ids derived"
+    fail "$label: canonical Rule set resolved" "no dead-code ids derived"
     return
   fi
 
   while IFS= read -r id; do
     [ -z "$id" ] && continue
-    # Reuse the json-key map purely to classify dead-code vs non-dead-code: a
-    # successful mapping means a dead-code kind (must be in the catalog); a
-    # failed one is a non-dead-code kind carried by other catalogs.
     if ! key="$(issuekind_json_key "$id")"; then
-      # prop-drilling / thin-wrapper / duplicate-prop-shape are dead-code-tagged
-      # but CLI/JSON-only advisory health signals the LSP does not emit, so they
-      # carry no diagnostic CODE in DIAGNOSTIC_CATEGORIES (same treatment as the
-      # complexity / coverage-gaps non-catalog kinds).
-      case "$id" in
-        security-* | code-duplication | complexity | coverage-gaps | feature-flag | prop-drilling | thin-wrapper | duplicate-prop-shape)
-          skipped+=("$id") ;;
-        *) unmapped+=("$id") ;;
-      esac
+      unmapped+=("$id")
       continue
     fi
     # deprecated-export-in-use has no editor surface in v1: TypeScript already
@@ -494,14 +187,14 @@ assert_issuekind_vscode_category_coverage() {
   fi
 
   if [ "${#unmapped[@]}" -gt 0 ]; then
-    fail "$label: every dead-code IssueKind has a JSON key mapping" \
+    fail "$label: every dead-code Rule has a JSON key mapping" \
       "no mapping for: ${unmapped[*]} (add to issuekind_json_key)"
     return
   fi
 
   if [ "${#missing[@]}" -gt 0 ]; then
-    fail "$label: every dead-code IssueKind appears in DIAGNOSTIC_CATEGORIES" \
-      "absent diagnostic code(s): ${missing[*]} (add to editors/vscode/src/generated/issue-types.ts via codegen)"
+    fail "$label: every dead-code Rule appears in DIAGNOSTIC_CATEGORIES" \
+      "absent diagnostic code(s): ${missing[*]} (add to editors/vscode/src/generated/rules.ts via codegen)"
     return
   fi
 
@@ -511,5 +204,5 @@ assert_issuekind_vscode_category_coverage() {
     return
   fi
 
-  pass "$label: every dead-code IssueKind appears in DIAGNOSTIC_CATEGORIES"
+  pass "$label: every dead-code Rule appears in DIAGNOSTIC_CATEGORIES"
 }

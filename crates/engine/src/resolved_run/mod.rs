@@ -20,13 +20,16 @@ pub mod testing;
 mod type_aware;
 mod view;
 
-pub use adjustments::SessionAdjustments;
+pub use adjustments::{SessionAdjustments, SessionAdjustmentsFlags};
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
+pub(crate) use resolve::resolve_policy_run;
 pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
-    resolve_base_run, resolve_base_run_with_head_decisions, resolve_policy_run, resolve_run,
+    resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
 };
-pub use type_aware::{TypeAwareConfigInput, TypeAwareSettings, decide_type_aware};
+pub use type_aware::{
+    TypeAwareConfigInput, TypeAwareSettings, decide_type_aware, validate_project_paths,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -41,7 +44,7 @@ use fallow_types::sourced::Sourced;
 pub use pick::{PerAnalysis, ProductionInputs, decide_production};
 
 use crate::project_config::{
-    ConfigChainSnapshot, DuplicationScope, ProductionModes, ResolveOptions,
+    ConfigChainSnapshot, DuplicationScope, ProductionModes, ProjectConfig, ResolveOptions,
 };
 use crate::session::AnalysisSession;
 use steps::{GivenSettings, ModeEntry};
@@ -53,6 +56,7 @@ use steps::{GivenSettings, ModeEntry};
 pub struct ResolvedRun {
     /// An owned walk can outlive its run. Its token keeps the identity unique.
     walk_origin: Arc<()>,
+    snapshot: fallow_config::AnalysisSnapshot,
     surface: Surface,
     command: CommandKind,
     root: Sourced<PathBuf>,
@@ -154,8 +158,8 @@ const fn config_key_name(key: ConfigKey) -> &'static str {
     match key {
         ConfigKey::AuditDeadCode => "audit.deadCode",
         ConfigKey::AuditHealth => "audit.health",
-        ConfigKey::AuditDupes => "audit.dupes",
-        ConfigKey::DuplicatesEnabled => "duplicates.enabled",
+        ConfigKey::AuditDuplication => "audit.duplication",
+        ConfigKey::DuplicationEnabled => "duplication.enabled",
     }
 }
 
@@ -169,7 +173,7 @@ fn skip_key(selection: AnalysisSelection) -> Option<ConfigKey> {
 
 impl ResolvedRun {
     /// The surface that started the run.
-    pub const fn surface(&self) -> Surface {
+    pub(crate) const fn surface(&self) -> Surface {
         self.surface
     }
 
@@ -226,7 +230,7 @@ impl ResolvedRun {
         ProductionModes {
             dead_code: *self.dead_code.production.value(),
             health: *self.health.production.value(),
-            dupes: *self.duplication.production.value(),
+            duplication: *self.duplication.production.value(),
         }
     }
 
@@ -245,6 +249,22 @@ impl ResolvedRun {
     /// type-aware setting does not fail.
     pub fn type_aware(&self) -> Result<&TypeAwareSettings, ResolveError> {
         self.type_aware.result()
+    }
+
+    /// Validate the projects selected for this run. A comparison can name
+    /// projects introduced by the change. The companion skips absent paths
+    /// in the base tree. Keeping the list avoids triggering automatic
+    /// discovery when none of the named projects existed at the base.
+    ///
+    /// # Errors
+    ///
+    /// Returns an input error if an explicit list has no effect or a
+    /// selected project is missing from the current revision.
+    pub fn validate_type_aware_projects(&self, settings: &TypeAwareSettings) -> Result<(), String> {
+        if self.snapshot.is_base() {
+            return Ok(());
+        }
+        settings.validate_projects(self.root.value(), self.surface)
     }
 
     /// The explicit inputs used for the type-aware decision.
@@ -272,7 +292,8 @@ impl ResolvedRun {
     }
 
     /// The set variables that the run ignores on its surface and command.
-    pub fn env_ignored(&self) -> &[EnvVar] {
+    #[cfg(test)]
+    pub(crate) fn env_ignored(&self) -> &[EnvVar] {
         &self.env_ignored
     }
 
@@ -313,7 +334,10 @@ impl ResolvedRun {
     /// The resources that the `plugins` config field names and that do not
     /// resolve.
     pub fn plugin_readiness(&self) -> Vec<fallow_config::ConfiguredPluginDiagnostic> {
-        fallow_config::diagnose_configured_external_plugins(self.root.value(), &self.file.plugins)
+        fallow_config::diagnose_configured_external_plugins(
+            self.file.config_base(self.root.value()),
+            &self.file.plugins,
+        )
     }
 
     /// Every external plugin that the project declares: the plugin files and
@@ -321,8 +345,10 @@ impl ResolvedRun {
     /// keeps a plugin whose globs fail the config glob check, so a command
     /// that checks plugins can report it. The analysis never uses this list.
     pub fn declared_external_plugins(&self) -> Vec<fallow_config::ExternalPluginDef> {
-        let mut plugins =
-            fallow_config::discover_external_plugins(self.root.value(), &self.file.plugins);
+        let mut plugins = fallow_config::discover_external_plugins(
+            self.file.config_base(self.root.value()),
+            &self.file.plugins,
+        );
         plugins.extend(self.file.framework.iter().cloned());
         plugins
     }
@@ -409,7 +435,7 @@ impl<'run> Runnable<'run> {
         let entry = self.entry();
         WalkedFiles {
             origin: Arc::clone(&self.run.walk_origin),
-            production: entry.config.production,
+            production: entry.config.production(),
             discovery: crate::discover::prepare_analysis_discovery_with_workspaces(
                 &entry.config,
                 &entry.workspaces,
@@ -428,8 +454,8 @@ impl<'run> Runnable<'run> {
         walked: WalkedFiles,
     ) -> AnalysisSession {
         let reusable = Arc::ptr_eq(&walked.origin, &self.run.walk_origin)
-            && walked.production == self.config().production
-            && !(self.config().production && adjustments.rule_packs.is_some());
+            && walked.production == self.config().production()
+            && !(self.config().production() && adjustments.rule_packs.is_some());
         self.session_from_walk(adjustments, reusable.then_some(walked.discovery))
     }
 
@@ -441,18 +467,14 @@ impl<'run> Runnable<'run> {
         let entry = self.entry();
         let mut config = entry.config.clone();
         adjustments.apply(&mut config);
-        let project = ModeEntry {
+        let project = ProjectConfig {
             config,
-            inputs: entry.inputs.clone(),
-            inputs_before_resolve: entry.inputs_before_resolve.clone(),
+            path: self.run.config_file.value().clone(),
             workspaces: entry.workspaces.clone(),
             workspace_diagnostics: entry.workspace_diagnostics.clone(),
-            workspace_discovery_ms: entry.workspace_discovery_ms,
-        }
-        .into_project_config(
-            self.run.config_file.value().clone(),
-            self.duplication_scope(),
-        );
+            workspace_discovery_ms: Some(entry.workspace_discovery_ms),
+            duplication: self.duplication_scope(),
+        };
         AnalysisSession::from_project_config(project, walked)
     }
 
@@ -460,12 +482,16 @@ impl<'run> Runnable<'run> {
     /// when duplication runs in the same production mode, else the files of
     /// the config of the duplication mode.
     fn duplication_scope(&self) -> DuplicationScope {
-        let dupes = *self.run.duplication.production.value();
-        if dupes == *self.production().value() {
+        let duplication = *self.run.duplication.production.value();
+        if duplication == *self.production().value() {
             return DuplicationScope::SameAsSession;
         }
         let mut config = self.run.file.clone();
-        steps::flatten_production(&mut config, self.run.config_file.value().is_some(), dupes);
+        steps::flatten_production(
+            &mut config,
+            self.run.config_file.value().is_some(),
+            duplication,
+        );
         DuplicationScope::Own {
             config: Box::new(config),
             options: self.run.settings.resolve_options(),
@@ -491,6 +517,12 @@ impl WalkedFiles {
     #[must_use]
     pub fn files(&self) -> &[fallow_types::discover::DiscoveredFile] {
         self.discovery.files()
+    }
+
+    /// Symlink facts recorded during the walk.
+    #[must_use]
+    pub const fn symlinks(&self) -> &fallow_types::discover::DiscoveredSymlinks {
+        self.discovery.symlinks()
     }
 }
 

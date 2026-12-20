@@ -335,7 +335,7 @@ pub(super) const TYPE_ONLY_NAMES: &[&str] = &[
     "ExitEncoded",
     "ExitIso",
     "FiberIdEncoded",
-    "FilterIssue",
+    "FilterFinding",
     "FilterOutput",
     "GraphIso",
     "HashMapIso",

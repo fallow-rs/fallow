@@ -31,21 +31,27 @@ fn a_failed_duplication_pass_still_saves_the_dead_code_baseline() {
     let dir = project();
     let root = dir.path().to_str().expect("UTF-8 path");
     let saved = dir.path().join("dead-code-baseline.json");
-    let missing = dir.path().join("missing-dupes-baseline.json");
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"baselines":{"duplication":"invalid-duplication-baseline.json"}}"#,
+    )
+    .unwrap();
 
+    std::fs::write(dir.path().join("invalid-duplication-baseline.json"), "{").unwrap();
     let output = run_fallow_raw(&[
         "--root",
         root,
         "--save-baseline",
         saved.to_str().expect("UTF-8 path"),
-        "--dupes-baseline",
-        missing.to_str().expect("UTF-8 path"),
         "--format",
         "json",
         "--quiet",
     ]);
 
-    assert_eq!(output.code, 2, "a missing dupes baseline is an input error");
+    assert_eq!(
+        output.code, 2,
+        "an invalid duplication baseline is an input error"
+    );
     assert!(
         saved.exists(),
         "the dead-code pass saved no baseline: {}",
@@ -62,8 +68,8 @@ fn two_failed_passes_report_one_error() {
     let output = run_fallow_raw(&[
         "--root",
         dir.path().to_str().expect("UTF-8 path"),
-        "--only",
-        "dead-code,dupes",
+        "--only-analyses",
+        "dead-code,duplication",
         "--workspace",
         "missing",
         "--format",
@@ -80,16 +86,15 @@ fn two_failed_passes_report_one_error() {
 #[test]
 fn two_malformed_baselines_report_one_json_error_and_one_text_error() {
     let dir = project();
-    let malformed = dir.path().join("malformed.json");
-    std::fs::write(&malformed, "{bad").expect("baseline");
-    let malformed = malformed.to_str().expect("UTF-8 path");
+    std::fs::write(dir.path().join("malformed.json"), "{bad").expect("baseline");
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"baselines":{"dead_code":"malformed.json","duplication":"malformed.json"}}"#,
+    )
+    .expect("config");
     let output = run_fallow_raw(&[
         "--root",
         dir.path().to_str().expect("UTF-8 path"),
-        "--baseline",
-        malformed,
-        "--dupes-baseline",
-        malformed,
         "--format",
         "json",
         "--quiet",
@@ -101,7 +106,7 @@ fn two_malformed_baselines_report_one_json_error_and_one_text_error() {
     // Either pass can fail first.
     let errors = format!("{} {}", document["message"], output.stderr);
     assert!(
-        errors.contains("failed to parse duplication baseline"),
+        errors.contains("failed to apply duplication baseline"),
         "{errors}"
     );
     assert!(errors.contains("failed to parse baseline"), "{errors}");

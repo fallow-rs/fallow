@@ -9,7 +9,7 @@ import {
   parseExistingTable,
   readCuratedSeedRecord,
   regenerateCliReferenceMd,
-  regenerateIssueTypeReferenceMd,
+  regenerateRuleReferenceMd,
   regenerateMcpReferenceMd,
   regenerateSkillMd,
   sectionIsAbsent,
@@ -34,8 +34,9 @@ const stringFlag = (name, description = `${name} description`, extra = {}) => ({
 
 const SCHEMA = {
   version: "0.0.0-test",
-  manifest_version: "1",
-  default_behavior: "Runs all analyses (check + dupes + health). Use --only/--skip to select.",
+  manifest_version: "2",
+  default_behavior:
+    "Runs all analyses (check + duplication + health). Use --only-analyses/--skip-analyses to select.",
   global_flags: [
     stringFlag("--format", "Output format", {
       short: "-f",
@@ -51,28 +52,28 @@ const SCHEMA = {
     boolFlag("--no-production"),
     boolFlag("--production-dead-code"),
     boolFlag("--production-health"),
-    boolFlag("--production-dupes"),
+    boolFlag("--production-duplication"),
     stringFlag("--baseline"),
     stringFlag("--save-baseline"),
     stringFlag("--workspace"),
     stringFlag("--changed-workspaces"),
     boolFlag("--include-entry-exports"),
-    stringFlag("--only"),
-    stringFlag("--skip"),
-    stringFlag("--dupes-mode"),
-    stringFlag("--dupes-threshold"),
-    stringFlag("--dupes-min-tokens"),
-    stringFlag("--dupes-min-lines"),
-    stringFlag("--dupes-min-occurrences"),
-    boolFlag("--dupes-skip-local"),
-    boolFlag("--dupes-cross-language"),
-    boolFlag("--dupes-ignore-imports"),
+    stringFlag("--only-analyses"),
+    stringFlag("--skip-analyses"),
+    stringFlag("--duplication-mode"),
+    stringFlag("--duplication-threshold"),
+    stringFlag("--duplication-min-tokens"),
+    stringFlag("--duplication-min-lines"),
+    stringFlag("--duplication-min-occurrences"),
+    boolFlag("--duplication-skip-local"),
+    boolFlag("--duplication-cross-language"),
+    boolFlag("--duplication-ignore-imports"),
     boolFlag("--score"),
     boolFlag("--trend"),
     stringFlag("--save-snapshot"),
     stringFlag("--coverage"),
     stringFlag("--coverage-root"),
-    stringFlag("--dupes-random"),
+    stringFlag("--duplication-random"),
     stringFlag("--root", "Project root directory", { short: "-r" }),
     stringFlag("--config", "Config file path", { short: "-c" }),
     stringFlag("--churn-file"),
@@ -87,9 +88,8 @@ const SCHEMA = {
       name: "dead-code",
       description: "Analyze project for unused code. Second sentence is cut.",
       flags: [
-        boolFlag("--unused-files", "Only report unused files"),
-        boolFlag("--unused-exports", "Only report unused exports"),
-        boolFlag("--unused-deps", "Only report dependency findings"),
+        stringFlag("--only-rules", "Report only these rules or groups"),
+        stringFlag("--skip-rules", "Exclude these rules or groups"),
         boolFlag("--type-aware", "Type-aware semantic refinement"),
         stringFlag("--type-aware-project", "TypeScript project selection"),
         stringFlag("--type-aware-require", "Type-aware completeness policy"),
@@ -103,7 +103,7 @@ const SCHEMA = {
       flags: [],
     },
     {
-      name: "dupes",
+      name: "duplication",
       description: "Find clones",
       flags: [
         stringFlag("--mode", "Detection mode", {
@@ -119,9 +119,10 @@ const SCHEMA = {
       flags: [boolFlag("--dry-run"), boolFlag("--yes"), boolFlag("--no-create-config")],
     },
     {
-      name: "list",
+      name: "project",
       description: "List project data",
-      flags: [boolFlag("--entry-points")],
+      flags: [],
+      subcommand_flags: { info: [boolFlag("--entry-points")] },
     },
     {
       name: "init",
@@ -156,20 +157,21 @@ const SCHEMA = {
     {
       name: "config",
       description: "Show config",
-      flags: [stringFlag("--path")],
+      flags: [],
+      subcommand_flags: { show: [stringFlag("--path")] },
     },
     {
       name: "explain",
-      description: "Explain issue types",
-      flags: [{ name: "issue_type", type: "string", description: "Issue type to explain" }],
+      description: "Explain rules",
+      flags: [{ name: "rule", type: "string", description: "Rule to explain" }],
     },
   ],
-  issue_types: [
+  rules: [
     {
       id: "unused-file",
       command: "dead-code",
       description: "File is not reachable from any entry point",
-      filter_flag: "--unused-files",
+      only_rules: "unused-file",
       fixable: false,
       suppressible: true,
       suppress_comment: "// fallow-ignore-file unused-file",
@@ -177,10 +179,20 @@ const SCHEMA = {
       license: "free",
     },
     {
+      id: "unused-dependency",
+      command: "dead-code",
+      description: "Unused dependency",
+      only_rules: "unused-dependency",
+      fixable: true,
+      suppressible: false,
+      suppress_comment: null,
+      license: "free",
+    },
+    {
       id: "type-only-dependency",
       command: "dead-code",
       description: "Dependency only used via import type",
-      filter_flag: "--unused-deps",
+      only_rules: "type-only-dependency",
       fixable: false,
       suppressible: false,
       suppress_comment: null,
@@ -191,21 +203,19 @@ const SCHEMA = {
       id: "sql-injection",
       command: "security",
       description: "Catalogue security candidate for CWE-89",
-      filter_flag: null,
       fixable: false,
       suppressible: true,
-      suppress_comment: "// fallow-ignore-next-line security-sink",
+      suppress_comment: "// fallow-ignore-next-line sql-injection",
       note: null,
       license: "free",
     },
     {
-      id: "tainted-sink",
+      id: "hardcoded-secret",
       command: "security",
       description: "Syntactic security sink candidates require verification",
-      filter_flag: null,
       fixable: false,
       suppressible: true,
-      suppress_comment: "// fallow-ignore-next-line security-sink",
+      suppress_comment: "// fallow-ignore-next-line hardcoded-secret",
       note: null,
       license: "free",
     },
@@ -213,7 +223,6 @@ const SCHEMA = {
       id: "runtime-safe-to-delete",
       command: "health",
       description: "Statically unused AND never invoked in production",
-      filter_flag: null,
       fixable: false,
       suppressible: false,
       suppress_comment: null,
@@ -227,7 +236,7 @@ const SCHEMA = {
         name: "analyze",
         kind: "analysis",
         license: "free",
-        key_params: ["issue_types", "production"],
+        key_params: ["rules", "production"],
         description: "Full dead-code analysis",
       },
       {
@@ -249,8 +258,8 @@ const SCHEMA = {
         template: false,
       },
       {
-        uri: "fallow://explain/{issue_type}",
-        name: "explain-issue-type",
+        uri: "fallow://explain/{rule}",
+        name: "explain-rule",
         description: "Explain | document",
         mime_type: "application/json",
         template: true,
@@ -277,8 +286,8 @@ Hand-written intro stays.
 
 ## Catalogues
 
-Commands live in \`references/cli-reference.md\` and issue types live in
-\`references/issue-types.md\`.
+Commands live in \`references/cli-reference.md\` and rules live in
+\`references/rules.md\`.
 
 ## Task Map
 
@@ -299,8 +308,8 @@ Hand-written intro stays.
 
 ## Catalogues
 
-Commands live in \`references/cli-reference.md\` and issue types live in
-\`references/issue-types.md\`.
+Commands live in \`references/cli-reference.md\` and rules live in
+\`references/rules.md\`.
 
 Hand-written outro stays.
 `;
@@ -317,7 +326,7 @@ Hand-written intro stays.
 <!-- generated:mcp-tools:start -->
 | Tool | Kind | License | Key params | Description |
 |---|---|---|---|---|
-| \`analyze\` | analysis | free | \`issue_types\` | Curated long analyze prose with call hints |
+| \`analyze\` | analysis | free | \`rules\` | Curated long analyze prose with call hints |
 <!-- generated:mcp-tools:end -->
 
 ## Resource catalogue
@@ -332,19 +341,19 @@ Hand-written intro stays.
 Hand-written outro stays.
 `;
 
-/** A dedicated references/issue-types.md target: the issue-types section moved
+/** A dedicated references/rules.md target: the rules section moved
  * here out of SKILL.md. Stale relative to SCHEMA so regeneration has work. */
-const DOC_ISSUE_TYPE_REFERENCE = `# Fallow Issue Types
+const DOC_RULE_REFERENCE = `# Fallow Rules
 
 Hand-written intro stays.
 
 ## Catalogue
 
-<!-- generated:issue-types:start -->
+<!-- generated:rules:start -->
 | Type | Filter flag | Fixable | Suppress comment | Description |
 |---|---|---|---|---|
 | \`unused-file\` | \`--unused-files\` | - | \`// fallow-ignore-file unused-file\` | Curated teaching prose for unused files |
-<!-- generated:issue-types:end -->
+<!-- generated:rules:end -->
 
 Hand-written outro stays.
 `;
@@ -356,7 +365,7 @@ const DOC_CLI_REFERENCE = `# Fallow CLI Reference
 <!-- generated:commands:start -->
 | Command | Purpose | Key Flags |
 |---|---|---|
-| \`fallow\` | Curated combined purpose | \`--only\`, \`--skip\` |
+| \`fallow\` | Curated combined purpose | \`--only-analyses\`, \`--skip-analyses\` |
 | \`dead-code\` | Curated dead code purpose | \`--changed-since\` |
 | \`coverage\` | Coverage helper | \`setup\` |
 | \`coverage upload-source-maps\` | Upload source maps from CI | \`--dir dist\` |
@@ -375,23 +384,23 @@ const DOC_CLI_REFERENCE = `# Fallow CLI Reference
 | \`--removed\` | \`bool\` | \`false\` | Should disappear |
 <!-- generated:flags:dead-code:end -->
 
-### Issue Type Filters
+### Rule Filters
 
 <!-- generated:flags:dead-code-filters:start -->
-| Flag | Issue Type |
+| Rule | Description |
 |---|---|
-| \`--unused-files\` | Curated unused files prose |
+| \`unused-file\` | Curated unused files prose |
 <!-- generated:flags:dead-code-filters:end -->
 
-## \`dupes\`: Duplication Detection
+## \`duplication\`: Duplication Detection
 
 ### Flags
 
-<!-- generated:flags:dupes:start -->
+<!-- generated:flags:duplication:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | \`--mode\` | \`strict\\|mild\` | \`mild\` | Curated mode prose |
-<!-- generated:flags:dupes:end -->
+<!-- generated:flags:duplication:end -->
 
 ## \`explain\`: Rule Explanation
 
@@ -411,7 +420,7 @@ Arguments are hand-written here.
 <!-- generated:flags:fallow-combined:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| \`--only\` | \`string\` | - | Curated only prose |
+| \`--only-analyses\` | \`string\` | - | Curated only prose |
 <!-- generated:flags:fallow-combined:end -->
 `;
 
@@ -422,7 +431,7 @@ test("mcp-tools regenerates in references/mcp.md: curated preserved, identity + 
   // Curated Description preserved across regeneration.
   assert.ok(out.includes("Curated long analyze prose with call hints"));
   // Identity regenerated: analyze gains its second key param from the manifest.
-  assert.ok(out.includes("`issue_types`, `production`"));
+  assert.ok(out.includes("`rules`, `production`"));
   // New tool seeded; empty key params render as a dash.
   assert.ok(out.includes("| `list_boundaries` | introspection | free | - |"));
   // Hand-written prose outside the markers is untouched.
@@ -436,25 +445,25 @@ test("mcp-resources regenerates in references/mcp.md: curated preserved, templat
   assert.ok(out.includes("Curated tools resource prose"));
   assert.ok(
     out.includes(
-      "| `fallow://explain/{issue_type}` | `explain-issue-type` | template | `application/json` | Explain \\| document |",
+      "| `fallow://explain/{rule}` | `explain-rule` | template | `application/json` | Explain \\| document |",
     ),
   );
   assert.ok(!out.includes("fallow://removed"));
   assert.ok(out.trimEnd().endsWith("Hand-written outro stays."));
 });
 
-test("SKILL.md no longer carries or regenerates the commands and issue-types catalogues", () => {
+test("SKILL.md no longer carries or regenerates the commands and rules catalogues", () => {
   assert.ok(sectionIsAbsent(DOC, "commands"));
-  assert.ok(sectionIsAbsent(DOC, "issue-types"));
+  assert.ok(sectionIsAbsent(DOC, "rules"));
   const out = regenerateSkillMd(DOC, SCHEMA);
   assert.ok(!out.includes("generated:commands"));
-  assert.ok(!out.includes("generated:issue-types"));
+  assert.ok(!out.includes("generated:rules"));
   // Neither catalogue leaks back into the entry file.
   assert.ok(!out.includes("`type-only-dependency`"));
-  assert.ok(!out.includes("| `dupes` |"));
+  assert.ok(!out.includes("| `duplication` |"));
   // The pointers to both reference files survive regeneration.
   assert.ok(out.includes("references/cli-reference.md"));
-  assert.ok(out.includes("references/issue-types.md"));
+  assert.ok(out.includes("references/rules.md"));
 });
 
 test("removed rows drop; nested-subcommand rows survive while their parent exists", () => {
@@ -466,11 +475,11 @@ test("removed rows drop; nested-subcommand rows survive while their parent exist
   assert.ok(coverageIdx !== -1 && uploadIdx > coverageIdx);
 });
 
-test("security catalogue and freemium rows stay out of the issue-types table", () => {
-  const out = regenerateIssueTypeReferenceMd(DOC_ISSUE_TYPE_REFERENCE, SCHEMA);
-  assert.ok(!out.includes("sql-injection"));
+test("rules table includes catalogue codes and omits freemium rows", () => {
+  const out = regenerateRuleReferenceMd(DOC_RULE_REFERENCE, SCHEMA);
+  assert.ok(out.includes("sql-injection"));
   assert.ok(!out.includes("runtime-safe-to-delete"));
-  assert.ok(out.includes("`tainted-sink`"));
+  assert.ok(out.includes("`hardcoded-secret`"));
 });
 
 test("missing, duplicated, and inverted markers fail loudly", () => {
@@ -562,7 +571,7 @@ test("CLI reference flag cells name one flag, so the description matches the row
   assert.doesNotMatch(out, /`--file` \/ `--trace`/);
 });
 
-test("CLI reference keeps issue filters separate from command flags", () => {
+test("CLI reference keeps finding filters separate from command flags", () => {
   const out = regenerateCliReferenceMd(DOC_CLI_REFERENCE, SCHEMA);
   const deadCodeBlock = out.slice(
     out.indexOf("<!-- generated:flags:dead-code:start -->"),
@@ -572,13 +581,15 @@ test("CLI reference keeps issue filters separate from command flags", () => {
     out.indexOf("<!-- generated:flags:dead-code-filters:start -->"),
     out.indexOf("<!-- generated:flags:dead-code-filters:end -->"),
   );
-  assert.doesNotMatch(deadCodeBlock, /--unused-files/);
+  assert.match(deadCodeBlock, /--only-rules/);
+  assert.match(deadCodeBlock, /--skip-rules/);
   assert.match(deadCodeBlock, /--type-aware/);
   assert.match(deadCodeBlock, /--type-aware-project/);
   assert.match(deadCodeBlock, /--type-aware-require/);
   assert.match(deadCodeBlock, /--trace/);
-  assert.match(filterBlock, /\| `--unused-files` \| Curated unused files prose \|/);
-  assert.match(filterBlock, /\| `--unused-deps` \|/);
+  assert.match(filterBlock, /\| `unused-file` \| Curated unused files prose \|/);
+  assert.match(filterBlock, /\| `unused-dependency` \|/);
+  assert.match(filterBlock, /\| `type-only-dependency` \|/);
 });
 
 test("CLI reference combined mode uses the explicit allow-list", () => {
@@ -587,11 +598,11 @@ test("CLI reference combined mode uses the explicit allow-list", () => {
     out.indexOf("<!-- generated:flags:fallow-combined:start -->"),
     out.indexOf("<!-- generated:flags:fallow-combined:end -->"),
   );
-  assert.match(block, /\| `--dupes-mode` \|/);
-  assert.match(block, /\| `--coverage` \|/);
-  assert.match(block, /\| `--coverage-root` \|/);
-  assert.match(block, /\| `--only` \| `string` \| - \| --only description \|/);
-  assert.doesNotMatch(block, /--dupes-random/);
+  assert.match(block, /\| `--production-duplication` \|/);
+  assert.match(block, /\| `--production-health` \|/);
+  assert.match(block, /\| `--production-dead-code` \|/);
+  assert.match(block, /\| `--only-analyses` \| `string` \| - \| --only-analyses description \|/);
+  assert.doesNotMatch(block, /--duplication-|--coverage|--score|--trend|--save-snapshot/);
 });
 
 test("CLI reference fails loudly when an explicit global reference mapping is stale", () => {
@@ -610,14 +621,14 @@ test("CLI reference ignores command arguments that are not flags", () => {
   assert.match(out, /Arguments are hand-written here\./);
   // Scoped past the commands catalogue: no flag table may carry a positional argument.
   const flagTables = out.slice(out.indexOf("<!-- generated:flags:dead-code:start -->"));
-  assert.doesNotMatch(flagTables, /issue_type/);
+  assert.doesNotMatch(flagTables, /`rule`/);
 });
 
 test("manifest_version and expect-version guards", async () => {
   const { loadSchema } = await import("./generate-agent-docs.mjs");
   const tmp = `${process.env.TMPDIR ?? "/tmp"}/agent-docs-schema-${process.pid}.json`;
   const { writeFileSync, rmSync } = await import("node:fs");
-  writeFileSync(tmp, JSON.stringify({ ...SCHEMA, manifest_version: "2" }));
+  writeFileSync(tmp, JSON.stringify({ ...SCHEMA, manifest_version: "3" }));
   assert.throws(() => loadSchema({ schemaPath: tmp }), /unsupported manifest_version/);
   writeFileSync(tmp, JSON.stringify(SCHEMA));
   assert.throws(() => loadSchema({ schemaPath: tmp, expectVersion: "9.9.9" }), /expected 9\.9\.9/);
@@ -637,7 +648,7 @@ test("--check exits 1 on drift, writes nothing, and exits 0 when in sync", async
   writeFileSync(join(dir, "SKILL.md"), DOC);
   mkdirSync(referencesDir);
   writeFileSync(join(referencesDir, "cli-reference.md"), DOC_CLI_REFERENCE);
-  writeFileSync(join(referencesDir, "issue-types.md"), DOC_ISSUE_TYPE_REFERENCE);
+  writeFileSync(join(referencesDir, "rules.md"), DOC_RULE_REFERENCE);
   writeFileSync(join(referencesDir, "mcp.md"), DOC_MCP_REFERENCE);
 
   // DOC is stale relative to SCHEMA: --check must report drift without writing.
@@ -645,13 +656,13 @@ test("--check exits 1 on drift, writes nothing, and exits 0 when in sync", async
   const before = readFileSync(join(dir, "SKILL.md"), "utf8");
   const cliBefore = readFileSync(join(referencesDir, "cli-reference.md"), "utf8");
   const mcpBefore = readFileSync(join(referencesDir, "mcp.md"), "utf8");
-  const issueTypesBefore = readFileSync(join(referencesDir, "issue-types.md"), "utf8");
+  const rulesBefore = readFileSync(join(referencesDir, "rules.md"), "utf8");
   const args = ["--schema", schemaPath, "--target", dir, "--seed-record", seedRecord];
   assert.equal(main([...args, "--check"]), 1);
   assert.equal(readFileSync(join(dir, "SKILL.md"), "utf8"), before);
   assert.equal(readFileSync(join(referencesDir, "cli-reference.md"), "utf8"), cliBefore);
   assert.equal(readFileSync(join(referencesDir, "mcp.md"), "utf8"), mcpBefore);
-  assert.equal(readFileSync(join(referencesDir, "issue-types.md"), "utf8"), issueTypesBefore);
+  assert.equal(readFileSync(join(referencesDir, "rules.md"), "utf8"), rulesBefore);
 
   // Regenerate for real, then --check must pass.
   assert.equal(main(args), 0);
@@ -659,22 +670,22 @@ test("--check exits 1 on drift, writes nothing, and exits 0 when in sync", async
   // The mcp-tools table now lives in references/mcp.md, not SKILL.md.
   assert.ok(readFileSync(join(referencesDir, "mcp.md"), "utf8").includes("list_boundaries"));
   assert.ok(!readFileSync(join(dir, "SKILL.md"), "utf8").includes("generated:mcp-tools"));
-  // The commands and issue-types catalogues moved to their reference files too.
-  assert.ok(readFileSync(join(referencesDir, "cli-reference.md"), "utf8").includes("`dupes`"));
+  // The commands and rules catalogues moved to their reference files too.
   assert.ok(
-    readFileSync(join(referencesDir, "issue-types.md"), "utf8").includes("type-only-dependency"),
+    readFileSync(join(referencesDir, "cli-reference.md"), "utf8").includes("`duplication`"),
   );
+  assert.ok(readFileSync(join(referencesDir, "rules.md"), "utf8").includes("type-only-dependency"));
   const skillAfter = readFileSync(join(dir, "SKILL.md"), "utf8");
   assert.ok(!skillAfter.includes("generated:commands"));
-  assert.ok(!skillAfter.includes("generated:issue-types"));
+  assert.ok(!skillAfter.includes("generated:rules"));
   rmSync(dir, { recursive: true });
 });
 
 const splitCliReference = (text) => {
-  const start = "<!-- generated:flags:dupes:start -->";
-  const end = "<!-- generated:flags:dupes:end -->";
+  const start = "<!-- generated:flags:duplication:start -->";
+  const end = "<!-- generated:flags:duplication:end -->";
   const block = text.slice(text.indexOf(start), text.indexOf(end) + end.length);
-  return { index: text.replace(block, ""), dupes: `# \`dupes\`\n\n${block}\n` };
+  return { index: text.replace(block, ""), duplication: `# \`duplication\`\n\n${block}\n` };
 };
 
 test("each references/cli file is regenerated and checked", async () => {
@@ -689,18 +700,18 @@ test("each references/cli file is regenerated and checked", async () => {
   writeFileSync(schemaPath, JSON.stringify(SCHEMA));
   writeFileSync(join(dir, "SKILL.md"), DOC);
   mkdirSync(cliDir, { recursive: true });
-  const { index, dupes } = splitCliReference(DOC_CLI_REFERENCE);
+  const { index, duplication } = splitCliReference(DOC_CLI_REFERENCE);
   writeFileSync(join(dir, "references", "cli-reference.md"), index);
-  writeFileSync(join(cliDir, "dupes.md"), dupes);
+  writeFileSync(join(cliDir, "duplication.md"), duplication);
 
   const args = ["--schema", schemaPath, "--target", dir, "--seed-record", join(dir, "seeds.json")];
   assert.equal(main(args), 0);
-  const dupesAfter = readFileSync(join(cliDir, "dupes.md"), "utf8");
-  assert.ok(dupesAfter.includes("`--mode`"), dupesAfter);
-  assert.ok(!dupesAfter.includes("](#global-flags)"), dupesAfter);
+  const duplicationAfter = readFileSync(join(cliDir, "duplication.md"), "utf8");
+  assert.ok(duplicationAfter.includes("`--mode`"), duplicationAfter);
+  assert.ok(!duplicationAfter.includes("](#global-flags)"), duplicationAfter);
   assert.equal(main([...args, "--check"]), 0);
 
-  writeFileSync(join(cliDir, "dupes.md"), dupes);
+  writeFileSync(join(cliDir, "duplication.md"), duplication);
   assert.equal(main([...args, "--check"]), 1);
   rmSync(dir, { recursive: true });
 });
@@ -718,12 +729,12 @@ test("a CLI section in two references files fails the run", async () => {
   writeFileSync(join(dir, "SKILL.md"), DOC);
   mkdirSync(cliDir, { recursive: true });
   writeFileSync(join(dir, "references", "cli-reference.md"), DOC_CLI_REFERENCE);
-  writeFileSync(join(cliDir, "dupes.md"), splitCliReference(DOC_CLI_REFERENCE).dupes);
+  writeFileSync(join(cliDir, "duplication.md"), splitCliReference(DOC_CLI_REFERENCE).duplication);
 
   const args = ["--schema", schemaPath, "--target", dir, "--seed-record", join(dir, "seeds.json")];
   assert.throws(
     () => main(args),
-    /section flags:dupes is in both .*cli-reference\.md and .*dupes\.md/,
+    /section flags:duplication is in both .*cli-reference\.md and .*duplication\.md/,
   );
   rmSync(dir, { recursive: true });
 });
@@ -743,7 +754,7 @@ test("--output-target stages regenerated docs without changing the source target
   writeFileSync(schemaPath, JSON.stringify(SCHEMA));
   writeFileSync(join(source, "SKILL.md"), DOC);
   writeFileSync(join(sourceReferences, "cli-reference.md"), DOC_CLI_REFERENCE);
-  writeFileSync(join(sourceReferences, "issue-types.md"), DOC_ISSUE_TYPE_REFERENCE);
+  writeFileSync(join(sourceReferences, "rules.md"), DOC_RULE_REFERENCE);
   writeFileSync(join(sourceReferences, "mcp.md"), DOC_MCP_REFERENCE);
 
   try {
@@ -766,20 +777,15 @@ test("--output-target stages regenerated docs without changing the source target
     assert.notEqual(readFileSync(join(output, "SKILL.md"), "utf8"), DOC);
     assert.ok(
       readFileSync(join(output, "references", "cli-reference.md"), "utf8").includes(
-        "--unused-deps",
+        "unused-dependency",
       ),
     );
     assert.ok(
       readFileSync(join(output, "references", "mcp.md"), "utf8").includes("list_boundaries"),
     );
-    assert.equal(
-      readFileSync(join(sourceReferences, "issue-types.md"), "utf8"),
-      DOC_ISSUE_TYPE_REFERENCE,
-    );
+    assert.equal(readFileSync(join(sourceReferences, "rules.md"), "utf8"), DOC_RULE_REFERENCE);
     assert.ok(
-      readFileSync(join(output, "references", "issue-types.md"), "utf8").includes(
-        "type-only-dependency",
-      ),
+      readFileSync(join(output, "references", "rules.md"), "utf8").includes("type-only-dependency"),
     );
   } finally {
     rmSync(dir, { recursive: true });
@@ -793,17 +799,17 @@ const seedOf = (seeds, section, row, column) =>
 test("curated seeds cover every curated column and carry the escaped manifest text", () => {
   const seeds = curatedSeeds(SCHEMA, [
     "commands",
-    "issue-types",
+    "rules",
     "mcp-tools",
     "mcp-resources",
     "flags:global",
     "flags:dead-code-filters",
   ]);
 
-  assert.equal(seedOf(seeds, "commands", "dupes", "Purpose"), "Find clones");
-  assert.equal(seedOf(seeds, "commands", "dupes", "Key Flags"), "`--mode`, `--trace`");
+  assert.equal(seedOf(seeds, "commands", "duplication", "Purpose"), "Find clones");
+  assert.equal(seedOf(seeds, "commands", "duplication", "Key Flags"), "`--mode`, `--trace`");
   assert.equal(
-    seedOf(seeds, "issue-types", "type-only-dependency", "Description"),
+    seedOf(seeds, "rules", "type-only-dependency", "Description"),
     "Dependency only used via import type; Only reported in --production mode",
   );
   assert.equal(
@@ -812,7 +818,7 @@ test("curated seeds cover every curated column and carry the escaped manifest te
   );
   assert.equal(seedOf(seeds, "mcp-resources", "fallow://tools", "Description"), "Tool manifest");
   assert.equal(
-    seedOf(seeds, "flags:dead-code-filters", "--unused-files", "Issue Type"),
+    seedOf(seeds, "flags:dead-code-filters", "unused-file", "Description"),
     "File is not reachable from any entry point",
   );
 
@@ -821,9 +827,9 @@ test("curated seeds cover every curated column and carry the escaped manifest te
   assert.deepEqual([...new Set(seeds.map((cell) => cell.section))].toSorted(), [
     "commands",
     "flags:dead-code-filters",
-    "issue-types",
     "mcp-resources",
     "mcp-tools",
+    "rules",
   ]);
 });
 

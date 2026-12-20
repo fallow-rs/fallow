@@ -12,12 +12,12 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 562;
+pub(super) const CACHE_VERSION: u32 = 4001;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPES_CACHE_VERSION: u32 = 36;
+pub const DUPLICATION_CACHE_VERSION: u32 = 4000;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -181,13 +181,13 @@ pub struct CachedModule {
 
 impl CachedModule {
     pub(super) const fn extracted(&self) -> crate::ParseNeeds {
-        crate::ParseNeeds {
-            complexity: self.complexity.is_some(),
-            call_facts: self.call_facts.is_some(),
-            flags: self.flags.is_some(),
-            component_contracts: self.component_contracts.is_some(),
-            security: self.security.is_some(),
-        }
+        fallow_types::flag_set!(crate::ParseNeeds {
+            COMPLEXITY: self.complexity.is_some(),
+            CALL_FACTS: self.call_facts.is_some(),
+            FLAGS: self.flags.is_some(),
+            COMPONENT_CONTRACTS: self.component_contracts.is_some(),
+            SECURITY: self.security.is_some(),
+        })
     }
 
     /// Source metadata fingerprint stored with this cache entry.
@@ -245,7 +245,7 @@ pub struct CachedSuppression<S = String> {
     pub(crate) line: u32,
     /// 1-based line where the comment itself appears.
     pub(crate) comment_line: u32,
-    /// 0 = suppress all, otherwise `IssueKind` discriminant.
+    /// 0 = suppress all, otherwise one-based `Rule` cache index.
     pub(crate) kind: u8,
     /// Rule-pack name for scoped policy suppressions. Empty for all other
     /// suppression targets.
@@ -315,6 +315,10 @@ pub struct CachedUnknownSuppressionKind<S = String> {
 
 /// Cached export data for a single export declaration.
 #[derive(Debug, Clone, Encode, Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct CachedExport<S = String> {
     /// Export name (or "default" for default exports).
     pub(crate) name: S,
@@ -354,8 +358,8 @@ pub struct CachedImport<S = String> {
     pub(crate) source: S,
     /// For Named imports, the imported symbol name. Empty for other kinds.
     pub(crate) imported_name: S,
-    /// The local binding name.
-    pub(crate) local_name: S,
+    /// Absent when a named import binds its own name.
+    pub(crate) local_name: Option<S>,
     /// Whether this is a type-only import.
     pub(crate) is_type_only: bool,
     /// Whether this whole-module import forwards type meanings only
@@ -455,6 +459,10 @@ pub struct CachedReExport<S = String> {
 
 /// Cached enum or class member data.
 #[derive(Debug, Clone, Encode, Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct CachedMember<S = String> {
     /// Member name.
     pub(crate) name: S,

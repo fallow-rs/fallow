@@ -10,99 +10,11 @@ use rustc_hash::FxHashSet;
 static CONFIG_LOADED_LOGGED: LazyLock<Mutex<FxHashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(FxHashSet::default()));
 
-/// Process-wide dedup of `security.categories` typo warnings so combined mode's
-/// repeated config loads emit each at most once.
-static SECURITY_CATEGORY_WARNED: LazyLock<Mutex<FxHashSet<String>>> =
-    LazyLock::new(|| Mutex::new(FxHashSet::default()));
-
-/// An unknown `security.categories` id plus the closest valid suggestion.
-pub struct UnknownSecurityCategory {
-    /// `include` or `exclude`.
-    pub field: &'static str,
-    /// The unrecognized category id.
-    pub id: String,
-    /// The closest valid category id, when one is near enough to suggest.
-    pub suggestion: Option<String>,
-}
-
-/// Find ids in `security.categories.{include,exclude}` that are not real
-/// catalogue categories, each with a closest-match suggestion. Pure: no output.
-///
-/// The security config crate cannot depend on `fallow-security` (the catalogue
-/// lives there), so this validation runs at the CLI layer where both are
-/// available, mirroring the config crate's own unknown-rule-key check.
-#[must_use]
-pub fn find_unknown_security_categories(
-    security: &fallow_config::SecurityConfig,
-) -> Vec<UnknownSecurityCategory> {
-    let Some(categories) = &security.categories else {
-        return Vec::new();
-    };
-    let valid: Vec<String> = fallow_security::security_categories()
-        .into_iter()
-        .map(|category| category.id)
-        .collect();
-    let valid_set: FxHashSet<&str> = valid.iter().map(String::as_str).collect();
-    let mut unknown = Vec::new();
-    for (field, ids) in [
-        ("include", categories.include.as_ref()),
-        ("exclude", categories.exclude.as_ref()),
-    ] {
-        let Some(ids) = ids else { continue };
-        for id in ids {
-            if valid_set.contains(id.as_str()) {
-                continue;
-            }
-            unknown.push(UnknownSecurityCategory {
-                field,
-                id: id.clone(),
-                suggestion: fallow_config::levenshtein::closest_match(
-                    id,
-                    valid.iter().map(String::as_str),
-                )
-                .map(str::to_owned),
-            });
-        }
-    }
-    unknown
-}
-
-/// Emit one deduped `tracing::warn!` per unknown `security.categories` id.
-///
-/// Advisory only: an unknown id is silently ignored by the detector, so a typo
-/// otherwise disables a category with no signal at all.
-pub fn warn_unknown_security_categories(security: &fallow_config::SecurityConfig) {
-    for unknown in find_unknown_security_categories(security) {
-        let dedup_key = format!("{}:{}", unknown.field, unknown.id);
-        if let Ok(mut seen) = SECURITY_CATEGORY_WARNED.lock()
-            && !seen.insert(dedup_key)
-        {
-            continue;
-        }
-        if let Some(suggestion) = &unknown.suggestion {
-            tracing::warn!(
-                "unknown security category '{}' in security.categories.{} (did you mean '{}'?); it is ignored. Valid ids: fallow schema (security_categories) or fallow security --help",
-                unknown.id,
-                unknown.field,
-                suggestion
-            );
-        } else {
-            tracing::warn!(
-                "unknown security category '{}' in security.categories.{}; it is ignored. Valid ids: fallow schema (security_categories) or fallow security --help",
-                unknown.id,
-                unknown.field
-            );
-        }
-    }
-}
-
-/// Analysis types for --only/--skip selection.
+/// Analysis types for `--only-analyses` and `--skip-analyses`.
 #[derive(Clone, PartialEq, Eq, clap::ValueEnum)]
 pub enum AnalysisKind {
-    #[value(alias = "check")]
     DeadCode,
-    #[value(alias = "duplication")]
-    Dupes,
+    Duplication,
     Health,
     /// The architecture findings of the dead-code analysis: import cycles,
     /// boundary violations and rule-pack policy violations.
@@ -172,51 +84,14 @@ pub fn build_ownership_resolver_for_mode(
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
 ) -> Result<Option<crate::report::OwnershipResolver>, ExitCode> {
-    let Some(mode) = group_by else {
-        return Ok(None);
-    };
-    match mode {
-        GroupByMode::Owner => match crate::codeowners::CodeOwners::load(root, codeowners_path) {
-            Ok(co) => Ok(Some(crate::report::OwnershipResolver::Owner(co))),
-            Err(e) => Err(crate::error::emit_input_error(&e, output)),
-        },
-        GroupByMode::Section => match crate::codeowners::CodeOwners::load(root, codeowners_path) {
-            Ok(co) => {
-                if co.has_sections() {
-                    Ok(Some(crate::report::OwnershipResolver::Section(co)))
-                } else {
-                    Err(crate::error::emit_input_error(
-                        "--group-by section requires a GitLab-style CODEOWNERS file \
-                         with `[Section]` headers. This CODEOWNERS has no sections; \
-                         use --group-by owner instead.",
-                        output,
-                    ))
-                }
-            }
-            Err(e) => Err(crate::error::emit_input_error(&e, output)),
-        },
-        GroupByMode::Directory => Ok(Some(crate::report::OwnershipResolver::Directory)),
-        GroupByMode::Package => {
-            let workspaces = fallow_engine::discover::discover_workspace_packages_with_ignores(
-                root,
-                workspace_patterns,
-                ignore_workspaces,
-            );
-            if workspaces.is_empty() {
-                Err(crate::error::emit_input_error(
-                    "--group-by package requires a monorepo with workspace packages \
-                     (package.json workspaces, pnpm-workspace.yaml, tsconfig references, \
-                     or \"workspaces.patterns\" in the fallow config). \
-                     For single-package projects try --group-by directory instead.",
-                    output,
-                ))
-            } else {
-                Ok(Some(crate::report::OwnershipResolver::Package(
-                    crate::report::grouping::PackageResolver::new(root, &workspaces),
-                )))
-            }
-        }
-    }
+    fallow_engine::programmatic::gates::grouping::resolve_grouping(
+        group_by,
+        root,
+        codeowners_path,
+        workspace_patterns,
+        ignore_workspaces,
+    )
+    .map_err(|message| crate::error::emit_input_error(&message, output))
 }
 
 /// Emit a terse `"loaded config: <path>"` line on stderr so users can verify
@@ -231,6 +106,26 @@ fn log_config_loaded(path: &Path, output: OutputFormat, quiet: bool) {
         return;
     }
     eprintln!("loaded config: {}", path.display());
+}
+
+pub fn warn_ignored_plugins(notices: &[fallow_config::WorkspaceDiagnostic]) {
+    for notice in notices {
+        if matches!(
+            notice.kind,
+            fallow_config::WorkspaceDiagnosticKind::PluginFilesIgnored { .. }
+        ) {
+            eprintln!("Warning: {}", notice.message);
+        }
+    }
+}
+
+pub fn explain_config_paths(config: &FallowConfig) {
+    if let Some(base) = &config.paths.config_root {
+        eprintln!("config_above_root (config_root = {})", base.display());
+        for glob in &config.paths.dropped {
+            eprintln!("  dropped glob {glob:?} outside the analysis root");
+        }
+    }
 }
 
 fn should_log_config_loaded(path: &Path) -> bool {
@@ -258,7 +153,9 @@ pub fn on_run_resolved(
     if let Some(path) = given_config.or(config_file) {
         log_config_loaded(path, output, quiet);
     }
-    crate::telemetry::note_config_shape(config_shape_for(run.config(), config_file.is_some()));
+    crate::run_facts::observe(|facts| {
+        facts.note_config_shape(config_shape_for(run.config(), config_file.is_some()));
+    });
     let root = run.root().value();
     let settings = run.settings();
     crate::cache_notice::record_candidate(
@@ -305,7 +202,6 @@ pub fn on_run_resolved(
         crate::output_runtime::set_has_workspaces(root, !runnable.workspaces().is_empty());
     }
     crate::report::notices::print_run_notices(run.notices(), output, quiet);
-    warn_unknown_security_categories(&run.config().security);
 }
 
 /// Load the config file through the engine loader: the file at `config_path`,
@@ -401,17 +297,17 @@ pub fn loaded_config(
 /// diagnostics.
 ///
 /// Built by name so the wording is unit testable rather than only observable
-/// through a subprocess. The notice names the dedicated `fallow workspaces`
-/// command rather than the equivalent `fallow list --workspaces`: both print
+/// through a subprocess. The notice names the dedicated `fallow project workspaces`
+/// command rather than the equivalent `fallow project workspaces`: both print
 /// the same per-entry block, and the dedicated command is the shorter, more
 /// direct spelling: at the four-digit count this treats as the realistic
 /// ceiling it leaves ten columns of the eighty-column terminal budget, against
-/// three for `fallow list --workspaces`. The pinning test measures the chosen
+/// three for `fallow project workspaces`. The pinning test measures the chosen
 /// spelling; the alternative's figure is stated here because nothing measures
 /// it.
 fn workspace_diagnostics_notice(count: usize) -> String {
     format!(
-        "fallow: {count} workspace discovery diagnostic{}. Run `fallow workspaces`.",
+        "fallow: {count} workspace discovery diagnostic{}. Run `fallow project workspaces`.",
         crate::report::plural(count)
     )
 }
@@ -477,39 +373,8 @@ mod tests {
         assert!(ConfigFlags::default().explicit(root).is_none());
     }
 
-    #[test]
-    fn find_unknown_security_categories_flags_typos_with_suggestion() {
-        let security = fallow_config::SecurityConfig {
-            categories: Some(fallow_config::SecurityCategories {
-                include: Some(vec!["sql-injection".to_owned(), "sql-injektion".to_owned()]),
-                exclude: Some(vec!["hardcoded-secret".to_owned()]),
-            }),
-            ..fallow_config::SecurityConfig::default()
-        };
-        let unknown = find_unknown_security_categories(&security);
-        assert_eq!(unknown.len(), 1, "only the typo is unknown");
-        assert_eq!(unknown[0].id, "sql-injektion");
-        assert_eq!(unknown[0].field, "include");
-        assert_eq!(unknown[0].suggestion.as_deref(), Some("sql-injection"));
-    }
-
-    #[test]
-    fn find_unknown_security_categories_empty_when_all_valid_or_unset() {
-        assert!(
-            find_unknown_security_categories(&fallow_config::SecurityConfig::default()).is_empty()
-        );
-        let security = fallow_config::SecurityConfig {
-            categories: Some(fallow_config::SecurityCategories {
-                include: Some(vec!["secret-to-network".to_owned()]),
-                exclude: None,
-            }),
-            ..fallow_config::SecurityConfig::default()
-        };
-        assert!(find_unknown_security_categories(&security).is_empty());
-    }
-
     /// The notice promises a route, so pin the exact sentence in both
-    /// spellings: `fallow workspaces` prints the per-entry block this line
+    /// spellings: `fallow project workspaces` prints the per-entry block this line
     /// summarises, and a rename of that command must fail here rather than
     /// leave the warning pointing at nothing.
     ///
@@ -523,11 +388,11 @@ mod tests {
     fn workspace_diagnostics_notice_pins_wording_and_route() {
         assert_eq!(
             workspace_diagnostics_notice(1),
-            "fallow: 1 workspace discovery diagnostic. Run `fallow workspaces`."
+            "fallow: 1 workspace discovery diagnostic. Run `fallow project workspaces`."
         );
         assert_eq!(
             workspace_diagnostics_notice(1234),
-            "fallow: 1234 workspace discovery diagnostics. Run `fallow workspaces`."
+            "fallow: 1234 workspace discovery diagnostics. Run `fallow project workspaces`."
         );
     }
 

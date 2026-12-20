@@ -1,52 +1,52 @@
 //! Rule-severity policy for security-aware surfaces.
 
 use fallow_config::{ResolvedConfig, Severity};
-use fallow_types::results::{SecurityFinding, SecurityFindingKind};
-use fallow_types::security_rules::{all_security_rule_codes, is_security_opt_in_code};
+use fallow_types::results::SecurityFinding;
+use fallow_types::rules::{Rule, RuleSet, RuleSurface};
 
-/// Enable the advisory security rules for a dedicated security-aware surface.
-///
-/// In legacy v3 mode, only the default `off` state is promoted to `warn`.
-/// In v4 security mode, explicit `off` under any security code or group stays
-/// `off`, opt-in codes (`hardcoded-secret`, `secret-to-network`) stay `off`
-/// unless named directly, and unset standard rules default to `warn`.
+/// Categories that meet the precision floor without a source trace.
+/// The ledger test checks this list against reviewed security findings.
+pub const DEFAULT_SECURITY_CATEGORIES: &[&str] = &[
+    "client-server-leak",
+    "insecure-randomness",
+    "postmessage-wildcard-origin",
+    "weak-crypto",
+];
+
+/// Evidence scope is independent of the severity of an enabled rule.
+#[must_use]
+pub fn report_security_finding(finding: &SecurityFinding, candidates: RuleSet, all: bool) -> bool {
+    finding.category.as_deref().is_some_and(|id| {
+        all || finding.source_backed
+            || DEFAULT_SECURITY_CATEGORIES.contains(&id)
+            || Rule::from_code(id).is_some_and(|rule| candidates.contains(rule))
+    })
+}
+
+/// Set the advisory default for the dedicated command and visualization.
 pub fn enable_security_rules(config: &mut ResolvedConfig) {
-    if config.rules.security_v4 {
-        for code in all_security_rule_codes() {
-            if !is_security_opt_in_code(code) {
-                config
-                    .rules
-                    .security_codes
-                    .entry(code.to_owned())
-                    .or_insert(Severity::Warn);
-            }
+    for rule in RuleSurface::Security.rules().iter() {
+        if !rule.requires_explicit_enable() && config.rules.security.get(rule).is_none() {
+            config.rules.security.set(rule, Severity::Warn);
         }
-        return;
-    }
-    if config.rules.security_client_server_leak == Severity::Off {
-        config.rules.security_client_server_leak = Severity::Warn;
-    }
-    if config.rules.security_sink == Severity::Off {
-        config.rules.security_sink = Severity::Warn;
     }
 }
 
-/// The canonical security rule code that owns `finding`.
-#[must_use]
-pub fn security_finding_rule_code(finding: &SecurityFinding) -> &str {
-    match finding.kind {
-        SecurityFindingKind::ClientServerLeak => {
-            if finding.category.as_deref() == Some("server-only-import") {
-                "server-only-import"
-            } else {
-                "client-server-leak"
-            }
-        }
-        SecurityFindingKind::TaintedSink => finding
-            .category
-            .as_deref()
-            .unwrap_or(fallow_types::security_rules::LEGACY_SECURITY_SINK_KEY),
-    }
+/// A path override can enable a check whose project default is off.
+pub fn enabled_security_rules(config: &ResolvedConfig) -> RuleSet {
+    RuleSurface::Security
+        .rules()
+        .iter()
+        .filter(|&rule| {
+            config.rules.severity_for_kind(rule) != Severity::Off
+                || config.overrides.iter().any(|entry| {
+                    matches!(
+                        entry.rules.security.get(rule),
+                        Some(Severity::Warn | Severity::Error)
+                    )
+                })
+        })
+        .fold(RuleSet::empty(), RuleSet::with)
 }
 
 /// The severity of `finding` for its own path.
@@ -59,49 +59,34 @@ pub fn resolve_security_finding_severity(
     finding: &SecurityFinding,
 ) -> Severity {
     let path = config.root.join(&finding.path);
-    let rules = config.resolve_rules_for_path(&path);
-    rules.security_code_severity(security_finding_rule_code(finding))
+    finding
+        .category
+        .as_deref()
+        .and_then(Rule::from_code)
+        .map_or(Severity::Off, |rule| {
+            config.resolve_rules_for_path(&path).severity_for_kind(rule)
+        })
 }
 
 /// Remove each finding whose rule resolves to `off` for its path.
 ///
-/// A top-level `off` stops the detector before this point in legacy v3 mode.
-/// This pass applies per-code `off` settings and `overrides`, so a disabled
-/// code or per-path `off` drops the finding also when a security-aware surface
-/// raised unset rules to `warn`.
 pub fn retain_enabled_security_findings(
     findings: &mut Vec<SecurityFinding>,
     config: &ResolvedConfig,
 ) {
-    if !config.rules.security_v4 && config.overrides.is_empty() {
-        return;
-    }
     findings.retain(|finding| resolve_security_finding_severity(config, finding) != Severity::Off);
 }
 
 /// Whether a security rule is `error` at the top level or in an override.
 #[must_use]
 pub fn security_rules_can_error(config: &ResolvedConfig) -> bool {
-    if config.rules.security_v4 {
-        return config
-            .rules
-            .security_codes
-            .values()
-            .any(|&severity| severity == Severity::Error)
-            || config.overrides.iter().any(|entry| {
-                entry
-                    .rules
-                    .security_codes
-                    .values()
-                    .any(|&severity| severity == Severity::Error)
-            });
-    }
-    config.rules.security_client_server_leak == Severity::Error
-        || config.rules.security_sink == Severity::Error
-        || config.overrides.iter().any(|entry| {
-            entry.rules.security_client_server_leak == Some(Severity::Error)
-                || entry.rules.security_sink == Some(Severity::Error)
-        })
+    RuleSurface::Security.rules().iter().any(|rule| {
+        config.rules.security.get(rule) == Some(Severity::Error)
+            || config
+                .overrides
+                .iter()
+                .any(|entry| entry.rules.security.get(rule) == Some(Severity::Error))
+    })
 }
 
 #[cfg(test)]
@@ -129,7 +114,10 @@ mod tests {
             overrides: vec![fallow_config::ConfigOverride {
                 files: vec!["src/generated/**".to_owned()],
                 rules: fallow_config::PartialRulesConfig {
-                    security_sink: Some(severity),
+                    security: fallow_config::SecurityLevels {
+                        sql_injection: Some(severity),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             }],
@@ -166,87 +154,21 @@ mod tests {
             true,
             None,
         );
-        config.rules.security_client_server_leak = fallow_config::Severity::Off;
-        config.rules.security_sink = fallow_config::Severity::Error;
-
+        config.rules.security.client_server_leak = Some(fallow_config::Severity::Off);
+        config.rules.security.sql_injection = Some(fallow_config::Severity::Error);
         enable_security_rules(&mut config);
-
         assert_eq!(
-            config.rules.security_client_server_leak,
-            fallow_config::Severity::Warn
-        );
-        assert_eq!(config.rules.security_sink, fallow_config::Severity::Error);
-    }
-
-    #[test]
-    fn v4_explicit_off_and_opt_in_rules_stay_off_under_enable_security_rules() {
-        let mut config = resolve(fallow_config::FallowConfig::default());
-        config.rules.security_v4 = true;
-        config
-            .rules
-            .security_codes
-            .insert("dangerous-html".to_owned(), fallow_config::Severity::Off);
-        config
-            .rules
-            .security_codes
-            .insert("sql-injection".to_owned(), fallow_config::Severity::Error);
-        config.rules.security_codes.insert(
-            "server-only-import".to_owned(),
-            fallow_config::Severity::Off,
-        );
-
-        enable_security_rules(&mut config);
-
-        assert_eq!(
-            config.rules.security_code_severity("dangerous-html"),
-            fallow_config::Severity::Off
+            config.rules.security.client_server_leak,
+            Some(fallow_config::Severity::Off)
         );
         assert_eq!(
-            config.rules.security_code_severity("server-only-import"),
-            fallow_config::Severity::Off
+            config.rules.security.sql_injection,
+            Some(fallow_config::Severity::Error)
         );
         assert_eq!(
-            config.rules.security_code_severity("sql-injection"),
-            fallow_config::Severity::Error
+            config.rules.security.ssrf,
+            Some(fallow_config::Severity::Warn)
         );
-        assert_eq!(
-            config.rules.security_code_severity("ssrf"),
-            fallow_config::Severity::Warn
-        );
-        assert_eq!(
-            config.rules.security_code_severity("client-server-leak"),
-            fallow_config::Severity::Warn
-        );
-        // Opt-in codes stay off unless explicitly configured.
-        assert_eq!(
-            config.rules.security_code_severity("hardcoded-secret"),
-            fallow_config::Severity::Off
-        );
-        assert_eq!(
-            config.rules.security_code_severity("secret-to-network"),
-            fallow_config::Severity::Off
-        );
-        assert!(security_rules_can_error(&config));
-    }
-
-    #[test]
-    fn security_rule_tables_match_catalogue_categories() {
-        let cats = crate::security_categories();
-        let cat_ids: Vec<&str> = cats.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(
-            cat_ids,
-            fallow_types::security_rules::SECURITY_SINK_CODES,
-            "fallow_types::security_rules::SECURITY_SINK_CODES must stay 1:1 with security_categories()"
-        );
-        let opt_in_ids: Vec<&str> = cats
-            .iter()
-            .filter(|c| c.include_required)
-            .map(|c| c.id.as_str())
-            .collect();
-        assert_eq!(
-            opt_in_ids,
-            fallow_types::security_rules::SECURITY_OPT_IN_CODES,
-            "fallow_types::security_rules::SECURITY_OPT_IN_CODES must match include_required categories"
-        );
+        assert_eq!(config.rules.security.hardcoded_secret, None);
     }
 }

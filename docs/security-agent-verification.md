@@ -4,31 +4,48 @@
 
 The workflow uses these Fallow commands and contracts:
 
-- `fallow security --format json --surface` for the candidate list and attack-surface inventory.
+- `fallow security --candidates --format json --surface` for the candidate list and attack-surface inventory.
 - The candidate contract: fallow fills `source_kind`, `sink`, `boundary`, `severity`, and reachability context; the verifier owns `impact`.
 - `fallow security survivors --candidates fallow-security.json --verdicts verdicts.json --format json` to render verifier-retained survivors without rewriting the raw candidate output.
 - `fallow security blind-spots --format json` to group unresolved callee diagnostics into action-oriented blind-spot output.
-- The MCP `security_candidates` tool for agent edit loops that need the same JSON shape without shelling out directly.
+- The MCP `security` tool for the same scan in an editor.
+
+The default report includes `weak-crypto`, `insecure-randomness`,
+`postmessage-wildcard-origin`, `client-server-leak`, and findings with
+`source_backed: true`. A module import path alone does not qualify.
+Use `--candidates` to report every match of enabled rules. To widen the
+evidence scope for selected rules, list their codes or groups in
+`security.candidates`.
+
+Configure severity in `rules`. An explicit `off` disables the rule.
+The `security-sinks` group covers sink checks and `server-leaks` covers
+`client-server-leak` and `server-only-import`. Enable `hardcoded-secret` or
+`secret-to-network` by setting the individual code to `warn` or `error`.
+To see hardcoded secrets, also include the code in `security.candidates`
+or pass `--candidates`.
+
+If the v4 defaults would hide every finding that fails a gate, the command
+exits 2 with guidance. Use `--candidates` to keep the v3 detection scope.
 
 ## CLI Flow
 
 Run the candidate producer with surface inventory enabled:
 
 ```bash
-fallow security --format json --surface --quiet > fallow-security.json
+fallow security --candidates --format json --surface --quiet > fallow-security.json
 ```
 
 The JSON envelope contains:
 
 - `kind: "security"`
-- `security_findings[]`, the raw candidates
+- `findings[]`, one row per candidate
 - `attack_surface[]`, present only when `--surface` is passed
 - `unresolved_edge_files` and `unresolved_callee_sites`, the in-band blind-spot counters
 - `unresolved_callee_diagnostics`, when present, a bounded sample plus top files and reason counts for unresolved callee blind spots
 
 See [`docs/output-schema.json`](output-schema.json) for the generated fallow output contract. The verifier packet below is a harness-owned convention, not a field fallow emits. The verdict schema below is a supported CLI input contract for `fallow security survivors`; fallow parses it, validates it, and renders survivors, but still does not produce verifier verdicts.
 
-For each `security_findings[]` item, build a verifier packet from these fields:
+Read `finding_id` from each `findings[]` row. Read the other candidate fields from its `details` object to build a verifier packet.
 
 - `finding_id`, the location-based correlation id
 - `stable_finding_id`, the line-independent correlation id for verdicts that must survive edits
@@ -118,9 +135,9 @@ same group id. A candidate with no shared module has no `stable_group_id`:
 the client file reads the secret itself, or imports the server-only module
 directly.
 
-A file-level `// fallow-ignore-file security-client-server-leak` comment in
+A file-level `// fallow-ignore-file server-leaks` comment in
 the cause module covers every client file that reaches the leak through that
-module. The candidate offers this comment as a second `suppress-file` action.
+module. Use the individual code to suppress just one kind of leak.
 In a module that imports a server-only module, the comment also hides a
 secret that the client file reaches only through that import.
 
@@ -149,15 +166,15 @@ Ask the MCP server for the same scan:
 {
   "root": "/path/to/repo",
   "surface": true,
-  "paths": ["src/routes/login.ts"]
+  "files": ["src/routes/login.ts"]
 }
 ```
 
-`surface: true` forwards `--surface` and includes the top-level `attack_surface` array. `paths` forwards repeated `--file` flags and is intended for agent edit loops, where only just-edited anchors, trace hops, or source-trace hops should be returned.
+`surface: true` forwards `--surface` and includes the top-level `attack_surface` array. Use `files` to select the files that you edited. Each entry supplies one `--file` argument. The scan matches anchors and trace hops in these files.
 
-The `security_candidates` tool returns unverified candidates. Treat it as evidence for a verification loop, not as permission to edit code. If the repository is large, raise `FALLOW_TIMEOUT_SECS` in the MCP server environment before widening scope.
+The `security` tool returns unverified candidates. Verify each candidate. The report alone does not authorize edits. If the repository is large, raise `FALLOW_TIMEOUT_SECS` in the MCP server environment before widening scope.
 
-MCP intentionally does not run `security survivors`: that renderer joins two local files supplied by the caller and does not need repository access. Use the CLI for survivor rendering, and use MCP `security_candidates` for the read-only candidate scan inside agent edit loops.
+Use the CLI for `security survivors`. It joins two local files and needs no repository access. Use the MCP `security` tool for a read-only candidate scan.
 
 ## Verifier Packet
 

@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{IgnoreDependencyMatcher, PackageJson, ResolvedConfig};
+use fallow_io::canonical_cache::{canonicalize_dir, canonicalize_with_meta};
 
 use crate::results::{
     DependencyLocation, ImportSite, TestOnlyDependency, TypeOnlyDependency, UnlistedDependency,
@@ -19,7 +20,7 @@ use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
     is_virtual_module,
 };
-use super::{LineOffsetsMap, byte_offset_to_line_col};
+use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
 
@@ -91,26 +92,9 @@ fn is_package_json_ignored_under(
     ignore_patterns.excludes(relative)
 }
 
-/// Per-category configuration for unused dependency detection.
-///
-/// Each dependency category (prod, dev, optional) has slightly different
-/// filter rules. This struct captures those differences so a single helper
-/// can handle all three categories.
-pub struct DepCategoryConfig {
-    /// Which `DependencyLocation` variant to tag results with.
-    pub location: DependencyLocation,
-    /// Whether to check `is_implicit_dependency` (prod + optional = true, dev = false).
-    pub check_implicit: bool,
-    /// Whether to check `is_known_tooling_dependency` (dev = true, others = false).
-    pub check_known_tooling: bool,
-    /// Whether to check `plugin_tooling` set (prod + dev = true, optional = false).
-    pub check_plugin_tooling: bool,
-    /// Whether a plugin tooling dependency needs evidence that the project
-    /// uses the plugin (dev = true): the plugin found its own config file, or
-    /// a script, CI workflow or git hook invokes its tool. When true, the
-    /// check reads `credited_plugin_tooling` instead of `plugin_tooling`.
-    pub plugin_tooling_needs_evidence: bool,
-}
+#[path = "dependency_category.rs"]
+mod dependency_category;
+pub use dependency_category::{DepCategoryConfig, DepCategoryConfigFlags};
 
 /// Shared sets used by `collect_unused_for_category` to filter dependencies.
 pub struct SharedDepSets<'a> {
@@ -899,10 +883,19 @@ pub fn collect_unused_for_category(input: UnusedCategoryInput<'_>) -> Vec<Unused
         // Every declared name reaches the matcher, for the unmatched-glob check.
         .inspect(|dep| input.shared.ignore_deps.note_declared(dep))
         .filter(|dep| !(input.is_used)(dep) && !input.shared.script_used.contains(dep.as_str()))
-        .filter(|dep| !input.category.check_implicit || !is_implicit_dependency(dep))
+        .filter(|dep| {
+            !input
+                .category
+                .flags
+                .contains(DepCategoryConfigFlags::CHECK_IMPLICIT)
+                || !is_implicit_dependency(dep)
+        })
         .filter(|dep| !platform::is_optional_platform_binary(&input.category.location, dep))
         .filter(|dep| {
-            !input.category.check_known_tooling
+            !input
+                .category
+                .flags
+                .contains(DepCategoryConfigFlags::CHECK_KNOWN_TOOLING)
                 || !is_credited_known_tooling(
                     dep,
                     input.shared,
@@ -912,12 +905,20 @@ pub fn collect_unused_for_category(input: UnusedCategoryInput<'_>) -> Vec<Unused
                 )
         })
         .filter(|dep| {
-            let tooling = if input.category.plugin_tooling_needs_evidence {
+            let tooling = if input
+                .category
+                .flags
+                .contains(DepCategoryConfigFlags::PLUGIN_TOOLING_NEEDS_EVIDENCE)
+            {
                 input.shared.credited_plugin_tooling
             } else {
                 input.shared.plugin_tooling
             };
-            !input.category.check_plugin_tooling || !tooling.contains(dep.as_str())
+            !input
+                .category
+                .flags
+                .contains(DepCategoryConfigFlags::CHECK_PLUGIN_TOOLING)
+                || !tooling.contains(dep.as_str())
         })
         .filter(|dep| {
             let d = dep.as_str();
@@ -1056,30 +1057,26 @@ fn used_in_other_workspaces(
 const fn prod_category() -> DepCategoryConfig {
     DepCategoryConfig {
         location: DependencyLocation::Dependencies,
-        check_implicit: true,
-        check_known_tooling: false,
-        check_plugin_tooling: true,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_IMPLICIT
+            .with(DepCategoryConfigFlags::CHECK_PLUGIN_TOOLING),
     }
 }
 
 const fn dev_category() -> DepCategoryConfig {
     DepCategoryConfig {
         location: DependencyLocation::DevDependencies,
-        check_implicit: false,
-        check_known_tooling: true,
-        check_plugin_tooling: true,
-        plugin_tooling_needs_evidence: true,
+        flags: fallow_types::flag_set!(DepCategoryConfigFlags {
+            CHECK_KNOWN_TOOLING: true,
+            CHECK_PLUGIN_TOOLING: true,
+            PLUGIN_TOOLING_NEEDS_EVIDENCE: true,
+        }),
     }
 }
 
 const fn optional_category() -> DepCategoryConfig {
     DepCategoryConfig {
         location: DependencyLocation::OptionalDependencies,
-        check_implicit: true,
-        check_known_tooling: false,
-        check_plugin_tooling: false,
-        plugin_tooling_needs_evidence: false,
+        flags: DepCategoryConfigFlags::CHECK_IMPLICIT,
     }
 }
 
@@ -1209,7 +1206,7 @@ pub fn find_unused_dependencies(
 
     let inputs = scan.workspace_inputs(config, &root_flagged);
     append_workspace_unused_dependencies(
-        &fallow_config::source_walked_workspaces(&config.root, workspaces),
+        &walked_workspaces(&config.root, workspaces, graph),
         &inputs,
         &mut unused_deps,
         &mut unused_dev_deps,
@@ -2042,19 +2039,18 @@ fn workspace_dependency_map(
     let mut ws_dep_map = Vec::new();
     for ws in workspaces {
         let ws_pkg_path = ws.root.join("package.json");
-        if ws_pkg_path.is_file() && is_package_json_ignored(&ws_pkg_path, config) {
+        if is_package_json_ignored(&ws_pkg_path, config) && ws_pkg_path.is_file() {
             continue;
         }
 
-        let Ok(Some((_name, ws_pkg, _deps))) =
-            fallow_config::load_member_package_manifest(&ws.root)
+        let Ok(Some((_name, ws_pkg, _deps))) = fallow_config::probe_dir_manifest(&ws.root).manifest
         else {
             continue;
         };
 
         let mut ws_deps: FxHashSet<String> = ws_pkg.all_dependency_names().into_iter().collect();
         ws_deps.insert(ws.name.clone());
-        if fallow_config::dir_has_deno_json(&ws.root) {
+        if !ambient_workspace_names.is_empty() && fallow_config::dir_has_deno_json(&ws.root) {
             ws_deps.extend(ambient_workspace_names.iter().cloned());
         }
         ws_dep_map.push(WorkspaceDependencies {
@@ -2076,8 +2072,7 @@ fn add_source_package_manifests(
 ) {
     let loaded: FxHashSet<PathBuf> = manifests.iter().map(|owner| owner.root.clone()).collect();
     let mut visited = FxHashSet::default();
-    let canonical_root = dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
-
+    let canonical_root = canonicalize_dir(&config.root).unwrap_or_else(|_| config.root.clone());
     for module in graph.modules() {
         let source = normalize_lexically(&module.path);
         if !source.starts_with(&config.root) {
@@ -2100,13 +2095,13 @@ fn add_source_package_manifests(
             if is_package_json_ignored(&path, config) {
                 continue;
             }
-            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            let Some(meta) = std::fs::symlink_metadata(&path)
+                .ok()
+                .filter(std::fs::Metadata::is_file)
+            else {
                 continue;
             };
-            if !metadata.is_file() {
-                continue;
-            }
-            let Ok(canonical) = dunce::canonicalize(&path) else {
+            let Ok(canonical) = canonicalize_with_meta(&path, &meta) else {
                 continue;
             };
             if !canonical.starts_with(&canonical_root) {

@@ -6,6 +6,7 @@
 //! content minus managed blocks. Uninstall deletes such a file only while the
 //! content still hashes to that value; otherwise only managed blocks go.
 
+use crate::agent_install::CtxFlags;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -14,8 +15,9 @@ use super::{
     Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
 };
 use crate::setup_hooks::{
-    AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, agents_block_body,
-    agents_block_strict, remove_managed_block, strip_managed_block, upsert_managed_block,
+    AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR,
+    agents_block_body, agents_block_strict, remove_managed_block, strip_managed_block,
+    upsert_managed_block,
 };
 use crate::state_file::read_optional_text;
 
@@ -62,7 +64,7 @@ fn import_end(block_key: &str) -> String {
 
 pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
     let mut steps: Vec<StepReport> = Vec::new();
-    if ctx.user {
+    if ctx.flags.contains(CtxFlags::USER) {
         steps.push(
             StepReport::new(None, Step::Guide, StepStatus::Skipped, Scope::Local)
                 .reason(Reason::UserScopeUnsupported)
@@ -96,7 +98,7 @@ pub fn uninstall_with_remaining(
     remaining_harnesses: &[Harness],
 ) -> Vec<StepReport> {
     let mut steps: Vec<StepReport> = Vec::new();
-    if ctx.user {
+    if ctx.flags.contains(CtxFlags::USER) {
         return steps;
     }
     for spec in ALL_IMPORTS {
@@ -129,7 +131,8 @@ fn gate_dirs(harnesses: &[Harness]) -> Vec<&'static str> {
         .filter_map(|harness| match harness {
             Harness::Claude => Some(CLAUDE_GATE_DIR),
             Harness::Codex => Some(CODEX_GATE_DIR),
-            Harness::Cursor | Harness::Opencode | Harness::Gemini | Harness::Copilot => None,
+            Harness::Grok => Some(GROK_GATE_DIR),
+            Harness::Opencode | Harness::Gemini | Harness::Copilot => None,
         })
         .collect()
 }
@@ -153,7 +156,7 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
     );
 
     if existing.is_none() {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("scaffold with the fallow task map");
         }
         let info = crate::init::detect_project(&ctx.root);
@@ -170,7 +173,7 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
         };
     }
 
-    match upsert_managed_block(&path, &body, ctx.dry_run) {
+    match upsert_managed_block(&path, &body, ctx.flags.contains(CtxFlags::DRY_RUN)) {
         Ok(AgentsOutcome::Inserted | AgentsOutcome::Replaced) => base.detail("fallow checks block"),
         Ok(AgentsOutcome::Unchanged) => base.with_status(StepStatus::Unchanged),
         Ok(AgentsOutcome::MalformedPreserved) => base
@@ -207,7 +210,7 @@ fn install_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
     };
 
     let Some(existing) = existing else {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("create with an @AGENTS.md import");
         }
         let body = import_block(spec.block_key);
@@ -235,7 +238,7 @@ fn install_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
                 spec.file
             ));
     }
-    if ctx.dry_run {
+    if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base.detail("append an @AGENTS.md import block");
     }
     let mut next = existing;
@@ -267,7 +270,7 @@ fn uninstall_agents_guide(ctx: &Ctx) -> StepReport {
         Err(error) => return failed(ctx, &path, error),
     };
     if authored_unmodified(&existing) {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("delete the file fallow authored");
         }
         return match std::fs::remove_file(&path) {
@@ -275,7 +278,7 @@ fn uninstall_agents_guide(ctx: &Ctx) -> StepReport {
             Err(error) => failed(ctx, &path, error),
         };
     }
-    match remove_managed_block(&path, ctx.dry_run) {
+    match remove_managed_block(&path, ctx.flags.contains(CtxFlags::DRY_RUN)) {
         Ok(AgentsOutcome::Removed) => base.detail("fallow checks block removed; file kept"),
         Ok(AgentsOutcome::MalformedPreserved) => base
             .with_status(StepStatus::Refused)
@@ -313,7 +316,7 @@ fn uninstall_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
         Err(error) => return failed_for(ctx, Some(spec.harness), &path, error),
     };
     if authored_unmodified(&existing) {
-        if ctx.dry_run {
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("delete the file fallow authored");
         }
         return match std::fs::remove_file(&path) {
@@ -324,7 +327,7 @@ fn uninstall_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
     let Some((start, end)) = import_block_bounds(&existing, spec.block_key) else {
         return base.with_status(StepStatus::Unchanged);
     };
-    if ctx.dry_run {
+    if ctx.flags.contains(CtxFlags::DRY_RUN) {
         return base.detail("remove the @AGENTS.md import block; file kept");
     }
     let mut next = String::with_capacity(existing.len());
@@ -405,7 +408,7 @@ fn normalized_for_hash(text: &str) -> String {
     body
 }
 
-fn content_hash(normalized: &str) -> String {
+pub(super) fn content_hash(normalized: &str) -> String {
     use std::fmt::Write as _;
     let digest = Sha256::digest(normalized.as_bytes());
     let mut hex = String::with_capacity(64);

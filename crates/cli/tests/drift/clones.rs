@@ -4,19 +4,19 @@
 
 use std::collections::BTreeMap;
 
-use fallow_api::diff_risk::clones::{BaseCloneGroup, CloneSpan};
+use fallow_engine::diff_risk::clones::{BaseCloneGroup, CloneSpan};
 
 use crate::keys::{self, FindingKey};
 
-/// The `duplicates.minLines` of a case: the value in its `.fallowrc.json`,
+/// The `duplication.minLines` of a case: the value in its `.fallowrc.json`,
 /// else the default.
 pub fn case_min_lines(files: &BTreeMap<String, String>) -> usize {
     files
         .get(".fallowrc.json")
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-        .and_then(|config| config["duplicates"]["minLines"].as_u64())
+        .and_then(|config| config["duplication"]["minLines"].as_u64())
         .and_then(|lines| usize::try_from(lines).ok())
-        .unwrap_or_else(|| fallow_config::DuplicatesConfig::default().min_lines)
+        .unwrap_or_else(|| fallow_config::DuplicationConfig::default().min_lines)
 }
 
 /// The root-relative spans of a clone-group symbol. `None` when an instance
@@ -36,7 +36,7 @@ pub fn clone_spans(symbol: &str) -> Option<Vec<CloneSpan>> {
 
 /// The clone groups of the base keys, at base paths. The harness passes no
 /// accepted groups to the edit check: no drift case sets
-/// `duplicates.ignoredClones`, and an accepted group changes only which entry
+/// `duplication.ignoredClones`, and an accepted group changes only which entry
 /// accepts a region, not whether its group is an edit.
 pub fn base_clone_groups(base_keys: &[FindingKey]) -> Vec<BaseCloneGroup> {
     base_keys

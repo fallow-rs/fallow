@@ -1,0 +1,4 @@
+{
+  // The repository config excludes fixtures from the repository analysis.
+  // A run inside a fixture needs the default settings or its own config.
+}

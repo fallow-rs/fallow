@@ -191,7 +191,13 @@ impl Plugin for ViteRubyPlugin {
         aliases
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         if !is_root_vite_json(config_path, root) {
             return PluginResult::default();
         }
@@ -204,14 +210,13 @@ fn imports_vite_ruby(source: &str, path: &Path) -> bool {
     if !source.contains("vite-plugin-ruby") && !source.contains("vite-plugin-rails") {
         return false;
     }
-    config_parser::with_config_ast(source, path, |ast| {
+    config_parser::ParsedConfigAst::with(source, path, |ast| {
         ast.read(|program| {
             let mut detector = EnablerImportDetector { found: false };
             detector.visit_program(program);
             Some(detector.found)
         })
     })
-    .flatten()
     .unwrap_or(false)
 }
 
@@ -567,7 +572,7 @@ mod tests {
 
     fn patterns(source: &str) -> Vec<String> {
         ViteRubyPlugin
-            .resolve_config(
+            .resolve_fixture(
                 Path::new("/project/config/vite.json"),
                 source,
                 Path::new("/project"),
@@ -679,7 +684,7 @@ mod tests {
                 .iter()
                 .all(|rule| rule.package_relative)
         );
-        let resolved = ViteRubyPlugin.resolve_config(
+        let resolved = ViteRubyPlugin.resolve_fixture(
             Path::new("/project/config/vite.json"),
             r#"{ "all": { "sourceCodeDir": "app/frontend" } }"#,
             Path::new("/project"),
@@ -695,7 +700,7 @@ mod tests {
 
     #[test]
     fn nested_vite_json_and_escaping_paths_are_ignored() {
-        let nested = ViteRubyPlugin.resolve_config(
+        let nested = ViteRubyPlugin.resolve_fixture(
             Path::new("/project/spec/fixtures/config/vite.json"),
             r#"{ "all": { "sourceCodeDir": "fixture/src" } }"#,
             Path::new("/project"),

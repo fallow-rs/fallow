@@ -39,7 +39,7 @@ fn make_config(
         effect: fallow_config::EffectConfig::default(),
         test_only_exports: fallow_config::TestOnlyExportsConfig::default(),
         low_signal_tests: fallow_config::LowSignalTestsConfig::default(),
-        duplicates: fallow_config::DuplicatesConfig::default(),
+        duplication: fallow_config::DuplicationConfig::default(),
         similar_code: fallow_config::SimilarCodeConfig::default(),
         mutation: fallow_config::MutationConfig::default(),
         health: fallow_config::HealthConfig::default(),
@@ -52,7 +52,6 @@ fn make_config(
         dynamically_loaded: vec![],
         markup_extensions: vec![],
         overrides: vec![],
-        regression: None,
         audit: fallow_config::AuditConfig::default(),
         baselines: fallow_config::BaselinesConfig::default(),
         codeowners: None,
@@ -67,6 +66,7 @@ fn make_config(
         auto_imports: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
+        paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)

@@ -17,9 +17,10 @@ use crate::gate_outcomes::{GateOutcome, GateStatus};
 use crate::markdown_prose::markdown_code_span;
 use crate::mutation::{
     MutantChange, MutationCompletion, MutationCompletionStatus, MutationIncompleteReason,
-    MutationScopeKind, MutationStatusCounts,
+    MutationScopeKind, MutationStatusCounts, MutationSummary,
 };
 use crate::mutation_cache::MutationTestRunFactsOutput;
+use crate::mutation_headline::{self, MutationHeadline};
 use crate::mutation_test_run::test_run_reason;
 use crate::pr_decision::{PrDecisionAnnotationLevel, PrDecisionConclusion, PrDecisionGate};
 
@@ -113,6 +114,10 @@ pub struct MutationCiView {
     pub scope: Option<MutationScopeKind>,
     /// The number of mutants for each status.
     pub counts: MutationStatusCounts,
+    /// Timeouts that depend on the wall clock.
+    pub clock_timeouts: usize,
+    /// Kills from confirmed worker crashes.
+    pub crashes: usize,
     /// The mutation score, a fraction from 0 to 1. `None` when no mutant was
     /// counted.
     pub score: Option<f64>,
@@ -157,6 +162,8 @@ impl MutationCiView {
             state,
             scope: None,
             counts: MutationStatusCounts::default(),
+            clock_timeouts: 0,
+            crashes: 0,
             score: None,
             coverage: None,
             completion: None,
@@ -662,8 +669,6 @@ fn headline(view: &MutationCiView) -> String {
     if let Some(failed) = failed_gate_headline(view) {
         return failed;
     }
-    let score_gate = view.min_score_gate.as_ref();
-    let score_min = score_gate.and_then(|gate| gate.threshold);
     if view.counts.total == 0 {
         return "The scope has no mutant.".to_owned();
     }
@@ -678,37 +683,47 @@ fn headline(view: &MutationCiView) -> String {
             if missed == 1 { "was" } else { "were" }
         );
     }
-    let Some(score) = view.score else {
-        let coverage_skipped = view
-            .min_coverage_gate
-            .as_ref()
-            .is_some_and(|gate| gate.status == GateStatus::Skipped);
-        return match (score_gate.is_some(), coverage_skipped) {
-            (true, true) => {
-                "**No mutant was counted.** The score and coverage gates were skipped.".to_owned()
-            }
-            (true, false) => "**No mutant was counted.** The score gate was skipped.".to_owned(),
-            (false, true) => "**No mutant was counted.** The coverage gate was skipped.".to_owned(),
-            (false, false) => "**No mutant was counted.**".to_owned(),
-        };
+    let summary = MutationSummary {
+        counts: view.counts,
+        score: view.score,
+        coverage: view.coverage,
+        clock_timeouts: view.clock_timeouts,
+        crashes: view.crashes,
+        ..MutationSummary::default()
     };
-    if view.counts.survived > 0 {
-        return match score_min {
-            Some(minimum) => {
-                let (score_text, min_text) = format_gate_pair(score * PERCENT, minimum);
-                format!(
-                    "**{} survived.** Score {score_text} (minimum {min_text}).",
-                    count_noun(view.counts.survived, "mutant", "mutants"),
-                )
+    let outcome = mutation_headline::headline(&summary.counts, &summary);
+    let result = outcome.text(&summary.counts);
+    match outcome {
+        MutationHeadline::NothingCounted {
+            score_gate_skipped,
+            coverage_gate_skipped,
+        } => {
+            let skipped = |gate: &GateOutcome| gate.status == GateStatus::Skipped;
+            let gates = match (
+                score_gate_skipped && view.min_score_gate.as_ref().is_some_and(skipped),
+                coverage_gate_skipped && view.min_coverage_gate.as_ref().is_some_and(skipped),
+            ) {
+                (true, true) => " The score and coverage gates were skipped.",
+                (true, false) => " The score gate was skipped.",
+                (false, true) => " The coverage gate was skipped.",
+                (false, false) => "",
+            };
+            format!("**{result}**{gates}")
+        }
+        MutationHeadline::Survivors { .. } => {
+            let Some(score) = view.score else {
+                return result;
+            };
+            match view.min_score_gate.as_ref().and_then(|gate| gate.threshold) {
+                Some(minimum) => {
+                    let (score_text, min_text) = format_gate_pair(score * PERCENT, minimum);
+                    format!("**{result}** Score {score_text} (minimum {min_text}).")
+                }
+                None => format!("**{result}** Score {}.", score_percent(score)),
             }
-            None => format!(
-                "**{} survived.** Score {}.",
-                count_noun(view.counts.survived, "mutant", "mutants"),
-                score_percent(score)
-            ),
-        };
+        }
+        MutationHeadline::Unsettled { .. } | MutationHeadline::AllDetected { .. } => result,
     }
-    "The tests detected each mutant that ran.".to_owned()
 }
 
 fn count_table(view: &MutationCiView) -> String {
@@ -721,23 +736,29 @@ fn count_table(view: &MutationCiView) -> String {
         .saturating_add(counts.compile_error)
         .saturating_add(counts.not_killed_by_target);
     let score = view.score.map_or_else(|| "-".to_owned(), score_percent);
-    let killed = counts.killed.saturating_add(counts.timeout);
-    // The column shows only when it has a count, so a normal run reads as
-    // four columns.
-    if not_measured == 0 {
-        return format!(
-            "| Killed | Survived | No coverage | Score |\n\
-             | --: | --: | --: | --: |\n\
-             | {killed} | {} | {} | {score} |",
-            counts.survived, counts.no_coverage,
-        );
+    let mut headers = String::new();
+    let mut separators = String::new();
+    let mut values = String::new();
+    let mut column = |label: &str, value: String| {
+        let _ = write!(headers, "| {label} ");
+        separators.push_str("| --: ");
+        let _ = write!(values, "| {value} ");
+    };
+    column("Killed", counts.killed.to_string());
+    if counts.timeout > 0 {
+        let mut timed_out = counts.timeout.to_string();
+        if view.clock_timeouts > 0 {
+            let _ = write!(timed_out, " ({} by the clock)", view.clock_timeouts);
+        }
+        column("Timed out", timed_out);
     }
-    format!(
-        "| Killed | Survived | No coverage | Not measured | Score |\n\
-         | --: | --: | --: | --: | --: |\n\
-         | {killed} | {} | {} | {not_measured} | {score} |",
-        counts.survived, counts.no_coverage,
-    )
+    column("Survived", counts.survived.to_string());
+    column("No coverage", counts.no_coverage.to_string());
+    if not_measured > 0 {
+        column("Not measured", not_measured.to_string());
+    }
+    column("Score", score);
+    format!("{headers}|\n{separators}|\n{values}|")
 }
 
 const fn scope_line(scope: Option<MutationScopeKind>) -> Option<&'static str> {

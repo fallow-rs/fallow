@@ -39,12 +39,12 @@ fn near_pair() -> (String, String) {
 
 /// `min_tokens` is above the longest exact run of [`near_pair`], so only
 /// near detection finds the pair.
-fn near_config() -> DuplicatesConfig {
-    DuplicatesConfig {
+fn near_config() -> DuplicationConfig {
+    DuplicationConfig {
         near: true,
         min_tokens: 130,
         min_lines: 3,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     }
 }
 
@@ -59,7 +59,7 @@ fn markers_on_a_near_clone_are_not_stale() {
     for marked in [&ranged, &file_marked] {
         let files = write_files(dir.path(), &[("a.ts", &first), ("b.ts", marked)]);
 
-        let report = find_duplicates(dir.path(), &files, &near_config());
+        let report = find_duplication(dir.path(), &files, &near_config());
 
         assert!(
             stale(dir.path(), &report).is_empty(),
@@ -75,12 +75,12 @@ fn near_clone_markers_are_stale_without_near_detection() {
     let (first, second) = near_pair();
     let ranged = format!("{START}\n{second}{END}\n");
     let files = write_files(dir.path(), &[("a.ts", &first), ("b.ts", &ranged)]);
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         near: false,
         ..near_config()
     };
 
-    let report = find_duplicates(dir.path(), &files, &config);
+    let report = find_duplication(dir.path(), &files, &config);
 
     assert_eq!(stale(dir.path(), &report), vec!["b.ts:1"]);
 }
@@ -95,7 +95,7 @@ fn next_line_marker_counts_a_partner_that_a_file_marker_hides() {
     let file_marked = format!("{FILE_MARKER}\n{body}");
     let files = write_files(dir.path(), &[("a.ts", &next_line), ("b.ts", &file_marked)]);
 
-    let report = find_duplicates(dir.path(), &files, &DuplicatesConfig::default());
+    let report = find_duplication(dir.path(), &files, &DuplicationConfig::default());
 
     assert!(report.clone_groups.is_empty());
     assert!(
@@ -116,7 +116,7 @@ fn file_marked_file_stays_out_of_the_statistics() {
         &[("a.ts", &body), ("b.ts", &body), ("c.ts", &file_marked)],
     );
 
-    let report = find_duplicates(dir.path(), &files, &DuplicatesConfig::default());
+    let report = find_duplication(dir.path(), &files, &DuplicationConfig::default());
 
     assert_eq!(report.stats.total_files, 2);
     assert_eq!(report.clone_groups.len(), 1);
@@ -142,13 +142,13 @@ fn shingle_prefilter_keeps_the_marker_partners() {
         dir.path(),
         &[("a.ts", &body), ("b.ts", &file_marked), ("c.ts", &lonely)],
     );
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         min_corpus_size_for_shingle_filter: 0,
         min_tokens: 30,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
-    let report = find_duplicates(dir.path(), &files, &config);
+    let report = find_duplication(dir.path(), &files, &config);
 
     assert_eq!(stale(dir.path(), &report), vec!["c.ts:1"]);
 }
@@ -167,13 +167,13 @@ fn warm_token_cache_keeps_the_file_marker_usage() {
         dir.path(),
         &[("a.ts", &body), ("b.ts", &used), ("c.ts", &unused)],
     );
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         min_corpus_size_for_token_cache: 0,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
-    let cold = detect_duplicates(dir.path(), &files, &config, None, Some(cache.path())).report;
-    let warm = detect_duplicates(dir.path(), &files, &config, None, Some(cache.path())).report;
+    let cold = detect_duplication(dir.path(), &files, &config, None, Some(cache.path())).report;
+    let warm = detect_duplication(dir.path(), &files, &config, None, Some(cache.path())).report;
 
     for report in [&cold, &warm] {
         assert_eq!(stale(dir.path(), report), vec!["c.ts:1"]);
@@ -188,10 +188,10 @@ fn focus_run_reports_only_the_markers_of_focus_files() {
     let files = write_files(dir.path(), &[("a.ts", marker), ("b.ts", marker)]);
     let focus: FxHashSet<PathBuf> = std::iter::once(dir.path().join("a.ts")).collect();
 
-    let report = detect_duplicates(
+    let report = detect_duplication(
         dir.path(),
         &files,
-        &DuplicatesConfig::default(),
+        &DuplicationConfig::default(),
         Some(&focus),
         None,
     )
@@ -205,12 +205,12 @@ fn turned_off_check_reports_no_marker() {
     let dir = tempfile::tempdir().expect("temp dir");
     let marker = "// fallow-ignore-file code-duplication\nexport const one = 1;\n";
     let files = write_files(dir.path(), &[("a.ts", marker)]);
-    let config = DuplicatesConfig {
+    let config = DuplicationConfig {
         check_stale_markers: false,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
-    let report = find_duplicates(dir.path(), &files, &config);
+    let report = find_duplication(dir.path(), &files, &config);
 
     assert!(report.stale_suppressions.is_empty());
 }
@@ -241,7 +241,7 @@ fn stale_suppression_comment_hides_a_stale_marker() {
         ],
     );
 
-    let report = find_duplicates(dir.path(), &files, &DuplicatesConfig::default());
+    let report = find_duplication(dir.path(), &files, &DuplicationConfig::default());
 
     assert_eq!(report.clone_groups.len(), 1);
     assert_eq!(stale(dir.path(), &report), vec!["e.ts:1"]);
@@ -277,17 +277,18 @@ export function computeBeta(betaInput: number): number {\n\
     );
     let focus: FxHashSet<PathBuf> = std::iter::once(dir.path().join("suppressed.ts")).collect();
 
-    let config_for = |min_corpus_size_for_shingle_filter| DuplicatesConfig {
-        mode: fallow_config::DetectionMode::Strict,
+    let config_for = |min_corpus_size_for_shingle_filter| DuplicationConfig {
+        mode: fallow_config::DetectionMode::Exact,
         near: true,
         min_tokens: 20,
         min_lines: 4,
         min_corpus_size_for_shingle_filter,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
 
-    let filtered = detect_duplicates(dir.path(), &files, &config_for(0), Some(&focus), None).report;
-    let unfiltered = detect_duplicates(
+    let filtered =
+        detect_duplication(dir.path(), &files, &config_for(0), Some(&focus), None).report;
+    let unfiltered = detect_duplication(
         dir.path(),
         &files,
         &config_for(usize::MAX),

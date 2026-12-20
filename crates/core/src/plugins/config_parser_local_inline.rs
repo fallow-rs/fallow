@@ -383,9 +383,8 @@ mod tests {
 
     use super::super::const_inline::{MAX_ALIAS_STEPS, take_alias_steps, take_name_visits};
     use super::super::{
-        PathScope, extract_config_path_aliases, extract_config_string,
-        extract_config_string_or_array, get_nested_string_from_object, get_nested_string_or_array,
-        read_each_config, read_last_config,
+        PathScope, get_nested_string_from_object, get_nested_string_or_array, read_each_config,
+        read_last_config,
     };
 
     fn js() -> &'static Path {
@@ -393,7 +392,9 @@ mod tests {
     }
 
     fn aliases(source: &str) -> Vec<(String, PathBuf)> {
-        extract_config_path_aliases(source, js(), &["resolve", "alias"])
+        crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| {
+            ast.path_aliases(&["resolve", "alias"])
+        })
     }
 
     #[derive(Default)]
@@ -407,10 +408,12 @@ mod tests {
 
     /// The number of AST nodes after both inline passes.
     fn inlined_node_count(source: &str) -> usize {
-        super::super::extract_from_source(source, js(), |program| {
-            let mut count = NodeCount::default();
-            oxc_ast_visit::Visit::visit_program(&mut count, program);
-            Some(count.0)
+        crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| {
+            ast.read(|program| {
+                let mut count = NodeCount::default();
+                oxc_ast_visit::Visit::visit_program(&mut count, program);
+                Some(count.0)
+            })
         })
         .expect("source parses")
     }
@@ -456,15 +459,20 @@ mod tests {
     /// count the work. The counters are thread-local. A large source can
     /// parse on a new thread with a larger stack, so `read` takes the counts
     /// on the thread that ran the passes.
-    fn count_work<T: Send>(source: &str, read: impl FnOnce(&Program<'_>) -> T + Send) -> Work<T> {
+    fn count_work<T: Send>(
+        source: &str,
+        read: impl Fn(&Program<'_>) -> T + Send + Sync,
+    ) -> Work<T> {
         take_name_visits();
         take_alias_steps();
-        super::super::extract_from_source(source, js(), |program| {
-            let value = read(program);
-            Some(Work {
-                value,
-                name_visits: take_name_visits(),
-                alias_steps: take_alias_steps(),
+        crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| {
+            ast.read(|program| {
+                let value = read(program);
+                Some(Work {
+                    value,
+                    name_visits: take_name_visits(),
+                    alias_steps: take_alias_steps(),
+                })
             })
         })
         .expect("source parses")
@@ -580,7 +588,11 @@ mod tests {
         }
         // Below both limits, the change counts.
         let source = many_alias_edges(10_000, 5);
-        assert!(extract_config_string_or_array(&source, js(), &["x", "files"]).is_empty());
+        assert!(
+            crate::plugins::config_parser::ParsedConfigAst::with(&source, js(), |ast| ast
+                .string_or_array(&["x", "files"]))
+            .is_empty()
+        );
     }
 
     #[test]
@@ -593,13 +605,18 @@ mod tests {
             "const OPTS = {{ files: [\"./a.ts\"] }};\n{aliases}\nexport default {{ x: OPTS }};\n"
         );
         assert_eq!(
-            extract_config_string_or_array(&read, js(), &["x", "files"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(&read, js(), |ast| ast
+                .string_or_array(&["x", "files"])),
             vec!["./a.ts"]
         );
         let changed = format!(
             "const OPTS = {{ files: [\"./a.ts\"] }};\n{aliases}\na4096.push(\"./b.ts\");\nexport default {{ x: OPTS }};\n"
         );
-        assert!(extract_config_string_or_array(&changed, js(), &["x", "files"]).is_empty());
+        assert!(
+            crate::plugins::config_parser::ParsedConfigAst::with(&changed, js(), |ast| ast
+                .string_or_array(&["x", "files"]))
+            .is_empty()
+        );
     }
 
     fn linkedom() -> Vec<(String, PathBuf)> {
@@ -621,7 +638,8 @@ mod tests {
         "#;
         assert_eq!(aliases(source), linkedom());
         assert_eq!(
-            extract_config_string_or_array(source, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string_or_array(&["entry"])),
             vec!["./src/bg.ts"]
         );
     }
@@ -636,7 +654,8 @@ mod tests {
         "#;
         assert_eq!(aliases(source), linkedom());
         assert_eq!(
-            extract_config_string_or_array(source, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string_or_array(&["entry"])),
             vec!["./src/main.ts"]
         );
     }
@@ -662,11 +681,13 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_path_aliases(source, js(), &["resolve", "alias"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .path_aliases(&["resolve", "alias"])),
             vec![("a".to_string(), PathBuf::from("./a.ts"))]
         );
         assert_eq!(
-            extract_config_path_aliases(source, js(), &["other", "alias"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .path_aliases(&["other", "alias"])),
             vec![("b".to_string(), PathBuf::from("./b.ts"))]
         );
     }
@@ -721,11 +742,13 @@ mod tests {
         "#;
         let path = Path::new("vitest.config.ts");
         assert_eq!(
-            extract_config_string_or_array(source, path, &["test", "setupFiles"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                .string_or_array(&["test", "setupFiles"])),
             vec!["./src/setup.ts"]
         );
         assert_eq!(
-            extract_config_string_or_array(source, path, &["resolve", "conditions"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                .string_or_array(&["resolve", "conditions"])),
             vec!["x"]
         );
     }
@@ -742,10 +765,10 @@ mod tests {
             });
         "#;
         assert_eq!(
-            extract_config_string_or_array(
+            crate::plugins::config_parser::ParsedConfigAst::with(
                 vite,
                 Path::new("vite.config.ts"),
-                &["test", "setupFiles"]
+                |ast| ast.string_or_array(&["test", "setupFiles"])
             ),
             vec!["./src/setup.ts"]
         );
@@ -757,7 +780,8 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_string(webpack, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(webpack, js(), |ast| ast
+                .string(&["entry"])),
             Some("./src/main.ts".to_string())
         );
     }
@@ -774,10 +798,12 @@ mod tests {
             };
         "#;
         let entries: Vec<_> =
-            super::super::extract_each_config_entries(source, js(), &["entry"], "context")
-                .into_iter()
-                .flat_map(|(entries, _)| entries)
-                .collect();
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| {
+                ast.each_config_entries(&["entry"], "context")
+            })
+            .into_iter()
+            .flat_map(|(entries, _)| entries)
+            .collect();
         assert_eq!(entries, vec!["./src/a.ts", "./src/b.ts"]);
     }
 
@@ -794,7 +820,8 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_string(source, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string(&["entry"])),
             Some("./src/single.ts".to_string())
         );
     }
@@ -808,7 +835,8 @@ mod tests {
         for source in cases {
             assert_eq!(aliases(source), linkedom(), "{source}");
             assert_eq!(
-                extract_config_string(source, js(), &["entry"]),
+                crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                    .string(&["entry"])),
                 Some("./src/main.ts".to_string()),
                 "{source}"
             );
@@ -823,7 +851,8 @@ mod tests {
         ];
         for source in cases {
             assert_eq!(
-                extract_config_string(source, js(), &["entry"]),
+                crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                    .string(&["entry"])),
                 Some("./src/main.ts".to_string()),
                 "{source}"
             );
@@ -841,10 +870,12 @@ mod tests {
         ];
         for source in entry_cases {
             let entries: Vec<_> =
-                super::super::extract_each_config_entries(source, js(), &["entry"], "context")
-                    .into_iter()
-                    .flat_map(|(entries, _)| entries)
-                    .collect();
+                crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| {
+                    ast.each_config_entries(&["entry"], "context")
+                })
+                .into_iter()
+                .flat_map(|(entries, _)| entries)
+                .collect();
             assert!(entries.is_empty(), "{source}: {entries:?}");
         }
         let alias_cases = [
@@ -872,10 +903,10 @@ mod tests {
         ];
         for source in cases {
             assert_eq!(
-                extract_config_string_or_array(
+                crate::plugins::config_parser::ParsedConfigAst::with(
                     source,
                     Path::new("vitest.config.ts"),
-                    &["x", "files"]
+                    |ast| ast.string_or_array(&["x", "files"])
                 ),
                 vec!["./a.ts"],
                 "{source}"
@@ -887,8 +918,12 @@ mod tests {
     fn top_level_constant_that_a_local_function_changes_does_not_resolve() {
         let source = r#"const OPTS = { files: ["./a.ts"] }; function configure(o) { o.files.push("./b.ts"); } configure(OPTS); export default { x: OPTS };"#;
         assert!(
-            extract_config_string_or_array(source, Path::new("vitest.config.ts"), &["x", "files"])
-                .is_empty()
+            crate::plugins::config_parser::ParsedConfigAst::with(
+                source,
+                Path::new("vitest.config.ts"),
+                |ast| ast.string_or_array(&["x", "files"])
+            )
+            .is_empty()
         );
     }
 
@@ -901,7 +936,8 @@ mod tests {
         ];
         for source in cases {
             assert_eq!(
-                extract_config_string_or_array(source, path, &["test", "setupFiles"]),
+                crate::plugins::config_parser::ParsedConfigAst::with(source, path, |ast| ast
+                    .string_or_array(&["test", "setupFiles"])),
                 vec!["./test/setup.ts"],
                 "{source}"
             );
@@ -919,10 +955,12 @@ mod tests {
         ];
         for source in cases {
             let entries: Vec<_> =
-                super::super::extract_each_config_entries(source, js(), &["entry"], "context")
-                    .into_iter()
-                    .flat_map(|(entries, _)| entries)
-                    .collect();
+                crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| {
+                    ast.each_config_entries(&["entry"], "context")
+                })
+                .into_iter()
+                .flat_map(|(entries, _)| entries)
+                .collect();
             assert_eq!(entries, vec!["./src/main.ts"], "{source}");
         }
     }
@@ -952,7 +990,8 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_string(source, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string(&["entry"])),
             Some("./first.ts".to_string())
         );
     }
@@ -961,7 +1000,8 @@ mod tests {
     fn literal_duplicate_keys_without_a_spread_keep_the_first_match() {
         let source = r#"module.exports = { entry: "./first.ts", entry: "./second.ts" };"#;
         assert_eq!(
-            extract_config_string(source, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string(&["entry"])),
             Some("./first.ts".to_string())
         );
     }
@@ -980,11 +1020,13 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_string(source, js(), &["entry"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string(&["entry"])),
             Some("./a.ts".to_string())
         );
         assert_eq!(
-            extract_config_string(source, js(), &["l5", "l4", "l3", "l2", "l1", "x"]),
+            crate::plugins::config_parser::ParsedConfigAst::with(source, js(), |ast| ast
+                .string(&["l5", "l4", "l3", "l2", "l1", "x"])),
             None
         );
     }

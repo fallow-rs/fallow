@@ -127,9 +127,9 @@ fn exact_paths_win_over_suffix_matches_and_ambiguous_abbreviations_fail() {
     )
     .unwrap();
     let output = run_fallow_in_root(
-        "trace-error",
+        "trace",
         dir.path(),
-        &["stack.txt", "--format", "json"],
+        &["error", "stack.txt", "--format", "json"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let value = parse_json(&output);
@@ -154,7 +154,7 @@ fn reports_the_hop_chain_with_each_hops_import_line() {
     assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
     let value = parse_json(&output);
     assert_eq!(value["kind"], "trace");
-    assert_eq!(value["schema_version"], "1");
+    assert_eq!(value["schema_version"], 1);
     assert_eq!(value["reachable"], true);
     assert_eq!(value["hops"], 2);
     assert_eq!(value["path"][0]["from"], "src/index.ts");
@@ -353,7 +353,7 @@ fn an_unknown_endpoint_carries_a_remedy() {
     assert!(
         value["help"]
             .as_str()
-            .is_some_and(|help| help.contains("fallow list --files")),
+            .is_some_and(|help| help.contains("fallow project info --files")),
         "the JSON error must carry the remedy: {}",
         json.stdout
     );

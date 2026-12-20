@@ -2,7 +2,7 @@
 //! documents validated against the published `docs/output-schema.json`
 //! (draft-07).
 //!
-//! The api-crate sibling (`crates/api/tests/schema_conformance.rs`) validates
+//! The engine test (`crates/engine/tests/integration/schema_conformance.rs`) validates
 //! the serializers in-process. This test drives the actual binary, so it also
 //! covers the process-boundary work the api layer never sees: root-envelope
 //! injection, telemetry `_meta`, `next_steps`, and post-pass path stripping. It
@@ -221,50 +221,60 @@ fn cli_json_documents_conform_to_output_schema() {
     let root = fixture.path();
     let schema = load_schema_root();
 
-    // Core commands (the plan's five) plus feature-flags, whose default-path
-    // _meta.telemetry shape is exactly what the process boundary must emit
-    // conformantly.
-    run_and_validate(&schema, root, &["dead-code"], "dead-code");
+    run_and_validate(&schema, root, &["project", "info"], "project-info");
+    run_and_validate(&schema, root, &["fix", "--dry-run"], "fix");
     run_and_validate(
         &schema,
         root,
-        &["dead-code", "--group-by", "directory"],
-        "dead-code-grouped",
+        &["project", "suppressions"],
+        "suppression-inventory",
     );
-    run_and_validate(&schema, root, &["architecture"], "architecture");
-    run_and_validate(
-        &schema,
-        root,
-        &["architecture", "--group-by", "directory"],
-        "architecture-grouped",
-    );
-    run_and_validate(&schema, root, &["health"], "health");
-    run_and_validate(&schema, root, &["dupes"], "dupes");
-    run_and_validate(&schema, root, &["security"], "security");
-    run_and_validate(&schema, root, &[], "combined");
-    run_and_validate(&schema, root, &["suppressions"], "suppression-inventory");
-    run_and_validate(&schema, root, &["flags"], "feature-flags");
     run_and_validate(&schema, root, &["doctor"], "doctor");
+    for (kind, args) in [
+        ("combined", vec![]),
+        ("dead-code", vec!["dead-code"]),
+        (
+            "dead-code-grouped",
+            vec!["dead-code", "--group-by", "directory"],
+        ),
+        ("architecture", vec!["architecture"]),
+        (
+            "architecture-grouped",
+            vec!["architecture", "--group-by", "directory"],
+        ),
+        ("health", vec!["health"]),
+        ("health", vec!["health", "--group-by", "directory"]),
+        ("duplication", vec!["duplication"]),
+        (
+            "duplication",
+            vec!["duplication", "--group-by", "directory"],
+        ),
+        (
+            "feature-flags",
+            vec!["flags", "--retirement", "--flag-age", "off"],
+        ),
+        ("feature-flags", vec!["flags"]),
+        ("security", vec!["security"]),
+        ("audit", vec!["audit", "--base", "HEAD"]),
+        ("audit-brief", vec!["audit", "--brief", "--base", "HEAD"]),
+    ] {
+        run_and_validate(&schema, root, &args, kind);
+        run_and_validate(
+            &schema,
+            root,
+            &[args.as_slice(), &["--summary"]].concat(),
+            kind,
+        );
+    }
 
     // Git-/pipeline-dependent envelopes assembled from a full audit run.
-    run_and_validate(&schema, root, &["audit", "--base", "HEAD"], "audit");
     run_and_validate(
         &schema,
         root,
-        &["audit", "--brief", "--base", "HEAD"],
-        "audit-brief",
-    );
-    run_and_validate(
-        &schema,
-        root,
-        &["decision-surface", "--base", "HEAD"],
+        &["audit", "--decisions", "--base", "HEAD"],
         "decision-surface",
     );
 
-    // Symbol-level call-chain trace: the CLI `fallow trace` surface IS a
-    // published `kind: "trace"` envelope (unlike the un-enveloped api
-    // programmatic trace serializers, which are guarded out of the contract by
-    // `trace_family_is_not_a_published_envelope` in the api crate).
     run_and_validate(
         &schema,
         root,
@@ -296,7 +306,7 @@ fn cli_json_documents_conform_to_output_schema() {
     run_and_validate(
         &schema,
         root,
-        &["type-aware", "status"],
+        &["setup", "type-aware", "status"],
         "type-aware-status",
     );
 
@@ -382,7 +392,7 @@ fn run_fact_documents_conform_to_output_schema() {
     );
 }
 
-/// `fallow trace-error` is its own published root kind. Both extremes are
+/// `fallow trace error` is its own published root kind. Both extremes are
 /// validated: a trace that resolves something, and a trace nothing in it is
 /// recognised from, which has the emptiest body and is the one a schema
 /// regression would let through.
@@ -408,7 +418,7 @@ fn trace_error_documents_conform_to_output_schema() {
     std::fs::write(root.join("empty.txt"), "").unwrap();
 
     for trace in ["resolving.txt", "unrecognised.txt", "empty.txt"] {
-        run_and_validate(&schema, root, &["trace-error", trace], "trace-error");
+        run_and_validate(&schema, root, &["trace", "error", trace], "trace-error");
     }
 }
 
@@ -451,7 +461,7 @@ fn error_envelope_conforms_to_output_schema() {
     );
 }
 
-/// `fallow config --resolved` prints its own versioned envelope, outside the
+/// `fallow config show --resolved` prints its own versioned envelope, outside the
 /// `FallowOutput` union. Validate a real document against its definition, so
 /// the schema cannot omit the envelope or drift from it.
 #[test]
@@ -472,9 +482,16 @@ fn resolved_run_view_conforms_to_output_schema() {
     );
     let validator = jsonschema::draft7::new(&view_schema).expect("compile ResolvedRunView");
 
-    for for_command in ["combined", "audit", "dupes"] {
+    for for_command in ["combined", "audit", "duplication"] {
         let output = Command::new(fallow_bin())
-            .args(["config", "--resolved", "--for", for_command, "--root"])
+            .args([
+                "config",
+                "show",
+                "--resolved",
+                "--for",
+                for_command,
+                "--root",
+            ])
             .arg(fixture.path())
             .args(["--format", "json", "--quiet"])
             .env("RUST_LOG", "")

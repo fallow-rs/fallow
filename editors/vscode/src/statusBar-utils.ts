@@ -1,18 +1,18 @@
 import {
   COUNTED_FINDING_KEYS,
-  countCheckIssues,
+  countCheckFindings,
   countEnforcedFindings,
   countFindings,
   ENFORCED_ONLY_FINDING_KEYS,
-  ISSUE_TYPE_FILTERS,
+  RULE_FILTERS,
 } from "./analysis-utils.js";
 import type { PackageBaselineStatus } from "./generated/output-contract.js";
 import { escapeMarkdownText, normalizeInlineText } from "./markdown-utils.js";
 import type {
   FallowAnalysisScope,
   FallowCheckResult,
-  FallowDupesResult,
-  IssueTypeConfig,
+  FallowDuplicationResult,
+  RuleConfig,
 } from "./types.js";
 
 /** Whether the LSP server applied or dropped a requested changed-since scope. */
@@ -26,7 +26,7 @@ interface ChangedSinceScopeStatus {
 }
 
 export interface AnalysisCompleteParams {
-  totalIssues: number;
+  totalFindings: number;
   unusedFiles: number;
   unusedExports: number;
   unusedTypes: number;
@@ -47,6 +47,8 @@ export interface AnalysisCompleteParams {
   reExportCycles: number;
   packageCycles: number;
   boundaryViolations: number;
+  boundaryCoverageViolations: number;
+  boundaryCallViolations: number;
   staleSuppressions: number;
   unusedCatalogEntries: number;
   unresolvedCatalogReferences: number;
@@ -107,13 +109,6 @@ const changedSinceScopeFromCli = (
 const toParamsField = (key: string): string =>
   key.replace(/_([a-z])/g, (_match: string, letter: string) => letter.toUpperCase());
 
-/** The CLI arrays that the LSP counts in its one `boundaryViolations` field. */
-const BOUNDARY_ARRAYS: ReadonlySet<string> = new Set([
-  "boundary_violations",
-  "boundary_coverage_violations",
-  "boundary_call_violations",
-]);
-
 const ENFORCED_ONLY_ARRAYS: ReadonlySet<string> = new Set(ENFORCED_ONLY_FINDING_KEYS);
 
 /**
@@ -122,9 +117,6 @@ const ENFORCED_ONLY_ARRAYS: ReadonlySet<string> = new Set(ENFORCED_ONLY_FINDING_
  * findings at `error` severity.
  */
 const paramsFieldOf = (key: string): string => {
-  if (BOUNDARY_ARRAYS.has(key)) {
-    return "boundaryViolations";
-  }
   const field = toParamsField(key);
   return ENFORCED_ONLY_ARRAYS.has(key)
     ? `enforced${field.charAt(0).toUpperCase()}${field.slice(1)}`
@@ -143,7 +135,7 @@ export const COUNTED_PARAMS_FIELDS: ReadonlyArray<string> = [
  */
 export const buildParamsFromCli = (
   check: FallowCheckResult | null,
-  dupes: FallowDupesResult | null,
+  duplication: FallowDuplicationResult | null,
   scope: FallowAnalysisScope | null,
 ): AnalysisCompleteParams => {
   // One field for each counted array, named as the LSP names it, so the hover
@@ -158,33 +150,32 @@ export const buildParamsFromCli = (
   }
   return {
     ...(counts as unknown as AnalysisCompleteParams),
-    totalIssues: countCheckIssues(check),
-    duplicationPercentage: dupes?.stats.duplication_percentage ?? 0,
-    cloneGroups: dupes?.stats.clone_groups ?? 0,
+    totalFindings: countCheckFindings(check),
+    duplicationPercentage: duplication?.stats.duplication_percentage ?? 0,
+    cloneGroups: duplication?.stats.clone_groups ?? 0,
     changedSinceScope: changedSinceScopeFromCli(scope),
     packageBaselines: scope?.package_baselines,
   };
 };
 
 /**
- * Align LSP params with the count of the sidebar and of the "found N issues"
+ * Align LSP params with the count of the sidebar and of the "found N findings"
  * notification.
  *
  * The LSP total counts every category of the run, also the categories that
- * `fallow.issueTypes` turns off and findings that the sidebar does not count.
+ * `fallow.rules` turns off and findings that the sidebar does not count.
  * Without this, each LSP run set the status bar to a higher count than the
  * sidebar showed (#5278). The function sets each disabled category to zero and
- * sums the categories of {@link COUNTED_FINDING_KEYS}. The LSP sends one
- * `boundaryViolations` count for the three boundary arrays. An older LSP that
+ * sums the categories of {@link COUNTED_FINDING_KEYS}. An older LSP that
  * does not send each counted field keeps its total, less the disabled fields.
  */
 export const alignWithSidebarCount = (
   params: AnalysisCompleteParams,
-  issueTypes: IssueTypeConfig,
+  rules: RuleConfig,
 ): AnalysisCompleteParams => {
   const counts: Record<string, unknown> = { ...params };
   const disabled = new Set(
-    ISSUE_TYPE_FILTERS.filter(([, type]) => !issueTypes[type]).map(([key]) => paramsFieldOf(key)),
+    RULE_FILTERS.filter(([, type]) => !rules[type]).map(([key]) => paramsFieldOf(key)),
   );
   let removed = 0;
   for (const field of disabled) {
@@ -195,10 +186,10 @@ export const alignWithSidebarCount = (
     }
   }
   const values = COUNTED_PARAMS_FIELDS.map((field) => counts[field]);
-  const totalIssues = values.every((value) => typeof value === "number")
+  const totalFindings = values.every((value) => typeof value === "number")
     ? values.reduce<number>((sum, value) => sum + (value as number), 0)
-    : Math.max(0, params.totalIssues - removed);
-  return { ...(counts as unknown as AnalysisCompleteParams), totalIssues };
+    : Math.max(0, params.totalFindings - removed);
+  return { ...(counts as unknown as AnalysisCompleteParams), totalFindings };
 };
 
 interface BreakdownLine {
@@ -295,6 +286,16 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
     count: "boundaryViolations",
     icon: "$(warning)",
     label: "boundary violations",
+  },
+  {
+    count: "boundaryCoverageViolations",
+    icon: "$(warning)",
+    label: "unmatched boundary zones",
+  },
+  {
+    count: "boundaryCallViolations",
+    icon: "$(warning)",
+    label: "boundary call violations",
   },
   {
     count: "staleSuppressions",
@@ -453,7 +454,7 @@ const PROBLEMS_PANEL_NOTE =
   "$(info) The Problems panel lists each location of a finding, so its count can differ from this total.";
 
 /**
- * Hover lines for a completed analysis: the scope, then one line per issue
+ * Hover lines for a completed analysis: the scope, then one line per finding
  * category with a non-zero count. The status bar hover adds the duplication
  * line and the other sections.
  */
@@ -468,8 +469,8 @@ export const buildAnalysisSummaryLines = (
       lines.push(`${line.icon} ${count} ${line.label}`);
     }
   }
-  if (params.totalIssues === 0) {
-    lines.push("$(check) No issues found");
+  if (params.totalFindings === 0) {
+    lines.push("$(check) No findings found");
   } else {
     lines.push(PROBLEMS_PANEL_NOTE);
   }

@@ -73,39 +73,7 @@ fn notices<'a>(diagnostics: &'a Value, kind: &str) -> Vec<&'a Value> {
 }
 
 #[test]
-fn inert_dupes_baseline_note_is_quiet_in_json() {
-    let tmp = project(r#"{"duplicates": {"enabled": false}}"#);
-    let root = root_arg(&tmp);
-    let baseline = tmp.path().join("dupes-baseline.json");
-    let output = run_fallow_raw_with_env(
-        &[
-            "--root",
-            &root,
-            "--dupes-baseline",
-            baseline.to_str().unwrap(),
-            "--format",
-            "json",
-        ],
-        &[],
-    );
-
-    assert!(output.code == 0 || output.code == 1, "{}", output.stdout);
-    assert!(
-        !output.stderr.contains("--dupes-baseline has no effect"),
-        "a machine format prints no note: {}",
-        output.stderr
-    );
-    let json = parse_json(&output);
-    let inert = notices(&json["workspace_diagnostics"], "inert-flag");
-    assert_eq!(inert.len(), 1, "{json:#}");
-    assert_eq!(inert[0]["flag"], "--dupes-baseline");
-    assert_eq!(inert[0]["analysis"], "duplication");
-    assert_eq!(inert[0]["key"], "duplicates.enabled");
-    assert_eq!(inert[0]["path"], ".", "no host path: {json:#}");
-}
-
-#[test]
-fn audit_json_has_root_workspace_diagnostics_only_when_not_empty() {
+fn audit_json_lists_analysis_and_environment_diagnostics_at_the_root() {
     let tmp = audited_project();
     let root = root_arg(&tmp);
     let args = [
@@ -114,10 +82,14 @@ fn audit_json_has_root_workspace_diagnostics_only_when_not_empty() {
 
     let clean = parse_json(&run_fallow_raw_with_env(&args, &[]));
     assert!(
-        clean.get("workspace_diagnostics").is_none(),
-        "a run without a notice has no root member: {clean:#}"
+        notices(&clean["workspace_diagnostics"], "env-value-ignored").is_empty(),
+        "a valid environment has no ignored value: {clean:#}"
     );
 
+    assert_eq!(
+        notices(&clean["workspace_diagnostics"], "node-modules-missing").len(),
+        1
+    );
     let noticed = parse_json(&run_fallow_raw_with_env(
         &args,
         &[("FALLOW_PRODUCTION", "maybe")],
@@ -176,39 +148,12 @@ fn a_human_run_prints_one_note_per_notice_and_quiet_prints_none() {
 }
 
 #[test]
-fn production_on_trace_path_is_an_inert_flag_note() {
-    let tmp = project("{}");
-    let root = root_arg(&tmp);
-    let output = run_fallow_raw_with_env(
-        &[
-            "trace",
-            "--root",
-            &root,
-            "--path",
-            "src/index.js",
-            "src/lib.js",
-            "--production",
-        ],
-        &[],
-    );
-
-    assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("Note: --production has no effect: this command does not read"),
-        "{}",
-        output.stderr
-    );
-}
-
-#[test]
 fn list_does_not_count_a_run_notice_as_a_workspace_diagnostic() {
     let tmp = project("{}");
     fs::create_dir_all(tmp.path().join("node_modules")).unwrap();
     let root = root_arg(&tmp);
     let output = run_fallow_raw_with_env(
-        &["list", "--root", &root],
+        &["project", "info", "--root", &root],
         &[("FALLOW_PRODUCTION", "maybe")],
     );
 

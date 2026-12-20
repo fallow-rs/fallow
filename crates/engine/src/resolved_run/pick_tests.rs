@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use fallow_config::{
-    PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPES_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
+    PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
     ProductionAnalysis, ProductionConfig,
 };
 use fallow_types::sourced::{Given, Layer, Origin, Scope, Source, Sourced};
@@ -14,24 +14,24 @@ const GLOBAL_ORIGIN: Origin = Origin::Flag("--production");
 const OWN_ORIGINS: [Origin; 3] = [
     Origin::Flag("--production-dead-code"),
     Origin::Flag("--production-health"),
-    Origin::Flag("--production-dupes"),
+    Origin::Flag("--production-duplication"),
 ];
 const OWN_ENV: [&str; 3] = [
     PRODUCTION_DEAD_CODE_ENV,
     PRODUCTION_HEALTH_ENV,
-    PRODUCTION_DUPES_ENV,
+    PRODUCTION_DUPLICATION_ENV,
 ];
 const OWN_KEYS: [&str; 3] = [
     "production.deadCode",
     "production.health",
-    "production.dupes",
+    "production.duplication",
 ];
 
 const TRI: [Option<bool>; 3] = [None, Some(true), Some(false)];
 const ANALYSES: [ProductionAnalysis; 3] = [
     ProductionAnalysis::DeadCode,
     ProductionAnalysis::Health,
-    ProductionAnalysis::Dupes,
+    ProductionAnalysis::Duplication,
 ];
 
 /// The candidate that decides the production mode of one analysis.
@@ -47,7 +47,7 @@ enum Winner {
 }
 
 /// One combination of production inputs. The arrays hold the dead-code,
-/// health and dupes values in that order.
+/// health and duplication values in that order.
 #[derive(Debug, Clone)]
 struct Case {
     global_flag: Option<bool>,
@@ -63,7 +63,7 @@ const fn index(analysis: ProductionAnalysis) -> usize {
     match analysis {
         ProductionAnalysis::DeadCode => 0,
         ProductionAnalysis::Health => 1,
-        ProductionAnalysis::Dupes => 2,
+        ProductionAnalysis::Duplication => 2,
     }
 }
 
@@ -143,13 +143,13 @@ fn wrapper_modes(case: &Case) -> [bool; 3] {
         global: case.global_flag,
         dead_code: case.own_flags[0],
         health: case.own_flags[1],
-        dupes: case.own_flags[2],
+        duplication: case.own_flags[2],
     };
     let env = ProductionFlags {
         global: case.global_env,
         dead_code: case.own_env[0],
         health: case.own_env[1],
-        dupes: case.own_env[2],
+        duplication: case.own_env[2],
     };
     if case.global_env.is_none() && case.own_env == [None; 3] {
         assert_direct_modes(case, flags);
@@ -159,11 +159,11 @@ fn wrapper_modes(case: &Case) -> [bool; 3] {
     for analysis in ANALYSES {
         assert_eq!(
             combined.effective(analysis, &case.config),
-            [modes.dead_code, modes.health, modes.dupes][index(analysis)],
+            [modes.dead_code, modes.health, modes.duplication][index(analysis)],
             "{case:?} {analysis:?}"
         );
     }
-    [modes.dead_code, modes.health, modes.dupes]
+    [modes.dead_code, modes.health, modes.duplication]
 }
 
 /// `with_fallback` always clears `global`, so this check calls
@@ -171,7 +171,7 @@ fn wrapper_modes(case: &Case) -> [bool; 3] {
 /// does a global flag reach both methods.
 fn assert_direct_modes(case: &Case, flags: ProductionFlags) {
     let modes = flags.effective_modes(&case.config);
-    let modes = [modes.dead_code, modes.health, modes.dupes];
+    let modes = [modes.dead_code, modes.health, modes.duplication];
     for analysis in ANALYSES {
         let (value, _) = reference(case, analysis);
         assert_eq!(
@@ -204,13 +204,13 @@ fn inputs(case: &Case) -> ProductionInputs {
         own_flag: PerAnalysis {
             dead_code: own_flag(0),
             health: own_flag(1),
-            dupes: own_flag(2),
+            duplication: own_flag(2),
         },
         global_env: case.global_env,
         own_env: PerAnalysis {
             dead_code: case.own_env[0],
             health: case.own_env[1],
-            dupes: case.own_env[2],
+            duplication: case.own_env[2],
         },
     }
 }
@@ -260,7 +260,7 @@ fn decide_production_equals_production_flags_for_every_input() {
     for case in every_case() {
         let wrapper = wrapper_modes(&case);
         let decided = decide_production(&inputs(&case), &case.config, case.file.as_deref());
-        let decided = [decided.dead_code, decided.health, decided.dupes];
+        let decided = [decided.dead_code, decided.health, decided.duplication];
         for analysis in ANALYSES {
             let (value, _) = reference(&case, analysis);
             assert_eq!(

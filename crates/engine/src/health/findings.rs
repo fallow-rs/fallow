@@ -101,11 +101,13 @@ pub(super) fn collect_findings_with_resolver(
                 continue;
             }
             total_functions += 1;
-            if crate::suppress::is_suppressed(
-                &module.suppressions,
-                fc.line,
-                crate::suppress::IssueKind::Complexity,
-            ) {
+            if [
+                crate::suppress::Rule::HighCyclomaticComplexity,
+                crate::suppress::Rule::HighCognitiveComplexity,
+            ]
+            .into_iter()
+            .all(|rule| crate::suppress::is_suppressed(&module.suppressions, fc.line, rule))
+            {
                 // Recorded before the skip, mirroring `record_crap`: the
                 // tracker is what registers the entry as matched, so skipping
                 // it here turned a glob that did match a suppressed unit into
@@ -737,7 +739,7 @@ fn crap_is_suppressed(
     >,
 ) -> bool {
     suppressions_by_path.get(path).is_some_and(|sups| {
-        crate::suppress::is_suppressed(sups, pf.line, crate::suppress::IssueKind::Complexity)
+        crate::suppress::is_suppressed(sups, pf.line, crate::suppress::Rule::HighCrapScore)
     })
 }
 

@@ -276,10 +276,10 @@ fn target_evidence_includes_direct_callers_and_clone_siblings() {
 
 #[test]
 fn clone_sibling_evidence_maps_each_instance_to_peers() {
-    let report = duplicates::DuplicationReport {
-        clone_groups: vec![duplicates::CloneGroup {
+    let report = duplication::DuplicationReport {
+        clone_groups: vec![duplication::CloneGroup {
             instances: vec![
-                duplicates::CloneInstance {
+                duplication::CloneInstance {
                     file: "/src/a.ts".into(),
                     start_line: 1,
                     end_line: 5,
@@ -287,7 +287,7 @@ fn clone_sibling_evidence_maps_each_instance_to_peers() {
                     fragment: "const value = call();".into(),
                     ..Default::default()
                 },
-                duplicates::CloneInstance {
+                duplication::CloneInstance {
                     file: "/src/b.ts".into(),
                     start_line: 20,
                     end_line: 24,

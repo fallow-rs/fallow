@@ -27,7 +27,7 @@ test("standalone brand icons reserve a twelve-and-a-half percent transparent saf
   assert.deepEqual(vscode, canonical);
 });
 
-const VIZ_BUNDLE = "crates/cli/viz-assets/viz.js";
+const VIZ_BUNDLE = "crates/viz/assets/viz.js";
 /** Share of the favicon side the mark must span inside its ink tile. */
 const MIN_FAVICON_FILL = 0.6;
 const CENTER_TOLERANCE = 1;

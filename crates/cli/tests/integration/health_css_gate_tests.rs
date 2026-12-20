@@ -1,4 +1,4 @@
-//! `fallow health --css` gates on error-level `styling_findings` (#6606).
+//! `fallow health --css` gates on error-level CSS findings (#6606).
 //!
 //! Styling rules default to `warn` (advisory). When a `css-*` rule or a
 //! matching `overrides[].rules` entry resolves to `error`, `health-findings`
@@ -47,7 +47,7 @@ fn error_level_undefined_keyframe_fails_health_gate() {
     for extra_args in [
         &[
             "--css",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--no-cache",
@@ -60,13 +60,11 @@ fn error_level_undefined_keyframe_fails_health_gate() {
             output.code, 1,
             "error-level css-broken-reference must exit 1 ({extra_args:?}): {json}"
         );
-        let findings = json["styling_findings"]
-            .as_array()
-            .expect("styling_findings array");
+        let findings = json["findings"].as_array().expect("findings array");
         assert_eq!(findings.len(), 1, "{json}");
-        assert_eq!(findings[0]["code"], "css-broken-reference");
-        assert_eq!(findings[0]["sub_kind"], "undefined-keyframes");
-        assert_eq!(findings[0]["effective_severity"], "error");
+        assert_eq!(findings[0]["rule"], "css-broken-reference");
+        assert_eq!(findings[0]["details"]["sub_kind"], "undefined-keyframes");
+        assert_eq!(findings[0]["severity"], "error");
         assert_eq!(
             json["gate_outcomes"]["health-findings"],
             json!({
@@ -103,7 +101,7 @@ fn error_level_undefined_keyframe_fails_health_gate() {
         fixed.path(),
         &[
             "--css",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--no-cache",
@@ -112,9 +110,7 @@ fn error_level_undefined_keyframe_fails_health_gate() {
     let fixed_json = parse_json(&fixed_output);
     assert_eq!(fixed_output.code, 0, "{fixed_json}");
     assert!(
-        fixed_json["styling_findings"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
+        fixed_json["findings"].as_array().is_none_or(Vec::is_empty),
         "{fixed_json}"
     );
     assert_eq!(
@@ -140,7 +136,7 @@ fn warn_level_css_finding_stays_advisory() {
     for extra_args in [
         &[
             "--css",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--no-cache",
@@ -153,11 +149,9 @@ fn warn_level_css_finding_stays_advisory() {
             output.code, 0,
             "warn-level css-broken-reference must stay advisory ({extra_args:?}): {json}"
         );
-        let findings = json["styling_findings"]
-            .as_array()
-            .expect("styling_findings array");
+        let findings = json["findings"].as_array().expect("findings array");
         assert_eq!(findings.len(), 1, "{json}");
-        assert_eq!(findings[0]["effective_severity"], "warn");
+        assert_eq!(findings[0]["severity"], "warn");
         assert_eq!(
             json["gate_outcomes"]["health-findings"],
             json!({
@@ -186,7 +180,7 @@ fn css_override_controls_health_gate() {
         lowered.path(),
         &[
             "--css",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--no-cache",
@@ -213,7 +207,7 @@ fn css_override_controls_health_gate() {
         raised.path(),
         &[
             "--css",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--no-cache",
@@ -229,7 +223,7 @@ fn css_override_controls_health_gate() {
 }
 
 #[test]
-fn min_score_keeps_health_findings_skipped_for_error_css() {
+fn min_score_still_enforces_health_findings_for_error_css() {
     let dir = css_repro_project(
         &json!({
             "entry": ["index.ts"],
@@ -250,19 +244,35 @@ fn min_score_keeps_health_findings_skipped_for_error_css() {
         ],
     );
     let json = parse_json(&output);
-    assert_eq!(output.code, 0, "{json}");
-    let findings = json["styling_findings"]
-        .as_array()
-        .expect("styling_findings array");
+    assert_eq!(output.code, 1, "{json}");
+    let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(findings.len(), 1, "{json}");
-    assert_eq!(findings[0]["effective_severity"], "error");
+    assert_eq!(findings[0]["severity"], "error");
     assert_eq!(
         json["gate_outcomes"]["health-findings"],
         json!({
-            "status": "skipped",
-            "enforced": false,
+            "status": "fail",
+            "enforced": true,
+            "observed": 1.0,
+            "threshold_label": "error",
         }),
         "{json}"
+    );
+    assert_eq!(
+        json["gate_outcomes"]["health-min-score"]["status"],
+        json!("pass"),
+        "{json}"
+    );
+    let human = run_fallow_in_root(
+        "health",
+        dir.path(),
+        &["--css", "--min-score", "0", "--no-cache"],
+    );
+    assert_eq!(human.code, 1, "{}", human.stderr);
+    assert!(
+        !human.stderr.contains("Findings above are informational"),
+        "{}",
+        human.stderr
     );
 }
 
@@ -314,7 +324,7 @@ fn min_severity_gates_complexity_bands_only() {
     );
     let json = parse_json(&output);
     assert_eq!(output.code, 0, "{json}");
-    assert_eq!(json["styling_findings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(json["findings"].as_array().map(Vec::len), Some(1));
     assert_eq!(
         json["gate_outcomes"]["health-min-severity"],
         json!({
@@ -336,7 +346,7 @@ fn mixed_complexity_and_error_css_sum_in_health_findings_observed() {
     let dir = css_repro_project(
         &json!({
             "entry": ["index.ts"],
-            "rules": { "css-broken-reference": "error" },
+            "rules": { "css-broken-reference": "error", "high-cyclomatic-complexity": "error" },
         }),
         BROKEN_CSS,
     );
@@ -367,12 +377,9 @@ fn mixed_complexity_and_error_css_sum_in_health_findings_observed() {
     );
     let json = parse_json(&output);
     assert_eq!(output.code, 1, "{json}");
-    assert_eq!(json["findings"].as_array().map(Vec::len), Some(1), "{json}");
-    assert_eq!(
-        json["styling_findings"].as_array().map(Vec::len),
-        Some(1),
-        "{json}"
-    );
+    assert_eq!(json["findings"].as_array().map(Vec::len), Some(2), "{json}");
+    assert_eq!(json["summary"]["by_rule"]["high-cyclomatic-complexity"], 1);
+    assert_eq!(json["summary"]["by_rule"]["css-broken-reference"], 1);
     assert_eq!(
         json["gate_outcomes"]["health-findings"],
         json!({

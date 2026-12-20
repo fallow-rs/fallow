@@ -4,8 +4,9 @@
 use std::fmt::Write as _;
 use std::process::ExitCode;
 
-use fallow_api::{MutationVerifyTestsOptions, ProgrammaticError};
 use fallow_config::OutputFormat;
+use fallow_mutation_runner::MutationVerifyTestsOptions;
+use fallow_output::ProgrammaticError;
 use fallow_output::{
     MutationClaimRunOutcome, MutationClaimSide, MutationVerifyFileRun,
     MutationVerifyTestFileStatus, MutationVerifyTestVerdict, MutationVerifyTestsOutput,
@@ -16,7 +17,7 @@ use super::{INPUT_EXIT_CODE, MutationCliInput, emit_json, run_options};
 
 fn verify(input: &MutationCliInput<'_>) -> Result<MutationVerifyTestsOutput, ProgrammaticError> {
     let options = run_options(input)?;
-    fallow_api::verify_mutation_tests(&MutationVerifyTestsOptions {
+    fallow_mutation_runner::verify_mutation_tests(&MutationVerifyTestsOptions {
         analysis: options.analysis,
         base: input.changed_since.map(str::to_owned),
         runtime: options.runtime,
@@ -154,13 +155,17 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
         Ok(result) => result,
         Err(error) => return crate::error::emit_programmatic_error(&error, output, style),
     };
-    crate::telemetry::note_result_count(result.summary.tests);
+    crate::run_facts::observe(|facts| facts.note_result_count(result.summary.tests));
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, output)
     {
         return code;
     }
-    let passed = result.summary.passed;
+    let code = if result.summary.passed || crate::gates::report_only() {
+        crate::exit_codes::EXIT_OK
+    } else {
+        crate::exit_codes::EXIT_GATE_FAILED
+    };
     if matches!(output, OutputFormat::Json) {
         let emitted = serialize_mutation_verify_tests_json_output(result)
             .map_err(|error| {
@@ -169,7 +174,10 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
                     INPUT_EXIT_CODE,
                 )
             })
-            .and_then(|value| emit_json(&value, style));
+            .and_then(|mut value| {
+                value["exit_code"] = code.into();
+                emit_json(value, style)
+            });
         if let Err(error) = emitted {
             return crate::error::emit_programmatic_error(&error, output, style);
         }
@@ -183,9 +191,5 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
     {
         return code;
     }
-    if passed {
-        ExitCode::SUCCESS
-    } else {
-        crate::exit_codes::exit_gate_failed()
-    }
+    ExitCode::from(code)
 }

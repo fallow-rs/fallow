@@ -4,7 +4,11 @@ Surfaces local security candidates for agent or human verification. The first ru
 
 Findings are not confirmed vulnerabilities. Use the structural trace to verify whether the value can actually reach client-bundled code. Public env conventions (`NODE_ENV`, `NEXT_PUBLIC_*`, `VITE_*`, `NUXT_PUBLIC_*`, `REACT_APP_*`, `PUBLIC_*`, `GATSBY_*`, `EXPO_PUBLIC_*`, `STORYBOOK_*`) are excluded.
 
-The second rule family is a data-driven `tainted-sink` catalogue: syntactic dangerous-sink candidates across the catalogue categories listed below. Most rows require a non-literal argument; narrowly literal-aware rows flag deterministic unsafe literals such as wildcard `postMessage` origins, weak crypto algorithms, disabled TLS validation, and JWT algorithm issues. Fallow prefers false-negatives over false-positives.
+The default report includes `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and findings with `source_backed: true`. A module import path alone does not qualify. List codes or groups in `security.candidates` to include unverified matches. Use `--candidates` for all enabled rules. Neither setting turns a rule on.
+
+If the v4 defaults would remove all findings that fail a gate, the command exits 2 with a migration hint. Add `--candidates` to keep the v3 gate or list the affected rules in `security.candidates`.
+
+The second rule family is a data-driven `tainted-sink` catalogue: syntactic dangerous-sink candidates across the catalogue categories listed below. Most rows require a non-literal argument; narrowly literal-aware rows flag deterministic unsafe literals such as wildcard `postMessage` origins, weak crypto algorithms, disabled TLS validation, and JWT algorithm findings. Fallow prefers false-negatives over false-positives.
 
 | Category | CWE | Sink |
 |----------|-----|------|
@@ -57,20 +61,21 @@ The second rule family is a data-driven `tainted-sink` catalogue: syntactic dang
 | `llm-call-injection` | 1427 | an untrusted source reaching the prompt/messages argument of a known LLM-call sink (taint-path gated, pinned to distinctive LLM SDK call shapes) |
 | `xpath-injection` | 643 | `xpath.select` / `select1` with a non-literal expression |
 
-Build-config and test files are excluded from candidate generation. The open-redirect categories skip a target that starts with `/` and a literal character other than `/` or `\`, for example `` `/o/${id}` ``, because the target stays on the current origin. Security rule families default to `off` and are surfaced only by `fallow security`, never under bare `fallow` or the `audit` gate. Scope which catalogue categories run with `security.categories` include / exclude lists in config. Add project-local request object names with `security.requestReceivers`; it extends the built-in `req` / `request` / `ctx` / `context` / `event` allowlist for HTTP `query`, `params`, and `body` reads. The setting is additive only and does not gate `*.searchParams`. `hardcoded-secret` and `secret-to-network` are intentionally include-required and only run when listed in `security.categories.include` (`secret-to-network` is opt-in because legitimate auth is also a secret reaching a network call). Public-by-convention env vars (`NEXT_PUBLIC_`, `VITE_`, ...) are never treated as secrets.
+Build-config and test files are excluded from candidate generation. The open-redirect categories skip a target that starts with `/` and a literal character other than `/` or `\`, for example `` `/o/${id}` ``, because the target stays on the current origin. Set a code or group to `off`, `warn` or `error` in `rules`. A code takes precedence over a group in the same object. Explicit `off` stays off. Unset rules default to `warn` on `fallow security` except for `hardcoded-secret` and `secret-to-network`. Enable each opt-in code individually. Extend the built-in request object names with `security.requestReceivers`.
 
 ## Flags
 
 <!-- generated:flags:security:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--only-rules` | `string` | - | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: security-sinks, server-leaks, client-server-leak, server-only-import, angular-trusted-html, cleartext-transport, code-injection, command-injection, dangerous-html, deprecated-cipher, dom-document-write, dynamic-module-load, dynamic-regex, electron-unsafe-webpreferences, hardcoded-secret, header-injection, insecure-cookie, insecure-randomness, insecure-temp-file, jquery-html, jwt-alg-none, jwt-verify-missing-algorithms, llm-call-injection, mass-assignment, mysql-multiple-statements, nextjs-open-redirect, nosql-injection, open-redirect, path-traversal, permissive-cors, postmessage-wildcard-origin, prototype-pollution, react-router-open-redirect, redos-regex, remix-open-redirect, resource-amplification, route-send-file, secret-pii-log, secret-to-network, sql-injection, ssrf, ssti, template-escape-bypass, tls-validation-disabled, unsafe-buffer-alloc, unsafe-deserialization, weak-crypto, webview-injection, world-writable-permission, xpath-injection, xxe, zip-slip. Set rules.hardcoded-secret or rules.secret-to-network to warn or error to enable those opt-in rules. security.candidates controls evidence only. |
+| `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: security-sinks, server-leaks, client-server-leak, server-only-import, angular-trusted-html, cleartext-transport, code-injection, command-injection, dangerous-html, deprecated-cipher, dom-document-write, dynamic-module-load, dynamic-regex, electron-unsafe-webpreferences, hardcoded-secret, header-injection, insecure-cookie, insecure-randomness, insecure-temp-file, jquery-html, jwt-alg-none, jwt-verify-missing-algorithms, llm-call-injection, mass-assignment, mysql-multiple-statements, nextjs-open-redirect, nosql-injection, open-redirect, path-traversal, permissive-cors, postmessage-wildcard-origin, prototype-pollution, react-router-open-redirect, redos-regex, remix-open-redirect, resource-amplification, route-send-file, secret-pii-log, secret-to-network, sql-injection, ssrf, ssti, template-escape-bypass, tls-validation-disabled, unsafe-buffer-alloc, unsafe-deserialization, weak-crypto, webview-injection, world-writable-permission, xpath-injection, xxe, zip-slip. Set rules.hardcoded-secret or rules.secret-to-network to warn or error to enable those opt-in rules. security.candidates controls evidence only. |
 | `--runtime-coverage` | `string` | - | Path to runtime coverage input (a V8 directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). Adds runtime execution state to `tainted-sink` candidates as a ranking signal. A single local capture is free; continuous or multi-capture monitoring requires a license (see `fallow license`) |
 | `--min-invocations-hot` | `string` | `100` | Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set |
 | `--file` | `string` | - | Only report security candidates in or reachable from the specified files (repeatable). Fallow still builds the full project graph and scopes output to matching anchors or trace hops |
-| `--gate` | `new\|newly-reachable` | - | Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`). `new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2. On failure, human output says `REVIEW REQUIRED`, JSON adds a `gate` block, and SARIF sets `run.properties.fallowGate`. |
+| `--gate` | `new\|newly-reachable` | - | Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`). `new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2. On a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`. |
+| `--candidates` | `bool` | `false` | Include unverified matches from all enabled categories for review |
 | `--surface` | `bool` | `false` | Include the attack-surface inventory in JSON output |
-| `--only-rules` | `angular-trusted-html\|cleartext-transport\|code-injection\|command-injection\|dangerous-html\|deprecated-cipher\|dom-document-write\|dynamic-module-load\|dynamic-regex\|electron-unsafe-webpreferences\|hardcoded-secret\|header-injection\|insecure-cookie\|insecure-randomness\|insecure-temp-file\|jquery-html\|jwt-alg-none\|jwt-verify-missing-algorithms\|llm-call-injection\|mass-assignment\|mysql-multiple-statements\|nextjs-open-redirect\|nosql-injection\|open-redirect\|path-traversal\|permissive-cors\|postmessage-wildcard-origin\|prototype-pollution\|react-router-open-redirect\|redos-regex\|remix-open-redirect\|resource-amplification\|route-send-file\|secret-pii-log\|secret-to-network\|sql-injection\|ssrf\|ssti\|template-escape-bypass\|tls-validation-disabled\|unsafe-buffer-alloc\|unsafe-deserialization\|weak-crypto\|webview-injection\|world-writable-permission\|xpath-injection\|xxe\|zip-slip\|client-server-leak\|server-only-import\|security-sinks\|server-leaks` | - | Report only these security rules. A name is a rule code (for example `sql-injection`, `client-server-leak`, `hardcoded-secret`) or a group: `security-sinks`, `server-leaks`. Comma-separated or repeated. An empty list reports nothing. `security-sinks` does not enable opt-in rules |
-| `--skip-rules` | `angular-trusted-html\|cleartext-transport\|code-injection\|command-injection\|dangerous-html\|deprecated-cipher\|dom-document-write\|dynamic-module-load\|dynamic-regex\|electron-unsafe-webpreferences\|hardcoded-secret\|header-injection\|insecure-cookie\|insecure-randomness\|insecure-temp-file\|jquery-html\|jwt-alg-none\|jwt-verify-missing-algorithms\|llm-call-injection\|mass-assignment\|mysql-multiple-statements\|nextjs-open-redirect\|nosql-injection\|open-redirect\|path-traversal\|permissive-cors\|postmessage-wildcard-origin\|prototype-pollution\|react-router-open-redirect\|redos-regex\|remix-open-redirect\|resource-amplification\|route-send-file\|secret-pii-log\|secret-to-network\|sql-injection\|ssrf\|ssti\|template-escape-bypass\|tls-validation-disabled\|unsafe-buffer-alloc\|unsafe-deserialization\|weak-crypto\|webview-injection\|world-writable-permission\|xpath-injection\|xxe\|zip-slip\|client-server-leak\|server-only-import\|security-sinks\|server-leaks` | - | Report every security rule except these. Takes the same names as `--only-rules` |
 
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--diff-file`](global-flags.md), [`--diff-stdin`](global-flags.md), [`--workspace`](global-flags.md), [`--changed-workspaces`](global-flags.md).
 <!-- generated:flags:security:end -->
@@ -93,7 +98,9 @@ fallow security --gate newly-reachable --changed-since origin/main
 ```json
 {
   "kind": "security",
-  "schema_version": "8",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.59.1",
   "elapsed_ms": 42,
   "config": {
@@ -110,7 +117,8 @@ fallow security --gate newly-reachable --changed-since origin/main
     "categories_include": null,
     "categories_exclude": null
   },
-  "security_findings": [],
+  "findings": [],
+  "summary": { "by_rule": {} },
   "unresolved_edge_files": 0,
   "unresolved_callee_sites": 0,
   "unresolved_callee_diagnostics": null
@@ -122,7 +130,9 @@ fallow security --gate newly-reachable --changed-since origin/main
 ```json
 {
   "kind": "security",
-  "schema_version": "8",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.59.1",
   "elapsed_ms": 42,
   "config": {
@@ -171,7 +181,7 @@ fallow security --gate newly-reachable --changed-since origin/main
 }
 ```
 
-Each finding includes `kind`, `path`, `line`, `col`, `evidence`, `trace`, `actions`, `severity`, and optional `reachability`. `severity` is a review-priority tier (`high`, `medium`, or `low`) derived from reachability, boundary, source-backed, and runtime-hot signals; it is not a verified vulnerability verdict and does not change gate or exit semantics. SARIF maps high and medium candidates to `warning`, and low candidates to `note`. `tainted-sink` findings additionally carry `category` (the catalogue id, e.g. `"dangerous-html"`) and `cwe`. `client-server-leak` findings carry `category` (`"client-server-leak"` for a secret leak, `"server-only-import"` for server-only code) and omit `cwe`. `tainted-sink` findings can also include `reachability.untrusted_source_trace` when a module with a known untrusted source imports the sink module (a test, story or tooling-config file, and a `process.env` secret, never start this trace); it is ranking and triage context only, not proof that a specific value reaches the sink. When set, `reachability.taint_confidence` tiers the association as `"arg-level"` (the sink argument traces to a same-module source read, strong) or `"module-level"` (only the module is import-reachable from a source, weak); tier from this field rather than the evidence text. For arg-level findings the trace's first hop points at the actual source-read line, and module-level source hops carry the role `"module-source"`. `unresolved_edge_files` (client-server-leak) and `unresolved_callee_sites` (tainted-sink) are in-band blind-spot counters: a zero finding count with a non-zero counter is not a clean bill. When no analyzed file has a top-level `"use client"` directive, `workspace_diagnostics[]` carries `client-server-leak-no-client-roots` and the human output prints a blind-spot line: the rule had no starting point, so its zero count measures nothing. Suppress a verified false positive with `// fallow-ignore-file security-client-server-leak` (client-server-leak, in the client file or in the shared module that `stable_group_id` names) or `// fallow-ignore-file security-sink` (any tainted-sink category).
+Each finding includes `kind`, `path`, `line`, `col`, `evidence`, `trace`, `actions`, `severity`, and optional `reachability`. `severity` is a review-priority tier (`high`, `medium`, or `low`) derived from reachability, boundary, source-backed, and runtime-hot signals; it is not a verified vulnerability verdict and does not change gate or exit semantics. SARIF maps high and medium candidates to `warning`, and low candidates to `note`. `tainted-sink` findings additionally carry `category` (the catalogue id, e.g. `"dangerous-html"`) and `cwe`. `client-server-leak` findings carry `category` (`"client-server-leak"` for a secret leak, `"server-only-import"` for server-only code) and omit `cwe`. `tainted-sink` findings can also include `reachability.untrusted_source_trace` when a module with a known untrusted source imports the sink module (a test, story or tooling-config file, and a `process.env` secret, never start this trace); it is ranking and triage context only, not proof that a specific value reaches the sink. When set, `reachability.taint_confidence` tiers the association as `"arg-level"` (the sink argument traces to a same-module source read, strong) or `"module-level"` (only the module is import-reachable from a source, weak); tier from this field rather than the evidence text. For arg-level findings the trace's first hop points at the actual source-read line, and module-level source hops carry the role `"module-source"`. `unresolved_edge_files` (client-server-leak) and `unresolved_callee_sites` (tainted-sink) are in-band blind-spot counters: a zero finding count with a non-zero counter is not a clean bill. When no analyzed file has a top-level `"use client"` directive, `workspace_diagnostics[]` carries `client-server-leak-no-client-roots` and the human output prints a blind-spot line: the rule had no starting point, so its zero count measures nothing. Suppress a verified false positive with `// fallow-ignore-file server-leaks` (client-server-leak, in the client file or in the shared module that `stable_group_id` names) or `// fallow-ignore-file security-sinks` (any tainted-sink category).
 
 When present, `unresolved_callee_diagnostics` adds bounded unresolved-callee metadata for follow-up review: `sampled[]` rows with `path`, `line`, `col`, `reason`, and `expression_kind`, `top_files[]` counts, `by_reason[]` counts, and the emitted sample/top-file limits. It is blind-spot metadata, not a finding list, and follows the same `--file`, `--workspace`, `--changed-since`, and `--gate new` scoping as security candidates.
 
@@ -186,7 +196,7 @@ Every finding also carries an agent-actionable `candidate { source_kind, sink, b
 - `finding_id`: a location id, identical across runs for the same rule/path/line/column and identical to SARIF `partialFingerprints["fallowSecurity/v2"]`. Use it to join JSON with SARIF. An edit above the sink changes it. On upgrading from line-only IDs, regenerate candidates and their verdicts together, including ID-based evaluation labels. Saved candidate/verdict pairs from the same version remain usable; old review history does not transfer automatically to the new IDs.
 - `stable_finding_id`: a line-independent id of the form `sec1:<16 hex digits>`. It hashes the rule, the project-relative path and the exact text of the full sink expression (the full assignment, or the full call with all arguments), so whitespace, comments, line breaks, trailing commas and an edit above the sink do not change it. A new quote style changes the text of a string literal and gives a new id. A hard-coded secret hashes its binding name and provider family, never the value. A client-server leak hashes the paths of its first and last trace hop and the names of the env secrets that it reads. Identical sinks in one file get the suffix `~1`, `~2` and so on; an inline suppression does not move these suffixes. Key stored verdicts by this id. `fallow security survivors` accepts it or `finding_id` in a verdict. The field is absent for a sink in Vue, Svelte or Angular template markup and when fallow cannot read the anchor file; use `finding_id` then.
 
-- `stable_group_id`: present only on a transitive `client-server-leak` or `server-only-import` candidate, of the form `secg1:<16 hex digits>`. It names the shared module that brings the leak into the client cone: the `secret-source` hop of a secret leak, or the last `intermediate` hop of a server-only import. Candidates of several client files that reach the sink through one module have the same value, and a client file that starts to import the module later joins the group. It hashes the rule, the paths of that hop and the last hop, and the env secret names. A candidate whose client file reads the secret or imports the server-only module itself has no group id. A `// fallow-ignore-file security-client-server-leak` comment in the shared module removes every candidate of the group, and a secret that the client file reaches only through the suppressed import; the candidate offers it as a second `suppress-file` action.
+- `stable_group_id`: present only on a transitive `client-server-leak` or `server-only-import` candidate, of the form `secg1:<16 hex digits>`. It names the shared module that brings the leak into the client cone: the `secret-source` hop of a secret leak, or the last `intermediate` hop of a server-only import. Candidates of several client files that reach the sink through one module have the same value, and a client file that starts to import the module later joins the group. It hashes the rule, the paths of that hop and the last hop, and the env secret names. A candidate whose client file reads the secret or imports the server-only module itself has no group id. A `// fallow-ignore-file server-leaks` comment in the shared module removes every candidate of the group, and a secret that the client file reaches only through the suppressed import; the candidate offers it as a second `suppress-file` action.
 
 ## Verify candidates: `security survivors`
 
@@ -195,7 +205,7 @@ Every finding also carries an agent-actionable `candidate { source_kind, sink, b
 1. Save the candidates:
 
    ```bash
-   fallow security --format json --surface --quiet > fallow-security.json
+   fallow security --candidates --format json --surface --quiet > fallow-security.json
    ```
 
 2. Write a verdict file. Each verdict needs `schema_version` with the exact value `"fallow-security-verdict/v1"`, `finding_id` and `verdict`. A missing or different `schema_version` makes the command exit 2.
@@ -240,7 +250,9 @@ The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_r
 ```json
 {
   "kind": "security-survivors",
-  "schema_version": "2",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "version": "3.59.1",
   "elapsed_ms": 3,
   "summary": {

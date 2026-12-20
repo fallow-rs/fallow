@@ -12,7 +12,7 @@
 //! inline suppression, because its generator writes the file again.
 //! Human: one hint line per group of three findings or more.
 
-use crate::common::{parse_json, run_fallow};
+use crate::common::run_fallow;
 use serde_json::Value;
 
 const FIXTURE: &str = "unused-export-config-hints";
@@ -21,9 +21,9 @@ fn unused_exports() -> Vec<Value> {
     let output = run_fallow(
         "dead-code",
         FIXTURE,
-        &["--unused-exports", "--format", "json", "--quiet"],
+        &["--only-rules=unused-export", "--format", "json", "--quiet"],
     );
-    parse_json(&output)["unused_exports"]
+    crate::common::parse_analysis(&output)["unused_exports"]
         .as_array()
         .unwrap()
         .clone()
@@ -77,9 +77,9 @@ fn an_unused_type_in_a_generated_file_is_not_auto_fixable() {
     let output = run_fallow(
         "dead-code",
         FIXTURE,
-        &["--unused-types", "--format", "json", "--quiet"],
+        &["--only-rules=unused-type", "--format", "json", "--quiet"],
     );
-    let types = parse_json(&output)["unused_types"]
+    let types = crate::common::parse_analysis(&output)["unused_types"]
         .as_array()
         .unwrap()
         .clone();

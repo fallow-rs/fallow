@@ -56,7 +56,7 @@ impl<'a> VitalSignsInput<'a> {
 
 /// Aggregate counts from the analysis pipeline.
 #[derive(Clone, Copy)]
-pub struct AnalysisCounts {
+pub(crate) struct AnalysisCounts {
     pub(crate) total_exports: usize,
     pub(crate) dead_files: usize,
     pub(crate) dead_exports: usize,

@@ -222,6 +222,10 @@ impl FunctionComplexity {
 /// other such function in the file has the same name. References are matched
 /// by name, without scope analysis, in one file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct FunctionSplitFacts {
     /// Cognitive complexity of the function alone (see [`FileBranching::cognitive`]).
     pub cognitive: u16,

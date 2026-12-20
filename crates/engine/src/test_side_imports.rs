@@ -12,6 +12,7 @@
 //! The graph cache holds one graph, so with a shared folder each production
 //! run would replace the graph of the other mode.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_config::ResolvedConfig;
@@ -30,7 +31,7 @@ const SCAN_CACHE_DIR: &str = "test-side-scan";
 
 /// One test-side file that references an export.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestSideImporter {
+pub(crate) struct TestSideImporter {
     /// Absolute path of the referencing file.
     pub path: PathBuf,
     /// True when the file uses the export as a value, false for a type-only
@@ -49,7 +50,7 @@ impl TestSideImports {
     /// test-side file references the export, or when the scan was not asked
     /// about it.
     #[must_use]
-    pub fn importers(&self, path: &Path, export_name: &str) -> &[TestSideImporter] {
+    pub(crate) fn importers(&self, path: &Path, export_name: &str) -> &[TestSideImporter] {
         self.importers
             .get(&(path.to_path_buf(), export_name.to_string()))
             .map_or(&[], Vec::as_slice)
@@ -100,8 +101,8 @@ fn scan_on_this_thread(
     targets: &[(PathBuf, String)],
 ) -> EngineResult<TestSideImports> {
     let mut scan_config = config.clone();
-    scan_config.production = false;
-    scan_config.quiet = true;
+    scan_config.runtime = scan_config.runtime.without(ResolvedConfigFlags::PRODUCTION);
+    scan_config.runtime = scan_config.runtime.with(ResolvedConfigFlags::QUIET);
     scan_config.cache_dir = config.cache_dir.join(SCAN_CACHE_DIR);
     let session = AnalysisSession::from_config_without_run(scan_config)?;
     let graph = session.build_module_graph()?;
@@ -175,7 +176,8 @@ pub(crate) fn attach_test_importers(
     results: &mut AnalysisResults,
     config: &ResolvedConfig,
 ) -> EngineResult<()> {
-    if !config.production || (results.unused_exports.is_empty() && results.unused_types.is_empty())
+    if !config.production()
+        || (results.unused_exports.is_empty() && results.unused_types.is_empty())
     {
         return Ok(());
     }

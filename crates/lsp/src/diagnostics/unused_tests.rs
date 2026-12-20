@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
-use fallow_api::editor_duplicates::{DuplicationReport, DuplicationStats};
-use fallow_api::editor_extract::MemberKind;
-use fallow_api::editor_results::{
+use crate::editor::editor_extract::MemberKind;
+use crate::editor::editor_results::{
     AnalysisResults, DependencyLocation, EmptyCatalogGroup, EmptyCatalogGroupFinding, ImportSite,
     TestOnlyDependency, TestOnlyDependencyFinding, TypeOnlyDependency, TypeOnlyDependencyFinding,
     UnlistedDependency, UnlistedDependencyFinding, UnresolvedCatalogReference,
@@ -12,6 +11,7 @@ use fallow_api::editor_results::{
     UnusedExportFinding, UnusedFile, UnusedFileFinding, UnusedMember,
     UnusedOptionalDependencyFinding, UnusedStoreMemberFinding, UnusedTypeFinding,
 };
+use fallow_types::duplication::{DuplicationReport, DuplicationStats};
 use ls_types::{DiagnosticSeverity, DiagnosticTag, NumberOrString, Uri};
 
 use crate::diagnostics::{FIRST_LINE_RANGE, build_diagnostics_for_test};
@@ -27,6 +27,7 @@ fn test_root() -> PathBuf {
 fn empty_duplication() -> DuplicationReport {
     DuplicationReport {
         clone_groups: vec![],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -52,7 +53,7 @@ fn empty_duplication() -> DuplicationReport {
 
 /// The Effect findings of [`named_anchor_results`], at line 3 and column 4.
 fn push_effect_named_anchor_results(root: &std::path::Path, results: &mut AnalysisResults) {
-    use fallow_api::editor_results as r;
+    use crate::editor::editor_results as r;
     results
         .unused_effect_layers
         .push(r::UnusedEffectLayerFinding::with_actions(
@@ -93,7 +94,7 @@ fn push_effect_named_anchor_results(root: &std::path::Path, results: &mut Analys
 /// One finding per named-anchor kind, each in its own file, at 1-based
 /// line 3 and column 4.
 fn named_anchor_results(root: &std::path::Path) -> AnalysisResults {
-    use fallow_api::editor_results as r;
+    use crate::editor::editor_results as r;
     let mut results = AnalysisResults::default();
     results
         .unrendered_components
@@ -485,7 +486,7 @@ fn unused_file_produces_warning_at_zero_range() {
     clippy::cast_possible_truncation,
     reason = "test string lengths are trivially small"
 )]
-fn unresolved_import_produces_error_diagnostic() {
+fn unresolved_import_produces_warning_diagnostic() {
     let root = test_root();
     let mut results = AnalysisResults::default();
     results
@@ -506,7 +507,7 @@ fn unresolved_import_produces_error_diagnostic() {
     assert_eq!(file_diags.len(), 1);
 
     let d = &file_diags[0];
-    assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
     assert_eq!(d.message, "Cannot find module './missing-module'");
     assert_eq!(d.range.start.line, 2); // 1-based -> 0-based
     assert_eq!(d.range.start.character, 20);
@@ -514,6 +515,11 @@ fn unresolved_import_produces_error_diagnostic() {
         d.range.end.character,
         20 + "./missing-module".len() as u32 + 2
     );
+
+    results.unresolved_imports[0].effective_severity =
+        Some(fallow_types::output_dead_code::EffectiveSeverity::Error);
+    let diags = build_diagnostics_for_test(&results, &duplication, &root);
+    assert_eq!(diags[&uri][0].severity, Some(DiagnosticSeverity::ERROR));
 }
 
 #[test]
@@ -935,7 +941,7 @@ fn empty_catalog_group_produces_warning_diagnostic() {
 }
 
 #[test]
-fn unresolved_catalog_reference_produces_error_diagnostic_with_absolute_uri() {
+fn unresolved_catalog_reference_produces_warning_diagnostic_with_absolute_uri() {
     let root = test_root();
     let abs_path = root.join("packages/app/package.json");
     let mut results = AnalysisResults::default();
@@ -960,7 +966,7 @@ fn unresolved_catalog_reference_produces_error_diagnostic_with_absolute_uri() {
         .expect("unresolved-catalog-reference diagnostic must be keyed by absolute URI");
     assert_eq!(file_diags.len(), 1);
     let d = &file_diags[0];
-    assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
     assert_eq!(
         d.code,
         Some(NumberOrString::String(
@@ -1008,7 +1014,7 @@ fn unresolved_catalog_reference_default_catalog_uses_default_phrasing() {
 
 #[test]
 fn unused_dependency_override_produces_warning_diagnostic_with_absolute_uri() {
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         DependencyOverrideSource, UnusedDependencyOverride, UnusedDependencyOverrideFinding,
     };
 
@@ -1058,8 +1064,8 @@ fn unused_dependency_override_produces_warning_diagnostic_with_absolute_uri() {
 }
 
 #[test]
-fn misconfigured_dependency_override_produces_error_diagnostic() {
-    use fallow_api::editor_results::{
+fn misconfigured_dependency_override_produces_warning_diagnostic() {
+    use crate::editor::editor_results::{
         DependencyOverrideMisconfigReason, DependencyOverrideSource,
         MisconfiguredDependencyOverride, MisconfiguredDependencyOverrideFinding,
     };
@@ -1084,7 +1090,7 @@ fn misconfigured_dependency_override_produces_error_diagnostic() {
 
     let uri = Uri::from_file_path(&json_path).unwrap();
     let d = &diags[&uri][0];
-    assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
+    assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
     assert_eq!(
         d.code,
         Some(NumberOrString::String(

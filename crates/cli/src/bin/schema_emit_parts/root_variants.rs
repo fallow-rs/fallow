@@ -8,6 +8,11 @@ use serde_json::{Map, Value};
 /// envelope, and the description of its `oneOf` branch.
 pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
+        "fix",
+        &["FixJsonOutput"],
+        "`fallow fix --format json`. The preview or the result of an approved plan.",
+    ),
+    (
         "audit",
         &["AuditOutput"],
         "`fallow audit --format json`. Required `command: \"audit\"` singleton\nplus `verdict` and `summary`.",
@@ -15,12 +20,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "explain",
         &["ExplainOutput"],
-        "`fallow explain <issue-type> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`; no `schema_version`.",
+        "`fallow explain <rule> --format json`. Required `id`, `name`,\n`rationale`, `example`, `example_files`, `example_base_files`, `how_to_fix`,\n`docs`.",
     ),
     (
         "inspect_target",
         &["InspectOutput"],
-        "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`; no `schema_version`.",
+        "`fallow inspect --format json`. Required `target`, `identity`,\n`evidence`, and `warnings`.",
     ),
     (
         "trace",
@@ -40,12 +45,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "trace-error",
         &["ErrorTrace"],
-        "`fallow trace-error [FILE|-] --format json`. Required `schema_version`\nsingleton plus `source`, `frames`, `counts`, and `reason`.",
+        "`fallow trace error [FILE|-] --format json`. Required `schema_version`\nsingleton plus `source`, `frames`, `counts`, and `reason`.",
     ),
     (
         "review-envelope",
         &["ReviewEnvelopeOutput"],
-        "`fallow --format review-github` / `--format review-gitlab`. Required\n`body`, `comments`, `meta`; no `schema_version`.",
+        "`fallow --format review-github` / `--format review-gitlab`. Required\n`body`, `comments`, `meta`.",
     ),
     (
         "review-reconcile",
@@ -60,33 +65,42 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "coverage-analyze",
         &["CoverageAnalyzeOutput"],
-        "`fallow coverage analyze --format json`. Required current\n`schema_version: \"4\"` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+        "`fallow coverage analyze --format json`. Required current\n`schema_version: 1` plus `version`, `elapsed_ms`, `runtime_coverage`.",
+    ),
+    (
+        "project-info",
+        &["ProjectInfoOutput"],
+        "`fallow project info --format json`. Includes the selected project sections.",
     ),
     (
         "list-boundaries",
         &["ListBoundariesOutput"],
-        "`fallow list --boundaries --format json`. Required `boundaries`\nsub-object; no `schema_version`.",
+        "`fallow project boundaries --format json`. Required `boundaries`\nsub-object.",
     ),
     (
         "list-workspaces",
         &["WorkspacesOutput"],
-        "`fallow workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`; no `schema_version`.",
+        "`fallow project workspaces --format json`. Required `workspace_count`,\n`workspaces`, and `workspace_diagnostics`.",
     ),
     (
         "health",
         &["HealthOutput"],
         "`fallow health --format json`.",
     ),
-    ("dupes", &["DupesOutput"], "`fallow dupes --format json`."),
+    (
+        "duplication",
+        &["DuplicationOutput"],
+        "`fallow duplication --format json`.",
+    ),
     (
         "dead-code-grouped",
         &["CheckGroupedOutput"],
-        "`fallow dead-code --format json --group-by <mode>`. Required `grouped_by`\nplus a `groups` array.",
+        "`fallow dead-code --format json --group-by <mode>`. Full reports include `groups`. A summary omits them.",
     ),
     (
         "architecture-grouped",
         &["ArchitectureGroupedOutput"],
-        "`fallow architecture --format json --group-by <mode>`. The grouped\ndead-code body with its own `schema_version`.",
+        "`fallow architecture --format json --group-by <mode>`. Each group lists its architecture findings.",
     ),
     (
         "impact",
@@ -96,12 +110,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "impact-cross-repo",
         &["CrossRepoImpactReport"],
-        "`fallow impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
+        "`fallow project impact --all --format json`. Required `project_count`,\n`tracked_count`, `unreadable_count`, `totals`, `projects`; each `projects[]`\nentry embeds a per-project `report`. Independently versioned via\n`CrossRepoImpactSchemaVersion`.",
     ),
     (
         "security",
         &["SecurityOutput", "SecuritySummaryOutput"],
-        "`fallow security --format json`. Full mode requires `security_findings`,\n`unresolved_edge_files`, and `unresolved_callee_sites`; summary mode requires\n`summary` and omits per-finding arrays.",
+        "`fallow security --format json`. Full mode requires `findings`,\n`unresolved_edge_files`, and `unresolved_callee_sites`; summary mode requires\n`summary` and omits per-finding arrays.",
     ),
     (
         "security-survivors",
@@ -116,47 +130,47 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "dead-code",
         &["CheckOutput"],
-        "`fallow dead-code --format json`.\nRequired `total_issues` plus `summary: CheckSummary`.",
+        "`fallow dead-code --format json`.\nRequired `total_findings` plus `summary: CheckSummary`.",
     ),
     (
         "architecture",
         &["ArchitectureOutput"],
-        "`fallow architecture --format json`. The dead-code body with its own\n`schema_version`: import cycles, boundary violations and rule-pack policy\nviolations.",
+        "`fallow architecture --format json`. Reports import cycles, boundary violations and rule pack violations.",
     ),
     (
         "combined",
         &["CombinedOutput"],
-        "Bare `fallow --format json` (combined dead-code + dupes + health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`check`, `dupes`, and `health` subreports.",
+        "Bare `fallow --format json` (combined dead code, architecture, duplication and health).\nRequired `schema_version`, `version`, and `elapsed_ms`, with optional\n`dead_code`, `architecture`, `duplication` and `health` subreports.",
     ),
     (
         "feature-flags",
         &["FeatureFlagsOutput"],
-        "`fallow flags --format json`. Required `schema_version`, `version`,\n`elapsed_ms`, `feature_flags`, and `total_flags`.",
+        "`fallow flags --format json`. A summary keeps `total_flags` and omits `feature_flags`.",
     ),
     (
         "audit-brief",
         &["ReviewBriefWireOutput"],
-        "`fallow audit --brief --format json` (alias `fallow review`). Required\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
+        "`fallow audit --brief --format json`. Full reports include\n`schema_version`, `version`, `command: \"audit-brief\"`, audit metadata,\n`triage`, and `graph_facts`, with optional analysis subreports. Independently\nversioned via `ReviewBriefSchemaVersion`; always emitted with exit 0.",
     ),
     (
         "decision-surface",
         &["DecisionSurfaceOutput"],
-        "`fallow decision-surface --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
+        "`fallow audit --decisions --format json`. Required `schema_version`\nand `decisions`, derived from deterministic review signals.",
     ),
     (
         "review-walkthrough-guide",
         &["WalkthroughGuide"],
-        "`fallow review --walkthrough-guide --format json`. The digest +\nschema the agent fetches: brief + decision surface, review direction, the\ngraph-snapshot pin, and the embedded agent schema. Graph-derived only\n(injection-resistant). Always exit 0.",
+        "`fallow audit --walkthrough-guide --format json`. The digest +\nschema the agent fetches: brief + decision surface, review direction, the\ngraph-snapshot pin, and the embedded agent schema. Graph-derived only\n(injection-resistant). Always exit 0.",
     ),
     (
         "review-walkthrough-validation",
         &["WalkthroughValidation"],
-        "`fallow review --walkthrough-file --format json`. Post-validation\nof an agent's judgment JSON against the live graph: `accepted` (anchored,\nframing fenced), `rejected` (unanchored), and a `stale` flag. The verifier\nis the graph, not a second model. Always exit 0.",
+        "`fallow audit --walkthrough-file --format json`. Post-validation\nof an agent's judgment JSON against the live graph: `accepted` (anchored,\nframing fenced), `rejected` (unanchored), and a `stale` flag. The verifier\nis the graph, not a second model. Always exit 0.",
     ),
     (
         "suppression-inventory",
         &["SuppressionInventoryOutput"],
-        "`fallow suppressions --format json`. Required `schema_version: \"1\"`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
+        "`fallow project suppressions --format json`. Required `schema_version: 1`\nsingleton plus `summary` and per-file `files` listings. Read-only\nsuppression inventory; always emitted with exit 0.",
     ),
     (
         "doctor",
@@ -166,7 +180,7 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     (
         "type-aware-status",
         &["TypeAwareStatusOutput"],
-        "`fallow type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
+        "`fallow setup type-aware status --format json`. Companion discovery and\nprotocol compatibility without exposing an absolute host path.",
     ),
     (
         "similar-code",
@@ -273,7 +287,30 @@ pub fn fallow_output_variant_schema(kind: &str, definitions: &[&str], descriptio
     })
 }
 
+/// The required detail field distinguishes a full report from its summary.
+/// Combined and audit reports with no sections also satisfy the full schema.
+pub const SUMMARY_VARIANTS: &[(&str, &str)] = &[
+    ("CombinedOutput", ""),
+    ("CheckOutput", "findings"),
+    ("ArchitectureOutput", "findings"),
+    ("CheckGroupedOutput", "groups"),
+    ("ArchitectureGroupedOutput", "groups"),
+    ("DuplicationOutput", "findings"),
+    ("HealthOutput", "findings"),
+    ("FeatureFlagsOutput", "feature_flags"),
+    ("AuditOutput", ""),
+    ("ReviewBriefWireOutput", "triage"),
+];
+
 fn fallow_output_payload_schema(definitions: &[&str]) -> Value {
+    if let [name] = definitions
+        && SUMMARY_VARIANTS.iter().any(|(full, _)| full == name)
+    {
+        return serde_json::json!({"oneOf": [
+            {"$ref": format!("#/definitions/{name}")},
+            {"$ref": format!("#/definitions/{name}Summary")}
+        ]});
+    }
     if definitions.len() == 1 {
         serde_json::json!({ "$ref": format!("#/definitions/{}", definitions[0]) })
     } else {

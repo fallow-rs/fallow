@@ -54,7 +54,7 @@ mod tests {
             });
         ";
         let plugin = UnoCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("uno.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -75,7 +75,7 @@ mod tests {
             });
         ";
         let plugin = UnoCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("uno.config.ts"),
             source,
             std::path::Path::new("/project"),

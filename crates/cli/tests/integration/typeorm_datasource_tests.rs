@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow};
+use crate::common::run_fallow;
 
 fn unused_files(fixture: &str) -> Vec<String> {
     let output = run_fallow(
@@ -12,7 +12,7 @@ fn unused_files(fixture: &str) -> Vec<String> {
         fixture,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     json["unused_files"]
         .as_array()
         .map(|files| {

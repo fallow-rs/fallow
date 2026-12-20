@@ -1,43 +1,29 @@
-//! Dispatch of `fallow inspect` and `fallow cloud`.
+//! Dispatch of `fallow inspect`.
 
+use crate::inspect::InspectFlags;
 use std::process::ExitCode;
 
-use crate::cli_args::Command;
-#[cfg(feature = "coverage")]
-use crate::coverage::login as cloud_login;
 use crate::error::emit_input_error;
 use crate::{DispatchContext, inspect, selector};
-#[cfg(feature = "coverage")]
-use crate::{cli_args::CloudCli, json_style};
-
-/// Run `fallow cloud login` or `fallow cloud logout`.
-#[cfg(feature = "coverage")]
-pub(super) fn dispatch_cloud(
-    subcommand: CloudCli,
-    output: fallow_config::OutputFormat,
-    json_style: json_style::JsonStyle,
-) -> ExitCode {
-    cloud_login::run(&map_cloud_subcommand(subcommand), output, json_style)
-}
 
 /// Run `fallow inspect`.
-pub(super) fn dispatch_inspect(dispatch: &DispatchContext<'_>, command: Command) -> ExitCode {
-    let Command::Inspect {
+pub(super) fn dispatch_inspect(
+    dispatch: &DispatchContext<'_>,
+    args: crate::cli_args::InspectArgs,
+) -> ExitCode {
+    let crate::cli_args::InspectArgs {
         file,
         symbol,
         symbol_chain,
         churn,
         cloud,
         repo,
-    } = command
-    else {
-        unreachable!("dispatch_inspect gets only Command::Inspect");
-    };
+    } = args;
     dispatch_inspect_command(
         dispatch,
         file,
         symbol,
-        InspectFlags {
+        InspectDispatchArgs {
             symbol_chain,
             churn,
             cloud,
@@ -47,48 +33,29 @@ pub(super) fn dispatch_inspect(dispatch: &DispatchContext<'_>, command: Command)
 }
 
 /// The opt-in flags of `fallow inspect`.
-struct InspectFlags {
+struct InspectDispatchArgs {
     symbol_chain: bool,
     churn: bool,
     cloud: bool,
     repo: Option<String>,
 }
 
-#[cfg(feature = "coverage")]
-fn map_cloud_subcommand(sub: CloudCli) -> cloud_login::CloudCommand {
-    match sub {
-        CloudCli::Login {
-            machine_name,
-            key_type,
-            key_name,
-            key_out,
-            api_url,
-        } => cloud_login::CloudCommand::Login(cloud_login::LoginArgs {
-            machine_name,
-            key_type,
-            key_name,
-            key_out,
-            api_url,
-        }),
-        CloudCli::Logout { api_url } => cloud_login::CloudCommand::Logout { api_url },
-    }
-}
-
 fn dispatch_inspect_command(
     dispatch: &DispatchContext<'_>,
     file: Option<String>,
     symbol: Option<String>,
-    flags: InspectFlags,
+    flags: InspectDispatchArgs,
 ) -> ExitCode {
-    let InspectFlags {
+    let InspectDispatchArgs {
         symbol_chain,
         churn,
         cloud,
         repo,
     } = flags;
-    #[cfg(not(feature = "coverage"))]
-    if cloud || repo.is_some() {
-        return crate::error::coverage_required(dispatch.output);
+    if (cloud || repo.is_some())
+        && let Err(code) = crate::ext_dispatch::validate_coverage(dispatch.output)
+    {
+        return code;
     }
     let target = match (file, symbol) {
         (Some(file), None) => inspect::InspectTarget::File { file },
@@ -126,21 +93,25 @@ fn dispatch_inspect_command(
         config_path: dispatch.cli.config.as_ref(),
         output: dispatch.output,
         json_style: dispatch.json_style,
-        no_cache: dispatch.cli.no_cache,
-        no_production: dispatch.cli.no_production,
-        allow_remote_extends: dispatch.cli.allow_remote_extends,
+        flags: fallow_types::flag_set!(InspectFlags {
+            NO_CACHE: dispatch.cli.no_cache,
+            ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
+            QUIET: dispatch.quiet,
+            SYMBOL_CHAIN: symbol_chain,
+        }),
         resolve: Some(&|| dispatch.resolve_run()),
         max_file_size: dispatch.cli.max_file_size,
         threads: dispatch.threads,
-        quiet: dispatch.quiet,
-        production: dispatch.cli.production,
+        production: super::FlagOverride::from_switches(
+            dispatch.cli.production,
+            dispatch.cli.no_production,
+        ),
         workspace: dispatch.cli.workspace.as_ref(),
         target,
         churn_cache_dir: churn_run
             .as_ref()
             .map(|run| run.settings().cache_dir.value().as_path()),
-        symbol_chain,
-        #[cfg(feature = "coverage")]
+
         cloud: cloud.then_some(inspect::InspectCloudOptions { repo }),
         type_aware: dispatch.cli.type_aware_override(),
         type_aware_projects: &dispatch.cli.type_aware_project,

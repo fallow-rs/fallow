@@ -29,21 +29,21 @@ const REPORT_FORMATS: [&str; 12] = [
 
 /// The pairs whose output carries the CodeClimate fingerprint of a clone
 /// instance. The review formats merge by that fingerprint, and the PR comment
-/// formats sort by it when two issues share a path and a line. `audit` adds
+/// formats sort by it when two findings share a path and a line. `audit` adds
 /// the clone groups of the change to the same formats.
 const CLONE_FINGERPRINT_PAIRS: [(&str, &str); 8] = [
-    ("dupes", "codeclimate"),
-    ("dupes", "pr-comment-github"),
-    ("dupes", "pr-comment-gitlab"),
-    ("dupes", "review-github"),
-    ("dupes", "review-gitlab"),
+    ("duplication", "codeclimate"),
+    ("duplication", "pr-comment-github"),
+    ("duplication", "pr-comment-gitlab"),
+    ("duplication", "review-github"),
+    ("duplication", "review-gitlab"),
     ("audit", "codeclimate"),
     ("audit", "review-github"),
     ("audit", "review-gitlab"),
 ];
 
 /// The commands that save and read a baseline.
-const BASELINE_COMMANDS: [&str; 3] = ["dead-code", "dupes", "health"];
+const BASELINE_COMMANDS: [&str; 3] = ["dead-code", "duplication", "health"];
 
 /// JSON keys whose values change between two runs of the same analysis.
 const VOLATILE_KEYS: [&str; 4] = [
@@ -292,16 +292,15 @@ fn has_findings(command: &str, code: Option<i32>, json: &str) -> bool {
     let Ok(value) = serde_json::from_str::<Value>(json) else {
         return false;
     };
-    let non_empty = |key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty())
+    let has_rule = |rule: &str| {
+        value["findings"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|row| row["rule"] == rule))
     };
     match command {
-        "dead-code" => non_empty("unused_files"),
-        "dupes" => non_empty("clone_groups"),
-        "health" => non_empty("findings"),
+        "dead-code" => has_rule("unused-file"),
+        "duplication" => has_rule("code-duplication"),
+        "health" => has_rule("high-cyclomatic-complexity") || has_rule("high-cognitive-complexity"),
         "audit" => code == Some(1),
         _ => true,
     }
@@ -435,9 +434,9 @@ fn dead_code_matches_across_line_endings() {
 }
 
 #[test]
-fn dupes_match_across_line_endings() {
-    check_pairs(3, LineEndings::Crlf, &pairs(&["dupes"]));
-    check_pairs(4, LineEndings::Mixed(41), &pairs(&["dupes"]));
+fn duplication_match_across_line_endings() {
+    check_pairs(3, LineEndings::Crlf, &pairs(&["duplication"]));
+    check_pairs(4, LineEndings::Mixed(41), &pairs(&["duplication"]));
 }
 
 #[test]
@@ -462,7 +461,7 @@ fn baselines_round_trip_across_line_endings() {
 /// GitLab Code Quality reports each clone as new and fixed when a Windows
 /// runner and a Linux runner share a pipeline. The PR comment and review
 /// formats sort and merge by that fingerprint, so their order and their
-/// `merged:` fingerprints change too, in `dupes` and in `audit`.
+/// `merged:` fingerprints change too, in `duplication` and in `audit`.
 /// `seams::codeclimate_clone_fingerprints_ignore_line_endings` shows the
 /// same contract without the CLI.
 #[test]
@@ -483,7 +482,7 @@ fn seed_sweep_keeps_findings_identical() {
     let count = env_number(SEEDS_ENV).unwrap_or(DEFAULT_SWEEP_SEEDS);
     assert!(count >= 1, "{SEEDS_ENV} must be 1 or more");
     let start = env_number(SEED_START_ENV).unwrap_or(1);
-    let all = pairs(&["dead-code", "dupes", "health", "audit"]);
+    let all = pairs(&["dead-code", "duplication", "health", "audit"]);
     for seed in start..start + count {
         let endings = if seed % 2 == 0 {
             LineEndings::Crlf

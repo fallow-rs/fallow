@@ -466,7 +466,7 @@ mod tests {
         assert!(
             info.exports
                 .iter()
-                .any(|export| export.name.matches_str("default") && export.is_side_effect_used)
+                .any(|export| export.name.matches_str("default") && export.is_side_effect_used())
         );
     }
 

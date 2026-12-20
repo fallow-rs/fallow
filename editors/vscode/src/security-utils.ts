@@ -84,29 +84,3 @@ export const hopRoleLabel = (role: TraceHopRole): string => {
       return "sink site";
   }
 };
-
-/**
- * Detect a clap "unrecognized subcommand" error for `security`, raised when the
- * resolved CLI predates the `fallow security` command. Lets the caller degrade
- * to a one-line "update fallow" warning instead of surfacing a raw stderr blob.
- * Handles modern clap (`unrecognized subcommand 'security'`) and the legacy
- * phrasing (`The subcommand 'security' wasn't recognized`). Unrelated errors
- * return false so genuine failures stay loud.
- */
-export const parseUnknownSubcommand = (message: string, subcommand = "security"): boolean => {
-  const escaped = subcommand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (
-    new RegExp(`unrecognized subcommand (?:['"]${escaped}['"]|${escaped}\\b)`, "i").test(message)
-  ) {
-    return true;
-  }
-  if (
-    new RegExp(
-      `subcommand (?:['"]${escaped}['"]|${escaped}\\b) (?:wasn't|was not) recognized`,
-      "i",
-    ).test(message)
-  ) {
-    return true;
-  }
-  return false;
-};

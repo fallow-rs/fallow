@@ -1,10 +1,10 @@
 use super::*;
 
-use fallow_api::editor_duplicates::{CloneGroup, CloneInstance, DuplicationStats};
-use fallow_api::editor_results::{
+use crate::editor::editor_results::{
     BoundaryViolation, BoundaryViolationFinding, SecuritySeverity, UnusedExport,
     UnusedExportFinding, UnusedFile, UnusedFileFinding,
 };
+use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationStats};
 use serde_json::json;
 use tower::{Service, ServiceExt};
 use tower_lsp_server::jsonrpc::Request;
@@ -31,7 +31,7 @@ fn analyze_project_root_for_test(
     );
     let cancellation = Arc::new(AtomicBool::new(false));
     let type_aware_sessions = Arc::new(StdMutex::new(FxHashMap::default()));
-    let type_aware_changes = fallow_api::TypeAwareFileChanges::default();
+    let type_aware_changes = fallow_type_aware::TypeAwareFileChanges::default();
     let mut package_scopes = Vec::new();
     let run_options = LspInitializationOptions {
         config_path: config_path.map(|path| path.to_string_lossy().into_owned()),
@@ -122,7 +122,7 @@ fn blocking_analysis_surfaces_project_analysis_errors() {
         duplication_options: None,
         inline_complexity_enabled: false,
         type_aware_sessions: Arc::new(StdMutex::new(FxHashMap::default())),
-        type_aware_changes: fallow_api::TypeAwareFileChanges::default(),
+        type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
         root: root.clone(),
         toplevel: Some(root.clone()),
         changed_since: None,
@@ -487,7 +487,7 @@ fn type_aware_file_classification_covers_source_and_resolution_inputs() {
 
 #[test]
 fn type_aware_change_queue_deduplicates_and_fails_closed_at_capacity() {
-    let mut changes = fallow_api::TypeAwareFileChanges::default();
+    let mut changes = fallow_type_aware::TypeAwareFileChanges::default();
     record_type_aware_file_change(
         &mut changes,
         PathBuf::from("src/index.ts"),
@@ -514,13 +514,13 @@ fn type_aware_change_queue_deduplicates_and_fails_closed_at_capacity() {
 
 #[test]
 fn failed_analysis_restores_semantic_changes_as_full_invalidation() {
-    let pending = StdMutex::new(fallow_api::TypeAwareFileChanges {
+    let pending = StdMutex::new(fallow_type_aware::TypeAwareFileChanges {
         created: vec![PathBuf::from("src/newer.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     });
-    let attempted = fallow_api::TypeAwareFileChanges {
+    let attempted = fallow_type_aware::TypeAwareFileChanges {
         changed: vec![PathBuf::from("src/changed.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     };
 
     restore_failed_type_aware_changes(&pending, &attempted);
@@ -535,18 +535,18 @@ fn failed_analysis_restores_semantic_changes_as_full_invalidation() {
 
 #[test]
 fn cancelled_analysis_requeues_unused_semantic_changes_incrementally() {
-    let pending = StdMutex::new(fallow_api::TypeAwareFileChanges {
+    let pending = StdMutex::new(fallow_type_aware::TypeAwareFileChanges {
         changed: vec![PathBuf::from("src/shared.ts")],
         created: vec![PathBuf::from("src/newer.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     });
-    let attempted = fallow_api::TypeAwareFileChanges {
+    let attempted = fallow_type_aware::TypeAwareFileChanges {
         changed: vec![
             PathBuf::from("src/shared.ts"),
             PathBuf::from("src/changed.ts"),
         ],
         deleted: vec![PathBuf::from("src/removed.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     };
 
     requeue_unused_type_aware_changes(&pending, &attempted);
@@ -567,15 +567,15 @@ fn cancelled_analysis_requeues_unused_semantic_changes_incrementally() {
 
 #[test]
 fn cancelled_analysis_requeue_fails_closed_past_capacity() {
-    let pending = StdMutex::new(fallow_api::TypeAwareFileChanges {
+    let pending = StdMutex::new(fallow_type_aware::TypeAwareFileChanges {
         changed: (0..MAX_PENDING_TYPE_AWARE_CHANGES)
             .map(|index| PathBuf::from(format!("src/file-{index}.ts")))
             .collect(),
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     });
-    let attempted = fallow_api::TypeAwareFileChanges {
+    let attempted = fallow_type_aware::TypeAwareFileChanges {
         changed: vec![PathBuf::from("src/overflow.ts")],
-        ..fallow_api::TypeAwareFileChanges::default()
+        ..fallow_type_aware::TypeAwareFileChanges::default()
     };
 
     requeue_unused_type_aware_changes(&pending, &attempted);
@@ -599,81 +599,20 @@ fn only_a_cancel_before_any_root_finished_leaves_semantic_changes_unused() {
 }
 
 #[test]
-fn diagnostic_issue_types_keep_user_order_and_labels() {
-    let issue_types = diagnostic_issue_types();
-    let codes: Vec<&str> = issue_types
-        .iter()
-        .map(|issue| issue.code.as_str())
-        .collect();
+fn diagnostic_rules_keep_user_order_and_labels() {
+    let rules = diagnostic_rules();
+    let codes: Vec<&str> = rules.iter().map(|issue| issue.code.as_str()).collect();
 
     // Editors save code filters by these codes. A change to this list is a
     // change to the editor contract, so update it on purpose only.
     assert_eq!(
         codes,
-        [
-            "code-duplication",
-            "unused-file",
-            "unused-export",
-            "unused-type",
-            "private-type-leak",
-            "unused-dependency",
-            "unused-dev-dependency",
-            "unused-optional-dependency",
-            "unused-enum-member",
-            "unused-class-member",
-            "unused-protected-class-member",
-            "namespace-escape",
-            "test-only-export",
-            "low-signal-test",
-            "unused-namespace-member",
-            "unused-store-member",
-            "unresolved-import",
-            "unlisted-dependency",
-            "unlisted-binary",
-            "duplicate-export",
-            "duplicate-export-alias",
-            "type-only-dependency",
-            "test-only-dependency",
-            "dev-dependency-in-production",
-            "circular-dependency",
-            "re-export-cycle",
-            "package-cycle",
-            "boundary-violation",
-            "policy-violation",
-            "invalid-client-export",
-            "mixed-client-server-barrel",
-            "misplaced-directive",
-            "unprovided-inject",
-            "unrendered-component",
-            "unused-component-prop",
-            "absent-component-prop",
-            "constant-parameter",
-            "unused-component-emit",
-            "unused-component-input",
-            "unused-component-output",
-            "unused-svelte-event",
-            "unused-server-action",
-            "unused-load-data-key",
-            "unused-effect-layer",
-            "unused-tagged-error",
-            "unproduced-catch-tag",
-            "route-collision",
-            "dynamic-segment-name-conflict",
-            "stale-suppression",
-            "unused-catalog-entry",
-            "empty-catalog-group",
-            "unresolved-catalog-reference",
-            "unused-dependency-override",
-            "misconfigured-dependency-override",
-            "security-sink",
-            "security-client-server-leak",
-            "prop-drilling",
-            "thin-wrapper",
-            "duplicate-prop-shape",
-        ]
+        include_str!("diagnostic_codes.txt")
+            .lines()
+            .collect::<Vec<_>>()
     );
     assert_eq!(
-        issue_types
+        rules
             .iter()
             .find(|issue| issue.code == "test-only-dependency")
             .map(|issue| issue.label.as_str()),
@@ -868,9 +807,9 @@ async fn windows_initialization_publishes_uri_safe_diagnostics() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn fallow_issue_types_request_is_served() {
+async fn fallow_rules_request_is_served() {
     let (mut service, _) = LspService::build(FallowLspServer::new)
-        .custom_method("fallow/issueTypes", FallowLspServer::issue_types)
+        .custom_method("fallow/rules", FallowLspServer::rules)
         .finish();
 
     let initialize = Request::build("initialize")
@@ -887,26 +826,26 @@ async fn fallow_issue_types_request_is_served() {
         .expect("initialize request should return a response");
     assert!(response.is_ok());
 
-    let issue_types = Request::build("fallow/issueTypes").id(2).finish();
+    let rules = Request::build("fallow/rules").id(2).finish();
     let response = service
         .ready()
         .await
         .expect("service should be ready")
-        .call(issue_types)
+        .call(rules)
         .await
         .expect("custom request should be handled")
         .expect("custom request should return a response");
 
     assert!(
         response.is_ok(),
-        "fallow/issueTypes must not return method_not_found"
+        "fallow/rules must not return method_not_found"
     );
     let result = response
         .result()
-        .expect("issue type response should be ok")
+        .expect("rule response should be ok")
         .as_array()
-        .expect("issue type response should be an array");
-    let declared: Vec<_> = fallow_types::issue_meta::ISSUE_KIND_META
+        .expect("rule response should be an array");
+    let declared: Vec<_> = fallow_types::rules::RULES
         .iter()
         .filter_map(|row| row.hosts.lsp.binding())
         .collect();
@@ -976,8 +915,8 @@ fn path_text(path: &Path) -> String {
 fn parse_initialization_options_reads_full_payload() {
     let opts = json!({
         "configPath": "config/fallow.json",
-        "issueTypes": {
-            "unused-exports": false
+        "rules": {
+            "unused-export": false
         },
         "mutedCategories": ["code-duplication", "unused-file"],
         "changedSince": "origin/main",
@@ -1006,9 +945,9 @@ fn parse_initialization_options_reads_full_payload() {
     assert_eq!(parsed.config_path.as_deref(), Some("config/fallow.json"));
     assert_eq!(
         parsed
-            .issue_types
+            .rules
             .as_ref()
-            .and_then(|issue_types| issue_types.get("unused-exports")),
+            .and_then(|rules| rules.get("unused-export")),
         Some(&false)
     );
     assert_eq!(
@@ -1080,11 +1019,11 @@ fn parse_initialization_options_is_permissive_for_missing_or_malformed_payload()
 }
 
 #[test]
-fn disabled_diagnostic_codes_union_issue_types_and_exact_muted_categories() {
+fn disabled_diagnostic_codes_union_rules_and_exact_muted_categories() {
     let options = LspInitializationOptions {
-        issue_types: Some(std::collections::BTreeMap::from([
-            ("unused-exports".to_string(), false),
-            ("unused-files".to_string(), true),
+        rules: Some(std::collections::BTreeMap::from([
+            ("unused-export".to_string(), false),
+            ("unused-file".to_string(), true),
         ])),
         muted_categories: Some(vec![
             "code-duplication".to_string(),
@@ -1099,7 +1038,7 @@ fn disabled_diagnostic_codes_union_issue_types_and_exact_muted_categories() {
     assert_eq!(
         disabled,
         FxHashSet::from_iter(["code-duplication".to_string(), "unused-export".to_string()]),
-        "muted diagnostic codes and disabled issue-type keys form a validated union",
+        "muted diagnostic codes and disabled rule keys form a validated union",
     );
 }
 
@@ -1124,7 +1063,7 @@ fn initialization_duplication_options_reads_vscode_payload() {
         .duplication
         .expect("duplication options should parse");
 
-    assert_eq!(parsed.mode, Some(DetectionMode::Semantic));
+    assert_eq!(parsed.mode, Some(DetectionMode::Loose));
     assert_eq!(parsed.near, Some(true));
     assert_eq!(parsed.threshold, Some(7.5));
     assert_eq!(parsed.min_tokens, Some(64));
@@ -1138,23 +1077,23 @@ fn initialization_duplication_options_reads_vscode_payload() {
 
 #[test]
 fn lsp_duplication_options_override_project_config() {
-    let project = DuplicatesConfig {
+    let project = DuplicationConfig {
         mode: DetectionMode::Weak,
         near: true,
         min_tokens: 50,
         min_lines: 5,
         min_occurrences: 4,
-        threshold: 2.0,
+        threshold: Some(2.0),
         skip_local: true,
         cross_language: false,
         ignore_imports: false,
         ignore_symlinks: false,
         ignore: vec!["generated/**".to_string()],
         ignored_clones: vec!["dup:12345678:2".to_string()],
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
     let options = LspDuplicationOptions {
-        mode: Some(DetectionMode::Semantic),
+        mode: Some(DetectionMode::Loose),
         near: Some(false),
         threshold: Some(10.0),
         min_tokens: Some(80),
@@ -1168,9 +1107,9 @@ fn lsp_duplication_options_override_project_config() {
 
     let merged = project.merged(&options.inputs());
 
-    assert_eq!(merged.mode, DetectionMode::Semantic);
+    assert_eq!(merged.mode, DetectionMode::Loose);
     assert!(!merged.near);
-    assert!((merged.threshold - 10.0).abs() < f64::EPSILON);
+    assert!((merged.threshold.unwrap() - 10.0).abs() < f64::EPSILON);
     assert_eq!(merged.min_tokens, 80);
     assert_eq!(merged.min_lines, 9);
     assert_eq!(merged.min_occurrences, 3);
@@ -1439,7 +1378,7 @@ fn an_ineffective_override_rule_is_a_diagnostic_on_the_written_key() {
     assert!(
         diagnostic
             .message
-            .starts_with("overrides.rules.dev-dependencies-in-production has no effect"),
+            .starts_with("overrides.rules.dev-dependency-in-production has no effect"),
         "{}",
         diagnostic.message
     );
@@ -1545,12 +1484,12 @@ fn analyze_project_root_applies_lsp_duplication_options() {
     std::fs::create_dir_all(root.join("src")).expect("create src dir");
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"lsp-dupes-options","private":true,"main":"src/a.ts"}"#,
+        r#"{"name":"lsp-duplication-options","private":true,"main":"src/a.ts"}"#,
     )
     .expect("write package");
     std::fs::write(
         root.join(".fallowrc.jsonc"),
-        r#"{"duplicates":{"minTokens":5,"minLines":1,"minOccurrences":2}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":1,"minOccurrences":2}}"#,
     )
     .expect("write config");
     let source = r"
@@ -1615,13 +1554,13 @@ fn lsp_symlink_clone_groups(project_ignores: bool, override_value: Option<bool>)
     std::fs::create_dir_all(&src).expect("create src dir");
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"lsp-dupes-symlinks","private":true,"main":"src/real.ts"}"#,
+        r#"{"name":"lsp-duplication-symlinks","private":true,"main":"src/real.ts"}"#,
     )
     .expect("write package");
     std::fs::write(
         root.join(".fallowrc.jsonc"),
         format!(
-            r#"{{"duplicates":{{"minTokens":5,"minLines":1,"ignoreSymlinks":{project_ignores}}}}}"#
+            r#"{{"duplication":{{"minTokens":5,"minLines":1,"ignoreSymlinks":{project_ignores}}}}}"#
         ),
     )
     .expect("write config");
@@ -1856,7 +1795,7 @@ fn analyze_project_root_drops_inline_complexity_when_the_rules_are_off() {
     write_inline_complexity_fixture(root);
     std::fs::write(
         root.join(".fallowrc.jsonc"),
-        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"rules":{"complexity-cyclomatic":"off","complexity-cognitive":"off"}}"#,
+        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"rules":{"high-cyclomatic-complexity":"off","high-cognitive-complexity":"off"}}"#,
     )
     .expect("write config");
 
@@ -1888,7 +1827,7 @@ fn analyze_project_root_applies_rule_overrides_to_inline_complexity() {
     .expect("write index");
     std::fs::write(
         root.join(".fallowrc.jsonc"),
-        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"overrides":[{"files":["src/legacy/**"],"rules":{"complexity-cyclomatic":"off","complexity-cognitive":"off"}}]}"#,
+        r#"{"health":{"maxCyclomatic":2,"maxCognitive":2},"overrides":[{"files":["src/legacy/**"],"rules":{"high-cyclomatic-complexity":"off","high-cognitive-complexity":"off"}}]}"#,
     )
     .expect("write config");
 
@@ -1968,12 +1907,12 @@ fn make_diagnostic() -> Diagnostic {
     }
 }
 
-/// Whether a `publishDiagnostics` params payload carries a `security-sink`
+/// Whether a `publishDiagnostics` params payload carries a `dangerous-html`
 /// coded diagnostic. Extracted to keep the delivery test's loop flat.
 fn pushed_diagnostics_have_security_sink(params: &serde_json::Value) -> bool {
     params["diagnostics"]
         .as_array()
-        .is_some_and(|items| items.iter().any(|d| d["code"] == json!("security-sink")))
+        .is_some_and(|items| items.iter().any(|d| d["code"] == json!("dangerous-html")))
 }
 
 #[test]
@@ -2008,7 +1947,7 @@ fn attach_changed_since_data_noop_when_filter_absent() {
     );
 }
 
-use fallow_api::git_fixture::fixture_git as git;
+use fallow_engine::git_fixture::fixture_git as git;
 
 fn changed_since_fixture() -> tempfile::TempDir {
     let temp = tempfile::tempdir().expect("temp project");
@@ -2158,15 +2097,16 @@ fn package_baselines_scope_lsp_results_and_stamp_each_document_ref() {
             "missing {name} finding: {paths:?}"
         );
     }
-    let statuses = fallow_api::package_baseline_statuses(&output.package_scopes, root);
+    let statuses =
+        fallow_engine::change_scope::package_baseline_statuses(&output.package_scopes, root);
     assert_eq!(
         statuses,
         vec![
-            fallow_api::PackageBaselineStatus {
+            fallow_output::PackageBaselineStatus {
                 workspace_root: "packages/legacy".to_owned(),
                 reference: "HEAD".to_owned(),
             },
-            fallow_api::PackageBaselineStatus {
+            fallow_output::PackageBaselineStatus {
                 workspace_root: "packages/web".to_owned(),
                 reference: "HEAD~1".to_owned(),
             },
@@ -2272,7 +2212,7 @@ fn changed_since_input(
         duplication_options,
         inline_complexity_enabled: false,
         type_aware_sessions: Arc::new(StdMutex::new(FxHashMap::default())),
-        type_aware_changes: fallow_api::TypeAwareFileChanges::default(),
+        type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
         root: root.to_path_buf(),
         toplevel: Some(root.to_path_buf()),
         changed_since: Some(changed_since.to_string()),
@@ -2493,7 +2433,7 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
     let invalid = run_blocking_analysis(&changed_since_input(root, "definitely-not-a-ref", None))
         .expect("analysis with dropped changed-since ref succeeds");
 
-    let full_scope_issue_count = invalid.analysis.results.total_issues();
+    let full_scope_finding_count = invalid.analysis.results.total_findings();
     let (mut service, socket) = LspService::build(FallowLspServer::new).finish();
     let initialize = Request::build("initialize")
         .params(json!({"capabilities": {}}))
@@ -2531,7 +2471,7 @@ async fn analysis_complete_notification_reports_dropped_changed_since_scope() {
         "definitely-not-a-ref"
     );
     assert_eq!(params["changedSinceScope"]["state"], "dropped");
-    assert_eq!(params["totalIssues"], full_scope_issue_count);
+    assert_eq!(params["totalFindings"], full_scope_finding_count);
 }
 
 #[test]
@@ -2567,18 +2507,22 @@ fn attach_changed_since_data_leaves_non_object_data_intact() {
 }
 
 #[test]
-fn issue_type_mapping_codes_are_singular() {
-    for issue_type in fallow_types::issue_meta::diagnostic_issue_metas() {
-        let Some(config_key) = issue_type.config_key else {
-            continue;
-        };
+fn rule_mapping_codes_are_singular() {
+    for rule in fallow_types::finding_meta::diagnostic_finding_metas() {
         assert!(
-            // `alias` is a singular word that ends in `s`.
-            !issue_type.code.ends_with('s')
-                || issue_type.code.ends_with("ss")
-                || issue_type.code.ends_with("alias"),
-            "Diagnostic code '{}' for config key '{config_key}' should be singular",
-            issue_type.code
+            // Some names refer to a setting or a list of options.
+            !rule.code.ends_with('s')
+                || rule.code.ends_with("ss")
+                || matches!(
+                    rule.code,
+                    "duplicate-export-alias"
+                        | "electron-unsafe-webpreferences"
+                        | "mysql-multiple-statements"
+                        | "permissive-cors"
+                        | "jwt-verify-missing-algorithms"
+                ),
+            "Diagnostic code '{}' should be singular",
+            rule.code
         );
     }
 }
@@ -2948,10 +2892,10 @@ async fn security_diagnostics_push_when_client_never_pulls() {
     use futures::StreamExt;
 
     // The opt-in author-time security surface must reach a client that
-    // advertises pull-diagnostics `refreshSupport` but never issues a
+    // advertises pull-diagnostics `refreshSupport` but never findings a
     // `textDocument/diagnostic` (fallow's own VS Code extension does
     // exactly this). Delivery keys on the OBSERVED pull, so the new
-    // `security-sink` code rides the push path like any other. This locks
+    // `dangerous-html` code rides the push path like any other. This locks
     // the exact path that silently blanked once (issue #891 / rec 4).
     let (mut service, socket) = LspService::build(FallowLspServer::new).finish();
     let initialize = Request::build("initialize")
@@ -2977,15 +2921,15 @@ async fn security_diagnostics_push_when_client_never_pulls() {
     install_document(backend, &uri, 1, "doRender();").await;
     let snapshot = snapshot_for(&uri, "doRender();");
 
-    let finding = fallow_api::editor_results::SecurityFinding {
+    let finding = crate::editor::editor_results::SecurityFinding {
         finding_id: String::new(),
         stable_finding_id: None,
         stable_group_id: None,
         stable_id_input: None,
-        candidate: fallow_api::editor_results::SecurityCandidate::default(),
+        candidate: crate::editor::editor_results::SecurityCandidate::default(),
         taint_flow: None,
         attack_surface: None,
-        kind: fallow_api::editor_results::SecurityFindingKind::TaintedSink,
+        kind: crate::editor::editor_results::SecurityFindingKind::TaintedSink,
         category: Some("dangerous-html".to_string()),
         cwe: Some(79),
         path: std::path::PathBuf::from("/render.ts"),
@@ -3532,7 +3476,7 @@ fn muted_analysis_output(source: &Path) -> BlockingAnalysisOutput {
             token_count: 5,
             line_count: 1,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }],
         stats: DuplicationStats {
             clone_groups: 1,
@@ -3564,9 +3508,9 @@ async fn initialization_mutes_the_same_diagnostics_for_push_and_pull() {
         .params(json!({
             "capabilities": {},
             "initializationOptions": {
-                "issueTypes": {
-                    "unused-exports": false,
-                    "unused-files": true
+                "rules": {
+                    "unused-export": false,
+                    "unused-file": true
                 },
                 "mutedCategories": [
                     "code-duplication",
@@ -3833,9 +3777,9 @@ fn filter_disabled_diagnostics_keeps_codeless_diagnostics() {
 fn lsp_duplication_options_min_occurrences_below_2_defers_to_config() {
     // The LSP clamps min_occurrences to >= 2; a value of 1 is nonsensical
     // for clone detection and must fall back to the project config value.
-    let project = DuplicatesConfig {
+    let project = DuplicationConfig {
         min_occurrences: 3,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
     let options = LspDuplicationOptions {
         min_occurrences: Some(1),
@@ -3851,28 +3795,28 @@ fn lsp_duplication_options_min_occurrences_below_2_defers_to_config() {
 
 #[test]
 fn lsp_duplication_options_all_none_preserves_project_config() {
-    let project = DuplicatesConfig {
-        mode: DetectionMode::Semantic,
+    let project = DuplicationConfig {
+        mode: DetectionMode::Loose,
         near: true,
         min_tokens: 99,
         min_lines: 7,
         min_occurrences: 4,
-        threshold: 5.5,
+        threshold: Some(5.5),
         skip_local: true,
         cross_language: true,
         ignore_imports: true,
         ignore_symlinks: true,
-        ..DuplicatesConfig::default()
+        ..DuplicationConfig::default()
     };
     let options = LspDuplicationOptions::default(); // all None
 
     let merged = project.merged(&options.inputs());
-    assert_eq!(merged.mode, DetectionMode::Semantic);
+    assert_eq!(merged.mode, DetectionMode::Loose);
     assert!(merged.near);
     assert_eq!(merged.min_tokens, 99);
     assert_eq!(merged.min_lines, 7);
     assert_eq!(merged.min_occurrences, 4);
-    assert!((merged.threshold - 5.5).abs() < f64::EPSILON);
+    assert!((merged.threshold.unwrap() - 5.5).abs() < f64::EPSILON);
     assert!(merged.skip_local);
     assert!(merged.cross_language);
     assert!(merged.ignore_imports);
@@ -3925,7 +3869,7 @@ async fn initialize_applies_health_options_to_server_state() {
     }
 }
 
-/// Write a project whose `.fallowrc.json` turns `unused-exports` and
+/// Write a project whose `.fallowrc.json` turns `unused-export` and
 /// `private-type-leaks` off for `src/ui/**` while both rules stay on
 /// everywhere else. Both leaf modules are reachable from the entry point, so
 /// each one carries an unused export plus a private type leak before rule
@@ -3941,11 +3885,11 @@ fn write_override_rules_project(root: &Path) {
     std::fs::write(
         root.join(".fallowrc.json"),
         r#"{
-  "rules": { "unused-exports": "warn", "private-type-leaks": "warn" },
+  "rules": { "unused-export": "warn", "private-type-leak": "warn" },
   "overrides": [
     {
       "files": ["src/ui/**"],
-      "rules": { "unused-exports": "off", "private-type-leaks": "off" }
+      "rules": { "unused-export": "off", "private-type-leak": "off" }
     }
   ]
 }"#,
@@ -4088,7 +4032,7 @@ async fn config_change_through_watched_files_republishes_diagnostics() {
     let source = root.join("src/ui/kit.ts");
     std::fs::write(&source, "export const uiDead = 1;\n").expect("write source");
     let config = root.join(".fallowrc.json");
-    std::fs::write(&config, r#"{"rules":{"unused-exports":"warn"}}"#).expect("write config");
+    std::fs::write(&config, r#"{"rules":{"unused-export":"warn"}}"#).expect("write config");
 
     let source_uri = Uri::from_file_path(&source).expect("source file URI");
     let config_uri = Uri::from_file_path(&config).expect("config file URI");
@@ -4175,7 +4119,7 @@ async fn config_change_through_watched_files_republishes_diagnostics() {
 
     std::fs::write(
         &config,
-        r#"{"rules":{"unused-exports":"warn"},"overrides":[{"files":["src/ui/**"],"rules":{"unused-exports":"off"}}]}"#,
+        r#"{"rules":{"unused-export":"warn"},"overrides":[{"files":["src/ui/**"],"rules":{"unused-export":"off"}}]}"#,
     )
     .expect("rewrite config");
     backend
@@ -4623,7 +4567,7 @@ const RUNNER_RELEASE_LIMIT: Duration = Duration::from_secs(5);
 /// checks the run token after the release, the way the engine checks it at a
 /// stage boundary.
 struct GatedRunner {
-    started: tokio::sync::mpsc::UnboundedSender<fallow_api::TypeAwareFileChanges>,
+    started: tokio::sync::mpsc::UnboundedSender<fallow_type_aware::TypeAwareFileChanges>,
     release: StdMutex<std::sync::mpsc::Receiver<()>>,
     reached_analyze: std::sync::atomic::AtomicUsize,
     source: PathBuf,
@@ -4632,7 +4576,7 @@ struct GatedRunner {
 struct GatedServer {
     service: LspService<FallowLspServer>,
     gate: Arc<GatedRunner>,
-    started: tokio::sync::mpsc::UnboundedReceiver<fallow_api::TypeAwareFileChanges>,
+    started: tokio::sync::mpsc::UnboundedReceiver<fallow_type_aware::TypeAwareFileChanges>,
     release: std::sync::mpsc::Sender<()>,
     publishes: Arc<std::sync::atomic::AtomicUsize>,
     _dir: tempfile::TempDir,
@@ -4728,7 +4672,7 @@ impl GatedServer {
 
     /// Wait for the next run to reach the runner. Returns its type-aware
     /// changes.
-    async fn next_run(&mut self) -> fallow_api::TypeAwareFileChanges {
+    async fn next_run(&mut self) -> fallow_type_aware::TypeAwareFileChanges {
         tokio::time::timeout(Duration::from_secs(30), self.started.recv())
             .await
             .expect("a run must start")
@@ -5048,10 +4992,10 @@ async fn an_edit_to_an_extended_config_loads_the_project_session_again() {
         r#"{"extends":"./base.json"}"#,
     )
     .expect("write the config");
-    std::fs::write(&base, r#"{"rules":{"unused-exports":"warn"}}"#).expect("write the base");
+    std::fs::write(&base, r#"{"rules":{"unused-export":"warn"}}"#).expect("write the base");
     server.save(&source).await;
 
-    std::fs::write(&base, r#"{"rules":{"unused-exports":"off"}}"#).expect("edit the base");
+    std::fs::write(&base, r#"{"rules":{"unused-export":"off"}}"#).expect("edit the base");
     let after_base = server.save(&base).await;
     let after_source = server.save(&source).await;
 
@@ -5071,11 +5015,11 @@ async fn an_edit_to_the_config_path_file_loads_the_project_session_again() {
     let source = server.source.clone();
     let custom = server.root.join("cfg/custom.json");
     std::fs::create_dir_all(custom.parent().expect("config dir")).expect("create config dir");
-    std::fs::write(&custom, r#"{"rules":{"unused-exports":"warn"}}"#).expect("write the config");
+    std::fs::write(&custom, r#"{"rules":{"unused-export":"warn"}}"#).expect("write the config");
     server.backend().run_options.write().await.config_path = Some(path_text(&custom));
     server.save(&source).await;
 
-    std::fs::write(&custom, r#"{"rules":{"unused-exports":"off"}}"#).expect("edit the config");
+    std::fs::write(&custom, r#"{"rules":{"unused-export":"off"}}"#).expect("edit the config");
     let after_config = server.save(&source).await;
 
     assert_eq!(
@@ -5510,7 +5454,7 @@ fn component_health_hints_carry_the_json_finding_id() {
 
 /// The security id that `fallow security --format json` reports for the
 /// `eval` candidate below: the FNV-1a 64 digest of
-/// `security/code-injection:src/index.ts:2:9`.
+/// `fallow/code-injection:src/index.ts:2:9`.
 const CLI_SECURITY_FINDING_ID: &str = "0cf02d65349bc7dc";
 
 #[test]
@@ -5525,7 +5469,7 @@ fn analyzed_security_diagnostics_carry_the_cli_finding_id() {
     .expect("write package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"security-sink":"warn"}}"#,
+        r#"{"rules":{"code-injection":"warn"}}"#,
     )
     .expect("write config");
     std::fs::write(
@@ -5566,7 +5510,7 @@ fn analyzed_security_diagnostics_carry_the_cli_finding_id() {
         .find(|d| {
             d.code
                 == Some(ls_types::NumberOrString::String(
-                    "security-sink".to_string(),
+                    "code-injection".to_string(),
                 ))
         })
         .expect("the security diagnostic is published");
@@ -5620,7 +5564,7 @@ fn absent_component_prop_editor_analysis_severity_and_live_suppression() {
     assert!(analyze().0.absent_component_props.is_empty());
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["App.tsx"],"rules":{"absent-component-props":"error"}}"#,
+        r#"{"entry":["App.tsx"],"rules":{"absent-component-prop":"error"}}"#,
     )
     .expect("config");
     let (results, duplication) = analyze();
@@ -5751,7 +5695,7 @@ fn absent_prop_framework_code_comments_roundtrip_through_shared_analysis() {
         .expect("package");
         std::fs::write(
             root.join(".fallowrc.json"),
-            json!({"entry":[entry],"rules":{"absent-component-props":"warn"}}).to_string(),
+            json!({"entry":[entry],"rules":{"absent-component-prop":"warn"}}).to_string(),
         )
         .expect("config");
         std::fs::write(root.join(&entry), caller).expect("caller");
@@ -5838,7 +5782,7 @@ async fn absent_prop_actions_require_the_content_that_the_run_read() {
     .expect("package");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["App.tsx"],"rules":{"absent-component-props":"warn"}}"#,
+        r#"{"entry":["App.tsx"],"rules":{"absent-component-prop":"warn"}}"#,
     )
     .expect("config");
     std::fs::write(
@@ -5940,12 +5884,12 @@ async fn initialize_refuses_a_workspace_folder_below_a_link_that_leaves_the_chec
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
-    fallow_api::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
     let outside = temp.path().join("outside");
     std::fs::create_dir_all(outside.join("app")).expect("outside dir");
     std::os::unix::fs::symlink(&outside, repo.join("packages")).expect("link");
-    fallow_api::git_fixture::fixture_git(&repo, &["add", "packages"]);
-    fallow_api::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["add", "packages"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
     let folder = repo.join("packages").join("app");
     let uri = Uri::from_file_path(&folder).expect("file uri");
 
@@ -6123,12 +6067,12 @@ async fn a_late_folder_refusal_is_shown_once_and_kept() {
     let temp = tempfile::tempdir().expect("tempdir");
     let repo = temp.path().join("repo");
     std::fs::create_dir_all(&repo).expect("repo dir");
-    fallow_api::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
     let outside = temp.path().join("outside");
     std::fs::create_dir_all(&outside).expect("outside dir");
     std::os::unix::fs::symlink(&outside, repo.join("packages")).expect("link");
-    fallow_api::git_fixture::fixture_git(&repo, &["add", "packages"]);
-    fallow_api::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["add", "packages"]);
+    fallow_engine::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
     let folder = repo.join("packages").join("app");
 
     let (mut service, socket) = LspService::build(FallowLspServer::new).finish();

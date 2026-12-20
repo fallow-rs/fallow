@@ -38,6 +38,7 @@ mod package_manager;
 mod parallel_detector_results;
 mod plugin_slices;
 mod policy;
+mod post_detect;
 mod predicates;
 mod production_excluded_imports;
 mod production_only_suppressions;
@@ -73,6 +74,8 @@ mod unused_overrides;
 mod unused_server_action;
 mod unused_svelte_event;
 mod unused_type_findings;
+mod workspace_index;
+use workspace_index::source_walked_workspaces_for_graph as walked_workspaces;
 
 mod member_detectors;
 use member_detectors::run_member_detectors;
@@ -118,7 +121,7 @@ use crate::results::{
     AnalysisResults, CircularDependency, StaleSuppression, UnusedDependency, UnusedExport,
     UnusedMember,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use unconfigured_check::record_unconfigured_check;
 
 use class_member_rules::ClassMemberRules;
@@ -155,7 +158,7 @@ use unused_deps::{
     find_unused_dependencies,
 };
 use unused_exports::{collect_export_usages, find_private_type_leaks, find_unused_exports};
-use unused_files::find_unused_file_scan;
+use unused_files::find_unused_file_scan_with_exists_check;
 use unused_load_data_key::find_unused_load_data_keys;
 use unused_overrides::populate_pnpm_override_findings;
 use unused_server_action::reclassify_unused_server_actions;
@@ -222,7 +225,7 @@ fn is_circular_dependency_suppressed(
 ) -> bool {
     if cycle
         .iter()
-        .any(|&id| suppressions.is_file_suppressed(id, IssueKind::CircularDependency))
+        .any(|&id| suppressions.is_file_suppressed(id, Rule::CircularDependency))
     {
         return true;
     }
@@ -231,7 +234,7 @@ fn is_circular_dependency_suppressed(
     for edge_index in 0..cycle.len() {
         let from = cycle[edge_index];
         if let Some((line, _)) = cycle_edge_line_col(graph, line_offsets_map, cycle, edge_index)
-            && suppressions.is_suppressed(from, line, IssueKind::CircularDependency)
+            && suppressions.is_suppressed(from, line, Rule::CircularDependency)
         {
             line_suppressed = true;
         }
@@ -256,17 +259,14 @@ fn is_cross_package_cycle(
     files: &[std::path::PathBuf],
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> bool {
-    let find_workspace = |path: &std::path::Path| -> Option<&std::path::Path> {
-        workspaces
-            .iter()
-            .map(|w| w.root.as_path())
-            .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.components().count())
-    };
+    if workspaces.is_empty() {
+        return false;
+    }
+    let workspace_index = workspace_index::WorkspaceRootIndex::from_workspaces(workspaces);
 
     let mut seen_workspace: Option<&std::path::Path> = None;
     for file in files {
-        if let Some(ws) = find_workspace(file) {
+        if let Some(ws) = workspace_index.deepest_ancestor(file) {
             match &seen_workspace {
                 None => seen_workspace = Some(ws),
                 Some(prev) if *prev != ws => return true,
@@ -507,14 +507,14 @@ fn run_circular_dep_detector(
 
 /// Thin wrapper around
 /// [`boundary_coverage::find_boundary_coverage_violations`] that gates on the
-/// shared `boundary-violation` severity. Extracted alongside
+/// `boundary-coverage` severity. Extracted alongside
 /// [`run_circular_dep_detector`].
 fn run_boundary_coverage_detector(
     graph: &ModuleGraph,
     config: &ResolvedConfig,
     suppressions: &crate::suppress::SuppressionContext<'_>,
 ) -> Vec<BoundaryCoverageViolationFinding> {
-    if config.rules.boundary_violation == Severity::Off {
+    if config.rules.boundary_coverage == Severity::Off {
         return Vec::new();
     }
     boundary_coverage::find_boundary_coverage_violations(graph, config, suppressions)
@@ -524,7 +524,7 @@ fn run_boundary_coverage_detector(
 }
 
 /// Thin wrapper around [`boundary_calls::find_boundary_call_violations`] that
-/// gates on the shared `boundary-violation` severity. Extracted alongside
+/// gates on the `boundary-call-violation` severity. Extracted alongside
 /// [`run_circular_dep_detector`].
 fn run_boundary_call_detector(
     graph: &ModuleGraph,
@@ -533,7 +533,7 @@ fn run_boundary_call_detector(
     suppressions: &crate::suppress::SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<BoundaryCallViolationFinding> {
-    if config.rules.boundary_violation == Severity::Off {
+    if config.rules.boundary_call_violation == Severity::Off {
         return Vec::new();
     }
     boundary_calls::find_boundary_call_violations(
@@ -654,7 +654,7 @@ pub(crate) fn find_dead_code_full(
     // The config pattern records restart here for the same reason: a long-lived
     // process keeps one resolved config, and their diagnostics describe this
     // pass only. The engine reads `ignoreFindings` right after this pass.
-    ignore_list_effect::begin_pass(graph, config, workspaces);
+    config.begin_dead_code_pass(workspaces);
     fallow_config::record_workspace_diagnostics(
         config,
         production_excluded_imports::diagnostics(config, resolved_modules, workspaces, excluded),
@@ -679,18 +679,24 @@ pub(crate) fn find_dead_code_full(
         collect_usages,
         excluded,
     };
-    // The override read parses the lockfile, which can take tens of
-    // milliseconds, so a pool worker runs it beside the detectors. The
+    // The override read and ignore-list checks can walk disk or parse a
+    // lockfile, so pool workers run them beside the detectors. Base snapshots
+    // compare finding keys only, so they skip the ignore-list check. The
     // detectors stay on this thread, as they record diagnostics.
     let mut override_read = None;
     let mut results = rayon::in_place_scope(|scope| {
         scope.spawn(|_| {
             override_read = unused_overrides::read_override_state_if_needed(config, workspaces);
         });
+        if config.analysis_snapshot != fallow_config::AnalysisSnapshot::Base {
+            scope.spawn(|_| {
+                ignore_list_effect::record(graph, config);
+            });
+        }
         run_setup_and_detect(&detect_input)
     });
 
-    populate_post_detection_findings(&mut PostDetectionInput {
+    let post_diags = populate_post_detection_findings(&mut PostDetectionInput {
         graph,
         modules,
         resolved_modules,
@@ -707,8 +713,8 @@ pub(crate) fn find_dead_code_full(
         override_read,
         results: &mut results,
     });
-    public_packages::record_candidate_diagnostics(graph, config, workspaces, &results);
-    build_output_entries::record_diagnostics(graph, config, workspaces, &results);
+    public_packages::record_candidate_diagnostics(config, post_diags.public_packages);
+    build_output_entries::record_diagnostics(config, post_diags.build_output_entries);
 
     // Run last so reclassified findings also receive caveats. Read diagnostics
     // because skipped files have no `ModuleInfo`. The skips come from the walk
@@ -722,7 +728,10 @@ pub(crate) fn find_dead_code_full(
             .annotate(&mut results);
     }
 
-    results.sort();
+    results.sort_with(|tasks| {
+        use rayon::prelude::*;
+        tasks.into_par_iter().for_each(|task| task());
+    });
 
     results
 }
@@ -751,7 +760,9 @@ struct PostDetectionInput<'a, 'm> {
 /// Run the post-detector populate/reclassify phases: server-action
 /// reclassification, security, catalog/override, framework-convention findings,
 /// and stale-suppression accounting.
-fn populate_post_detection_findings(input: &mut PostDetectionInput<'_, '_>) {
+fn populate_post_detection_findings(
+    input: &mut PostDetectionInput<'_, '_>,
+) -> post_detect::PostDetectDiagnostics {
     public_packages::filter_public_workspace_results(input);
 
     // Reclassify the server-action subset of unused exports BEFORE stale
@@ -767,12 +778,15 @@ fn populate_post_detection_findings(input: &mut PostDetectionInput<'_, '_>) {
         );
     }
 
-    populate_configured_security_findings(input);
-    populate_package_and_framework_findings(input);
+    let post_diags = post_detect::run_parallel_post_detection(input);
     populate_stale_suppression_findings(input);
+    post_diags
 }
 
-fn populate_configured_security_findings(input: &mut PostDetectionInput<'_, '_>) {
+fn populate_configured_security_findings_into(
+    input: &mut PostDetectionInput<'_, '_>,
+    base_results: &AnalysisResults,
+) {
     let request_receivers: FxHashSet<String> = input
         .config
         .security
@@ -792,31 +806,7 @@ fn populate_configured_security_findings(input: &mut PostDetectionInput<'_, '_>)
         request_receivers: &request_receivers,
         plugin_result: input.plugin_result,
     };
-    populate_security_findings(&ctx, input.results);
-}
-
-fn populate_package_and_framework_findings(input: &mut PostDetectionInput<'_, '_>) {
-    // Framework-convention detectors run BEFORE stale-suppression detection so
-    // any inline suppression they consume (e.g. a `// fallow-ignore-next-line
-    // unused-component-prop` honored by the prop/emit/component detectors) is
-    // recorded consumed and not falsely reported stale. These detectors gate on
-    // their own rule severity and dep presence, so they are no-ops when inactive.
-    populate_pnpm_catalog_findings(input.config, input.workspaces, input.results);
-    populate_pnpm_override_findings(input.config, input.override_read.take(), input.results);
-    populate_framework_specific_findings(&mut FrameworkSpecificFindingsInput {
-        graph: input.graph,
-        modules: input.modules,
-        resolved_modules: input.resolved_modules,
-        config: input.config,
-        workspaces: input.workspaces,
-        declared_deps: input.declared_deps,
-        public_api_entry_points: input.public_api_entry_points,
-        suppressions: input.suppressions,
-        line_offsets_by_file: input.line_offsets_by_file,
-        collect_usages: input.collect_usages,
-        results: input.results,
-    });
-    constant_parameter::populate(input);
+    populate_security_findings(&ctx, base_results, input.results);
 }
 
 /// Append stale-suppression and missing-reason findings, then record the
@@ -856,13 +846,6 @@ struct FrameworkSpecificFindingsInput<'a> {
     results: &'a mut AnalysisResults,
 }
 
-fn populate_framework_specific_findings(input: &mut FrameworkSpecificFindingsInput<'_>) {
-    populate_client_boundary_findings(input);
-    populate_component_contract_findings(input);
-    populate_react_health_findings(input);
-    populate_nextjs_findings(input);
-}
-
 fn populate_client_boundary_findings(input: &mut FrameworkSpecificFindingsInput<'_>) {
     populate_invalid_client_export_findings(input);
     populate_mixed_client_server_barrel_findings(input);
@@ -888,17 +871,6 @@ fn populate_react_health_findings(input: &mut FrameworkSpecificFindingsInput<'_>
     populate_render_fan_in(input);
     populate_react_component_intel(input);
     populate_duplicate_prop_shape_findings(input);
-}
-
-fn populate_nextjs_findings(input: &mut FrameworkSpecificFindingsInput<'_>) {
-    populate_nextjs_route_tree_findings(
-        input.graph,
-        input.config,
-        input.workspaces,
-        input.declared_deps,
-        input.suppressions,
-        input.results,
-    );
 }
 
 /// Populate descriptive React component render fan-in (not rule-gated, gated on
@@ -1070,7 +1042,7 @@ fn populate_unrendered_component_findings(input: &mut FrameworkSpecificFindingsI
     // Angular arm: a separate detection arm (selector-based) producing the SAME
     // finding kind / result type with `framework: "angular"`, appended to the
     // same vector. Gated on `@angular/core` inside the detector. Mirrors how the
-    // Vue Options-API arm extends the existing rule (no new IssueKind).
+    // Vue Options-API arm extends the existing rule (no new Rule).
     input.results.unrendered_components.extend(
         find_unrendered_angular_components(
             input.graph,
@@ -1086,7 +1058,7 @@ fn populate_unrendered_component_findings(input: &mut FrameworkSpecificFindingsI
     // Lit arm: a registered custom element (`@customElement` /
     // `customElements.define`) rendered as a tag in no `html` template. SAME
     // finding kind / result type with `framework: "lit"`, gated on a Lit
-    // dependency inside the detector. No new IssueKind.
+    // dependency inside the detector. No new Rule.
     input.results.unrendered_components.extend(
         find_unrendered_lit_elements(&LitUnrenderedInput {
             graph: input.graph,
@@ -1131,7 +1103,7 @@ fn populate_unused_component_prop_findings(input: &mut FrameworkSpecificFindings
     // them. The finding's `path` is the absolute graph node path.
     let findings = std::mem::take(&mut input.results.unused_component_props);
     input.results.unused_component_props =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentProp, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentProp, |f| {
             Some((f.prop.path.as_path(), f.prop.line))
         });
 }
@@ -1182,7 +1154,7 @@ fn populate_unused_component_emit_findings(input: &mut FrameworkSpecificFindings
         input.line_offsets_by_file,
     );
     input.results.unused_component_emits =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentEmit, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentEmit, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -1211,7 +1183,7 @@ fn populate_prop_drilling_findings(input: &mut FrameworkSpecificFindingsInput<'_
     // drilling starts.
     let findings = collect_prop_drilling_findings(input);
     input.results.prop_drilling_chains =
-        retain_unsuppressed(input, findings, IssueKind::PropDrilling, |f| {
+        retain_unsuppressed(input, findings, Rule::PropDrilling, |f| {
             f.chain
                 .hops
                 .first()
@@ -1263,7 +1235,7 @@ fn graph_file_ids_by_path(graph: &ModuleGraph) -> FxHashMap<&std::path::Path, Fi
 fn retain_unsuppressed<T>(
     input: &FrameworkSpecificFindingsInput<'_>,
     findings: Vec<T>,
-    kind: IssueKind,
+    kind: Rule,
     location: impl Fn(&T) -> Option<(&std::path::Path, u32)>,
 ) -> Vec<T> {
     if findings.is_empty() {
@@ -1285,7 +1257,7 @@ fn path_line_is_suppressed(
     suppressions: &SuppressionContext<'_>,
     path: &std::path::Path,
     line: u32,
-    kind: IssueKind,
+    kind: Rule,
 ) -> bool {
     let Some(&file_id) = path_to_id.get(path) else {
         return false;
@@ -1308,7 +1280,7 @@ fn populate_unused_component_input_findings(input: &mut FrameworkSpecificFinding
         input.line_offsets_by_file,
     );
     input.results.unused_component_inputs =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentInput, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentInput, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -1331,7 +1303,7 @@ fn populate_unused_component_output_findings(input: &mut FrameworkSpecificFindin
         input.line_offsets_by_file,
     );
     input.results.unused_component_outputs =
-        retain_unsuppressed(input, findings, IssueKind::UnusedComponentOutput, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedComponentOutput, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
@@ -1354,83 +1326,12 @@ fn populate_unused_svelte_event_findings(input: &mut FrameworkSpecificFindingsIn
         input.line_offsets_by_file,
     );
     input.results.unused_svelte_events =
-        retain_unsuppressed(input, findings, IssueKind::UnusedSvelteEvent, |f| {
+        retain_unsuppressed(input, findings, Rule::UnusedSvelteEvent, |f| {
             Some((f.path.as_path(), f.line))
         })
         .into_iter()
         .map(UnusedSvelteEventFinding::with_actions)
         .collect();
-}
-
-/// Populate `route_collisions` when the rule is enabled. Gated on the project
-/// declaring `next` inside the detector (see [`find_route_collisions`]).
-fn populate_route_collision_findings(
-    graph: &ModuleGraph,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    declared_deps: &FxHashSet<String>,
-    suppressions: &SuppressionContext<'_>,
-    results: &mut AnalysisResults,
-) {
-    if config.rules.route_collision == Severity::Off {
-        return;
-    }
-    results.route_collisions =
-        find_route_collisions(graph, config, workspaces, declared_deps, suppressions)
-            .into_iter()
-            .map(RouteCollisionFinding::with_actions)
-            .collect();
-}
-
-/// Populate `dynamic_segment_name_conflicts` when the rule is enabled. Gated on
-/// the project declaring `next` inside the detector (see
-/// [`find_dynamic_segment_name_conflicts`]).
-fn populate_dynamic_segment_name_conflict_findings(
-    graph: &ModuleGraph,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    declared_deps: &FxHashSet<String>,
-    suppressions: &SuppressionContext<'_>,
-    results: &mut AnalysisResults,
-) {
-    if config.rules.dynamic_segment_name_conflict == Severity::Off {
-        return;
-    }
-    results.dynamic_segment_name_conflicts =
-        find_dynamic_segment_name_conflicts(graph, config, workspaces, declared_deps, suppressions)
-            .into_iter()
-            .map(DynamicSegmentNameConflictFinding::with_actions)
-            .collect();
-}
-
-/// Populate both Next.js App Router route-tree findings (`route_collisions` and
-/// `dynamic_segment_name_conflicts`). Both share the same path-only primitive
-/// (see [`crate::analyze::route_tree`]) and are gated on the project declaring
-/// `next` inside their detectors.
-fn populate_nextjs_route_tree_findings(
-    graph: &ModuleGraph,
-    config: &ResolvedConfig,
-    workspaces: &[fallow_config::WorkspaceInfo],
-    declared_deps: &FxHashSet<String>,
-    suppressions: &SuppressionContext<'_>,
-    results: &mut AnalysisResults,
-) {
-    populate_route_collision_findings(
-        graph,
-        config,
-        workspaces,
-        declared_deps,
-        suppressions,
-        results,
-    );
-    populate_dynamic_segment_name_conflict_findings(
-        graph,
-        config,
-        workspaces,
-        declared_deps,
-        suppressions,
-        results,
-    );
 }
 
 #[derive(Clone, Copy)]
@@ -1678,12 +1579,20 @@ fn populate_pnpm_catalog_findings(
     let need_unused = config.rules.unused_catalog_entries != Severity::Off;
     let need_empty_groups = config.rules.empty_catalog_groups != Severity::Off;
     let need_unresolved_refs = config.rules.unresolved_catalog_references != Severity::Off;
-    let Some(states) = (need_unused || need_empty_groups || need_unresolved_refs)
+    let check_comments = config.rules.stale_suppressions != Severity::Off;
+    let Some(states) = (need_unused || need_empty_groups || need_unresolved_refs || check_comments)
         .then(|| gather_pnpm_catalog_states(config, workspaces))
     else {
         return;
     };
 
+    if check_comments {
+        results.stale_suppressions.extend(
+            states
+                .iter()
+                .flat_map(|state| state.unknown_targets(&config.root)),
+        );
+    }
     if need_unused {
         results.unused_catalog_entries = find_unused_catalog_entries(&states)
             .into_iter()
@@ -1710,15 +1619,15 @@ fn populate_pnpm_catalog_findings(
 
 fn populate_security_findings(
     ctx: &SecurityDetectionContext<'_, '_>,
+    base_results: &AnalysisResults,
     results: &mut AnalysisResults,
 ) {
-    let run_server_leaks = ctx.config.rules.any_server_leak_enabled()
-        || ctx
-            .config
-            .overrides
-            .iter()
-            .any(|ov| ov.rules.any_server_leak_enabled());
-    if run_server_leaks {
+    let enabled = fallow_security::enabled_security_rules(ctx.config);
+    let active = |group| {
+        fallow_types::rules::rule_group(group)
+            .is_some_and(|rules| rules.iter().any(|rule| enabled.contains(rule)))
+    };
+    if active("server-leaks") {
         let (security_findings, stats) = security::find_security_findings(ctx);
         results.security_findings = security_findings;
         results.security_unresolved_edge_files = stats.client_files_with_unresolved_edges;
@@ -1730,32 +1639,27 @@ fn populate_security_findings(
         }
     }
 
-    let run_security_sinks = ctx.config.rules.any_security_sink_enabled()
-        || ctx
-            .config
-            .overrides
-            .iter()
-            .any(|ov| ov.rules.any_security_sink_enabled());
-    if run_security_sinks {
+    if active("security-sinks") {
         security::populate_tainted_sink_findings(ctx, results);
     }
 
     fallow_security::retain_enabled_security_findings(&mut results.security_findings, ctx.config);
 
     if !results.security_findings.is_empty() {
-        annotate_security_findings(ctx, results);
+        annotate_security_findings(ctx, base_results, results);
     }
 }
 
 fn annotate_security_findings(
     ctx: &SecurityDetectionContext<'_, '_>,
+    base_results: &AnalysisResults,
     results: &mut AnalysisResults,
 ) {
     let (unused_files, unused_exports) = security::reportable_dead_code_for_cross_links(
         ctx.config,
         &results.security_findings,
-        &results.unused_files,
-        &results.unused_exports,
+        &base_results.unused_files,
+        &base_results.unused_exports,
     );
     security::annotate_dead_code_cross_links(
         ctx.graph,
@@ -1772,7 +1676,9 @@ fn annotate_security_findings(
             line_offsets_by_file: ctx.line_offsets_by_file,
             declared_deps: ctx.declared_deps,
             request_receivers: ctx.request_receivers,
-            boundary_crossings: &security::boundary_crossings_by_file(&results.boundary_violations),
+            boundary_crossings: &security::boundary_crossings_by_file(
+                &base_results.boundary_violations,
+            ),
             root: &ctx.config.root,
         },
         &mut results.security_findings,
@@ -1787,7 +1693,10 @@ fn run_unused_file_detector(
     if config.rules.unused_files == Severity::Off {
         return (Vec::new(), Vec::new());
     }
-    let scan = find_unused_file_scan(graph, suppressions);
+    let verify_exists = !config
+        .runtime
+        .contains(fallow_config::ResolvedConfigFlags::FRESH_DISCOVERY);
+    let scan = find_unused_file_scan_with_exists_check(graph, suppressions, verify_exists);
     let findings = scan
         .files
         .into_iter()

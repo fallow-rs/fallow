@@ -2,23 +2,44 @@
 //! `--quiet`. Each note names a flag or a scope that the run could not judge,
 //! so a CI job that reads only the verdict does not take a pass as evidence.
 
-use super::{AuditOptions, AuditResult, AuditTypeAwareOptions};
+use super::{AuditOptions, AuditResult};
+
+/// Record a required comparison that this audit could not complete, so the
+/// report and the process both carry exit code 2. Call it before the report
+/// renders.
+pub(super) fn record_incomplete_comparison(opts: &AuditOptions<'_>, result: &AuditResult) {
+    let unread_weakening = result
+        .weakening_gate
+        .as_ref()
+        .is_some_and(|gate| !gate.incomplete.is_empty());
+    if stale_baseline_gate_is_inert(opts) || result.shallow_clone_without_base || unread_weakening {
+        crate::requests::incomplete_comparison();
+    }
+}
+
+/// Whether the run arms `--fail-on-stale-baseline` and loads a baseline.
+fn stale_baseline_gate_is_inert(opts: &AuditOptions<'_>) -> bool {
+    opts.flags
+        .contains(crate::audit::AuditFlags::FAIL_ON_STALE_BASELINE)
+        && (opts.dead_code_baseline.is_some()
+            || opts.health_baseline.is_some()
+            || opts.duplication_baseline.is_some())
+}
 
 /// Print every note that applies to this run, with the run notices of
 /// `head` first.
 pub(super) fn print_run_notes(
     opts: &AuditOptions<'_>,
-    type_aware: AuditTypeAwareOptions<'_>,
     result: &AuditResult,
     head: &fallow_engine::resolved_run::ResolvedRun,
 ) {
-    crate::report::notices::print_run_notices(head.notices(), opts.output, opts.quiet);
+    let quiet = opts.flags.contains(crate::audit::AuditFlags::QUIET);
+    crate::report::notices::print_run_notices(head.notices(), opts.output, quiet);
     // The base comparison adds its notices to the result. A notice that
     // already printed prints no second time.
     let notices = crate::report::notices::audit_run_notices(result);
-    crate::report::notices::print_run_notices(&notices, opts.output, opts.quiet);
+    crate::report::notices::print_run_notices(&notices, opts.output, quiet);
     note_stale_baseline_gate_inert(opts);
-    note_type_aware_require_inert(opts, type_aware);
     note_empty_audit_scope(result);
 }
 
@@ -32,31 +53,13 @@ pub(super) fn print_run_notes(
 /// reason. It is printed here rather than forwarded into the three sub-passes
 /// so that an audit with three baselines says it once, not three times.
 fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
-    if !opts.fail_on_stale_baseline {
-        return;
-    }
-    if opts.dead_code_baseline.is_none()
-        && opts.health_baseline.is_none()
-        && opts.dupes_baseline.is_none()
-    {
+    if !stale_baseline_gate_is_inert(opts) {
         return;
     }
     eprintln!(
         "Note: --fail-on-stale-baseline did not run: `fallow audit` analyzes only the files that \
          changed against its base, which cannot judge a whole-project baseline. Run the gate on \
-         `fallow dead-code`, `fallow dupes` or `fallow health` instead."
-    );
-}
-
-/// Type-aware analysis feeds only the dead-code pass, so a skipped pass leaves
-/// `--type-aware-require` nothing to judge. Say so instead of passing silently.
-fn note_type_aware_require_inert(opts: &AuditOptions<'_>, type_aware: AuditTypeAwareOptions<'_>) {
-    if opts.analyses.dead_code || type_aware.require.is_none() {
-        return;
-    }
-    eprintln!(
-        "Note: --type-aware-require did not run: this audit skips the dead-code sub-analysis \
-         (--only, --skip or the audit config), which is the only one that uses type-aware analysis."
+         `fallow dead-code`, `fallow duplication` or `fallow health` instead."
     );
 }
 
@@ -67,7 +70,7 @@ fn note_type_aware_require_inert(opts: &AuditOptions<'_>, type_aware: AuditTypeA
 /// otherwise sees a pass. A shallow clone without a base gets a warning that
 /// names the missing history instead, because a pull request run has the same
 /// empty scope there and the generic advice does not fix it.
-fn note_empty_audit_scope(result: &AuditResult) {
+pub(super) fn note_empty_audit_scope(result: &AuditResult) {
     if result.changed_files_count != 0 {
         return;
     }

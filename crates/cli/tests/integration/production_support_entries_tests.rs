@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, run_fallow_in_root};
 use tempfile::TempDir;
 
 const TOOLS_FRAMEWORK: &str = r#"{
@@ -25,7 +25,7 @@ fn write(root: &Path, relative: &str, contents: &str) {
     std::fs::write(path, contents).unwrap();
 }
 
-/// The issue repro: `src/index.js` is the runtime root, `tools/report.js` is a
+/// The finding repro: `src/index.js` is the runtime root, `tools/report.js` is a
 /// support entry. `onlyTools` and `src/tool-helper.js` have tool readers only.
 fn support_tools_fixture(config: &str) -> TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -75,7 +75,7 @@ fn dead_code(root: &Path, extra: &[&str]) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 fn unused_export_names(json: &serde_json::Value) -> Vec<String> {

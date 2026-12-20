@@ -597,7 +597,7 @@ mod tests {
     use crate::graph::types::ModuleNode;
     use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
     use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-    use fallow_types::extract::{ExportName, ImportInfo, ImportedName, VisibilityTag};
+    use fallow_types::extract::ImportInfo;
 
     use super::{
         DfsCycleInput, ModuleGraph, SuccessorMap, canonical_cycle, dfs_find_cycles_from,
@@ -624,17 +624,12 @@ mod tests {
                     .iter()
                     .filter(|(src, _)| *src == i as u32)
                     .map(|(_, tgt)| ResolvedImport {
-                        info: ImportInfo {
-                            source: format!("./file{tgt}"),
-                            imported_name: ImportedName::Named("x".to_string()),
-                            local_name: "x".to_string(),
-                            is_type_only: false,
-                            is_type_only_star: false,
-                            from_style: false,
-                            span: oxc_span::Span::new(0, 10),
-                            source_span: oxc_span::Span::default(),
-                            statement_span: oxc_span::Span::default(),
-                        },
+                        info: ImportInfo::named(format!("./file{tgt}"), "x".to_string())
+                            .with_spans(
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::default(),
+                                oxc_span::Span::default(),
+                            ),
                         target: ResolveResult::InternalModule(FileId(*tgt)),
                     })
                     .collect();
@@ -642,19 +637,11 @@ mod tests {
                 ResolvedModule {
                     file_id: FileId(i as u32),
                     path: PathBuf::from(format!("/project/file{i}.ts")),
-                    exports: vec![fallow_types::extract::ExportInfo {
-                        name: ExportName::Named("x".to_string()),
-                        local_name: Some("x".to_string()),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(0, 20),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    }]
+                    exports: vec![fallow_types::extract::ExportInfo::named(
+                        "x".to_string(),
+                        false,
+                        oxc_span::Span::new(0, 20),
+                    )]
                     .into(),
                     re_exports: vec![],
                     resolved_imports: imports,
@@ -736,32 +723,19 @@ mod tests {
                     ResolvedModule {
                         file_id: FileId(u32::try_from(i).unwrap()),
                         path: PathBuf::from(path),
-                        exports: vec![fallow_types::extract::ExportInfo {
-                            name: ExportName::Named("x".to_string()),
-                            local_name: Some("x".to_string()),
-                            is_type_only: false,
-                            visibility: VisibilityTag::None,
-                            expected_unused_reason: None,
-                            span: oxc_span::Span::new(0, 20),
-                            members: vec![],
-                            is_side_effect_used: false,
-                            super_class: None,
-                            deprecated: false,
-                            deprecated_reason: None,
-                        }]
+                        exports: vec![fallow_types::extract::ExportInfo::named(
+                            "x".to_string(),
+                            false,
+                            oxc_span::Span::new(0, 20),
+                        )]
                         .into(),
                         resolved_imports: vec![ResolvedImport {
-                            info: ImportInfo {
-                                source: paths[1 - i].to_string(),
-                                imported_name: ImportedName::Named("x".to_string()),
-                                local_name: "x".to_string(),
-                                is_type_only: false,
-                                is_type_only_star: false,
-                                from_style: false,
-                                span: oxc_span::Span::new(0, 10),
-                                source_span: oxc_span::Span::default(),
-                                statement_span: oxc_span::Span::default(),
-                            },
+                            info: ImportInfo::named(paths[1 - i].to_string(), "x".to_string())
+                                .with_spans(
+                                    oxc_span::Span::new(0, 10),
+                                    oxc_span::Span::default(),
+                                    oxc_span::Span::default(),
+                                ),
                             target: ResolveResult::InternalModule(target_id),
                         }],
                         ..ResolvedModule::default()
@@ -1319,17 +1293,13 @@ mod tests {
                     .iter()
                     .filter(|(src, _, _)| *src == i as u32)
                     .map(|(_, tgt, type_only)| ResolvedImport {
-                        info: ImportInfo {
-                            source: format!("./file{tgt}"),
-                            imported_name: ImportedName::Named("x".to_string()),
-                            local_name: "x".to_string(),
-                            is_type_only: *type_only,
-                            is_type_only_star: false,
-                            from_style: false,
-                            span: oxc_span::Span::new(0, 10),
-                            source_span: oxc_span::Span::default(),
-                            statement_span: oxc_span::Span::default(),
-                        },
+                        info: ImportInfo::named(format!("./file{tgt}"), "x".to_string())
+                            .with_spans(
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::default(),
+                                oxc_span::Span::default(),
+                            )
+                            .with_type_only(*type_only),
                         target: ResolveResult::InternalModule(FileId(*tgt)),
                     })
                     .collect();
@@ -1337,19 +1307,11 @@ mod tests {
                 ResolvedModule {
                     file_id: FileId(i as u32),
                     path: PathBuf::from(format!("/project/file{i}.ts")),
-                    exports: vec![fallow_types::extract::ExportInfo {
-                        name: ExportName::Named("x".to_string()),
-                        local_name: Some("x".to_string()),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(0, 20),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    }]
+                    exports: vec![fallow_types::extract::ExportInfo::named(
+                        "x".to_string(),
+                        false,
+                        oxc_span::Span::new(0, 20),
+                    )]
                     .into(),
                     re_exports: vec![],
                     resolved_imports: imports,

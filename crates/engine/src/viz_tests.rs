@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use fallow_config::{BoundaryConfig, BoundaryZone, FallowConfig};
 use fallow_graph::graph::ModuleGraph;
 use fallow_graph::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
-use fallow_types::duplicates::{CloneGroup, CloneInstance};
-use fallow_types::extract::{ImportInfo, ImportedName};
+use fallow_types::duplication::{CloneGroup, CloneInstance};
+use fallow_types::extract::ImportInfo;
 use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
 use fallow_types::output_format::OutputFormat;
 use fallow_types::results::{BoundaryViolation, CircularDependency};
@@ -52,17 +52,11 @@ fn discovered(id: u32, path: PathBuf, size_bytes: u64) -> DiscoveredFile {
 
 fn import_of(target: FileId, specifier: &str) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: specifier.to_owned(),
-            imported_name: ImportedName::Named("value".to_owned()),
-            local_name: "value".to_owned(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: oxc_span::Span::new(0, 0),
-            source_span: oxc_span::Span::new(0, 0),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::named(specifier.to_owned(), "value".to_owned()).with_spans(
+            oxc_span::Span::new(0, 0),
+            oxc_span::Span::new(0, 0),
+            oxc_span::Span::default(),
+        ),
         target: ResolveResult::InternalModule(target),
     }
 }
@@ -134,7 +128,7 @@ fn clone_group(instances: Vec<CloneInstance>) -> CloneGroup {
         token_count: 12,
         line_count: 3,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        ..Default::default()
     }
 }
 

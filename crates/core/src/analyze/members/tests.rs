@@ -97,6 +97,14 @@ fn build_graph(file_specs: &[(&str, bool)]) -> TestGraphFixture {
     }
 }
 
+struct TestReExport {
+    source_file: FileId,
+    imported_name: String,
+    exported_name: String,
+    is_type_only: bool,
+    span: Span,
+}
+
 struct TestGraphFixture {
     files: Vec<DiscoveredFile>,
     entry_points: Vec<EntryPoint>,
@@ -118,7 +126,7 @@ impl TestGraphFixture {
         self.forced_reachable.insert(FileId(file_id));
     }
 
-    fn set_re_exports(&mut self, file_id: usize, re_exports: Vec<crate::graph::ReExportEdge>) {
+    fn set_re_exports(&mut self, file_id: usize, re_exports: Vec<TestReExport>) {
         self.assert_configuring();
         self.resolved_modules[file_id].re_exports = re_exports
             .into_iter()
@@ -187,17 +195,12 @@ fn make_self_member(name: &str) -> MemberInfo {
 
 fn make_resolved_import(source: &str, imported: &str, local: &str, target: u32) -> ResolvedImport {
     ResolvedImport {
-        info: ImportInfo {
-            source: source.to_string(),
-            imported_name: ImportedName::Named(imported.to_string()),
-            local_name: local.to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::new(0, 10),
-            source_span: Span::default(),
-            statement_span: oxc_span::Span::default(),
-        },
+        info: ImportInfo::new(
+            source.to_string(),
+            ImportedName::Named(imported.to_string()),
+            local.to_string(),
+        )
+        .with_spans(Span::new(0, 10), Span::default(), oxc_span::Span::default()),
         target: ResolveResult::InternalModule(FileId(target)),
     }
 }
@@ -221,18 +224,11 @@ fn make_export_with_members(
 ) -> TestExport {
     TestExport {
         ref_from: ref_from.map(FileId),
-        info: ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: None,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 10),
-            members,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
+        info: {
+            let mut export_info =
+                ExportInfo::new(ExportName::Named(name.to_string()), false, Span::new(0, 10));
+            export_info.set_members(members);
+            export_info
         },
     }
 }
@@ -309,7 +305,7 @@ fn build_exported_object_instance_cap_fixture() -> TestGraphFixture {
     let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/container.ts", false)]);
     let mut exports = Vec::with_capacity(EXPORTED_OBJECT_INSTANCE_TEST_TARGETS + 1);
     let mut holder = make_export_with_members("holder", Vec::new(), Some(0));
-    holder.info.local_name = Some("holder".to_string());
+    holder.info = holder.info.with_local_name(Some("holder".to_owned()));
     exports.push(holder);
     for index in 0..EXPORTED_OBJECT_INSTANCE_TEST_TARGETS {
         let class_name = format!("Service{index}");
@@ -321,7 +317,7 @@ fn build_exported_object_instance_cap_fixture() -> TestGraphFixture {
                 .collect(),
             Some(0),
         );
-        class.info.local_name = Some(class_name);
+        class.info = class.info.with_local_name(Some(class_name));
         exports.push(class);
     }
     set_exports(&mut graph, 1, &exports);
@@ -380,54 +376,41 @@ fn typed_playwright_fixture_use_fact_credits_fixture_member() {
         )],
     );
 
-    let resolved_modules = vec![ResolvedModule {
-        file_id: FileId(0),
-        path: PathBuf::from("/src/spec.ts"),
-        resolved_imports: vec![
-            ResolvedImport {
-                info: ImportInfo {
-                    source: "./fixtures".to_string(),
-                    imported_name: ImportedName::Named("test".to_string()),
-                    local_name: "test".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
+    let resolved_modules =
+        vec![ResolvedModule {
+            file_id: FileId(0),
+            path: PathBuf::from("/src/spec.ts"),
+            resolved_imports: vec![
+                ResolvedImport {
+                    info: ImportInfo::named("./fixtures".to_string(), "test".to_string())
+                        .with_spans(Span::new(0, 10), Span::default(), oxc_span::Span::default()),
+                    target: ResolveResult::InternalModule(FileId(1)),
                 },
-                target: ResolveResult::InternalModule(FileId(1)),
-            },
-            ResolvedImport {
-                info: ImportInfo {
-                    source: "./admin-page".to_string(),
-                    imported_name: ImportedName::Named("AdminPage".to_string()),
-                    local_name: "AdminPage".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(11, 20),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
+                ResolvedImport {
+                    info: ImportInfo::named("./admin-page".to_string(), "AdminPage".to_string())
+                        .with_spans(
+                            Span::new(11, 20),
+                            Span::default(),
+                            oxc_span::Span::default(),
+                        ),
+                    target: ResolveResult::InternalModule(FileId(2)),
                 },
-                target: ResolveResult::InternalModule(FileId(2)),
-            },
-        ],
-        semantic_facts: vec![
-            SemanticFact::PlaywrightFixtureDefinition(PlaywrightFixtureDefinitionFact {
-                test_name: "test".to_string(),
-                fixture_name: "adminPage".to_string(),
-                type_name: "AdminPage".to_string(),
-            }),
-            SemanticFact::PlaywrightFixtureUse(PlaywrightFixtureUseFact {
-                test_name: "test".to_string(),
-                fixture_name: "adminPage".to_string(),
-                member: "assertGreeting".to_string(),
-            }),
-        ]
-        .into(),
-        ..Default::default()
-    }];
+            ],
+            semantic_facts: vec![
+                SemanticFact::PlaywrightFixtureDefinition(PlaywrightFixtureDefinitionFact {
+                    test_name: "test".to_string(),
+                    fixture_name: "adminPage".to_string(),
+                    type_name: "AdminPage".to_string(),
+                }),
+                SemanticFact::PlaywrightFixtureUse(PlaywrightFixtureUseFact {
+                    test_name: "test".to_string(),
+                    fixture_name: "adminPage".to_string(),
+                    member: "assertGreeting".to_string(),
+                }),
+            ]
+            .into(),
+            ..Default::default()
+        }];
 
     let accessed_members = run_playwright_fixture_pass(&graph, &resolved_modules);
 
@@ -691,38 +674,21 @@ fn typed_factory_call_fact_credits_class_member() {
         )],
     );
 
-    let class_export = ExportInfo {
-        name: ExportName::Named("MyClass".to_string()),
-        local_name: Some("MyClass".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(0, 10),
-        members: vec![
+    let class_export = {
+        let mut export_info = ExportInfo::named("MyClass".to_string(), false, Span::new(0, 10));
+        export_info.set_members(vec![
             make_factory_member("getInstance"),
             make_member("getData", MemberKind::ClassMethod),
-        ],
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
+        ]);
+        export_info
     };
     let resolved_modules = vec![
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./my-class".to_string(),
-                    imported_name: ImportedName::Named("MyClass".to_string()),
-                    local_name: "MyClass".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./my-class".to_string(), "MyClass".to_string())
+                    .with_spans(Span::new(0, 10), Span::default(), oxc_span::Span::default()),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             semantic_facts: vec![SemanticFact::FactoryCallMemberAccess(
@@ -772,40 +738,24 @@ fn typed_fluent_chain_fact_credits_class_member() {
         )],
     );
 
-    let class_export = ExportInfo {
-        name: ExportName::Named("EventBuilder".to_string()),
-        local_name: Some("EventBuilder".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(0, 10),
-        members: vec![
+    let class_export = {
+        let mut export_info =
+            ExportInfo::named("EventBuilder".to_string(), false, Span::new(0, 10));
+        export_info.set_members(vec![
             make_factory_member("create"),
             make_self_member("setProcessId"),
             make_member("setSubject", MemberKind::ClassMethod),
             make_member("build", MemberKind::ClassMethod),
-        ],
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
+        ]);
+        export_info
     };
     let resolved_modules = vec![
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./event-builder".to_string(),
-                    imported_name: ImportedName::Named("EventBuilder".to_string()),
-                    local_name: "EventBuilder".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./event-builder".to_string(), "EventBuilder".to_string())
+                    .with_spans(Span::new(0, 10), Span::default(), oxc_span::Span::default()),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             semantic_facts: vec![SemanticFact::FluentChainMemberAccess(
@@ -854,39 +804,30 @@ fn typed_fluent_chain_new_fact_credits_class_member() {
         )],
     );
 
-    let class_export = ExportInfo {
-        name: ExportName::Named("OptionBuilder".to_string()),
-        local_name: Some("OptionBuilder".to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(0, 10),
-        members: vec![
+    let class_export = {
+        let mut export_info =
+            ExportInfo::named("OptionBuilder".to_string(), false, Span::new(0, 10));
+        export_info.set_members(vec![
             make_self_member("addDefault"),
             make_self_member("addFromCli"),
             make_member("build", MemberKind::ClassMethod),
-        ],
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
+        ]);
+        export_info
     };
     let resolved_modules = vec![
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./option-builder".to_string(),
-                    imported_name: ImportedName::Named("OptionBuilder".to_string()),
-                    local_name: "OptionBuilder".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named(
+                    "./option-builder".to_string(),
+                    "OptionBuilder".to_string(),
+                )
+                .with_spans(
+                    Span::new(0, 10),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             semantic_facts: vec![SemanticFact::FluentChainNewMemberAccess(
@@ -1015,17 +956,11 @@ fn accessed_enum_member_not_flagged() {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./enums".to_string(),
-                imported_name: ImportedName::Named("Status".to_string()),
-                local_name: "Status".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./enums".to_string(), "Status".to_string()).with_spans(
+                Span::new(0, 30),
+                Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         member_accesses: vec![MemberAccess {
@@ -1064,7 +999,7 @@ fn accessed_enum_member_via_re_export_not_flagged() {
         .push(make_resolved_import("./index", "Status", "Status", 1));
     graph.set_re_exports(
         1,
-        vec![crate::graph::ReExportEdge {
+        vec![TestReExport {
             source_file: FileId(2),
             imported_name: "Status".to_string(),
             exported_name: "Status".to_string(),
@@ -1091,17 +1026,11 @@ fn accessed_enum_member_via_re_export_not_flagged() {
         file_id: FileId(0),
         path: PathBuf::from("/app/consumer.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "@scope/lib".to_string(),
-                imported_name: ImportedName::Named("Status".to_string()),
-                local_name: "Status".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("@scope/lib".to_string(), "Status".to_string()).with_spans(
+                Span::new(0, 30),
+                Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         member_accesses: vec![
@@ -1148,7 +1077,7 @@ fn accessed_member_via_renamed_re_export_not_flagged() {
         .push(make_resolved_import("./index", "Renamed", "Renamed", 1));
     graph.set_re_exports(
         1,
-        vec![crate::graph::ReExportEdge {
+        vec![TestReExport {
             source_file: FileId(2),
             imported_name: "Original".to_string(),
             exported_name: "Renamed".to_string(),
@@ -1170,30 +1099,22 @@ fn accessed_member_via_renamed_re_export_not_flagged() {
         )],
     );
 
-    let resolved_modules = vec![ResolvedModule {
-        file_id: FileId(0),
-        path: PathBuf::from("/app/consumer.ts"),
-        resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "@scope/lib".to_string(),
-                imported_name: ImportedName::Named("Renamed".to_string()),
-                local_name: "Renamed".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            target: ResolveResult::InternalModule(FileId(1)),
-        }],
-        member_accesses: vec![MemberAccess {
-            object: "Renamed".to_string(),
-            member: "A".to_string(),
-        }]
-        .into(),
-        ..Default::default()
-    }];
+    let resolved_modules =
+        vec![ResolvedModule {
+            file_id: FileId(0),
+            path: PathBuf::from("/app/consumer.ts"),
+            resolved_imports: vec![ResolvedImport {
+                info: ImportInfo::named("@scope/lib".to_string(), "Renamed".to_string())
+                    .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
+                target: ResolveResult::InternalModule(FileId(1)),
+            }],
+            member_accesses: vec![MemberAccess {
+                object: "Renamed".to_string(),
+                member: "A".to_string(),
+            }]
+            .into(),
+            ..Default::default()
+        }];
 
     let (enum_members, _) = find_unused_members(
         &graph,
@@ -1222,7 +1143,7 @@ fn accessed_member_via_star_re_export_not_flagged() {
 
     graph.set_re_exports(
         1,
-        vec![crate::graph::ReExportEdge {
+        vec![TestReExport {
             source_file: FileId(2),
             imported_name: "*".to_string(),
             exported_name: "*".to_string(),
@@ -1248,17 +1169,11 @@ fn accessed_member_via_star_re_export_not_flagged() {
         file_id: FileId(0),
         path: PathBuf::from("/app/consumer.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "@scope/lib".to_string(),
-                imported_name: ImportedName::Named("Status".to_string()),
-                local_name: "Status".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("@scope/lib".to_string(), "Status".to_string()).with_spans(
+                Span::new(0, 30),
+                Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         member_accesses: vec![MemberAccess {
@@ -1304,17 +1219,11 @@ fn whole_object_use_skips_all_members() {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./enums".to_string(),
-                imported_name: ImportedName::Named("Status".to_string()),
-                local_name: "Status".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./enums".to_string(), "Status".to_string()).with_spans(
+                Span::new(0, 30),
+                Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         whole_object_uses: vec!["Status".to_string()].into(),
@@ -1715,18 +1624,12 @@ fn scoped_allowlist_matches_extends_only() {
 }
 
 fn make_export_info(name: &str, super_class: Option<&str>) -> ExportInfo {
-    ExportInfo {
-        name: ExportName::Named(name.to_string()),
-        local_name: Some(name.to_string()),
-        is_type_only: false,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: Span::new(0, 10),
-        members: vec![],
-        super_class: super_class.map(str::to_string),
-        deprecated: false,
-        deprecated_reason: None,
+    {
+        let mut export_info = ExportInfo::named(name.to_string(), false, Span::new(0, 10));
+        if let Some(value) = super_class.map(str::to_string) {
+            export_info.set_super_class(value);
+        }
+        export_info
     }
 }
 
@@ -2093,30 +1996,22 @@ fn instance_member_access_not_flagged() {
         )],
     );
 
-    let resolved_modules = vec![ResolvedModule {
-        file_id: FileId(0),
-        path: PathBuf::from("/src/entry.ts"),
-        resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./service".to_string(),
-                imported_name: ImportedName::Named("MyService".to_string()),
-                local_name: "MyService".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            target: ResolveResult::InternalModule(FileId(1)),
-        }],
-        member_accesses: vec![MemberAccess {
-            object: "MyService".to_string(),
-            member: "greet".to_string(),
-        }]
-        .into(),
-        ..Default::default()
-    }];
+    let resolved_modules =
+        vec![ResolvedModule {
+            file_id: FileId(0),
+            path: PathBuf::from("/src/entry.ts"),
+            resolved_imports: vec![ResolvedImport {
+                info: ImportInfo::named("./service".to_string(), "MyService".to_string())
+                    .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
+                target: ResolveResult::InternalModule(FileId(1)),
+            }],
+            member_accesses: vec![MemberAccess {
+                object: "MyService".to_string(),
+                member: "greet".to_string(),
+            }]
+            .into(),
+            ..Default::default()
+        }];
 
     let (_, class_members) = find_unused_members(
         &graph,
@@ -2228,17 +2123,12 @@ fn local_name_mapped_to_imported_name() {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./enums".to_string(),
-                imported_name: ImportedName::Named("Status".to_string()),
-                local_name: "S".to_string(), // aliased
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./enums".to_string(),
+                ImportedName::Named("Status".to_string()),
+                "S".to_string(),
+            )
+            .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         member_accesses: vec![MemberAccess {
@@ -2283,17 +2173,12 @@ fn default_import_maps_to_default_export() {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./enums".to_string(),
-                imported_name: ImportedName::Default,
-                local_name: "MyEnum".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./enums".to_string(),
+                ImportedName::Default,
+                "MyEnum".to_string(),
+            )
+            .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         member_accesses: vec![MemberAccess {
@@ -2319,7 +2204,7 @@ fn default_import_maps_to_default_export() {
 
 #[test]
 fn suppressed_enum_member_not_flagged() {
-    use crate::suppress::{IssueKind, Suppression};
+    use crate::suppress::{Rule, Suppression};
 
     let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/enums.ts", false)]);
     graph.set_reachable(1);
@@ -2333,7 +2218,7 @@ fn suppressed_enum_member_not_flagged() {
         )],
     );
 
-    let supps = vec![Suppression::issue(1, 0, IssueKind::UnusedEnumMember)];
+    let supps = vec![Suppression::finding(1, 0, Rule::UnusedEnumMember)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(1), &supps);
     let suppressions = SuppressionContext::from_map(supp_map);
@@ -2355,7 +2240,7 @@ fn suppressed_enum_member_not_flagged() {
 
 #[test]
 fn suppressed_class_member_not_flagged() {
-    use crate::suppress::{IssueKind, Suppression};
+    use crate::suppress::{Rule, Suppression};
 
     let mut graph = build_graph(&[("/src/entry.ts", true), ("/src/service.ts", false)]);
     graph.set_reachable(1);
@@ -2369,7 +2254,7 @@ fn suppressed_class_member_not_flagged() {
         )],
     );
 
-    let supps = vec![Suppression::issue(1, 0, IssueKind::UnusedClassMember)];
+    let supps = vec![Suppression::finding(1, 0, Rule::UnusedClassMember)];
     let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
     supp_map.insert(FileId(1), &supps);
     let suppressions = SuppressionContext::from_map(supp_map);
@@ -2410,17 +2295,12 @@ fn whole_object_use_via_aliased_import() {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./enums".to_string(),
-                imported_name: ImportedName::Named("Status".to_string()),
-                local_name: "S".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./enums".to_string(),
+                ImportedName::Named("Status".to_string()),
+                "S".to_string(),
+            )
+            .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         whole_object_uses: vec!["S".to_string()].into(), // aliased local name
@@ -2460,17 +2340,12 @@ fn whole_object_use_via_namespace_qualified_export() {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./service".to_string(),
-                imported_name: ImportedName::Namespace,
-                local_name: "NS".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::new(
+                "./service".to_string(),
+                ImportedName::Namespace,
+                "NS".to_string(),
+            )
+            .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
             target: ResolveResult::InternalModule(FileId(1)),
         }],
         whole_object_uses: vec!["NS.Service".to_string()].into(),
@@ -2566,30 +2441,22 @@ fn this_field_chained_access_not_flagged() {
         )],
     );
 
-    let resolved_modules = vec![ResolvedModule {
-        file_id: FileId(0),
-        path: PathBuf::from("/src/main.ts"),
-        resolved_imports: vec![ResolvedImport {
-            info: ImportInfo {
-                source: "./service".to_string(),
-                imported_name: ImportedName::Named("MyService".to_string()),
-                local_name: "MyService".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::new(0, 30),
-                source_span: Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
-            target: ResolveResult::InternalModule(FileId(1)),
-        }],
-        member_accesses: vec![MemberAccess {
-            object: "MyService".to_string(),
-            member: "doWork".to_string(),
-        }]
-        .into(),
-        ..Default::default()
-    }];
+    let resolved_modules =
+        vec![ResolvedModule {
+            file_id: FileId(0),
+            path: PathBuf::from("/src/main.ts"),
+            resolved_imports: vec![ResolvedImport {
+                info: ImportInfo::named("./service".to_string(), "MyService".to_string())
+                    .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default()),
+                target: ResolveResult::InternalModule(FileId(1)),
+            }],
+            member_accesses: vec![MemberAccess {
+                object: "MyService".to_string(),
+                member: "doWork".to_string(),
+            }]
+            .into(),
+            ..Default::default()
+        }];
 
     let (_, class_members) = find_unused_members(
         &graph,
@@ -2655,17 +2522,15 @@ fn interface_member_usage_propagates_to_implementers() {
             file_id: FileId(2),
             path: PathBuf::from("/src/fixed-size-strategy.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./scroll-strategy.interface".to_string(),
-                    imported_name: ImportedName::Named("VirtualScrollStrategy".to_string()),
-                    local_name: "VirtualScrollStrategy".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 30),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named(
+                    "./scroll-strategy.interface".to_string(),
+                    "VirtualScrollStrategy".to_string(),
+                )
+                .with_spans(
+                    Span::new(0, 30),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -2674,17 +2539,15 @@ fn interface_member_usage_propagates_to_implementers() {
             file_id: FileId(3),
             path: PathBuf::from("/src/scroll-viewport.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./scroll-strategy.interface".to_string(),
-                    imported_name: ImportedName::Named("VirtualScrollStrategy".to_string()),
-                    local_name: "VirtualScrollStrategy".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 30),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named(
+                    "./scroll-strategy.interface".to_string(),
+                    "VirtualScrollStrategy".to_string(),
+                )
+                .with_spans(
+                    Span::new(0, 30),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             member_accesses: vec![
@@ -2797,17 +2660,9 @@ fn same_named_interfaces_do_not_share_member_usage() {
             file_id: FileId(3),
             path: PathBuf::from("/src/one-impl.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./one-interface".to_string(),
-                    imported_name: ImportedName::Named("Strategy".to_string()),
-                    local_name: "Strategy".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 30),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./one-interface".to_string(), "Strategy".to_string())
+                    .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default())
+                    .with_type_only(true),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -2816,17 +2671,9 @@ fn same_named_interfaces_do_not_share_member_usage() {
             file_id: FileId(4),
             path: PathBuf::from("/src/two-impl.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./two-interface".to_string(),
-                    imported_name: ImportedName::Named("Strategy".to_string()),
-                    local_name: "Strategy".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 30),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./two-interface".to_string(), "Strategy".to_string())
+                    .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default())
+                    .with_type_only(true),
                 target: ResolveResult::InternalModule(FileId(2)),
             }],
             ..Default::default()
@@ -2835,17 +2682,9 @@ fn same_named_interfaces_do_not_share_member_usage() {
             file_id: FileId(5),
             path: PathBuf::from("/src/consumer.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./one-interface".to_string(),
-                    imported_name: ImportedName::Named("Strategy".to_string()),
-                    local_name: "Strategy".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 30),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./one-interface".to_string(), "Strategy".to_string())
+                    .with_spans(Span::new(0, 30), Span::default(), oxc_span::Span::default())
+                    .with_type_only(true),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             member_accesses: vec![MemberAccess {
@@ -2911,31 +2750,29 @@ fn same_named_exports_do_not_share_member_usage() {
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./one".to_string(),
-                    imported_name: ImportedName::Named("Widget".to_string()),
-                    local_name: "FirstWidget".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 30),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./one".to_string(),
+                    ImportedName::Named("Widget".to_string()),
+                    "FirstWidget".to_string(),
+                )
+                .with_spans(
+                    Span::new(0, 30),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "./two".to_string(),
-                    imported_name: ImportedName::Named("Widget".to_string()),
-                    local_name: "SecondWidget".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(31, 62),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./two".to_string(),
+                    ImportedName::Named("Widget".to_string()),
+                    "SecondWidget".to_string(),
+                )
+                .with_spans(
+                    Span::new(31, 62),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(2)),
             },
         ],
@@ -3016,14 +2853,14 @@ fn ambiguous_star_re_exports_suppress_only_participating_member_exports() {
     graph.set_re_exports(
         0,
         vec![
-            crate::graph::ReExportEdge {
+            TestReExport {
                 source_file: FileId(1),
                 imported_name: "*".to_string(),
                 exported_name: "*".to_string(),
                 is_type_only: false,
                 span: Span::default(),
             },
-            crate::graph::ReExportEdge {
+            TestReExport {
                 source_file: FileId(2),
                 imported_name: "*".to_string(),
                 exported_name: "*".to_string(),
@@ -3083,14 +2920,14 @@ fn shadowed_star_class_is_not_a_public_api_export() {
     graph.set_re_exports(
         0,
         vec![
-            crate::graph::ReExportEdge {
+            TestReExport {
                 source_file: FileId(1),
                 imported_name: "*".to_string(),
                 exported_name: "*".to_string(),
                 is_type_only: false,
                 span: Span::default(),
             },
-            crate::graph::ReExportEdge {
+            TestReExport {
                 source_file: FileId(2),
                 imported_name: "Widget".to_string(),
                 exported_name: "Widget".to_string(),
@@ -3123,7 +2960,7 @@ fn class_exposed_through_public_namespace_is_public_api() {
     );
     graph.set_re_exports(
         0,
-        vec![crate::graph::ReExportEdge {
+        vec![TestReExport {
             source_file: FileId(1),
             imported_name: "*".to_string(),
             exported_name: "SDK".to_string(),
@@ -3155,7 +2992,7 @@ fn class_exposed_through_type_only_public_re_export_is_public_api() {
     );
     graph.set_re_exports(
         0,
-        vec![crate::graph::ReExportEdge {
+        vec![TestReExport {
             source_file: FileId(1),
             imported_name: "Context".to_string(),
             exported_name: "Context".to_string(),

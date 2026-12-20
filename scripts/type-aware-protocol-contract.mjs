@@ -3,14 +3,14 @@
 // Fallow accepts a companion of another release when it speaks the same
 // `wire_protocol_version`. That is safe only when every change of the wire
 // format raises the version. This script hashes the sources that define the
-// format and compares the hash with `crates/api/type-aware-protocol-contract.json`.
+// format and compares the hash with `crates/type-aware/type-aware-protocol-contract.json`.
 //
 // Usage:
 //   node scripts/type-aware-protocol-contract.mjs           check the pin
 //   node scripts/type-aware-protocol-contract.mjs --write   record a new pin
 //
 // `--write` refuses a changed contract until `wire_protocol_version` in
-// `crates/api/type-aware-protocol.json` is higher than the pinned version, and
+// `crates/engine/type-aware-protocol.json` is higher than the pinned version, and
 // it refuses a version below the pinned version. The check also compares the
 // pin with the pin of `origin/main` when that ref exists, so a hand edit of
 // the pin file cannot keep a changed contract at the base version.
@@ -24,44 +24,58 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const MANIFEST_PATH = "crates/api/type-aware-protocol.json";
-export const PIN_PATH = "crates/api/type-aware-protocol-contract.json";
+export const MANIFEST_PATH = "crates/engine/type-aware-protocol.json";
+export const PIN_PATH = "crates/type-aware/type-aware-protocol-contract.json";
 /**
  * Version of the hash computation. Raise it when this script changes what the
  * hash covers or how it normalizes text. A pin of another method is not
  * comparable, so `--write` may record the new hash at the same protocol
  * version.
  */
-export const HASH_METHOD = 2;
+export const HASH_METHOD = 3;
 const methodOf = (pin) => pin.hash_method ?? 1;
+
+// The hash includes the original source paths. Keep them stable when
+// the client moves so the wire version changes only with the protocol.
+const originalRoot = "crates/api";
+const originalPath = (path) => path.replace("crates/type-aware", originalRoot);
 
 /**
  * The sources that define the wire format.
  *
  * - `json`: the protocol manifest without `wire_protocol_version`.
  * - `module`: a whole JavaScript module of the companion, without comments.
- * - `serde`: every item with a serde derive in a Rust file, without comments
- *   and without the test module. `exclude` names public API items that never
- *   cross the wire.
+ * - `serde`: every item with a serde derive in a Rust file, without comments,
+ *   lint attributes or the test module. `exclude` names public API items that never
+ *   cross the wire. `typeSources` lists the request types that form part of
+ *   this module's contract, in wire order before the request itself.
  */
 const CONTRACT_SOURCES = [
-  { path: MANIFEST_PATH, kind: "json" },
+  {
+    path: MANIFEST_PATH,
+    hashPath: posix.join(originalRoot, posix.basename(MANIFEST_PATH)),
+    kind: "json",
+  },
   { path: "tools/type-aware-sidecar/src/protocol.mjs", kind: "module" },
   { path: "tools/type-aware-sidecar/src/cli.mjs", kind: "module" },
   { path: "tools/type-aware-sidecar/src/response-normalization.mjs", kind: "module" },
   {
-    path: "crates/api/src/type_aware/transport/mod.rs",
+    path: "crates/type-aware/src/type_aware/transport/mod.rs",
     kind: "serde",
     exclude: ["TypeAwareStatus"],
   },
-  { path: "crates/api/src/type_aware/transport/session.rs", kind: "serde" },
-  { path: "crates/api/src/type_aware/client/mod.rs", kind: "serde" },
-  { path: "crates/api/src/type_aware/client/call_evidence.rs", kind: "serde" },
-  { path: "crates/api/src/type_aware/mutant_typecheck.rs", kind: "serde" },
+  { path: "crates/type-aware/src/type_aware/transport/session.rs", kind: "serde" },
+  { path: "crates/type-aware/src/type_aware/client/mod.rs", kind: "serde" },
+  { path: "crates/type-aware/src/type_aware/client/call_evidence.rs", kind: "serde" },
+  {
+    path: "crates/type-aware/src/type_aware/mutant_typecheck.rs",
+    kind: "serde",
+    typeSources: ["crates/mutation-runner/src/type_aware.rs"],
+  },
 ];
 
 /** Shared type files. Their serde items count when a contract item uses them,
@@ -126,6 +140,60 @@ const normalizeSpace = (text) =>
     .replace(/ ?([^\w\s"'`]) ?/gu, "$1")
     .trim();
 
+/** Split only at the outer commas. A cfg predicate or a reason string can
+ * contain commas and delimiters of its own. */
+const attributeArgs = (text, start) => {
+  const parts = [];
+  let depth = 0;
+  let from = start;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      i = stringEnd(text, i) - 1;
+      continue;
+    }
+    if (depth === 0 && ",)]".includes(ch)) {
+      const part = text.slice(from, i).trim();
+      if (part) parts.push(part);
+      if (ch !== ",") return { parts, end: i + 1 };
+      from = i + 1;
+    } else if ("([{".includes(ch)) {
+      depth += 1;
+    } else if (")]}".includes(ch)) {
+      depth -= 1;
+    }
+  }
+  throw new Error("unterminated Rust attribute");
+};
+
+const wireAttribute = (meta) => {
+  if (/^(?:expect|allow|warn|deny|forbid)\s*\(/u.test(meta)) return "";
+  const cfg = /^cfg_attr\s*\(/u.exec(meta);
+  if (!cfg) return meta;
+  const [predicate, ...attrs] = attributeArgs(meta, cfg[0].length).parts;
+  const kept = attrs.map(wireAttribute).filter(Boolean);
+  return kept.length ? `cfg_attr(${predicate},${kept.join(",")})` : "";
+};
+
+/** Keep each wire attribute on one line so the reader can include attributes
+ * that precede the serde derive. Ignore attribute syntax in string values. */
+const rustWireSource = (text) => {
+  let out = "";
+  for (let i = 0; i < text.length;) {
+    if (text.startsWith("#[", i)) {
+      const { parts, end } = attributeArgs(text, i + 2);
+      const attr = wireAttribute(parts.join(","));
+      if (attr) out += `#[${attr.replaceAll("\n", " ")}]`;
+      i = end;
+    } else {
+      const next = text[i] === '"' ? stringEnd(text, i) : i + 1;
+      out += text.slice(i, next);
+      i = next;
+    }
+  }
+  return out;
+};
+
 const SERDE_DERIVE = /^\s*#\[derive\([^\]]*\b(?:Serialize|Deserialize)\b/u;
 const ITEM_NAME = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum)\s+([A-Za-z0-9_]+)/u;
 /** An inline test module. `mod tests;` loads another file and ends nothing. */
@@ -153,7 +221,8 @@ const itemEnd = (lines, start) => {
 /** Each item with a serde derive: its name, its normalized text, and the
  * type names of its fields. The inline test module does not count. */
 export const serdeItems = (source) => {
-  const all = stripComments(source.replace(/\r\n/gu, "\n"), "rust").split("\n");
+  const rust = stripComments(source.replace(/\r\n/gu, "\n"), "rust");
+  const all = rustWireSource(rust).split("\n");
   const testModule = all.findIndex((line) => TEST_MODULE.test(line));
   const lines = testModule === -1 ? all : all.slice(0, testModule);
   const items = [];
@@ -162,7 +231,9 @@ export const serdeItems = (source) => {
       continue;
     }
     const { end, name } = itemEnd(lines, index);
-    const body = lines.slice(index, end + 1);
+    let start = index;
+    while (start > 0 && /^(?:\s*#\[|\s*$)/u.test(lines[start - 1])) start -= 1;
+    const body = lines.slice(start, end + 1);
     items.push({ name, text: normalizeSpace(body.join("\n")), uses: fieldTypes(body) });
     index = end;
   }
@@ -220,7 +291,10 @@ const sourceText = (root, source) => {
   if (source.kind === "module") {
     return { text: normalizeSpace(stripComments(text, "js")), items: [] };
   }
-  const items = serdeItems(text).filter((item) => !(source.exclude ?? []).includes(item.name));
+  const types = (source.typeSources ?? []).flatMap((path) => serdeItems(readSource(root, path)));
+  const items = [...types, ...serdeItems(text)].filter(
+    (item) => !(source.exclude ?? []).includes(item.name),
+  );
   return { text: items.map((item) => item.text).join("\n"), items };
 };
 
@@ -269,7 +343,7 @@ export const contractHash = (
   for (const source of sources) {
     const { text, items } = sourceText(root, source);
     contractItems.push(...items);
-    hash.update(`${source.path}\n${text}\n\0\n`);
+    hash.update(`${source.hashPath ?? originalPath(source.path)}\n${text}\n\0\n`);
   }
   for (const item of sharedItems(root, contractItems, sharedSources)) {
     hash.update(`${item.path}:${item.name}\n${item.text}\n\0\n`);
@@ -379,8 +453,11 @@ export const basePinProblems = (pin, base) => {
 
 /** The pin of `ref`, or `undefined` when git or the ref has none. */
 export const readBasePin = (ref = "origin/main", root = ROOT) => {
-  const result = spawnSync("git", ["show", `${ref}:${PIN_PATH}`], { cwd: root, encoding: "utf8" });
-  return result.status === 0 ? JSON.parse(result.stdout) : undefined;
+  for (const path of [PIN_PATH, originalPath(PIN_PATH)]) {
+    const result = spawnSync("git", ["show", `${ref}:${path}`], { cwd: root, encoding: "utf8" });
+    if (result.status === 0) return JSON.parse(result.stdout);
+  }
+  return undefined;
 };
 
 const isDirectInvocation =

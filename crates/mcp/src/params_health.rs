@@ -1,9 +1,16 @@
-//! Parameters of the `check_health` MCP tool.
+//! Parameters of the MCP tool `analyze` with kind `health`.
 
 use super::*;
 
 #[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub struct HealthParams {
+    #[serde(flatten)]
+    #[schemars(skip)]
+    pub findings: FindingsParams,
+    /// Report only these rule codes or groups.
+    pub only_rules: Option<Vec<String>>,
+    /// Exclude these rule codes or groups.
+    pub skip_rules: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
 
@@ -87,7 +94,7 @@ pub struct HealthParams {
 
     /// Add the `shallow_directories` section: directories whose interface is
     /// as large as what they hide. Advisory: no health score weight, never
-    /// gates. The `fallow://tools/check_health` guide explains the section.
+    /// gates. The `fallow://tools/analyze` guide explains the section.
     pub shallow_directories: Option<bool>,
 
     /// Show only the project health score (0–100) with letter grade (A/B/C/D/F).
@@ -103,7 +110,7 @@ pub struct HealthParams {
 
     /// Git history window for hotspot analysis. Accepts durations (6m, 90d, 1y) or ISO dates.
     /// It also sets the window for change coupling and change dispersion. When absent,
-    /// hotspots read 6 months and change coupling and dispersion read 12 months.
+    /// hotspots, change coupling and change dispersion read 12 months.
     pub since: Option<String>,
 
     /// Minimum commits for a file to appear in hotspot ranking.
@@ -124,39 +131,19 @@ pub struct HealthParams {
     /// Only analyze production code (excludes tests, stories, dev files).
     pub production: Option<bool>,
 
-    /// Save a vital signs snapshot. Provide a file path, or omit value for default (`.fallow/snapshots/{timestamp}.json`, with a `-2`, `-3` suffix when a snapshot of the same second exists).
-    /// The path must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_snapshot: Option<String>,
-
-    /// Compare results against a saved baseline file. Only new issues (not in the baseline) are reported.
+    /// Compare results against a saved baseline file. Only new findings (not in the baseline) are reported.
     /// `summary.baseline_staleness` reports how much of the baseline still matches: read `gate_trips`
-    /// to see whether entries have gone stale (re-save with `save_baseline`), and read `change_scoped`
+    /// to see whether entries have gone stale, and read `change_scoped`
     /// first, because a narrowed run can report `matched_entries: 0` on a healthy baseline.
     /// `scope_reasons` names the channels that narrowed it.
-    /// `unrecognised_format: true` means the file is not this command's baseline.
-    /// It suppressed nothing, so use another path and do not re-save.
-    /// `saved_by` then names the command that wrote it, when fallow knows it.
+    /// An incompatible file or a missing analysis section fails the comparison.
     pub baseline: Option<String>,
 
     /// Ignore the `baselines` config section, which hides findings by
     /// default, and report every finding. Not with `baseline`.
     pub no_baseline: Option<bool>,
 
-    /// Save current results as a baseline file for future comparisons. The path
-    /// must resolve inside the project root, its Git work tree, the CI workspace or a temp directory.
-    /// A relative path resolves against the working directory of the MCP
-    /// server, not against `root`, so pass an absolute path.
-    pub save_baseline: Option<String>,
-
-    /// How `baseline` matches health findings and which buckets `save_baseline`
-    /// writes: "count" (per file and category, the CLI default) or "identity"
-    /// (per function identity, strict; requires a baseline saved in identity
-    /// mode). When refreshing a baseline that was saved in identity mode, pass
-    /// "identity" to preserve its identity buckets: a count-mode save drops
-    /// them and is refused unless "count" is passed explicitly. Passed through
-    /// to the CLI's `--baseline-mode` flag.
+    /// Match health findings by function identity.
     pub baseline_mode: Option<BaselineModeParam>,
 
     /// Disable the incremental parse cache.
@@ -166,7 +153,7 @@ pub struct HealthParams {
     pub threads: Option<usize>,
 
     /// Enable the TypeScript semantic backend.
-    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. `type_aware_projects` or `type_aware_require` turns it on and wins over `false`.
+    /// `false` keeps the run syntactic, also when the config turns type-aware analysis on. Set `type_aware` to true or enable analysis in the environment or config before supplying `type_aware_projects` or `type_aware_require`.
     pub type_aware: Option<bool>,
 
     /// Explicit tsconfig paths for type-aware analysis.
@@ -193,22 +180,17 @@ pub struct HealthParams {
     /// "medium" (balanced, default), "high" (thorough, includes all heuristics).
     pub effort: Option<String>,
 
-    /// Include a natural-language summary of findings alongside the structured JSON output.
-    pub summary: Option<bool>,
-
     /// Path to coverage data for accurate per-function CRAP scores: an Istanbul
     /// map (coverage-final.json), a directory containing one, a raw V8 coverage
     /// directory (`NODE_V8_COVERAGE`), or a single V8 coverage JSON file.
     /// When omitted, `FALLOW_COVERAGE` and then the `health.coverage` config
-    /// field apply, on the typed route and on the CLI fallback alike, with the
-    /// same precedence as `fallow health --coverage`.
+    /// field apply in that order, as in `fallow health --coverage`.
     pub coverage: Option<String>,
 
     /// Absolute prefix to strip from coverage data paths before prepending the project root.
     /// Use when coverage was generated in a different environment (CI runner, Docker).
     /// When omitted, `FALLOW_COVERAGE_ROOT` and then the `health.coverageRoot`
-    /// config field apply, on the typed route and on the CLI fallback alike,
-    /// with the same precedence as `fallow health --coverage-root`.
+    /// config field apply in that order, as in `fallow health --coverage-root`.
     pub coverage_root: Option<String>,
 
     /// Path to runtime coverage input. Accepts a V8 coverage directory

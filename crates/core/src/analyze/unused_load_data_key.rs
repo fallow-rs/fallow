@@ -37,7 +37,7 @@ use fallow_types::extract::ModuleInfo;
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
 use crate::results::UnusedLoadDataKey;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
@@ -443,10 +443,10 @@ fn append_unused_keys_for_producer(
             byte_offset_to_line_col(input.line_offsets_by_file, input.file_id, key.span_start);
         if input
             .suppressions
-            .is_suppressed(input.file_id, line, IssueKind::UnusedLoadDataKey)
+            .is_suppressed(input.file_id, line, Rule::UnusedLoadDataKey)
             || input
                 .suppressions
-                .is_file_suppressed(input.file_id, IssueKind::UnusedLoadDataKey)
+                .is_file_suppressed(input.file_id, Rule::UnusedLoadDataKey)
         {
             continue;
         }
@@ -552,9 +552,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use fallow_types::discover::{DiscoveredFile, EntryPoint, FileId};
-    use fallow_types::extract::{
-        ExportInfo, ExportName, LoadReturnKey, MemberAccess, ModuleInfo, VisibilityTag,
-    };
+    use fallow_types::extract::{ExportInfo, ExportName, LoadReturnKey, MemberAccess, ModuleInfo};
     use rustc_hash::{FxHashMap, FxHashSet};
 
     use crate::analyze::test_support::empty_module;
@@ -565,19 +563,11 @@ mod tests {
     use super::{ROUTE_LOADER_DATA_OBJECT, find_unused_load_data_keys};
 
     fn with_default_export(mut module: ModuleInfo) -> ModuleInfo {
-        module.exports = vec![ExportInfo {
-            name: ExportName::Default,
-            local_name: None,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            deprecated: false,
-            deprecated_reason: None,
-            span: oxc_span::Span::default(),
-            members: Vec::new(),
-            super_class: None,
-        }]
+        module.exports = vec![ExportInfo::new(
+            ExportName::Default,
+            false,
+            oxc_span::Span::default(),
+        )]
         .into();
         module
     }

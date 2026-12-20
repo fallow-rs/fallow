@@ -75,6 +75,20 @@ pub struct SimilarCodeFunctionLocation {
     pub end_column_utf8: u32,
 }
 
+crate::flag_set! {
+    /// Flags for [`ExtractedSimilarCodeFunction`].
+    pub struct ExtractedSimilarCodeFunctionFlags {
+        /// Whether the function has an `async` modifier.
+        IS_ASYNC,
+        /// Whether the function is a generator.
+        IS_GENERATOR,
+        /// Whether the direct function body contains an `await` expression.
+        HAS_AWAIT,
+        /// Whether the direct function body contains a `throw` statement.
+        HAS_THROW,
+    }
+}
+
 /// One named top-level JS or TS function prepared for provider inference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtractedSimilarCodeFunction {
@@ -90,14 +104,8 @@ pub struct ExtractedSimilarCodeFunction {
     pub source: String,
     /// Number of declared parameters, excluding TypeScript's `this` parameter.
     pub param_count: u32,
-    /// Whether the function has an `async` modifier.
-    pub is_async: bool,
-    /// Whether the function is a generator.
-    pub is_generator: bool,
-    /// Whether the direct function body contains an `await` expression.
-    pub has_await: bool,
-    /// Whether the direct function body contains a `throw` statement.
-    pub has_throw: bool,
+    /// Function modifiers and control flow facts.
+    pub flags: ExtractedSimilarCodeFunctionFlags,
     /// Conservative closed syntactic side-effect classification.
     pub side_effect_hint: SimilarCodeSideEffectHint,
 }

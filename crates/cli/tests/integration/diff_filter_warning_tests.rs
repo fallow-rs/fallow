@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::run_fallow_in_root;
 
 /// A pure rename adds no line, but it touches the renamed file. A finding that
 /// is anchored to the whole file (here an unused file) still passes the
@@ -47,7 +47,7 @@ fn a_pure_rename_warns_that_file_and_dependency_findings_still_pass() {
         ],
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused: Vec<&str> = json["unused_files"]
         .as_array()
         .expect("unused_files array")

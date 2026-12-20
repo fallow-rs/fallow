@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use fallow_api::{EditorAnalysisOutput, EditorAnalysisResults};
+use crate::editor::{EditorAnalysisOutput, EditorAnalysisResults};
 use ls_types::MessageType;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
@@ -89,7 +89,7 @@ fn analyze_in(root: &Path, options: &Value, sessions: &SharedSessionStore) -> Ou
     let parsed = parse_initialization_options(Some(options));
     let mut output = EditorAnalysisOutput::new(
         EditorAnalysisResults::default(),
-        fallow_api::EditorDuplicationReport::default(),
+        crate::editor::EditorDuplicationReport::default(),
     );
     let mut messages = Vec::new();
     let cancellation = Arc::new(AtomicBool::new(false));
@@ -100,7 +100,7 @@ fn analyze_in(root: &Path, options: &Value, sessions: &SharedSessionStore) -> Ou
         duplication_options: parsed.duplication.as_ref(),
         inline_complexity_enabled: false,
         type_aware_sessions: &type_aware_sessions,
-        type_aware_changes: &fallow_api::TypeAwareFileChanges::default(),
+        type_aware_changes: &fallow_type_aware::TypeAwareFileChanges::default(),
         cancellation: &cancellation,
         run_cancellation: &cancellation,
         changed_files: None,
@@ -146,7 +146,7 @@ fn blocking_run(
         duplication_options: None,
         inline_complexity_enabled: false,
         type_aware_sessions: Arc::new(Mutex::new(FxHashMap::default())),
-        type_aware_changes: fallow_api::TypeAwareFileChanges::default(),
+        type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
         root: root.to_path_buf(),
         toplevel: None,
         changed_since: None,
@@ -253,11 +253,11 @@ fn the_fallback_keeps_the_editor_duplication_options() {
 }
 
 #[test]
-fn dupes_do_not_run_when_the_plan_skips_them() {
+fn duplication_do_not_run_when_the_plan_skips_them() {
     let (_on_dir, on_root) = project();
     assert_eq!(analyze(&on_root, &json!({})).result, Ok(()));
     assert_eq!(
-        fallow_api::run::testing::duplication_runs::count(&on_root),
+        fallow_engine::programmatic::run::testing::duplication_runs::count(&on_root),
         1,
         "the counter sees the duplication run of a default plan"
     );
@@ -265,7 +265,7 @@ fn dupes_do_not_run_when_the_plan_skips_them() {
     let (_dir, root) = project();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"enabled":false}}"#,
+        r#"{"duplication":{"enabled":false}}"#,
     )
     .expect("config");
 
@@ -274,7 +274,7 @@ fn dupes_do_not_run_when_the_plan_skips_them() {
     assert_eq!(outcome.result, Ok(()));
     assert!(outcome.output.duplication.clone_groups.is_empty());
     assert_eq!(
-        fallow_api::run::testing::duplication_runs::count(&root),
+        fallow_engine::programmatic::run::testing::duplication_runs::count(&root),
         0,
         "the plan skips duplication, so no session runs it"
     );
@@ -377,7 +377,7 @@ fn config_created_after_first_run_reloads() {
     );
 
     let config = root.join(".fallowrc.json");
-    std::fs::write(&config, r#"{"rules":{"unused-files":"off"}}"#).expect("create the config");
+    std::fs::write(&config, r#"{"rules":{"unused-file":"off"}}"#).expect("create the config");
     // The client reports the new file, and the server marks the store stale
     // for each session input file.
     assert!(session_input_file(&config));
@@ -454,7 +454,7 @@ fn a_relative_config_path_resolves_from_the_workspace_root() {
     let (_dir, root) = project();
     std::fs::create_dir_all(root.join("config")).expect("config dir");
     std::fs::write(root.join("config/fallow.json"), "{}").expect("config");
-    let run = fallow_api::run::resolve_run(&translated(
+    let run = fallow_engine::programmatic::run::resolve_run(&translated(
         &json!({ "configPath": "config/fallow.json" }),
         &root,
     ))
@@ -504,13 +504,31 @@ fn private_type_leak_project(config: Option<&str>) -> (tempfile::TempDir, std::p
     (dir, root)
 }
 
+#[test]
+fn missing_project_reports_the_config_and_recovers_after_a_correction() {
+    let (_dir, root) = private_type_leak_project(Some(
+        r#"{"typeAware":{"enabled":true,"projects":["missing.json"]}}"#,
+    ));
+    let error = analyze(&root, &json!({})).result.unwrap_err();
+    for detail in [
+        "typeAware.projects",
+        ".fallowrc.json",
+        "missing.json",
+        "remove the entry",
+    ] {
+        assert!(error.contains(detail), "{error}");
+    }
+    std::fs::write(root.join("missing.json"), "{}").unwrap();
+    assert_eq!(analyze(&root, &json!({})).result, Ok(()));
+}
+
 fn private_type_leaks(root: &Path, options: &Value) -> usize {
     let outcome = analyze(root, options);
     assert_eq!(outcome.result, Ok(()));
     outcome.output.results.private_type_leaks.len()
 }
 
-/// A type-aware run turns the opt-in `private-type-leaks` rule on, on the CLI
+/// A type-aware run turns the opt-in `private-type-leak` rule on, on the CLI
 /// and in the editor alike. The server once skipped the default, so the
 /// VS Code status bar counted fewer findings than the sidebar (#5321). No
 /// companion runs here, so the syntactic candidate stays.
@@ -541,7 +559,7 @@ fn a_type_aware_session_reports_private_type_leaks_as_the_cli_does() {
     );
 
     let (_dir, root) = private_type_leak_project(Some(
-        r#"{ "typeAware": { "enabled": true }, "rules": { "private-type-leaks": "off" } }"#,
+        r#"{ "typeAware": { "enabled": true }, "rules": { "private-type-leak": "off" } }"#,
     ));
     assert_eq!(
         private_type_leaks(&root, &editor_on),

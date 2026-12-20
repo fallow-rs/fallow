@@ -4,7 +4,6 @@
 //! re-export chain, a namespace import and a body with an effect stay
 //! reported.
 
-use fallow_config::Severity;
 use fallow_core::results::AnalysisResults;
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -12,7 +11,7 @@ use super::common::{create_config_with_rules, fixture_path};
 fn analyze() -> AnalysisResults {
     let root = fixture_path("security-imported-callees");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }

@@ -1,6 +1,6 @@
 //! The skills extension (`io.modelcontextprotocol/skills`, SEP-2640).
 //!
-//! The server serves the released fallow skills that `fallow-api` embeds at
+//! The server serves the released fallow skills that `fallow-output` embeds at
 //! build time, so each client gets the skill of the same version as the
 //! tools. Each skill lives at `skill://<name>/SKILL.md`. Its manifest lists
 //! every file with the SHA-256 digest and the byte size of the served bytes.
@@ -8,7 +8,7 @@
 
 use std::sync::OnceLock;
 
-use fallow_api::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill, parse_frontmatter};
+use fallow_output::released_skills::{EMBEDDED_SKILLS, EmbeddedSkill, parse_frontmatter};
 use fallow_types::mcp_manifest::MCP_SKILLS_ENV;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{

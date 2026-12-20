@@ -22,7 +22,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
     let dryRun;
     let nextId = 1;
 
-    const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+    const request = (message) => companion.request({ id: nextId++, ...message });
 
     const run = (mutantId, testIds, timeoutMs = 10_000) =>
       request({
@@ -280,20 +280,18 @@ for (const { packageName, version } of VITEST_MAJORS) {
       assert.equal(result.tests_executed, 1);
       assert.deepEqual(result.tests, [{ test_id: id("settles", FAULTS), status: "pass" }]);
       assert.equal(result.killed_by, null);
-      assert.deepEqual(
-        result.unhandled_errors?.map(({ message, file }) => ({ message, file })),
-        [{ message: "late unhandled", file: FAULTS }],
-      );
+      assert.deepEqual(result.unhandled_errors, [
+        { message: "late unhandled", file: FAULTS, origin: "unhandled" },
+      ]);
     });
 
     test("a mutant that breaks the module load is killed, not a runtime error", async () => {
       const result = await run("m7", [id("settles", FAULTS)]);
       assert.equal(result.status, "killed", JSON.stringify(result));
       assert.equal(result.tests_executed, 0);
-      assert.deepEqual(
-        result.unhandled_errors.map(({ message, file }) => ({ message, file })),
-        [{ message: "load failure", file: FAULTS }],
-      );
+      assert.deepEqual(result.unhandled_errors, [
+        { message: "load failure", file: FAULTS, origin: "module" },
+      ]);
     });
 
     test("a control run with a null mutant_id runs the original code through the run path", async () => {
@@ -308,7 +306,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const result = await request({ type: "dry_run", test_files: [UNHANDLED] });
       assert.equal(result.type, "dry_run_result", JSON.stringify(result));
       assert.deepEqual(result.unhandled_errors, [
-        { message: "baseline unhandled", file: UNHANDLED },
+        { message: "baseline unhandled", file: UNHANDLED, origin: "unhandled" },
       ]);
       assert.deepEqual(dryRun.unhandled_errors, []);
     });

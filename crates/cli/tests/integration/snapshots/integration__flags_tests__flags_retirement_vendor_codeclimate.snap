@@ -101,7 +101,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'beta-typo' is a retirement candidate (single-read-site): the flag has one read site",
     "categories": [
       "Clarity"
@@ -117,7 +117,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'beta-typo' is a retirement candidate (missing-in-vendor): the key is not in the launchdarkly export (flag-state.json)",
     "categories": [
       "Clarity"
@@ -133,7 +133,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'live-experiment' is a retirement candidate (single-read-site): the flag has one read site",
     "categories": [
       "Clarity"
@@ -149,7 +149,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'new-checkout' is a retirement candidate (fully-rolled-out): launchdarkly state rolled_out, serves one variation",
     "categories": [
       "Clarity"
@@ -165,7 +165,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'old-banner' is a retirement candidate (single-read-site): the flag has one read site",
     "categories": [
       "Clarity"
@@ -181,7 +181,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'old-banner' is a retirement candidate (archived-in-vendor): launchdarkly state archived",
     "categories": [
       "Clarity"
@@ -197,7 +197,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'removed-long-ago' is a retirement candidate (vendor-only): the key is in the launchdarkly export, but no code reads it",
     "categories": [
       "Clarity"
@@ -213,7 +213,7 @@ expression: vendor_format(format)
   },
   {
     "type": "issue",
-    "check_name": "fallow/flag-retirement",
+    "check_name": "fallow/flag-retirement-candidate",
     "description": "Feature flag 'statsig-gate' is a retirement candidate (single-read-site): the flag has one read site",
     "categories": [
       "Clarity"

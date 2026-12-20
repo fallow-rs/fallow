@@ -25,7 +25,7 @@ use crate::common::{CommandOutput, parse_json, run_fallow_in_root, run_fallow_ra
 
 const BASELINE: &str = "baseline.json";
 /// The note of an envelope that does not carry
-/// `summary.baseline_staleness.remaining_findings`.
+/// `baseline_staleness.remaining_findings`.
 const BASELINE_NOTE: &str = "The count includes the functions that the baseline accepts.";
 
 /// A function with `branches` independent `if` statements.
@@ -204,7 +204,7 @@ fn envelope_facts(root: &Path, args: &[&str]) -> (Vec<String>, Option<u64>) {
         .iter()
         .map(|value| value.as_str().expect("section token").to_owned())
         .collect();
-    let remaining = json["summary"]["baseline_staleness"]["remaining_findings"].as_u64();
+    let remaining = json["baseline_staleness"]["remaining_findings"].as_u64();
     (sections, remaining)
 }
 
@@ -333,7 +333,7 @@ fn older_envelope_without_the_new_members_keeps_the_earlier_rule() {
     let args = ["--score", "--baseline", baseline.as_str()];
     let mut json = parse_json(&health(dir.path(), &args, "json"));
     json.as_object_mut().expect("envelope").remove("sections");
-    if let Some(staleness) = json["summary"]["baseline_staleness"].as_object_mut() {
+    if let Some(staleness) = json["baseline_staleness"].as_object_mut() {
         staleness.remove("remaining_findings");
     }
     let saved = dir.path().join("old.json");
@@ -351,10 +351,10 @@ fn older_envelope_without_the_new_members_keeps_the_earlier_rule() {
 /// Only health reports the remaining count. Dead code and duplication do not
 /// emit it.
 #[test]
-fn dead_code_and_dupes_do_not_emit_the_remaining_count() {
+fn dead_code_and_duplication_do_not_emit_the_remaining_count() {
     let dir = project();
     let root = dir.path();
-    for command in ["dead-code", "dupes"] {
+    for command in ["dead-code", "duplication"] {
         let path = root
             .join(format!("{command}-baseline.json"))
             .display()

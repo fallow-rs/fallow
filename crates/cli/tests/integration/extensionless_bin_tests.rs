@@ -10,7 +10,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_analysis, parse_json, run_fallow_in_root};
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -62,7 +62,11 @@ fn extensionless_node_bin_scripts_reach_their_imports() {
         "export function run() {}\nexport const unused = 1;\n",
     );
 
-    let listed = run_fallow_in_root("list", root, &["--files", "--format", "json", "--quiet"]);
+    let listed = run_fallow_in_root(
+        "project info",
+        root,
+        &["--files", "--format", "json", "--quiet"],
+    );
     let listed = parse_json(&listed);
     let files: Vec<&str> = listed["files"]
         .as_array()
@@ -79,7 +83,7 @@ fn extensionless_node_bin_scripts_reach_their_imports() {
     assert!(!files.contains(&"bin/shell"), "files: {files:?}");
 
     let output = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let unused_files: Vec<&str> = json["unused_files"]
         .as_array()
         .expect("unused_files array")

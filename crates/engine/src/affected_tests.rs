@@ -275,7 +275,7 @@ fn runner_tests(
             continue;
         }
         if !support.covers(entry)
-            && crate::mutation::runner_runs_test_entry(
+            && crate::runner_entry::runner_runs_test_entry(
                 graph,
                 input.root,
                 input.test_includes,

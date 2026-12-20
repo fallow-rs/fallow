@@ -5,8 +5,6 @@
 //! [`crate::strip_root_prefix`] (including leaving `request_outcomes`
 //! untouched).
 
-use std::io;
-
 use serde::ser::{
     self, Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant,
     SerializeTuple, SerializeTupleStruct, SerializeTupleVariant, Serializer,
@@ -24,34 +22,19 @@ use crate::json_paths::{RootPrefix, VERBATIM_KEY, strip_root_prefix_str};
 /// # Errors
 ///
 /// Returns a `serde_json::Error` if serialization or writing to `writer` fails.
-pub fn serialize_json_stripping_root_prefix<T, W>(
-    writer: W,
+#[cfg(test)]
+fn serialize_json_stripping_root_prefix<T, W>(
+    mut writer: W,
     value: &T,
     root_prefix: &str,
     pretty: bool,
 ) -> Result<(), serde_json::Error>
 where
     T: Serialize + ?Sized,
-    W: io::Write,
+    W: std::io::Write,
 {
     let prefix = RootPrefix::new(root_prefix);
-    if pretty {
-        let mut inner = serde_json::Serializer::pretty(writer);
-        value.serialize(StrippingSerializer {
-            actions: None,
-            inner: &mut inner,
-            prefix: &prefix,
-            verbatim: false,
-        })
-    } else {
-        let mut inner = serde_json::Serializer::new(writer);
-        value.serialize(StrippingSerializer {
-            actions: None,
-            inner: &mut inner,
-            prefix: &prefix,
-            verbatim: false,
-        })
-    }
+    crate::write_json(&mut writer, &relative(value, &prefix), pretty)
 }
 
 /// Apply the same path rules to a field of a larger document.
@@ -805,7 +788,7 @@ mod tests {
         outcomes.insert("sarif-file".to_string(), outcome);
 
         let doc = OuterDoc {
-            kind: "dupes",
+            kind: "duplication",
             inner: FlattenedInner {
                 path: "/project/src/app.ts".to_string(),
                 items: vec![

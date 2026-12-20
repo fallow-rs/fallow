@@ -9,6 +9,7 @@
 //! (`npx eslint`, `pnpm exec vitest`), a `node_modules/.bin/` path, a relative
 //! script path, and `node <file>`.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -99,7 +100,9 @@ impl Plugin for MisePlugin {
         ALWAYS_USED
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let Ok(config) = fallow_config::toml_input::from_str::<toml::Table>(source) else {
             return PluginResult::default();
         };
@@ -655,7 +658,7 @@ mod tests {
     }
 
     fn resolve(config_path: &str, source: &str) -> (Vec<String>, Vec<PathBuf>) {
-        let result = MisePlugin.resolve_config(&abs(config_path), source, &abs("/project"));
+        let result = MisePlugin.resolve_fixture(&abs(config_path), source, &abs("/project"));
         let mut packages = result.referenced_dependencies;
         packages.sort();
         (packages, result.setup_files)

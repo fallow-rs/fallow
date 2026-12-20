@@ -1,0 +1,163 @@
+//! The constructors of an [`Attempt`].
+
+use fallow_output::{MutantFailureKind, MutantStatus, MutantTimeoutCause};
+
+use super::super::protocol::RunResult;
+use super::classification::matrix_evidence;
+use super::window::{round_ms, settles_loop_timeout};
+use super::{Attempt, AttemptFlags, Job, ScheduleFinding};
+
+impl Attempt {
+    pub(super) fn record_dropped_tests(&mut self, tests: Vec<String>) {
+        if !tests.is_empty() {
+            self.flags = self.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
+        }
+        self.dropped_tests = tests;
+    }
+
+    pub(super) fn runtime_error(job: &Job, message: String, stderr_tail: Option<String>) -> Self {
+        Self {
+            status: MutantStatus::RuntimeError,
+            killed_by: None,
+            killing_tests: Vec::new(),
+            flags: AttemptFlags::empty(),
+            duration_ms: None,
+            failure_kind: None,
+            finding: Some(Box::new(ScheduleFinding {
+                code: "runtime-error",
+                message,
+                mutant_id: Some(job.id.clone()),
+                stderr_tail,
+            })),
+            dropped_tests: Vec::new(),
+            host_retry: None,
+            timeout_cause: None,
+            capped: None,
+        }
+    }
+
+    /// Each covering test failed in a control run, so no test covers the
+    /// mutant. The same rule as a self-check drop: `no_coverage`, no retry.
+    pub(super) const fn uncovered(dropped_tests: Vec<String>) -> Self {
+        Self {
+            status: MutantStatus::NoCoverage,
+            killed_by: None,
+            killing_tests: Vec::new(),
+            flags: AttemptFlags::SETTLED,
+            duration_ms: None,
+            failure_kind: None,
+            finding: None,
+            dropped_tests,
+            host_retry: None,
+            timeout_cause: None,
+            capped: None,
+        }
+    }
+
+    pub(super) const fn decided(
+        status: MutantStatus,
+        killed_by: Option<String>,
+        duration_ms: Option<u64>,
+    ) -> Self {
+        let (failure_kind, timeout_cause) = match status {
+            MutantStatus::Timeout => (
+                Some(MutantFailureKind::Timeout),
+                Some(MutantTimeoutCause::Clock),
+            ),
+            _ => (None, None),
+        };
+        Self {
+            status,
+            killed_by,
+            killing_tests: Vec::new(),
+            flags: AttemptFlags::empty(),
+            duration_ms,
+            failure_kind,
+            finding: None,
+            dropped_tests: Vec::new(),
+            host_retry: None,
+            timeout_cause,
+            capped: None,
+        }
+    }
+
+    /// The control for these results must use the exact test set of the attempt.
+    pub(super) fn needs_exact_control(&self, job: &Job) -> bool {
+        (job.flags
+            .contains(crate::mutation::scheduler::JobFlags::WATCHDOG_RETRY)
+            && self.flags.contains(AttemptFlags::NO_RESULT))
+            || self.failure_kind == Some(MutantFailureKind::Crash)
+    }
+
+    pub(super) fn records(&self) -> impl Iterator<Item = fallow_output::MutantAttempt> {
+        self.host_retry
+            .as_deref()
+            .cloned()
+            .into_iter()
+            .chain(std::iter::once(super::attempt_record(self)))
+    }
+
+    /// The isolated retry only ran the original request. A wider confirmation
+    /// set would need a separate run before the survivor can enter the cache.
+    pub(super) fn can_store(&self, job: &Job) -> bool {
+        self.failure_kind != Some(MutantFailureKind::Crash)
+            && !(self.status == MutantStatus::Survived
+                && self.host_retry.is_some()
+                && job.confirmation.is_some())
+    }
+
+    /// Add timing and matrix evidence from the companion to the decision.
+    pub(super) fn of_run(
+        job: &Job,
+        tests: &[String],
+        result: &RunResult,
+        mut decided: Self,
+        bail: bool,
+    ) -> Self {
+        decided.duration_ms = round_ms(result.duration_ms);
+        let (killing_tests, kill_matrix_complete) = if bail {
+            (Vec::new(), false)
+        } else {
+            matrix_evidence(tests, result)
+        };
+        Self {
+            killing_tests,
+            // A job narrowed by `--mutant-time-cap` leaves later covering
+            // tests unrun, so results for its subset never complete the kill
+            // matrix (#6147).
+            flags: decided
+                .flags
+                .with_value(
+                    AttemptFlags::KILL_MATRIX_COMPLETE,
+                    kill_matrix_complete
+                        && !job
+                            .flags
+                            .contains(crate::mutation::scheduler::JobFlags::PARTIAL_STAGES),
+                )
+                .with_value(
+                    AttemptFlags::ISOLATED_AFTER_PASS,
+                    result.isolated_after_pass,
+                )
+                .with_value(
+                    AttemptFlags::SETTLED,
+                    decided.flags.contains(AttemptFlags::SETTLED)
+                        || decided.status == MutantStatus::Timeout
+                            && result.loop_timeout
+                            && job
+                                .flags
+                                .contains(crate::mutation::scheduler::JobFlags::LOOP_SETTLES)
+                            && settles_loop_timeout(job.loop_budget_ms),
+                ),
+            // A runtime with no thread CPU clock checks the loop budget on
+            // the wall clock and sends no `loop_timeout`.
+            timeout_cause: decided.timeout_cause.map(|cause| {
+                if result.loop_timeout {
+                    MutantTimeoutCause::LoopCheck
+                } else {
+                    cause
+                }
+            }),
+            ..decided
+        }
+    }
+}

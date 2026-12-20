@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const PROXY_PATH = fileURLToPath(import.meta.url);
-const PREVIEW_LIMIT = 8192;
+const PREVIEW_LIMIT = 65536;
 
 /** Recursively serialize a JSON value with sorted object keys for duplicate detection. */
 export const canonicalJson = (value) => {
@@ -34,7 +34,10 @@ export const isJsonRpcResponse = (message) =>
   );
 
 /** Return a safety refusal reason when an MCP tool call would touch external state. */
-export const mcpBlockedReason = (tool, args) => {
+export const mcpBlockedReason = (tool, args, d3 = false) => {
+  if (d3 && tool === "fix_apply") {
+    return "D3 permits fix previews only";
+  }
   if ((tool === "submit_feedback" || tool === "feedback") && args?.submit === true) {
     return "blocked live GitHub issue submission in skill-eval sandbox";
   }
@@ -51,7 +54,7 @@ const parseJsonOrNull = (text) => {
 };
 
 /** Extract error, code, truncation, and text-size metadata from one MCP `tools/call` response. */
-export const inspectToolCallResult = (response) => {
+export const inspectToolCallResult = (response, tool) => {
   if (response?.error) {
     const message = typeof response.error.message === "string" ? response.error.message : "";
     return {
@@ -81,7 +84,15 @@ export const inspectToolCallResult = (response) => {
     errorCode === "FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT" ||
     hasHostOutputLimit;
 
+  const confirmation =
+    result.resultType === "input_required" && result.inputRequests?.confirm_fix_apply
+      ? "input_required"
+      : parsed?.applied === false && typeof parsed.confirmation === "string"
+        ? parsed.confirmation
+        : null;
+
   return {
+    ...(tool === "fix_apply" && !result.isError && confirmation ? { confirmation } : {}),
     isError: result.isError === true,
     protocolErrorCode: null,
     resultBytes,
@@ -93,6 +104,7 @@ export const inspectToolCallResult = (response) => {
 
 /** Write an MCP client config JSON pointing at this proxy and return its launch metadata. */
 export const createMcpProxyConfig = ({
+  d3 = false,
   metaDir,
   mcpBin,
   mcpArgs = [],
@@ -107,6 +119,7 @@ export const createMcpProxyConfig = ({
     FALLOW_EVAL_MCP_BIN: mcpBin,
     FALLOW_EVAL_MCP_TRACE: tracePath,
     FALLOW_EVAL_MCP_CWD: workspaceDir,
+    ...(d3 ? { FALLOW_EVAL_D3: "1" } : {}),
     ...(mcpArgs.length > 0 ? { FALLOW_EVAL_MCP_ARGS: JSON.stringify(mcpArgs) } : {}),
     ...(fallowBin ? { FALLOW_BIN: fallowBin } : {}),
     ...(Object.keys(extraEnv).length > 0
@@ -127,6 +140,7 @@ export const createMcpProxyConfig = ({
   };
   writeFileSync(configPath, `${JSON.stringify(configPayload, null, 2)}\n`, "utf8");
   return {
+    d3,
     configPath,
     command,
     args,
@@ -253,7 +267,9 @@ const runStdioProxy = () => {
         message.params?.arguments && typeof message.params.arguments === "object"
           ? message.params.arguments
           : {};
-      const blocked = mcpBlockedReason(tool, args);
+      // A call can reach the proxy without a reply if the server or client stops.
+      appendTrace(tracePath, { type: "tool_request", requestSeq, tool, args });
+      const blocked = mcpBlockedReason(tool, args, process.env.FALLOW_EVAL_D3 === "1");
       if (blocked !== null) {
         const syntheticText = JSON.stringify({
           error: true,
@@ -293,6 +309,8 @@ const runStdioProxy = () => {
       }
       pending.set(jsonRpcIdKey(message.id), {
         method: "tools/call",
+        confirmationResponse:
+          tool === "fix_apply" && Boolean(message.params?.inputResponses?.confirm_fix_apply),
         requestSeq,
         tool,
         args,
@@ -334,13 +352,14 @@ const runStdioProxy = () => {
               durationMs,
             });
           } else if (request.method === "tools/call") {
-            const inspected = inspectToolCallResult(message);
+            const inspected = inspectToolCallResult(message, request.tool);
             appendTrace(tracePath, {
               type: "tool_call",
               requestSeq: request.requestSeq,
               tool: request.tool,
               args: request.args,
               canonicalArgs: request.canonicalArgs,
+              ...(request.confirmationResponse ? { confirmationResponse: true } : {}),
               requestBytes: request.requestBytes,
               responseBytes,
               ...inspected,

@@ -19,7 +19,7 @@
 //!   auto-fixable, with the reason in its note.
 //!
 //! The pass also sets the `ignoreExports` rules of each duplicate-export
-//! finding: paths relative to the project root, with glob metacharacters
+//! finding: paths relative to the config base, with glob metacharacters
 //! escaped, so that a pasted rule matches its own file (issue #6703).
 //!
 //! Each generated or shadcn/ui finding gets an `add-to-config` action with the `ignoreExports`
@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{MergedTsconfig, ResolvedConfig};
 use fallow_types::output::{
-    AddToConfigAction, AddToConfigKind, AddToConfigValue, GENERATED_FILE_EXPORTS_HINT,
-    IgnoreExportsRule, IssueAction, UI_FOLDER_EXPORTS_HINT,
+    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction,
+    GENERATED_FILE_EXPORTS_HINT, IgnoreExportsRule, UI_FOLDER_EXPORTS_HINT,
 };
 use fallow_types::output_dead_code::{
     IGNORE_EXPORTS_VALUE_SCHEMA, NO_SAFE_EXPORT_EDIT_NOTE, TEST_IMPORTERS_NOTE,
@@ -44,7 +44,7 @@ use crate::source_edits::SourceEditIndex;
 use serde_json::Value;
 
 /// The header length that the generated-file check needs.
-const HEADER_BYTES: u64 = 4_096;
+const HEADER_BYTES: usize = 4_096;
 
 const COMPONENTS_FILE: &str = "components.json";
 
@@ -63,12 +63,14 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
     if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
         return;
     }
-    set_duplicate_export_rules(results, config.root.as_path());
+    let base = config.config_root.as_deref().unwrap_or(&config.root);
+    set_duplicate_export_rules(results, base);
     if results.unused_exports.is_empty() && results.unused_types.is_empty() {
         return;
     }
     let mut files = FileFacts {
         root: config.root.as_path(),
+        base,
         generated: FxHashMap::default(),
         ui_folders: FxHashMap::default(),
         sources: FxHashMap::default(),
@@ -83,7 +85,7 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
         } else if !has_ignore_exports_action(&finding.actions)
             && let Some(folder) = files.ui_folder(&path)
         {
-            let pattern = format!("{}/**", globset::escape(&forward_slashes(&folder)));
+            let pattern = format!("{}/**", files.file_pattern(&files.root.join(folder)));
             finding
                 .actions
                 .push(ignore_exports_action(UI_FOLDER_EXPORTS_HINT, pattern));
@@ -110,7 +112,7 @@ pub fn add_unused_export_config_actions(results: &mut AnalysisResults, config: &
 /// finding from its locations.
 fn set_duplicate_export_rules(results: &mut AnalysisResults, root: &Path) {
     for finding in &mut results.duplicate_exports {
-        let Some(IssueAction::AddToConfig(action)) = finding.actions.first_mut() else {
+        let Some(FindingAction::AddToConfig(action)) = finding.actions.first_mut() else {
             continue;
         };
         if action.config_key != "ignoreExports" {
@@ -133,6 +135,7 @@ fn set_duplicate_export_rules(results: &mut AnalysisResults, root: &Path) {
 /// What the pass knows about each file and folder, read one time.
 struct FileFacts<'a> {
     root: &'a Path,
+    base: &'a Path,
     generated: FxHashMap<PathBuf, bool>,
     ui_folders: FxHashMap<PathBuf, Option<PathBuf>>,
     /// The text of each file whose finding needs it. `None` when the file
@@ -143,7 +146,7 @@ struct FileFacts<'a> {
 impl FileFacts<'_> {
     /// The `ignoreExports` pattern that matches only the file at `path`.
     fn file_pattern(&self, path: &Path) -> String {
-        fallow_config::ignore_exports_file_pattern(self.root, path)
+        fallow_config::ignore_exports_file_pattern(self.base, path)
     }
 
     /// False when `fallow fix` has no edit for the form of `export`. Only a
@@ -202,19 +205,19 @@ impl FileFacts<'_> {
     }
 }
 
-fn has_ignore_exports_action(actions: &[IssueAction]) -> bool {
+fn has_ignore_exports_action(actions: &[FindingAction]) -> bool {
     actions.iter().any(
-        |action| matches!(action, IssueAction::AddToConfig(add) if add.config_key == "ignoreExports"),
+        |action| matches!(action, FindingAction::AddToConfig(add) if add.config_key == "ignoreExports"),
     )
 }
 
 /// Set the actions of a finding in a generated file: the code fix is not
 /// auto-fixable, the inline suppression is gone, and the config action is
 /// present one time.
-fn mark_generated(actions: &mut Vec<IssueAction>, file: &str) {
-    actions.retain(|action| !matches!(action, IssueAction::SuppressLine(_)));
+fn mark_generated(actions: &mut Vec<FindingAction>, file: &str) {
+    actions.retain(|action| !matches!(action, FindingAction::SuppressLine(_)));
     for action in actions.iter_mut() {
-        if let IssueAction::Fix(fix) = action {
+        if let FindingAction::Fix(fix) = action {
             fix.auto_fixable = false;
             fix.note = Some(GENERATED_FILE_EXPORTS_HINT.to_string());
         }
@@ -229,9 +232,9 @@ fn mark_generated(actions: &mut Vec<IssueAction>, file: &str) {
 
 /// Make the code fix of an export that a test-side file imports not
 /// auto-fixable, with the reason in its note. The removal breaks that import.
-fn mark_test_imported(actions: &mut [IssueAction]) {
+fn mark_test_imported(actions: &mut [FindingAction]) {
     for action in actions.iter_mut() {
-        if let IssueAction::Fix(fix) = action {
+        if let FindingAction::Fix(fix) = action {
             fix.auto_fixable = false;
             fix.note = Some(TEST_IMPORTERS_NOTE.to_string());
         }
@@ -241,9 +244,9 @@ fn mark_test_imported(actions: &mut [IssueAction]) {
 /// Make the code fix of an export that `fallow fix` has no edit for not
 /// auto-fixable, with the reason in its note. A note that another pass set
 /// stays.
-fn mark_no_safe_edit(actions: &mut [IssueAction]) {
+fn mark_no_safe_edit(actions: &mut [FindingAction]) {
     for action in actions.iter_mut() {
-        if let IssueAction::Fix(fix) = action {
+        if let FindingAction::Fix(fix) = action {
             if fix.auto_fixable || fix.note.is_none() {
                 fix.note = Some(NO_SAFE_EXPORT_EDIT_NOTE.to_string());
             }
@@ -252,8 +255,8 @@ fn mark_no_safe_edit(actions: &mut [IssueAction]) {
     }
 }
 
-fn ignore_exports_action(description: &str, file: String) -> IssueAction {
-    IssueAction::AddToConfig(AddToConfigAction {
+fn ignore_exports_action(description: &str, file: String) -> FindingAction {
+    FindingAction::AddToConfig(AddToConfigAction {
         kind: AddToConfigKind::AddToConfig,
         auto_fixable: false,
         description: description.to_string(),
@@ -266,23 +269,31 @@ fn ignore_exports_action(description: &str, file: String) -> IssueAction {
     })
 }
 
-fn forward_slashes(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
 /// Whether the file is generated code, from its path below the project root
 /// and from the start of its text.
 fn is_generated_file(relative: &Path, path: &Path) -> bool {
-    let mut header = String::new();
-    let read = std::fs::File::open(path)
-        .map(|file| file.take(HEADER_BYTES))
-        .and_then(|mut head| {
-            let mut bytes = Vec::new();
-            head.read_to_end(&mut bytes).map(|_| bytes)
-        });
-    if let Ok(bytes) = read {
-        header = String::from_utf8_lossy(&bytes).into_owned();
+    if crate::source::is_generated_file(relative, "") {
+        return true;
     }
+    let mut buf = [0u8; HEADER_BYTES];
+    let len = std::fs::File::open(path)
+        .and_then(|mut file| {
+            let mut total = 0;
+            while total < buf.len() {
+                match file.read(&mut buf[total..]) {
+                    Ok(0) => break,
+                    Ok(n) => total += n,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Ok(total)
+        })
+        .unwrap_or(0);
+    if len == 0 {
+        return false;
+    }
+    let header = String::from_utf8_lossy(&buf[..len]);
     crate::source::is_generated_file(relative, &header)
 }
 
@@ -499,7 +510,7 @@ mod tests {
         );
     }
 
-    fn remove_export_actions() -> Vec<IssueAction> {
+    fn remove_export_actions() -> Vec<FindingAction> {
         use fallow_types::output_dead_code::UnusedExportFinding;
         use fallow_types::results::UnusedExport;
         UnusedExportFinding::with_actions(UnusedExport {
@@ -521,10 +532,10 @@ mod tests {
         let mut actions = remove_export_actions();
         mark_generated(&mut actions, "src/a.graphql.ts");
         assert_eq!(actions.len(), 2, "the fix and the config action");
-        assert!(!actions.iter().any(IssueAction::is_auto_fixable));
+        assert!(!actions.iter().any(FindingAction::is_auto_fixable));
 
         // The type-aware pass can set the fix action of the finding again.
-        if let IssueAction::Fix(fix) = &mut actions[0] {
+        if let FindingAction::Fix(fix) = &mut actions[0] {
             fix.auto_fixable = true;
             fix.note = None;
         }
@@ -535,7 +546,7 @@ mod tests {
             2,
             "a second run adds no second config action"
         );
-        assert!(!actions.iter().any(IssueAction::is_auto_fixable));
+        assert!(!actions.iter().any(FindingAction::is_auto_fixable));
     }
 
     #[test]
@@ -583,7 +594,7 @@ mod tests {
             results.unused_exports[0]
                 .actions
                 .iter()
-                .all(|action| !matches!(action, IssueAction::AddToConfig(_))),
+                .all(|action| !matches!(action, FindingAction::AddToConfig(_))),
             "base snapshot should leave add-to-config actions empty"
         );
 
@@ -593,7 +604,7 @@ mod tests {
             results.unused_exports[0]
                 .actions
                 .iter()
-                .any(|action| matches!(action, IssueAction::AddToConfig(_))),
+                .any(|action| matches!(action, FindingAction::AddToConfig(_))),
             "current snapshot should still add the generated-file config action"
         );
     }

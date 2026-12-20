@@ -15,13 +15,12 @@ use rustc_hash::FxHashMap;
 
 use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
-use super::legacy_glob::should_emit_note_once;
 use super::source_partition::{
     ProductionExcludeProbe, SizedFile, is_declaration_file, partition_by_size,
     partition_minified_generated_js,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
-use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST};
+use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
 
 /// Dot-prefixed directories the walk dropped, collected inside the parallel
 /// walker's `filter_entry` predicate.
@@ -295,7 +294,7 @@ fn report_missing_node_modules(config: &ResolvedConfig) -> Vec<WorkspaceDiagnost
     let Some(diagnostic) = fallow_config::missing_node_modules_diagnostic(&config.root) else {
         return Vec::new();
     };
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!("node-modules-missing::{}", config.root.display()))
     {
         tracing::warn!("fallow: {}", diagnostic.message);
@@ -327,7 +326,7 @@ fn report_skipped_large_files(
     let mut sorted: Vec<SizedFile> = skipped.to_vec();
     sorted.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));
     let count = skipped.len();
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!(
             "skip::{}::{count}::{}",
             config.root.display(),
@@ -369,7 +368,7 @@ fn report_skipped_minified_files(
     let mut sorted: Vec<SizedFile> = skipped.to_vec();
     sorted.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));
     let count = skipped.len();
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!(
             "minified::{}::{count}::{}",
             config.root.display(),
@@ -634,7 +633,7 @@ fn report_skipped_source_dotdirs(
         .collect();
 
     let count = reportable.len();
-    if !config.quiet
+    if !config.quiet()
         && should_emit_note_once(format!(
             "dotdir::{}::{count}::{}",
             config.root.display(),
@@ -731,7 +730,7 @@ fn build_largest_files_note(root: &Path, files: &[DiscoveredFile]) -> Option<Str
 /// hang at the parse stage is diagnosable (issue #1086). Visible before the
 /// expensive parse begins, so it survives a subsequent crash.
 fn note_largest_files(config: &ResolvedConfig, files: &[DiscoveredFile]) {
-    if config.quiet {
+    if config.quiet() {
         return;
     }
     if let Some(message) = build_largest_files_note(&config.root, files)
@@ -825,7 +824,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         let Ok(entry) = result else {
             return ignore::WalkState::Continue;
         };
-        if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+        if super::walk_types::record_directory_entry(&entry, &mut self.local_symlinks) {
             return ignore::WalkState::Continue;
         }
         let relative = entry
@@ -852,7 +851,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         {
             return ignore::WalkState::Continue;
         }
-        let symlink_info = if entry.file_type().is_some_and(|ft| ft.is_symlink()) {
+        let symlink_info = if super::walk_types::is_symlink_below_root(&entry) {
             let Some(info) =
                 super::walk_types::contained_symlink_file_size(entry.path(), self.canonical_root)
             else {
@@ -901,7 +900,7 @@ impl Drop for FileVisitor<'_> {
         reason = "poisoned walk collector lock means worker state is unrecoverable"
     )]
     fn drop(&mut self) {
-        if !self.local.is_empty() {
+        if !self.local.is_empty() || self.local_symlinks.has_symlinks() {
             let mut guard = self.shared.lock().expect("walk collector lock poisoned");
             guard.0.append(&mut self.local);
             guard.1.merge(std::mem::take(&mut self.local_symlinks));
@@ -1085,7 +1084,7 @@ fn build_source_walk_builder(
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
     let ignore_workspaces = ignore_workspaces.clone();
-    let file_types = walk_file_types(!config.production);
+    let file_types = walk_file_types(!config.production());
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
         let relative = entry
             .path()
@@ -1198,7 +1197,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let _span = tracing::info_span!("discover_files").entered();
     let ignore_workspaces = fallow_config::refresh_ignore_workspaces_snapshot(config);
 
-    let capture_config = !config.production;
+    let capture_config = !config.production();
     let skipped_dotdirs: SkippedDotdirSink = Arc::new(Mutex::new(Vec::new()));
     let walk_builder = build_source_walk_builder(
         config,
@@ -1309,7 +1308,6 @@ pub fn discover_files_config_candidates_and_diagnostics(
         .collect();
 
     note_largest_files(config, &files);
-    super::legacy_glob::warn_legacy_glob_narrowings(config, &files);
 
     DiscoveredSources {
         files,

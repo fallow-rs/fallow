@@ -2,7 +2,6 @@
 //! the human output format and without `--quiet`. The machine formats carry
 //! the notices in `workspace_diagnostics` and print no note.
 
-use std::path::Path;
 use std::sync::Mutex;
 
 use fallow_config::{OutputFormat, PlannedAnalysis, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
@@ -43,18 +42,10 @@ const fn note_kind(kind: &WorkspaceDiagnosticKind) -> bool {
     kind.is_run_notice()
         && !matches!(
             kind,
-            WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
+            WorkspaceDiagnosticKind::PluginFilesIgnored { .. }
+                | WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
                 | WorkspaceDiagnosticKind::UnknownSecurityCategory { .. }
         )
-}
-
-/// The reason of an inert flag.
-#[derive(Debug, Clone, Copy)]
-pub enum InertReason {
-    /// The config key turns the analysis off.
-    OffByConfig(&'static str),
-    /// The command does not read the flag.
-    NotReadByCommand,
 }
 
 /// Record that `flag` had no effect on `analysis` of `run`: the
@@ -64,43 +55,26 @@ pub fn record_inert_flag(
     run: &fallow_engine::resolved_run::ResolvedRun,
     flag: &str,
     analysis: PlannedAnalysis,
-    reason: InertReason,
+    config_key: &str,
     output: OutputFormat,
     quiet: bool,
 ) {
-    let notice = print_inert_flag(run.root().value(), flag, analysis, reason, output, quiet);
-    if let Some(config) = run.mode_config() {
-        fallow_config::append_workspace_diagnostics(config, vec![notice]);
-    }
-}
-
-/// Print the note of an inert flag and return its notice. A command line that
-/// resolves no run has no output that can hold the notice.
-pub fn print_inert_flag(
-    root: &Path,
-    flag: &str,
-    analysis: PlannedAnalysis,
-    reason: InertReason,
-    output: OutputFormat,
-    quiet: bool,
-) -> WorkspaceDiagnostic {
-    let (reason, key) = match reason {
-        InertReason::OffByConfig(key) => ("off-by-config", Some(key.to_owned())),
-        InertReason::NotReadByCommand => ("not-read-by-command", None),
-    };
+    let root = run.root().value();
     let notice = WorkspaceDiagnostic::new(
         root,
-        root.to_path_buf(),
+        root.clone(),
         WorkspaceDiagnosticKind::InertFlag {
             flag: flag.to_owned(),
             analysis: analysis.wire_name().to_owned(),
-            reason: reason.to_owned(),
-            key,
+            reason: "off-by-config".to_owned(),
+            key: Some(config_key.to_owned()),
         },
     )
     .into_root_relative(root);
     print_run_notices(std::slice::from_ref(&notice), output, quiet);
-    notice
+    if let Some(config) = run.mode_config() {
+        fallow_config::append_workspace_diagnostics(config, vec![notice]);
+    }
 }
 
 /// The run notices of an audit, for the root `workspace_diagnostics` of its
@@ -112,15 +86,15 @@ pub fn audit_run_notices(result: &crate::audit::AuditResult) -> Vec<WorkspaceDia
             .as_ref()
             .map(|check| check.workspace_diagnostics.as_slice()),
         result
-            .dupes
+            .duplication
             .as_ref()
-            .map(|dupes| dupes.workspace_diagnostics.as_slice()),
+            .map(|duplication| duplication.workspace_diagnostics.as_slice()),
         result
             .health
             .as_ref()
             .map(|health| health.workspace_diagnostics.as_slice()),
     ];
-    fallow_api::audit_run_notices(sections.into_iter().flatten())
+    fallow_output::audit_output::audit_run_notices(sections.into_iter().flatten())
 }
 
 #[cfg(test)]

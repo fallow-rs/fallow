@@ -1,27 +1,27 @@
-//! The MCP rows of the run parity matrix, and the production precedence of
+//! The MCP row of the run parity matrix, and the production precedence of
 //! each typed tool.
 //!
-//! The typed row reads the `mcp` input of a case into the params of the tool,
+//! The row reads the `mcp` input of a case into the params of the tool,
 //! builds the API options with the options builder of the tool, and resolves
 //! the run with `resolve_programmatic_run`. The case root is the `root`
-//! parameter of the call. The CLI route row builds the argv of the CLI route
-//! from the same params, without `root`, and compares it with the `cli`
-//! input of the case.
+//! parameter of the call.
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::AnalysisOptions;
-use fallow_api::run::parity::{
-    Case, RowFailure, RowResult, assert_rows, load_cases, normalize_mcp_cli_argv,
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::parity::{
+    Case, RowFailure, RowResult, assert_rows, load_cases,
 };
-use fallow_api::run::{EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run};
+use fallow_engine::programmatic::run::{
+    EnvSnapshot, ProgrammaticEntry, Surface, resolve_programmatic_run,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::super::api_runtime::SharedParams;
 use super::super::{
-    analyze, architecture, audit, check_changed, decision_surface, dupes, flags, health,
-    list_boundaries, mutation, project_info, trace,
+    analyze, architecture, audit, decision_surface, duplication, flags, health, list_boundaries,
+    mutation, project_info, trace,
 };
 use super::{ToolProduction, TypedTool, typed_call};
 
@@ -33,7 +33,7 @@ fn parse<P: DeserializeOwned>(params: &Value) -> Result<P, String> {
 }
 
 /// The entry of `resolve_audit_run` for the audit options of a call.
-fn audit_entry(options: &fallow_api::AuditOptions) -> ProgrammaticEntry {
+fn audit_entry(options: &fallow_engine::programmatic::AuditOptions) -> ProgrammaticEntry {
     ProgrammaticEntry::Audit {
         dead_code: options.dead_code,
         duplication: options.duplication,
@@ -41,7 +41,7 @@ fn audit_entry(options: &fallow_api::AuditOptions) -> ProgrammaticEntry {
         production: options.production,
         production_dead_code: options.production_dead_code,
         production_health: options.production_health,
-        production_dupes: options.production_dupes,
+        production_duplication: options.production_duplication,
     }
 }
 
@@ -61,14 +61,11 @@ fn tool_call(
         TypedTool::Analyze => {
             analyze::dead_code_options_from_params(&parse(params)?, None, env)?.analysis
         }
-        TypedTool::CheckChanged => {
-            check_changed::check_changed_options_from_params(&parse(params)?, None, env).analysis
-        }
         TypedTool::CheckArchitecture => {
-            architecture::architecture_options_from_params(&parse(params)?, None, env).analysis
+            architecture::architecture_options_from_params(&parse(params)?, None, env)?.analysis
         }
-        TypedTool::FindDupes => {
-            dupes::duplication_options_from_params(&parse(params)?, None, env)?.analysis
+        TypedTool::FindDuplication => {
+            duplication::duplication_options_from_params(&parse(params)?, None, env)?.analysis
         }
         TypedTool::CheckHealth => {
             health::health_options_from_params(&parse(params)?, None, env)?.analysis
@@ -76,6 +73,12 @@ fn tool_call(
         TypedTool::DecisionSurface => {
             decision_surface::decision_surface_options_from_params(&parse(params)?, None, env)
                 .analysis
+        }
+        TypedTool::Security => {
+            super::super::security::analysis_from_params(&parse(params)?, None, env)
+        }
+        TypedTool::ImpactClosure => {
+            super::super::impact::analysis_from_params(&parse(params)?, None, env)
         }
         TypedTool::ProjectInfo => {
             project_info::project_info_options_from_params(&parse(params)?, None, env).analysis
@@ -135,11 +138,7 @@ fn translate_with(
     if input.get("not_expressible").is_some() {
         return RowResult::NotExpressible;
     }
-    let Some(tool) = input
-        .get("tool")
-        .and_then(Value::as_str)
-        .and_then(TypedTool::from_name)
-    else {
+    let Some(tool) = TypedTool::from_input(input) else {
         return RowResult::Failed(format!("the mcp input names no typed tool: {input}"));
     };
     let mut params = input
@@ -171,7 +170,7 @@ fn audit_row(params: &Value, env: EnvSnapshot, change: impl Fn(&mut AnalysisOpti
         Err(message) => return RowResult::Failed(message),
     };
     change(&mut options.analysis);
-    match fallow_api::run::resolve_audit_head_run(&options) {
+    match fallow_engine::programmatic::run::resolve_audit_head_run(&options) {
         Ok(run) => RowResult::Run(Box::new(run)),
         Err(err) => RowResult::Failed(err.message),
     }
@@ -199,7 +198,7 @@ fn wrong_tool_kind_fails_the_matrix() {
     let cases = load_cases();
     let failures = assert_rows(ROW, &cases, |case, root, env| {
         let entry_of = |tool| match tool {
-            TypedTool::TraceImportPath => ProgrammaticEntry::DeadCode,
+            TypedTool::TraceImportPath => ProgrammaticEntry::Doctor,
             other => table(other),
         };
         translate_with(case, root, env, entry_of, |_| {})
@@ -239,143 +238,6 @@ fn a_typed_row_with_the_api_surface_fails() {
     );
 }
 
-/// The argv of the CLI route of `tool` for `params`, or `None` when the tool
-/// has no CLI route.
-fn cli_argv(tool: TypedTool, params: &Value) -> Option<Result<Vec<String>, String>> {
-    let argv = match tool {
-        TypedTool::Analyze => {
-            parse(params).and_then(|params| super::super::build_analyze_args(&params))
-        }
-        TypedTool::CheckChanged => parse(params).map(super::super::build_check_changed_args),
-        TypedTool::CheckArchitecture => {
-            parse(params).map(|params| super::super::build_architecture_args(&params))
-        }
-        TypedTool::FindDupes => {
-            parse(params).and_then(|params| super::super::build_find_dupes_args(&params))
-        }
-        TypedTool::CheckHealth => {
-            parse(params).map(|params| super::super::build_health_args(&params))
-        }
-        TypedTool::Audit => {
-            parse(params).and_then(|params| super::super::build_audit_args(&params))
-        }
-        TypedTool::ProjectInfo => {
-            parse(params).map(|params| super::super::build_project_info_args(&params))
-        }
-        TypedTool::ListBoundaries => {
-            parse(params).map(|params| super::super::build_list_boundaries_args(&params))
-        }
-        TypedTool::FeatureFlags => {
-            parse(params).map(|params| super::super::build_feature_flags_args(&params))
-        }
-        TypedTool::TraceExport => {
-            parse(params).and_then(|params| trace::build_trace_export_args(&params))
-        }
-        TypedTool::TraceFile => {
-            parse(params).and_then(|params| trace::build_trace_file_args(&params))
-        }
-        TypedTool::TraceDependency => {
-            parse(params).and_then(|params| trace::build_trace_dependency_args(&params))
-        }
-        TypedTool::TraceClone => {
-            parse(params).and_then(|params| trace::build_trace_clone_args(&params))
-        }
-        TypedTool::TraceImportPath
-        | TypedTool::TraceError
-        | TypedTool::DecisionSurface
-        | TypedTool::MutationPlan
-        | TypedTool::Combined => return None,
-    };
-    Some(argv)
-}
-
-/// The failures of the CLI route row: for each case with a typed tool that
-/// has a CLI route, `fallow` and the normalized argv of the route must equal
-/// the `cli.argv` of the case.
-fn cli_route_failures(
-    cases: &[Case],
-    argv_of: impl Fn(TypedTool, &Value) -> Option<Result<Vec<String>, String>>,
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    for case in cases {
-        let Some(input) = case.inputs.get(ROW) else {
-            failures.push(format!("{}: the case has no mcp input", case.name));
-            continue;
-        };
-        if input.get("not_expressible").is_some() {
-            continue;
-        }
-        let Some(tool) = input
-            .get("tool")
-            .and_then(Value::as_str)
-            .and_then(TypedTool::from_name)
-        else {
-            failures.push(format!("{}: the mcp input names no typed tool", case.name));
-            continue;
-        };
-        let params = input
-            .get("params")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let Some(argv) = argv_of(tool, &params) else {
-            continue;
-        };
-        let argv = match argv {
-            Ok(argv) => argv,
-            Err(message) => {
-                failures.push(format!("{}: {message}", case.name));
-                continue;
-            }
-        };
-        let Some(expected) = case
-            .inputs
-            .get("cli")
-            .and_then(|cli| cli.get("argv"))
-            .and_then(Value::as_array)
-        else {
-            failures.push(format!("{}: the case has no cli argv", case.name));
-            continue;
-        };
-        let expected: Vec<&str> = expected.iter().filter_map(Value::as_str).collect();
-        let mut actual = vec!["fallow".to_owned()];
-        actual.extend(normalize_mcp_cli_argv(&argv));
-        if actual != expected {
-            failures.push(format!(
-                "{}: expected argv {expected:?}, got {actual:?}",
-                case.name
-            ));
-        }
-    }
-    failures
-}
-
-#[test]
-fn the_cli_route_row_passes_every_case() {
-    assert_eq!(
-        cli_route_failures(&load_cases(), cli_argv),
-        Vec::<String>::new()
-    );
-}
-
-#[test]
-fn a_cli_route_that_drops_the_production_flag_fails() {
-    let failures = cli_route_failures(&load_cases(), |tool, params| {
-        cli_argv(tool, params).map(|argv| {
-            argv.map(|argv| {
-                argv.into_iter()
-                    .filter(|arg| arg != "--production" && arg != "--no-production")
-                    .collect()
-            })
-        })
-    });
-    for case in ["given-production-flag", "explicit-production-off"] {
-        assert!(
-            failures.iter().any(|failure| failure.starts_with(case)),
-            "{case}: {failures:?}"
-        );
-    }
-}
-
 /// A project with `config` as its `.fallowrc.json`.
 fn project(config: Option<&str>) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("project dir");
@@ -389,7 +251,10 @@ fn project(config: Option<&str>) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// The decided production value and source of `analysis` in the run view.
-fn production_of(run: &fallow_api::run::ResolvedRun, analysis: &str) -> (bool, String) {
+fn production_of(
+    run: &fallow_engine::programmatic::run::ResolvedRun,
+    analysis: &str,
+) -> (bool, String) {
     let view = serde_json::to_value(run.view()).expect("view");
     let decision = &view["analyses"][analysis]["production"];
     let source = &decision["source"];
@@ -441,7 +306,7 @@ fn list_boundaries_honors_an_off_env_value() {
 enum Analysis {
     DeadCode,
     Health,
-    Dupes,
+    Duplication,
 }
 
 impl Analysis {
@@ -449,7 +314,7 @@ impl Analysis {
         match self {
             Self::DeadCode => "dead_code",
             Self::Health => "health",
-            Self::Dupes => "duplication",
+            Self::Duplication => "duplication",
         }
     }
 
@@ -457,7 +322,7 @@ impl Analysis {
         match self {
             Self::DeadCode => "FALLOW_PRODUCTION_DEAD_CODE",
             Self::Health => "FALLOW_PRODUCTION_HEALTH",
-            Self::Dupes => "FALLOW_PRODUCTION_DUPES",
+            Self::Duplication => "FALLOW_PRODUCTION_DUPLICATION",
         }
     }
 
@@ -472,7 +337,7 @@ impl Analysis {
                     let key = match self {
                         Self::DeadCode => "deadCode",
                         Self::Health => "health",
-                        Self::Dupes => "dupes",
+                        Self::Duplication => "duplication",
                     };
                     production[key].as_bool().unwrap_or(false)
                 })
@@ -484,9 +349,9 @@ impl Analysis {
 const fn tool_analyses(tool: TypedTool) -> &'static [Analysis] {
     match tool {
         TypedTool::Audit | TypedTool::Combined => {
-            &[Analysis::DeadCode, Analysis::Health, Analysis::Dupes]
+            &[Analysis::DeadCode, Analysis::Health, Analysis::Duplication]
         }
-        TypedTool::FindDupes | TypedTool::TraceClone => &[Analysis::Dupes],
+        TypedTool::FindDuplication | TypedTool::TraceClone => &[Analysis::Duplication],
         TypedTool::CheckHealth => &[Analysis::Health],
         _ => &[Analysis::DeadCode],
     }
@@ -496,12 +361,10 @@ const fn tool_analyses(tool: TypedTool) -> &'static [Analysis] {
 const fn has_production_param(tool: TypedTool) -> bool {
     !matches!(
         tool,
-        TypedTool::FindDupes
+        TypedTool::FindDuplication
             | TypedTool::TraceClone
-            | TypedTool::ProjectInfo
-            | TypedTool::ListBoundaries
+            | TypedTool::Security
             | TypedTool::DecisionSurface
-            | TypedTool::MutationPlan
     )
 }
 
@@ -531,20 +394,21 @@ fn reference_override(
     let env = own_env.or(global_env);
     match tool {
         TypedTool::Analyze
-        | TypedTool::CheckChanged
         | TypedTool::CheckArchitecture
         | TypedTool::CheckHealth
         | TypedTool::FeatureFlags
         | TypedTool::TraceExport
         | TypedTool::TraceFile
+        | TypedTool::ImpactClosure
         | TypedTool::TraceDependency
-        | TypedTool::Combined => param.or(env),
-        TypedTool::FindDupes
-        | TypedTool::TraceClone
+        | TypedTool::TraceImportPath
+        | TypedTool::TraceError
         | TypedTool::ProjectInfo
-        | TypedTool::ListBoundaries => env,
-        TypedTool::TraceImportPath | TypedTool::TraceError => param,
-        TypedTool::DecisionSurface | TypedTool::MutationPlan => None,
+        | TypedTool::ListBoundaries
+        | TypedTool::MutationPlan
+        | TypedTool::Combined => param.or(env),
+        TypedTool::FindDuplication | TypedTool::TraceClone => env,
+        TypedTool::DecisionSurface | TypedTool::Security => None,
         TypedTool::Audit => own_param.filter(|&on| on).or(param).or(env),
     }
 }
@@ -554,7 +418,7 @@ const PARAM_VALUES: [Option<bool>; 3] = [None, Some(true), Some(false)];
 const CONFIGS: [Option<&str>; 3] = [
     None,
     Some(r#"{"production":true}"#),
-    Some(r#"{"production":{"deadCode":true,"health":false,"dupes":true}}"#),
+    Some(r#"{"production":{"deadCode":true,"health":false,"duplication":true}}"#),
 ];
 
 /// One combination of the inputs of [`typed_production_matches_the_resolver`].
@@ -594,7 +458,7 @@ impl Probe<'_> {
             production: self.param,
             dead_code: own(Analysis::DeadCode),
             health: own(Analysis::Health),
-            dupes: own(Analysis::Dupes),
+            duplication: own(Analysis::Duplication),
         };
         let call = typed_call(self.tool, shared, production, env, None);
         let run = resolve_programmatic_run(&call.analysis, &call.entry)
@@ -691,9 +555,10 @@ fn typed_production_matches_the_resolver() {
 /// production parameters.
 fn required_params(tool: TypedTool) -> Value {
     match tool {
-        TypedTool::CheckChanged => serde_json::json!({ "since": "HEAD" }),
         TypedTool::TraceExport => serde_json::json!({ "file": "src/a.ts", "export_name": "a" }),
-        TypedTool::TraceFile => serde_json::json!({ "file": "src/a.ts" }),
+        TypedTool::TraceFile | TypedTool::ImpactClosure => {
+            serde_json::json!({ "file": "src/a.ts" })
+        }
         TypedTool::TraceImportPath => serde_json::json!({ "from": "src/a.ts", "to": "src/b.ts" }),
         TypedTool::TraceError => serde_json::json!({ "trace": "Error: x" }),
         TypedTool::TraceDependency => serde_json::json!({ "package_name": "react" }),
@@ -703,7 +568,7 @@ fn required_params(tool: TypedTool) -> Value {
 
 /// Each production parameter of each typed tool reaches the run through the
 /// real options builder of the tool. A builder that drops a parameter, such
-/// as `production` of `trace_error` or `production_dupes` of `audit`, fails.
+/// as `production` of `trace_error` or `production_duplication` of `audit`, fails.
 #[test]
 fn every_production_param_reaches_the_run() {
     let (_dir, root) = project(None);
@@ -720,7 +585,7 @@ fn every_production_param_reaches_the_run() {
     for (param, analysis) in [
         ("production_dead_code", Analysis::DeadCode),
         ("production_health", Analysis::Health),
-        ("production_dupes", Analysis::Dupes),
+        ("production_duplication", Analysis::Duplication),
     ] {
         cases.push((TypedTool::Audit, param, analysis));
     }
@@ -799,7 +664,7 @@ fn typed_audit_base(root: &Path, params: &Value, env: &[(&str, &str)]) -> Result
     }
     let options =
         audit::audit_options_from_params(&parse(&call)?, None, EnvSnapshot::from_pairs(env, None))?;
-    fallow_api::run_audit(&options)
+    fallow_engine::thread_pool::in_audit_pool(|| fallow_engine::programmatic::run_audit(&options))
         .map(|output| output.base_ref)
         .map_err(|err| err.message)
 }

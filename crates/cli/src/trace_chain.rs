@@ -112,7 +112,7 @@ fn emit_trace(trace: SymbolChainTrace, opts: &TraceChainOptions<'_>) -> ExitCode
                     );
                 }
             };
-            report::emit_report_json(&value, "trace", opts.json_style)
+            report::emit_report_json(value, "trace", opts.json_style)
         }
         OutputFormat::Human => {
             print_human(&trace, opts.quiet);

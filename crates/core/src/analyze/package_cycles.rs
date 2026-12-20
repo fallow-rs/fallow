@@ -36,7 +36,7 @@ use super::{LineOffsetsMap, byte_offset_to_line_col};
 use crate::discover::FileId;
 use crate::graph::{EdgeSymbols, ImportedNameRef, ModuleGraph};
 use crate::resolve::{ResolvedModule, ResolvedReExport};
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 /// Maximum number of cycles reported for one strongly connected group of
 /// packages. Matches the file-level cycle cap.
@@ -134,7 +134,7 @@ pub fn find_package_cycles(
                 .map(|cycle| hops.package_cycle(cycle, listed.truncated, &packages, graph)),
         );
     }
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.length
             .cmp(&b.length)
             .then_with(|| a.packages.cmp(&b.packages))
@@ -146,8 +146,8 @@ pub fn find_package_cycles(
 }
 
 fn is_import_suppressed(import: &CrossImport, suppressions: &SuppressionContext<'_>) -> bool {
-    suppressions.is_file_suppressed(import.file_id, IssueKind::PackageCycle)
-        || suppressions.is_suppressed(import.file_id, import.line, IssueKind::PackageCycle)
+    suppressions.is_file_suppressed(import.file_id, Rule::PackageCycle)
+        || suppressions.is_suppressed(import.file_id, import.line, Rule::PackageCycle)
 }
 
 /// Workspace packages ordered by the string order of their labels, with a

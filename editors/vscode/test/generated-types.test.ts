@@ -17,13 +17,12 @@ import type {
   CheckSchemaVersion,
   CombinedOutput,
   CombinedSchemaVersion,
-  DupesSchemaVersion,
-  DupesOutput,
+  DuplicationSchemaVersion,
+  DuplicationOutput,
   FeatureFlagsSchemaVersion,
   HealthSchemaVersion,
   HealthOutput,
-  IssueAction,
-  SchemaVersion,
+  FindingAction,
   TypeAwareStatusSchemaVersion,
   UnusedFileFinding,
 } from "../src/generated/output-contract.js";
@@ -57,13 +56,10 @@ describe("generated/output-contract.d.ts", () => {
    * extension accept an envelope it cannot read.
    */
   it("keeps each envelope independently and narrowly versioned", () => {
-    expectTypeOf<SchemaVersion>().toEqualTypeOf<CheckSchemaVersion>();
-
-    expectTypeOf<IsNarrowNumber<SchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<AuditSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<CheckSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<CombinedSchemaVersion>>().toEqualTypeOf<true>();
-    expectTypeOf<IsNarrowNumber<DupesSchemaVersion>>().toEqualTypeOf<true>();
+    expectTypeOf<IsNarrowNumber<DuplicationSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<FeatureFlagsSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<HealthSchemaVersion>>().toEqualTypeOf<true>();
     expectTypeOf<IsNarrowNumber<TypeAwareStatusSchemaVersion>>().toEqualTypeOf<true>();
@@ -89,13 +85,13 @@ describe("generated/output-contract.d.ts", () => {
         skipLocal: true,
         threshold: 8,
       },
-      issueTypes: {
-        "unused-exports": false,
+      rules: {
+        "unused-export": false,
       },
       production: true,
     };
 
-    expect(sample.issueTypes["unused-exports"]).toBe(false);
+    expect(sample.rules["unused-export"]).toBe(false);
     expect(sample.mutedCategories).toBeUndefined();
   });
 
@@ -110,42 +106,34 @@ describe("generated/output-contract.d.ts", () => {
     expect(sample.mutedCategories).toEqual(["code-duplication"]);
   });
 
-  it("exposes CombinedOutput with optional check/dupes/health branches", () => {
+  it("exposes CombinedOutput with optional dead_code/duplication/health branches", () => {
     const sample: CombinedOutput = {
+      protocol_version: 1,
+      exit_code: 0,
+      type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CombinedSchemaVersion>(),
+      summary: { by_rule: {}, total_findings: 0 },
       version: "0.0.0-test",
       elapsed_ms: 0,
     };
-    expect(sample.check).toBeUndefined();
-    expect(sample.dupes).toBeUndefined();
+    expect(sample.dead_code).toBeUndefined();
+    expect(sample.duplication).toBeUndefined();
     expect(sample.health).toBeUndefined();
   });
 
-  it("requires the schema_version / version / elapsed_ms / total_issues envelope on CheckOutput", () => {
+  it("requires the schema_version / version / elapsed_ms / total_findings envelope on CheckOutput", () => {
     const sample: CheckOutput = {
+      protocol_version: 1,
+      exit_code: 0,
+      type_aware: { enabled: false, version: null },
       schema_version: schemaVersion<CheckSchemaVersion>(),
       version: "0.0.0-test",
       elapsed_ms: 0,
-      total_issues: 0,
-      unused_files: [],
-      unused_exports: [],
-      unused_types: [],
-      private_type_leaks: [],
-      unused_dependencies: [],
-      unused_dev_dependencies: [],
-      unused_optional_dependencies: [],
-      unused_enum_members: [],
-      unused_class_members: [],
-      unresolved_imports: [],
-      unlisted_dependencies: [],
-      duplicate_exports: [],
-      type_only_dependencies: [],
-      test_only_dependencies: [],
-      circular_dependencies: [],
-      boundary_violations: [],
-      stale_suppressions: [],
+      total_findings: 0,
+      findings: [],
       summary: {
-        total_issues: 0,
+        by_rule: {},
+        total_findings: 0,
         unused_files: 0,
         unused_exports: 0,
         unused_types: 0,
@@ -170,17 +158,17 @@ describe("generated/output-contract.d.ts", () => {
         misconfigured_dependency_overrides: 0,
       },
     };
-    expect(sample.total_issues).toBe(0);
+    expect(sample.total_findings).toBe(0);
   });
 
-  it("describes DupesOutput and HealthOutput as object shapes", () => {
-    const dupes: Partial<DupesOutput> = {};
+  it("describes DuplicationOutput and HealthOutput as object shapes", () => {
+    const duplication: Partial<DuplicationOutput> = {};
     const health: Partial<HealthOutput> = {};
-    expect(dupes).toEqual({});
+    expect(duplication).toEqual({});
     expect(health).toEqual({});
   });
 
-  it("ties UnusedFileFinding.actions[] to the IssueAction discriminated union", () => {
+  it("ties UnusedFileFinding.actions[] to the FindingAction discriminated union", () => {
     const sample: UnusedFileFinding = {
       path: "src/foo.ts",
       actions: [
@@ -198,7 +186,7 @@ describe("generated/output-contract.d.ts", () => {
       ],
     };
     expect(sample.actions).toHaveLength(2);
-    const first: IssueAction = sample.actions[0]!;
+    const first: FindingAction = sample.actions[0]!;
     expect(first.type).toBe("delete-file");
   });
 
@@ -226,17 +214,21 @@ describe("generated/output-contract.d.ts", () => {
       },
     };
     const sample: SecurityOutput = {
-      schema_version: "3",
+      schema_version: 1,
+      protocol_version: 1,
+      exit_code: 0,
+      type_aware: { enabled: false, version: null },
       version: "test",
       elapsed_ms: 0,
       config: {
         rules: {
-          security_client_server_leak: { configured: "off", effective: "warn" },
-          security_sink: { configured: "off", effective: "warn" },
+          "client-server-leak": { configured: null, effective: "warn", opt_in: false },
+          "hardcoded-secret": { configured: null, effective: "off", opt_in: true },
         },
-        categories_include: null,
-        categories_exclude: null,
+        candidates: [],
       },
+      summary: { by_rule: {}, total_findings: 1 },
+      findings: [],
       security_findings: [finding],
       unresolved_edge_files: 0,
       unresolved_callee_sites: 0,

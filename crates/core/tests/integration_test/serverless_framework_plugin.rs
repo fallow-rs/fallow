@@ -82,7 +82,9 @@ fn serverless_handler_exports_are_credited_under_include_entry_exports() {
     // checked.
     let root = fixture_path("serverless-framework-plugin");
     let mut config = create_config(root.clone());
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_exports: Vec<(String, String)> = results

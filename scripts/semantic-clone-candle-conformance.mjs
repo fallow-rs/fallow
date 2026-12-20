@@ -9,7 +9,7 @@ import { loadManifest } from "./semantic-clone-conformance.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_MANIFEST = resolve(REPO_ROOT, "tests/semantic-clone-corpus/manifest.json");
-const DEFAULT_PROTOCOL_MANIFEST = resolve(REPO_ROOT, "crates/api/similar-code-protocol.json");
+const DEFAULT_PROTOCOL_MANIFEST = resolve(REPO_ROOT, "crates/similar/similar-code-protocol.json");
 const DEFAULT_BASELINE = resolve(
   REPO_ROOT,
   "tests/semantic-clone-corpus/evidence/jina-v2-code-f32-candle.json",

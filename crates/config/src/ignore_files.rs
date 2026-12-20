@@ -67,6 +67,10 @@ impl Refusal {
 /// that the file is safe to read. A link target must be inside `scope` when
 /// `scope` is set.
 fn check(path: &Path, scope: Option<&Path>) -> Result<bool, Refusal> {
+    check_with_scope(path, || scope.map(Path::to_path_buf))
+}
+
+fn check_with_scope(path: &Path, scope: impl FnOnce() -> Option<PathBuf>) -> Result<bool, Refusal> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if is_absent(&error) => return Ok(false),
@@ -82,7 +86,9 @@ fn check(path: &Path, scope: Option<&Path>) -> Result<bool, Refusal> {
                 _ => Err(Refusal::NoMetadata),
             };
         };
-        if scope.is_some_and(|scope| !target.starts_with(scope)) {
+        if let Some(scope) = scope()
+            && !target.starts_with(&scope)
+        {
             return Err(Refusal::TargetOutsideProject);
         }
         std::fs::metadata(&target).map_err(|_| Refusal::NoMetadata)?
@@ -134,9 +140,10 @@ fn warn_skipped(path: &Path, refusal: Refusal, consequence: &str) {
 /// scope that a walk from `root` uses. A skipped file gets one warning.
 #[must_use]
 pub fn readable_ignore_file(path: &Path, root: &Path) -> bool {
-    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let scope = project_scope(&canonical_root);
-    match check(path, Some(&scope)) {
+    match check_with_scope(path, || {
+        let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        Some(project_scope(&canonical_root))
+    }) {
         Ok(exists) => exists,
         Err(refusal) => {
             warn_skipped(path, refusal, "its rules do not apply");
@@ -381,6 +388,14 @@ where
             if !is_dir && !filter(entry) {
                 return false;
             }
+            if let Some(rules) = &parent_rules
+                && rules.ignores(entry.path(), is_dir)
+            {
+                return false;
+            }
+            if is_dir && !filter(entry) {
+                return false;
+            }
             if entry.depth() > 0
                 && is_dir
                 && let Some((path, refusal, _)) = reads.first_refusal(entry.path(), Some(&scope))
@@ -388,12 +403,7 @@ where
                 warn_skipped(&path, refusal, "the walk skips its directory");
                 return false;
             }
-            if let Some(rules) = &parent_rules
-                && rules.ignores(entry.path(), is_dir)
-            {
-                return false;
-            }
-            !is_dir || filter(entry)
+            true
         });
     builder
 }

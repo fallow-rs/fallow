@@ -120,7 +120,7 @@ describe("bun-test adapter with a project preload that imports a source file", {
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   afterEach(async () => {
     await request({ type: "shutdown" }).catch(() => {});
@@ -408,7 +408,7 @@ describe("bun-test adapter with a top-level preload that imports a source file",
   let project;
   let companion;
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
 
   afterEach(async () => {
     await request({ type: "shutdown" }).catch(() => {});

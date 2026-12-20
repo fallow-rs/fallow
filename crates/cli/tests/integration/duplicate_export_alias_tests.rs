@@ -4,7 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow};
+use crate::common::run_fallow;
 
 const FIXTURE: &str = "duplicate-export-aliases";
 
@@ -24,7 +24,7 @@ fn json_reports_aliases_and_honors_ignore_exports() {
         FIXTURE,
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let paths = reported_paths(&json);
 
     assert!(paths.contains(&"src/worker.ts".to_string()), "{paths:?}");
@@ -73,11 +73,11 @@ fn warn_default_keeps_exit_code_zero_and_filter_flag_limits_output() {
             "json",
             "--quiet",
             "--no-cache",
-            "--duplicate-export-aliases",
+            "--only-rules=duplicate-export-alias",
         ],
     );
     assert_eq!(output.code, 0, "a warn finding does not fail the run");
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(json["unused_exports"].as_array().is_none_or(Vec::is_empty));
     assert!(!reported_paths(&json).is_empty());
 }
@@ -93,7 +93,7 @@ fn rule_off_in_config_removes_findings() {
     }
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "duplicate-export-aliases": "off" } }"#,
+        r#"{ "rules": { "duplicate-export-alias": "off" } }"#,
     )
     .unwrap();
     let output = crate::common::run_fallow_in_root(
@@ -101,7 +101,7 @@ fn rule_off_in_config_removes_findings() {
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json["duplicate_export_aliases"]
             .as_array()

@@ -29,7 +29,7 @@ const startProject = async (packageName) => {
   writeFileSync(join(fixture.runDir, target), INSTRUMENTED_FLAG);
   const companion = startCompanion();
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const ready = await request({
     type: "init",
     root: fixture.root,

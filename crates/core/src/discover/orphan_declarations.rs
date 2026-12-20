@@ -130,7 +130,7 @@ pub fn find_declaration_seeding(
 fn is_plain_module_declaration(module: &ModuleInfo) -> bool {
     !module.declaration_scope.has_global_declarations()
         && module.parse_error_count == 0
-        && !module.parse_panicked
+        && !module.parse_panicked()
 }
 
 /// A non-declaration TypeScript path that TypeScript can read as a global
@@ -148,8 +148,8 @@ fn is_ambient_script_ts_path(path: &Path) -> bool {
 fn is_clean_ambient_script(module: &ModuleInfo) -> bool {
     module.declaration_scope.is_ambient_script()
         && module.parse_error_count == 0
-        && !module.parse_panicked
-        && !module.parse_nesting_too_deep
+        && !module.parse_panicked()
+        && !module.parse_nesting_too_deep()
 }
 
 /// Extensions TypeScript tries in order for an extensionless
@@ -821,6 +821,9 @@ mod tests {
             files.push(file.clone());
             modules.push(info.clone());
         }
+        // Another test can hold a listing scope open. Each call here is one
+        // analysis, so it reads the files that the test wrote before it.
+        let _scope = crate::discover::project_read::ListingScope::open();
         find_declaration_seeding(root, &files, &modules)
             .seeded_ambient_scripts
             .contains(&FileId(0))

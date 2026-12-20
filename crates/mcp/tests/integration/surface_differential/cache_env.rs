@@ -102,7 +102,7 @@ fn analyze(surface: Surface, root: &Path, cwd: &Path, env: Env<'_>) {
             );
         }
         Surface::Mcp => {
-            Mcp::start(cwd, env).call("analyze", root, &json!({}));
+            Mcp::start(cwd, env).call("analyze", root, &json!({"kind":"dead-code", }));
         }
         Surface::Lsp => {
             surfaces::lsp(root, "src/index.ts", cwd, env);
@@ -119,25 +119,31 @@ fn analyze(surface: Surface, root: &Path, cwd: &Path, env: Env<'_>) {
                 ])
                 .current_dir(cwd)
                 .output()
-                .expect("run the fallow_api child");
+                .expect("run the fallow_engine child");
             assert!(
                 output.status.success(),
-                "the fallow_api child failed: {}",
+                "the fallow_engine child failed: {}",
                 String::from_utf8_lossy(&output.stdout)
             );
             assert!(
                 String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "the fallow_api child ran no test"
+                "the fallow_engine child ran no test"
             );
         }
         Surface::Node => {
             let addon = surfaces::node_addon().expect("Node bindings");
-            surfaces::node(&addon, "detectDeadCode", &json!({ "root": root }), cwd, env);
+            surfaces::node(
+                &addon,
+                "analyze",
+                &json!({ "kind": "dead-code", "root": root }),
+                cwd,
+                env,
+            );
         }
     }
 }
 
-/// The child process of the `fallow_api` surface: one dead-code run with the
+/// The child process of the `fallow_engine` surface: one dead-code run with the
 /// cache on, as the Node bindings run it, in a process with the environment
 /// of the parent.
 #[test]
@@ -146,14 +152,14 @@ fn api_child() {
     let Some(root) = std::env::var_os(API_CHILD_ROOT_ENV) else {
         return;
     };
-    let options = fallow_api::DeadCodeOptions {
-        analysis: fallow_api::AnalysisOptions {
+    let options = fallow_engine::programmatic::DeadCodeOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(PathBuf::from(root)),
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
-        ..fallow_api::DeadCodeOptions::default()
+        ..fallow_engine::programmatic::DeadCodeOptions::default()
     };
-    if let Err(error) = fallow_api::run_dead_code(&options) {
+    if let Err(error) = fallow_engine::programmatic::run_dead_code(&options) {
         panic!("run_dead_code failed: {}", error.message);
     }
 }

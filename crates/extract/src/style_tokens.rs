@@ -130,13 +130,15 @@ impl Context {
     /// The context inside `block`.
     fn enter(self, block: Block) -> Self {
         Self {
-            colors: self.colors + usize::from(block.color),
+            colors: self.colors + usize::from(block.flags.contains(BlockFlags::COLOR)),
             math: self.math + block.math_levels,
-            hue: self.hue || block.hue,
-            in_math: (self.in_math || block.is_math()) && !block.color,
+            hue: self.hue || block.flags.contains(BlockFlags::HUE),
+            in_math: (self.in_math || block.is_math()) && !block.flags.contains(BlockFlags::COLOR),
             // A legacy `rgb(10%, 10%, ...)` reads each channel after a
             // percentage as a bare percentage.
-            number_allowed: self.number_allowed && !block.rules && !block.legacy_rgb,
+            number_allowed: self.number_allowed
+                && !block.flags.contains(BlockFlags::RULES)
+                && !block.flags.contains(BlockFlags::LEGACY_RGB),
         }
     }
 
@@ -145,32 +147,40 @@ impl Context {
     }
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`Block`].
+    struct BlockFlags {
+        COLOR,
+        HUE,
+        LEGACY_RGB,
+        /// Whether the block is a `{}` rule block, which holds declarations.
+        RULES,
+    }
+}
+
 /// A function or a bracket that opens a nested block.
 #[derive(Clone, Copy)]
 struct Block {
-    color: bool,
-    hue: bool,
+    flags: BlockFlags,
     /// The levels that the block adds to the math nesting, 0 for a block that
     /// is not a math function.
     math_levels: usize,
-    legacy_rgb: bool,
-    /// Whether the block is a `{}` rule block, which holds declarations.
-    rules: bool,
 }
 
 impl Block {
     fn of(token: &Token<'_>) -> Option<Self> {
         match token {
             Token::Function(name) => Some(Self {
-                color: is_one_of(name, COLOR_FUNCTIONS),
-                hue: is_one_of(name, HUE_COLOR_FUNCTIONS),
+                flags: fallow_types::flag_set!(BlockFlags {
+                    COLOR: is_one_of(name, COLOR_FUNCTIONS),
+                    HUE: is_one_of(name, HUE_COLOR_FUNCTIONS),
+                    LEGACY_RGB: is_one_of(name, &["rgb", "rgba"]),
+                }),
                 math_levels: if name.eq_ignore_ascii_case("atan2") {
                     ATAN2_LEVELS
                 } else {
                     usize::from(is_one_of(name, MATH_FUNCTIONS))
                 },
-                legacy_rgb: is_one_of(name, &["rgb", "rgba"]),
-                rules: false,
             }),
             Token::ParenthesisBlock | Token::SquareBracketBlock => Some(Self::bracket(false)),
             Token::CurlyBracketBlock => Some(Self::bracket(true)),
@@ -180,11 +190,8 @@ impl Block {
 
     const fn bracket(rules: bool) -> Self {
         Self {
-            color: false,
-            hue: false,
+            flags: BlockFlags::empty().with_value(BlockFlags::RULES, rules),
             math_levels: 0,
-            legacy_rgb: false,
-            rules,
         }
     }
 
@@ -222,8 +229,10 @@ fn walk<'i>(
         if inner.exceeds_caps() {
             return Err(parser.new_custom_error(()));
         }
-        parser.parse_nested_block(|nested| walk(nested, inner, block.rules))?;
-        if block.rules {
+        parser.parse_nested_block(|nested| {
+            walk(nested, inner, block.flags.contains(BlockFlags::RULES))
+        })?;
+        if block.flags.contains(BlockFlags::RULES) {
             context.number_allowed = false;
         }
         if block.is_math() && !context.in_math {

@@ -1,12 +1,156 @@
 # fallow GitHub Action
 
-The action runs fallow in GitHub Actions and can publish job summaries, workflow annotations, sticky PR comments, inline review comments, and SARIF.
+Use `fallow-rs/fallow@v4` with fallow 4. The `version` input defaults to `^4`.
+A project dependency does not select the CLI version. To keep fallow 3, use
+`fallow-rs/fallow@v3`.
 
-SARIF upload uses GitHub Code Scanning. Code Scanning is available for public repositories (free, no GitHub Advanced Security needed) and for private or internal repositories with GitHub Advanced Security enabled. On a public repository the action always attempts the upload (the first upload initializes Code Scanning); on a private or internal repository without Advanced Security it warns and skips, and the job summary and primary fallow output still run.
+Use `only-analyses` and `skip-analyses` for analyses. Use `only-rules` and
+`skip-rules` for rule codes or groups. For example, use `unused-export` for
+one rule and `cycles` for the cycle group. The CLI checks each list.
+Replace `command: dupes` with `command: duplication`. Use `duplication`
+in analysis lists and in the config.
+
+Replace `command: check` with `command: dead-code`. For `circular-deps`, use
+`command: architecture` and `only-rules: cycles`. To run both checks, use
+two steps or a combined run. Replace the three baseline inputs with
+`baseline` and supply one v4 container. Remove references to the
+`baseline-saved-by` and `baseline-unrecognised` outputs. The report no
+longer includes these values.
+
+Set `report-only: true` to publish findings without enforcing analysis gates.
+Replace `steps.fallow.outputs.issues` with `steps.fallow.outputs.findings`
+if the step ID is `fallow`. The output reads `summary.total_findings`,
+which replaces `summary.total_issues`. It includes warnings. A fix plan
+lists edits in `fixes` and reports zero findings.
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0
+- uses: fallow-rs/fallow@v4
+  id: fallow
+  with:
+    command: audit
+    report-only: true
+```
+
+## Select a run
+
+Leave `command` empty for a combined run. For a single command, use
+`dead-code`, `architecture`, `duplication`, `health`, `security`, `audit` or `fix`.
+Set `root` to the project directory and `config` to the configuration file.
+Use `args` for extra CLI flags.
+See [action.yml](../action.yml) for each input, default and output.
+
+For `dead-code` or `architecture`, set only one of `only-rules` and
+`skip-rules`. Separate names with commas. For example, set
+`only-rules: cycles,policy-violation` with `command: architecture`.
+For a combined run or audit, use `only-analyses` or `skip-analyses`.
+
+The `fix` command only previews changes. Keep `dry-run: true`. The Action
+exits with code 2 if you set `dry-run: false` or request approval in `args`.
+Save the JSON report from the `results` output. Review the edits, then run
+`fallow fix --plan <FILE>` separately on the same revision with the same
+scope and policy options.
+
+Use `changed-since` to select a base ref. The Action saves paths relative to
+the project root. If `fallow report --changed-files` fails, publication of
+the scoped summary or annotations stops with exit code 2.
+
+## Results and gates
+
+The Action and the GitLab template require report protocol 1. They read the analysis result
+from `exit_code` at the root of the report. An incomplete required comparison
+still fails with exit code 2 in report-only mode. A removed option with a
+nonempty value, including `false` or `0`, also stops the job with exit code 2.
+Remove each old setting after you set its replacement.
+
+The fingerprint of a finding stays the same. A v4 job matches only
+`fallow-fingerprint:v4:` markers. It can post a comment once more for a
+finding that has only a v3 thread. Close old threads manually.
+
+Use `results` for the JSON path. Read `findings[].severity` on individual
+findings. A combined run and an audit put the findings in their sections.
+Set `findings-gate: false` to keep only explicit gates active. The default
+is `true`. Clone groups use the same severity as the CLI. Set
+`rules.code-duplication` to `error` to fail on a clone group. Set
+`fail-on-findings: true` to pass `--fail-on-findings` and promote all
+warnings. The default is `false`.
+
+Set `rules.code-duplication` to `off` to hide clone findings and skip
+the findings gate and any configured duplication threshold gate.
+Audit uses `introduced-clone-group` for its verdict. The setting does
+not change audit, the health score or `--trace`. Use `duplication.ignore`
+to exclude files from detection.
+
+For `command: audit`, `fail-on-findings: true` fails the verdict on counted
+warnings. Each finding keeps its severity. With `fail-on-findings: false`,
+the Action passes no flag, so `audit.failOnFindings: true` in the config
+still applies.
+Keep `findings-gate: true` with `fail-on-findings: true`. The `min-severity`
+gate stays active with `findings-gate: false`. Set
+`fail-on-empty-analysis: true` to check for a run that analyzed no source
+files. The CLI reports this gate as `empty-analysis`. Use
+`fail-on-stale-baseline: true` to check the selected baseline sections.
+The `gates-failed` output lists failed gates even in report-only mode.
+
+For `command: health`, set `min-score` to check the health score. Set
+`min-severity` to check complexity findings that have a rule set to `error`.
+If you set both inputs, either gate can fail the job. With either input,
+the Action includes complexity findings even when you select a section
+such as `score: true`.
+
+The `coverage-gaps` rule applies to the health command and the combined run.
+If the rule is set to `error`, the gate fails when no test reaches a file
+or export. Run `fallow health --coverage-gaps` to find the gaps.
+
+## Removed inputs
+
+| Removed Action input | Replacement |
+|---|---|
+| `issue-types` | `only-rules`. Use `boundaries` for boundary checks and `policy-violation` for policy. |
+| `only` | `only-analyses` |
+| `skip` | `skip-analyses` |
+| `fail-on-issues` | `findings-gate` |
+| `dupes-mode` | `duplication.mode` in `.fallowrc` |
+| `min-tokens` | `duplication.minTokens` in `.fallowrc` |
+| `min-lines` | `duplication.minLines` in `.fallowrc` |
+| `threshold` | `duplication.threshold` in `.fallowrc` |
+| `skip-local` | `duplication.skipLocal` in `.fallowrc` |
+| `cross-language` | `duplication.crossLanguage` in `.fallowrc` |
+| `ignore-imports` | `duplication.ignoreImports` in `.fallowrc` |
+| `max-cyclomatic` | `health.maxCyclomatic` in `.fallowrc` |
+| `max-cognitive` | `health.maxCognitive` in `.fallowrc` |
+| `max-crap` | `health.maxCrap` in `.fallowrc` |
+| `max-file-lines` | `health.maxFileLines` in `.fallowrc` |
+| `top` | `--top` in `args` |
+| `sort` | `--sort` in `args` |
+| `file-scores` | `--file-scores` in `args` |
+| `hotspots` | `--hotspots` in `args` |
+| `targets` | `--targets` in `args` |
+| `complexity` | `--complexity` in `args` |
+| `since` | `--since` in `args` |
+| `min-commits` | `--min-commits` in `args` |
+| `min-invocations-hot` | `--min-invocations-hot` in `args` |
+| `min-observation-volume` | `--min-observation-volume` in `args` |
+| `low-traffic-threshold` | `--low-traffic-threshold` in `args` |
+| `production-dead-code` | `production.deadCode` in `.fallowrc` |
+| `dead-code-baseline` | `baseline` |
+| `production-health` | `production.health` in `.fallowrc` |
+| `health-baseline` | `baseline` |
+| `production-dupes` | `production.duplication` in `.fallowrc` |
+| `dupes-baseline` | `baseline` |
+| `include-entry-exports` | `includeEntryExports` in `.fallowrc` |
+| `type-aware-projects` | `typeAware.projects` in `.fallowrc` |
+| `type-aware-require` | `typeAware.require` in `.fallowrc` |
+
+## Publish results
+
+SARIF upload uses GitHub Code Scanning. Code Scanning is available for public repositories (free, no GitHub Advanced Security needed) and for private or internal repositories with GitHub Advanced Security enabled. On a public repository the action always attempts the upload (the first upload initializes Code Scanning). on a private or internal repository without Advanced Security it warns and skips, and the job summary and primary fallow output still run.
 
 The upload requires the job to grant `permissions: security-events: write`. Without it, `github/codeql-action/upload-sarif` fails the step. On public repositories, a missing permission fails the job. Add the permission alongside `sarif: true`.
 
-Inline review comments target the current PR file state (`side: RIGHT`). Findings on deleted lines are not modeled yet; fallow's diagnostics are current-state oriented in normal use.
+Inline review comments target the current PR file state (`side: RIGHT`). Findings on deleted lines are not modeled yet. fallow's diagnostics are current-state oriented in normal use.
 
 Sticky PR comments are posted through `fallow ci post-pr-comment`, so lookup, retry, create/update, and clean-run skip policy live in Rust instead of the shell wrapper.
 
@@ -18,136 +162,9 @@ GitHub Check Runs are posted from the typed PR decision sidecar by a dedicated `
 - `true`: posts a `Fallow` Check Run independently of `comment` on `pull_request`, `merge_group`, `push`, `schedule`, and `workflow_dispatch` events (skipped for `command: fix` and `command: security`). `pull_request_target` is excluded.
 - `false`: disables Check Run publication even when `comment: true`.
 
-Grant `permissions: checks: write` to publish the native Check Run; without that permission (including read-only `GITHUB_TOKEN` on fork PRs) the step warns and exits 0. On public repositories with fork PRs, make the workflow job itself the required branch-protection check rather than the API-posted Check Run. The render step also writes `fallow-pr-details.json` as a CI artifact for full finding drilldown.
+Grant `permissions: checks: write` to publish the native Check Run. without that permission (including read-only `GITHUB_TOKEN` on fork PRs) the step warns and exits 0. On public repositories with fork PRs, make the workflow job itself the required branch-protection check rather than the API-posted Check Run. The render step also writes `fallow-pr-details.json` as a CI artifact for full finding drilldown.
 
 Set `comment-layout: gate-only` to use the native Check Run for the full result and keep the PR timeline compact.
-
-On `pull_request`, `pull_request_target`, and `merge_group` events, `auto-changed-since: true` (default) resolves the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) automatically when `changed-since` is unset.
-
-### Baselines
-
-A run that loads a baseline reports how much of that baseline still matches. The baseline comes from the `baseline` input, or from the `baselines` section of the fallow config when the input is empty. The action reads that section with `fallow config`. For stale entries, the action emits a `::warning::` and repeats it in the job summary. The warning remains visible with `--quiet`.
-
-A run scoped to changed files cannot judge a whole-project baseline. Entries outside the analyzed files would appear unmatched. On a pull request, the action re-reads the baseline over the whole project before reporting its staleness, even when the stale-baseline gate is off. The re-read keeps `production: true`, so a dead-code baseline saved with `--production` is judged in that mode.
-
-The re-read removes narrowing and writing flags. It writes no baseline, snapshot, or SARIF, and its findings do not feed comments, annotations, or summaries. The step log reports the re-read and its wall time.
-
-Set `fail-on-stale-baseline: true` to fail the job on a stale baseline. This gate is independent of `fail-on-issues`, so it can fail even when a clean project has no remaining issues. The gate reads `baseline_staleness.gate_trips` from the analysis output. It does not use the CLI exit code.
-
-The action can still be unable to judge the baseline with `production: true`, `workspace`, `changed-workspaces`, or a positional path in `args`. It emits a `::warning::` when the gate was requested, or a `::notice::` otherwise.
-
-If the installed fallow predates this feature or a command reports no staleness, the action warns without failing on the stale-baseline gate. Other gates can still fail the job. Invalid input combinations exit 2 before analysis: the gate without a baseline input or a `baselines` config key for the command (on the combined run, `health-baseline`, `dupes-baseline` or the `health` or `dupes` key is enough), or the gate with `command: fix` or `command: security`. When `fallow config` fails, the gate without a baseline input also exits 2, and the error gives the cause. An older fallow that rejects the `baselines` key fails this way.
-
-On the combined run (empty `command`), `baseline` holds the dead-code baseline only. Pass the health baseline with `health-baseline` and the duplication baseline with `dupes-baseline`. Create them with `fallow health --save-baseline` and `fallow dupes --save-baseline`. The action reports and gates each of these baselines in the same way as `baseline`, and names the file in each step log line. A `--health-baseline` or `--dupes-baseline` flag in `args` counts as well. The job summary and the `baseline-*` outputs describe the `baseline` input only.
-
-Do not point `baseline` and `save-baseline` at the same file. The run saves before it compares, so it replaces the reference baseline and cannot report stale entries. The action warns about this configuration.
-
-On a pull request, the `baseline-*` outputs and job-summary line describe the whole-project re-read. As a result, `baseline-change-scoped` is `false` even when the primary analysis is scoped to changed files.
-
-The PR comment and inline review do not include the stale-baseline warning yet.
-
-### Gates
-
-Each enabled gate reports its result in the analysis output. The action reads
-that result and discards the CLI exit code when stdout parses as JSON. A gate
-fails the job when its input is enabled, the CLI reports `fail`, and the result
-is marked as enforced.
-
-| Gate | Input that owns it |
-|---|---|
-| `regression` | `fail-on-regression` |
-| `duplication-threshold` | `threshold` |
-| `health-min-score` | `min-score` |
-| `health-min-severity` | `min-severity` |
-| `security` | `security-gate` |
-| `stale-baseline` | `fail-on-stale-baseline` |
-| `type-aware-require` | `type-aware-require` |
-| `parse-error` | none: the entry exists only when `failOnParseError` in config or `--fail-on-parse-error` in `args` armed it, so an enforced failure always fails the job |
-| `guardrail-weakening` | none: the entry exists only when `audit.failOnWeakening` in config or `--fail-on-weakening` in `args` armed it, so an enforced failure always fails the job |
-| `error-severity-findings` | none: it is the CLI's own severity rule, reported in the outputs and never in the log |
-| `audit-verdict` | `fail-on-issues`, through the count gate |
-
-Each is independent of `fail-on-issues`, which keeps its own job: it gates on
-the issue count and nothing else. `command: audit` is the exception and still
-gates on its verdict through `fail-on-issues`, so an audit job with
-`fail-on-issues: false` stays a reporting configuration.
-
-For dead code, the count follows rule severity, the same as the CLI exit code.
-On `dead-code`, `check`, `architecture` and the dead-code part of the combined
-run, the action counts only the findings whose rule is `error`. It reads that
-number from `gate_outcomes["error-severity-findings"].observed`. A finding
-whose rule is `warn` stays in the `issues` output and in a `::warning::`, and
-does not fail the job. Fallow 3.29.0 to 3.31.x publish the entry without
-`observed`. There a `pass` status counts as 0, and a `fail` status lets every
-finding count. A fallow older than 3.29.0 publishes no such entry, so there
-every finding counts.
-
-An audit that compared no changed file prints a `::warning::`, because its
-`pass` verdict checked nothing. This occurs on a push to the default branch:
-the run has no pull request base, and the CLI compares HEAD with itself. Run
-the audit on `pull_request` events, or set `changed-since` to the ref to
-compare with.
-
-A gate that concluded `fail` without its input being set produces a
-`::warning::` and never fails the job, so a flag passed through `args:` cannot
-override `fail-on-issues: false`. A gate that stood down without judging the run
-produces a `::warning::` when its input asked for it and a `::notice::`
-otherwise. Each failing gate prints its own `::error::`. The step exits after
-writing outputs and artifacts, so comments, annotations, and summaries still
-run. The security gate keeps its documented exit 8 and outranks the generic 1.
-
-The outputs `gates-failed`, `gates-warned`, `gates-skipped` and `gates-passed`
-contain comma-separated gate names. A downstream step can report a result
-without failing the job.
-
-The CLI reports the default rule of the command (`error-severity-findings`,
-`health-findings`, `audit-verdict`) on every run. A run with findings therefore
-names that rule in `gates-failed`, also when `fail-on-issues: false` keeps the
-job green. To act on one gate, read its name in these outputs. Do not treat a
-non-empty `gates-failed` as a failed job.
-
-`min-score` and `min-severity` apply to `command: health` only and are rejected
-with exit 2 elsewhere. `--min-score` implies `--score`, which is a section
-selector, so the action adds `--complexity` unless you selected a health section
-yourself; without that the annotations, the SARIF upload and the pull-request
-comment would all render empty. `target_thresholds` and `hotspot_summary` are
-not restored by that. When `min-score` is set the CLI turns its own findings
-rule off, and the action follows: the `fail-on-issues` count gate stands down
-for that run, so the score is the only thing that decides it. That is what
-`--min-score` means by "complexity findings become informational".
-
-By default, combined mode (no `command`) leaves the duplication threshold
-unenforced and reports that in the analysis output. The action warns about an
-unenforced duplication gate without failing on that gate. Other gates can still
-fail the job. Passing `--fail-on-issues` through `args:` can enforce the combined
-threshold; the action fails on it only when its `fail-on-issues` input is true.
-Use `command: dupes` to enforce the threshold directly.
-
-On a fallow older than 3.27.0 the envelope carries no gate verdicts. The action
-falls back to the fields those releases already published for `regression`,
-`security`, `stale-baseline` and `type-aware-require`, and fails open with one
-warning for `threshold`, `min-score` and `min-severity`, which had no field to
-read. That warning appears only when the matching input is set.
-
-### Degraded and empty analysis
-
-A run whose findings were computed over less than the whole project reports one
-`::warning::` listing the diagnostic kinds and their counts, and sets the
-`analysis-degraded` output, read from the envelope root or, on `audit`, from its
-`dead_code` section. A run that analyzed no source files gets a separate warning
-because its clean result has no analysis evidence. It passes by default. Set
-`fail-on-empty-analysis: true` to fail instead.
-
-### Requests the run could not apply
-
-A run asked to narrow its report (`changed-since`, or a supplied diff) and
-unable to, widens instead of failing, and the report that follows is complete
-and covers more than was asked for. That is reported once as a `::warning::` and
-published as the `requests-unapplied` output, so a workflow can branch on it
-rather than trusting a scoped review that was never scoped. Only requests that
-narrow the report are listed. A request that writes a file beside the report,
-such as the SARIF document, changes nothing about the report's scope, and a
-failure there is reported by the SARIF warning instead.
 
 ### Annotation lifetime
 
@@ -170,7 +187,7 @@ permissions:
   contents: read
   pull-requests: write
 steps:
-  - uses: fallow-rs/fallow@v3
+  - uses: fallow-rs/fallow@v4
     with:
       review-comments: true
       check-run: false
@@ -180,29 +197,15 @@ steps:
 - `check-run: false` is necessary when `comment: true` is set and the job has `checks: write`. The Fallow check run otherwise holds its own annotations.
 - A pull request from a fork normally has a read-only token, so the action cannot post review comments there. It prints a warning and writes no annotations instead.
 
-### Upgrading from an earlier action
-
-The inline `Check threshold` step moved into the analyze step. Its gates are
-independent of `fail-on-issues`. Update workflows that referenced the old step
-through `continue-on-error` or `steps.*.outcome`. The result is now on the
-analyze step, and `gates-failed` lists the failed gates.
-
-One stale baseline now produces two lines: the action's own advisory, from the
-unscoped re-read it performs on a pull request, and the neutral gate line
-`fallow report` renders into the summary and the comment from the primary
-envelope. They describe different runs, which is why both exist: the advisory
-judges the whole project, and the gate line reports what the scoped run
-concluded, which on a pull request is that it stood down.
-
-### Mutation testing
+## Mutation testing
 
 Set `mutation: true` to run `fallow mutation` before the analysis. The step runs the tests of the project, so install the dependencies in an earlier step. The default scope is the lines that the PR adds, with a time budget of `10m`.
 
-The step `Resolve change scope` runs first. It writes one diff to `$RUNNER_TEMP/fallow-scope/`, and the mutation run, the analysis, the comment and the review all read it. Only this step gets `GH_TOKEN`; the mutation step gets no token. A PR with `auto-changed-since: false` and no `changed-since` still gets the PR diff, so the comment, the review and the `changed` mutation scope use the lines of the PR.
+The step `Resolve change scope` runs first. It writes one diff to `$RUNNER_TEMP/fallow-scope/`, and the mutation run, the analysis, the comment and the review all read it. Only this step gets `GH_TOKEN`. the mutation step gets no token. A PR with `auto-changed-since: false` and no `changed-since` still gets the PR diff, so the comment, the review and the `changed` mutation scope use the lines of the PR.
 
 The comment, the review, the annotations and the job summary render the result with `fallow report --mutation-report`. The comment and the job summary get one "Mutation testing" section. Survived mutants on the changed lines are findings with the rule `fallow/mutation-survived`: rows in the **Tests** table, inline review comments and `::warning` annotations, 20 at most. The check run gets a `mutation` row, and `mutation-min-score` and `mutation-min-coverage` rows when those minimums are set. The aggregate conclusion does not read the gate rows. To block a merge on a mutation gate, use `--split-gates` and make `Fallow / mutation-min-score` or `Fallow / mutation-min-coverage` a required check.
 
-A failed `mutation-min-score` or `mutation-min-coverage` fails the job with exit code 1 in the last step, after the comment. A tool failure, an interrupted run and a refused event fail it with exit code 2. A set minimum is always enforced; leave `mutation-min-score`, `mutation.minScore`, and `mutation.minCoverage` unset for an advisory run. The `gates-*` outputs name `mutation-min-score` and `mutation-min-coverage` when the report has those gates.
+A failed `mutation-min-score` or `mutation-min-coverage` fails the job with exit code 1 in the last step, after the comment. A tool failure, an interrupted run and a refused event fail it with exit code 2. A set minimum is always enforced. leave `mutation-min-score`, `mutation.minScore`, and `mutation.minCoverage` unset for an advisory run. The `gates-*` outputs name `mutation-min-score` and `mutation-min-coverage` when the report has those gates.
 
 | Output | Value |
 |---|---|
@@ -210,9 +213,7 @@ A failed `mutation-min-score` or `mutation-min-coverage` fails the job with exit
 | `mutation-completion` | `complete` or `partial` |
 | `mutation-score` | The score in percent |
 | `mutation-results` | The path of `fallow-mutation.json` |
-| `mutation-report-rendered` | `true` when the installed fallow has `fallow report --mutation-report`, `false` otherwise |
-
-The step has no `section` output. With a fallow that has `fallow mutation` but not `--mutation-report`, the run and the gate still work, and the job summary says that the installed fallow cannot render the results. With a fallow that has no `mutation` command, the outcome is `tool-failed`.
+| `mutation-report-rendered` | The v4 CLI supports mutation reports. |
 
 The step runs only for the `pull_request`, `push`, `schedule`, `workflow_dispatch` and `merge_group` events. It refuses events such as `pull_request_target`, because they give the job the secrets of the base repository and can check out the code of a fork. The step never passes `--allow-dirty`: run code generation and build steps before the action, and commit or ignore the files that they write. A fork pull request restores the mutation cache but never saves it, so the step passes `--reach-selection off` there. See `docs/mutation-testing.md` (section CI) for the section states, the result files, the cache and the fork rules.
 

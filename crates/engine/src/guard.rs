@@ -109,6 +109,8 @@ fn build_file_report(
         policy_rules,
         severities: GuardSeverities {
             boundary_violation: rules.boundary_violation.to_string(),
+            boundary_coverage: rules.boundary_coverage.to_string(),
+            boundary_call_violation: rules.boundary_call_violation.to_string(),
             policy_violation: rules.policy_violation.to_string(),
         },
         path: rel_path,

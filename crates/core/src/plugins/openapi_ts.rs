@@ -49,7 +49,7 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast,root) { let config_path=ast.path;
         let mut result = PluginResult::default();
         if let Ok(relative) = config_path.strip_prefix(root) {
             let normalized = relative.to_string_lossy().replace('\\', "/");
@@ -58,7 +58,7 @@ define_plugin! {
             }
         }
 
-        let (imports, extracted) = config_parser::with_config_ast(source, config_path, |ast| {
+        let (imports, extracted) = ast.query( |ast| {
             let imports = ast.imports();
             let extracted = ast
                 .read(|program| Some(collect_post_process(program)))
@@ -425,7 +425,7 @@ export default defineConfig({
 });
 "#;
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
 
         assert_eq!(
             result.setup_files,
@@ -470,7 +470,7 @@ export default {
 };
 "#;
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
 
         assert_eq!(
             result.referenced_dependencies,
@@ -499,7 +499,7 @@ export default {
   ],
 };
 "#;
-        let legacy_result = plugin.resolve_config(&config_path, legacy_only, root);
+        let legacy_result = plugin.resolve_fixture(&config_path, legacy_only, root);
         assert_eq!(
             legacy_result.referenced_dependencies,
             vec!["@biomejs/biome", "eslint", "oxlint", "prettier"]
@@ -517,7 +517,7 @@ export default {
   },
 };
 "#;
-        let overridden_result = plugin.resolve_config(&config_path, overridden, root);
+        let overridden_result = plugin.resolve_fixture(&config_path, overridden, root);
         assert_eq!(overridden_result.referenced_dependencies, vec!["prettier"]);
     }
 
@@ -551,7 +551,7 @@ export default defineConfig([
   },
 ]);
 "#;
-        let ts_result = plugin.resolve_config(&root.join("openapi-ts.config.ts"), ts_source, root);
+        let ts_result = plugin.resolve_fixture(&root.join("openapi-ts.config.ts"), ts_source, root);
         assert_eq!(
             ts_result.setup_files,
             vec![
@@ -579,7 +579,7 @@ export default defineConfig([
   }
 }"#;
         let json_result =
-            plugin.resolve_config(&root.join("openapi-ts.config.json"), json_source, root);
+            plugin.resolve_fixture(&root.join("openapi-ts.config.json"), json_source, root);
         assert_eq!(
             json_result.setup_files,
             vec![PathBuf::from("/project/scripts/from-json.mjs")]
@@ -616,7 +616,7 @@ export default {
 };
 "#;
 
-        let result = plugin.resolve_config(&config_path, source, root);
+        let result = plugin.resolve_fixture(&config_path, source, root);
         assert_eq!(
             result.setup_files,
             vec![
@@ -654,7 +654,8 @@ export default {
 "#;
 
         // Subdirectory config without package.json resolves commands from root
-        let nested = plugin.resolve_config(&root.join("config/openapi-ts.config.ts"), source, root);
+        let nested =
+            plugin.resolve_fixture(&root.join("config/openapi-ts.config.ts"), source, root);
         assert_eq!(nested.setup_files, vec![root.join("scripts/patch.ts")]);
         assert!(
             nested
@@ -665,11 +666,11 @@ export default {
         );
 
         // `.config/openapi-ts.ts` resolves commands from root
-        let dot_config = plugin.resolve_config(&root.join(".config/openapi-ts.ts"), source, root);
+        let dot_config = plugin.resolve_fixture(&root.join(".config/openapi-ts.ts"), source, root);
         assert_eq!(dot_config.setup_files, vec![root.join("scripts/patch.ts")]);
 
         // Workspace config with its own package.json resolves commands from the workspace package
-        let ws = plugin.resolve_config(
+        let ws = plugin.resolve_fixture(
             &root.join("packages/api/openapi-ts.config.ts"),
             source,
             root,

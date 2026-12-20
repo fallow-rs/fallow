@@ -3,9 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// execFallow lives in commands.ts, which imports vscode, config, binary-utils,
-// and download at module load. Stub them so the module imports under vitest;
-// the registry test only exercises the spawn primitive, not CLI resolution.
+// Stub the editor dependencies of commands.ts to exercise the spawn primitive.
 vi.mock("vscode", () => ({
   QuickPickItemKind: { Separator: -1 },
   window: {
@@ -41,25 +39,13 @@ vi.mock("../src/config.js", () => ({
   getDuplicationThresholdOverride: () => undefined,
   getHealthHotspots: () => true,
   getHealthTopFindings: () => 20,
-  getIssueTypes: () => ({}),
+  getRules: () => ({}),
   getChangedSince: () => "",
   getResolvedConfigPath: () => "",
   getWorkspaceScope: () => "",
 }));
 
-vi.mock("../src/binary-utils.js", () => ({
-  getExecutableExtension: () => "",
-  findLocalBinary: () => null,
-  findBinaryInPath: () => null,
-  resolveConfiguredBinaryPath: () => null,
-}));
-
-vi.mock("../src/download.js", () => ({
-  getInstalledCliPath: vi.fn(() => null),
-  downloadCliBinary: vi.fn(async () => null),
-  getBinaryVersion: () => null,
-  getExtensionVersion: () => null,
-}));
+vi.mock("../src/binarySession.js", () => ({ getActiveCli: vi.fn() }));
 
 import { execFallow } from "../src/commands.js";
 import { activeChildCount, killActiveChildren } from "../src/process-registry.js";

@@ -9,7 +9,7 @@
 //! refined findings, so continuing is the conservative outcome. Only
 //! `--type-aware-require complete` still exits 2.
 
-use crate::common::{CommandOutput, fixture_path, parse_json, run_fallow_raw_with_env};
+use crate::common::{CommandOutput, fixture_path, parse_analysis, run_fallow_raw_with_env};
 
 const FIXTURE: &str = "type-aware-unused-export-refinement";
 const DEGRADED_NOTICE: &str = "showing conservative syntactic findings";
@@ -31,14 +31,14 @@ fn check_degrades_to_syntactic_findings_under_best_effort() {
     let output = run_with_missing_companion(&[
         "dead-code",
         "--type-aware",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
     ]);
 
     assert_ne!(output.code, 2, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let warnings = json["_meta"]["type_aware"]["warnings"]
         .as_array()
         .expect("degraded run records the reason in _meta.type_aware.warnings");
@@ -64,7 +64,7 @@ fn check_still_fails_closed_under_require_complete() {
         "--type-aware",
         "--type-aware-require",
         "complete",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
@@ -81,7 +81,8 @@ fn check_still_fails_closed_under_require_complete() {
 /// The notice is the only indication that the report has no type-aware refinement.
 #[test]
 fn human_check_states_the_degradation_once_and_claims_no_success() {
-    let output = run_with_missing_companion(&["dead-code", "--type-aware", "--unused-exports"]);
+    let output =
+        run_with_missing_companion(&["dead-code", "--type-aware", "--only-rules=unused-export"]);
     let emitted = format!("{}{}", output.stdout, output.stderr);
 
     assert_eq!(
@@ -119,7 +120,7 @@ fn quiet_json_keeps_the_degradation_out_of_stderr() {
     let output = run_with_missing_companion(&[
         "dead-code",
         "--type-aware",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
@@ -130,7 +131,7 @@ fn quiet_json_keeps_the_degradation_out_of_stderr() {
         "stderr: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(
         json["_meta"]["type_aware"]["warnings"][0]
             .as_str()
@@ -188,7 +189,7 @@ fn health_type_coupling_degrades_under_best_effort() {
     ]);
 
     assert_ne!(output.code, 2, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     let warnings = json["_meta"]["type_aware"]["warnings"]
         .as_array()
         .expect("degraded coupling records the reason in _meta.type_aware.warnings");
@@ -223,7 +224,7 @@ fn health_type_coupling_still_fails_closed_under_require_complete() {
 fn combined_run_degrades_under_best_effort() {
     let output = run_with_missing_companion(&[
         "--type-aware",
-        "--only",
+        "--only-analyses",
         "health",
         "--format",
         "json",
@@ -244,7 +245,7 @@ fn combined_run_still_fails_closed_under_require_complete() {
         "--type-aware",
         "--type-aware-require",
         "complete",
-        "--only",
+        "--only-analyses",
         "health",
         "--format",
         "json",
@@ -276,7 +277,7 @@ fn unknown_backend_selection_fails_before_companion_lookup() {
             "--type-aware",
             "--type-aware-require",
             "complete",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--format",
             "json",
             "--quiet",
@@ -358,7 +359,7 @@ fn missing_sidecar_reports_refinable_findings_as_warn() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["_meta"]["type_aware"]["executed"], false);
     assert!(
         json["_meta"]["type_aware"]["warnings"][0]
@@ -381,7 +382,7 @@ fn missing_sidecar_reports_refinable_findings_as_warn() {
 /// the conservative syntactic findings at their configured severity.
 #[cfg(unix)]
 #[test]
-fn failed_sidecar_keeps_refinable_findings_at_error() {
+fn failed_sidecar_does_not_confirm_class_members() {
     let dir = tempfile::tempdir().expect("temp dir");
     let sidecar = dir.path().join("fallow-type-aware");
     fallow_engine::stub_executable::write_stub_executable(&sidecar, "#!/bin/sh\nexit 3\n");
@@ -393,18 +394,28 @@ fn failed_sidecar_keeps_refinable_findings_at_error() {
     );
 
     assert_eq!(
-        output.code, 1,
+        output.code, 0,
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["_meta"]["type_aware"]["executed"], false);
-    assert_eq!(class_member_severities(&json), vec!["error".to_owned()]);
+    assert_eq!(class_member_severities(&json), vec!["warn".to_owned()]);
     assert!(
         json["gate_outcomes"].get("type-aware-fallback").is_none(),
         "{}",
         json["gate_outcomes"]
     );
+
+    let project =
+        missing_sidecar_copy(r#"{ "unused-file": "off", "unused-class-member": "error" }"#);
+    let output = run_in_root_without_sidecar(
+        project.path(),
+        &[("FALLOW_TYPE_AWARE_BIN", &sidecar_arg)],
+        &["dead-code", "--format", "json", "--quiet"],
+    );
+    assert_eq!(output.code, 1, "{}", output.stdout);
+    assert_eq!(class_member_severities(&parse_analysis(&output)), ["error"]);
 }
 
 /// `require: complete` keeps the hard failure for a missing sidecar.
@@ -457,12 +468,12 @@ fn severities_of(json: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// `--fail-on-issues` promotes `warn` findings to `error`. Without a sidecar,
+/// `--fail-on-findings` promotes `warn` findings to `error`. Without a sidecar,
 /// the `warn` cap of the kinds that the type-aware pass can disprove wins over
 /// that promotion. Every other `warn` rule is still promoted.
 #[test]
-fn missing_sidecar_cap_wins_over_fail_on_issues() {
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "off" }"#);
+fn missing_sidecar_cap_wins_over_fail_on_findings() {
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "off" }"#);
     let output = run_in_root_without_sidecar(
         dir.path(),
         &[],
@@ -471,7 +482,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(
@@ -479,13 +490,13 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         severities_of(&json, "unused_class_members"),
         vec!["warn".to_owned()]
     );
 
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "warn" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "warn" }"#);
     let output = run_in_root_without_sidecar(
         dir.path(),
         &[],
@@ -494,7 +505,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(
@@ -502,7 +513,7 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
         "a normal warn rule is still promoted: {}",
         output.stdout
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         severities_of(&json, "unused_class_members"),
         vec!["warn".to_owned()]
@@ -517,10 +528,10 @@ fn missing_sidecar_cap_wins_over_fail_on_issues() {
     );
 }
 
-/// `--ci` selects SARIF and implies `--fail-on-issues` on the bare run.
+/// `--ci` selects SARIF and implies `--fail-on-findings` on the bare run.
 #[test]
 fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "off" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "off" }"#);
     let output = run_in_root_without_sidecar(dir.path(), &[], &["--ci"]);
     assert_eq!(
         output.code, 0,
@@ -528,7 +539,7 @@ fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
         output.stdout, output.stderr
     );
 
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "warn" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "warn" }"#);
     let output = run_in_root_without_sidecar(dir.path(), &[], &["--ci"]);
     assert_eq!(
         output.code, 1,
@@ -541,7 +552,7 @@ fn missing_sidecar_cap_wins_over_ci_on_the_bare_run() {
 /// checker does not confirm, so a missing sidecar lowers these findings too.
 #[test]
 fn missing_sidecar_lowers_private_type_leaks() {
-    let dir = missing_sidecar_copy(r#"{ "unused-files": "off", "private-type-leaks": "error" }"#);
+    let dir = missing_sidecar_copy(r#"{ "unused-file": "off", "private-type-leak": "error" }"#);
     std::fs::write(
         dir.path().join("src/leak.ts"),
         "type Hidden = { value: string };\n\nexport function makeHidden(): Hidden {\n  return { value: \"x\" };\n}\n",
@@ -566,7 +577,7 @@ fn missing_sidecar_lowers_private_type_leaks() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(
         severities_of(&json, "private_type_leaks"),
         vec!["warn".to_owned()]
@@ -595,7 +606,10 @@ fn degraded_run_refuses_each_baseline_save() {
     ] {
         let output = run(&["--type-aware", flag, file]);
         assert_eq!(output.code, 2, "stdout: {}", output.stdout);
-        let message = parse_json(&output)["message"].as_str().unwrap().to_owned();
+        let message = parse_analysis(&output)["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(
             message.starts_with(&format!("{flag} refused:"))
                 && message.contains(DEGRADED_NOTICE)
@@ -609,7 +623,7 @@ fn degraded_run_refuses_each_baseline_save() {
     assert_ne!(output.code, 2, "stdout: {}", output.stdout);
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("dead-code.json")).unwrap()).unwrap();
-    assert_eq!(saved["analysis_identity"]["mode"], "syntactic");
+    assert_eq!(saved["dead_code"]["analysis_identity"]["mode"], "syntactic");
 }
 
 /// Audit analyzes the head and the base at the same time, and the missing
@@ -626,7 +640,11 @@ fn audit_reports_one_error_when_both_sides_fail() {
     source.push_str("\nexport const added = 1;\n");
     std::fs::write(&changed, source).unwrap();
 
-    for command in [&["audit"][..], &["audit", "--brief"], &["decision-surface"]] {
+    for command in [
+        &["audit"][..],
+        &["audit", "--brief"],
+        &["audit", "--decisions"],
+    ] {
         let mut args = command.to_vec();
         args.extend([
             "--base",
@@ -644,6 +662,12 @@ fn audit_reports_one_error_when_both_sides_fail() {
             &[("FALLOW_TYPE_AWARE_BIN", "/nonexistent")],
         );
         assert_eq!(output.code, 2, "{command:?}: {}", output.stderr);
-        assert_eq!(parse_json(&output)["error"], true, "{command:?}");
+        let error = crate::common::parse_json(&output);
+        assert_eq!(error["error"], true, "{command:?}");
+        // A refused option also exits with code 2, before the two sides run.
+        assert!(
+            error["message"].as_str().unwrap().contains("type-aware"),
+            "{command:?}: {error}"
+        );
     }
 }

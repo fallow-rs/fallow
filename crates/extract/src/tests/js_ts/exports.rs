@@ -31,7 +31,7 @@ fn is_type_only_export(info: &fallow_types::extract::ModuleInfo, name: &ExportNa
         .iter()
         .find(|export| &export.name == name)
         .unwrap_or_else(|| panic!("no export {name:?}"))
-        .is_type_only
+        .is_type_only()
 }
 
 #[test]

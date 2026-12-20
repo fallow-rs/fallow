@@ -9,10 +9,8 @@ use super::*;
 ///
 /// Mirrors the health side's `baseline_scope_reasons` and adds the
 /// dead-code-only filter channel, because `--unused-*` flags drop whole
-/// baseline categories. The diff channel is resolved exactly as
-/// `apply_scope_filters` resolves it: on these commands `--diff-file` and
-/// `--diff-stdin` never reach `opts.diff_index` and arrive through the shared
-/// index instead, so reading the field alone would miss every diff-scoped run.
+/// baseline categories.
+/// `diff_index` includes the shared index for `--diff-file` and `--diff-stdin`.
 /// Production mode counts as narrowing too: it drops test, story and dev files
 /// before analysis, and the resolved config carries the effective flag whether
 /// it came from the CLI or from the project config. `includeEntryExports`
@@ -28,11 +26,8 @@ pub(super) fn baseline_scope_reasons(
 ) -> fallow_output::BaselineScopeReasons {
     use fallow_output::ScopeReason;
 
-    let diff_scoped = opts.diff_index.is_some()
-        || (opts.use_shared_diff_index
-            && crate::report::ci::diff_filter::shared_diff_index().is_some());
     fallow_output::BaselineScopeReasons::empty()
-        .insert_if(diff_scoped, ScopeReason::Diff)
+        .insert_if(diff_index(opts).is_some(), ScopeReason::Diff)
         .insert_if(
             change_scope.scope_reason() == Some(ScopeReason::ChangedSince),
             ScopeReason::ChangedSince,
@@ -48,10 +43,10 @@ pub(super) fn baseline_scope_reasons(
         )
         .insert_if(opts.scope.is_some(), ScopeReason::Scope)
         .insert_if(!opts.file.is_empty(), ScopeReason::File)
-        .insert_if(opts.filters.any_active(), ScopeReason::IssueTypeFilter)
-        .insert_if(config.production, ScopeReason::Production)
+        .insert_if(opts.filters.any_active(), ScopeReason::RuleFilter)
+        .insert_if(config.production(), ScopeReason::Production)
         .insert_if(
-            config.include_entry_exports,
+            config.include_entry_exports(),
             ScopeReason::IncludeEntryExports,
         )
 }

@@ -19,28 +19,42 @@ pub(super) fn add_root_layer_alias(
     result.push_checked_path_alias(format!("#layers/{name}/"), String::new());
 }
 
-/// The name a local layer is addressed by in `#layers/<name>/`: its
-/// `$meta.name`. Nuxt names an auto-registered `layers/<name>` directory by its
-/// directory name when `$meta.name` is absent, and gives an `extends` layer no
-/// name then.
-pub(super) fn layer_name(root: &Path, layer: &str, auto_registered: bool) -> Option<String> {
-    let dir = root.join(layer);
-    let meta_name = LAYER_CONFIG_FILES.iter().find_map(|file| {
-        let path = dir.join(file);
-        let source = crate::discover::project_read::read_project_file(root, &path)?;
-        config_parser::extract_config_string(&source, &path, &["$meta", "name"])
-    });
-    meta_name
-        .or_else(|| {
-            if !auto_registered {
-                return None;
-            }
-            Path::new(layer)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(str::to_string)
-        })
-        .filter(|name| is_valid_layer_name(name))
+/// Facts that Nuxt reads from the config files of one layer.
+#[derive(Default)]
+pub(super) struct LayerConfig {
+    pub name: Option<String>,
+    pub content: bool,
+}
+
+impl LayerConfig {
+    pub fn read(root: &Path, dir: &Path) -> Self {
+        let mut layer = Self::default();
+        for file in LAYER_CONFIG_FILES {
+            let path = dir.join(file);
+            let Some(source) = crate::discover::project_read::read_project_file(root, &path) else {
+                continue;
+            };
+            config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+                layer.name = layer.name.take().or_else(|| ast.string(&["$meta", "name"]));
+                layer.content |= super::extract_nuxt_modules(ast).iter().any(|module| {
+                    crate::resolve::extract_package_name(module) == super::CONTENT_MODULE
+                });
+            });
+        }
+        layer
+    }
+
+    /// Nuxt uses the folder name as a default only for an auto-registered layer.
+    pub fn alias(self, layer: &str, auto_registered: bool) -> Option<String> {
+        self.name
+            .or_else(|| {
+                if !auto_registered {
+                    return None;
+                }
+                Path::new(layer).file_name()?.to_str().map(str::to_string)
+            })
+            .filter(|name| is_valid_layer_name(name))
+    }
 }
 
 fn is_valid_layer_name(name: &str) -> bool {

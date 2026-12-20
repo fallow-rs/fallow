@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::envelope::AuditIntroduced;
 use crate::output::{
-    FixAction, FixActionType, IssueAction, SuppressFileAction, SuppressFileKind,
+    FindingAction, FixAction, FixActionType, SuppressFileAction, SuppressFileKind,
     SuppressLineAction, SuppressLineKind,
 };
 use crate::results::{PolicyRuleKind, PolicyViolation};
@@ -26,7 +26,7 @@ pub struct PolicyViolationFinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding_id: Option<String>,
     /// Suggested next steps.
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Set by the audit pass when this finding is introduced relative to
     /// the merge-base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,7 +59,7 @@ impl PolicyViolationFinding {
             || policy_fix_note(&violation, is_banned_dependency, is_manifest, what),
             str::to_owned,
         );
-        let mut actions = vec![IssueAction::Fix(FixAction {
+        let mut actions = vec![FindingAction::Fix(FixAction {
             kind: FixActionType::ResolvePolicyViolation,
             auto_fixable: false,
             description,
@@ -209,7 +209,7 @@ fn policy_fix_note(
 }
 
 fn push_suppression_actions(
-    actions: &mut Vec<IssueAction>,
+    actions: &mut Vec<FindingAction>,
     violation: &PolicyViolation,
     is_banned_dependency: bool,
 ) {
@@ -225,14 +225,14 @@ fn push_suppression_actions(
             "Suppress this rule-pack rule with a file-level comment at the top of the file",
         )
     };
-    actions.push(IssueAction::SuppressLine(SuppressLineAction {
+    actions.push(FindingAction::SuppressLine(SuppressLineAction {
         kind: SuppressLineKind::SuppressLine,
         auto_fixable: false,
         description: line_desc.to_string(),
         comment: format!("// fallow-ignore-next-line {suppress_token}"),
         scope: None,
     }));
-    actions.push(IssueAction::SuppressFile(SuppressFileAction {
+    actions.push(FindingAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
         description: file_desc.to_string(),
@@ -263,7 +263,7 @@ mod tests {
 
     fn fix_description(finding: &PolicyViolationFinding) -> &str {
         match &finding.actions[0] {
-            IssueAction::Fix(fix) => &fix.description,
+            FindingAction::Fix(fix) => &fix.description,
             other => panic!("first action is not a fix: {other:?}"),
         }
     }
@@ -296,7 +296,7 @@ mod tests {
 
     fn fix_note(finding: &PolicyViolationFinding) -> &str {
         match &finding.actions[0] {
-            IssueAction::Fix(fix) => fix.note.as_deref().unwrap_or_default(),
+            FindingAction::Fix(fix) => fix.note.as_deref().unwrap_or_default(),
             other => panic!("first action is not a fix: {other:?}"),
         }
     }

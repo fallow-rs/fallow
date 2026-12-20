@@ -40,7 +40,7 @@ pub struct ImportBinding {
 
 /// One top-level import declaration with at least one binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImportDeclarationBindings {
+pub(crate) struct ImportDeclarationBindings {
     /// The byte offset of the `import` keyword.
     pub start: u32,
     /// The byte offset after the end of the declaration.
@@ -53,12 +53,12 @@ pub struct ImportDeclarationBindings {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileImportBindings {
     /// The import declarations with bindings, in source order.
-    pub declarations: Vec<ImportDeclarationBindings>,
+    pub(crate) declarations: Vec<ImportDeclarationBindings>,
     /// For each imported local name, the number of identifier references
     /// with that name in the file. A specifier of an `export { ... }` list
     /// without a `from` clause is a reference. The count matches by name, so
     /// a shadowing declaration can only make the count higher.
-    pub reference_counts: FxHashMap<String, usize>,
+    pub(crate) reference_counts: FxHashMap<String, usize>,
 }
 
 /// Parse `source` inside the nesting bound and run `f` on the program.
@@ -85,7 +85,7 @@ pub(crate) fn parse_program<T: Send>(
 /// Returns `None` for a Vue, Svelte, Astro or other file type, and when the
 /// file does not parse cleanly.
 #[must_use]
-pub fn import_bindings(path: &Path, source: &str) -> Option<FileImportBindings> {
+pub(crate) fn import_bindings(path: &Path, source: &str) -> Option<FileImportBindings> {
     if fallow_extract::is_sfc_file(path)
         || path
             .extension()
@@ -100,7 +100,7 @@ pub fn import_bindings(path: &Path, source: &str) -> Option<FileImportBindings> 
 /// One top-level static module request of a file: an `import` or an
 /// `export ... from` statement that is not `import type` or `export type`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModuleRequest {
+pub(crate) struct ModuleRequest {
     /// The 0-based line of the start of the statement.
     pub line: usize,
     /// The module specifier, such as `./setup`.
@@ -118,7 +118,7 @@ pub struct ModuleRequest {
 /// module, so a caller must treat it as a possible load of that module. The
 /// list is empty when a script block of `source` does not parse.
 #[must_use]
-pub fn module_requests(path: &Path, source: &str) -> Vec<ModuleRequest> {
+pub(crate) fn module_requests(path: &Path, source: &str) -> Vec<ModuleRequest> {
     let Some(blocks) = crate::source_edits::script_blocks(path, source) else {
         return Vec::new();
     };

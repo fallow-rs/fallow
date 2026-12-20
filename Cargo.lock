@@ -3,15 +3,6 @@
 version = 4
 
 [[package]]
-name = "addr2line"
-version = "0.27.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
-dependencies = [
- "gimli",
-]
-
-[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -150,30 +141,6 @@ dependencies = [
  "dunce",
  "fs_extra",
  "pkg-config",
-]
-
-[[package]]
-name = "backtrace"
-version = "0.3.77"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42f4220217f3288537b83684130f42fad43320b1c3b805f1910d683d52ded24f"
-dependencies = [
- "addr2line",
- "cfg-if",
- "libc",
- "miniz_oxide",
- "object",
- "rustc-demangle",
- "windows-link 0.2.1",
-]
-
-[[package]]
-name = "backtrace-ext"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "537beee3be4a18fb023b570f80e3ae28003db9167a751266b259926e25539d50"
-dependencies = [
- "backtrace",
 ]
 
 [[package]]
@@ -1120,41 +1087,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
 
 [[package]]
-name = "fallow-api"
-version = "3.59.1"
-dependencies = [
- "dunce",
- "ed25519-dalek",
- "fallow-config",
- "fallow-engine",
- "fallow-io",
- "fallow-mutation",
- "fallow-output",
- "fallow-process",
- "fallow-types",
- "flate2",
- "globset",
- "jsonschema",
- "libc",
- "ml-dsa",
- "rayon",
- "rustc-hash",
- "schemars",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "xxhash-rust",
-]
-
-[[package]]
 name = "fallow-benchmarks"
 version = "3.59.1"
 dependencies = [
  "codspeed-criterion-compat",
- "fallow-api",
  "fallow-cli",
  "fallow-config",
+ "fallow-coverage-runner",
  "fallow-engine",
  "fallow-extract",
  "fallow-graph",
@@ -1171,45 +1110,40 @@ dependencies = [
 name = "fallow-cli"
 version = "3.59.1"
 dependencies = [
- "base64",
  "bitcode",
  "clap",
+ "clap_lex",
  "colored 3.1.1",
  "dunce",
  "ed25519-dalek",
- "fallow-api",
  "fallow-config",
- "fallow-cov-protocol",
+ "fallow-connect",
+ "fallow-coverage-runner",
  "fallow-engine",
  "fallow-io",
- "fallow-license",
  "fallow-mutation",
+ "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
  "fallow-security",
+ "fallow-similar",
+ "fallow-type-aware",
  "fallow-types",
- "fallow-v8-coverage",
+ "fallow-viz",
  "flate2",
  "globset",
  "hashbrown 0.17.2",
- "http",
- "httparse",
- "httpdate",
  "ignore",
  "indicatif",
  "insta",
  "jsonc-parser",
  "jsonschema",
  "libc",
- "miette",
  "mimalloc",
- "ml-dsa",
  "notify",
- "open",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
- "oxc_coverage_instrument",
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",
@@ -1218,7 +1152,6 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "rustix",
- "rustls",
  "schemars",
  "semver",
  "serde",
@@ -1226,14 +1159,12 @@ dependencies = [
  "sha2",
  "signal-hook",
  "similar 3.2.1",
- "srcmap-sourcemap",
  "syn 3.0.10",
  "tempfile",
  "toml",
  "toml_edit",
  "tracing",
  "tracing-subscriber",
- "ureq",
  "url",
  "windows-sys 0.101.0",
  "xxhash-rust",
@@ -1270,6 +1201,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallow-connect"
+version = "3.59.1"
+dependencies = [
+ "clap",
+ "dunce",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-io",
+ "fallow-license",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "flate2",
+ "http",
+ "httparse",
+ "httpdate",
+ "ml-dsa",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "fallow-core"
 version = "3.59.1"
 dependencies = [
@@ -1281,6 +1241,7 @@ dependencies = [
  "fallow-extract",
  "fallow-graph",
  "fallow-io",
+ "fallow-process",
  "fallow-security",
  "fallow-types",
  "fixedbitset",
@@ -1319,12 +1280,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallow-coverage-runner"
+version = "3.59.1"
+dependencies = [
+ "base64",
+ "clap",
+ "dunce",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-connect",
+ "fallow-cov-protocol",
+ "fallow-engine",
+ "fallow-io",
+ "fallow-license",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "fallow-v8-coverage",
+ "globset",
+ "insta",
+ "oxc_coverage_instrument",
+ "proptest",
+ "rayon",
+ "rustc-hash",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "srcmap-sourcemap",
+ "tempfile",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "fallow-engine"
 version = "3.59.1"
 dependencies = [
  "bitcode",
  "codspeed-criterion-compat",
  "dunce",
+ "ed25519-dalek",
  "fallow-config",
  "fallow-core",
  "fallow-engine",
@@ -1339,8 +1335,10 @@ dependencies = [
  "globset",
  "ignore",
  "insta",
+ "jsonschema",
  "libc",
  "memchr",
+ "ml-dsa",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -1356,6 +1354,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "rustls",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -1430,6 +1429,7 @@ dependencies = [
 name = "fallow-io"
 version = "3.59.1"
 dependencies = [
+ "dashmap",
  "dunce",
  "rustc-hash",
  "rustix",
@@ -1454,8 +1454,10 @@ name = "fallow-lsp"
 version = "3.59.1"
 dependencies = [
  "dunce",
- "fallow-api",
  "fallow-config",
+ "fallow-engine",
+ "fallow-output",
+ "fallow-type-aware",
  "fallow-types",
  "futures",
  "ls-types",
@@ -1479,19 +1481,24 @@ dependencies = [
 name = "fallow-mcp"
 version = "3.59.1"
 dependencies = [
- "fallow-api",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",
+ "fallow-similar",
+ "fallow-type-aware",
  "fallow-types",
  "libc",
  "mimalloc",
- "regex",
  "rmcp",
  "rquickjs",
  "rustc-hash",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -1506,8 +1513,8 @@ dependencies = [
 name = "fallow-multicall"
 version = "3.59.1"
 dependencies = [
- "fallow-api",
  "fallow-cli",
+ "fallow-engine",
  "fallow-lsp",
  "fallow-mcp",
  "mimalloc",
@@ -1533,14 +1540,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallow-mutation-runner"
+version = "3.59.1"
+dependencies = [
+ "dunce",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-io",
+ "fallow-mutation",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "libc",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "fallow-node"
 version = "3.59.1"
 dependencies = [
- "fallow-api",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-output",
+ "fallow-similar",
+ "fallow-type-aware",
  "fallow-types",
  "napi",
  "napi-build",
  "napi-derive",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -1549,17 +1582,21 @@ dependencies = [
 name = "fallow-output"
 version = "3.59.1"
 dependencies = [
+ "colored 3.1.1",
  "fallow-config",
  "fallow-io",
  "fallow-report-protocol",
  "fallow-types",
+ "flate2",
  "insta",
  "memchr",
  "proptest",
  "rustc-hash",
+ "rustix",
  "schemars",
  "serde",
  "serde_json",
+ "similar 3.2.1",
  "tempfile",
 ]
 
@@ -1567,6 +1604,7 @@ dependencies = [
 name = "fallow-process"
 version = "3.59.1"
 dependencies = [
+ "ed25519-dalek",
  "libc",
  "rustc-hash",
  "serde",
@@ -1600,6 +1638,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallow-similar"
+version = "3.59.1"
+dependencies = [
+ "dunce",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-io",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "globset",
+ "ml-dsa",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "fallow-type-aware"
+version = "3.59.1"
+dependencies = [
+ "dunce",
+ "ed25519-dalek",
+ "fallow-config",
+ "fallow-engine",
+ "fallow-mutation-runner",
+ "fallow-output",
+ "fallow-process",
+ "fallow-types",
+ "ml-dsa",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fallow-types"
 version = "3.59.1"
 dependencies = [
@@ -1619,6 +1698,20 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fallow-viz"
+version = "3.59.1"
+dependencies = [
+ "ed25519-dalek",
+ "fallow-process",
+ "open",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1847,12 +1940,6 @@ dependencies = [
  "r-efi 6.0.0",
  "rand_core 0.10.1",
 ]
-
-[[package]]
-name = "gimli"
-version = "0.34.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
 name = "glam"
@@ -2239,12 +2326,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "is_ci"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7655c9839580ee829dfacba1d1278c2b7883e50a277ff7541299489d6bdfdc45"
-
-[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2626,16 +2707,8 @@ version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f98efec8807c63c752b5bd61f862c165c115b0a35685bdcfd9238c7aeb592b7"
 dependencies = [
- "backtrace",
- "backtrace-ext",
  "cfg-if",
  "miette-derive",
- "owo-colors",
- "supports-color",
- "supports-hyperlinks",
- "supports-unicode",
- "terminal_size",
- "textwrap",
  "unicode-width 0.1.14",
 ]
 
@@ -2908,15 +2981,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "object"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
-dependencies = [
- "memchr",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2949,12 +3013,6 @@ name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
-
-[[package]]
-name = "owo-colors"
-version = "4.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13c45bb4a6ae1280ec0803b1ef9d3455eb50f01efbbe1447ab020f1d54fba9d8"
 
 [[package]]
 name = "oxc-browserslist"
@@ -4060,12 +4118,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustc-demangle"
-version = "0.1.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
-
-[[package]]
 name = "rustc-hash"
 version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4548,27 +4600,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
-name = "supports-color"
-version = "3.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c64fc7232dd8d2e4ac5ce4ef302b1d81e0b80d055b9d77c7c4f51f6aa4c867d6"
-dependencies = [
- "is_ci",
-]
-
-[[package]]
-name = "supports-hyperlinks"
-version = "3.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e396b6523b11ccb83120b115a0b7366de372751aa6edf19844dfb13a6af97e91"
-
-[[package]]
-name = "supports-unicode"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7401a30af6cb5818bb64852270bb722533397edcfc7344954a38f420819ece2"
-
-[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4627,16 +4658,6 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.3",
  "once_cell",
- "rustix",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "terminal_size"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
-dependencies = [
  "rustix",
  "windows-sys 0.61.2",
 ]

@@ -88,7 +88,7 @@ fn run_format(root: &Path, format: &str) -> String {
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "")
         .env("FALLOW_MAX_FILE_SIZE", SIZE_LIMIT_MB)
-        .args(["check", "--format", format, "--quiet", "--no-cache"])
+        .args(["dead-code", "--format", format, "--quiet", "--no-cache"])
         .output()
         .expect("run fallow check");
     String::from_utf8_lossy(&output.stdout).into_owned()
@@ -110,11 +110,11 @@ fn the_json_finding_is_reported_with_its_actions_and_a_caveat() {
 
     let stdout = run_format(&root, "json");
     let envelope: serde_json::Value = serde_json::from_str(&stdout).expect("json envelope");
-    let finding = &envelope["unused_files"][0];
+    let finding = &envelope["findings"][0];
 
-    assert_eq!(finding["path"], "src/lib.ts");
+    assert_eq!(finding["location"]["path"], "src/lib.ts");
     assert_eq!(
-        finding["reachability_caveats"],
+        finding["details"]["reachability_caveats"],
         serde_json::json!(["incomplete-import-graph"])
     );
     assert!(
@@ -134,9 +134,9 @@ fn the_summary_view_states_the_caveat() {
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "")
         .env("FALLOW_MAX_FILE_SIZE", SIZE_LIMIT_MB)
-        .args(["check", "--summary", "--quiet", "--no-cache"])
+        .args(["dead-code", "--summary", "--quiet", "--no-cache"])
         .output()
-        .expect("run fallow check --summary");
+        .expect("run fallow dead-code --summary");
     let stdout = String::from_utf8_lossy(&output.stdout);
 
     assert!(
@@ -410,7 +410,7 @@ fn run_fallow(root: &Path, cwd: &Path, fallow_root: Option<&Path>, args: &[&str]
 /// `dead_code` block; that name belongs to the audit brief, and a consumer
 /// reading the compatibility entry has to be pointed at the right one.
 #[test]
-fn the_combined_envelope_carries_the_caveat_under_check() {
+fn the_combined_envelope_carries_the_caveat_under_dead_code() {
     let (_dir, root) = project();
 
     let envelope: serde_json::Value =
@@ -418,15 +418,16 @@ fn the_combined_envelope_carries_the_caveat_under_check() {
             .expect("combined envelope");
 
     assert!(
-        envelope.get("dead_code").is_none(),
-        "the combined envelope names its dead-code block `check`: {}",
+        envelope.get("check").is_none(),
+        "the combined envelope names its dead-code block `dead_code`: {}",
         envelope
             .as_object()
             .map(|map| map.keys().cloned().collect::<Vec<_>>().join(", "))
             .unwrap_or_default()
     );
     assert_eq!(
-        envelope["check"]["unused_files"][0]["reachability_caveats"][0], "incomplete-import-graph",
+        envelope["dead_code"]["findings"][0]["details"]["reachability_caveats"][0],
+        "incomplete-import-graph",
         "{envelope}"
     );
 }
@@ -543,7 +544,7 @@ fn the_withheld_fix_note_needs_fallow_root_under_an_external_root() {
         &root,
         elsewhere,
         None,
-        &["check", "--format", "review-github"],
+        &["dead-code", "--format", "review-github"],
     ))
     .expect("review envelope");
     let body = without["comments"][0]["body"]
@@ -562,7 +563,7 @@ fn the_withheld_fix_note_needs_fallow_root_under_an_external_root() {
         &root,
         elsewhere,
         Some(&root),
-        &["check", "--format", "review-github"],
+        &["dead-code", "--format", "review-github"],
     ))
     .expect("review envelope");
     let body = with["comments"][0]["body"]

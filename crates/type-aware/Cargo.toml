@@ -1,0 +1,48 @@
+[package]
+name = "fallow-type-aware"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://fallow.tools/docs/analysis/"
+keywords.workspace = true
+categories.workspace = true
+description = "TypeScript semantic companion client for Fallow"
+readme = "../../README.md"
+
+[lib]
+doctest = false
+
+[dependencies]
+fallow-config = { workspace = true }
+fallow-engine = { workspace = true, default-features = false, features = ["analysis"] }
+fallow-mutation-runner = { workspace = true, optional = true }
+fallow-output = { workspace = true }
+fallow-process = { workspace = true }
+fallow-types = { workspace = true }
+dunce = { workspace = true }
+rustc-hash = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[features]
+default = []
+mutation = ["dep:fallow-mutation-runner", "fallow-engine/mutation"]
+
+[[test]]
+name = "mutation_corpus"
+required-features = ["mutation"]
+
+[dev-dependencies]
+# The signed companion fixtures use both signature algorithms.
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true }
+fallow-engine = { workspace = true, default-features = false, features = ["testing", "release-signatures", "remote-extends"] }
+fallow-mutation-runner = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

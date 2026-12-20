@@ -81,14 +81,20 @@ pub use ignore_files::{
     IgnoreFileSources, WalkKind, checked_global_gitignore, checked_walk_builder,
     readable_ignore_file,
 };
-pub use manifest_pass::{ManifestReadPass, begin_manifest_read_pass};
+pub use manifest_pass::{
+    ManifestReadPass, begin_analysis_canonical_dirs, begin_manifest_read_pass,
+    begin_snapshot_manifest_read_pass, is_snapshot_active as is_snapshot_manifest_read_pass_active,
+};
 pub use package_manager::PackageManager;
 #[doc(hidden)]
 pub use permutation::{PermutationSite, sort_permuted};
 pub use production_env::*;
 pub use rule_pack::*;
 pub use run_inputs::*;
-pub use source_walk::{parallel_walk_builder, source_walk_builder, source_walked_workspaces};
+pub use source_walk::{
+    parallel_walk_builder, source_walk_builder, source_walked_workspaces,
+    source_walked_workspaces_with_paths,
+};
 pub use workspace::*;
 pub use workspace_owners::WorkspaceOwners;
 
@@ -97,7 +103,7 @@ use std::path::{Path, PathBuf};
 /// Basename of the local walkthrough viewed-state ledger inside the cache dir.
 const WALKTHROUGH_STATE_FILE: &str = "walkthrough-state.json";
 
-/// Path to the local `fallow review --walkthrough` viewed-state ledger inside a
+/// Path to the local `fallow audit --walkthrough` viewed-state ledger inside a
 /// resolved cache directory (default `<root>/.fallow`, already gitignored).
 ///
 /// Pure path join, mirroring the `cache.bin` / `graph-cache.bin` / `churn.bin`

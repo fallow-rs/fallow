@@ -3,6 +3,7 @@
 //! of a receiver.
 
 use super::*;
+use crate::visitor::VisitorFlags;
 
 impl<'a> ModuleInfoExtractor {
     /// Record a misplaced `"use client"` / `"use server"` directive: oxc places
@@ -109,17 +110,11 @@ impl<'a> ModuleInfoExtractor {
         source: String,
         is_type_only: bool,
     ) {
-        self.imports.push(ImportInfo {
-            source,
-            imported_name: ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: decl.span,
-            source_span: decl.source.span,
-            statement_span: decl.span,
-        });
+        self.push_import(
+            ImportInfo::new(source, ImportedName::SideEffect, String::new())
+                .with_spans(decl.span, decl.source.span, decl.span)
+                .with_type_only(is_type_only),
+        );
     }
 
     /// Record a named import specifier (`import { fork } from ...`), tracking the
@@ -152,17 +147,19 @@ impl<'a> ModuleInfoExtractor {
                 .or_default()
                 .declaration_span = Some(s.local.span);
         }
-        self.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name: ImportedName::Named(s.imported.name().to_string()),
-            local_name: s.local.name.to_string(),
-            is_type_only: is_type_only || s.import_kind.is_type(),
-            is_type_only_star: false,
-            from_style: false,
-            span: s.span,
-            source_span,
-            statement_span: Span::default(),
-        });
+        self.push_import(
+            if s.imported.name() == s.local.name.as_str() {
+                ImportInfo::named(source.to_owned(), s.local.name.to_string())
+            } else {
+                ImportInfo::new(
+                    source.to_owned(),
+                    ImportedName::Named(s.imported.name().to_string()),
+                    s.local.name.to_string(),
+                )
+            }
+            .with_spans(s.span, source_span, Span::default())
+            .with_type_only(is_type_only || s.import_kind.is_type()),
+        );
     }
 
     /// Record a default import specifier (`import x from ...`), tracking the
@@ -189,17 +186,11 @@ impl<'a> ModuleInfoExtractor {
             }
             ImportedName::Default
         };
-        self.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name,
-            local_name: local,
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: s.span,
-            source_span: decl.source.span,
-            statement_span: Span::default(),
-        });
+        self.push_import(
+            ImportInfo::new(source.to_string(), imported_name, local)
+                .with_spans(s.span, decl.source.span, Span::default())
+                .with_type_only(is_type_only),
+        );
     }
 
     /// Record a namespace import specifier (`import * as ns from ...`), tracking
@@ -231,17 +222,11 @@ impl<'a> ModuleInfoExtractor {
                 .or_default()
                 .declaration_span = Some(s.local.span);
         }
-        self.imports.push(ImportInfo {
-            source: source.to_string(),
-            imported_name: ImportedName::Namespace,
-            local_name: local,
-            is_type_only,
-            is_type_only_star: false,
-            from_style: false,
-            span: s.span,
-            source_span,
-            statement_span: Span::default(),
-        });
+        self.push_import(
+            ImportInfo::new(source.to_string(), ImportedName::Namespace, local)
+                .with_spans(s.span, source_span, Span::default())
+                .with_type_only(is_type_only),
+        );
     }
 
     /// `export { NS }` hands the namespace object to consumers the graph
@@ -427,7 +412,7 @@ impl<'a> ModuleInfoExtractor {
                 && self.should_harvest_route_load_export(local_name_str)
                 && self.load_return_keys.is_empty()
             {
-                self.has_unharvestable_load = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
             }
 
             self.pending_local_export_specifiers
@@ -479,14 +464,15 @@ impl<'a> ModuleInfoExtractor {
         {
             let source = self.qualify_this_scope(&source);
             for (local, path) in extract_object_pattern_bindings(pattern) {
+                let source_path = crate::visitor::join_dot(&source, &path);
                 self.copy_direct_binding_proof(
-                    &format!("{source}.{path}"),
+                    &source_path,
                     &local,
                     subclass_receiver_reference(unwrap_static_expr(init))
                         .map(|(reference, _)| reference.span),
                 );
                 if let Some(BindingTarget::Class(type_name)) =
-                    self.resolve_bound_object_name(&format!("{source}.{path}"))
+                    self.resolve_bound_object_name(&source_path)
                 {
                     self.insert_class_binding_target(local, type_name);
                 }
@@ -618,8 +604,14 @@ impl<'a> ModuleInfoExtractor {
             && let Expression::StaticMemberExpression(member) = &call.callee
             && let Expression::Identifier(callee_object) = &member.object
         {
-            if self.capture_subclass_provenance {
-                let path = format!("{}.{}", callee_object.name, member.property.name);
+            if self
+                .flags
+                .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+            {
+                let path = crate::visitor::join_dot(
+                    callee_object.name.as_str(),
+                    member.property.name.as_str(),
+                );
                 let awaited = !std::ptr::eq(static_call_init, init);
                 if let Some(value) =
                     self.capture_binding_producer_call(&path, callee_object.span, awaited)
@@ -766,6 +758,9 @@ impl<'a> ModuleInfoExtractor {
         let Expression::CallExpression(call) = unwrap_route_loader_data_expr(expr) else {
             return false;
         };
+        if !self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_ROUTE_LOADER_DATA) {
+            return false;
+        }
         match &call.callee {
             Expression::Identifier(callee) => ROUTE_LOADER_DATA_SOURCES
                 .iter()
@@ -776,13 +771,11 @@ impl<'a> ModuleInfoExtractor {
                 let Expression::Identifier(namespace) = &member.object else {
                     return false;
                 };
-                ROUTE_LOADER_DATA_SOURCES.iter().any(|source| {
-                    self.imports.iter().any(|import| {
-                        import.source == *source
-                            && import.local_name == namespace.name.as_str()
-                            && matches!(import.imported_name, ImportedName::Namespace)
+                self.imports_for_local(namespace.name.as_str())
+                    .any(|import| {
+                        ROUTE_LOADER_DATA_SOURCES.contains(&import.source.as_str())
+                            && matches!(import.imported_name(), ImportedName::Namespace)
                     })
-                })
             }
             _ => false,
         }
@@ -845,7 +838,7 @@ impl<'a> ModuleInfoExtractor {
         // byte-identity-safe. The `{...data}` script-spread and
         // `{a, ...rest} = data` rest forms are already in `whole_object_uses`.
         if matches!(init, Expression::Identifier(id) if id.name == "data") {
-            self.has_load_data_whole_use = true;
+            self.flags = self.flags.with(VisitorFlags::HAS_LOAD_DATA_WHOLE_USE);
         }
         if let Expression::Identifier(id) = init
             && self.route_loader_data_bindings.contains(id.name.as_str())

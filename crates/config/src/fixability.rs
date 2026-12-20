@@ -23,14 +23,6 @@ pub enum ConfigFixPlan {
         /// Path of the config file link.
         config_path: PathBuf,
     },
-    /// The config file is in a directory above `root`. Fallow reads each
-    /// path glob of a config relative to the analysis root, so a rule in
-    /// this file means another path for a run on another root. A fix does
-    /// not write a rule there.
-    BlockedAboveRoot {
-        /// Path of the config file above the root.
-        config_path: PathBuf,
-    },
     /// No fallow config exists and config creation was disabled.
     BlockedNoCreate {
         /// Path where the config would have been created.
@@ -64,11 +56,6 @@ pub fn classify_config_fix_plan(
                 config_path: existing,
             };
         }
-        if is_above_root(root, &existing) {
-            return ConfigFixPlan::BlockedAboveRoot {
-                config_path: existing,
-            };
-        }
         return ConfigFixPlan::Edit {
             config_path: existing,
         };
@@ -94,16 +81,6 @@ pub fn classify_config_fix_plan(
     ConfigFixPlan::Create { target }
 }
 
-/// True when the directory of `config_path` is a strict ancestor of `root`.
-fn is_above_root(root: &Path, config_path: &Path) -> bool {
-    let resolve = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let Some(config_dir) = config_path.parent() else {
-        return false;
-    };
-    let (root, config_dir) = (resolve(root), resolve(config_dir));
-    root != config_dir && root.starts_with(&config_dir)
-}
-
 /// The `ignoreExports[].file` pattern that matches only the file at `path`.
 ///
 /// The analysis reads the pattern as a glob relative to `root`, so the path
@@ -116,7 +93,7 @@ pub fn ignore_exports_file_pattern(root: &Path, path: &Path) -> String {
     globset::escape(&relative.to_string_lossy().replace('\\', "/"))
 }
 
-/// Whether `fallow fix --yes` can apply config edits at `root` with default
+/// Whether `fallow fix --plan <FILE>` can apply config edits at `root` with default
 /// config-creation behavior. Drives JSON `auto_fixable` for config actions.
 #[must_use]
 pub fn is_config_fixable(root: &Path, explicit: Option<&PathBuf>) -> bool {
@@ -206,7 +183,7 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
-    fn a_config_file_above_the_root_gets_no_rule() {
+    fn a_config_file_above_the_root_gets_config_relative_rules() {
         let dir = tempfile::tempdir().unwrap();
         let top = dir.path();
         let package = top.join("packages/app");
@@ -215,11 +192,8 @@ mod tests {
         std::fs::write(top.join(".fallowrc.json"), "{}").unwrap();
 
         let plan = classify_config_fix_plan(&package, None, false);
-        assert!(
-            matches!(plan, ConfigFixPlan::BlockedAboveRoot { .. }),
-            "{plan:?}"
-        );
-        assert!(!is_config_fixable(&package, None));
+        assert!(matches!(plan, ConfigFixPlan::Edit { .. }), "{plan:?}");
+        assert!(is_config_fixable(&package, None));
         assert!(matches!(
             classify_config_fix_plan(top, None, false),
             ConfigFixPlan::Edit { .. }

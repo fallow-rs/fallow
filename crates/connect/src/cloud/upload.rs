@@ -1,0 +1,242 @@
+//! Authenticated inventory and static findings uploads.
+use crate::api_retry::{
+    AttemptFailure, body_error_delivery, retry_after_header, status_delivery,
+    transport_error_delivery,
+};
+use crate::api_retry::{Replay, RetryPolicy, UploadRetry, retry_upload};
+use crate::exit_codes::{
+    COVERAGE_UPLOAD_AUTH_REJECTED_EXIT_CODE as EXIT_AUTH_REJECTED,
+    COVERAGE_UPLOAD_PAYLOAD_TOO_LARGE_EXIT_CODE as EXIT_PAYLOAD_TOO_LARGE,
+    COVERAGE_UPLOAD_SERVER_ERROR_EXIT_CODE as EXIT_SERVER_ERROR,
+    COVERAGE_UPLOAD_VALIDATION_EXIT_CODE as EXIT_VALIDATION,
+};
+use crate::http::{
+    NETWORK_EXIT_CODE, ParsedErrorEnvelope, ResponseBodyReader as _, actionable_error_hint,
+    parse_error_envelope, response_message_suffix, sanitize_network_error,
+};
+use crate::http::{SendCompactJson, try_api_agent_with_timeout};
+use fallow_output::host::Colorize as _;
+use std::process::ExitCode;
+use std::time::Duration;
+
+/// Outcome of a git-SHA keyed upload (`upload-inventory` and
+/// `upload-static-findings`). Each variant carries its exit code class, and
+/// the CLI dispatch changes transient errors to a warning when the user
+/// opts in.
+#[derive(Debug)]
+pub enum UploadError {
+    /// User-fixable input error (missing key, unresolvable project-id,
+    /// analysis/config failure, a 4xx status that a retry cannot fix, ...).
+    Validation(String),
+    /// The payload exceeds the server cap; the user must scope the upload.
+    PayloadTooLarge(String),
+    /// 401 / 403: auth rejected, the user needs to rotate or scope the key.
+    AuthRejected(String),
+    /// 5xx, 408, 429, malformed success body; transient.
+    ServerError(String),
+    /// Transport-level failure before response (DNS, TLS, connect).
+    Network(String),
+}
+
+impl UploadError {
+    pub fn into_exit(self, log_prefix: &str, ignore_upload_errors: bool) -> ExitCode {
+        let soft_fail =
+            ignore_upload_errors && matches!(&self, Self::ServerError(_) | Self::Network(_));
+        let (code, body) = match self {
+            Self::Validation(m) => (EXIT_VALIDATION, m),
+            Self::PayloadTooLarge(m) => (EXIT_PAYLOAD_TOO_LARGE, m),
+            Self::AuthRejected(m) => (EXIT_AUTH_REJECTED, m),
+            Self::ServerError(m) => (EXIT_SERVER_ERROR, m),
+            Self::Network(m) => (NETWORK_EXIT_CODE, m),
+        };
+        let severity = if soft_fail {
+            "warning".yellow().bold()
+        } else {
+            "error".red().bold()
+        };
+        eprintln!("{log_prefix}: {severity}: {body}");
+        if soft_fail {
+            eprintln!("  -> --ignore-upload-errors set, continuing with exit 0");
+            return ExitCode::SUCCESS;
+        }
+        ExitCode::from(code)
+    }
+}
+
+/// Only a static findings upload can be repeated after an uncertain delivery.
+#[derive(Clone, Copy)]
+pub enum UploadKind {
+    Inventory,
+    StaticFindings,
+}
+
+pub fn upload<T: serde::de::DeserializeOwned>(
+    kind: UploadKind,
+    url: &str,
+    api_key: &str,
+    payload: &impl serde::Serialize,
+    deployment_id: Option<&str>,
+    classify: ClassifyUploadError,
+) -> Result<T, UploadError> {
+    let (command, replay) = match kind {
+        UploadKind::Inventory => ("upload-inventory", Replay::OnlyUnsent),
+        UploadKind::StaticFindings => ("upload-static-findings", Replay::Safe),
+    };
+    let agent =
+        try_api_agent_with_timeout(5, 30).map_err(|err| UploadError::Network(err.to_string()))?;
+    let retry = UploadRetry {
+        policy: RetryPolicy::from_env(),
+        replay,
+        attempt_timeout: Duration::from_secs(30),
+        log_prefix: &format!("fallow coverage {command}"),
+        subject: None,
+    };
+    retry_upload(&retry, |timeout| {
+        send_upload_attempt(
+            command,
+            || {
+                let mut request = agent
+                    .post(url)
+                    .config()
+                    .timeout_global(Some(timeout))
+                    .build()
+                    .header("Authorization", &format!("Bearer {api_key}"));
+                if let Some(id) = deployment_id {
+                    request = request.header(super::vercel_upload::DEPLOYMENT_ID_HEADER, id);
+                }
+                request.send_compact_json(payload)
+            },
+            classify,
+        )
+    })
+}
+pub fn format_upload_error_message(
+    command: &str,
+    status: u16,
+    body: &str,
+    code: Option<&str>,
+    envelope: &ParsedErrorEnvelope,
+) -> String {
+    if let Some(code) = code
+        && let Some(hint) = actionable_error_hint(command, code)
+    {
+        return format!("{hint} (HTTP {status}, code {code})");
+    }
+    let body_suffix = response_message_suffix(body, envelope);
+    format!("{command} request failed with HTTP {status}{body_suffix}")
+}
+
+/// Maps an error status of an upload endpoint to an [`UploadError`].
+pub type ClassifyUploadError = fn(u16, Option<&str>, String) -> Result<(), UploadError>;
+
+/// Send one attempt of a git-SHA keyed upload and read its success envelope.
+///
+/// A transient transport error, a status that [`status_delivery`] accepts,
+/// and a success body that breaks off become [`AttemptFailure::Transient`].
+/// Every other failure is permanent. `classify` keeps the exit code class of
+/// each status.
+fn send_upload_attempt<T: serde::de::DeserializeOwned>(
+    command: &str,
+    send: impl FnOnce() -> Result<http::Response<ureq::Body>, ureq::Error>,
+    classify: ClassifyUploadError,
+) -> Result<T, AttemptFailure<UploadError>> {
+    let mut response = match send() {
+        Ok(response) => response,
+        Err(err) => {
+            let message = sanitize_network_error(&format!("network error: {err}"));
+            let error = UploadError::Network(message.clone());
+            return Err(match transport_error_delivery(&err) {
+                Some(delivery) => AttemptFailure::Transient {
+                    reason: message,
+                    delivery,
+                    retry_after: None,
+                    error,
+                },
+                None => AttemptFailure::Permanent(error),
+            });
+        }
+    };
+
+    let status = response.status().as_u16();
+    if matches!(status, 200 | 201) {
+        return response.read_json().map_err(|err| {
+            let message = sanitize_network_error(&format!("malformed response body: {err}"));
+            let error = UploadError::ServerError(message.clone());
+            match body_error_delivery(&err) {
+                Some(delivery) => AttemptFailure::Transient {
+                    reason: message,
+                    delivery,
+                    retry_after: None,
+                    error,
+                },
+                None => AttemptFailure::Permanent(error),
+            }
+        });
+    }
+
+    let retry_after = retry_after_header(&response);
+    let body = response.read_to_string().unwrap_or_default();
+    let envelope = parse_error_envelope(&body);
+    let code = envelope.code();
+    let message = format_upload_error_message(command, status, &body, code, &envelope);
+    let error = classify(status, code, message).err().unwrap_or_else(|| {
+        UploadError::ServerError(format!("{command} received unexpected HTTP {status}"))
+    });
+    Err(match status_delivery(status) {
+        Some(delivery) => AttemptFailure::Transient {
+            reason: format!("HTTP {status}"),
+            delivery,
+            retry_after,
+            error,
+        },
+        None => AttemptFailure::Permanent(error),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn into_exit_maps_variants_and_soft_fails_transient_when_opted_in() {
+        let exit = |err: UploadError, ignore: bool| err.into_exit("fallow coverage test", ignore);
+        assert_eq!(
+            exit(UploadError::Validation("v".to_owned()), false),
+            ExitCode::from(EXIT_VALIDATION)
+        );
+        assert_eq!(
+            exit(UploadError::PayloadTooLarge("p".to_owned()), false),
+            ExitCode::from(EXIT_PAYLOAD_TOO_LARGE)
+        );
+        assert_eq!(
+            exit(UploadError::AuthRejected("a".to_owned()), false),
+            ExitCode::from(EXIT_AUTH_REJECTED)
+        );
+        assert_eq!(
+            exit(UploadError::ServerError("s".to_owned()), false),
+            ExitCode::from(EXIT_SERVER_ERROR)
+        );
+        assert_eq!(
+            exit(UploadError::Network("n".to_owned()), false),
+            ExitCode::from(NETWORK_EXIT_CODE)
+        );
+
+        // With --ignore-upload-errors, only transient (server/network) failures
+        // change to exit 0; auth rejection and payload size stay fatal.
+        assert_eq!(
+            exit(UploadError::ServerError("s".to_owned()), true),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            exit(UploadError::Network("n".to_owned()), true),
+            ExitCode::SUCCESS
+        );
+        assert_eq!(
+            exit(UploadError::AuthRejected("a".to_owned()), true),
+            ExitCode::from(EXIT_AUTH_REJECTED)
+        );
+        assert_eq!(
+            exit(UploadError::PayloadTooLarge("p".to_owned()), true),
+            ExitCode::from(EXIT_PAYLOAD_TOO_LARGE)
+        );
+    }
+}

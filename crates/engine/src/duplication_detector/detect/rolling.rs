@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use super::boundary::{build_boundary_prefixes, range_contains_boundary};
 use super::candidates::Candidates;
 use super::{CorpusTotals, FileData, consistency, filtering, ranking};
-use crate::duplicates::types::DuplicationReport;
+use crate::duplication::types::DuplicationReport;
 
 const HASH_BASE: u64 = 0x0000_0100_0000_01b3;
 const MAX_ADJACENCY_LOOKAHEAD_PAIRS: usize = 512;
@@ -174,10 +174,10 @@ pub(super) fn detect(input: RollingDetectInput<'_>) -> DuplicationReport {
     let build_time = t0.elapsed();
 
     let t0 = std::time::Instant::now();
-    let stats = crate::duplicates::duplication_stats(
+    let stats = crate::duplication::duplication_stats(
         &clone_groups,
         totals,
-        crate::duplicates::CarriedCounters::default(),
+        crate::duplication::CarriedCounters::default(),
     );
     let stats_time = t0.elapsed();
 
@@ -195,6 +195,7 @@ pub(super) fn detect(input: RollingDetectInput<'_>) -> DuplicationReport {
 
     DuplicationReport {
         clone_groups,
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -798,8 +799,8 @@ mod tests {
     use oxc_span::Span;
 
     use super::*;
-    use crate::duplicates::normalize::HashedToken;
-    use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+    use crate::duplication::normalize::HashedToken;
+    use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
 
     #[expect(
         clippy::cast_possible_truncation,
@@ -811,6 +812,7 @@ mod tests {
             .join("\n");
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from(path),
             hashed_tokens: hashes.iter().map(|&hash| HashedToken { hash }).collect(),
             file_tokens: FileTokens {
@@ -818,7 +820,7 @@ mod tests {
                     .map(|index| SourceToken {
                         kind: TokenKind::Identifier(
                             format!("t{index}"),
-                            crate::duplicates::tokenize::IdentifierRole::Local,
+                            crate::duplication::tokenize::IdentifierRole::Local,
                         ),
                         span: Span::new((index * 2) as u32, (index * 2 + 1) as u32),
                     })

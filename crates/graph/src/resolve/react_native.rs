@@ -251,17 +251,12 @@ pub(super) fn synthesize_platform_family_edges(
                 // copies the re-exported names of the target to the sibling
                 // (`credit_platform_family_re_exports`).
                 extra.push(ResolvedImport {
-                    info: ImportInfo {
-                        source: re_export.info.source.clone(),
-                        imported_name: ImportedName::SideEffect,
-                        local_name: String::new(),
-                        is_type_only: re_export.info.is_type_only,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::default(),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::new(
+                        re_export.info.source.clone(),
+                        ImportedName::SideEffect,
+                        String::new(),
+                    )
+                    .with_type_only(re_export.info.is_type_only),
                     target: ResolveResult::InternalModule(*sibling),
                 });
             }
@@ -559,17 +554,8 @@ mod tests {
             discovered(2, "src/Badge.android.tsx"),
         ];
         let ios_import = ResolvedImport {
-            info: ImportInfo {
-                source: "./Badge".to_string(),
-                imported_name: ImportedName::Named("BadgeProps".to_string()),
-                local_name: "BadgeProps".to_string(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::default(),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./Badge".to_string(), "BadgeProps".to_string())
+                .with_type_only(true),
             target: ResolveResult::InternalModule(FileId(0)),
         };
         let android_re_export = super::super::types::ResolvedReExport {

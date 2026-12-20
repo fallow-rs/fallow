@@ -7,7 +7,6 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -47,6 +46,21 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
         "similar-code",
         "needs the similar-code companion binary, which the test build does not have",
     ),
+    (
+        "coverage setup",
+        "prints setup instructions without loading the project config",
+    ),
+    ("coverage review-packet", "requires a Cloud API key"),
+    ("coverage deployment-changes", "requires a Cloud API key"),
+    ("mutation inspect", "requires a saved mutation report"),
+    ("mutation tasks", "requires a saved mutation report"),
+    ("mutation export", "requires a saved mutation report"),
+    ("mutation claims", "requires a claims artifact"),
+    ("mutation laws", "requires a laws artifact"),
+    (
+        "mutation verify-tests",
+        "requires a test runner and a changed test",
+    ),
     #[cfg(not(feature = "coverage"))]
     ("cloud", "the CLI lacks the `coverage` feature"),
     #[cfg(not(feature = "viz"))]
@@ -54,6 +68,10 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
     #[cfg(not(unix))]
     ("watch", "the test stops `watch` with SIGTERM"),
 ];
+
+fn skip_command(command: &str) -> bool {
+    command.starts_with("similar-code ") || NOT_RUNNABLE.iter().any(|(name, _)| *name == command)
+}
 
 /// The longest time that the test waits for a command.
 const FILE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -69,7 +87,7 @@ const FORMATS_MESSAGE_PART: &str = "writes the file of `--output-file` only with
 
 /// Subcommand forms that the file test runs besides the command paths that
 /// the table names. Each form has the support of its parent command.
-const EXTRA_FORMS: &[&str] = &["agent install", "agent uninstall"];
+const EXTRA_FORMS: &[&str] = &["setup agent install", "setup agent uninstall"];
 
 /// The global options that read a path, with the extra arguments that make
 /// the command read it.
@@ -77,7 +95,6 @@ const READ_OPTIONS: &[ReadCase] = &[
     ReadCase::plain("--root"),
     ReadCase::plain("--config"),
     ReadCase::plain("--diff-file"),
-    ReadCase::plain("--churn-file"),
     ReadCase::plain("--baseline"),
     // `--fail-on-regression` fails without a regression baseline, so the base
     // run leaves it out, and the run with the option must name the path.
@@ -159,33 +176,84 @@ impl ReadCase {
 /// The line that `watch` prints on stderr when its first report is ready.
 const WATCH_READY: &str = "Watching for changes";
 
+fn save_health_baseline(project: &Path, baseline: &Path, type_aware: bool) {
+    let mut save = Command::new(fallow_bin());
+    scrub_analysis_env(&mut save);
+    if type_aware {
+        configure_type_aware_sidecar(&mut save);
+        save.arg("--type-aware");
+    }
+    let output = save
+        .current_dir(project)
+        .args(["health", "--save-baseline"])
+        .arg(baseline)
+        .arg("--quiet")
+        .output()
+        .expect("save health baseline");
+    assert!(
+        baseline.is_file(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn trace_error_args(scratch: &Path) -> Vec<String> {
+    let stack = scratch.join("stack.txt");
+    std::fs::write(&stack, "Error: example\n    at main (src/index.ts:1:1)\n").unwrap();
+    vec![
+        "trace".into(),
+        "error".into(),
+        stack.to_str().unwrap().to_owned(),
+    ]
+}
+
+fn survivor_args(scratch: &Path) -> Vec<String> {
+    let candidates = scratch.join("candidates.json");
+    let verdicts = scratch.join("verdicts.json");
+    std::fs::write(&candidates, r#"{"kind":"security","security_findings":[]}"#)
+        .expect("write candidates");
+    std::fs::write(&verdicts, "[]").expect("write verdicts");
+    vec![
+        "security".into(),
+        "survivors".into(),
+        "--candidates".into(),
+        candidates.to_str().unwrap().to_owned(),
+        "--verdicts".into(),
+        verdicts.to_str().unwrap().to_owned(),
+    ]
+}
+
 /// The arguments that run `command` on `project` without interaction, or
 /// `None` for a command that the test does not know. `scratch` holds the
 /// input files, outside the project.
-fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<String>> {
+fn command_args(
+    command: &str,
+    project: &Path,
+    scratch: &Path,
+    type_aware: bool,
+) -> Option<Vec<String>> {
     let path = |p: &Path| p.to_str().expect("utf8 path").to_owned();
     let args: Vec<String> = match command {
         BARE_RUN => Vec::new(),
-        "dead-code" | "architecture" | "dupes" | "health" | "security" | "watch" | "mutation" => {
-            vec![command.to_owned()]
-        }
+        "dead-code"
+        | "architecture"
+        | "duplication"
+        | "health"
+        | "security"
+        | "watch"
+        | "mutation"
+        | "init"
+        | "setup recommend"
+        | "project workspaces"
+        | "project suppressions"
+        | "config plugins"
+        | "config rule-pack list"
+        | "config rule-pack schema"
+        | "config show"
+        | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
-        "security survivors" => {
-            let candidates = scratch.join("candidates.json");
-            let verdicts = scratch.join("verdicts.json");
-            std::fs::write(&candidates, r#"{"kind":"security","security_findings":[]}"#)
-                .expect("write candidates");
-            std::fs::write(&verdicts, "[]").expect("write verdicts");
-            vec![
-                "security".into(),
-                "survivors".into(),
-                "--candidates".into(),
-                path(&candidates),
-                "--verdicts".into(),
-                path(&verdicts),
-            ]
-        }
-        "audit" | "decision-surface" => {
+        "security survivors" => survivor_args(scratch),
+        "audit" => {
             // A changed file, so the audit runs its analyses.
             let index = project.join("src/index.ts");
             let mut text = std::fs::read_to_string(&index).expect("read index");
@@ -193,15 +261,19 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
             std::fs::write(&index, text).expect("write index");
             vec![command.into(), "--base".into(), "HEAD".into()]
         }
-        "type-aware" => vec!["type-aware".into(), "status".into()],
-        "trace-error" => vec!["trace-error".into(), "src/index.ts".into()],
+        "setup type-aware" => vec!["setup".into(), "type-aware".into(), "status".into()],
+        "coverage upload-inventory" | "coverage upload-static-findings" => command
+            .split_whitespace()
+            .chain(["--project-id", "acme/app", "--dry-run", "--allow-dirty"])
+            .map(str::to_owned)
+            .collect(),
+        "trace error" => trace_error_args(scratch),
         "guard" => vec!["guard".into(), "src/index.ts".into()],
-        "baselines" => {
-            // A health baseline records no type-aware mode, so the prune of the
-            // base command works with and without type-aware analysis.
+        "config baselines" => {
             let baseline = scratch.join("health-baseline.json");
-            run_quiet(project, &["health", "--save-baseline", &path(&baseline)]);
+            save_health_baseline(project, &baseline, type_aware);
             vec![
+                "config".into(),
                 "baselines".into(),
                 "prune".into(),
                 "--check".into(),
@@ -221,9 +293,12 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
                 "markdown".into(),
             ]
         }
-        "agent" => vec!["agent".into(), "status".into()],
-        "agent install" => vec!["agent".into(), "install".into(), "--dry-run".into()],
-        "agent uninstall" => vec!["agent".into(), "uninstall".into(), "--dry-run".into()],
+        "setup agent" => vec!["setup".into(), "agent".into(), "status".into()],
+        "setup agent install" | "setup agent uninstall" => command
+            .split_ascii_whitespace()
+            .chain(["--dry-run"])
+            .map(str::to_owned)
+            .collect(),
         "fix" => vec!["fix".into(), "--dry-run".into()],
 
         "flags" => {
@@ -235,8 +310,6 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
             std::fs::write(&index, text).expect("write index");
             vec!["flags".into(), "--retirement".into()]
         }
-        "init" | "recommend" | "workspaces" | "suppressions" | "plugin-check" | "config"
-        | "doctor" => vec![command.to_owned()],
         // A symbol target, so that inspect runs its type-aware evidence.
         "inspect" => vec![
             "inspect".into(),
@@ -244,13 +317,13 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
             "src/utils.ts:unusedFunction".into(),
         ],
         "trace" => vec!["trace".into(), "src/utils.ts:unusedFunction".into()],
-        "explain" => vec!["explain".into(), "unused-files".into()],
-        "hooks" => vec!["hooks".into(), "status".into()],
-        "impact" => vec!["impact".into(), "status".into()],
-        "impact statusline" => vec!["impact".into(), "statusline".into()],
+        "explain" => vec!["explain".into(), "unused-file".into()],
+        "setup hooks" => vec!["setup".into(), "hooks".into(), "status".into()],
+        "project impact" => vec!["project".into(), "impact".into(), "status".into()],
+        "project impact statusline" => vec!["project".into(), "impact".into(), "statusline".into()],
         "license" => vec!["license".into(), "status".into()],
-        "audit-cache" => vec!["audit-cache".into(), "prune".into()],
-        "ci-template" => vec!["ci-template".into(), "gitlab".into()],
+        "config cache" => vec!["config".into(), "cache".into(), "prune".into()],
+        "setup ci-template" => vec!["setup".into(), "ci-template".into(), "gitlab".into()],
         "migrate v4" => {
             std::fs::write(project.join(".fallowrc.json"), "{}").expect("write project config");
             vec!["migrate".into(), "v4".into()]
@@ -260,11 +333,10 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
                 .expect("write knip.json");
             vec!["migrate".into(), "--dry-run".into()]
         }
-        "setup-hooks" => vec!["setup-hooks".into(), "--dry-run".into()],
         "cloud" => vec!["cloud".into(), "logout".into()],
         "coverage" => vec!["coverage".into(), "analyze".into()],
-        "rule-pack" | "rule-pack list" => vec!["rule-pack".into(), "list".into()],
-        "rule-pack schema" => vec!["rule-pack".into(), "schema".into()],
+        "config rule-pack" => vec!["config".into(), "rule-pack".into(), "list".into()],
+        "config rule-pack test" => rule_pack_test_args(project),
         "viz" => vec![
             "viz".into(),
             "--no-open".into(),
@@ -283,10 +355,26 @@ fn command_args(command: &str, project: &Path, scratch: &Path) -> Option<Vec<Str
                 "m".into(),
             ]
         }
-        "list" => vec!["list".into(), "--entry-weight".into()],
+        "project info" => vec!["project".into(), "info".into(), "--entry-weight".into()],
+        "project boundaries" => vec!["project".into(), "boundaries".into()],
         _ => return None,
     };
     Some(args)
+}
+
+fn rule_pack_test_args(project: &Path) -> Vec<String> {
+    let pack = "team-policy.jsonc";
+    std::fs::copy(
+        crate::common::fixture_path("rule-packs/packs").join(pack),
+        project.join(pack),
+    )
+    .expect("copy rule pack into the project");
+    vec![
+        "config".into(),
+        "rule-pack".into(),
+        "test".into(),
+        pack.into(),
+    ]
 }
 
 /// Run fallow in `project` and return its stdout.
@@ -354,7 +442,8 @@ fn supported_pairs_for(options: &[&str]) -> Vec<Pair> {
             .as_array()
             .expect("commands")
             .iter()
-            .map(|command| command["name"].as_str().expect("name").to_owned()),
+            .map(|command| command["name"].as_str().expect("name").to_owned())
+            .filter(|name| !matches!(name.as_str(), "setup" | "config" | "project")),
     );
     for row in globals {
         for entry in row["command_support"]["commands"]
@@ -646,7 +735,7 @@ fn each_supported_file_option_writes_its_file() {
     );
     let tasks: Vec<_> = pairs
         .iter()
-        .filter(|pair| !NOT_RUNNABLE.iter().any(|(name, _)| name == &pair.command))
+        .filter(|pair| !skip_command(&pair.command))
         .flat_map(|pair| {
             let formats: Vec<Option<&str>> = pair.formats.as_ref().map_or_else(
                 || vec![None],
@@ -669,7 +758,7 @@ fn each_supported_file_option_writes_its_file() {
         let scratch = tempfile::tempdir().expect("scratch dir");
         let home = scratch.path().join("home");
         std::fs::create_dir_all(&home).expect("home dir");
-        let Some(args) = command_args(command, project.path(), scratch.path()) else {
+        let Some(args) = command_args(command, project.path(), scratch.path(), false) else {
             local.push(format!(
                 "{command} {option}: the table marks the pair as supported, but the test has no command line for {command}"
             ));
@@ -738,7 +827,10 @@ fn run_read_case(
         cmd.env(name, value);
     }
     cmd.current_dir(project).args(args);
-    if with_option || case.extra_in_base {
+    // Migration reads the counts directly and has no regression gate.
+    let migrating_counts = case.option == "--regression-baseline"
+        && matches!(args, [command, version, ..] if command == "migrate" && version == "v4");
+    if (with_option || case.extra_in_base) && !migrating_counts {
         cmd.args(case.extra);
     }
     if with_option {
@@ -818,7 +910,7 @@ fn each_supported_read_option_reads_its_path() {
         .flat_map(|case| {
             supported_pairs_for(&[case.option])
                 .into_iter()
-                .filter(|pair| !NOT_RUNNABLE.iter().any(|(name, _)| name == &pair.command))
+                .filter(|pair| !skip_command(&pair.command))
                 .map(move |pair| (case, pair))
         })
         .collect();
@@ -835,12 +927,16 @@ fn each_supported_read_option_reads_its_path() {
         let scratch = tempfile::tempdir().expect("scratch dir");
         let home = scratch.path().join("home");
         std::fs::create_dir_all(&home).expect("home dir");
-        let Some(args) = command_args(command, project.path(), scratch.path()) else {
+        let Some(mut args) = command_args(command, project.path(), scratch.path(), case.sidecar)
+        else {
             return vec![format!(
                 "{command} {}: the table marks the pair as supported, but the test has no command line for {command}",
                 case.option
             )];
         };
+        if command == "config show" && case.option == "--type-aware-project" {
+            args.push("--resolved".into());
+        }
         match check_missing_path(&args, case, project.path(), &home) {
             FileCheck::Pass => Vec::new(),
             FileCheck::Problem(problem) => vec![format!(
@@ -852,190 +948,6 @@ fn each_supported_read_option_reads_its_path() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// The project, the option arguments and the config of one duplication
-/// override case. The override must change the clone groups of the project.
-struct DupesCase {
-    generated: bool,
-    args: &'static [&'static str],
-    config: Option<&'static str>,
-}
-
-fn dupes_case(option: &str) -> Option<DupesCase> {
-    let fixture = |args| {
-        Some(DupesCase {
-            generated: false,
-            args,
-            config: None,
-        })
-    };
-    let generated = |args, config| {
-        Some(DupesCase {
-            generated: true,
-            args,
-            config,
-        })
-    };
-    match option {
-        "--dupes-mode" => fixture(&["semantic"]),
-        "--dupes-threshold" => fixture(&["0.5"]),
-        "--dupes-min-tokens" => fixture(&["500"]),
-        "--dupes-min-lines" => fixture(&["40"]),
-        "--dupes-min-occurrences" => fixture(&["3"]),
-        "--dupes-near" | "--dupes-skip-local" | "--dupes-cross-language" => fixture(&[]),
-        "--dupes-no-ignore-imports" | "--dupes-ignore-symlinks" => generated(&[], None),
-        "--dupes-ignore-imports" => {
-            generated(&[], Some(r#"{"duplicates":{"ignoreImports":false}}"#))
-        }
-        "--dupes-no-ignore-symlinks" => {
-            generated(&[], Some(r#"{"duplicates":{"ignoreSymlinks":true}}"#))
-        }
-        _ => None,
-    }
-}
-
-/// A project with a block of imports in two files and a file with its
-/// symlink, so the import and symlink overrides change the clone groups.
-fn generated_dupes_project(dir: &Path) {
-    let src = dir.join("src");
-    std::fs::create_dir_all(&src).expect("src dir");
-    std::fs::write(
-        dir.join("package.json"),
-        r#"{"name":"dupes-case","main":"src/a.ts"}"#,
-    )
-    .expect("package.json");
-    let mut imports = String::new();
-    for i in 1..=14 {
-        let _ = writeln!(imports, "import {{ value{i} }} from \"./dep{i}\";");
-    }
-    for name in ["a", "b"] {
-        std::fs::write(
-            src.join(format!("{name}.ts")),
-            format!("{imports}\nexport const {name} = [value1, value2, value3];\n"),
-        )
-        .expect("import file");
-    }
-    for i in 1..=14 {
-        std::fs::write(
-            src.join(format!("dep{i}.ts")),
-            format!("export const value{i} = {i};\n"),
-        )
-        .expect("dep file");
-    }
-    let mut body = String::new();
-    for i in 1..=15 {
-        let _ = writeln!(
-            body,
-            "  const v{i} = input.map((x) => x * {i} + {}).filter((y) => y > {i});",
-            i * 3
-        );
-    }
-    std::fs::write(
-        src.join("long.ts"),
-        format!("export function compute(input: number[]): number {{\n{body}  return v1.length + v15.length;\n}}\n"),
-    )
-    .expect("long file");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink("long.ts", src.join("linked.ts")).expect("symlink");
-}
-
-/// The clone groups, the statistics and the gate outcomes of a run, or the
-/// problem. `--dupes-threshold` changes the gate outcomes only.
-fn dupes_section(project: &Path, args: &[String]) -> Result<serde_json::Value, String> {
-    let mut cmd = Command::new(fallow_bin());
-    cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
-    scrub_analysis_env(&mut cmd);
-    let output = cmd
-        .current_dir(project)
-        .args(args)
-        .args(["--format", "json", "--quiet"])
-        .output()
-        .map_err(|err| err.to_string())?;
-    if !matches!(output.status.code(), Some(0 | 1)) {
-        return Err(format!(
-            "exited with {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let doc: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|err| err.to_string())?;
-    Ok(serde_json::json!({
-        "clone_groups": doc["dupes"]["clone_groups"],
-        "stats": doc["dupes"]["stats"],
-        "gate_outcomes": doc["gate_outcomes"],
-    }))
-}
-
-/// Each supported pair of a global duplication override and a command
-/// changes the clone groups. A command that accepts the override and keeps
-/// its result, as `fallow audit --dupes-min-lines` did, fails.
-#[test]
-fn each_supported_dupes_override_changes_the_result() {
-    let reference = run_fallow_raw(&["schema", "--cli-reference"]);
-    let doc: serde_json::Value = serde_json::from_str(&reference.stdout).expect("reference JSON");
-    let options: Vec<String> = doc["global_options"]
-        .as_array()
-        .expect("global_options")
-        .iter()
-        .filter_map(|option| option["long"].as_str())
-        .filter(|long| long.starts_with("--dupes-"))
-        .map(str::to_owned)
-        .collect();
-    assert!(options.len() > 1, "{options:?}");
-    let option_refs: Vec<&str> = options.iter().map(String::as_str).collect();
-    let pairs = supported_pairs_for(&option_refs);
-    let mut failures = Vec::new();
-    for pair in &pairs {
-        let (option, command) = (&pair.option, &pair.command);
-        let Some(case) = dupes_case(option) else {
-            failures.push(format!(
-                "{command} {option}: the test has no case for {option}"
-            ));
-            continue;
-        };
-        if case.generated && cfg!(not(unix)) && option.contains("symlinks") {
-            continue;
-        }
-        let project = if case.generated {
-            let dir = tempfile::tempdir().expect("project dir");
-            generated_dupes_project(dir.path());
-            dir
-        } else {
-            copy_fixture("duplicate-code")
-        };
-        if let Some(config) = case.config {
-            std::fs::write(project.path().join(".fallowrc.json"), config).expect("config");
-        }
-        commit_project(project.path());
-        let scratch = tempfile::tempdir().expect("scratch dir");
-        let Some(mut args) = command_args(command, project.path(), scratch.path()) else {
-            failures.push(format!(
-                "{command} {option}: the test has no command line for {command}"
-            ));
-            continue;
-        };
-        if command == BARE_RUN {
-            args.extend(["--only".to_owned(), "dupes".to_owned()]);
-        }
-        let mut with_option = args.clone();
-        with_option.push(option.clone());
-        with_option.extend(case.args.iter().map(|arg| (*arg).to_owned()));
-        match (
-            dupes_section(project.path(), &args),
-            dupes_section(project.path(), &with_option),
-        ) {
-            (Ok(base), Ok(changed)) if base == changed => {
-                failures.push(format!("{command} {option}: the result did not change"));
-            }
-            (Err(problem), _) | (_, Err(problem)) => {
-                failures.push(format!("{command} {option}: {problem}"));
-            }
-            _ => {}
-        }
-    }
-    assert!(failures.is_empty(), "{failures:#?}");
-}
-
 /// A `--type-aware-project` path that does not exist fails with
 /// `--type-aware`, also when no command reads the project: an audit of a
 /// clean tree, and a bare run of the duplication analysis only.
@@ -1044,7 +956,10 @@ fn a_missing_type_aware_project_fails_without_a_reader() {
     let project = committed_fixture();
     let missing = project.path().join("missing-project.json");
     let missing_arg = missing.to_str().expect("utf8 path");
-    for args in [&["audit", "--base", "HEAD"][..], &["--only", "dupes"]] {
+    for args in [
+        &["audit", "--base", "HEAD"][..],
+        &["--only-analyses", "duplication"],
+    ] {
         let mut cmd = Command::new(fallow_bin());
         cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
         scrub_analysis_env(&mut cmd);
@@ -1066,39 +981,6 @@ fn a_missing_type_aware_project_fails_without_a_reader() {
             "{args:?}: {stderr}"
         );
     }
-}
-
-/// With `duplicates.enabled: false`, a global duplication option on the bare
-/// run has no effect. The run keeps its exit code and reports an inert-flag
-/// notice that names the option and the config key.
-#[test]
-fn a_duplication_option_on_a_run_with_duplication_off_gives_a_notice() {
-    let project = copy_fixture("duplicate-code");
-    std::fs::write(
-        project.path().join(".fallowrc.json"),
-        r#"{"duplicates":{"enabled":false}}"#,
-    )
-    .expect("config");
-    let mut cmd = Command::new(fallow_bin());
-    cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
-    scrub_analysis_env(&mut cmd);
-    let output = cmd
-        .current_dir(project.path())
-        .args(["--dupes-min-lines", "40", "--format", "json", "--quiet"])
-        .output()
-        .expect("run fallow");
-    assert!(matches!(output.status.code(), Some(0 | 1)), "{output:?}");
-    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
-    let notices = doc["workspace_diagnostics"]
-        .as_array()
-        .expect("diagnostics");
-    assert!(
-        notices.iter().any(|notice| {
-            let text = notice.to_string();
-            text.contains("--dupes-min-lines") && text.contains("duplicates.enabled")
-        }),
-        "{notices:#?}"
-    );
 }
 
 /// `fallow viz` writes the map to the path of `--out`, so `--output-file`
@@ -1125,4 +1007,32 @@ fn viz_rejects_output_file_and_writes_no_file() {
     );
     assert!(!project.path().join("out.html").exists());
     assert!(!project.path().join("fallow-viz.html").exists());
+}
+
+#[test]
+fn rejected_scope_cannot_overwrite_a_map() {
+    let project = copy_fixture("basic-project");
+    let map = project.path().join("map.html");
+    std::fs::write(&map, "original").unwrap();
+    let mut cmd = Command::new(fallow_bin());
+    scrub_analysis_env(&mut cmd);
+    let output = cmd
+        .current_dir(project.path())
+        .args([
+            "--workspace",
+            "app",
+            "viz",
+            "--no-open",
+            "--out",
+            "map.html",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("viz") && stderr.contains("--workspace"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(map).unwrap(), "original");
 }

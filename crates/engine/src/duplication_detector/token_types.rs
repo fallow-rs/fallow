@@ -53,6 +53,16 @@ pub enum TypeStripping {
 }
 
 impl TypeStripping {
+    pub(super) const fn for_config(config: &fallow_config::DuplicationConfig) -> Self {
+        if config.cross_language {
+            Self::All
+        } else if matches!(config.mode, fallow_config::DetectionMode::Structural) {
+            Self::FunctionBodies
+        } else {
+            Self::None
+        }
+    }
+
     /// Map the legacy `crossLanguage` boolean to a [`TypeStripping`] mode.
     #[must_use]
     pub const fn from_cross_language(cross_language: bool) -> Self {

@@ -75,9 +75,12 @@ impl ModuleGraph {
             };
             for &(barrel_file, re_export_index) in re_exports {
                 let re_export = &self.modules[barrel_file.0 as usize].re_exports[re_export_index];
-                let Some(exported_name) =
-                    effective_destination_name(re_export, &current_name, namespace)
-                else {
+                let Some(exported_name) = effective_destination_name(
+                    &self.edges.arena,
+                    re_export,
+                    &current_name,
+                    namespace,
+                ) else {
                     continue;
                 };
                 if self.resolve_export(barrel_file, exported_name, namespace)
@@ -185,6 +188,7 @@ impl InternedEffectiveDeclarationRoute {
 }
 
 pub(in crate::graph) fn effective_declaration_route(
+    arena: &super::symbols::SymbolArena,
     modules: &[ModuleNode],
     index: &EffectiveExportIndex,
     file: FileId,
@@ -204,7 +208,7 @@ pub(in crate::graph) fn effective_declaration_route(
         let module = modules.get(current_file.0 as usize)?;
         let stop = if current_file == binding.origin_file() {
             Some(origin_stop(binding, state_id == 0))
-        } else if state_id != 0 && forwards_by_name(module, current_name, namespace) {
+        } else if state_id != 0 && forwards_by_name(arena, module, current_name, namespace) {
             Some(RouteStop::Forwarder)
         } else {
             None
@@ -218,7 +222,8 @@ pub(in crate::graph) fn effective_declaration_route(
             continue;
         }
         for edge in &module.re_exports {
-            let Some(source_name) = effective_source_name(edge, current_name, namespace) else {
+            let Some(source_name) = effective_source_name(arena, edge, current_name, namespace)
+            else {
                 continue;
             };
             if index.resolve(edge.source_file, source_name, namespace)
@@ -335,46 +340,53 @@ fn origin_stop(binding: EffectiveExportBinding, is_start: bool) -> RouteStop {
 
 /// Whether `module` exports `name` through a re-export that names it, and
 /// not only through `export *`.
-fn forwards_by_name(module: &ModuleNode, name: &str, namespace: ExportNamespace) -> bool {
+fn forwards_by_name(
+    arena: &super::symbols::SymbolArena,
+    module: &ModuleNode,
+    name: &str,
+    namespace: ExportNamespace,
+) -> bool {
     module.re_exports.iter().any(|edge| {
-        edge.exported_name == name
-            && edge.exported_name != "*"
+        arena.get(edge.exported_name) == name
+            && !edge.exports_star()
             && !(namespace == ExportNamespace::Value && edge.is_type_only)
     })
 }
 
 fn effective_destination_name<'a>(
-    re_export: &'a super::ReExportEdge,
+    arena: &'a super::symbols::SymbolArena,
+    re_export: &super::ReExportEdge,
     source_name: &'a str,
     namespace: ExportNamespace,
 ) -> Option<&'a str> {
     if namespace == ExportNamespace::Value && re_export.is_type_only {
         return None;
     }
-    if re_export.exported_name == "*" {
+    if re_export.exports_star() {
         return (source_name != "default").then_some(source_name);
     }
-    if re_export.imported_name == "*" || re_export.imported_name != source_name {
+    if re_export.imports_star() || arena.get(re_export.imported_name) != source_name {
         return None;
     }
-    Some(&re_export.exported_name)
+    Some(arena.get(re_export.exported_name))
 }
 
 fn effective_source_name<'a>(
-    re_export: &'a super::ReExportEdge,
+    arena: &'a super::symbols::SymbolArena,
+    re_export: &super::ReExportEdge,
     exported_name: &'a str,
     namespace: ExportNamespace,
 ) -> Option<&'a str> {
     if namespace == ExportNamespace::Value && re_export.is_type_only {
         return None;
     }
-    if re_export.exported_name == "*" {
+    if re_export.exports_star() {
         return (exported_name != "default").then_some(exported_name);
     }
-    if re_export.exported_name != exported_name || re_export.imported_name == "*" {
+    if arena.get(re_export.exported_name) != exported_name || re_export.imports_star() {
         return None;
     }
-    Some(&re_export.imported_name)
+    Some(arena.get(re_export.imported_name))
 }
 
 #[cfg(test)]
@@ -390,19 +402,7 @@ mod tests {
     use crate::resolve::{ResolveResult, ResolvedModule, ResolvedReExport};
 
     fn source_export() -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named("foo".to_string()),
-            local_name: Some("foo".to_string()),
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 3),
-            members: Vec::new(),
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named("foo".to_string(), false, Span::new(0, 3))
     }
 
     fn re_export(target: FileId, imported_name: &str, exported_name: &str) -> ResolvedReExport {
@@ -423,14 +423,16 @@ mod tests {
     }
 
     fn re_export_edge(
+        arena: &mut crate::graph::symbols::SymbolArena,
         source_file: FileId,
         imported_name: &str,
         exported_name: &str,
     ) -> ReExportEdge {
+        let mut names = FxHashMap::default();
         ReExportEdge {
             source_file,
-            imported_name: imported_name.to_string(),
-            exported_name: exported_name.to_string(),
+            imported_name: arena.intern(imported_name, &mut names),
+            exported_name: arena.intern(exported_name, &mut names),
             is_type_only: false,
             span: Span::default(),
         }
@@ -471,12 +473,13 @@ mod tests {
                 ..Default::default()
             },
         ];
+        let mut arena = crate::graph::symbols::SymbolArena::default();
         let mut modules = vec![
             module(
                 FileId(0),
                 "/project/inner.ts",
                 Vec::new(),
-                vec![re_export_edge(FileId(1), "*", "*")],
+                vec![re_export_edge(&mut arena, FileId(1), "*", "*")],
             ),
             module(
                 FileId(1),
@@ -487,9 +490,15 @@ mod tests {
         ];
         let index = EffectiveExportIndex::build(&resolved);
 
-        let route =
-            effective_declaration_route(&modules, &index, FileId(0), "foo", ExportNamespace::Value)
-                .expect("the star surface must retain a route to its declaration");
+        let route = effective_declaration_route(
+            &arena,
+            &modules,
+            &index,
+            FileId(0),
+            "foo",
+            ExportNamespace::Value,
+        )
+        .expect("the star surface must retain a route to its declaration");
 
         assert_eq!(route.binding.origin_file(), FileId(1));
         let mut paths = ReferencePathInterner::new(true);
@@ -541,18 +550,19 @@ mod tests {
                 ..Default::default()
             },
         ];
+        let mut arena = crate::graph::symbols::SymbolArena::default();
         let mut modules = vec![
             module(
                 FileId(0),
                 "/project/rename.ts",
                 Vec::new(),
-                vec![re_export_edge(FileId(1), "foo", "alias")],
+                vec![re_export_edge(&mut arena, FileId(1), "foo", "alias")],
             ),
             module(
                 FileId(1),
                 "/project/inner.ts",
                 Vec::new(),
-                vec![re_export_edge(FileId(2), "*", "*")],
+                vec![re_export_edge(&mut arena, FileId(2), "*", "*")],
             ),
             module(
                 FileId(2),
@@ -563,6 +573,7 @@ mod tests {
         ];
         let index = EffectiveExportIndex::build(&resolved);
         let route = effective_declaration_route(
+            &arena,
             &modules,
             &index,
             FileId(0),

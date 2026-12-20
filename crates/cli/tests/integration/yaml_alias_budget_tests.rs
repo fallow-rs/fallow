@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_with_env};
+use crate::common::run_fallow_raw_with_env;
 
 const FUNCTIONS: usize = 250;
 
@@ -68,7 +68,7 @@ fn every_handler_of_a_large_config_with_merged_defaults_is_an_entry() {
     }
 
     let output = dead_code(dir.path());
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused = json["unused_files"].as_array().unwrap();
     assert!(unused.is_empty(), "{unused:?}");
     assert!(

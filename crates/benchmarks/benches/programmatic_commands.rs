@@ -8,15 +8,17 @@
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use fallow_api::{
-    AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationMode, DuplicationOptions,
-    EngineHealthRunner, run_audit, run_dead_code, run_duplication, run_health_with_runner,
+use fallow_config::DetectionMode as DuplicationMode;
+use fallow_engine::programmatic::{
+    AuditOptions, ComplexityOptions, DeadCodeOptions, DuplicationOptions, EngineHealthRunner,
+    run_audit, run_dead_code, run_duplication, run_health_with_runner,
 };
 use fallow_extract::parse_all_files;
 use tempfile::TempDir;
@@ -349,7 +351,11 @@ fn create_duplication_project() -> CommandInput {
     write_file(
         &root,
         "package.json",
-        package_json("bench-next-route-callback-dupes", &[("next", "15.0.0")], ""),
+        package_json(
+            "bench-next-route-callback-duplication",
+            &[("next", "15.0.0")],
+            "",
+        ),
     );
     let route_body = r#"
 const validateRequest = (request: Request): string => {
@@ -551,10 +557,12 @@ fn create_warm_complexity_health_project() -> CommandInput {
     let input = create_health_project();
     let options = ComplexityOptions {
         analysis: analysis_options(&input.root, false),
-        complexity: true,
-        file_scores: true,
-        hotspots: true,
-        targets: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            HOTSPOTS: true,
+            TARGETS: true,
+        }),
         ..ComplexityOptions::default()
     };
     let _ = run_health_with_runner(&options, &EngineHealthRunner)
@@ -770,7 +778,7 @@ fn run_programmatic_combined(input: &CommandInput) {
     };
     let duplication = DuplicationOptions {
         analysis: analysis_options(&input.root, true),
-        mode: Some(DuplicationMode::Mild),
+        mode: Some(DuplicationMode::Exact),
         min_tokens: Some(35),
         min_lines: Some(5),
         min_occurrences: Some(2),
@@ -778,9 +786,11 @@ fn run_programmatic_combined(input: &CommandInput) {
     };
     let health = ComplexityOptions {
         analysis: analysis_options(&input.root, true),
-        complexity: true,
-        file_scores: true,
-        score: true,
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY: true,
+            FILE_SCORES: true,
+            SCORE: true,
+        }),
         ..ComplexityOptions::default()
     };
 
@@ -940,7 +950,7 @@ fn editor_workspace_repeated_session_analysis(c: &mut Criterion) {
             |input| {
                 input
                     .session
-                    .analyze_project_with(&input.session.config().duplicates, true)
+                    .analyze_project_with(&input.session.config().duplication, true)
             },
             BatchSize::LargeInput,
         );
@@ -956,7 +966,7 @@ fn duplication_next_route_callbacks_repeated_auth(c: &mut Criterion) {
                 |input| {
                     let options = DuplicationOptions {
                         analysis: analysis_options(&input.root, true),
-                        mode: Some(DuplicationMode::Mild),
+                        mode: Some(DuplicationMode::Exact),
                         min_tokens: Some(35),
                         min_lines: Some(5),
                         min_occurrences: Some(2),
@@ -977,10 +987,12 @@ fn health_complex_service_scoring(c: &mut Criterion) {
             |input| {
                 let options = ComplexityOptions {
                     analysis: analysis_options(&input.root, true),
-                    complexity: true,
-                    file_scores: true,
-                    hotspots: true,
-                    targets: true,
+                    flags: fallow_types::flag_set!(ComplexityFlags {
+                        COMPLEXITY: true,
+                        FILE_SCORES: true,
+                        HOTSPOTS: true,
+                        TARGETS: true,
+                    }),
                     ..ComplexityOptions::default()
                 };
                 run_health_with_runner(&options, &EngineHealthRunner)
@@ -997,10 +1009,12 @@ fn health_complex_service_warm_complexity_hit(c: &mut Criterion) {
             |input| {
                 let options = ComplexityOptions {
                     analysis: analysis_options(&input.root, false),
-                    complexity: true,
-                    file_scores: true,
-                    hotspots: true,
-                    targets: true,
+                    flags: fallow_types::flag_set!(ComplexityFlags {
+                        COMPLEXITY: true,
+                        FILE_SCORES: true,
+                        HOTSPOTS: true,
+                        TARGETS: true,
+                    }),
                     ..ComplexityOptions::default()
                 };
                 run_health_with_runner(&options, &EngineHealthRunner)
@@ -1017,8 +1031,7 @@ fn health_css_tailwind_design_system(c: &mut Criterion) {
             |input| {
                 let options = ComplexityOptions {
                     analysis: analysis_options(&input.root, true),
-                    css: true,
-                    score: true,
+                    flags: ComplexityFlags::CSS.with(ComplexityFlags::SCORE),
                     ..ComplexityOptions::default()
                 };
                 run_health_with_runner(&options, &EngineHealthRunner)

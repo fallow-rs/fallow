@@ -2,6 +2,24 @@
 
 use fallow_types::extract::{ImportedName, ModuleInfo, SinkShape};
 
+fallow_types::flag_set! {
+    /// Flags for `Matcher`.
+    pub struct MatcherFlags {
+        /// Whether a call of a member of `this` itself (`this.m(x)`) matches the row.
+        THIS_RECEIVER,
+        /// Whether this matcher only fires when the sink argument traces to a
+        /// configured untrusted source binding.
+        REQUIRES_SOURCE,
+        /// Whether this matcher fires only when the sink argument traces to an
+        /// untrusted source, or the sink module or every direct importer reads
+        /// untrusted input.
+        REQUIRES_MODULE_SOURCE,
+        /// Whether a deployment-secret source can back this row without naming
+        /// its kind in `requires_source_kinds`.
+        SECRET_SOURCES,
+    }
+}
+
 use crate::{
     CalleePattern, LiteralPredicate, Matcher, ObjectPropertyPredicate, RawMatcher, WrittenCallee,
 };
@@ -59,6 +77,17 @@ impl ObjectPropertyPredicate {
 }
 
 impl Matcher {
+    /// The first callee pattern that matches the given path, if any. The first
+    /// match wins, matching the deterministic declaration order.
+    #[must_use]
+    pub fn first_matching_pattern(&self, callee_path: &str) -> Option<&CalleePattern> {
+        let matched = self
+            .callee_patterns
+            .iter()
+            .find(|p| p.matches(callee_path))?;
+        (!self.is_callee_excluded(callee_path)).then_some(matched)
+    }
+
     /// Whether the row accepts a plain call (`f(x)`, `a.f(x)`).
     #[must_use]
     pub fn accepts_call_form(&self) -> bool {
@@ -113,7 +142,10 @@ impl Matcher {
     /// member assignment (`this.innerHTML = x`) match as any other path.
     #[must_use]
     pub fn admits_callee(&self, shape: SinkShape, callee_path: &str) -> bool {
-        if is_call_shape(shape) && is_this_member_path(callee_path) && !self.this_receiver {
+        if is_call_shape(shape)
+            && is_this_member_path(callee_path)
+            && !self.flags.contains(MatcherFlags::THIS_RECEIVER)
+        {
             return false;
         }
         self.first_matching_pattern(callee_path).is_some()
@@ -123,7 +155,7 @@ impl Matcher {
     /// `excluded_callee_patterns`, directly or after stripping leading browser
     /// global-object prefixes (`globalThis.`, `window.`, `self.`).
     #[must_use]
-    pub(crate) fn is_callee_excluded(&self, callee_path: &str) -> bool {
+    fn is_callee_excluded(&self, callee_path: &str) -> bool {
         if self.excluded_callee_patterns.is_empty() {
             return false;
         }
@@ -158,9 +190,9 @@ impl Matcher {
             && let Some(import) = module
                 .imports
                 .iter()
-                .find(|import| !import.is_type_only && import.local_name == head)
+                .find(|import| !import.is_type_only && import.local_name() == head)
         {
-            return self.import_binding_is_excluded(&import.source, &import.imported_name, rest);
+            return self.import_binding_is_excluded(&import.source, import.imported_name(), rest);
         }
         module.require_calls.iter().any(|call| {
             if call.is_type_only {
@@ -183,12 +215,12 @@ impl Matcher {
     fn import_binding_is_excluded(
         &self,
         source: &str,
-        imported_name: &ImportedName,
+        imported_name: ImportedName<&str>,
         rest: Option<&str>,
     ) -> bool {
         match imported_name {
             ImportedName::Named(imported) => {
-                self.package_member_is_excluded(source, Some(imported.as_str()), rest)
+                self.package_member_is_excluded(source, Some(imported), rest)
             }
             ImportedName::Namespace | ImportedName::Default => {
                 self.package_member_is_excluded(source, None, rest)
@@ -361,7 +393,7 @@ pub fn check_matcher(matcher: Matcher) -> Result<Matcher, String> {
             matcher.id
         ));
     }
-    if matcher.this_receiver
+    if matcher.flags.contains(MatcherFlags::THIS_RECEIVER)
         && (!is_call_shape(matcher.sink_shape)
             || !matcher
                 .callee_patterns
@@ -530,7 +562,7 @@ evidence_template = "x"
         let names: std::collections::BTreeSet<&str> = catalogue()
             .matchers()
             .iter()
-            .filter(|m| m.this_receiver)
+            .filter(|m| m.flags.contains(crate::MatcherFlags::THIS_RECEIVER))
             .flat_map(|m| m.callee_patterns.iter())
             .filter_map(|pattern| pattern.raw().strip_prefix("*."))
             .filter(|member| !member.contains('.'))
@@ -652,39 +684,17 @@ evidence_template = "x"
             .unwrap();
         let es_module = ModuleInfo {
             imports: vec![
-                ImportInfo {
-                    source: "webextension-polyfill".to_owned(),
-                    imported_name: ImportedName::Default,
-                    local_name: "ext".to_owned(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::default(),
-                    source_span: Span::default(),
-                    statement_span: Span::default(),
-                },
-                ImportInfo {
-                    source: "wxt/browser".to_owned(),
-                    imported_name: ImportedName::Named("browser".to_owned()),
-                    local_name: "wxtBrowser".to_owned(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::default(),
-                    source_span: Span::default(),
-                    statement_span: Span::default(),
-                },
-                ImportInfo {
-                    source: "pg".to_owned(),
-                    imported_name: ImportedName::Default,
-                    local_name: "browser".to_owned(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::default(),
-                    source_span: Span::default(),
-                    statement_span: Span::default(),
-                },
+                ImportInfo::new(
+                    "webextension-polyfill".to_owned(),
+                    ImportedName::Default,
+                    "ext".to_owned(),
+                ),
+                ImportInfo::new(
+                    "wxt/browser".to_owned(),
+                    ImportedName::Named("browser".to_owned()),
+                    "wxtBrowser".to_owned(),
+                ),
+                ImportInfo::new("pg".to_owned(), ImportedName::Default, "browser".to_owned()),
             ],
             ..ModuleInfo::empty(FileId(0))
         };

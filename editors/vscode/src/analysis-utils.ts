@@ -1,312 +1,79 @@
 import type {
   DuplicationMode,
   FallowCheckResult,
-  FallowDupesResult,
-  IssueTypeConfig,
+  FallowDuplicationResult,
+  RuleConfig,
 } from "./types.js";
-import { AUDIT_WORSENED_MIN_CLI_VERSION } from "./audit-utils.js";
+import { appendTypeAwareArgs, type TypeAwareArgsOptions } from "./type-aware-utils.js";
 import {
-  appendTypeAwareArgs,
-  TYPE_AWARE_MIN_CLI_VERSION,
-  TYPE_AWARE_VERSION_GATED_FLAGS,
-  type TypeAwareArgsOptions,
-} from "./type-aware-utils.js";
-import {
-  ALLOW_REMOTE_EXTENDS_MIN_CLI_VERSION,
+  appendAllowRemoteExtends,
   appendCommonScopeArgs,
-  compareVersions,
   isStructuredError,
-  type BuiltCliArgs,
-  type SkippedCliCapability,
 } from "./cli-args-utils.js";
-
-/**
- * Analysis flags that did not exist in every CLI release the extension may
- * resolve, mapped to the first CLI version that accepts them. The extension and
- * the `fallow` binary are versioned and resolved independently (PATH,
- * node_modules/.bin, managed download, or a deliberately pinned binary), so a
- * newer extension can drive an older CLI. These flags are gated by version up
- * front and, as a backstop, are the ONLY flags `planDegradation` will strip
- * after a spawn failure. Anything else that a binary rejects stays loud.
- */
-const VERSION_GATED_FLAGS: Readonly<Record<string, string>> = {
-  // `--no-production` (force production OFF, the `fallow.production: "off"`
-  // state) is new in 2.90.0; older CLIs only know `--production`. Gated so an
-  // old pinned CLI degrades to deferring to the project config instead of
-  // spawn-failing (issue #1055).
-  "--no-production": "2.90.0",
-  "--no-package-baselines": "3.31.0",
-  "--allow-remote-extends": ALLOW_REMOTE_EXTENDS_MIN_CLI_VERSION,
-  "--dupes-min-occurrences": "2.88.0",
-  "--dupes-min-tokens": "2.88.3",
-  "--dupes-min-lines": "2.88.3",
-  "--dupes-skip-local": "2.88.3",
-  "--dupes-cross-language": "2.88.3",
-  "--dupes-ignore-imports": "2.88.3",
-  "--dupes-near": "3.15.0",
-  // Opt-out of the default import exclusion (#1224). On older binaries
-  // (< 2.96.0) the dupes default was already "count imports", so omitting the
-  // flag yields the same behavior the user is asking for; degrade silently.
-  "--dupes-no-ignore-imports": "2.96.0",
-  "--dupes-ignore-symlinks": "3.32.0",
-  "--dupes-no-ignore-symlinks": "3.32.0",
-  "--complexity-breakdown": "2.89.0",
-  "--type-aware": TYPE_AWARE_MIN_CLI_VERSION,
-  "--type-aware-project": TYPE_AWARE_MIN_CLI_VERSION,
-  "--type-aware-require": TYPE_AWARE_MIN_CLI_VERSION,
-  "--type-coupling": TYPE_AWARE_MIN_CLI_VERSION,
-  // Audit-only. Listed so `planDegradation` drops it when an unprobed CLI
-  // rejects it; the audit run then defers to the project config.
-  "--worsened": AUDIT_WORSENED_MIN_CLI_VERSION,
-};
 
 interface AnalysisArgsOptions {
   /**
    * Production-mode override: `true` forwards `--production`, `false` forwards
-   * `--no-production` (force off, version-gated), `undefined` forwards neither
+   * `--no-production` (force off), `undefined` forwards neither
    * so the run defers to the project config. Mirrors the LSP init option so the
    * sidebar tree and editor squiggles agree (issue #1055).
    */
   readonly production: boolean | undefined;
   readonly changedSince: string;
   /**
-   * `false` forwards `--no-package-baselines` (version-gated), so the sidebar
+   * `false` forwards `--no-package-baselines`, so the sidebar
    * matches the editor diagnostics when `fallow.packageBaselines` is off.
    */
   readonly packageBaselines: boolean;
   /**
    * Monorepo workspace scope (a package name). When non-empty, forwarded as
-   * `--workspace <name>` so the combined run analyzes only that package. NOT
-   * version-gated: `--workspace` is a long-standing global CLI flag.
+   * `--workspace <name>` so the combined run analyzes only that package.
    */
   readonly workspace: string;
   readonly configPath: string;
   /**
-   * `true` forwards `--allow-remote-extends` (version-gated), so the sidebar
+   * `true` forwards `--allow-remote-extends`, so the sidebar
    * reads a config with an `https://` extends entry as the language server does.
    */
   readonly allowRemoteExtends: boolean;
   readonly typeAware?: TypeAwareArgsOptions;
-  readonly dupesMode: DuplicationMode | undefined;
-  readonly dupesNear: boolean | undefined;
-  readonly dupesThreshold: number | undefined;
-  readonly dupesMinTokens: number | undefined;
-  readonly dupesMinLines: number | undefined;
+  readonly duplicationMode: DuplicationMode | undefined;
+  readonly duplicationNear: boolean | undefined;
+  readonly duplicationThreshold: number | undefined;
+  readonly duplicationMinTokens: number | undefined;
+  readonly duplicationMinLines: number | undefined;
   readonly minOccurrences: number | undefined;
-  readonly dupesSkipLocal: boolean | undefined;
-  readonly dupesCrossLanguage: boolean | undefined;
-  readonly dupesIgnoreImports: boolean | undefined;
-  readonly dupesIgnoreSymlinks: boolean | undefined;
-  /**
-   * Version of the resolved CLI (`getBinaryVersion`), or null when it could not
-   * be probed. When known, version-gated flags below their introducing version
-   * are omitted up front rather than spawn-failed.
-   */
-  readonly cliVersion: string | null;
+  readonly duplicationSkipLocal: boolean | undefined;
+  readonly duplicationCrossLanguage: boolean | undefined;
+  readonly duplicationIgnoreImports: boolean | undefined;
+  readonly duplicationIgnoreSymlinks: boolean | undefined;
 }
 
-const pushVersionGatedFlag = (
-  args: string[],
-  skipped: SkippedCliCapability[],
-  flag: string,
-  cliVersion: string | null,
-  value?: string,
-): void => {
-  const requires = VERSION_GATED_FLAGS[flag];
-  if (cliVersion !== null && compareVersions(cliVersion, requires) < 0) {
-    skipped.push({ flag, requires, cliVersion });
-    return;
-  }
-
-  args.push(flag);
-  if (value !== undefined) {
-    args.push(value);
-  }
+export const appendProductionArgs = (args: string[], production: boolean | undefined): void => {
+  if (production !== undefined) args.push(production ? "--production" : "--no-production");
 };
 
-/**
- * Build the argument vector for the combined `fallow` analysis run that backs
- * the sidebar. Kept pure (no config/VS Code access) so flag-forwarding rules
- * can be unit-tested. Returns the argv plus any version-gated flags that were
- * omitted because the resolved CLI is too old, so the caller can tell the user
- * their setting was not applied.
- */
-export const buildAnalysisArgs = (options: AnalysisArgsOptions): BuiltCliArgs => {
-  const args = ["--format", "json", "--quiet", "--skip", "health"];
-  const skipped: SkippedCliCapability[] = [];
-
-  if (options.production === true) {
-    args.push("--production");
-  } else if (options.production === false) {
-    pushVersionGatedFlag(args, skipped, "--no-production", options.cliVersion);
-  }
-
-  if (!options.packageBaselines) {
-    pushVersionGatedFlag(args, skipped, "--no-package-baselines", options.cliVersion);
-  }
-
-  if (options.allowRemoteExtends) {
-    pushVersionGatedFlag(args, skipped, "--allow-remote-extends", options.cliVersion);
-  }
-
+export const buildAnalysisArgs = (options: AnalysisArgsOptions) => {
+  const args = ["--format", "json", "--quiet", "--skip-analyses", "health"];
+  appendProductionArgs(args, options.production);
+  if (!options.packageBaselines) args.push("--no-package-baselines");
+  appendAllowRemoteExtends(args, options.allowRemoteExtends);
   appendCommonScopeArgs(args, options);
+  appendTypeAwareArgs(args, options.typeAware);
 
-  const skippedTypeAware = appendTypeAwareArgs(args, options.typeAware, options.cliVersion);
-  if (skippedTypeAware) {
-    skipped.push(skippedTypeAware);
-  }
-
-  if (options.dupesMode !== undefined) {
-    args.push("--dupes-mode", options.dupesMode);
-  }
-
-  if (options.dupesNear === true) {
-    pushVersionGatedFlag(args, skipped, "--dupes-near", options.cliVersion);
-  }
-
-  if (options.dupesThreshold !== undefined) {
-    args.push("--dupes-threshold", String(options.dupesThreshold));
-  }
-
-  if (options.dupesMinTokens !== undefined) {
-    pushVersionGatedFlag(
-      args,
-      skipped,
-      "--dupes-min-tokens",
-      options.cliVersion,
-      String(options.dupesMinTokens),
-    );
-  }
-
-  if (options.dupesMinLines !== undefined) {
-    pushVersionGatedFlag(
-      args,
-      skipped,
-      "--dupes-min-lines",
-      options.cliVersion,
-      String(options.dupesMinLines),
-    );
-  }
-
-  if (options.minOccurrences !== undefined) {
-    pushVersionGatedFlag(
-      args,
-      skipped,
-      "--dupes-min-occurrences",
-      options.cliVersion,
-      String(options.minOccurrences),
-    );
-  }
-
-  if (options.dupesSkipLocal === true) {
-    pushVersionGatedFlag(args, skipped, "--dupes-skip-local", options.cliVersion);
-  }
-
-  if (options.dupesCrossLanguage === true) {
-    pushVersionGatedFlag(args, skipped, "--dupes-cross-language", options.cliVersion);
-  }
-
-  // `ignoreImports` defaults to true on the CLI (#1224); only forward a flag
-  // when the user explicitly set the setting. `true` is redundant-but-valid;
-  // `false` is the opt-out that the CLI default now requires a flag to express.
-  if (options.dupesIgnoreImports === true) {
-    pushVersionGatedFlag(args, skipped, "--dupes-ignore-imports", options.cliVersion);
-  } else if (options.dupesIgnoreImports === false) {
-    pushVersionGatedFlag(args, skipped, "--dupes-no-ignore-imports", options.cliVersion);
-  }
-
-  // Unset means the project config `duplicates.ignoreSymlinks` decides.
-  if (options.dupesIgnoreSymlinks === true) {
-    pushVersionGatedFlag(args, skipped, "--dupes-ignore-symlinks", options.cliVersion);
-  } else if (options.dupesIgnoreSymlinks === false) {
-    pushVersionGatedFlag(args, skipped, "--dupes-no-ignore-symlinks", options.cliVersion);
-  }
-
-  return { args, skipped };
-};
-
-/**
- * Extract the offending flag from a clap "unexpected argument" failure so the
- * caller can strip it and retry against an older binary. Handles both modern
- * clap (`unexpected argument '--x' found`) and legacy clap 3.x / early-4.x
- * (`Found argument '--x' which wasn't expected`), since a pinned binary is old
- * by definition. Returns null when the error is unrelated to an unknown flag
- * (real failures must still surface).
- */
-export const parseUnexpectedArgument = (message: string): string | null => {
-  const modern = /unexpected argument '(-{1,2}[^']+)'/.exec(message);
-  if (modern) {
-    return modern[1];
-  }
-  const legacy = /Found argument '(-{1,2}[^']+)' which wasn't expected/.exec(message);
-  if (legacy) {
-    return legacy[1];
-  }
-  return null;
-};
-
-/**
- * Remove `flag` (and its space-separated value, if any) from an argument
- * vector. Handles both `--flag value` and `--flag=value` spellings.
- */
-export const stripArgument = (args: ReadonlyArray<string>, flag: string): string[] => {
-  const result: string[] = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
-    if (arg === flag) {
-      // Our analysis flags are `--flag value`; drop the trailing value when the
-      // next token is not itself a flag.
-      const next = args[i + 1];
-      if (next !== undefined && !next.startsWith("-")) {
-        i += 1;
-      }
-      continue;
-    }
-    if (arg.startsWith(`${flag}=`)) {
-      continue;
-    }
-    result.push(arg);
-  }
-  return result;
-};
-
-type DegradationPlan =
-  | { readonly kind: "rethrow" }
-  | { readonly kind: "retry"; readonly args: string[]; readonly dropped: string };
-
-/**
- * Decide, purely, how to react to a failed analysis spawn. If the error is a
- * clap "unexpected argument" naming one of our known VERSION_GATED_FLAGS, return
- * a retry with that flag stripped; otherwise rethrow so genuine failures (real
- * bugs, a typo'd flag, a corrupt binary) stay loud. The allowlist is what keeps
- * graceful degradation from masking unrelated errors.
- */
-export const planDegradation = (
-  errorMessage: string,
-  args: ReadonlyArray<string>,
-): DegradationPlan => {
-  const offending = parseUnexpectedArgument(errorMessage);
-  if (!offending || !Object.hasOwn(VERSION_GATED_FLAGS, offending)) {
-    return { kind: "rethrow" };
-  }
-  const isTypeAwareFlag = TYPE_AWARE_VERSION_GATED_FLAGS.includes(
-    offending as (typeof TYPE_AWARE_VERSION_GATED_FLAGS)[number],
-  );
-  const relatedFlags = isTypeAwareFlag ? TYPE_AWARE_VERSION_GATED_FLAGS : [offending];
-  const reduced = relatedFlags.reduce<string[]>(
-    (current, flag) => stripArgument(current, flag),
-    [...args],
-  );
-  if (reduced.length === args.length) {
-    // Nothing was stripped (the flag is not actually in our argv); surface the
-    // error rather than spin.
-    return { kind: "rethrow" };
-  }
-  return {
-    kind: "retry",
-    args: reduced,
-    dropped: isTypeAwareFlag ? "type-aware flags" : offending,
-  };
+  // The combined run reads duplication settings from the project config.
+  const needsDuplicationConfig =
+    options.duplicationMode !== undefined ||
+    options.duplicationNear === true ||
+    options.duplicationThreshold !== undefined ||
+    options.duplicationMinTokens !== undefined ||
+    options.duplicationMinLines !== undefined ||
+    options.minOccurrences !== undefined ||
+    options.duplicationSkipLocal === true ||
+    options.duplicationCrossLanguage === true ||
+    options.duplicationIgnoreImports !== undefined ||
+    options.duplicationIgnoreSymlinks !== undefined;
+  return { args, needsDuplicationConfig };
 };
 
 /** Keys of the check result arrays that hold findings. */
@@ -317,31 +84,7 @@ export type CheckFindingKey = {
 }[keyof FallowCheckResult];
 
 /**
- * Arrays that every supported CLI release emits. A result without one of these
- * arrays is malformed, so the count reads them without a fallback.
- */
-const CORE_FINDING_KEYS = [
-  "unused_files",
-  "unused_exports",
-  "unused_types",
-  "unused_dependencies",
-  "unused_dev_dependencies",
-  "unused_enum_members",
-  "unused_class_members",
-  "unresolved_imports",
-  "unlisted_dependencies",
-  "duplicate_exports",
-] as const satisfies ReadonlyArray<CheckFindingKey>;
-
-type CoreFindingKey = (typeof CORE_FINDING_KEYS)[number];
-
-const CORE_FINDING_KEY_SET: ReadonlySet<CheckFindingKey> = new Set(CORE_FINDING_KEYS);
-
-const isCoreFindingKey = (key: CheckFindingKey): key is CoreFindingKey =>
-  CORE_FINDING_KEY_SET.has(key);
-
-/**
- * Arrays that `countCheckIssues` adds to the total in full. The component
+ * Arrays that `countCheckFindings` adds to the total in full. The component
  * health arrays count only their findings at `error` severity
  * ({@link ENFORCED_ONLY_FINDING_KEYS}).
  */
@@ -397,7 +140,7 @@ export const COUNTED_FINDING_KEYS: ReadonlyArray<CheckFindingKey> = [
   "policy_violations",
   "stale_suppressions",
   "unused_catalog_entries",
-  // Omitting empty_catalog_groups under-reported total_issues and the
+  // Omitting empty_catalog_groups under-reported total_findings and the
   // status-bar count.
   "empty_catalog_groups",
   "unresolved_catalog_references",
@@ -405,86 +148,76 @@ export const COUNTED_FINDING_KEYS: ReadonlyArray<CheckFindingKey> = [
   "misconfigured_dependency_overrides",
 ];
 
-/**
- * Count the findings in the given arrays of a check result. Older CLI releases
- * omit some arrays, and these count as zero.
- */
 export const countFindings = (
   result: FallowCheckResult,
   keys: ReadonlyArray<CheckFindingKey>,
-): number =>
-  keys.reduce(
-    (total, key) =>
-      total + (isCoreFindingKey(key) ? result[key].length : (result[key]?.length ?? 0)),
-    0,
-  );
+): number => keys.reduce((total, key) => total + (result[key]?.length ?? 0), 0);
 
-/** Each check result array and the issue-type toggle that keeps it. */
-export const ISSUE_TYPE_FILTERS: ReadonlyArray<readonly [CheckFindingKey, keyof IssueTypeConfig]> =
-  [
-    ["unused_files", "unused-files"],
-    ["unused_exports", "unused-exports"],
-    ["unused_types", "unused-types"],
-    ["private_type_leaks", "private-type-leaks"],
-    ["unused_dependencies", "unused-dependencies"],
-    ["unused_dev_dependencies", "unused-dev-dependencies"],
-    ["unused_optional_dependencies", "unused-optional-dependencies"],
-    ["unused_enum_members", "unused-enum-members"],
-    ["unused_class_members", "unused-class-members"],
-    ["unused_namespace_members", "unused-namespace-members"],
-    ["unused_protected_class_members", "unused-protected-class-members"],
-    ["namespace_escapes", "namespace-escapes"],
-    ["test_only_exports", "test-only-exports"],
-    ["low_signal_tests", "low-signal-tests"],
-    ["unused_store_members", "unused-store-members"],
-    ["unused_server_actions", "unused-server-actions"],
-    ["unused_load_data_keys", "unused-load-data-keys"],
-    ["unused_component_props", "unused-component-props"],
-    ["absent_component_props", "absent-component-props"],
-    ["constant_parameters", "constant-parameters"],
-    ["unused_component_emits", "unused-component-emits"],
-    ["unused_component_inputs", "unused-component-inputs"],
-    ["unused_component_outputs", "unused-component-outputs"],
-    ["unused_svelte_events", "unused-svelte-events"],
-    ["unused_effect_layers", "unused-effect-layers"],
-    ["unused_tagged_errors", "unused-tagged-errors"],
-    ["unproduced_catch_tags", "unproduced-catch-tags"],
-    ["unrendered_components", "unrendered-components"],
-    ["unprovided_injects", "unprovided-injects"],
-    ["invalid_client_exports", "invalid-client-export"],
-    ["mixed_client_server_barrels", "mixed-client-server-barrel"],
-    ["misplaced_directives", "misplaced-directive"],
-    ["route_collisions", "route-collision"],
-    ["dynamic_segment_name_conflicts", "dynamic-segment-name-conflict"],
-    ["unresolved_imports", "unresolved-imports"],
-    ["unlisted_dependencies", "unlisted-dependencies"],
-    ["unlisted_binaries", "unlisted-binaries"],
-    ["duplicate_exports", "duplicate-exports"],
-    ["duplicate_export_aliases", "duplicate-export-aliases"],
-    ["type_only_dependencies", "type-only-dependencies"],
-    ["test_only_dependencies", "test-only-dependencies"],
-    ["dev_dependencies_in_production", "dev-dependencies-in-production"],
-    ["circular_dependencies", "circular-dependencies"],
-    ["re_export_cycles", "re-export-cycle"],
-    ["package_cycles", "package-cycle"],
-    ["boundary_violations", "boundary-violation"],
-    ["boundary_coverage_violations", "boundary-violation"],
-    ["boundary_call_violations", "boundary-violation"],
-    ["policy_violations", "policy-violation"],
-    ["stale_suppressions", "stale-suppressions"],
-    ["unused_catalog_entries", "unused-catalog-entries"],
-    ["empty_catalog_groups", "empty-catalog-groups"],
-    ["unresolved_catalog_references", "unresolved-catalog-references"],
-    ["unused_dependency_overrides", "unused-dependency-overrides"],
-    ["misconfigured_dependency_overrides", "misconfigured-dependency-overrides"],
-    ["prop_drilling_chains", "prop-drilling"],
-    ["thin_wrappers", "thin-wrapper"],
-    ["duplicate_prop_shapes", "duplicate-prop-shape"],
-  ];
+/** Each check result array and the rule toggle that keeps it. */
+export const RULE_FILTERS: ReadonlyArray<readonly [CheckFindingKey, keyof RuleConfig]> = [
+  ["unused_files", "unused-file"],
+  ["unused_exports", "unused-export"],
+  ["unused_types", "unused-type"],
+  ["private_type_leaks", "private-type-leak"],
+  ["unused_dependencies", "unused-dependency"],
+  ["unused_dev_dependencies", "unused-dev-dependency"],
+  ["unused_optional_dependencies", "unused-optional-dependency"],
+  ["unused_enum_members", "unused-enum-member"],
+  ["unused_class_members", "unused-class-member"],
+  ["unused_namespace_members", "unused-namespace-member"],
+  ["unused_protected_class_members", "unused-protected-class-member"],
+  ["namespace_escapes", "namespace-escape"],
+  ["test_only_exports", "test-only-export"],
+  ["low_signal_tests", "low-signal-test"],
+  ["unused_store_members", "unused-store-member"],
+  ["unused_server_actions", "unused-server-action"],
+  ["unused_load_data_keys", "unused-load-data-key"],
+  ["unused_component_props", "unused-component-prop"],
+  ["absent_component_props", "absent-component-prop"],
+  ["constant_parameters", "constant-parameter"],
+  ["unused_component_emits", "unused-component-emit"],
+  ["unused_component_inputs", "unused-component-input"],
+  ["unused_component_outputs", "unused-component-output"],
+  ["unused_svelte_events", "unused-svelte-event"],
+  ["unused_effect_layers", "unused-effect-layer"],
+  ["unused_tagged_errors", "unused-tagged-error"],
+  ["unproduced_catch_tags", "unproduced-catch-tag"],
+  ["unrendered_components", "unrendered-component"],
+  ["unprovided_injects", "unprovided-inject"],
+  ["invalid_client_exports", "invalid-client-export"],
+  ["mixed_client_server_barrels", "mixed-client-server-barrel"],
+  ["misplaced_directives", "misplaced-directive"],
+  ["route_collisions", "route-collision"],
+  ["dynamic_segment_name_conflicts", "dynamic-segment-name-conflict"],
+  ["unresolved_imports", "unresolved-import"],
+  ["unlisted_dependencies", "unlisted-dependency"],
+  ["unlisted_binaries", "unlisted-binary"],
+  ["duplicate_exports", "duplicate-export"],
+  ["duplicate_export_aliases", "duplicate-export-alias"],
+  ["type_only_dependencies", "type-only-dependency"],
+  ["test_only_dependencies", "test-only-dependency"],
+  ["dev_dependencies_in_production", "dev-dependency-in-production"],
+  ["circular_dependencies", "circular-dependency"],
+  ["re_export_cycles", "re-export-cycle"],
+  ["package_cycles", "package-cycle"],
+  ["boundary_violations", "boundary-violation"],
+  ["boundary_coverage_violations", "boundary-coverage"],
+  ["boundary_call_violations", "boundary-call-violation"],
+  ["policy_violations", "policy-violation"],
+  ["stale_suppressions", "stale-suppression"],
+  ["unused_catalog_entries", "unused-catalog-entry"],
+  ["empty_catalog_groups", "empty-catalog-group"],
+  ["unresolved_catalog_references", "unresolved-catalog-reference"],
+  ["unused_dependency_overrides", "unused-dependency-override"],
+  ["misconfigured_dependency_overrides", "misconfigured-dependency-override"],
+  ["prop_drilling_chains", "prop-drilling"],
+  ["thin_wrappers", "thin-wrapper"],
+  ["duplicate_prop_shapes", "duplicate-prop-shape"],
+];
 
 /**
  * Component health arrays whose findings count in the total only at `error`
- * severity, as in the `total_issues` of the CLI. A warning stays advisory.
+ * severity, as in the `total_findings` of the CLI. A warning stays advisory.
  */
 export const ENFORCED_ONLY_FINDING_KEYS = [
   "prop_drilling_chains",
@@ -504,7 +237,7 @@ export const countEnforcedFindings = (
   return findings.filter((finding) => finding.effective_severity === "error").length;
 };
 
-export const countCheckIssues = (result: FallowCheckResult | null): number =>
+export const countCheckFindings = (result: FallowCheckResult | null): number =>
   result
     ? countFindings(result, COUNTED_FINDING_KEYS) +
       ENFORCED_ONLY_FINDING_KEYS.reduce(
@@ -513,7 +246,7 @@ export const countCheckIssues = (result: FallowCheckResult | null): number =>
       )
     : 0;
 
-export const countDiagnosticErrorIssues = (result: FallowCheckResult | null): number => {
+export const countDiagnosticErrorFindings = (result: FallowCheckResult | null): number => {
   if (!result) {
     return 0;
   }
@@ -533,7 +266,7 @@ export const countDiagnosticErrorIssues = (result: FallowCheckResult | null): nu
   );
 };
 
-export const countDuplicationGroups = (result: FallowDupesResult | null): number => {
+export const countDuplicationGroups = (result: FallowDuplicationResult | null): number => {
   if (!result) {
     return 0;
   }
@@ -557,7 +290,7 @@ const formatDuplicationPercentage = (value: number): string => {
 
 export const buildCleanAnalysisSummary = (
   check: FallowCheckResult | null,
-  dupes: FallowDupesResult | null,
+  duplication: FallowDuplicationResult | null,
 ): CleanAnalysisSummary => {
   if (!check) {
     return {
@@ -570,25 +303,25 @@ export const buildCleanAnalysisSummary = (
     };
   }
 
-  if (!dupes) {
+  if (!duplication) {
     return {
       notification:
-        "Fallow: no dead-code issues found in analyzed JS/TS files. Duplication summary unavailable.",
+        "Fallow: no dead-code findings found in analyzed JS/TS files. Duplication summary unavailable.",
       outputLines: [
         "Fallow analysis summary:",
-        "- Dead code: no issues found in analyzed JS/TS files.",
+        "- Dead code: no findings found in analyzed JS/TS files.",
         "- Duplication: summary unavailable.",
       ],
     };
   }
 
-  const files = formatAnalyzedFiles(dupes.stats.total_files);
-  const pct = formatDuplicationPercentage(dupes.stats.duplication_percentage);
+  const files = formatAnalyzedFiles(duplication.stats.total_files);
+  const pct = formatDuplicationPercentage(duplication.stats.duplication_percentage);
   return {
-    notification: `Fallow: no issues found in analyzed JS/TS files (${files}).`,
+    notification: `Fallow: no findings found in analyzed JS/TS files (${files}).`,
     outputLines: [
       "Fallow analysis summary:",
-      "- Dead code: no issues found in analyzed JS/TS files.",
+      "- Dead code: no findings found in analyzed JS/TS files.",
       `- Duplication: no duplicate-code groups found across ${files} (${pct} duplicated lines).`,
     ],
   };
@@ -601,7 +334,7 @@ export const buildCleanAnalysisSummary = (
  * to stdout and leaves stderr empty, so the rejection carries only
  * "fallow exited with code N" and the actionable message is discarded. Prefer
  * the envelope message when stdout holds one, and fall back to the
- * stderr-derived message otherwise (plain formats, an older CLI, or partial
+ * stderr-derived message otherwise (plain formats or partial
  * output). Kept pure so the recovery can be unit-tested.
  * `buildCoverageGateMessage` in `coverage-utils.ts` uses it for the same recovery.
  */
@@ -616,7 +349,7 @@ export const describeAnalysisFailure = (stdout: string, fallbackMessage: string)
       return parsed.message;
     }
   } catch {
-    // Non-JSON stdout (plain format, older CLI, partial output): use the fallback.
+    // Non-JSON stdout (plain format or partial output): use the fallback.
   }
   return fallbackMessage;
 };

@@ -8,7 +8,7 @@ use fallow_config::{EntryPointRole, PluginEntryFilter, ResolvedConfig, Workspace
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use fallow_types::path_util::is_absolute_path_any_platform;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::walk::SOURCE_EXTENSIONS;
 use super::{CategorizedEntryPoints, relative_paths_for};
@@ -116,11 +116,14 @@ pub fn discover_plugin_entry_point_sets_timed(
     }
     let match_ms = match_start.elapsed().as_secs_f64() * 1000.0;
 
-    push_plugin_setup_files(&mut entries, &config.root, plugin_result);
-    entries
-        .fixture_seeds
-        .fixture_only
-        .retain(|path| !is_in_fixture_project(path, &config.root));
+    push_plugin_setup_files(&mut entries, &config.root, plugin_result, files);
+    if !entries.fixture_seeds.fixture_only.is_empty() {
+        let mut fixture_cache = FixtureProjectCache::default();
+        entries
+            .fixture_seeds
+            .fixture_only
+            .retain(|path| !fixture_cache.is_in_fixture_project(path, &config.root));
+    }
 
     TimedPluginEntryPoints {
         entries: entries.dedup(),
@@ -140,7 +143,7 @@ pub fn discover_plugin_entry_point_sets_timed(
 /// a built-in plugin or of an internal entry source shares its rules, so such
 /// a name is kept out of the set.
 fn production_skipped_plugins(config: &ResolvedConfig) -> Option<FxHashSet<&str>> {
-    if !config.production {
+    if !config.production() {
         return None;
     }
     let mut names: FxHashSet<&str> = config
@@ -172,18 +175,19 @@ fn build_plugin_glob_meta<'a>(
     let mut globs: Vec<IndexGlob> = Vec::new();
     let mut glob_meta: Vec<CompiledEntryRule<'a>> = Vec::new();
     let mut excludes = crate::plugins::ExcludeCache::default();
-    // A monorepo gives thousands of rules, so their include globs parse in
-    // parallel. The rules still compile in order, so the warnings and the
-    // shared exclude cache see the same sequence.
+    // A monorepo gives thousands of rules, so their include globs validate in
+    // parallel and drop immediately on each worker instead of holding all
+    // parsed Glob trees in memory at once. The rules still compile in order, so
+    // the warnings and the shared exclude cache see the same sequence.
     let entry_rules: Vec<&(crate::plugins::PathRule, String)> =
         plugin_result.unique_entry_patterns().collect();
-    let includes: Vec<Result<globset::Glob, globset::Error>> = entry_rules
+    let entry_valid: Vec<Result<(), String>> = entry_rules
         .par_iter()
-        .map(|(rule, _)| crate::plugins::entry_rule_glob(&rule.pattern))
+        .map(|(rule, _)| validate_entry_rule_glob(&rule.pattern))
         .collect();
-    for ((rule, pname), include) in entry_rules.into_iter().zip(includes) {
+    for ((rule, pname), valid) in entry_rules.into_iter().zip(entry_valid) {
         if let Some(mut compiled) =
-            compile_entry_rule(rule, include, pname, plugin_result, &mut excludes)
+            compile_entry_rule(rule, valid, pname, plugin_result, &mut excludes)
         {
             compiled.production_excluded = compiled.role == EntryPointRole::Support
                 && production_skip.is_some_and(|names| names.contains(pname.as_str()));
@@ -205,48 +209,37 @@ fn build_plugin_glob_meta<'a>(
         .iter()
         .map(|(pattern, pname, name)| (pattern, pname, name.as_deref(), ExportCheck::Fixture));
     let support_rules: Vec<_> = support_patterns.chain(fixture_patterns).collect();
-    let support_globs: Vec<_> = support_rules
+    let support_globs: Vec<SupportGlobValidation> = support_rules
         .par_iter()
-        .map(|(pattern, _, _, _)| {
-            (
-                fallow_config::compile_path_glob(pattern),
-                crate::plugins::entry_rule_glob(pattern),
-            )
-        })
+        .map(|(pattern, _, _, _)| validate_support_glob(pattern))
         .collect();
-    for ((pattern, pname, default_name, export_check), (path_glob, entry_glob)) in
+    for ((pattern, pname, default_name, export_check), validation) in
         support_rules.into_iter().zip(support_globs)
     {
-        let Ok(glob) = path_glob else {
-            continue;
-        };
-        let rule = crate::plugins::PathRule::new(pattern.clone());
-        let entry_glob = match entry_glob {
-            Ok(entry_glob) => entry_glob,
-            Err(err) => {
-                tracing::warn!("invalid support entry pattern '{}': {err}", rule.pattern);
+        let path = match validation {
+            SupportGlobValidation::Skip => continue,
+            SupportGlobValidation::InvalidEntry(err) => {
+                tracing::warn!("invalid support entry pattern '{pattern}': {err}");
                 continue;
             }
-        };
-        // The rule compiles the pattern as an entry glob, and the index as a
-        // path glob. Only when both give the same regex does an index hit
-        // prove that the include of the rule matches.
-        let same_regex = entry_glob.regex() == glob.regex();
-        let Some(compiled) = crate::plugins::CompiledPathRule::for_entry_glob_cached(
-            &rule,
-            entry_glob,
-            "support entry pattern",
-            &mut excludes,
-        ) else {
-            continue;
-        };
-        let path = if same_regex {
-            EntryRuleMatch::Excludes(compiled.into_excludes())
-        } else {
-            EntryRuleMatch::Whole(compiled)
+            SupportGlobValidation::IndexOnly => {
+                EntryRuleMatch::Excludes(excludes.empty_rule_excludes())
+            }
+            SupportGlobValidation::Whole(entry_glob) => {
+                let rule = crate::plugins::PathRule::new(pattern.clone());
+                let Some(compiled) = crate::plugins::CompiledPathRule::for_entry_glob_cached(
+                    &rule,
+                    entry_glob,
+                    "support entry pattern",
+                    &mut excludes,
+                ) else {
+                    continue;
+                };
+                EntryRuleMatch::Whole(compiled)
+            }
         };
         globs.push(IndexGlob {
-            text: glob.glob().to_string(),
+            text: pattern.clone(),
             empty_alternates: false,
         });
         glob_meta.push(CompiledEntryRule {
@@ -258,6 +251,7 @@ fn build_plugin_glob_meta<'a>(
             export_check,
         });
     }
+    drop(excludes);
     (
         PrefixGlobIndex::build(globs, "plugin entry pattern"),
         glob_meta,
@@ -379,25 +373,50 @@ pub fn is_below_fixture_dir(path: &Path, root: &Path) -> bool {
         .is_some_and(|dir| dir.iter().any(is_fixture_dir_name))
 }
 
-/// Whether `path` belongs to a fixture that is a small project of its own: a
-/// directory between the file and the outermost fixture directory above it,
-/// that directory included, holds a `package.json`. The files of such a
-/// fixture are input data for a test, not modules that a test imports by name.
-fn is_in_fixture_project(path: &Path, root: &Path) -> bool {
-    let dirs: Vec<&Path> = path
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| *dir != root && dir.starts_with(root))
-        .collect();
-    let Some(outermost) = dirs
-        .iter()
-        .rposition(|dir| dir.file_name().is_some_and(is_fixture_dir_name))
-    else {
-        return false;
-    };
-    dirs[..=outermost]
-        .iter()
-        .any(|dir| dir.join("package.json").is_file())
+/// Memoized directory lookup for fixture-project detection.
+///
+/// A file belongs to a fixture project when any directory between the file and
+/// the outermost fixture directory above it holds a `package.json`. Caching by
+/// parent directory avoids repeated ancestor walks and `package.json` stats.
+#[derive(Default)]
+struct FixtureProjectCache {
+    dir_in_fixture_project: FxHashMap<PathBuf, bool>,
+    dir_has_package_json: FxHashMap<PathBuf, bool>,
+}
+
+impl FixtureProjectCache {
+    fn is_in_fixture_project(&mut self, path: &Path, root: &Path) -> bool {
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if let Some(&cached) = self.dir_in_fixture_project.get(parent) {
+            return cached;
+        }
+        let dirs: Vec<&Path> = parent
+            .ancestors()
+            .take_while(|dir| *dir != root && dir.starts_with(root))
+            .collect();
+        let result = dirs
+            .iter()
+            .rposition(|dir| dir.file_name().is_some_and(is_fixture_dir_name))
+            .is_some_and(|outermost| {
+                dirs[..=outermost]
+                    .iter()
+                    .any(|dir| self.has_package_json(dir))
+            });
+        self.dir_in_fixture_project
+            .insert(parent.to_path_buf(), result);
+        result
+    }
+
+    fn has_package_json(&mut self, dir: &Path) -> bool {
+        if let Some(&cached) = self.dir_has_package_json.get(dir) {
+            return cached;
+        }
+        let found = crate::discover::project_read::is_probed_file(&dir.join("package.json"));
+        self.dir_has_package_json.insert(dir.to_path_buf(), found);
+        found
+    }
 }
 
 /// Resolve plugin-declared setup files (with source-extension fallback) into support entries.
@@ -409,10 +428,30 @@ fn push_plugin_setup_files(
     entries: &mut CategorizedEntryPoints,
     root: &Path,
     plugin_result: &crate::plugins::AggregatedPluginResult,
+    files: &[DiscoveredFile],
 ) {
-    let exists = |path: &Path| {
-        path.symlink_metadata().is_ok()
-            && crate::discover::project_read::is_inside_scope(root, path)
+    if plugin_result.setup_files.is_empty() {
+        return;
+    }
+    let files_sorted = files.is_sorted_by(|a, b| a.path <= b.path);
+    let mut exists_cache: FxHashMap<PathBuf, bool> = FxHashMap::default();
+    let mut exists = |path: &Path| -> bool {
+        if let Some(&cached) = exists_cache.get(path) {
+            return cached;
+        }
+        let in_discovered = files_sorted
+            && files
+                .binary_search_by(|file| file.path.as_path().cmp(path))
+                .is_ok();
+        let found = if in_discovered {
+            crate::discover::project_read::is_inside_scope(root, path)
+        } else {
+            !crate::discover::project_read::is_listed_absent(path)
+                && path.symlink_metadata().is_ok()
+                && crate::discover::project_read::is_inside_scope(root, path)
+        };
+        exists_cache.insert(path.to_path_buf(), found);
+        found
     };
     for (setup_file, pname) in &plugin_result.setup_files {
         let resolved = resolve_plugin_setup_file(root, setup_file);
@@ -498,33 +537,62 @@ impl CompiledEntryRule<'_> {
     }
 }
 
+enum SupportGlobValidation {
+    Skip,
+    InvalidEntry(String),
+    IndexOnly,
+    Whole(globset::Glob),
+}
+
+fn validate_entry_rule_glob(pattern: &str) -> Result<(), String> {
+    let glob = crate::plugins::entry_rule_glob(pattern).map_err(|err| err.to_string())?;
+    if !fallow_config::always_compiles(&glob) {
+        fallow_config::try_compile_matcher(&glob).map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn validate_support_glob(pattern: &str) -> SupportGlobValidation {
+    let Ok(path_glob) = fallow_config::compile_path_glob(pattern) else {
+        return SupportGlobValidation::Skip;
+    };
+    let entry_glob = match crate::plugins::entry_rule_glob(pattern) {
+        Ok(glob) => glob,
+        Err(err) => return SupportGlobValidation::InvalidEntry(err.to_string()),
+    };
+    // The rule compiles the pattern as an entry glob, and the index as a
+    // path glob. Only when both give the same regex does an index hit
+    // prove that the include of the rule matches.
+    if entry_glob.regex() == path_glob.regex() {
+        if !fallow_config::always_compiles(&entry_glob)
+            && let Err(err) = fallow_config::try_compile_matcher(&entry_glob)
+        {
+            return SupportGlobValidation::InvalidEntry(err.to_string());
+        }
+        SupportGlobValidation::IndexOnly
+    } else {
+        SupportGlobValidation::Whole(entry_glob)
+    }
+}
+
 fn compile_entry_rule<'a>(
     rule: &'a crate::plugins::PathRule,
-    include: Result<globset::Glob, globset::Error>,
+    valid: Result<(), String>,
     plugin_name: &'a str,
     plugin_result: &'a crate::plugins::AggregatedPluginResult,
     excludes: &mut crate::plugins::ExcludeCache,
 ) -> Option<CompiledEntryRule<'a>> {
-    let include = match include {
-        Ok(glob) => glob,
-        Err(err) => {
-            tracing::warn!("invalid entry pattern '{}': {err}", rule.pattern);
-            return None;
-        }
-    };
+    if let Err(err) = valid {
+        tracing::warn!("invalid entry pattern '{}': {err}", rule.pattern);
+        return None;
+    }
     let role = plugin_result
         .entry_point_roles
         .get(plugin_name)
         .copied()
         .unwrap_or(EntryPointRole::Support);
-    let path = crate::plugins::CompiledPathRule::for_entry_glob_cached(
-        rule,
-        include,
-        "entry pattern",
-        excludes,
-    )?;
     Some(CompiledEntryRule {
-        path: EntryRuleMatch::Excludes(path.into_excludes()),
+        path: EntryRuleMatch::Excludes(excludes.rule_excludes_of(rule, "entry pattern")),
         plugin_name,
         role,
         production_excluded: false,
@@ -701,7 +769,7 @@ mod tests {
         }
 
         let mut entries = super::CategorizedEntryPoints::default();
-        super::push_plugin_setup_files(&mut entries, &root, &plugin_result);
+        super::push_plugin_setup_files(&mut entries, &root, &plugin_result, &[]);
 
         let paths: Vec<&Path> = entries
             .support

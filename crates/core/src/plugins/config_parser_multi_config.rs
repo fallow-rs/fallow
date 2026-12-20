@@ -6,7 +6,7 @@
 //! array export, because other tools read an array export in their own way.
 //! The readers here are for the tools that build each element.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use oxc_ast::ast::*;
 use rustc_hash::FxHashSet;
@@ -16,7 +16,7 @@ use super::{
     AliasResolveState, ParsedConfigAst, PathScope, collect_require_sources,
     collect_shallow_string_values, expression_to_path, find_property, get_nested_expression,
     get_nested_string_or_array, is_module_exports_target, object_expression,
-    path_from_config_string, resolve_alias_pairs_kinded, with_config_ast,
+    path_from_config_string, resolve_alias_pairs_kinded,
 };
 
 /// The config objects of a program: the objects that `find_merged_config_objects`
@@ -44,26 +44,6 @@ pub fn find_config_objects<'a>(program: &'a Program<'a>) -> Vec<&'a ObjectExpres
         objects.truncate(MAX_MULTI_CONFIGS);
     }
     objects
-}
-
-pub fn extract_each_config_entries(
-    source: &str,
-    path: &Path,
-    entry_key: &[&str],
-    base_key: &str,
-) -> Vec<(Vec<String>, Option<PathBuf>)> {
-    with_config_ast(source, path, |ast| {
-        ast.each_config_entries(entry_key, base_key)
-    })
-    .unwrap_or_default()
-}
-
-pub fn extract_each_config_require_strings(source: &str, path: &Path, key: &str) -> Vec<String> {
-    with_config_ast(source, path, |ast| ast.each_config_require_strings(key)).unwrap_or_default()
-}
-
-pub fn extract_each_config_shallow_strings(source: &str, path: &Path, key: &str) -> Vec<String> {
-    with_config_ast(source, path, |ast| ast.each_config_shallow_strings(key)).unwrap_or_default()
 }
 
 impl ParsedConfigAst<'_, '_> {
@@ -242,18 +222,16 @@ fn array_from_expression<'a>(expr: &'a Expression<'a>) -> Option<&'a ArrayExpres
 mod tests {
     use std::path::Path;
 
-    use oxc_allocator::Allocator;
-    use oxc_parser::Parser;
-    use oxc_span::SourceType;
-
-    use super::super::extract_from_source;
     use super::super::find_config_object;
+    use super::ParsedConfigAst;
     use super::find_config_objects;
 
     fn count(source: &str) -> usize {
-        extract_from_source(source, Path::new("webpack.config.js"), |program| {
-            Some(find_config_objects(program).len())
-        })
+        crate::plugins::config_parser::ParsedConfigAst::with(
+            source,
+            Path::new("webpack.config.js"),
+            |ast| ast.read(|program| Some(find_config_objects(program).len())),
+        )
         .unwrap_or_default()
     }
 
@@ -294,9 +272,9 @@ mod tests {
 
     #[test]
     fn single_config_reader_keeps_none_for_an_array_export() {
-        let allocator = Allocator::default();
         let source = "module.exports = [{ entry: 'a' }, { entry: 'b' }];";
-        let parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
-        assert!(find_config_object(&parsed.program).is_none());
+        ParsedConfigAst::with(source, Path::new("config.cjs"), |ast| {
+            assert!(find_config_object(ast.literal().unwrap()).is_none());
+        });
     }
 }

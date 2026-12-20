@@ -21,7 +21,7 @@ use rustc_hash::FxHashSet;
 use crate::discover::FileId;
 use crate::graph::{ExportSymbol, ModuleGraph, ModuleNode};
 use crate::results::{StaleSuppression, SuppressedSemanticCandidate, UnusedMember};
-use crate::suppress::{IssueKind, Suppression, SuppressionContext};
+use crate::suppress::{Rule, Suppression, SuppressionContext};
 
 use super::members::{
     UnusedMemberResults, UnusedMemberScanInput, find_unused_members_with_public_api_entry_points,
@@ -32,12 +32,12 @@ use super::{
     store_member_rule_is_active,
 };
 
-const MEMBER_KINDS: [IssueKind; 5] = [
-    IssueKind::UnusedEnumMember,
-    IssueKind::UnusedClassMember,
-    IssueKind::UnusedStoreMember,
-    IssueKind::UnusedNamespaceMember,
-    IssueKind::UnusedProtectedClassMember,
+const MEMBER_KINDS: [Rule; 5] = [
+    Rule::UnusedEnumMember,
+    Rule::UnusedClassMember,
+    Rule::UnusedStoreMember,
+    Rule::UnusedNamespaceMember,
+    Rule::UnusedProtectedClassMember,
 ];
 
 /// Append the stale suppressions of this run to the results, without a
@@ -121,10 +121,10 @@ fn is_suppression_needed_in_production(
 /// treating it as an unrefined production-only sibling).
 fn candidate_covers_member(
     covered_candidates: &[SuppressedSemanticCandidate],
-    kind: IssueKind,
+    kind: Rule,
     member: &UnusedMember,
 ) -> bool {
-    kind == IssueKind::UnusedClassMember
+    kind == Rule::UnusedClassMember
         && covered_candidates.iter().any(|candidate| {
             matches!(
                 candidate,
@@ -152,7 +152,7 @@ fn is_member_needed_in_production(
     production_members: &OnceCell<ProductionMemberView>,
 ) -> bool {
     let (graph, config) = (input.graph, input.config);
-    if config.production {
+    if config.production() {
         return false;
     }
     let mut kinds = MEMBER_KINDS
@@ -185,7 +185,7 @@ fn is_member_needed_in_production(
     kinds.any(|kind| {
         unused_members_of_kind(&view.unused, kind).any(|member| {
             member.path == module.path
-                && suppression.matches_issue_kind(member.line, kind)
+                && suppression.matches_finding_kind(member.line, kind)
                 && !candidate_covers_member(covered_candidates, kind, member)
                 && module.exports.iter().any(|export| {
                     export.name.to_string() == member.parent_name
@@ -244,27 +244,24 @@ fn production_reachable_modules(graph: &ModuleGraph, config: &ResolvedConfig) ->
 }
 
 /// Whether `suppression` names `kind` or covers every issue kind.
-fn targets_kind(suppression: &Suppression, kind: IssueKind) -> bool {
+fn targets_kind(suppression: &Suppression, kind: Rule) -> bool {
     match &suppression.target {
         None => true,
-        Some(SuppressionTarget::Issue(target)) => *target == kind,
-        Some(SuppressionTarget::PolicyRule(_) | SuppressionTarget::SecurityCode(_)) => false,
+        Some(SuppressionTarget::Finding(target)) => *target == kind,
+        Some(SuppressionTarget::Group(group)) => group.members().contains(kind),
+        Some(SuppressionTarget::PolicyRule(_)) => false,
     }
 }
 
 /// Whether the run reports members of `kind` at all.
-fn is_member_rule_active(input: &PostDetectionInput<'_, '_>, kind: IssueKind) -> bool {
+fn is_member_rule_active(input: &PostDetectionInput<'_, '_>, kind: Rule) -> bool {
     let rules = &input.config.rules;
     match kind {
-        IssueKind::UnusedEnumMember => rules.unused_enum_members != Severity::Off,
-        IssueKind::UnusedClassMember => rules.unused_class_members != Severity::Off,
-        IssueKind::UnusedNamespaceMember => rules.unused_namespace_members != Severity::Off,
-        IssueKind::UnusedProtectedClassMember => {
-            rules.unused_protected_class_members != Severity::Off
-        }
-        IssueKind::UnusedStoreMember => {
-            store_member_rule_is_active(input.config, input.declared_deps)
-        }
+        Rule::UnusedEnumMember => rules.unused_enum_members != Severity::Off,
+        Rule::UnusedClassMember => rules.unused_class_members != Severity::Off,
+        Rule::UnusedNamespaceMember => rules.unused_namespace_members != Severity::Off,
+        Rule::UnusedProtectedClassMember => rules.unused_protected_class_members != Severity::Off,
+        Rule::UnusedStoreMember => store_member_rule_is_active(input.config, input.declared_deps),
         _ => false,
     }
 }
@@ -275,19 +272,19 @@ fn is_member_rule_active(input: &PostDetectionInput<'_, '_>, kind: IssueKind) ->
 /// so the check keeps its suppression rather than call it stale.
 fn unused_members_of_kind(
     members: &UnusedMemberResults,
-    kind: IssueKind,
+    kind: Rule,
 ) -> Box<dyn Iterator<Item = &UnusedMember> + '_> {
     match kind {
-        IssueKind::UnusedEnumMember => Box::new(members.enum_members.iter()),
-        IssueKind::UnusedClassMember => Box::new(
+        Rule::UnusedEnumMember => Box::new(members.enum_members.iter()),
+        Rule::UnusedClassMember => Box::new(
             members
                 .class_members
                 .iter()
                 .map(|candidate| &candidate.member),
         ),
-        IssueKind::UnusedStoreMember => Box::new(members.store_members.iter()),
-        IssueKind::UnusedNamespaceMember => Box::new(members.namespace_members.iter()),
-        IssueKind::UnusedProtectedClassMember => Box::new(members.protected_class_members.iter()),
+        Rule::UnusedStoreMember => Box::new(members.store_members.iter()),
+        Rule::UnusedNamespaceMember => Box::new(members.namespace_members.iter()),
+        Rule::UnusedProtectedClassMember => Box::new(members.protected_class_members.iter()),
         _ => Box::new(std::iter::empty()),
     }
 }
@@ -355,7 +352,7 @@ fn is_needed_in_production(
     file_id: FileId,
     suppression: &Suppression,
 ) -> bool {
-    if config.production {
+    if config.production() {
         return false;
     }
     let Some(module) = graph.module(file_id) else {
@@ -364,11 +361,11 @@ fn is_needed_in_production(
     module.exports.iter().any(|export| {
         let (line, _) = byte_offset_to_line_col(line_offsets_by_file, file_id, export.span.start);
         let kind = if export.is_type_only {
-            IssueKind::UnusedType
+            Rule::UnusedType
         } else {
-            IssueKind::UnusedExport
+            Rule::UnusedExport
         };
-        suppression.matches_issue_kind(line, kind)
+        suppression.matches_finding_kind(line, kind)
             && is_referenced_only_by_production_excluded_files(graph, config, export)
             && !is_re_exported_by_production_entry(graph, config, file_id, &export.name)
     })
@@ -417,18 +414,18 @@ fn is_re_exported_by_production_entry(
             }
             for edge in &barrel.re_exports {
                 let forwards = edge.source_file == source
-                    && (edge.imported_name == name
-                        || (edge.imported_name == "*" && name != "default"));
+                    && (edge.imported_name(graph) == name
+                        || (edge.imports_star() && name != "default"));
                 if !forwards {
                     continue;
                 }
                 if barrel.is_entry_point() {
                     return true;
                 }
-                let next = if edge.exported_name == "*" {
+                let next = if edge.exports_star() {
                     name.clone()
                 } else {
-                    edge.exported_name.clone()
+                    edge.exported_name(graph).to_owned()
                 };
                 pending.push((barrel.file_id, next));
             }

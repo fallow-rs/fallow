@@ -1,6 +1,7 @@
 //! Component event calls (Svelte dispatch, Vue emit in markup) and
 //! load-data whole-use capture.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 
 use std::sync::Arc;
@@ -138,7 +139,7 @@ impl ModuleInfoExtractor {
                 return;
             }
             if route_data_name == Some("data") {
-                self.has_load_data_whole_use = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_LOAD_DATA_WHOLE_USE);
                 return;
             }
         }
@@ -151,6 +152,9 @@ impl ModuleInfoExtractor {
     /// local binding name (often `dispatch`, but any name) is recorded; a
     /// `<binding>('<name>')` call then records a `DispatchedEvent`.
     pub(super) fn record_event_dispatch_binding(&mut self, local: &str, init: &Expression<'_>) {
+        if !self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_SVELTE) {
+            return;
+        }
         let Expression::CallExpression(call) = init else {
             return;
         };
@@ -197,7 +201,7 @@ impl ModuleInfoExtractor {
             // No argument or a non-literal first arg: the event name is
             // unknowable, so the whole component abstains.
             _ => {
-                self.has_dynamic_dispatch = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_DISPATCH);
             }
         }
     }
@@ -219,7 +223,7 @@ impl ModuleInfoExtractor {
                 _ => false,
             };
             if used_whole {
-                self.has_dynamic_dispatch = true;
+                self.flags = self.flags.with(VisitorFlags::HAS_DYNAMIC_DISPATCH);
                 return;
             }
         }

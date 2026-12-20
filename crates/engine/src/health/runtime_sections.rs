@@ -4,7 +4,7 @@ use fallow_config::ResolvedConfig;
 use fallow_output::{ComplexityViolation, FileHealthScore, RefactoringTarget};
 
 use crate::baseline::HealthBaselineData;
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
 
 use super::analysis_data::HealthAnalysisData;
 use super::findings_pipeline::save_health_baseline_if_requested;
@@ -28,7 +28,7 @@ pub(super) struct HealthRuntimeSectionsInput<'a> {
     pub(super) loaded_baseline: Option<&'a HealthBaselineData>,
     pub(super) findings: &'a [ComplexityViolation],
     pub(super) analysis_data: HealthAnalysisData,
-    pub(super) pre_computed_duplication: Option<DuplicationReport>,
+    pub(super) pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
     pub(super) needs_file_scores: bool,
     /// Flag-resolved global CRAP ceiling (`HealthScope::max_crap`), the
     /// fallback for target factors on rows without their own effective ceiling.
@@ -109,7 +109,7 @@ fn prepare_health_vital_data_from_sections(
             .hotspots
             .as_deref()
             .unwrap_or(&derived_sections.hotspots),
-        dupes_report: derived_sections.dupes_report.as_ref(),
+        duplication_report: derived_sections.duplication_report.as_deref(),
         candidate_paths: &derived_sections.candidate_paths,
         total_files: input.files.len(),
         config: input.config,

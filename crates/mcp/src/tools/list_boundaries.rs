@@ -3,8 +3,8 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::ListBoundariesParams;
 
-use fallow_api::run::EnvSnapshot;
-use fallow_api::{
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
     ListBoundariesOptions, run_list_boundaries as run_api_list_boundaries,
     serialize_list_boundaries_programmatic_json,
 };
@@ -15,15 +15,11 @@ use super::{
     api_runtime::{
         call_cancellation, json_success, programmatic_error_body, run_api_blocking, shared_params,
     },
-    push_global, push_remote_extends,
     run_inputs::{ToolProduction, TypedTool, typed_call},
 };
 
 /// Run `list_boundaries` through the typed API.
-pub async fn run_list_boundaries(
-    _binary: &str,
-    params: ListBoundariesParams,
-) -> Result<CallToolResult, McpError> {
+pub async fn run_list_boundaries(params: ListBoundariesParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = list_boundaries_options_from_params(
         &params,
@@ -53,27 +49,6 @@ pub fn run_list_boundaries_api_value(
     Ok(Some(value))
 }
 
-pub fn build_list_boundaries_args(params: &ListBoundariesParams) -> Vec<String> {
-    let mut args = vec![
-        "list".to_string(),
-        "--boundaries".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-
-    args
-}
-
 pub(super) fn list_boundaries_options_from_params(
     params: &ListBoundariesParams,
     cancellation: Option<Arc<AtomicBool>>,
@@ -83,7 +58,7 @@ pub(super) fn list_boundaries_options_from_params(
         analysis: typed_call(
             TypedTool::ListBoundaries,
             shared_params!(params),
-            ToolProduction::default(),
+            ToolProduction::global(params.production),
             env,
             cancellation,
         )
@@ -133,14 +108,11 @@ mod tests {
         )
         .expect("write shared");
 
-        let result = run_list_boundaries(
-            "unused-binary-on-api-path",
-            ListBoundariesParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                ..ListBoundariesParams::default()
-            },
-        )
+        let result = run_list_boundaries(ListBoundariesParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..ListBoundariesParams::default()
+        })
         .await
         .expect("mcp result");
 
@@ -159,18 +131,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `list_boundaries` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "list_boundaries",
             &serde_json::json!({}),
-            |params: ListBoundariesParams| build_list_boundaries_args(&params),
-            |params: ListBoundariesParams| {
-                list_boundaries_options_from_params(&params, None, EnvSnapshot::capture()).analysis
+            Scope::PRODUCTION,
+            |params: &ListBoundariesParams| {
+                list_boundaries_options_from_params(params, None, EnvSnapshot::capture()).analysis
             },
         );
     }

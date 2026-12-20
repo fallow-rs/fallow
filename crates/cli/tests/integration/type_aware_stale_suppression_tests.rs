@@ -8,7 +8,9 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_raw_with_env, run_fallow_raw_with_type_aware_sidecar};
+use crate::common::{
+    parse_analysis, run_fallow_raw_with_env, run_fallow_raw_with_type_aware_sidecar,
+};
 
 fn write_repro_project(root: &Path) {
     std::fs::create_dir_all(root.join("src")).expect("create src");
@@ -23,7 +25,7 @@ fn write_repro_project(root: &Path) {
         ),
         (
             ".fallowrc.json",
-            r#"{"entry":["src/entry.ts","src/tool.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppressions":"error","unused-class-members":"error"}}"#,
+            r#"{"entry":["src/entry.ts","src/tool.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppression":"error","unused-class-member":"error"}}"#,
         ),
         (
             "src/box.ts",
@@ -64,14 +66,15 @@ fn write_repro_project(root: &Path) {
 
 fn run_repro_json(root: &Path, subcommand: &str, extra: &[&str]) -> serde_json::Value {
     let root_arg = root.to_string_lossy();
-    let mut args = vec![subcommand, "--root", &root_arg];
+    let mut args: Vec<_> = subcommand.split_ascii_whitespace().collect();
+    args.extend(["--root", &root_arg]);
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--format", "json", "--quiet", "--no-cache"]);
     let out = run_fallow_raw_with_type_aware_sidecar(&args);
-    if subcommand == "suppressions" {
+    if subcommand == "project suppressions" {
         assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     }
-    parse_json(&out)
+    parse_analysis(&out)
 }
 
 #[test]
@@ -132,10 +135,13 @@ fn type_aware_dead_code_reports_obsolete_class_member_suppression() {
         "complete"
     );
 
-    // `--stale-suppressions` filter alone still refines suppressed candidates;
-    // unrelated `--unused-class-members` must not emit stale_suppressions.
-    let filtered_stale =
-        run_repro_json(root, "dead-code", &["--type-aware", "--stale-suppressions"]);
+    // The stale-suppression check refines suppressed candidates even when
+    // it runs alone. A class-member check omits suppression findings.
+    let filtered_stale = run_repro_json(
+        root,
+        "dead-code",
+        &["--type-aware", "--only-rules", "stale-suppression"],
+    );
     assert_eq!(
         filtered_stale["stale_suppressions"]
             .as_array()
@@ -147,7 +153,7 @@ fn type_aware_dead_code_reports_obsolete_class_member_suppression() {
     let filtered_members = run_repro_json(
         root,
         "dead-code",
-        &["--type-aware", "--unused-class-members"],
+        &["--type-aware", "--only-rules", "unused-class-member"],
     );
     assert!(
         filtered_members["stale_suppressions"]
@@ -164,20 +170,20 @@ fn suppressions_command_honors_type_aware_config_and_flags() {
     let root = dir.path();
     write_repro_project(root);
 
-    let inv_json = run_repro_json(root, "suppressions", &[]);
+    let inv_json = run_repro_json(root, "project suppressions", &[]);
     assert_eq!(
         inv_json["summary"]["stale"], 1,
-        "fallow suppressions must honor typeAware.enabled: {inv_json}"
+        "fallow project suppressions must honor typeAware.enabled: {inv_json}"
     );
     assert!(
         inv_json["summary"].get("stale_unchecked_kinds").is_none(),
         "healthy type-aware run must omit empty stale_unchecked_kinds: {inv_json}"
     );
 
-    let inv_no_ta_json = run_repro_json(root, "suppressions", &["--no-type-aware"]);
+    let inv_no_ta_json = run_repro_json(root, "project suppressions", &["--no-type-aware"]);
     assert_eq!(
         inv_no_ta_json["summary"]["stale"], 0,
-        "fallow suppressions --no-type-aware must keep syntactic result: {inv_no_ta_json}"
+        "fallow project suppressions --no-type-aware must keep syntactic result: {inv_no_ta_json}"
     );
 }
 
@@ -209,7 +215,7 @@ fn file_level_suppression_stays_active_when_one_member_is_still_dead() {
         "--quiet",
         "--no-cache",
     ]);
-    let refined_json = parse_json(&refined);
+    let refined_json = crate::common::parse_analysis(&refined);
     assert!(
         refined_json["stale_suppressions"]
             .as_array()
@@ -230,6 +236,7 @@ fn suppressions_reports_stale_unchecked_kinds_when_type_aware_degrades() {
 
     let output = run_fallow_raw_with_env(
         &[
+            "project",
             "suppressions",
             "--root",
             &root_arg,
@@ -241,7 +248,7 @@ fn suppressions_reports_stale_unchecked_kinds_when_type_aware_degrades() {
         &[("FALLOW_TYPE_AWARE_BIN", &missing_arg)],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["summary"]["stale"], 0, "{json}");
     assert_eq!(
         json["summary"]["stale_unchecked_kinds"],
@@ -257,7 +264,7 @@ fn file_level_suppression_stays_active_when_sibling_member_is_test_only() {
     write_repro_project(root);
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"entry":["src/entry.ts","src/tool.ts","src/box.test.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppressions":"error","unused-class-members":"error"}}"#,
+        r#"{"entry":["src/entry.ts","src/tool.ts","src/box.test.ts"],"typeAware":{"enabled":true},"rules":{"stale-suppression":"error","unused-class-member":"error"}}"#,
     )
     .expect("write config");
     std::fs::write(
@@ -291,6 +298,7 @@ fn run_suppressions_require(
 ) -> crate::common::CommandOutput {
     let root_arg = root.to_string_lossy();
     run_fallow_raw_with_type_aware_sidecar(&[
+        "project",
         "suppressions",
         "--root",
         &root_arg,
@@ -327,7 +335,7 @@ fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved()
     // Positive control: best-effort exits 0 and reports the unchecked kind.
     let best_effort = run_suppressions_require(root, "best-effort", "json");
     assert_eq!(best_effort.code, 0, "stderr: {}", best_effort.stderr);
-    let best_effort_json = parse_json(&best_effort);
+    let best_effort_json = parse_analysis(&best_effort);
     assert_eq!(
         best_effort_json["summary"]["stale_unchecked_kinds"],
         serde_json::json!(["unused-class-member"]),
@@ -341,7 +349,7 @@ fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved()
         "complete mode must exit 2 when suppressed queries stay unchecked; stdout: {}, stderr: {}",
         complete_json_out.stdout, complete_json_out.stderr
     );
-    let complete_json = parse_json(&complete_json_out);
+    let complete_json = parse_analysis(&complete_json_out);
     assert_eq!(complete_json["error"], true, "{complete_json}");
     assert_eq!(complete_json["exit_code"], 2, "{complete_json}");
     assert!(
@@ -387,7 +395,7 @@ fn suppressions_require_complete_exits_two_when_suppressed_query_is_unresolved()
         "non-core unchecked markers must not fail --type-aware-require complete; stdout: {}, stderr: {}",
         non_core_complete.stdout, non_core_complete.stderr
     );
-    let non_core_json = parse_json(&non_core_complete);
+    let non_core_json = parse_analysis(&non_core_complete);
     assert_eq!(
         non_core_json["summary"]["stale_unchecked_kinds"],
         serde_json::json!(["code-duplication"]),

@@ -2,7 +2,10 @@ use super::*;
 use crate::report::grouping;
 use crate::report::test_helpers::sample_results;
 use fallow_config::RulesConfig;
-use fallow_output::{CodeClimateAnnotationField, annotate_codeclimate_issues};
+use fallow_engine::duplication::EngineCloneMetadata;
+use fallow_output::{
+    CodeClimateAnnotationField, annotate_codeclimate_findings, codeclimate_findings_to_value,
+};
 use fallow_types::output_dead_code::*;
 use fallow_types::results::*;
 use std::path::PathBuf;
@@ -10,17 +13,17 @@ use std::path::PathBuf;
 fn current_dead_code_section() -> serde_json::Value {
     let mut section =
         serde_json::to_value(AnalysisResults::default()).expect("serialize analysis results");
-    section["schema_version"] = serde_json::json!(fallow_output::CHECK_SCHEMA_VERSION);
+    section["schema_version"] = serde_json::json!(fallow_output::wire::render_version("dead-code"));
     section["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
     section["elapsed_ms"] = serde_json::json!(0);
-    section["total_issues"] = serde_json::json!(0);
+    section["total_findings"] = serde_json::json!(0);
     section["summary"] = serde_json::json!({});
     section
 }
 
 fn current_audit_envelope(dead_code: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
-        "schema_version": fallow_output::AUDIT_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("audit"),
         "version": env!("CARGO_PKG_VERSION"),
         "command": "audit",
         "verdict": "pass",
@@ -28,7 +31,7 @@ fn current_audit_envelope(dead_code: &serde_json::Value) -> serde_json::Value {
         "base_ref": "main",
         "elapsed_ms": 0,
         "summary": {
-            "dead_code_issues": 0,
+            "dead_code_findings": 0,
             "dead_code_has_errors": false,
             "complexity_findings": 0,
             "duplication_clone_groups": 0
@@ -68,11 +71,11 @@ fn stored_dead_code_envelope_renders_codeclimate_without_analysis() {
         if let Some(version) = version {
             input["schema_version"] = version.into();
         }
-        let issues = envelope_codeclimate_issues(EnvelopeKind::DeadCode, &input, root);
-        assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].check_name, "fallow/unused-file");
-        assert_eq!(issues[0].location.path, "src/dead.ts");
-        assert_eq!(issues[0].location.lines.begin, 1);
+        let cc_rows = envelope_codeclimate_findings(EnvelopeKind::DeadCode, &input, root);
+        assert_eq!(cc_rows.len(), 1);
+        assert_eq!(cc_rows[0].check_name, "fallow/unused-file");
+        assert_eq!(cc_rows[0].location.path, "src/dead.ts");
+        assert_eq!(cc_rows[0].location.lines.begin, 1);
     }
 }
 
@@ -88,22 +91,22 @@ fn stored_re_export_cycle_keeps_its_anchor_line() {
         ]
     });
 
-    let issues = envelope_codeclimate_issues(EnvelopeKind::DeadCode, &envelope, Path::new("."));
-    let begins: Vec<(&str, u32)> = issues
+    let cc_rows = envelope_codeclimate_findings(EnvelopeKind::DeadCode, &envelope, Path::new("."));
+    let begins: Vec<(&str, u32)> = cc_rows
         .iter()
-        .map(|issue| (issue.location.path.as_str(), issue.location.lines.begin))
+        .map(|cc_row| (cc_row.location.path.as_str(), cc_row.location.lines.begin))
         .collect();
     assert_eq!(begins, [("src/a.ts", 3), ("src/self.ts", 1)]);
 }
 
 #[test]
-fn malformed_current_dead_code_envelope_does_not_fall_back_to_partial_issues() {
+fn malformed_current_dead_code_envelope_does_not_fall_back_to_partial_findings() {
     let envelope = serde_json::json!({
         "kind": "dead-code",
-        "schema_version": fallow_output::CHECK_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("dead-code"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
-        "total_issues": 1,
+        "total_findings": 1,
         "summary": {},
         "unused_files": [{ "path": "src/dead.ts" }],
         "unused_exports": "invalid"
@@ -116,7 +119,7 @@ fn malformed_current_dead_code_envelope_does_not_fall_back_to_partial_issues() {
         .and_then(Path::parent)
         .expect("workspace root");
 
-    let error = envelope_codeclimate_issues_with_config(
+    let error = envelope_codeclimate_findings_with_config(
         EnvelopeKind::DeadCode,
         &envelope,
         root,
@@ -131,13 +134,14 @@ fn malformed_current_dead_code_envelope_does_not_fall_back_to_partial_issues() {
 fn current_dead_code_envelope_rejects_an_inconsistent_finding_total() {
     let mut envelope =
         serde_json::to_value(AnalysisResults::default()).expect("serialize empty analysis results");
-    envelope["schema_version"] = serde_json::json!(fallow_output::CHECK_SCHEMA_VERSION);
+    envelope["schema_version"] =
+        serde_json::json!(fallow_output::wire::render_version("dead-code"));
     envelope["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
     envelope["elapsed_ms"] = serde_json::json!(0);
-    envelope["total_issues"] = serde_json::json!(1);
+    envelope["total_findings"] = serde_json::json!(1);
     envelope["summary"] = serde_json::json!({});
 
-    let error = envelope_codeclimate_issues_with_config(
+    let error = envelope_codeclimate_findings_with_config(
         EnvelopeKind::DeadCode,
         &envelope,
         Path::new("/project"),
@@ -162,9 +166,9 @@ fn prior_strict_schemas_preserve_validation_and_block_partial_fallback() {
             envelope["schema_version"] = version.into();
             envelope["unused_files"] =
                 serde_json::json!([{"path": "src/unused.ts", "actions": []}]);
-            envelope["total_issues"] = 1.into();
+            envelope["total_findings"] = 1.into();
             let render = |value: &serde_json::Value| {
-                envelope_codeclimate_issues_with_config(
+                envelope_codeclimate_findings_with_config(
                     kind,
                     value,
                     Path::new("/project"),
@@ -172,11 +176,11 @@ fn prior_strict_schemas_preserve_validation_and_block_partial_fallback() {
                     None,
                 )
             };
-            let issues = render(&envelope).expect("valid supported schema");
-            assert_eq!(issues[0].check_name, "fallow/unused-file");
-            assert_eq!(issues[0].location.path, "src/unused.ts");
+            let cc_rows = render(&envelope).expect("valid supported schema");
+            assert_eq!(cc_rows[0].check_name, "fallow/unused-file");
+            assert_eq!(cc_rows[0].location.path, "src/unused.ts");
             let mut corrupt = envelope.clone();
-            corrupt["total_issues"] = 3.into();
+            corrupt["total_findings"] = 3.into();
             assert!(
                 render(&corrupt).is_err(),
                 "{kind:?} version {version} corrupt total"
@@ -193,21 +197,21 @@ fn prior_strict_schemas_preserve_validation_and_block_partial_fallback() {
 
 #[test]
 fn current_parents_accept_prior_check_schema_but_reject_older_child_shapes() {
-    let current = fallow_output::CHECK_SCHEMA_VERSION;
+    let current = fallow_output::wire::render_version("dead-code");
     for version in [10, current - 1, current, 9, current + 1] {
         let mut section = current_dead_code_section();
         section["schema_version"] = version.into();
         section["unused_files"] = serde_json::json!([{"path": "src/unused.ts", "actions": []}]);
-        section["total_issues"] = 1.into();
+        section["total_findings"] = 1.into();
         let combined = serde_json::json!({
-            "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+            "schema_version": fallow_output::wire::render_version("combined"),
             "version": env!("CARGO_PKG_VERSION"), "elapsed_ms": 0, "check": section.clone()
         });
         for (kind, envelope) in [
             (EnvelopeKind::Combined, combined),
             (EnvelopeKind::Audit, current_audit_envelope(&section)),
         ] {
-            let result = envelope_codeclimate_issues_with_config(
+            let result = envelope_codeclimate_findings_with_config(
                 kind,
                 &envelope,
                 Path::new("/project"),
@@ -235,7 +239,7 @@ fn current_parent_envelopes_reject_truncated_dead_code_sections() {
         .remove("summary");
 
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "check": truncated.clone()
@@ -259,7 +263,7 @@ fn current_parent_envelopes_reject_truncated_dead_code_sections() {
 #[test]
 fn current_parent_envelopes_reject_malformed_analysis_payloads() {
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "health": { "findings": "invalid", "summary": {} }
@@ -284,17 +288,17 @@ fn current_parent_envelopes_reject_malformed_analysis_payloads() {
 #[test]
 fn current_parent_envelopes_accept_null_optional_sections() {
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
+        "schema_version": fallow_output::wire::render_version("combined"),
         "version": env!("CARGO_PKG_VERSION"),
         "elapsed_ms": 0,
         "check": null,
-        "dupes": null,
+        "duplication": null,
         "health": null
     });
 
     validate_saved_schema(EnvelopeKind::Combined, &combined)
         .expect("null optional sections are valid");
-    let issues = saved_native_codeclimate_issues(
+    let cc_rows = saved_native_codeclimate_findings(
         EnvelopeKind::Combined,
         &combined,
         Path::new("/project"),
@@ -302,7 +306,7 @@ fn current_parent_envelopes_accept_null_optional_sections() {
         None,
     )
     .expect("null optional sections render empty");
-    assert!(issues.is_empty());
+    assert!(cc_rows.is_empty());
 }
 
 #[test]
@@ -323,13 +327,25 @@ fn current_envelope_rejects_malformed_type_aware_metadata() {
 #[test]
 fn every_current_saved_analysis_envelope_requires_its_root_header() {
     for (kind, schema_version) in [
-        (EnvelopeKind::DeadCode, fallow_output::CHECK_SCHEMA_VERSION),
-        (EnvelopeKind::Dupes, fallow_output::DUPES_SCHEMA_VERSION),
-        (EnvelopeKind::Health, fallow_output::HEALTH_SCHEMA_VERSION),
-        (EnvelopeKind::Audit, fallow_output::AUDIT_SCHEMA_VERSION),
+        (
+            EnvelopeKind::DeadCode,
+            fallow_output::wire::render_version("dead-code"),
+        ),
+        (
+            EnvelopeKind::Duplication,
+            fallow_output::wire::render_version("duplication"),
+        ),
+        (
+            EnvelopeKind::Health,
+            fallow_output::wire::render_version("health"),
+        ),
+        (
+            EnvelopeKind::Audit,
+            fallow_output::wire::render_version("audit"),
+        ),
         (
             EnvelopeKind::Combined,
-            fallow_output::COMBINED_SCHEMA_VERSION,
+            fallow_output::wire::render_version("combined"),
         ),
     ] {
         let error = validate_saved_schema(
@@ -349,7 +365,7 @@ fn every_current_saved_analysis_envelope_requires_its_root_header() {
 
 #[test]
 fn saved_fix_envelope_preserves_empty_codeclimate_compatibility() {
-    let issues = envelope_codeclimate_issues_with_config(
+    let cc_rows = envelope_codeclimate_findings_with_config(
         EnvelopeKind::Fix,
         &serde_json::json!({ "actions": [] }),
         Path::new("/project"),
@@ -357,7 +373,7 @@ fn saved_fix_envelope_preserves_empty_codeclimate_compatibility() {
         None,
     )
     .expect("saved fix CodeClimate compatibility");
-    assert!(issues.is_empty());
+    assert!(cc_rows.is_empty());
 }
 
 #[test]
@@ -412,16 +428,16 @@ fn stored_health_codeclimate_preserves_runtime_and_intelligence_contracts() {
         }
     });
 
-    let issues =
-        envelope_codeclimate_issues(EnvelopeKind::Health, &envelope, Path::new("/project"));
-    let runtime = issues
+    let cc_rows =
+        envelope_codeclimate_findings(EnvelopeKind::Health, &envelope, Path::new("/project"));
+    let runtime = cc_rows
         .iter()
-        .find(|issue| issue.check_name == "fallow/runtime-safe-to-delete")
-        .expect("runtime issue");
-    let intelligence = issues
+        .find(|cc_row| cc_row.check_name == "fallow/runtime-safe-to-delete")
+        .expect("runtime finding");
+    let intelligence = cc_rows
         .iter()
-        .find(|issue| issue.check_name == "fallow/coverage-intelligence-risky-change")
-        .expect("coverage intelligence issue");
+        .find(|cc_row| cc_row.check_name == "fallow/coverage-intelligence-risky-change")
+        .expect("coverage intelligence finding");
 
     assert_eq!(runtime.severity, CodeClimateSeverity::Critical);
     assert_eq!(intelligence.severity, CodeClimateSeverity::Major);
@@ -432,7 +448,7 @@ fn stored_codeclimate_preserves_native_unused_file_contract() {
     let root = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         root.path().join(".fallowrc.json"),
-        r#"{"rules":{"unused-files":"warn"}}"#,
+        r#"{"rules":{"unused-file":"warn"}}"#,
     )
     .expect("write config");
     let mut results = AnalysisResults::default();
@@ -445,16 +461,16 @@ fn stored_codeclimate_preserves_native_unused_file_contract() {
         unused_files: Severity::Warn,
         ..RulesConfig::default()
     };
-    let direct = fallow_api::build_codeclimate(&results, root.path(), &rules);
+    let direct = fallow_output::build_dead_code_codeclimate(&results, root.path(), &rules);
     let mut envelope = serde_json::to_value(&results).expect("serialize results");
     envelope["kind"] = serde_json::json!("dead-code");
     envelope["unused_files"][0]["path"] = serde_json::json!("src/dead.ts");
 
-    let saved = envelope_codeclimate_issues(EnvelopeKind::DeadCode, &envelope, root.path());
+    let saved = envelope_codeclimate_findings(EnvelopeKind::DeadCode, &envelope, root.path());
 
     assert_eq!(
-        codeclimate_issues_to_value(&saved),
-        codeclimate_issues_to_value(&direct)
+        codeclimate_findings_to_value(&saved),
+        codeclimate_findings_to_value(&direct)
     );
 }
 
@@ -480,15 +496,15 @@ fn stored_grouped_dead_code_preserves_native_owner_contract() {
             deprecated_reason: None,
         }));
     let rules = RulesConfig::default();
-    let mut direct = fallow_api::build_codeclimate(&results, root.path(), &rules);
-    annotate_codeclimate_issues(&mut direct, CodeClimateAnnotationField::Owner, |path| {
+    let mut direct = fallow_output::build_dead_code_codeclimate(&results, root.path(), &rules);
+    annotate_codeclimate_findings(&mut direct, CodeClimateAnnotationField::Owner, |path| {
         grouping::resolve_owner(Path::new(path), Path::new(""), &resolver)
     });
     let mut envelope = serde_json::to_value(&results).expect("serialize results");
     envelope["kind"] = serde_json::json!("dead-code");
     fallow_output::strip_root_prefix(&mut envelope, &format!("{}/", root.path().display()));
 
-    let saved = envelope_codeclimate_issues_with_config(
+    let saved = envelope_codeclimate_findings_with_config(
         EnvelopeKind::DeadCode,
         &envelope,
         root.path(),
@@ -498,8 +514,8 @@ fn stored_grouped_dead_code_preserves_native_owner_contract() {
     .expect("saved envelope should reconstruct");
 
     assert_eq!(
-        codeclimate_issues_to_value(&saved),
-        codeclimate_issues_to_value(&direct)
+        codeclimate_findings_to_value(&saved),
+        codeclimate_findings_to_value(&direct)
     );
     assert_eq!(saved[0].owner.as_deref(), Some("@frontend"));
 }
@@ -512,12 +528,12 @@ fn stored_codeclimate_path_is_rebased_once_at_emit_boundary() {
     });
     let root = PathBuf::from("/project/packages/app");
 
-    let mut issues = envelope_codeclimate_issues(EnvelopeKind::DeadCode, &envelope, &root);
-    assert_eq!(issues[0].location.path, "src/dead.ts");
+    let mut cc_rows = envelope_codeclimate_findings(EnvelopeKind::DeadCode, &envelope, &root);
+    assert_eq!(cc_rows[0].location.path, "src/dead.ts");
 
-    issues[0].location.path =
-        fallow_output::apply_path_prefix("packages/app", &issues[0].location.path);
-    assert_eq!(issues[0].location.path, "packages/app/src/dead.ts");
+    cc_rows[0].location.path =
+        fallow_output::apply_path_prefix("packages/app", &cc_rows[0].location.path);
+    assert_eq!(cc_rows[0].location.path, "packages/app/src/dead.ts");
 }
 
 #[test]
@@ -525,17 +541,17 @@ fn stored_dead_code_codeclimate_covers_native_findings() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let rules = RulesConfig::default();
-    let direct = fallow_api::build_codeclimate(&results, &root, &rules);
+    let direct = fallow_output::build_dead_code_codeclimate(&results, &root, &rules);
     let mut envelope = serde_json::to_value(&results).expect("serialize results");
     envelope["kind"] = serde_json::json!("dead-code");
     fallow_output::strip_root_prefix(&mut envelope, "/project/");
     let _: AnalysisResults =
         serde_json::from_value(envelope.clone()).expect("saved dead-code envelope round-trip");
 
-    let saved = envelope_codeclimate_issues(EnvelopeKind::DeadCode, &envelope, &root);
+    let saved = envelope_codeclimate_findings(EnvelopeKind::DeadCode, &envelope, &root);
     assert_eq!(
-        codeclimate_issues_to_value(&saved),
-        codeclimate_issues_to_value(&direct)
+        codeclimate_findings_to_value(&saved),
+        codeclimate_findings_to_value(&direct)
     );
 }
 
@@ -549,7 +565,7 @@ fn codeclimate_missing_suppression_reason_uses_reason_rule_severity() {
         line: 1,
         col: 0,
         origin: SuppressionOrigin::Comment {
-            issue_kind: Some("unused-exports".to_string()),
+            finding_kind: Some("unused-exports".to_string()),
             reason: None,
             is_file_level: false,
             is_range: false,
@@ -568,8 +584,9 @@ fn codeclimate_missing_suppression_reason_uses_reason_rule_severity() {
         ..Default::default()
     };
 
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
 
     assert_eq!(output[0]["check_name"], "fallow/missing-suppression-reason");
     assert_eq!(output[0]["severity"], "major");
@@ -580,7 +597,7 @@ fn codeclimate_stale_and_missing_suppression_have_distinct_identities() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
     let origin = SuppressionOrigin::Comment {
-        issue_kind: Some("unused-exports".to_string()),
+        finding_kind: Some("unused-exports".to_string()),
         reason: None,
         is_file_level: false,
         is_range: false,
@@ -618,8 +635,9 @@ fn codeclimate_stale_and_missing_suppression_have_distinct_identities() {
         ..Default::default()
     };
 
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
 
     assert_eq!(output[0]["check_name"], "fallow/stale-suppression");
     assert_eq!(output[1]["check_name"], "fallow/missing-suppression-reason");
@@ -637,16 +655,18 @@ fn codeclimate_unused_file_severity_follows_rules() {
         }));
 
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["severity"], "major");
 
     let rules = RulesConfig {
         unused_files: Severity::Warn,
         ..RulesConfig::default()
     };
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["severity"], "minor");
 }
 
@@ -668,14 +688,15 @@ fn codeclimate_re_export_label_in_description() {
             deprecated_reason: None,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("Re-export"));
 }
 
 #[test]
-fn codeclimate_unlisted_dep_one_issue_per_import_site() {
+fn codeclimate_unlisted_dep_one_finding_per_import_site() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
     results
@@ -698,8 +719,9 @@ fn codeclimate_unlisted_dep_one_issue_per_import_site() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let arr = output.as_array().unwrap();
     assert_eq!(arr.len(), 2);
     assert_eq!(arr[0]["check_name"], "fallow/unlisted-dependency");
@@ -707,7 +729,7 @@ fn codeclimate_unlisted_dep_one_issue_per_import_site() {
 }
 
 #[test]
-fn codeclimate_duplicate_export_one_issue_per_location() {
+fn codeclimate_duplicate_export_one_finding_per_location() {
     let root = PathBuf::from("/project");
     let mut results = AnalysisResults::default();
     results
@@ -733,8 +755,9 @@ fn codeclimate_duplicate_export_one_issue_per_location() {
             ],
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let arr = output.as_array().unwrap();
     assert_eq!(arr.len(), 3);
 }
@@ -756,8 +779,9 @@ fn codeclimate_circular_dep_emits_chain_in_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("Circular dependency"));
     assert!(desc.contains("src/a.ts"));
@@ -769,8 +793,9 @@ fn codeclimate_fingerprints_are_unique() {
     let root = PathBuf::from("/project");
     let results = sample_results(&root);
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
 
     let mut fps: Vec<&str> = output
         .as_array()
@@ -799,8 +824,9 @@ fn codeclimate_type_only_dep_has_correct_check_name() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/type-only-dependency");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("zod"));
@@ -822,8 +848,9 @@ fn codeclimate_dep_with_zero_line_omits_line_number() {
             declared_and_imported_in: Vec::new(),
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["location"]["lines"]["begin"], 1);
 }
 
@@ -844,8 +871,8 @@ fn build_codeclimate_with_off_severity_and_empty_findings_does_not_panic() {
         unused_class_members: Severity::Off,
         ..RulesConfig::default()
     };
-    let issues = fallow_api::build_codeclimate(&results, &root, &rules);
-    assert!(issues.is_empty());
+    let cc_rows = fallow_output::build_dead_code_codeclimate(&results, &root, &rules);
+    assert!(cc_rows.is_empty());
 }
 
 #[test]
@@ -889,16 +916,17 @@ fn health_codeclimate_includes_coverage_gaps() {
         ..Default::default()
     };
 
-    let output = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = output.as_array().unwrap();
-    assert_eq!(issues.len(), 2);
-    assert_eq!(issues[0]["check_name"], "fallow/untested-file");
-    assert_eq!(issues[0]["categories"][0], "Coverage");
-    assert_eq!(issues[0]["location"]["path"], "src/app.ts");
-    assert_eq!(issues[1]["check_name"], "fallow/untested-export");
-    assert_eq!(issues[1]["location"]["lines"]["begin"], 12);
+    let output =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = output.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 2);
+    assert_eq!(cc_rows[0]["check_name"], "fallow/untested-file");
+    assert_eq!(cc_rows[0]["categories"][0], "Coverage");
+    assert_eq!(cc_rows[0]["location"]["path"], "src/app.ts");
+    assert_eq!(cc_rows[1]["check_name"], "fallow/untested-export");
+    assert_eq!(cc_rows[1]["location"]["lines"]["begin"], 12);
     assert!(
-        issues[1]["description"]
+        cc_rows[1]["description"]
             .as_str()
             .unwrap()
             .contains("loader")
@@ -906,7 +934,7 @@ fn health_codeclimate_includes_coverage_gaps() {
 }
 
 #[test]
-fn health_codeclimate_includes_coverage_intelligence_issue() {
+fn health_codeclimate_includes_coverage_intelligence_finding() {
     use fallow_output::{
         CoverageIntelligenceAction, CoverageIntelligenceConfidence, CoverageIntelligenceEvidence,
         CoverageIntelligenceFinding, CoverageIntelligenceMatchConfidence,
@@ -954,17 +982,18 @@ fn health_codeclimate_includes_coverage_intelligence_issue() {
         ..Default::default()
     };
 
-    let output = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = output.as_array().unwrap();
-    assert_eq!(issues.len(), 1);
+    let output =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = output.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 1);
     assert_eq!(
-        issues[0]["check_name"],
+        cc_rows[0]["check_name"],
         "fallow/coverage-intelligence-delete"
     );
-    assert!(!issues[0]["fingerprint"].as_str().unwrap().is_empty());
-    assert_eq!(issues[0]["location"]["path"], "src/dead.ts");
+    assert!(!cc_rows[0]["fingerprint"].as_str().unwrap().is_empty());
+    assert_eq!(cc_rows[0]["location"]["path"], "src/dead.ts");
     assert!(
-        issues[0]["description"]
+        cc_rows[0]["description"]
             .as_str()
             .unwrap()
             .contains("deadPath")
@@ -992,8 +1021,8 @@ fn health_codeclimate_skips_summary_only_coverage_intelligence() {
         ..Default::default()
     };
 
-    let issues = fallow_api::build_health_codeclimate(&report, &root);
-    assert!(issues.is_empty());
+    let cc_rows = fallow_output::build_health_codeclimate(&report, &root);
+    assert!(cc_rows.is_empty());
 }
 
 #[test]
@@ -1032,11 +1061,12 @@ fn health_codeclimate_crap_only_uses_crap_check_name() {
         },
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues[0]["check_name"], "fallow/high-crap-score");
-    assert_eq!(issues[0]["severity"], "major");
-    let description = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(cc_rows[0]["check_name"], "fallow/high-crap-score");
+    assert_eq!(cc_rows[0]["severity"], "major");
+    let description = cc_rows[0]["description"].as_str().unwrap();
     assert!(description.contains("CRAP score"), "desc: {description}");
     assert!(description.contains("coverage 25%"), "desc: {description}");
 }
@@ -1060,20 +1090,10 @@ fn complexity_description_both_threshold_exceeded() {
                 cognitive: 20,
                 line_count: 50,
                 param_count: 2,
-                react_hook_count: 0,
-                react_jsx_max_depth: 0,
-                react_prop_count: 0,
-                react_hook_profile: None,
                 exceeded: ExceededThreshold::Both,
                 effective_severity: None,
                 severity: FindingSeverity::High,
                 crap: None,
-                mutation: None,
-                coverage_pct: None,
-                coverage_tier: None,
-                coverage_source: None,
-                inherited_from: None,
-                component_rollup: None,
                 contributions: vec![],
                 ..Default::default()
             }
@@ -1081,10 +1101,14 @@ fn complexity_description_both_threshold_exceeded() {
         ],
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues[0]["check_name"], "fallow/high-complexity");
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(
+        cc_rows[0]["check_name"],
+        "fallow/high-cyclomatic-complexity"
+    );
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("cyclomatic complexity"), "desc: {desc}");
     assert!(desc.contains("cognitive complexity"), "desc: {desc}");
 }
@@ -1125,10 +1149,14 @@ fn complexity_description_cyclomatic_only() {
         ],
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues[0]["check_name"], "fallow/high-cyclomatic-complexity");
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(
+        cc_rows[0]["check_name"],
+        "fallow/high-cyclomatic-complexity"
+    );
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("cyclomatic complexity"), "desc: {desc}");
     assert!(
         !desc.contains("cognitive"),
@@ -1172,10 +1200,11 @@ fn complexity_description_cognitive_only() {
         ],
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues[0]["check_name"], "fallow/high-cognitive-complexity");
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(cc_rows[0]["check_name"], "fallow/high-cognitive-complexity");
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("cognitive complexity"), "desc: {desc}");
     assert!(!desc.contains("cyclomatic"), "desc: {desc}");
 }
@@ -1216,10 +1245,11 @@ fn complexity_description_all_threshold_crap_no_coverage() {
         ],
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues[0]["check_name"], "fallow/high-crap-score");
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(cc_rows[0]["check_name"], "fallow/high-crap-score");
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("CRAP score"), "desc: {desc}");
     assert!(
         !desc.contains("coverage"),
@@ -1228,11 +1258,11 @@ fn complexity_description_all_threshold_crap_no_coverage() {
 }
 
 // ---------------------------------------------------------------------------
-// coverage_intelligence_issue: None identity falls back to "code"
+// coverage_intelligence_finding: None identity falls back to "code"
 // ---------------------------------------------------------------------------
 
 #[test]
-fn coverage_intelligence_issue_none_identity_uses_code_label() {
+fn coverage_intelligence_finding_none_identity_uses_code_label() {
     use fallow_output::{
         CoverageIntelligenceAction, CoverageIntelligenceConfidence, CoverageIntelligenceEvidence,
         CoverageIntelligenceFinding, CoverageIntelligenceMatchConfidence,
@@ -1272,14 +1302,15 @@ fn coverage_intelligence_issue_none_identity_uses_code_label() {
         }),
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues.len(), 1);
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 1);
     assert_eq!(
-        issues[0]["check_name"],
+        cc_rows[0]["check_name"],
         "fallow/coverage-intelligence-review"
     );
-    let desc = issues[0]["description"].as_str().unwrap();
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(
         desc.contains("'code'"),
         "description should say 'code': {desc}"
@@ -1287,11 +1318,11 @@ fn coverage_intelligence_issue_none_identity_uses_code_label() {
 }
 
 // ---------------------------------------------------------------------------
-// coverage_intelligence_issue: Clean/Unknown verdicts are filtered out
+// coverage_intelligence_finding: Clean/Unknown verdicts are filtered out
 // ---------------------------------------------------------------------------
 
 #[test]
-fn coverage_intelligence_clean_verdict_emits_no_issue() {
+fn coverage_intelligence_clean_verdict_emits_no_finding() {
     use fallow_output::{
         CoverageIntelligenceAction, CoverageIntelligenceConfidence, CoverageIntelligenceEvidence,
         CoverageIntelligenceFinding, CoverageIntelligenceMatchConfidence,
@@ -1331,15 +1362,15 @@ fn coverage_intelligence_clean_verdict_emits_no_issue() {
         }),
         ..Default::default()
     };
-    let issues = fallow_api::build_health_codeclimate(&report, &root);
+    let cc_rows = fallow_output::build_health_codeclimate(&report, &root);
     assert!(
-        issues.is_empty(),
-        "Clean verdict should not produce an issue"
+        cc_rows.is_empty(),
+        "Clean verdict should not produce a finding"
     );
 }
 
 // ---------------------------------------------------------------------------
-// untested_file_issue: singular vs plural export count in description
+// untested_file_finding: singular vs plural export count in description
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1368,10 +1399,11 @@ fn untested_file_singular_export_count() {
         }),
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues.len(), 1);
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 1);
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("1 value export)"), "singular: {desc}");
     assert!(
         !desc.contains("exports"),
@@ -1405,14 +1437,15 @@ fn untested_file_plural_export_count() {
         }),
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("3 value exports)"), "plural: {desc}");
 }
 
 // ---------------------------------------------------------------------------
-// push_dep_cc_issues: workspace context included in description
+// push_dep_cc_findings: workspace context included in description
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1430,8 +1463,9 @@ fn unused_dep_with_workspace_context_includes_workspace_in_description() {
             declared_and_imported_in: Vec::new(),
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let desc = output[0]["description"].as_str().unwrap();
     assert!(
         desc.contains("imported in other workspaces"),
@@ -1441,7 +1475,7 @@ fn unused_dep_with_workspace_context_includes_workspace_in_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_private_type_leak_issues
+// push_private_type_leak_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1461,13 +1495,14 @@ fn private_type_leak_emits_correct_check_name_and_description() {
             span_start: 0,
             semantic: None,
         }));
-    // private_type_leaks defaults to Off; enable it so the issue is emitted.
+    // private_type_leaks defaults to Off; enable it so the finding is emitted.
     let rules = RulesConfig {
         private_type_leaks: Severity::Error,
         ..RulesConfig::default()
     };
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let arr = output.as_array().unwrap();
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["check_name"], "fallow/private-type-leak");
@@ -1478,7 +1513,7 @@ fn private_type_leak_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_type_only_dep_issues / push_test_only_dep_issues: zero line -> line 1
+// push_type_only_dep_findings / push_test_only_dep_findings: zero line -> line 1
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1496,8 +1531,9 @@ fn type_only_dep_zero_line_defaults_to_1() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["location"]["lines"]["begin"], 1);
 }
 
@@ -1515,14 +1551,15 @@ fn test_only_dep_zero_line_defaults_to_1() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/test-only-dependency");
     assert_eq!(output[0]["location"]["lines"]["begin"], 1);
 }
 
 // ---------------------------------------------------------------------------
-// push_re_export_cycle_issues: self-loop and multi-node arms
+// push_re_export_cycle_findings: self-loop and multi-node arms
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1539,8 +1576,9 @@ fn re_export_cycle_self_loop_description_contains_self_loop_tag() {
             col: 0,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/re-export-cycle");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("(self-loop)"), "desc: {desc}");
@@ -1560,8 +1598,9 @@ fn re_export_cycle_multi_node_description_has_no_kind_tag() {
             col: 0,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.starts_with("Re-export cycle: "), "desc: {desc}");
     assert!(!desc.contains("(self-loop)"), "desc: {desc}");
@@ -1570,7 +1609,7 @@ fn re_export_cycle_multi_node_description_has_no_kind_tag() {
 }
 
 // ---------------------------------------------------------------------------
-// push_boundary_coverage_issues and push_boundary_call_issues
+// push_boundary_coverage_findings and push_boundary_call_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1588,8 +1627,9 @@ fn boundary_coverage_violation_emits_correct_check_name() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/boundary-coverage");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("no configured zone"), "desc: {desc}");
@@ -1613,8 +1653,9 @@ fn boundary_call_violation_emits_pattern_in_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/boundary-call-violation");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("fs.readFile"), "desc: {desc}");
@@ -1623,7 +1664,7 @@ fn boundary_call_violation_emits_pattern_in_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_policy_violation_issues: error severity and optional message
+// push_policy_findings: error severity and optional message
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1645,8 +1686,9 @@ fn policy_violation_error_severity_maps_to_major() {
             message: None,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/policy-violation");
     assert_eq!(output[0]["severity"], "major");
     let desc = output[0]["description"].as_str().unwrap();
@@ -1673,8 +1715,9 @@ fn policy_violation_warn_severity_maps_to_minor() {
             message: Some("Use the project logger instead".to_string()),
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["severity"], "minor");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(
@@ -1684,7 +1727,7 @@ fn policy_violation_warn_severity_maps_to_minor() {
 }
 
 // ---------------------------------------------------------------------------
-// push_invalid_client_export_issues and push_mixed_client_server_barrel_issues
+// push_invalid_client_export_findings and push_mixed_client_server_barrel_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1704,8 +1747,9 @@ fn invalid_client_export_emits_correct_check_name_and_directive() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/invalid-client-export");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("metadata"), "desc: {desc}");
@@ -1729,8 +1773,9 @@ fn mixed_client_server_barrel_emits_correct_check_name_and_origins() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/mixed-client-server-barrel");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("./client-comp"), "desc: {desc}");
@@ -1738,7 +1783,7 @@ fn mixed_client_server_barrel_emits_correct_check_name_and_origins() {
 }
 
 // ---------------------------------------------------------------------------
-// push_misplaced_directive_issues
+// push_misplaced_directive_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1757,8 +1802,9 @@ fn misplaced_directive_emits_correct_check_name_and_guidance() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/misplaced-directive");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("use client"), "desc: {desc}");
@@ -1766,7 +1812,7 @@ fn misplaced_directive_emits_correct_check_name_and_guidance() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unrendered_component_issues
+// push_unrendered_component_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1787,8 +1833,9 @@ fn unrendered_component_emits_correct_check_name_and_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unrendered-component");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`Dead`"), "desc: {desc}");
@@ -1796,7 +1843,7 @@ fn unrendered_component_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_component_prop_issues
+// push_unused_component_prop_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1816,8 +1863,9 @@ fn unused_component_prop_emits_correct_check_name_and_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-component-prop");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`color`"), "desc: {desc}");
@@ -1825,7 +1873,7 @@ fn unused_component_prop_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_component_emit_issues
+// push_unused_component_emit_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1845,8 +1893,9 @@ fn unused_component_emit_emits_correct_check_name_and_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-component-emit");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`close`"), "desc: {desc}");
@@ -1854,7 +1903,7 @@ fn unused_component_emit_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_svelte_event_issues
+// push_unused_svelte_event_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1872,8 +1921,9 @@ fn unused_svelte_event_emits_correct_check_name_and_description() {
             col: 0,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-svelte-event");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`submit`"), "desc: {desc}");
@@ -1881,7 +1931,7 @@ fn unused_svelte_event_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_component_input_issues and push_unused_component_output_issues
+// push_unused_component_input_findings and push_unused_component_output_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1901,8 +1951,9 @@ fn unused_component_input_emits_correct_check_name_and_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-component-input");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`label`"), "desc: {desc}");
@@ -1926,8 +1977,9 @@ fn unused_component_output_emits_correct_check_name_and_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-component-output");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`changed`"), "desc: {desc}");
@@ -1935,7 +1987,7 @@ fn unused_component_output_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_server_action_issues
+// push_unused_server_action_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1954,8 +2006,9 @@ fn unused_server_action_emits_correct_check_name_and_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-server-action");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`deleteUser`"), "desc: {desc}");
@@ -1963,7 +2016,7 @@ fn unused_server_action_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_load_data_key_issues
+// push_unused_load_data_key_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1981,8 +2034,9 @@ fn unused_load_data_key_emits_correct_check_name_and_description() {
             route_dir: None,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-load-data-key");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`postCount`"), "desc: {desc}");
@@ -1990,7 +2044,7 @@ fn unused_load_data_key_emits_correct_check_name_and_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_route_collision_issues and push_dynamic_segment_name_conflict_issues
+// push_route_collision_findings and push_dynamic_segment_name_conflict_findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -2008,8 +2062,9 @@ fn route_collision_emits_correct_check_name_and_url_in_description() {
             col: 0,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/route-collision");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("`/about`"), "desc: {desc}");
@@ -2034,8 +2089,9 @@ fn dynamic_segment_name_conflict_emits_correct_check_name_and_position() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(
         output[0]["check_name"],
         "fallow/dynamic-segment-name-conflict"
@@ -2047,7 +2103,7 @@ fn dynamic_segment_name_conflict_emits_correct_check_name_and_position() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unresolved_catalog_reference_issues: default and named catalog
+// push_unresolved_catalog_reference_findings: default and named catalog
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -2067,8 +2123,9 @@ fn unresolved_catalog_reference_default_catalog_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(
         output[0]["check_name"],
         "fallow/unresolved-catalog-reference"
@@ -2096,8 +2153,9 @@ fn unresolved_catalog_reference_named_catalog_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("catalog 'react17'"), "desc: {desc}");
     assert!(desc.contains("available in"), "desc: {desc}");
@@ -2105,7 +2163,7 @@ fn unresolved_catalog_reference_named_catalog_description() {
 }
 
 // ---------------------------------------------------------------------------
-// push_unused_dependency_override_issues: hint included in description
+// push_unused_dependency_override_findings: hint included in description
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -2129,8 +2187,9 @@ fn unused_dependency_override_with_hint_includes_hint_in_description() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-dependency-override");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("react"), "desc: {desc}");
@@ -2138,7 +2197,7 @@ fn unused_dependency_override_with_hint_includes_hint_in_description() {
 }
 
 // ---------------------------------------------------------------------------
-// fallow_api::build_health_codeclimate: runtime coverage findings
+// fallow_output::build_health_codeclimate: runtime coverage findings
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -2194,17 +2253,18 @@ fn health_codeclimate_runtime_safe_to_delete_maps_to_critical_severity() {
         }),
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0]["check_name"], "fallow/runtime-safe-to-delete");
-    assert_eq!(issues[0]["severity"], "critical");
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 1);
+    assert_eq!(cc_rows[0]["check_name"], "fallow/runtime-safe-to-delete");
+    assert_eq!(cc_rows[0]["severity"], "critical");
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("legacyHelper"), "desc: {desc}");
     assert!(desc.contains("safe to delete"), "desc: {desc}");
     assert!(desc.contains("0 invocations"), "desc: {desc}");
-    assert_eq!(issues[0]["location"]["path"], "src/legacy.ts");
-    assert_eq!(issues[0]["location"]["lines"]["begin"], 12);
+    assert_eq!(cc_rows[0]["location"]["path"], "src/legacy.ts");
+    assert_eq!(cc_rows[0]["location"]["lines"]["begin"], 12);
 }
 
 #[test]
@@ -2260,19 +2320,20 @@ fn health_codeclimate_runtime_finding_with_none_invocations_shows_untracked() {
         }),
         ..Default::default()
     };
-    let json = codeclimate_issues_to_value(&fallow_api::build_health_codeclimate(&report, &root));
-    let issues = json.as_array().unwrap();
-    let desc = issues[0]["description"].as_str().unwrap();
+    let json =
+        codeclimate_findings_to_value(&fallow_output::build_health_codeclimate(&report, &root));
+    let cc_rows = json.as_array().unwrap();
+    let desc = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc.contains("untracked"), "desc: {desc}");
 }
 
 // ---------------------------------------------------------------------------
-// fallow_api::build_duplication_codeclimate
+// fallow_output::duplication_output::build_duplication_codeclimate
 // ---------------------------------------------------------------------------
 
 #[test]
-fn duplication_codeclimate_one_issue_per_instance() {
-    use fallow_types::duplicates::{
+fn duplication_codeclimate_one_finding_per_instance() {
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     let root = PathBuf::from("/project");
@@ -2303,36 +2364,40 @@ fn duplication_codeclimate_one_issue_per_instance() {
             token_count: 20,
             line_count: 10,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_duplication_codeclimate(&report, &root));
-    let issues = output.as_array().unwrap();
-    assert_eq!(issues.len(), 2, "one issue per clone instance");
-    assert_eq!(issues[0]["check_name"], "fallow/code-duplication");
-    assert_eq!(issues[1]["check_name"], "fallow/code-duplication");
-    assert_eq!(issues[0]["location"]["path"].as_str().unwrap(), "src/a.ts");
-    assert_eq!(issues[1]["location"]["path"].as_str().unwrap(), "src/b.ts");
-    assert_eq!(issues[0]["location"]["lines"]["begin"], 10);
-    assert_eq!(issues[0]["location"]["lines"]["end"], 20);
-    assert_eq!(issues[1]["location"]["lines"]["begin"], 30);
-    assert_eq!(issues[1]["location"]["lines"]["end"], 40);
-    assert_eq!(issues[0]["other_locations"][0]["path"], "src/b.ts");
-    assert_eq!(issues[0]["other_locations"][0]["lines"]["begin"], 30);
-    assert_eq!(issues[0]["other_locations"][0]["lines"]["end"], 40);
-    assert_eq!(issues[1]["other_locations"][0]["path"], "src/a.ts");
-    assert_eq!(issues[0]["categories"][0], "Duplication");
+    let output = codeclimate_findings_to_value(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            &report, &root,
+        ),
+    );
+    let cc_rows = output.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 2, "one finding per clone instance");
+    assert_eq!(cc_rows[0]["check_name"], "fallow/code-duplication");
+    assert_eq!(cc_rows[1]["check_name"], "fallow/code-duplication");
+    assert_eq!(cc_rows[0]["location"]["path"].as_str().unwrap(), "src/a.ts");
+    assert_eq!(cc_rows[1]["location"]["path"].as_str().unwrap(), "src/b.ts");
+    assert_eq!(cc_rows[0]["location"]["lines"]["begin"], 10);
+    assert_eq!(cc_rows[0]["location"]["lines"]["end"], 20);
+    assert_eq!(cc_rows[1]["location"]["lines"]["begin"], 30);
+    assert_eq!(cc_rows[1]["location"]["lines"]["end"], 40);
+    assert_eq!(cc_rows[0]["other_locations"][0]["path"], "src/b.ts");
+    assert_eq!(cc_rows[0]["other_locations"][0]["lines"]["begin"], 30);
+    assert_eq!(cc_rows[0]["other_locations"][0]["lines"]["end"], 40);
+    assert_eq!(cc_rows[1]["other_locations"][0]["path"], "src/a.ts");
+    assert_eq!(cc_rows[0]["categories"][0], "Duplication");
 }
 
 #[test]
 fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     let root = PathBuf::from("/project");
@@ -2352,7 +2417,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 token_count: 5,
                 line_count: 8,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
             CloneGroup {
                 instances: vec![CloneInstance {
@@ -2368,24 +2433,28 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 token_count: 3,
                 line_count: 6,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             },
         ],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_duplication_codeclimate(&report, &root));
-    let issues = output.as_array().unwrap();
-    assert_eq!(issues.len(), 2);
-    let desc0 = issues[0]["description"].as_str().unwrap();
+    let output = codeclimate_findings_to_value(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            &report, &root,
+        ),
+    );
+    let cc_rows = output.as_array().unwrap();
+    assert_eq!(cc_rows.len(), 2);
+    let desc0 = cc_rows[0]["description"].as_str().unwrap();
     assert!(desc0.contains("(clone group dup:"), "first group: {desc0}");
     assert!(!desc0.contains("group 1"), "ordinal leaked: {desc0}");
     assert!(desc0.contains("8 lines"), "first group line count: {desc0}");
-    let desc1 = issues[1]["description"].as_str().unwrap();
+    let desc1 = cc_rows[1]["description"].as_str().unwrap();
     assert!(desc1.contains("(clone group dup:"), "second group: {desc1}");
     assert!(!desc1.contains("group 2"), "ordinal leaked: {desc1}");
     assert!(
@@ -2395,21 +2464,23 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
 
     let mut reordered = report;
     reordered.clone_groups.reverse();
-    let reordered_output = codeclimate_issues_to_value(&fallow_api::build_duplication_codeclimate(
-        &reordered, &root,
-    ));
-    let descriptions_by_path = |issues: &serde_json::Value| {
-        issues
+    let reordered_output = codeclimate_findings_to_value(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            &reordered, &root,
+        ),
+    );
+    let descriptions_by_path = |cc_rows: &serde_json::Value| {
+        cc_rows
             .as_array()
             .expect("issues array")
             .iter()
-            .map(|issue| {
+            .map(|cc_row| {
                 (
-                    issue["location"]["path"]
+                    cc_row["location"]["path"]
                         .as_str()
                         .expect("location path")
                         .to_owned(),
-                    issue["description"]
+                    cc_row["description"]
                         .as_str()
                         .expect("description")
                         .to_owned(),
@@ -2426,24 +2497,28 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
 
 #[test]
 fn duplication_codeclimate_empty_report_produces_empty_array() {
-    use fallow_types::duplicates::{DuplicationReport, DuplicationStats};
+    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_duplication_codeclimate(&report, &root));
+    let output = codeclimate_findings_to_value(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            &report, &root,
+        ),
+    );
     assert!(output.as_array().unwrap().is_empty());
 }
 
 #[test]
 fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
-    use fallow_types::duplicates::{
+    use fallow_types::duplication::{
         CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
     };
     let root = PathBuf::from("/project");
@@ -2474,19 +2549,23 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
             token_count: 5,
             line_count: 4,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }],
+        near_clone_groups: Vec::new(),
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
     };
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_duplication_codeclimate(&report, &root));
-    let issues = output.as_array().unwrap();
-    let fp0 = issues[0]["fingerprint"].as_str().unwrap();
-    let fp1 = issues[1]["fingerprint"].as_str().unwrap();
+    let output = codeclimate_findings_to_value(
+        &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            &report, &root,
+        ),
+    );
+    let cc_rows = output.as_array().unwrap();
+    let fp0 = cc_rows[0]["fingerprint"].as_str().unwrap();
+    let fp1 = cc_rows[1]["fingerprint"].as_str().unwrap();
     assert_ne!(
         fp0, fp1,
         "different file+line instances must have distinct fingerprints"
@@ -2518,8 +2597,9 @@ fn circular_dep_cross_package_description_contains_label() {
             },
         ));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("(cross-package)"), "desc: {desc}");
 }
@@ -2547,8 +2627,9 @@ fn unused_type_re_export_uses_type_re_export_label() {
             deprecated_reason: None,
         }));
     let rules = RulesConfig::default();
-    let output =
-        codeclimate_issues_to_value(&fallow_api::build_codeclimate(&results, &root, &rules));
+    let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
+        &results, &root, &rules,
+    ));
     assert_eq!(output[0]["check_name"], "fallow/unused-type");
     let desc = output[0]["description"].as_str().unwrap();
     assert!(desc.contains("Type re-export"), "desc: {desc}");
@@ -2558,18 +2639,18 @@ fn unused_type_re_export_uses_type_re_export_label() {
 fn codeclimate_result_contract_exclusions_are_explicit() {
     use std::collections::BTreeSet;
 
-    let missing: BTreeSet<&str> = fallow_output::issue_output_contracts()
+    let missing: BTreeSet<&str> = fallow_output::finding_output_contracts()
         .filter(|contract| contract.codeclimate_check_names.is_empty())
         .map(|contract| contract.code)
         .collect();
 
     assert_eq!(BTreeSet::<&str>::new(), missing);
 
-    let check_names: BTreeSet<String> = fallow_output::issue_output_contracts()
+    let check_names: BTreeSet<String> = fallow_output::finding_output_contracts()
         .flat_map(|contract| contract.codeclimate_check_names)
         .collect();
     assert!(check_names.contains("fallow/stale-suppression"));
-    assert!(check_names.contains("fallow/missing-suppression-reason"));
+    assert!(!check_names.contains("fallow/missing-suppression-reason"));
     assert!(check_names.contains("fallow/prop-drilling"));
     assert!(check_names.contains("fallow/thin-wrapper"));
     assert!(check_names.contains("fallow/duplicate-prop-shape"));
@@ -2582,16 +2663,16 @@ fn saved_section_bumped_after_decoupling_is_legacy() {
     let section = SavedSection {
         name: "complexity",
         kind: EnvelopeKind::Health,
-        first_decoupled_version: fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        first_decoupled_version: fallow_output::wire::render_version("health") - 1,
     };
     let mut envelope = current_audit_envelope(&current_dead_code_section());
     envelope["complexity"] = serde_json::json!({
-        "schema_version": fallow_output::HEALTH_SCHEMA_VERSION - 1,
+        "schema_version": fallow_output::wire::render_version("health") - 1,
         "findings": []
     });
     assert!(saved_section_is_legacy(section, &envelope));
 
-    envelope["complexity"]["schema_version"] = fallow_output::HEALTH_SCHEMA_VERSION.into();
+    envelope["complexity"]["schema_version"] = fallow_output::wire::render_version("health").into();
     assert!(!saved_section_is_legacy(section, &envelope));
 }
 
@@ -2608,10 +2689,11 @@ fn saved_section_older_than_decoupling_is_not_legacy() {
     });
     assert!(!saved_schema_is_legacy(EnvelopeKind::Audit, &envelope));
 
+    // Duplication 10 is the first section version in a decoupled parent.
     let combined = serde_json::json!({
-        "schema_version": fallow_output::COMBINED_SCHEMA_VERSION,
-        "dupes": {
-            "schema_version": fallow_output::DUPES_SCHEMA_VERSION - 1,
+        "schema_version": fallow_output::wire::render_version("combined"),
+        "duplication": {
+            "schema_version": fallow_output::wire::render_version("duplication") - 1,
             "clone_groups": []
         }
     });
@@ -2621,7 +2703,7 @@ fn saved_section_older_than_decoupling_is_not_legacy() {
 #[test]
 fn saved_audit_with_a_newer_section_version_is_rejected() {
     let mut envelope = current_audit_envelope(&current_dead_code_section());
-    let newer = fallow_output::HEALTH_SCHEMA_VERSION + 1;
+    let newer = fallow_output::wire::render_version("health") + 1;
     envelope["complexity"] = serde_json::json!({
         "schema_version": newer,
         "findings": [],
@@ -2634,7 +2716,7 @@ fn saved_audit_with_a_newer_section_version_is_rejected() {
         error,
         format!(
             "unsupported saved audit section `complexity` schema version {newer}; this Fallow version supports versions 1 through {}",
-            fallow_output::HEALTH_SCHEMA_VERSION
+            fallow_output::wire::render_version("health")
         )
     );
 }

@@ -329,7 +329,11 @@ fn deprecated_annotations_path_prefix_alias_still_parses() {
         ],
     );
 
-    assert_eq!(out.code, 0, "alias should be accepted: {}", out.stderr);
+    assert_eq!(
+        out.code, 1,
+        "the alias must preserve the fixture findings: {}",
+        out.stderr
+    );
     for path in codeclimate_paths(&out) {
         assert!(path.starts_with("custom/base/"), "got {path}");
     }
@@ -645,7 +649,7 @@ fn unambiguous_diff_base_stays_quiet() {
     );
 }
 
-/// The review / sticky-summary filter matches issues against the diff. Its keys
+/// The review / sticky-summary filter matches findings against the diff. Its keys
 /// must come from the analysis-root-relative path and the diff's own base, never
 /// from the rendered path, or `--report-path-prefix` would silently decide which
 /// inline comments survive.
@@ -740,7 +744,7 @@ fn duplication_review_peer_locations_use_repository_root_paths() {
     let out = run(
         root,
         &[
-            "dupes",
+            "duplication",
             "--root",
             "packages/pkg",
             "--quiet",

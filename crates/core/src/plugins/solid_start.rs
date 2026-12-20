@@ -83,9 +83,15 @@ impl Plugin for SolidStartPlugin {
         Layout::default().used_export_rules()
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        let Some(options) = read_options(source, config_path) else {
+        let Some(options) = read_options(ast) else {
             return result;
         };
 
@@ -206,8 +212,8 @@ struct StartOptions {
 /// Read the options object of the last call to a binding that the config
 /// imports from `@solidjs/start/config`. `None` when the config makes no such
 /// call, so a plain Vite config keeps the defaults.
-fn read_options(source: &str, config_path: &Path) -> Option<StartOptions> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn read_options(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Option<StartOptions> {
+    ast.read(|program| {
         let mut collector = StartCallCollector::default();
         collector.visit_program(program);
         collector.options
@@ -287,7 +293,7 @@ mod tests {
                 ],
             });
         "#;
-        let result = SolidStartPlugin.resolve_config(
+        let result = SolidStartPlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -311,7 +317,7 @@ mod tests {
             import { defineConfig } from "vite";
             export default defineConfig({ plugins: [] });
         "#;
-        let result = SolidStartPlugin.resolve_config(
+        let result = SolidStartPlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -325,7 +331,7 @@ mod tests {
             import { solidStart } from "@solidjs/start/config";
             export default { plugins: [solidStart()] };
         "#;
-        let result = SolidStartPlugin.resolve_config(
+        let result = SolidStartPlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -339,7 +345,7 @@ mod tests {
             import { solidStart } from "./local";
             export default { plugins: [solidStart({ appRoot: "./other" })] };
         "#;
-        let result = SolidStartPlugin.resolve_config(
+        let result = SolidStartPlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),
@@ -353,7 +359,7 @@ mod tests {
             import { solidStart } from "@solidjs/start/config";
             export default { plugins: [solidStart({ routeDir: "../escape" })] };
         "#;
-        let result = SolidStartPlugin.resolve_config(
+        let result = SolidStartPlugin.resolve_fixture(
             Path::new("/project/vite.config.ts"),
             source,
             Path::new("/project"),

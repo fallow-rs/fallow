@@ -26,9 +26,10 @@ use fallow_types::extract::{ExportName, ModuleInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::InvalidClientExport;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
-use super::route_tree::app_router_entry_stem;
+use super::route_tree::app_router_entry_stem_with_index;
+use super::workspace_index::WorkspaceRootIndex;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
 /// The file-level directive that marks a React Server Components client
@@ -88,7 +89,7 @@ const ROUTE_HANDLER_EXPORTS: &[&str] =
 /// in [`ILLEGAL_CLIENT_EXPORTS`] is reported. A route HTTP method name is
 /// reported only in a `route` file. The default export is never reported (it
 /// is the client component itself). Suppression is routed through
-/// [`SuppressionContext`] with [`IssueKind::InvalidClientExport`] so a
+/// [`SuppressionContext`] with [`Rule::InvalidClientExport`] so a
 /// `// fallow-ignore-next-line invalid-client-export` comment works and is
 /// recorded as consumed.
 #[must_use]
@@ -105,7 +106,8 @@ pub fn find_invalid_client_exports(
     }
 
     let path_by_id = path_by_file_id(graph);
-    let pkg_roots: Vec<&Path> = pkg_roots.iter().map(std::path::PathBuf::as_path).collect();
+    let pkg_roots =
+        WorkspaceRootIndex::from_roots(pkg_roots.iter().map(std::path::PathBuf::as_path));
 
     let mut findings = Vec::new();
     for module in modules {
@@ -115,7 +117,7 @@ pub fn find_invalid_client_exports(
         let Some(path) = path_by_id.get(&module.file_id) else {
             continue;
         };
-        let Some(entry_stem) = app_router_entry_stem(path, &pkg_roots) else {
+        let Some(entry_stem) = app_router_entry_stem_with_index(path, &pkg_roots) else {
             continue;
         };
         append_invalid_client_exports_for_module(
@@ -155,7 +157,7 @@ fn append_invalid_client_exports_for_module(
     findings: &mut Vec<InvalidClientExport>,
 ) {
     for export in module.exports.iter() {
-        if export.is_type_only {
+        if export.is_type_only() {
             continue;
         }
         // The default export is the client component itself; always valid.
@@ -170,7 +172,7 @@ fn append_invalid_client_exports_for_module(
 
         let (line, col) =
             byte_offset_to_line_col(line_offsets_by_file, module.file_id, export.span.start);
-        if suppressions.is_suppressed(module.file_id, line, IssueKind::InvalidClientExport) {
+        if suppressions.is_suppressed(module.file_id, line, Rule::InvalidClientExport) {
             continue;
         }
 

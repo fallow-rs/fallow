@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::FileData;
@@ -13,7 +14,7 @@ use super::candidates::Candidates;
 use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::utils::SourcePosition;
-use crate::duplicates::types::{CloneGroup, CloneInstance};
+use crate::duplication::types::{CloneGroup, CloneInstance};
 
 /// Sorted interval lists indexed by a numeric slot (file id or path index).
 pub(super) struct IntervalIndex {
@@ -99,9 +100,89 @@ fn remove_token_subsets<I: SuffixIndex>(
     surviving
 }
 
+/// Source resolution state for a file referenced by surviving raw clone groups.
+enum ReloadedSource {
+    /// Source is already retained inline in `FileData::file_tokens.source`.
+    Inline,
+    /// Deferred source was reloaded from disk and matched its first-read digest.
+    Loaded(String),
+    /// Deferred source could not be read or changed after tokenization; instances
+    /// referencing this file are dropped rather than reported with mismatched
+    /// locations or fragments.
+    Unavailable,
+}
+
+#[inline]
+fn source_for<'a>(file: &'a FileData, loaded: &'a ReloadedSource) -> Option<&'a str> {
+    match loaded {
+        ReloadedSource::Inline => Some(file.file_tokens.source.as_str()),
+        ReloadedSource::Loaded(text) => Some(text.as_str()),
+        ReloadedSource::Unavailable => None,
+    }
+}
+
+/// Load and verify source text from disk for surviving clone files whose
+/// source was omitted during compact tokenization.
+fn load_missing_sources(files: &[FileData], surviving: &[RawGroup]) -> Vec<ReloadedSource> {
+    let mut needed = vec![false; files.len()];
+    let mut missing_count = 0usize;
+    for rg in surviving {
+        for &(fid, _) in &rg.instances {
+            if let Some(slot) = needed.get_mut(fid)
+                && !*slot
+                && files[fid].source_digest.is_some()
+            {
+                *slot = true;
+                missing_count += 1;
+            }
+        }
+    }
+    if missing_count == 0 {
+        return std::iter::repeat_with(|| ReloadedSource::Inline)
+            .take(files.len())
+            .collect();
+    }
+    files
+        .par_iter()
+        .zip(needed.par_iter())
+        .map(|(file, &need)| {
+            if !need {
+                return ReloadedSource::Inline;
+            }
+            let Some(expected) = file.source_digest else {
+                return ReloadedSource::Inline;
+            };
+            let Ok(raw) = std::fs::read_to_string(&file.path) else {
+                return ReloadedSource::Unavailable;
+            };
+            let stripped = super::super::without_byte_order_mark(&raw);
+            if super::super::SourceDigest::of(stripped) != expected {
+                return ReloadedSource::Unavailable;
+            }
+            if stripped.len() == raw.len() {
+                ReloadedSource::Loaded(raw)
+            } else {
+                ReloadedSource::Loaded(stripped.to_owned())
+            }
+        })
+        .collect()
+}
+
 /// Build a sorted vec of newline byte positions per file referenced by
 /// `surviving` using SIMD `memchr` scanning.
+#[cfg(test)]
 fn build_line_tables(files: &[FileData], surviving: &[RawGroup]) -> Vec<Vec<usize>> {
+    let inline: Vec<ReloadedSource> = std::iter::repeat_with(|| ReloadedSource::Inline)
+        .take(files.len())
+        .collect();
+    build_line_tables_with_sources(files, &inline, surviving)
+}
+
+fn build_line_tables_with_sources(
+    files: &[FileData],
+    loaded_sources: &[ReloadedSource],
+    surviving: &[RawGroup],
+) -> Vec<Vec<usize>> {
     let mut needed = vec![false; files.len()];
     for rg in surviving {
         for &(fid, _) in &rg.instances {
@@ -112,12 +193,16 @@ fn build_line_tables(files: &[FileData], surviving: &[RawGroup]) -> Vec<Vec<usiz
     }
     files
         .iter()
+        .zip(loaded_sources.iter())
         .zip(needed)
-        .map(|(f, need)| {
+        .map(|((f, loaded), need)| {
             if !need {
                 return Vec::new();
             }
-            memchr::memchr_iter(b'\n', f.file_tokens.source.as_bytes()).collect()
+            let Some(source) = source_for(f, loaded) else {
+                return Vec::new();
+            };
+            memchr::memchr_iter(b'\n', source.as_bytes()).collect()
         })
         .collect()
 }
@@ -196,9 +281,24 @@ fn is_atomic_invocation_group(rg: &RawGroup, files: &[FileData]) -> bool {
 /// Convert a single `RawGroup` into a `CloneGroup`, returning `None` when
 /// the group should be filtered out (too few instances, below min_lines,
 /// or same-directory when skip_local is set).
+#[cfg(test)]
 fn build_clone_group(
     rg: &RawGroup,
     files: &[FileData],
+    line_tables: &[Vec<usize>],
+    min_lines: usize,
+    skip_local: bool,
+) -> Option<CloneGroup> {
+    let inline: Vec<ReloadedSource> = std::iter::repeat_with(|| ReloadedSource::Inline)
+        .take(files.len())
+        .collect();
+    build_clone_group_with_sources(rg, files, &inline, line_tables, min_lines, skip_local)
+}
+
+fn build_clone_group_with_sources(
+    rg: &RawGroup,
+    files: &[FileData],
+    loaded_sources: &[ReloadedSource],
     line_tables: &[Vec<usize>],
     min_lines: usize,
     skip_local: bool,
@@ -207,9 +307,12 @@ fn build_clone_group(
     for &(file_id, offset) in &rg.instances {
         let file = &files[file_id];
         if let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) {
-            let source = &file.file_tokens.source;
+            let Some(source) = source_for(file, &loaded_sources[file_id]) else {
+                continue;
+            };
             ranges.push(CloneRange {
                 file,
+                source,
                 start: SourcePosition::at(source, start as usize, &line_tables[file_id]),
                 end: SourcePosition::at(source, end as usize, &line_tables[file_id]),
             });
@@ -238,12 +341,13 @@ fn build_clone_group(
         token_count: rg.length,
         line_count,
         similarity: None,
-        location: fallow_types::duplicates::CloneLocation::Source,
+        ..Default::default()
     })
 }
 
 struct CloneRange<'a> {
     file: &'a FileData,
+    source: &'a str,
     start: SourcePosition,
     end: SourcePosition,
 }
@@ -256,7 +360,7 @@ impl CloneRange<'_> {
             start_col: self.start.column,
             end_line: self.end.line,
             end_col: self.end.column,
-            fragment: self.file.file_tokens.source[self.start.offset..self.end.offset].to_owned(),
+            fragment: self.source[self.start.offset..self.end.offset].to_owned(),
             is_symlink: false,
             added: None,
         }
@@ -370,19 +474,30 @@ pub(super) fn build_groups<I: SuffixIndex>(
     let raw_count = raw_groups.len();
 
     let t0 = std::time::Instant::now();
-    let surviving = remove_token_subsets(raw_groups, files.len());
+    let mut surviving = remove_token_subsets(raw_groups, files.len());
+    surviving.retain(|rg| !is_atomic_invocation_group(rg, files));
     let token_subset_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
-    let line_tables = build_line_tables(files, &surviving);
+    let loaded_sources = load_missing_sources(files, &surviving);
+    let line_tables = build_line_tables_with_sources(files, &loaded_sources, &surviving);
     let line_tables_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
     let mut clone_groups: Vec<CloneGroup> = surviving
         .iter()
-        .filter(|rg| !is_atomic_invocation_group(rg, files))
-        .filter_map(|rg| build_clone_group(rg, files, &line_tables, min_lines, skip_local))
+        .filter_map(|rg| {
+            build_clone_group_with_sources(
+                rg,
+                files,
+                &loaded_sources,
+                &line_tables,
+                min_lines,
+                skip_local,
+            )
+        })
         .collect();
+    drop(loaded_sources);
     let build_clone_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
@@ -626,13 +741,14 @@ mod tests {
     }
 
     fn make_file_data(source: &str) -> FileData {
-        use crate::duplicates::tokenize::FileTokens;
+        use crate::duplication::tokenize::FileTokens;
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from("test.ts"),
             hashed_tokens: vec![],
             file_tokens: FileTokens {
-                tokens: crate::duplicates::tokenize::TokenStream::default(),
+                tokens: crate::duplication::tokenize::TokenStream::default(),
                 function_spans: Vec::new(),
                 atomic_invocation_spans: Vec::new(),
                 literal_argument_spans: Vec::new(),
@@ -691,15 +807,15 @@ mod tests {
         reason = "test span values are trivially small"
     )]
     fn make_test_file_data(path: &str, source: &str, num_tokens: usize) -> FileData {
-        use crate::duplicates::normalize::HashedToken;
-        use crate::duplicates::tokenize::{FileTokens, SourceToken, TokenKind};
+        use crate::duplication::normalize::HashedToken;
+        use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
         use oxc_span::Span;
 
         let tokens: Vec<SourceToken> = (0..num_tokens)
             .map(|i| SourceToken {
                 kind: TokenKind::Identifier(
                     format!("t{i}"),
-                    crate::duplicates::tokenize::IdentifierRole::Local,
+                    crate::duplication::tokenize::IdentifierRole::Local,
                 ),
                 span: Span::new((i * 3) as u32, (i * 3 + 2) as u32),
             })
@@ -711,6 +827,7 @@ mod tests {
 
         FileData {
             exact: None,
+            source_digest: None,
             path: PathBuf::from(path),
             hashed_tokens: hashed,
             file_tokens: FileTokens {
@@ -830,6 +947,108 @@ mod tests {
         assert_eq!(group.instances.len(), 2);
     }
 
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn deferred_source_reload_matches_inline_when_unchanged() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = "aa\nbb\ncc\ndd\nee";
+        let path_a = dir.path().join("a.ts");
+        let path_b = dir.path().join("b.ts");
+        std::fs::write(&path_a, source).expect("write a");
+        std::fs::write(&path_b, source).expect("write b");
+
+        let mut file_a = make_test_file_data(&path_a.to_string_lossy(), source, 5);
+        let mut file_b = make_test_file_data(&path_b.to_string_lossy(), source, 5);
+        let digest = super::super::super::SourceDigest::of(source);
+        file_a.file_tokens.source.clear();
+        file_a.source_digest = Some(digest);
+        file_b.file_tokens.source.clear();
+        file_b.source_digest = Some(digest);
+
+        let files = vec![file_a, file_b];
+        let rg = RawGroup {
+            instances: vec![(0, 0), (1, 0)],
+            length: 3,
+        };
+        let loaded = load_missing_sources(&files, std::slice::from_ref(&rg));
+        let line_tables =
+            build_line_tables_with_sources(&files, &loaded, std::slice::from_ref(&rg));
+        let group = build_clone_group_with_sources(&rg, &files, &loaded, &line_tables, 1, false)
+            .expect("unchanged deferred files should build a clone group");
+        assert_eq!(group.instances.len(), 2);
+        assert_eq!(group.instances[0].fragment, "aa\nbb\ncc");
+        assert_eq!(group.instances[0].start_line, 1);
+        assert_eq!(group.instances[0].end_line, 3);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn deferred_source_reload_drops_instance_when_file_modified() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = "aa\nbb\ncc\ndd\nee";
+        let path_a = dir.path().join("a.ts");
+        let path_b = dir.path().join("b.ts");
+        std::fs::write(&path_a, source).expect("write a");
+        std::fs::write(&path_b, source).expect("write b");
+
+        let mut file_a = make_test_file_data(&path_a.to_string_lossy(), source, 5);
+        let mut file_b = make_test_file_data(&path_b.to_string_lossy(), source, 5);
+        let digest = super::super::super::SourceDigest::of(source);
+        file_a.file_tokens.source.clear();
+        file_a.source_digest = Some(digest);
+        file_b.file_tokens.source.clear();
+        file_b.source_digest = Some(digest);
+
+        // Modify file_b after tokenization so its bytes no longer match the tokens.
+        std::fs::write(&path_b, "changed content\n").expect("rewrite b");
+
+        let files = vec![file_a, file_b];
+        let rg = RawGroup {
+            instances: vec![(0, 0), (1, 0)],
+            length: 3,
+        };
+        let loaded = load_missing_sources(&files, std::slice::from_ref(&rg));
+        let line_tables =
+            build_line_tables_with_sources(&files, &loaded, std::slice::from_ref(&rg));
+        let group = build_clone_group_with_sources(&rg, &files, &loaded, &line_tables, 1, false);
+        assert!(
+            group.is_none(),
+            "modified deferred file must be dropped rather than reported with wrong locations"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+    fn deferred_source_reload_drops_instance_when_file_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = "aa\nbb\ncc\ndd\nee";
+        let path_a = dir.path().join("a.ts");
+        let path_b = dir.path().join("missing.ts");
+        std::fs::write(&path_a, source).expect("write a");
+
+        let mut file_a = make_test_file_data(&path_a.to_string_lossy(), source, 5);
+        let mut file_b = make_test_file_data(&path_b.to_string_lossy(), source, 5);
+        let digest = super::super::super::SourceDigest::of(source);
+        file_a.file_tokens.source.clear();
+        file_a.source_digest = Some(digest);
+        file_b.file_tokens.source.clear();
+        file_b.source_digest = Some(digest);
+
+        let files = vec![file_a, file_b];
+        let rg = RawGroup {
+            instances: vec![(0, 0), (1, 0)],
+            length: 3,
+        };
+        let loaded = load_missing_sources(&files, std::slice::from_ref(&rg));
+        let line_tables =
+            build_line_tables_with_sources(&files, &loaded, std::slice::from_ref(&rg));
+        let group = build_clone_group_with_sources(&rg, &files, &loaded, &line_tables, 1, false);
+        assert!(
+            group.is_none(),
+            "missing deferred file must be dropped rather than reported at line 1 col 0"
+        );
+    }
+
     fn make_clone_group(instances: Vec<(&str, usize, usize)>, token_count: usize) -> CloneGroup {
         CloneGroup {
             instances: instances
@@ -848,7 +1067,7 @@ mod tests {
             token_count,
             line_count: 0, // not used by remove_line_subsets
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }
     }
 

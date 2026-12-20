@@ -31,9 +31,9 @@ fn migrate_both_knip_and_jscpd() {
         config_map.get("ignoreFindings").unwrap(),
         &serde_json::json!(["dist/**"])
     );
-    let dupes = config_map.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 100);
-    assert_eq!(dupes.get("skipLocal").unwrap(), true);
+    let duplication = config_map.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("minTokens").unwrap(), 100);
+    assert_eq!(duplication.get("skipLocal").unwrap(), true);
     assert!(warnings.is_empty());
 }
 
@@ -109,7 +109,7 @@ fn custom_filenames_use_tool_specific_settings() {
     let cpd = temp.path().join("cpd.json");
     std::fs::write(&cpd, r#"{"minTokens":80,"ignore":["build/**"]}"#).unwrap();
     let duplication = migrate_from_file(&cpd).unwrap();
-    assert_eq!(duplication.config["duplicates"]["minTokens"], 80);
+    assert_eq!(duplication.config["duplication"]["minTokens"], 80);
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn custom_filename_preserves_knip_rules_with_ignore_files() {
     )
     .unwrap();
     let migrated = migrate_from_file(&path).unwrap();
-    assert_eq!(migrated.config["rules"]["unused-files"], "off");
+    assert_eq!(migrated.config["rules"]["unused-file"], "off");
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn toml_output_audit_section() {
         warnings: vec![],
         sources: vec!["stylelint.config.js".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     assert!(output.contains("[audit]"));
     assert!(output.contains("css = true"));
     assert!(output.contains("cssDeep = true"));
@@ -258,7 +258,7 @@ fn toml_output_circular_dependencies_allow_parses_as_config() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert_eq!(
         config.circular_dependencies.allow,
@@ -282,7 +282,7 @@ fn toml_output_keeps_production_ignore() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert_eq!(
         config.production.ignore(),
@@ -307,7 +307,7 @@ fn package_knip_and_standalone_stylelint_keep_both_rule_sets() {
     .unwrap();
 
     let result = migrate_auto_detect(root).unwrap();
-    assert_eq!(result.config["rules"]["unused-files"], "off");
+    assert_eq!(result.config["rules"]["unused-file"], "off");
     assert_eq!(result.config["rules"]["css-selector-complexity"], "warn");
 }
 
@@ -324,7 +324,7 @@ fn standalone_jscpd_preserves_package_knip_settings() {
 
     let result = migrate_auto_detect(root).unwrap();
     assert_eq!(result.config["entry"], serde_json::json!(["src/main.ts"]));
-    assert_eq!(result.config["duplicates"]["minTokens"], 80);
+    assert_eq!(result.config["duplication"]["minTokens"], 80);
 }
 
 #[test]
@@ -458,9 +458,9 @@ fn migrate_from_file_jscpd_json() {
     let result = migrate_from_file(&path).unwrap();
     assert_eq!(result.sources.len(), 1);
     let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 50);
-    assert_eq!(dupes.get("mode").unwrap(), "strict");
+    let duplication = config_obj.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("minTokens").unwrap(), 50);
+    assert_eq!(duplication.get("mode").unwrap(), "exact");
 }
 
 #[test]
@@ -487,7 +487,7 @@ fn migrate_from_file_package_json_with_both_knip_and_jscpd() {
     assert!(config_obj.contains_key("entry"));
     assert!(config_obj.contains_key("ignoreFindings"));
     assert!(!config_obj.contains_key("ignorePatterns"));
-    assert!(config_obj.contains_key("duplicates"));
+    assert!(config_obj.contains_key("duplication"));
 }
 
 #[test]
@@ -524,13 +524,13 @@ fn migrate_from_file_unrecognized_file_detected_as_knip() {
 fn migrate_from_file_unrecognized_file_detected_as_jscpd() {
     let temp = tempfile::tempdir().expect("create temp dir");
     let tmpdir = temp.path();
-    let path = tmpdir.join("custom-dupes.json");
+    let path = tmpdir.join("custom-duplication.json");
     std::fs::write(&path, r#"{"minTokens": 100, "threshold": 5.0}"#).unwrap();
 
     let result = migrate_from_file(&path).unwrap();
     assert_eq!(result.sources.len(), 1);
     let config_obj = result.config.as_object().unwrap();
-    assert!(config_obj.contains_key("duplicates"));
+    assert!(config_obj.contains_key("duplication"));
 }
 
 #[test]
@@ -556,8 +556,8 @@ fn migrate_from_file_jscpd_heuristic_via_mode() {
     let result = migrate_from_file(&path).unwrap();
     assert_eq!(result.sources.len(), 1);
     let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("mode").unwrap(), "mild");
+    let duplication = config_obj.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("mode").unwrap(), "exact");
 }
 
 #[test]
@@ -695,8 +695,8 @@ fn auto_detect_standalone_jscpd_prevents_package_json_jscpd() {
         .expect("should have jscpd source");
     assert_eq!(jscpd_source, ".jscpd.json");
     let config_obj = result.config.as_object().unwrap();
-    let dupes = config_obj.get("duplicates").unwrap().as_object().unwrap();
-    assert_eq!(dupes.get("minTokens").unwrap(), 200);
+    let duplication = config_obj.get("duplication").unwrap().as_object().unwrap();
+    assert_eq!(duplication.get("minTokens").unwrap(), 200);
 }
 
 #[test]
@@ -731,8 +731,8 @@ fn auto_detect_package_json_with_both_knip_and_jscpd() {
 fn jsonc_output_keys_ordered_correctly() {
     let result = MigrationResult {
         config: serde_json::json!({
-            "duplicates": {"minTokens": 50},
-            "rules": {"unused-files": "warn"},
+            "duplication": {"minTokens": 50},
+            "rules": {"unused-file": "warn"},
             "entry": ["src/index.ts"],
             "ignoreDependencies": ["lodash"],
             "ignoreExportsUsedInFile": true,
@@ -749,13 +749,13 @@ fn jsonc_output_keys_ordered_correctly() {
     let ignore_deps_pos = output.find("\"ignoreDependencies\"").unwrap();
     let ignore_exports_used_in_file_pos = output.find("\"ignoreExportsUsedInFile\"").unwrap();
     let rules_pos = output.find("\"rules\"").unwrap();
-    let dupes_pos = output.find("\"duplicates\"").unwrap();
+    let duplication_pos = output.find("\"duplication\"").unwrap();
     assert!(entry_pos < ignore_pos);
     assert!(ignore_pos < ignore_findings_pos);
     assert!(ignore_findings_pos < ignore_deps_pos);
     assert!(ignore_deps_pos < ignore_exports_used_in_file_pos);
     assert!(ignore_exports_used_in_file_pos < rules_pos);
-    assert!(rules_pos < dupes_pos);
+    assert!(rules_pos < duplication_pos);
 }
 
 #[test]
@@ -776,7 +776,7 @@ fn toml_output_with_multiple_sources() {
         warnings: vec![],
         sources: vec!["knip.json".to_string(), ".jscpd.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     assert!(output.contains("# Migrated from knip.json, .jscpd.json"));
 }
 
@@ -797,7 +797,7 @@ fn indent_json_value_multiline_indents_continuation_lines() {
 fn toml_output_duplicates_string_and_array_values() {
     let result = MigrationResult {
         config: serde_json::json!({
-            "duplicates": {
+            "duplication": {
                 "mode": "strict",
                 "ignore": ["dist/**", "node_modules/**"],
                 "threshold": 5.5
@@ -806,8 +806,8 @@ fn toml_output_duplicates_string_and_array_values() {
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
-    let output = generate_toml(&result);
-    assert!(output.contains("[duplicates]"));
+    let output = generate_toml(&result).unwrap();
+    assert!(output.contains("[duplication]"));
     assert!(output.contains("mode = \"strict\""));
     assert!(output.contains("ignore = [\"dist/**\", \"node_modules/**\"]"));
     assert!(output.contains("threshold = 5.5"));
@@ -822,7 +822,7 @@ fn toml_output_empty_rules_omits_section() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     assert!(!output.contains("[rules]"));
 }
 
@@ -830,13 +830,13 @@ fn toml_output_empty_rules_omits_section() {
 fn toml_output_empty_duplicates_omits_section() {
     let result = MigrationResult {
         config: serde_json::json!({
-            "duplicates": {}
+            "duplication": {}
         }),
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
-    let output = generate_toml(&result);
-    assert!(!output.contains("[duplicates]"));
+    let output = generate_toml(&result).unwrap();
+    assert!(!output.contains("[duplication]"));
 }
 
 #[test]
@@ -848,11 +848,11 @@ fn toml_full_roundtrip_with_duplicates() {
             "ignoreFindings": ["src/generated/**", "!src/generated/keep.ts"],
             "ignoreDependencies": ["lodash"],
             "rules": {
-                "unused-files": "error",
-                "unused-exports": "warn",
-                "unused-types": "off"
+                "unused-file": "error",
+                "unused-export": "warn",
+                "unused-type": "off"
             },
-            "duplicates": {
+            "duplication": {
                 "minTokens": 75,
                 "minLines": 5,
                 "threshold": 10.0,
@@ -864,7 +864,7 @@ fn toml_full_roundtrip_with_duplicates() {
         warnings: vec![],
         sources: vec!["knip.json".to_string(), ".jscpd.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert_eq!(config.entry, vec!["src/index.ts"]);
     assert_eq!(config.ignore_patterns, vec!["dist/**"]);
@@ -873,9 +873,9 @@ fn toml_full_roundtrip_with_duplicates() {
         vec!["src/generated/**", "!src/generated/keep.ts"]
     );
     assert_eq!(config.ignore_dependencies, vec!["lodash"]);
-    assert_eq!(config.duplicates.min_tokens, 75);
-    assert_eq!(config.duplicates.min_lines, 5);
-    assert!(config.duplicates.skip_local);
+    assert_eq!(config.duplication.min_tokens, 75);
+    assert_eq!(config.duplication.min_lines, 5);
+    assert!(config.duplication.skip_local);
 }
 
 #[test]
@@ -887,11 +887,11 @@ fn jsonc_full_roundtrip_with_all_fields() {
             "ignoreFindings": ["src/generated/**", "!src/generated/keep.ts"],
             "ignoreDependencies": ["react", "lodash"],
             "rules": {
-                "unused-files": "error",
-                "unused-exports": "off",
-                "unused-types": "warn"
+                "unused-file": "error",
+                "unused-export": "off",
+                "unused-type": "warn"
             },
-            "duplicates": {
+            "duplication": {
                 "minTokens": 120,
                 "skipLocal": false
             }
@@ -925,7 +925,7 @@ fn jsonc_output_empty_config() {
     assert!(!output.contains("\"entry\""));
     assert!(!output.contains("\"rules\""));
     assert!(!output.contains("\"ignorePatterns\""));
-    assert!(!output.contains("\"duplicates\""));
+    assert!(!output.contains("\"duplication\""));
     assert!(output.starts_with('{'));
     assert!(output.trim_end().ends_with('}'));
 }
@@ -937,10 +937,10 @@ fn toml_output_empty_config() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     assert!(output.contains("# Migrated from knip.json"));
     assert!(!output.contains("[rules]"));
-    assert!(!output.contains("[duplicates]"));
+    assert!(!output.contains("[duplication]"));
     assert!(!output.contains("entry"));
     assert!(!output.contains("ignorePatterns"));
 }
@@ -954,7 +954,7 @@ fn toml_output_ignore_exports_used_in_file_bool() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     assert!(output.contains("ignoreExportsUsedInFile = true"));
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert!(config.ignore_exports_used_in_file.suppresses(false));
@@ -970,7 +970,7 @@ fn toml_output_ignore_exports_used_in_file_kind_form() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     assert!(output.contains("[ignoreExportsUsedInFile]"));
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert!(!config.ignore_exports_used_in_file.suppresses(false));
@@ -1000,7 +1000,7 @@ fn glob_caveat_emitted_for_knip_with_ignore_findings() {
 #[test]
 fn glob_caveat_suppressed_for_knip_without_globs() {
     let result = MigrationResult {
-        config: serde_json::json!({"rules": {"unused-files": "warn"}}),
+        config: serde_json::json!({"rules": {"unused-file": "warn"}}),
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
@@ -1010,7 +1010,7 @@ fn glob_caveat_suppressed_for_knip_without_globs() {
 #[test]
 fn glob_caveat_suppressed_for_jscpd_only() {
     let result = MigrationResult {
-        config: serde_json::json!({"duplicates": {"minTokens": 100}}),
+        config: serde_json::json!({"duplication": {"minTokens": 100}}),
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
@@ -1081,7 +1081,7 @@ fn toml_output_keeps_include_entry_exports() {
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert!(config.include_entry_exports, "{output}");
 }
@@ -1097,8 +1097,8 @@ fn toml_output_keeps_jscpd_weak_mode_normalization() {
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
-    let output = generate_toml(&result);
-    assert!(output.contains("[duplicates.normalization]"), "{output}");
+    let output = generate_toml(&result).unwrap();
+    assert!(output.contains("[duplication.normalization]"), "{output}");
     assert!(output.contains("ignoreStringValues = false"), "{output}");
     toml::from_str::<fallow_config::FallowConfig>(&output).unwrap();
 }
@@ -1112,14 +1112,14 @@ fn toml_and_jsonc_output_hold_the_same_settings() {
             "ignoreBinaries": ["tsc"],
             "includeEntryExports": true,
             "ignoreExports": [{"file": "src/a.ts", "exports": ["*"]}],
-            "overrides": [{"files": ["src/b.ts"], "rules": {"unused-files": "off"}}],
+            "overrides": [{"files": ["src/b.ts"], "rules": {"unused-file": "off"}}],
             "workspaces": {"settings": {"packages/a": {"ignoreDependencies": ["lodash"]}}},
-            "duplicates": {"mode": "weak", "normalization": {"ignoreStringValues": false}}
+            "duplication": {"mode": "weak", "normalization": {"ignoreStringValues": false}}
         }),
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let parsed: serde_json::Value = toml::from_str(&generate_toml(&result)).unwrap();
+    let parsed: serde_json::Value = toml::from_str(&generate_toml(&result).unwrap()).unwrap();
     assert_eq!(parsed, result.config);
 }
 
@@ -1135,10 +1135,10 @@ fn toml_output_clamps_jscpd_count_above_i64_max() {
         warnings: vec![],
         sources: vec![".jscpd.json".to_string()],
     };
-    let output = generate_toml(&result);
+    let output = generate_toml(&result).unwrap();
     let config: fallow_config::FallowConfig = toml::from_str(&output).unwrap();
     assert_eq!(
-        u64::try_from(config.duplicates.min_tokens).unwrap(),
+        u64::try_from(config.duplication.min_tokens).unwrap(),
         u64::try_from(i64::MAX).unwrap(),
         "{output}"
     );
@@ -1159,20 +1159,21 @@ fn migrate_knip_value(
 #[test]
 fn knip_rule_severity_is_written_in_canonical_form() {
     let (config_map, warnings) = migrate_knip_value(&serde_json::json!({
-        "rules": {"files": "Warning", "exports": "OFF", "duplicates": "warn"}
+        "rules": {"files": "Warn", "exports": "OFF", "duplicates": "warn"}
     }));
     assert!(warnings.is_empty(), "{warnings:?}");
     let rules = &config_map["rules"];
-    assert_eq!(rules["unused-files"], "warn");
-    assert_eq!(rules["unused-exports"], "off");
-    assert_eq!(rules["duplicate-exports"], "warn");
-    assert_eq!(rules["duplicate-export-aliases"], "warn");
+    assert_eq!(rules["unused-file"], "warn");
+    assert_eq!(rules["unused-export"], "off");
+    assert_eq!(rules["duplicate-export"], "warn");
+    assert_eq!(rules["duplicate-export-alias"], "warn");
     let result = MigrationResult {
         config: serde_json::Value::Object(config_map),
         warnings: vec![],
         sources: vec!["knip.json".to_string()],
     };
-    let config: fallow_config::FallowConfig = toml::from_str(&generate_toml(&result)).unwrap();
+    let config: fallow_config::FallowConfig =
+        toml::from_str(&generate_toml(&result).unwrap()).unwrap();
     assert_eq!(config.rules.unused_files, fallow_config::Severity::Warn);
 }
 
@@ -1182,7 +1183,7 @@ fn knip_rule_with_an_invalid_severity_warns_once_and_is_skipped() {
         "rules": {"files": 123, "exports": "loud", "duplicates": "maybe", "types": "error"}
     }));
     let rules = config_map["rules"].as_object().unwrap();
-    assert_eq!(rules["unused-types"], "error");
+    assert_eq!(rules["unused-type"], "error");
     for (rule, severity) in rules {
         let text = severity.as_str().unwrap_or_default();
         assert!(
@@ -1201,7 +1202,7 @@ fn knip_rule_with_an_invalid_severity_warns_once_and_is_skipped() {
 #[test]
 fn knip_namespace_rule_matches_its_base_rule_in_any_spelling() {
     for rules in [
-        serde_json::json!({"exports": "warn", "nsExports": "Warning"}),
+        serde_json::json!({"exports": "warn", "nsExports": "WARN"}),
         serde_json::json!({"exports": "Warn", "nsExports": "warn"}),
         serde_json::json!({"nsExports": "ERROR"}),
     ] {
@@ -1217,7 +1218,7 @@ fn source_path_control_characters_stay_inside_the_comment() {
         warnings: vec![],
         sources: vec!["/tmp/a\u{1}b\u{7f}c\u{2028}d\te/knip.json".to_string()],
     };
-    let toml_out = generate_toml(&result);
+    let toml_out = generate_toml(&result).unwrap();
     assert!(
         toml_out.starts_with("# Migrated from /tmp/a\\u{0001}b\\u{007F}c\\u{2028}d\te/knip.json\n"),
         "{toml_out}"
@@ -1239,7 +1240,7 @@ fn source_path_line_breaks_stay_inside_the_comment() {
         warnings: vec![],
         sources: vec!["/tmp/a\nentry = 5\r/knip.json (knip config)".to_string()],
     };
-    let toml_out = generate_toml(&result);
+    let toml_out = generate_toml(&result).unwrap();
     let toml_config: fallow_config::FallowConfig = toml::from_str(&toml_out).unwrap();
     assert_eq!(toml_config.entry, vec!["src/index.ts"], "{toml_out}");
     assert!(

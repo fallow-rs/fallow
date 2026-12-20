@@ -1,5 +1,8 @@
 //! The health pass of each audit side.
 
+use crate::audit::AuditFlags;
+use fallow_engine::health::HealthExecutionFlags;
+use fallow_engine::health::HealthGateFlags;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -59,20 +62,23 @@ pub(super) fn run_audit_health_with_delta(
         coverage_relocated,
         delta_mode,
     } = pass;
-    let Some(runnable) = runs::sub_analysis(run, PlannedAnalysis::Health, opts.analyses.health)
-    else {
+    let Some(runnable) = runs::sub_analysis(
+        run,
+        PlannedAnalysis::Health,
+        opts.analyses
+            .flags
+            .contains(crate::audit::AuditAnalysisSelectionFlags::HEALTH),
+    ) else {
         return Ok(None);
     };
-    let runtime_coverage = match opts.runtime_coverage {
-        Some(path) => Some(crate::health::coverage::prepare_options(
-            path,
-            opts.min_invocations_hot,
-            None,
-            None,
-            opts.output,
-        )?),
-        None => None,
-    };
+    let runtime_coverage =
+        opts.runtime_coverage
+            .map(|path| fallow_engine::health::RuntimeCoverageOptions {
+                path: path.to_owned(),
+                min_invocations_hot: opts.min_invocations_hot,
+                min_observation_volume: None,
+                low_traffic_threshold: None,
+            });
 
     let mut health_opts = build_audit_health_options(
         opts,
@@ -81,8 +87,15 @@ pub(super) fn run_audit_health_with_delta(
         runtime_coverage,
         coverage_relocated,
     );
-    health_opts.production = *runnable.production().value();
-    health_opts.production_override = Some(health_opts.production);
+    health_opts.flags = health_opts.flags.with_value(
+        fallow_engine::health::HealthExecutionFlags::PRODUCTION,
+        *runnable.production().value(),
+    );
+    health_opts.production_override = Some(
+        health_opts
+            .flags
+            .contains(fallow_engine::health::HealthExecutionFlags::PRODUCTION),
+    );
     let health_run = if let Some(shared) = shared_parse {
         crate::health::execute_health_with_shared_parse_and_delta_in(
             &health_opts,
@@ -122,12 +135,26 @@ fn build_audit_health_options<'a>(
     coverage_relocated: bool,
 ) -> HealthOptions<'a> {
     HealthOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: opts.root,
         config_path: opts.config_path,
         output: opts.output,
-        no_cache: opts.no_cache,
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            AUDIT_NEW_ONLY: opts.gate == fallow_config::AuditGate::NewOnly,
+            NO_CACHE: opts.flags.contains(AuditFlags::NO_CACHE),
+            QUIET: opts.flags.contains(AuditFlags::QUIET),
+            ALLOW_REMOTE_EXTENDS: opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
+            USE_SHARED_DIFF_INDEX: true,
+            COMPLEXITY: true,
+            // Styling analytics are in `fallow audit` next to dead code and complexity.
+            // They read the changed files only, need the styling dependencies, and
+            // never change the verdict.
+            CSS: opts.flags.contains(AuditFlags::CSS),
+            CSS_DEEP: opts.flags.contains(AuditFlags::CSS_DEEP),
+            EXPLAIN: opts.flags.contains(AuditFlags::EXPLAIN),
+            PERFORMANCE: opts.flags.contains(AuditFlags::PERFORMANCE),
+        }),
         threads: opts.threads,
-        quiet: opts.quiet,
         thresholds: fallow_engine::health::HealthThresholdOverrides {
             max_cyclomatic: None,
             max_cognitive: None,
@@ -136,50 +163,29 @@ fn build_audit_health_options<'a>(
         },
         top: None,
         sort: fallow_engine::health::HealthSort::Cyclomatic,
-        production: false,
         production_override: None,
-        allow_remote_extends: opts.allow_remote_extends,
         changed_since,
         changed_files,
         diff_index: None,
-        use_shared_diff_index: true,
         workspace: opts.workspace,
         changed_workspaces: opts.changed_workspaces,
         baseline: opts.health_baseline,
         save_baseline: None,
         baseline_mode: opts.health_baseline_mode,
-        baseline_mode_explicit: false,
-        complexity: true,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
         ownership_emails: None,
-        targets: false,
-        // Styling analytics are in `fallow audit` next to dead code and complexity.
-        // They read the changed files only, need the styling dependencies, and
-        // never change the verdict.
-        css: opts.css,
-        css_deep: opts.css_deep,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: false,
         effort: None,
-        score: false,
         // The flag reaches the health config here; the audit applies the
         // parse-error gate itself, so the health print never does.
         gates: fallow_engine::health::HealthGateOptions {
-            fail_on_parse_error: opts.fail_on_parse_error,
+            flags: HealthGateFlags::empty().with_value(
+                HealthGateFlags::FAIL_ON_PARSE_ERROR,
+                opts.flags.contains(AuditFlags::FAIL_ON_PARSE_ERROR),
+            ),
             ..fallow_engine::health::HealthGateOptions::default()
         },
         since: None,
         min_commits: None,
-        explain: opts.explain,
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: fallow_engine::health::HealthCoverageInputs {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
@@ -189,11 +195,9 @@ fn build_audit_health_options<'a>(
             // head findings as introduced.
             crap_coverage: Some(fallow_config::CrapCoverage::Estimate),
         },
-        performance: opts.performance,
         runtime_coverage,
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
-        complexity_breakdown: false,
         group_by: opts.group_by.map(Into::into),
         group_filter: None,
         trend_from: None,

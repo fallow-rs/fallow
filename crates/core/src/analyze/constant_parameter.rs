@@ -16,7 +16,7 @@ use fallow_types::extract::{
     FunctionContractFacts, ImportBindingReferenceKind, ImportedName, ModuleInfo, OpaqueLoads,
     ParamFact, ParamKind, VisibilityTag,
 };
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -280,7 +280,7 @@ fn find_constant_parameters(input: &ConstantParameterInput<'_>) -> Evaluation {
     let broken: Vec<&ModuleInfo> = input
         .modules
         .iter()
-        .filter(|module| module.parse_error_count > 0 || module.parse_panicked)
+        .filter(|module| module.parse_error_count > 0 || module.parse_panicked())
         .collect();
     log_broken_modules(input.graph, &broken);
     for module in broken {
@@ -577,7 +577,7 @@ impl<'a> Gate<'a> {
             .exports
             .iter()
             .find(|export| export.name == symbol.name && export.span.start == symbol.span.start)?;
-        if export.is_type_only {
+        if export.is_type_only() {
             return None;
         }
         let local = export_local_name(export)?;
@@ -838,7 +838,7 @@ impl<'a> Gate<'a> {
             else {
                 continue;
             };
-            if plugin || export.is_side_effect_used {
+            if plugin || export.is_side_effect_used() {
                 self.block((file, contract), Abstain::EntryExport);
             } else if export.visibility != VisibilityTag::None
                 && self.input.keep_export_tags.retains(export.visibility)
@@ -857,7 +857,7 @@ impl<'a> Gate<'a> {
             let Some(target) = import.target.internal_file_id() else {
                 continue;
             };
-            match import_export_name(&import.info.imported_name) {
+            match import_export_name(import.info.imported_name()) {
                 Some(name) => self.block_export(target, name, reason),
                 None => {
                     self.block_surface(target, reason);
@@ -896,7 +896,7 @@ impl<'a> Gate<'a> {
             .get(&module.file_id)?
             .resolved_imports
             .get(index)?;
-        (resolved.info.local_name == import.local_name && resolved.info.span == import.span)
+        (resolved.info.local_name() == import.local_name() && resolved.info.span == import.span)
             .then_some(resolved)
     }
 
@@ -916,7 +916,7 @@ impl<'a> Gate<'a> {
                 continue;
             };
             let first = reference.member_path.split('.').next().unwrap_or("");
-            let name = match &import.imported_name {
+            let name = match import.imported_name() {
                 ImportedName::Namespace if first.is_empty() => {
                     self.block_import_surface(module, index, Abstain::NamespaceEscape);
                     continue;
@@ -967,9 +967,9 @@ impl<'a> Gate<'a> {
     /// its facts.
     fn block_module_imports(&mut self, module: &ModuleInfo, reason: Abstain) {
         for (index, import) in module.imports.iter().enumerate() {
-            match import_export_name(&import.imported_name) {
+            match import_export_name(import.imported_name()) {
                 Some(name) => self.block_import_name(module, index, name, reason),
-                None if import.imported_name == ImportedName::Namespace => {
+                None if import.imported_name() == ImportedName::Namespace => {
                     self.block_import_surface(module, index, reason);
                 }
                 None => {}
@@ -1010,7 +1010,7 @@ impl<'a> Gate<'a> {
             return;
         };
         let member_path = &*group.member_path;
-        let (name, rest) = match &import.imported_name {
+        let (name, rest) = match import.imported_name() {
             ImportedName::Namespace => {
                 let (head, rest) = member_path.split_once('.').unwrap_or((member_path, ""));
                 if head.is_empty() {
@@ -1095,12 +1095,15 @@ impl<'a> Gate<'a> {
             let Ok(index_u32) = u32::try_from(index) else {
                 break;
             };
-            if import.is_type_only || import.local_name.is_empty() {
+            if import.is_type_only || import.local_name().is_empty() {
                 continue;
             }
-            let used = !resolved.unused_import_bindings.contains(&import.local_name);
+            let used = !resolved
+                .unused_import_bindings
+                .iter()
+                .any(|name| name == import.local_name());
             let missed_call = module.imported_call_sites.iter().any(|call| {
-                call.local_name == import.local_name
+                call.local_name == import.local_name()
                     && !recorded.contains(&(index_u32, call.span_start))
             });
             if (used && !referenced.contains(&index_u32)) || missed_call {
@@ -1113,7 +1116,7 @@ impl<'a> Gate<'a> {
         let Some(import) = module.imports.get(index) else {
             return;
         };
-        match import_export_name(&import.imported_name) {
+        match import_export_name(import.imported_name()) {
             Some(name) => self.block_import_name(module, index, name, reason),
             None => self.block_import_surface(module, index, reason),
         }
@@ -1388,7 +1391,7 @@ fn is_script_path(path: &Path) -> bool {
 }
 
 /// The export name that a named or default import reads.
-fn import_export_name(imported: &ImportedName) -> Option<&str> {
+fn import_export_name(imported: ImportedName<&str>) -> Option<&str> {
     match imported {
         ImportedName::Named(name) => Some(name),
         ImportedName::Default => Some("default"),
@@ -1398,7 +1401,7 @@ fn import_export_name(imported: &ImportedName) -> Option<&str> {
 
 /// The local binding that an export names.
 fn export_local_name(export: &fallow_types::extract::ExportInfo) -> Option<&str> {
-    export.local_name.as_deref().or(match &export.name {
+    export.local_name().or(match &export.name {
         ExportName::Named(name) => Some(name.as_str()),
         ExportName::Default => None,
     })
@@ -1456,7 +1459,7 @@ fn exported_contracts<'m>(
     module
         .exports
         .iter()
-        .filter(|export| !export.is_type_only)
+        .filter(|export| !export.is_type_only())
         .filter_map(|export| {
             let contract = local_target(module, export_local_name(export)?, classes)?;
             let name = match &export.name {
@@ -1493,7 +1496,7 @@ fn log_broken_modules(graph: &ModuleGraph, broken: &[&ModuleInfo]) {
         tracing::debug!(
             path = %node.path.display(),
             errors = module.parse_error_count,
-            panicked = module.parse_panicked,
+            panicked = module.parse_panicked(),
             "constant-parameter parse error"
         );
     }
@@ -1545,9 +1548,8 @@ pub(super) fn populate(input: &mut super::PostDetectionInput<'_, '_>) {
             .collect()
     };
     let suppressions = input.suppressions;
-    let is_suppressed = |file: FileId, line: u32| {
-        suppressions.is_suppressed(file, line, IssueKind::ConstantParameter)
-    };
+    let is_suppressed =
+        |file: FileId, line: u32| suppressions.is_suppressed(file, line, Rule::ConstantParameter);
     let evaluation = find_constant_parameters(&ConstantParameterInput {
         root: &config.root,
         graph: input.graph,

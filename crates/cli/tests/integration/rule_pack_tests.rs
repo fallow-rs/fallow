@@ -9,7 +9,7 @@ use std::process::Command;
 use crate::common::{CommandOutput, fallow_bin, parse_json};
 
 fn run_rule_pack(root: &std::path::Path, args: &[&str]) -> CommandOutput {
-    crate::common::run_fallow_in_root("rule-pack", root, args)
+    crate::common::run_fallow_in_root("config rule-pack", root, args)
 }
 
 fn write_project(root: &std::path::Path) {
@@ -108,7 +108,7 @@ fn rule_pack_schema_matches_legacy_top_level_command() {
     let old = Command::new(fallow_bin())
         .arg("--root")
         .arg(dir.path())
-        .arg("rule-pack-schema")
+        .args(["schema", "rule-pack"])
         .output()
         .expect("run legacy schema command");
 
@@ -276,7 +276,7 @@ fn rule_pack_list_empty_human_points_to_init() {
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(output.stdout.contains("No rule packs configured."));
-    assert!(output.stdout.contains("fallow rule-pack init"));
+    assert!(output.stdout.contains("fallow config rule-pack init"));
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn rule_pack_test_explicit_pack_reports_policy_findings() {
     let output = run_rule_pack(dir.path(), &["test", "packs/p.jsonc", "--format", "json"]);
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["kind"], "rule-pack-test");
     assert_eq!(json["packs"], serde_json::json!(["team-policy"]));
     assert_eq!(json["forced_severity"], false);
@@ -306,7 +306,7 @@ fn rule_pack_test_lists_zero_finding_rules() {
     let output = run_rule_pack(dir.path(), &["test", "packs/p.jsonc", "--format", "json"]);
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["rules"][0]["findings"], 0);
     assert_eq!(json["findings"], serde_json::json!([]));
 }
@@ -319,23 +319,21 @@ fn rule_pack_test_without_pack_requires_configured_packs() {
     let output = run_rule_pack(dir.path(), &["test"]);
 
     assert_eq!(output.code, 2);
-    assert!(
-        output
-            .stderr
-            .contains("no rule packs configured; pass a pack path or run: fallow rule-pack init")
-    );
+    assert!(output.stderr.contains(
+        "no rule packs configured; pass a pack path or run: fallow config rule-pack init"
+    ));
 }
 
 #[test]
 fn rule_pack_test_traces_the_local_name_of_an_aliased_require() {
     let output = crate::common::run_fallow(
-        "rule-pack",
+        "config rule-pack",
         "policy-node-bindings",
         &["test", "packs/no-shell.jsonc", "--format", "json"],
     );
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut matched: Vec<(String, u64, String)> = json["findings"]
         .as_array()
         .expect("findings array")
@@ -383,13 +381,13 @@ fn rule_pack_test_traces_the_local_name_of_an_aliased_require() {
 #[test]
 fn rule_pack_banned_call_skips_a_constructor_that_hides_an_import() {
     let output = crate::common::run_fallow(
-        "rule-pack",
+        "config rule-pack",
         "policy-node-bindings",
         &["test", "packs/no-worker.jsonc", "--format", "json"],
     );
 
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let matched: Vec<(String, u64, String)> = json["findings"]
         .as_array()
         .expect("findings array")
@@ -483,7 +481,7 @@ fn rule_pack_init_does_not_edit_a_linked_config_named_by_an_absolute_path() {
     std::os::unix::fs::symlink(&target, &link).expect("symlink");
 
     let mut cmd = crate::common::fallow_command();
-    cmd.arg("rule-pack")
+    cmd.args(["config", "rule-pack"])
         .arg("--root")
         .arg(dir.path())
         .arg("--config")
@@ -522,7 +520,7 @@ fn rule_pack_init_edits_an_absolute_config_outside_the_project() {
     std::fs::write(&config, "{\n  \"rules\": {}\n}\n").expect("write outside config");
 
     let mut cmd = crate::common::fallow_command();
-    cmd.arg("rule-pack")
+    cmd.args(["config", "rule-pack"])
         .arg("--root")
         .arg(dir.path())
         .arg("--config")

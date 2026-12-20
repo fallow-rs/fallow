@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::issue_output_contracts;
+use crate::finding_output_contracts;
 
 fn codeclimate_check_name_literals() -> BTreeSet<String> {
     let source = [
@@ -34,10 +34,14 @@ fn codeclimate_check_name_literals() -> BTreeSet<String> {
 }
 
 #[test]
-fn codeclimate_check_names_match_issue_contracts() {
+fn codeclimate_check_names_match_finding_contracts() {
     let from_emitter = codeclimate_check_name_literals();
-    let from_contracts = issue_output_contracts()
+    let from_contracts = finding_output_contracts()
         .flat_map(|contract| contract.codeclimate_check_names)
+        // The missing reason rule shares the stale suppression result array.
+        .chain([fallow_types::rules::Rule::MissingSuppressionReason
+            .report_id()
+            .to_owned()])
         .collect::<BTreeSet<_>>();
 
     assert_eq!(from_emitter, from_contracts);
@@ -133,18 +137,18 @@ mod caveats {
     }
 
     /// `description` is the field GitLab renders inline on the MR diff, and
-    /// the field `CiIssue` carries into the PR-comment and review-comment
+    /// the field `CiFinding` carries into the PR-comment and review-comment
     /// bodies that offer the mutation. A verdict resting on a file the run
     /// never read has to say so there.
     #[test]
     fn descriptions_name_the_caveat() {
         let root = PathBuf::from("/project");
 
-        let issues = build_codeclimate(&results_with(&root, true), &root, &RulesConfig::default());
+        let cc_rows = build_codeclimate(&results_with(&root, true), &root, &RulesConfig::default());
 
-        let descriptions: Vec<&str> = issues
+        let descriptions: Vec<&str> = cc_rows
             .iter()
-            .map(|issue| issue.description.as_str())
+            .map(|cc_row| cc_row.description.as_str())
             .collect();
         assert!(
             descriptions
@@ -167,16 +171,17 @@ mod caveats {
     fn a_clean_run_carries_no_caveat_text() {
         let root = PathBuf::from("/project");
 
-        let issues = build_codeclimate(&results_with(&root, false), &root, &RulesConfig::default());
+        let cc_rows =
+            build_codeclimate(&results_with(&root, false), &root, &RulesConfig::default());
 
         assert!(
-            issues
+            cc_rows
                 .iter()
-                .all(|issue| !issue.description.contains("caveat")),
+                .all(|cc_row| !cc_row.description.contains("caveat")),
             "{:?}",
-            issues
+            cc_rows
                 .iter()
-                .map(|issue| issue.description.as_str())
+                .map(|cc_row| cc_row.description.as_str())
                 .collect::<Vec<_>>()
         );
     }
@@ -192,10 +197,10 @@ mod caveats {
         let caveated =
             build_codeclimate(&results_with(&root, true), &root, &RulesConfig::default());
 
-        let fingerprints = |issues: &[crate::CodeClimateIssue]| {
-            issues
+        let fingerprints = |cc_rows: &[crate::CodeClimateFinding]| {
+            cc_rows
                 .iter()
-                .map(|issue| issue.fingerprint.clone())
+                .map(|cc_row| cc_row.fingerprint.clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(fingerprints(&clean), fingerprints(&caveated));
@@ -209,7 +214,7 @@ mod caveats {
 mod stable_fingerprints {
     use std::path::{Path, PathBuf};
 
-    use crate::{CodeClimateIssue, codeclimate_fingerprint_hash};
+    use crate::{CodeClimateFinding, codeclimate_fingerprint_hash};
     use fallow_config::RulesConfig;
     use fallow_types::identity::stamp_dead_code_finding_ids;
     use fallow_types::output_dead_code::{
@@ -301,15 +306,15 @@ mod stable_fingerprints {
         results
     }
 
-    fn fingerprints(issues: &[CodeClimateIssue]) -> Vec<String> {
-        issues
+    fn fingerprints(cc_rows: &[CodeClimateFinding]) -> Vec<String> {
+        cc_rows
             .iter()
-            .map(|issue| issue.fingerprint.clone())
+            .map(|cc_row| cc_row.fingerprint.clone())
             .collect()
     }
 
     /// A line shift above a finding keeps its fingerprint, so GitLab and
-    /// the review layer keep the same issue and the same thread.
+    /// the review layer keep the same finding and the same thread.
     #[test]
     fn a_line_shift_keeps_every_dead_code_fingerprint() {
         let root = PathBuf::from("/project");
@@ -330,15 +335,7 @@ mod stable_fingerprints {
         assert_eq!(
             unique.len(),
             before.len(),
-            "every issue keeps its own fingerprint"
-        );
-        assert_eq!(
-            before[0].legacy_fingerprint.as_deref(),
-            Some(
-                codeclimate_fingerprint_hash(&["fallow/unused-export", "src/lib.ts", "3", "first"])
-                    .as_str()
-            ),
-            "the line-based value stays available to match older review threads"
+            "every finding keeps its own fingerprint"
         );
     }
 
@@ -383,22 +380,22 @@ mod stable_fingerprints {
         stamp_dead_code_finding_ids(&mut results, root);
         build_codeclimate(&results, root, &RulesConfig::default())
             .into_iter()
-            .map(|issue| {
+            .map(|cc_row| {
                 (
-                    format!("{} {}", issue.check_name, issue.location.path),
-                    issue.location.lines.begin,
-                    issue.fingerprint,
+                    format!("{} {}", cc_row.check_name, cc_row.location.path),
+                    cc_row.location.lines.begin,
+                    cc_row.fingerprint,
                 )
             })
             .collect()
     }
 
-    fn fingerprint_at(issues: &[(String, u32, String)], path: &str, line: u32) -> String {
-        issues
+    fn fingerprint_at(cc_rows: &[(String, u32, String)], path: &str, line: u32) -> String {
+        cc_rows
             .iter()
             .find(|(p, l, _)| p == path && *l == line)
             .map_or_else(
-                || panic!("no issue at {path}:{line}: {issues:?}"),
+                || panic!("no finding at {path}:{line}: {cc_rows:?}"),
                 |(_, _, fingerprint)| fingerprint.clone(),
             )
     }
@@ -443,8 +440,8 @@ mod stable_fingerprints {
         );
 
         for rule in ["fallow/unlisted-dependency", "fallow/duplicate-export"] {
-            let pick = |issues: &[(String, u32, String)]| {
-                issues
+            let pick = |cc_rows: &[(String, u32, String)]| {
+                cc_rows
                     .iter()
                     .filter_map(|(key, line, fingerprint)| {
                         key.strip_prefix(&format!("{rule} "))
@@ -487,36 +484,36 @@ mod stable_fingerprints {
             .push(dependency(root.join("packages/b/package.json"), 5));
         stamp_dead_code_finding_ids(&mut results, &root);
 
-        let issues = build_codeclimate(&results, &root, &RulesConfig::default());
+        let cc_rows = build_codeclimate(&results, &root, &RulesConfig::default());
 
-        assert_eq!(issues.len(), 2);
-        assert_ne!(issues[0].fingerprint, issues[1].fingerprint);
+        assert_eq!(cc_rows.len(), 2);
+        assert_ne!(cc_rows[0].fingerprint, cc_rows[1].fingerprint);
     }
 
     /// A saved report from before finding ids has no ids. It keeps the old
     /// line-based fingerprint, so its threads stay matched.
     #[test]
-    fn a_finding_without_an_id_keeps_the_legacy_fingerprint() {
+    fn a_finding_without_an_id_keeps_the_location_fingerprint() {
         let root = PathBuf::from("/project");
         let mut results = AnalysisResults::default();
         results.unused_exports.push(export(&root, "first", 3));
 
-        let issues = build_codeclimate(&results, &root, &RulesConfig::default());
+        let cc_rows = build_codeclimate(&results, &root, &RulesConfig::default());
 
         assert_eq!(
-            issues[0].fingerprint,
+            cc_rows[0].fingerprint,
             codeclimate_fingerprint_hash(&["fallow/unused-export", "src/lib.ts", "3", "first"])
         );
     }
 }
 
-/// A cycle issue names its other member files in `other_locations`, so the
+/// A cycle finding names its other member files in `other_locations`, so the
 /// diff filter of the PR summary keeps the cycle when the diff touches any
 /// member file, as the diff-scoped analysis does (fallow-rs/fallow#4779).
 mod cycle_member_locations {
     use std::path::{Path, PathBuf};
 
-    use crate::CodeClimateIssue;
+    use crate::CodeClimateFinding;
     use fallow_config::RulesConfig;
     use fallow_types::output_dead_code::{CircularDependencyFinding, ReExportCycleFinding};
     use fallow_types::results::{
@@ -526,8 +523,8 @@ mod cycle_member_locations {
 
     use crate::build_dead_code_codeclimate as build_codeclimate;
 
-    fn locations(issue: &CodeClimateIssue) -> Vec<(String, u32)> {
-        issue
+    fn locations(cc_row: &CodeClimateFinding) -> Vec<(String, u32)> {
+        cc_row
             .other_locations
             .iter()
             .map(|location| (location.path.clone(), location.lines.begin))
@@ -542,11 +539,14 @@ mod cycle_member_locations {
         }
     }
 
-    fn issue_of<'a>(issues: &'a [CodeClimateIssue], check_name: &str) -> &'a CodeClimateIssue {
-        issues
+    fn finding_of<'a>(
+        cc_rows: &'a [CodeClimateFinding],
+        check_name: &str,
+    ) -> &'a CodeClimateFinding {
+        cc_rows
             .iter()
-            .find(|issue| issue.check_name == check_name)
-            .unwrap_or_else(|| panic!("no {check_name} issue in {issues:?}"))
+            .find(|cc_row| cc_row.check_name == check_name)
+            .unwrap_or_else(|| panic!("no {check_name} finding in {cc_rows:?}"))
     }
 
     #[test]
@@ -583,14 +583,14 @@ mod cycle_member_locations {
                 col: 0,
             }));
 
-        let issues = build_codeclimate(&results, &root, &RulesConfig::default());
+        let cc_rows = build_codeclimate(&results, &root, &RulesConfig::default());
 
         assert_eq!(
-            locations(issue_of(&issues, "fallow/circular-dependency")),
+            locations(finding_of(&cc_rows, "fallow/circular-dependency")),
             [("src/b.ts".to_owned(), 4), ("src/c.ts".to_owned(), 1)]
         );
         assert_eq!(
-            locations(issue_of(&issues, "fallow/re-export-cycle")),
+            locations(finding_of(&cc_rows, "fallow/re-export-cycle")),
             [("src/barrel.ts".to_owned(), 1)]
         );
     }
@@ -610,10 +610,10 @@ mod cycle_member_locations {
                 }));
         }
 
-        let issues = build_codeclimate(&results, &root, &RulesConfig::default());
-        let begins: Vec<(&str, u32)> = issues
+        let cc_rows = build_codeclimate(&results, &root, &RulesConfig::default());
+        let begins: Vec<(&str, u32)> = cc_rows
             .iter()
-            .map(|issue| (issue.location.path.as_str(), issue.location.lines.begin))
+            .map(|cc_row| (cc_row.location.path.as_str(), cc_row.location.lines.begin))
             .collect();
 
         // A cycle without a known line keeps the file-level fallback of line 1.

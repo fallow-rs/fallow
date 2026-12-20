@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use clap::Parser;
-use fallow_api::mutation::{ReachSelectionMode, ReachSelectionSource};
 use fallow_config::MutationReachSelection;
+use fallow_mutation_runner::mutation::{ReachSelectionMode, ReachSelectionSource};
 use fallow_output::{
     MutationCacheOutput, MutationReachSelectionMode, MutationReachSelectionOutput,
     MutationReachSelectionSource, MutationReachViolation,
@@ -44,12 +44,12 @@ fn unset_gives_the_default_mode() {
     assert_eq!(
         resolve(&[], None, false).unwrap(),
         (
-            fallow_api::mutation::DEFAULT_REACH_SELECTION,
+            fallow_mutation_runner::mutation::DEFAULT_REACH_SELECTION,
             ReachSelectionSource::Default
         )
     );
     assert_eq!(
-        fallow_api::mutation::DEFAULT_REACH_SELECTION,
+        fallow_mutation_runner::mutation::DEFAULT_REACH_SELECTION,
         ReachSelectionMode::On,
         "the default mode is on for Vitest runs (issue #5533)"
     );

@@ -313,7 +313,9 @@ fn vite_ruby_workspace_config_parses_when_root_also_activates_in_normal_and_prod
 
     for production in [false, true] {
         let mut config = create_config(root.to_path_buf());
-        config.production = production;
+        config.runtime = config
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, production);
         let results = crate::run(&config).expect("analysis should succeed");
         let unused_files = unused_file_paths(root, &results);
 

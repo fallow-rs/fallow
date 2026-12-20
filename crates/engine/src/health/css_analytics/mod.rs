@@ -1,6 +1,7 @@
 //! CSS analytics execution for `fallow health`.
 
 use fallow_config::ResolvedConfig;
+use fallow_types::sort_rows;
 use rayon::prelude::*;
 
 use super::dependency_classes::DependencyClasses;
@@ -241,7 +242,7 @@ impl CssTokenSets {
                         line: *line,
                     })
                     .collect();
-                occ.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+                sort_rows(&mut occ, |a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
                 CssDuplicateBlock {
                     declaration_count: *declaration_count,
                     occurrence_count,
@@ -253,7 +254,7 @@ impl CssTokenSets {
             .collect();
         // Highest-savings groups first; tie-break on the first occurrence path for
         // deterministic output.
-        groups.sort_by(|a, b| {
+        sort_rows(&mut groups, |a, b| {
             b.estimated_savings
                 .cmp(&a.estimated_savings)
                 .then_with(|| occurrence_sort_key(a).cmp(&occurrence_sort_key(b)))
@@ -506,7 +507,9 @@ impl CssTokenSets {
             });
         }
         summary.unused_layers = saturate_len(out.len() - property_count);
-        out.sort_by(|a, b| (a.kind as u8, &a.path, &a.name).cmp(&(b.kind as u8, &b.path, &b.name)));
+        sort_rows(&mut out, |a, b| {
+            (a.kind as u8, &a.path, &a.name).cmp(&(b.kind as u8, &b.path, &b.name))
+        });
         out
     }
 
@@ -631,7 +634,9 @@ impl CssTokenSets {
                 family: family.clone(),
             })
             .collect();
-        out.sort_by(|a, b| (&a.path, &a.family).cmp(&(&b.path, &b.family)));
+        sort_rows(&mut out, |a, b| {
+            (&a.path, &a.family).cmp(&(&b.path, &b.family))
+        });
         summary.unused_font_faces = saturate_len(out.len());
         out
     }
@@ -670,7 +675,7 @@ impl CssTokenSets {
             })
             .collect();
         // Dominant unit first; tie-break on the unit name for deterministic output.
-        notations.sort_by(|a, b| {
+        sort_rows(&mut notations, |a, b| {
             b.count
                 .cmp(&a.count)
                 .then_with(|| a.notation.cmp(&b.notation))
@@ -899,7 +904,9 @@ fn finalize_tailwind_arbitrary_values(
             }
         })
         .collect();
-    out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
+    sort_rows(&mut out, |a, b| {
+        b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value))
+    });
     out
 }
 
@@ -1350,7 +1357,7 @@ fn build_report_token_consumers(
     mut consumers: Vec<fallow_output::TokenConsumers>,
 ) -> Vec<fallow_output::TokenConsumers> {
     consumers.extend(build_css_in_js_token_consumers(input));
-    consumers.sort_by(|a, b| {
+    sort_rows(&mut consumers, |a, b| {
         a.token
             .cmp(&b.token)
             .then_with(|| a.definition_path.cmp(&b.definition_path))
@@ -1430,13 +1437,12 @@ pub(super) fn compute_css_analytics_report_with_delta(
     let published = std::cell::OnceCell::new();
     let scan_css_in_js_sources = modules_use_css_in_js(modules);
 
-    let mut prepared_delta = delta::prepare_css_delta(
-        delta_mode,
+    let scope = delta::DeltaScope::for_scan(
+        ctx,
         scan_css_in_js_sources,
-        css_in_js_definers.is_none(),
-        ctx.changed_files.is_none() && ctx.ws_roots.is_none(),
-        css_deep,
+        css_deep || css_in_js_definers.is_some(),
     );
+    let mut prepared_delta = delta::prepare_css_delta(delta_mode, scope);
     let (walk, walked_class_inventory, replay_pass2) = delta::prepare_css_walk_for_delta(
         files,
         ctx,
@@ -1790,7 +1796,7 @@ fn assemble_css_report(
         return None;
     }
     let mut scoped_unused = output.scoped_unused;
-    scoped_unused.sort_by(|a, b| a.path.cmp(&b.path));
+    sort_rows(&mut scoped_unused, |a, b| a.path.cmp(&b.path));
     sort_raw_style_values(&mut output.raw_style_values);
     output.summary.raw_style_values = saturate_len(output.raw_style_values.len());
     Some(CssAnalyticsReport {
@@ -1837,7 +1843,7 @@ fn css_report_is_empty(
 }
 
 fn sort_raw_style_values(values: &mut [fallow_output::RawStyleValue]) {
-    values.sort_by(|a, b| {
+    sort_rows(values, |a, b| {
         (&a.path, a.line, &a.axis, &a.property, &a.value).cmp(&(
             &b.path,
             b.line,
@@ -1888,7 +1894,7 @@ fn retain_css_metrics_changed_scope(
     metrics.duplicate_declaration_blocks.retain_mut(|block| {
         let has_scoped_occurrence = block.occurrences.iter().any(|item| in_scope(&item.path));
         if has_scoped_occurrence {
-            block.occurrences.sort_by(|a, b| {
+            sort_rows(&mut block.occurrences, |a, b| {
                 let a_out_of_scope = !in_scope(&a.path);
                 let b_out_of_scope = !in_scope(&b.path);
                 a_out_of_scope

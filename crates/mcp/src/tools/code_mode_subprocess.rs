@@ -14,10 +14,15 @@ use fallow_process::{
 const STDERR_LIMIT_BYTES: usize = 64 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+fn validate_extension_response(path: &str, stdout: &[u8], stderr: &[u8]) -> Result<(), String> {
+    crate::tools::fallback_policy::check_version(path, &String::from_utf8_lossy(stderr))?;
+    crate::tools::check_protocol(path, &String::from_utf8_lossy(stdout))
+}
+
 /// Run one subprocess host call until it exits, the deadline passes, the
 /// output cap is hit, or the client cancels `request`. Each stop except a
 /// normal exit kills the owned process tree.
-pub(super) fn run_fallow_sync(
+pub(super) fn run_extension_sync(
     binary: &str,
     tool: &'static str,
     args: &[String],
@@ -30,12 +35,13 @@ pub(super) fn run_fallow_sync(
     let mut stderr_file = tempfile::NamedTempFile::new()
         .map_err(|err| format!("failed to create stderr temp file: {err}"))?;
     let exit_one_is_error = crate::tools::type_aware_complete_required(args);
-    let mut command = Command::new(binary);
+    let mut command = crate::tools::fallback_policy::extension_command(binary, args)?;
+    let path = command.get_program().to_string_lossy().into_owned();
+    let binary = path.as_str();
     // The MCP server speaks JSON-RPC on its own stdin. A child that inherits
     // it could consume protocol frames, so it reads from the null device,
     // the same as the direct tool route.
     command
-        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file.reopen().map_err(|err| {
             format!("failed to reopen stdout temp file: {err}")
@@ -88,6 +94,7 @@ pub(super) fn run_fallow_sync(
 
                 let stdout = read_file(stdout_file.as_file_mut(), "stdout")?;
                 let stderr = read_limited_file(stderr_file.as_file_mut(), STDERR_LIMIT_BYTES)?;
+                validate_extension_response(binary, &stdout, &stderr)?;
                 normalize_output(
                     status.code().unwrap_or(-1),
                     &stdout,
@@ -137,9 +144,7 @@ fn spawn_managed_child(
 ) -> Result<(std::process::Child, ProcessTree), String> {
     configure_std_command(&mut command);
     let mut child = spawn_retrying_busy_executable(&mut command).map_err(|err| {
-        format!(
-            "failed to execute fallow binary '{binary}': {err}. Ensure fallow is installed and available in PATH, or set FALLOW_BIN."
-        )
+        format!("failed to execute extension '{binary}': {err}. Check the extension installation.")
     })?;
     let process_tree = match ProcessTree::for_std_child(&child) {
         Ok(process_tree) => process_tree,
@@ -229,12 +234,6 @@ fn with_structured_cleanup_errors(error: String, cleanup_errors: &[String]) -> S
     serde_json::to_string(&value).unwrap_or_else(|_| with_cleanup_errors(error, cleanup_errors))
 }
 
-/// Append the run's gate verdicts, or pass the original bytes through when
-/// there is nothing to state.
-fn annotate(body: String) -> String {
-    crate::tools::gate_verdicts::annotate_envelope(&body).unwrap_or(body)
-}
-
 fn file_len(file: &fs::File) -> Result<u64, String> {
     file.metadata()
         .map(|metadata| metadata.len())
@@ -275,8 +274,6 @@ pub(super) fn normalize_output(
     let stdout = String::from_utf8_lossy(stdout);
     let stderr = String::from_utf8_lossy(stderr);
     crate::tools::cli_exit_body(exit_code, &stdout, stderr.trim(), exit_one_is_error)
-        .map(annotate)
-        .map_err(annotate)
 }
 
 #[cfg(all(test, unix))]
@@ -334,7 +331,7 @@ mod tests {
             descendant_pid_path.to_string_lossy().into_owned(),
         ];
 
-        let result = run_fallow_sync(
+        let result = run_extension_sync(
             "/bin/sh",
             "test",
             &args,
@@ -357,9 +354,9 @@ mod tests {
 
     #[test]
     fn completed_success_cleans_descendant_process_tree() {
-        let output = run_completed_subprocess("printf '{}'", 1024)
+        let output = run_completed_subprocess(r#"printf '{"protocol_version":1}'"#, 1024)
             .expect("completed subprocess should preserve successful output");
-        assert_eq!(output, "{}");
+        assert_eq!(output, r#"{"protocol_version":1}"#);
     }
 
     #[test]
@@ -406,7 +403,7 @@ mod tests {
         };
 
         let started = Instant::now();
-        let result = run_fallow_sync(
+        let result = run_extension_sync(
             "/bin/sh",
             "test",
             &args,
@@ -439,7 +436,7 @@ mod tests {
     fn run_script(script: &str, extra_args: &[&str]) -> Result<String, String> {
         let mut args = vec!["-c".to_string(), script.to_string()];
         args.extend(extra_args.iter().map(ToString::to_string));
-        run_fallow_sync(
+        run_extension_sync(
             "/bin/sh",
             "test",
             &args,
@@ -454,7 +451,7 @@ mod tests {
     /// both surfaces.
     #[test]
     fn required_complete_type_aware_run_with_partial_evidence_is_an_error() {
-        let body = r#"{"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
+        let body = r#"{"protocol_version":1,"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
         let error = run_script(
             &format!("printf '{body}'; exit 1"),
             &["fallow", "--type-aware-require", "complete"],
@@ -479,7 +476,7 @@ mod tests {
 
     #[test]
     fn best_effort_incomplete_exit_one_stays_a_success_body() {
-        let body = r#"{"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
+        let body = r#"{"protocol_version":1,"_meta":{"type_aware":{"identity":{"completeness":"partial"}}}}"#;
         let output = run_script(&format!("printf '{body}'; exit 1"), &[])
             .expect("best-effort exit 1 stays a success body");
         assert_eq!(output, body);
@@ -493,11 +490,11 @@ mod tests {
     // inherited stdin also passes. Run it with `< /dev/zero` to check the fix.
     fn subprocess_stdin_is_the_null_device() {
         let output = run_script(
-            r#"if [ /dev/stdin -ef /dev/null ]; then printf '{"stdin":"null"}'; else printf '{"stdin":"inherited"}'; fi"#,
+            r#"if [ /dev/stdin -ef /dev/null ]; then printf '{"protocol_version":1,"stdin":"null"}'; else printf '{"protocol_version":1,"stdin":"inherited"}'; fi"#,
             &[],
         )
         .expect("probe script succeeds");
-        assert_eq!(output, r#"{"stdin":"null"}"#);
+        assert_eq!(output, r#"{"protocol_version":1,"stdin":"null"}"#);
     }
 
     #[test]
@@ -571,14 +568,14 @@ mod windows_tests {
         let temp = tempfile::tempdir().expect("temp directory");
         let descendant_pid_path = temp.path().join("descendant.pid");
         let script_path = temp.path().join("process-tree-fixture.ps1");
-        let script = r"
+        let script = r#"
 param(
     [Parameter(Mandatory = $true)][string]$DescendantPidPath
 )
 $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 600' -PassThru
 $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
-[Console]::Out.Write('{}')
-";
+[Console]::Out.Write('{"protocol_version":1}')
+"#;
         fs::write(&script_path, script).expect("PowerShell fixture script");
         let args = [
             "-NoProfile".to_string(),
@@ -591,8 +588,13 @@ $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
             descendant_pid_path.to_string_lossy().into_owned(),
         ];
 
-        let output = run_fallow_sync(
-            "powershell.exe",
+        // Only absolute test paths select a fixture instead of a signed extension.
+        let powershell = std::path::PathBuf::from(
+            std::env::var_os("SystemRoot").expect("Windows system directory"),
+        )
+        .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let output = run_extension_sync(
+            powershell.to_str().expect("PowerShell path"),
             "test",
             &args,
             Instant::now() + FIXTURE_COMPLETION_TIMEOUT,
@@ -607,7 +609,7 @@ $child.Id | Set-Content -NoNewline -LiteralPath $DescendantPidPath
             .expect("descendant PID");
         let _cleanup = ProcessCleanup(descendant_pid);
 
-        assert_eq!(output, "{}");
+        assert_eq!(output, r#"{"protocol_version":1}"#);
         assert!(
             wait_for_process_exit(descendant_pid),
             "completed subprocess descendant {descendant_pid} survived"

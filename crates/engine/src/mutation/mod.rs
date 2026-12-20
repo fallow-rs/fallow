@@ -29,7 +29,6 @@ mod plan;
 mod probes;
 mod reach;
 mod revert_sinks;
-mod runner_entry;
 mod sampling;
 mod skipped_tests;
 #[cfg(test)]
@@ -46,14 +45,13 @@ pub use authored::{
     instrument_authored, unique_match,
 };
 pub use fallow_mutation::{
-    FunctionRef, MEMBER_CALL, Mutant, MutantChange, MutantId, MutationError, MutationOptions,
-    Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX, RevertSkipReason, SourceKind,
-    function_probe, module_probe, outline, probe_key,
+    FunctionRef, IdEpoch, MEMBER_CALL, Mutant, MutantChange, MutantId, MutantPolicy, MutationError,
+    MutationOptions, Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX,
+    RevertSkipReason, SourceKind, function_probe, module_probe, outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
 pub use probes::{PlanProbes, ProbedFile, outline_source};
-pub(crate) use runner_entry::{has_test_file_marker, runner_runs_test_entry};
 pub use skipped_tests::{SkipKind, SkippedTest};
 
 use crate::EngineError;
@@ -101,6 +99,36 @@ pub enum MutationScope {
     Paths(Vec<PathBuf>),
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`MutationPlanRequest`].
+    pub struct MutationPlanRequestFlags {
+        /// Keep the mutants in functions that call a file system, child process,
+        /// network or database sink. The default prunes them, because a mutant
+        /// can turn a guarded side effect into an unguarded one.
+        ALLOW_SIDE_EFFECTS,
+        /// Widen each changed line of [`MutationScope::ChangedSinceBase`] to the
+        /// whole innermost function that holds it, so that a change to a
+        /// parameter or a signature selects the mutants of the function. The
+        /// other scopes ignore it.
+        FUNCTION_SCOPE,
+        /// Leave each Vue, Svelte and Astro component file out of the plan,
+        /// with the skip reason [`SkipReason::RunnerCannotLoad`]. Set it when
+        /// the test runner has no loader for a component file.
+        SKIP_COMPONENT_FILES,
+        /// Wrap each exported function that holds a planned mutant, so that a
+        /// recording dry run can record its arguments.
+        RECORD_EXPORTS,
+        /// Give each pure expression site an observer that compares the value
+        /// of the original code with the value of each mutant of the site. Only
+        /// the survivor cause pass loads a plan with observers.
+        OBSERVE,
+        /// Add entry probes to the instrumented files and give a probed copy of
+        /// each other script file that a test file reaches (see
+        /// [`MutationPlan::probes`]).
+        PROBES,
+    }
+}
+
 /// What to plan.
 #[derive(Debug, Clone)]
 pub struct MutationPlanRequest {
@@ -109,10 +137,8 @@ pub struct MutationPlanRequest {
     /// The operators to use. `None` uses the default set
     /// (`Operator::DEFAULT`).
     pub operators: Option<Vec<Operator>>,
-    /// Keep the mutants in functions that call a file system, child process,
-    /// network or database sink. The default prunes them, because a mutant
-    /// can turn a guarded side effect into an unguarded one.
-    pub allow_side_effects: bool,
+    /// Mutation scope and side effect policy.
+    pub flags: MutationPlanRequestFlags,
     /// The maximum number of planned mutants. The mutants after this limit,
     /// in rank order, become `pending`.
     pub max_mutants: Option<usize>,
@@ -120,30 +146,12 @@ pub struct MutationPlanRequest {
     /// keeps the most productive mutants of the line and marks the others
     /// [`MutantDisposition::SampledOut`]. `None` keeps each mutant.
     pub mutants_per_line: Option<usize>,
-    /// Widen each changed line of [`MutationScope::ChangedSinceBase`] to the
-    /// whole innermost function that holds it, so that a change to a
-    /// parameter or a signature selects the mutants of the function. The
-    /// other scopes ignore it.
-    pub function_scope: bool,
-    /// Leave each Vue, Svelte and Astro component file out of the plan,
-    /// with the skip reason [`SkipReason::RunnerCannotLoad`]. Set it when
-    /// the test runner has no loader for a component file.
-    pub skip_component_files: bool,
     /// Run only the mutants with these ids. Each other mutant is pruned with
     /// [`PruneReason::NotSelected`]. It stays in the plan, because the
     /// instrumented file still holds its switch. `None` selects each mutant.
     pub mutant_ids: Option<BTreeSet<String>>,
-    /// Wrap each exported function that holds a planned mutant, so that a
-    /// recording dry run can record its arguments.
-    pub record_exports: bool,
-    /// Give each pure expression site an observer that compares the value
-    /// of the original code with the value of each mutant of the site. Only
-    /// the survivor cause pass loads a plan with observers.
-    pub observe: bool,
-    /// Add entry probes to the instrumented files and give a probed copy of
-    /// each other script file that a test file reaches (see
-    /// [`MutationPlan::probes`]).
-    pub probes: bool,
+    /// Keep switches for mutants with no static test path in a reach audit.
+    pub dry_run_scope: crate::programmatic::mutation::DryRunScope,
     /// The text at the base ref of each changed source file, by
     /// root-relative path. With [`Operator::RevertedChange`], each changed
     /// function of these files gets a mutant that replaces its body with the
@@ -168,15 +176,11 @@ impl MutationPlanRequest {
         Self {
             scope,
             operators: None,
-            allow_side_effects: false,
+            flags: MutationPlanRequestFlags::empty(),
             max_mutants: None,
             mutants_per_line: None,
-            function_scope: false,
-            skip_component_files: false,
             mutant_ids: None,
-            record_exports: false,
-            observe: false,
-            probes: false,
+            dry_run_scope: crate::programmatic::mutation::DryRunScope::StaticReach,
             base_sources: std::sync::Arc::new(BTreeMap::new()),
             authored: Vec::new(),
             runner_config: None,
@@ -503,7 +507,10 @@ pub struct MutationPlanCounts {
 /// The static mutation plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MutationPlan {
-    /// The files with a planned or pending mutant, sorted by path.
+    /// The version of the mutant IDs in the plan.
+    pub id_epoch: u32,
+    /// The instrumented files, sorted by path. A reach audit also includes
+    /// files with only statically uncovered mutants.
     pub files: Vec<PlannedFile>,
     /// Each mutant. Ranked mutants come first in rank order, then the other
     /// mutants by file, span and id.
@@ -615,6 +622,8 @@ impl MutationPlan {
 /// An error from [`plan_mutations_for_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MutationPlanError {
+    /// Two mutants in the plan have the same ID.
+    IdCollision(MutantId),
     /// The analysis failed.
     Analysis(EngineError),
     /// The analysis did not keep an artifact that the plan reads.
@@ -634,6 +643,7 @@ pub enum MutationPlanError {
 impl std::fmt::Display for MutationPlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::IdCollision(id) => write!(f, "two mutants in the plan have ID `{id}`"),
             Self::Analysis(error) => write!(f, "the analysis failed: {error}"),
             Self::MissingArtifact(name) => {
                 write!(
@@ -656,8 +666,10 @@ impl From<EngineError> for MutationPlanError {
 }
 
 /// Builds the mutation plan from the facts of one analysis.
-#[must_use]
-fn plan_mutations(inputs: &MutationPlanInputs<'_>, request: &MutationPlanRequest) -> MutationPlan {
+fn plan_mutations(
+    inputs: &MutationPlanInputs<'_>,
+    request: &MutationPlanRequest,
+) -> Result<MutationPlan, MutationPlanError> {
     plan::build(inputs, request)
 }
 
@@ -670,7 +682,7 @@ fn plan_mutations(inputs: &MutationPlanInputs<'_>, request: &MutationPlanRequest
 ///
 /// # Errors
 ///
-/// Returns an error when the analysis or the plugin stage fails.
+/// Returns an error if analysis or plugin setup fails, or if two mutants share an ID.
 pub fn plan_mutations_for_session(
     session: &AnalysisSession,
     request: &MutationPlanRequest,
@@ -687,7 +699,7 @@ pub fn plan_mutations_for_session(
 pub struct PlanChoice {
     /// Remove the component files from the plan. When the first plan has a
     /// component mutant, the plan is built again from the same analysis with
-    /// [`MutationPlanRequest::skip_component_files`] set.
+    /// [`MutationPlanRequestFlags::SKIP_COMPONENT_FILES`] set.
     pub skip_component_files: bool,
     /// Keep the probes that the request asked for. False gives the plan of
     /// a request without probes.
@@ -702,7 +714,7 @@ pub struct PlanChoice {
 ///
 /// # Errors
 ///
-/// Returns an error when the analysis or the plugin stage fails.
+/// Returns an error if analysis or plugin setup fails, or if two mutants share an ID.
 pub fn plan_mutations_for_session_with(
     session: &AnalysisSession,
     request: &MutationPlanRequest,
@@ -744,22 +756,32 @@ pub fn plan_mutations_for_session_with(
         mutation_ignore: mutation_ignore.as_ref(),
         test_includes: Some(&test_includes),
     };
-    let staged = plan::build_staged(&inputs, request);
+    let staged = plan::build_staged(&inputs, request)?;
     let choice = decide(&staged.plan);
     let has_component = staged
         .plan
         .mutants
         .iter()
         .any(|mutant| is_component_file(&mutant.file));
-    if request.skip_component_files || !has_component || !choice.skip_component_files {
+    if request
+        .flags
+        .contains(MutationPlanRequestFlags::SKIP_COMPONENT_FILES)
+        || !has_component
+        || !choice.skip_component_files
+    {
         return Ok(staged.finish(inputs.root, choice.probes));
     }
     let request = MutationPlanRequest {
-        skip_component_files: true,
-        probes: request.probes && choice.probes,
+        flags: request
+            .flags
+            .with(MutationPlanRequestFlags::SKIP_COMPONENT_FILES)
+            .with_value(
+                MutationPlanRequestFlags::PROBES,
+                request.flags.contains(MutationPlanRequestFlags::PROBES) && choice.probes,
+            ),
         ..request.clone()
     };
-    Ok(plan_mutations(&inputs, &request))
+    plan_mutations(&inputs, &request)
 }
 
 /// The plugin used-export names of each module of the graph. A tool reads
@@ -892,27 +914,3 @@ fn config_file_globs(patterns: &[String]) -> globset::GlobSet {
         .build()
         .unwrap_or_else(|_| globset::GlobSet::empty())
 }
-
-/// Import sources of database clients, ORMs and query builders. A subpath
-/// such as `drizzle-orm/libsql` matches its package.
-pub(crate) const DATABASE_PACKAGES: [&str; 19] = [
-    "@libsql/client",
-    "@neondatabase/serverless",
-    "@planetscale/database",
-    "@prisma/client",
-    "@vercel/postgres",
-    "better-sqlite3",
-    "drizzle-orm",
-    "knex",
-    "kysely",
-    "libsql",
-    "mongodb",
-    "mongoose",
-    "mysql",
-    "mysql2",
-    "pg",
-    "postgres",
-    "sequelize",
-    "sqlite3",
-    "typeorm",
-];

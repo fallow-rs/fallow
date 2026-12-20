@@ -1,34 +1,4 @@
 use crate::params::*;
-use crate::tools::ISSUE_TYPE_FLAGS;
-
-#[test]
-fn issue_type_flags_are_complete() {
-    let expected = fallow_types::issue_meta::ISSUE_KIND_META
-        .iter()
-        .filter_map(|row| {
-            Some((
-                row.hosts.mcp.binding()?,
-                row.hosts.cli.binding().expect(row.code),
-            ))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(ISSUE_TYPE_FLAGS.as_slice(), expected);
-    for &(name, flag) in ISSUE_TYPE_FLAGS.iter() {
-        let args = crate::tools::build_analyze_args(&AnalyzeParams {
-            issue_types: Some(vec![name.to_owned()]),
-            ..AnalyzeParams::default()
-        })
-        .expect(name);
-        assert!(
-            args.iter().any(|arg| arg == flag),
-            "{name} must select {flag}"
-        );
-        assert!(
-            flag.starts_with("--"),
-            "flag for {name} should start with --"
-        );
-    }
-}
 
 #[test]
 fn inspect_target_params_file_deserialize() {

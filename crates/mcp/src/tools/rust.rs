@@ -1,7 +1,7 @@
 //! The Rust route: a tool call on a Cargo workspace runs `cargo-fallow`.
 //!
 //! The route is a thin layer. It finds the workspace, builds the arguments,
-//! and runs the binary through [`super::run_tool`], so the timeout, the
+//! and runs the binary through [`super::run_child`], so the timeout, the
 //! cancellation, the output cap and the exit-code policy stay the same as for
 //! the JavaScript route. `cargo-fallow` writes the shared report contract
 //! (`schema_version`, `kind`, `language`, `gate_outcomes`, `actions` and the
@@ -11,12 +11,10 @@
 //! root with both files keeps the JavaScript route, and the result gets a
 //! `warnings` entry that points to `cargo fallow`.
 //!
-//! The mutation tools never compile and never run tests: `mutation_plan` runs
-//! `mutants --list` and `mutation_inspect` runs `mutants --inspect <id>
-//! --no-build`, which reads the coverage map from the cache only.
+//! The mutation tool does not compile code or run tests. The plan action
+//! lists mutants. The inspect action reads the cached coverage map.
 //!
-//! The route fails closed: a parameter that `cargo-fallow` cannot honor gives
-//! a typed error, not a silent drop.
+//! If `cargo-fallow` cannot apply a parameter, the caller gets a typed error.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -26,13 +24,13 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde::Serialize;
 
 use crate::params::{
-    AnalyzeParams, ArchitectureParams, FindDupesParams, HealthParams, MutationInspectParams,
+    AnalyzeParams, ArchitectureParams, FindDuplicationParams, HealthParams, MutationInspectParams,
     MutationPlanParams,
 };
-use fallow_api::MutationRunScope;
+use fallow_mutation_runner::MutationRunScope;
 
 use super::mutation::plan_scope;
-use super::{run_tool, typed_validation_error_body, validation_error_body};
+use super::{typed_validation_error_body, validation_error_body};
 
 /// The environment variable that names the `cargo-fallow` binary.
 pub const CARGO_FALLOW_BIN_ENV: &str = "CARGO_FALLOW_BIN";
@@ -110,8 +108,7 @@ fn append_warning(result: CallToolResult, warning: String) -> CallToolResult {
         return result;
     };
     warnings.push(serde_json::Value::String(warning));
-    let text = serde_json::Value::Object(root).to_string();
-    CallToolResult::success(vec![ContentBlock::text(text)])
+    CallToolResult::structured(serde_json::Value::Object(root))
 }
 
 /// The error body of a tool that has no Rust route.
@@ -157,7 +154,7 @@ fn executable_name(name: &str) -> String {
 }
 
 /// The file that a spawn of `binary` runs, or `None` when no such file exists.
-fn locate(binary: &str, path_var: Option<OsString>) -> Option<PathBuf> {
+pub(super) fn locate(binary: &str, path_var: Option<OsString>) -> Option<PathBuf> {
     let candidate = Path::new(binary);
     if candidate.components().count() > 1 {
         return candidate.is_file().then(|| candidate.to_path_buf());
@@ -222,15 +219,21 @@ fn push_value(args: &mut Vec<String>, flag: &str, value: Option<impl ToString>) 
     }
 }
 
-const DUPES_PARAMS: &[&str] = &["root", "mode", "min_tokens", "min_lines", "threshold"];
+const DUPLICATION_PARAMS: &[&str] = &["root", "mode", "min_tokens", "min_lines", "threshold"];
 const HEALTH_PARAMS: &[&str] = &["root", "max_cyclomatic", "max_cognitive"];
-const ARCHITECTURE_PARAMS: &[&str] = &["root", "boundaries"];
+const ARCHITECTURE_PARAMS: &[&str] = &["root", "only_rules"];
 const ANALYZE_PARAMS: &[&str] = &["root"];
 const MUTATION_PLAN_PARAMS: &[&str] = &["root", "package", "changed_since", "all", "paths"];
 const MUTATION_INSPECT_PARAMS: &[&str] = &["root", "package", "mutant_id"];
 
 fn check_params(tool: &str, params: &impl Serialize, supported: &[&str]) -> Result<(), String> {
-    let unsupported = unsupported_params(params, supported);
+    let mut unsupported = unsupported_params(params, supported);
+    if super::PRESENTATION
+        .try_with(|options| options.summary)
+        .unwrap_or(false)
+    {
+        unsupported.push("summary".to_owned());
+    }
     if unsupported.is_empty() {
         Ok(())
     } else {
@@ -257,14 +260,13 @@ pub fn analyze_call(params: &AnalyzeParams, manifest: &Path) -> Result<RustCall,
     })
 }
 
-/// `mutation_plan` runs `cargo fallow mutants --list`, which compiles nothing
-/// and runs no test. Without `paths` or `changed_since`, the list covers the
-/// whole package.
+/// Run `cargo fallow mutants --list`. Without `paths` or `changed_since`,
+/// the list covers the whole package.
 pub fn mutation_plan_call(
     params: &MutationPlanParams,
     manifest: &Path,
 ) -> Result<RustCall, String> {
-    check_params("mutation_plan", params, MUTATION_PLAN_PARAMS)?;
+    check_params("mutation with kind = plan", params, MUTATION_PLAN_PARAMS)?;
     check_package(params.package.as_deref())?;
     let scope = plan_scope(params)?;
     let mut args = base_args("mutants", manifest);
@@ -284,18 +286,21 @@ pub fn mutation_plan_call(
         MutationRunScope::All => {}
     }
     Ok(RustCall {
-        tool: "mutation_plan",
+        tool: "mutation",
         args,
     })
 }
 
-/// `mutation_inspect` runs `cargo fallow mutants --inspect <id> --no-build`,
-/// which reads the coverage map from the cache only.
+/// Read the cached coverage map with `cargo fallow mutants --inspect <id> --no-build`.
 pub fn mutation_inspect_call(
     params: &MutationInspectParams,
     manifest: &Path,
 ) -> Result<RustCall, String> {
-    check_params("mutation_inspect", params, MUTATION_INSPECT_PARAMS)?;
+    check_params(
+        "mutation with kind = inspect",
+        params,
+        MUTATION_INSPECT_PARAMS,
+    )?;
     check_package(params.package.as_deref())?;
     let mutant_id = params.mutant_id.trim();
     if mutant_id.is_empty() {
@@ -309,50 +314,67 @@ pub fn mutation_inspect_call(
     );
     args.extend(["--inspect", mutant_id, "--no-build"].map(String::from));
     Ok(RustCall {
-        tool: "mutation_inspect",
+        tool: "mutation",
         args,
     })
 }
 
-/// `find_dupes` runs `cargo fallow dupes`.
-pub fn dupes_call(params: &FindDupesParams, manifest: &Path) -> Result<RustCall, String> {
-    check_params("find_dupes", params, DUPES_PARAMS)?;
+/// `analyze with kind = duplication` runs `cargo fallow dupes`.
+pub fn duplication_call(
+    params: &FindDuplicationParams,
+    manifest: &Path,
+) -> Result<RustCall, String> {
+    check_params(
+        "analyze with kind = duplication",
+        params,
+        DUPLICATION_PARAMS,
+    )?;
     let mut args = base_args("dupes", manifest);
     push_value(&mut args, "--mode", params.mode.as_deref());
     push_value(&mut args, "--min-tokens", params.min_tokens);
     push_value(&mut args, "--min-lines", params.min_lines);
     push_value(&mut args, "--threshold", params.threshold);
     Ok(RustCall {
-        tool: "find_dupes",
+        tool: "analyze",
         args,
     })
 }
 
-/// `check_health` runs `cargo fallow complexity`. The Rust report has the
-/// complexity findings only: no health score, no file scores and no hotspots.
+/// Run `cargo fallow complexity`. The report contains only complexity findings.
 pub fn health_call(params: &HealthParams, manifest: &Path) -> Result<RustCall, String> {
-    check_params("check_health", params, HEALTH_PARAMS)?;
+    check_params("analyze with kind = health", params, HEALTH_PARAMS)?;
     let mut args = base_args("complexity", manifest);
     push_value(&mut args, "--max-cyclomatic", params.max_cyclomatic);
     push_value(&mut args, "--max-cognitive", params.max_cognitive);
     Ok(RustCall {
-        tool: "check_health",
+        tool: "analyze",
         args,
     })
 }
 
-/// `check_architecture` runs `cargo fallow boundaries`. A Rust workspace has
-/// no import cycle check and no policy rules yet.
+/// Run `cargo fallow boundaries`. A Rust workspace supports only the boundaries group.
 pub fn architecture_call(params: &ArchitectureParams, manifest: &Path) -> Result<RustCall, String> {
-    check_params("check_architecture", params, ARCHITECTURE_PARAMS)?;
+    check_params(
+        "analyze with kind = architecture",
+        params,
+        ARCHITECTURE_PARAMS,
+    )?;
+    if params
+        .only_rules
+        .as_ref()
+        .is_some_and(|rules| rules != &["boundaries"])
+    {
+        return Err(validation_error_body(
+            "Rust architecture supports only_rules with the boundaries group.",
+        ));
+    }
     Ok(RustCall {
-        tool: "check_architecture",
+        tool: "analyze",
         args: base_args("boundaries", manifest),
     })
 }
 
-/// Run one Rust call. A missing binary gives a typed error body, because the
-/// generic spawn error names the `fallow` binary and `FALLOW_BIN`.
+/// Run one Rust call. A missing binary gives a typed error that names `cargo-fallow`.
 pub async fn run_rust_call(
     binary: &str,
     call: Result<RustCall, String>,
@@ -366,9 +388,17 @@ pub async fn run_rust_call(
             not_found_body(binary),
         )]));
     }
-    run_tool(binary, call.tool, &call.args)
-        .await
-        .map(explain_missing_map)
+    let mut command = tokio::process::Command::new(binary);
+    command.args(&call.args);
+    super::run_child(
+        command,
+        false,
+        super::timeout_duration(),
+        super::output_limit(None),
+        call.tool,
+    )
+    .await
+    .map(explain_missing_map)
 }
 
 /// A missing coverage map keeps the message and the help of `cargo-fallow`,
@@ -489,17 +519,17 @@ mod tests {
     }
 
     #[test]
-    fn dupes_maps_the_supported_params_to_flags() {
-        let params = FindDupesParams {
+    fn duplication_maps_the_supported_params_to_flags() {
+        let params = FindDuplicationParams {
             root: Some("/repo".into()),
             mode: Some("semantic".into()),
             min_tokens: Some(40),
             min_lines: Some(4),
             threshold: Some(2.5),
-            ..FindDupesParams::default()
+            ..FindDuplicationParams::default()
         };
-        let call = dupes_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "find_dupes");
+        let call = duplication_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
+        assert_eq!(call.tool, "analyze");
         assert_eq!(
             call.args,
             [
@@ -523,12 +553,12 @@ mod tests {
 
     #[test]
     fn an_unsupported_param_gives_a_typed_error_that_names_it() {
-        let params = FindDupesParams {
+        let params = FindDuplicationParams {
             workspace: Some("app".into()),
             skip_local: Some(true),
-            ..FindDupesParams::default()
+            ..FindDuplicationParams::default()
         };
-        let body = dupes_call(&params, Path::new("Cargo.toml")).expect_err("unsupported");
+        let body = duplication_call(&params, Path::new("Cargo.toml")).expect_err("unsupported");
         let value: serde_json::Value = serde_json::from_str(&body).expect("json body");
         assert_eq!(value["error"], true);
         assert_eq!(value["exit_code"], 2);
@@ -536,17 +566,17 @@ mod tests {
         assert_eq!(value["context"], CONTEXT);
         assert_eq!(
             value["message"],
-            "find_dupes on a Rust workspace does not support: skip_local, workspace"
+            "analyze with kind = duplication on a Rust workspace does not support: skip_local, workspace"
         );
     }
 
     #[test]
     fn a_false_flag_counts_as_not_set() {
-        let params = FindDupesParams {
+        let params = FindDuplicationParams {
             skip_local: Some(false),
-            ..FindDupesParams::default()
+            ..FindDuplicationParams::default()
         };
-        assert!(dupes_call(&params, Path::new("Cargo.toml")).is_ok());
+        assert!(duplication_call(&params, Path::new("Cargo.toml")).is_ok());
     }
 
     #[test]
@@ -557,7 +587,7 @@ mod tests {
             ..HealthParams::default()
         };
         let call = health_call(&params, Path::new("Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "check_health");
+        assert_eq!(call.tool, "analyze");
         assert_eq!(
             call.args[6..],
             ["--max-cyclomatic", "25", "--max-cognitive", "18"]
@@ -568,23 +598,25 @@ mod tests {
             ..HealthParams::default()
         };
         let body = health_call(&scored, Path::new("Cargo.toml")).expect_err("unsupported");
-        assert!(body.contains("check_health on a Rust workspace does not support: score"));
+        assert!(
+            body.contains("analyze with kind = health on a Rust workspace does not support: score")
+        );
     }
 
     #[test]
     fn architecture_runs_boundaries_and_rejects_cycles() {
         let params = ArchitectureParams {
-            boundaries: Some(true),
+            only_rules: Some(vec!["boundaries".to_owned()]),
             ..ArchitectureParams::default()
         };
         let call = architecture_call(&params, Path::new("Cargo.toml")).expect("supported");
         assert_eq!(call.args[0], "boundaries");
         let cycles = ArchitectureParams {
-            cycles: Some(true),
+            only_rules: Some(vec!["cycles".to_owned()]),
             ..ArchitectureParams::default()
         };
         let body = architecture_call(&cycles, Path::new("Cargo.toml")).expect_err("unsupported");
-        assert!(body.contains("does not support: cycles"));
+        assert!(body.contains("boundaries group"));
     }
 
     #[tokio::test]
@@ -595,7 +627,7 @@ mod tests {
             .join("cargo-fallow")
             .to_string_lossy()
             .into_owned();
-        let call = dupes_call(&FindDupesParams::default(), Path::new("Cargo.toml"));
+        let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&missing, call).await.expect("tool result");
         assert_eq!(result.is_error, Some(true));
         let text = result_text(&result);
@@ -622,7 +654,7 @@ mod tests {
         let report = dir.join("report.json");
         std::fs::write(&report, stdout).expect("write report");
         let stub = dir.join("cargo-fallow");
-        fallow_api::stub_executable::write_stub_executable(
+        fallow_engine::stub_executable::write_stub_executable(
             &stub,
             &format!(
                 "#!/bin/sh\ncat '{}'\nexit {exit_code}\n",
@@ -636,9 +668,9 @@ mod tests {
     #[tokio::test]
     async fn a_report_with_findings_passes_through_as_a_success() {
         let dir = workspace(&[]);
-        let report = r#"{"schema_version":1,"kind":"dupes","language":"rust","total_issues":1,"gate_outcomes":{},"findings":[]}"#;
+        let report = r#"{"protocol_version":1,"schema_version":1,"kind":"dupes","language":"rust","total_findings":1,"gate_outcomes":{},"findings":[]}"#;
         let stub = stub_binary(dir.path(), report, 1);
-        let call = dupes_call(&FindDupesParams::default(), Path::new("Cargo.toml"));
+        let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&stub, call).await.expect("tool result");
         assert_ne!(result.is_error, Some(true));
         let value: serde_json::Value =
@@ -704,7 +736,7 @@ mod tests {
             ..MutationPlanParams::default()
         };
         let call = mutation_plan_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "mutation_plan");
+        assert_eq!(call.tool, "mutation");
         assert_eq!(call.args[0], "mutants");
         assert_eq!(
             call.args[6..],
@@ -768,7 +800,7 @@ mod tests {
             ..inspect_params(" m-12 ")
         };
         let call = mutation_inspect_call(&params, Path::new("Cargo.toml")).expect("supported");
-        assert_eq!(call.tool, "mutation_inspect");
+        assert_eq!(call.tool, "mutation");
         assert_eq!(call.args[0], "mutants");
         assert_eq!(
             call.args[6..],
@@ -785,7 +817,7 @@ mod tests {
         let body = mutation_inspect_call(&params, Path::new("Cargo.toml")).expect_err("report");
         assert_eq!(
             error_value(&body)["message"],
-            "mutation_inspect on a Rust workspace does not support: report"
+            "mutation with kind = inspect on a Rust workspace does not support: report"
         );
         let body =
             mutation_inspect_call(&inspect_params("  "), Path::new("Cargo.toml")).expect_err("id");
@@ -794,13 +826,16 @@ mod tests {
 
     #[test]
     fn a_rust_only_tool_error_names_the_tool_and_the_code() {
-        let value = error_value(&unsupported_tool_body("project_info", "Call analyze."));
+        let value = error_value(&unsupported_tool_body(
+            "project with kind = info",
+            "Call analyze.",
+        ));
         assert_eq!(value["code"], UNSUPPORTED_TOOL_CODE);
         assert_eq!(value["context"], CONTEXT);
         assert_eq!(value["exit_code"], 2);
         assert_eq!(
             value["message"],
-            "project_info has no route for a Rust workspace yet"
+            "project with kind = info has no route for a Rust workspace yet"
         );
         assert_eq!(value["help"], "Call analyze.");
     }

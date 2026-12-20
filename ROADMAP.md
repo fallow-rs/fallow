@@ -10,8 +10,8 @@ Large capabilities from releases 3.32.0 to 3.54.0. The [changelog](CHANGELOG.md)
 
 - **Mutation testing** -- `fallow mutation` reports the code changes that no test detects. It supports resume, CI runs, replay and an HTML export. See [mutation testing](docs/mutation-testing.md).
 - **Architecture checks** -- `fallow architecture` reports import cycles and boundary violations. The MCP server has the `check_architecture` tool. `architecture --shared-state` gives an inventory of shared state. See [shared-state inventory](docs/shared-state-inventory.md).
-- **Type-aware companion** -- `fallow type-aware setup` installs the optional companion for each install method. The companion adds checker evidence to the syntactic analysis. See [type-aware analysis](docs/type-aware-analysis.md).
-- **Audit gates** -- `fallow audit` can fail on a new clone group (`introduced-clone-group`) and on counted `warn` findings (`--fail-on-warnings`). The `baselines` config section holds dead-code, health and duplication baselines.
+- **Type-aware companion** -- `fallow setup type-aware setup` installs the optional companion for each install method. The companion adds checker evidence to the syntactic analysis. See [type-aware analysis](docs/type-aware-analysis.md).
+- **Audit gates** -- `fallow audit` can fail on a new clone group (`introduced-clone-group`) and on counted `warn` findings (`--fail-on-findings`). The `baselines` config section holds dead-code, health and duplication baselines.
 - **New rules** -- `constant-parameter` reports a parameter that each call passes in one way. `namespace-escapes` reports namespace imports that hide exports from the unused-export check.
 - **Explain and feedback** -- `fallow explain` prints a tested code example for each rule. `fallow feedback` files a report as a GitHub issue, from the CLI or from MCP.
 - **Saved reports** -- `--json-file` writes the JSON report next to the human output. `fallow report --from` renders a saved report again.

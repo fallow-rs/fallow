@@ -37,7 +37,7 @@ fn server_capabilities_omit_pull_diagnostics_when_not_refreshable() {
 }
 
 #[test]
-fn analysis_complete_params_collapses_boundary_subresults() {
+fn analysis_complete_params_counts_each_boundary_rule() {
     let mut results = AnalysisResults {
         boundary_violations: vec![BoundaryViolationFinding::with_actions(BoundaryViolation {
             from_path: "/ui.ts".into(),
@@ -52,8 +52,8 @@ fn analysis_complete_params_collapses_boundary_subresults() {
             public_files: vec![],
         })],
         boundary_coverage_violations: vec![
-            fallow_api::editor_results::BoundaryCoverageViolationFinding::with_actions(
-                fallow_api::editor_results::BoundaryCoverageViolation {
+            crate::editor::editor_results::BoundaryCoverageViolationFinding::with_actions(
+                crate::editor::editor_results::BoundaryCoverageViolation {
                     path: "/unzoned.ts".into(),
                     line: 2,
                     col: 0,
@@ -61,8 +61,8 @@ fn analysis_complete_params_collapses_boundary_subresults() {
             ),
         ],
         boundary_call_violations: vec![
-            fallow_api::editor_results::BoundaryCallViolationFinding::with_actions(
-                fallow_api::editor_results::BoundaryCallViolation {
+            crate::editor::editor_results::BoundaryCallViolationFinding::with_actions(
+                crate::editor::editor_results::BoundaryCallViolation {
                     path: "/domain.ts".into(),
                     line: 3,
                     col: 0,
@@ -77,12 +77,17 @@ fn analysis_complete_params_collapses_boundary_subresults() {
 
     let params = analysis_complete_params_for_test(&results, &DuplicationReport::default());
 
-    assert_eq!(params.boundary_violations, 3);
-    assert_eq!(params.total_issues, 3);
+    assert_eq!(params.boundary_violations, 1);
+    assert_eq!(params.boundary_coverage_violations, 1);
+    assert_eq!(params.boundary_call_violations, 1);
+    assert_eq!(params.total_findings, 3);
 
     results.boundary_call_violations.clear();
     let params = analysis_complete_params_for_test(&results, &DuplicationReport::default());
-    assert_eq!(params.boundary_violations, 2);
+    assert_eq!(params.boundary_violations, 1);
+    assert_eq!(params.boundary_coverage_violations, 1);
+    assert_eq!(params.boundary_call_violations, 0);
+    assert_eq!(params.total_findings, 2);
 }
 
 #[test]
@@ -99,7 +104,7 @@ fn analysis_complete_changed_since_scope_is_additive_and_structured() {
     let _: protocol::AnalysisCompleteParams =
         serde_json::from_value(legacy_json).expect("legacy completion remains accepted");
 
-    let packages = vec![fallow_api::PackageBaselineStatus {
+    let packages = vec![fallow_output::PackageBaselineStatus {
         workspace_root: "packages/web".to_owned(),
         reference: "main".to_owned(),
     }];

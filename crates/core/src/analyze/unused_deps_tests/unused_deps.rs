@@ -576,31 +576,21 @@ fn path_alias_imports_not_reported_as_unlisted() {
         re_exports: vec![],
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "@/components/Button".to_string(),
-                    imported_name: ImportedName::Named("Button".to_string()),
-                    local_name: "Button".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 30),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("@/components/Button".to_string(), "Button".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 30),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::NpmPackage("@/components/Button".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "~/utils/helper".to_string(),
-                    imported_name: ImportedName::Named("helper".to_string()),
-                    local_name: "helper".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(35, 60),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("~/utils/helper".to_string(), "helper".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(35, 60),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::NpmPackage("~/utils/helper".to_string()),
             },
         ],

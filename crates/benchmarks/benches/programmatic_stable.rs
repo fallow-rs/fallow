@@ -8,32 +8,33 @@
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
 
+use fallow_engine::programmatic::ComplexityFlags;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use fallow_api::{
-    ComplexityOptions, DeadCodeOptions, EngineHealthRunner, FeatureFlagsOptions,
-    benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
-    run_circular_dependencies, run_feature_flags, run_health_with_runner,
-};
 use fallow_cli::{
     AuditReviewBenchmarkCorpus, InspectBenchmarkCorpus, SecurityBlindSpotsBenchmarkResult,
     WatchFilterBenchmarkGlobalGitignore, benchmark_audit_analyses,
     benchmark_audit_review_brief_many_changed_files_json, benchmark_dead_code_json,
     benchmark_fix_dry_run, benchmark_inspect_file_evidence_bundle_json,
     benchmark_list_boundaries_json, benchmark_list_json, benchmark_recommend_json,
-    benchmark_rule_pack_test_json, benchmark_runtime_coverage_analyze_json,
-    benchmark_security_blind_spots_json, benchmark_security_json,
+    benchmark_rule_pack_test_json, benchmark_security_blind_spots_json, benchmark_security_json,
     benchmark_security_survivors_json, benchmark_viz_html, benchmark_watch_filter_initialization,
     create_audit_review_benchmark_corpus, create_inspect_benchmark_corpus,
     create_security_survivors_benchmark_corpus, create_watch_filter_benchmark_global_gitignore,
 };
 use fallow_config::{FallowConfig, OutputFormat};
+use fallow_coverage_runner::benchmark_runtime_coverage_analyze_json;
+use fallow_engine::programmatic::{
+    ComplexityOptions, DeadCodeOptions, EngineHealthRunner, FeatureFlagsOptions,
+    benchmark_trace_clone_compact_json, benchmark_trace_graph_family_compact_json,
+    run_circular_dependencies, run_feature_flags, run_health_with_runner,
+};
 use fallow_engine::{
     dead_code::DeadCodeAnalysisArtifacts,
-    duplicates::{CloneFingerprintSet, DuplicationReport},
+    duplication::{CloneFingerprintSet, DuplicationReport},
     module_graph::impact_closure_for_changed_paths,
     session::AnalysisSession,
 };
@@ -231,11 +232,11 @@ fn create_trace_clone_project() -> TraceCloneInput {
 
     let session = AnalysisSession::load(&root, None).expect("trace clone session loads");
     let trace_root = session.root().to_path_buf();
-    let mut config = session.config().duplicates.clone();
+    let mut config = session.config().duplication.clone();
     config.min_tokens = 35;
     config.min_lines = 5;
     config.min_occurrences = TRACE_CLONE_FILE_COUNT;
-    let report = session.find_duplicates_with_defaults(&config, None).report;
+    let report = session.find_duplication_with_defaults(&config, None).report;
     let group = report
         .clone_groups
         .iter()
@@ -1262,14 +1263,16 @@ fn create_viz_project() -> CommandInput {
     }
 }
 
+const HEALTH_SECTIONS: ComplexityFlags = ComplexityFlags::COMPLEXITY
+    .with(ComplexityFlags::FILE_SCORES)
+    .with(ComplexityFlags::HOTSPOTS)
+    .with(ComplexityFlags::TARGETS);
+
 fn create_warm_complexity_health_project() -> CommandInput {
     let input = create_health_project();
     let options = ComplexityOptions {
         analysis: analysis_options(&input.root, false),
-        complexity: true,
-        file_scores: true,
-        hotspots: true,
-        targets: true,
+        flags: HEALTH_SECTIONS,
         ..ComplexityOptions::default()
     };
     let _ = run_health_with_runner(&options, &EngineHealthRunner)
@@ -1299,7 +1302,7 @@ fn stable_editor_workspace_repeated_session_analysis(c: &mut Criterion) {
                 |input| {
                     input
                         .session
-                        .analyze_project_with(&input.session.config().duplicates, true)
+                        .analyze_project_with(&input.session.config().duplication, true)
                 },
                 BatchSize::LargeInput,
             );
@@ -1334,10 +1337,7 @@ fn stable_health_complex_service_warm_complexity_hit(c: &mut Criterion) {
                 |input| {
                     let options = ComplexityOptions {
                         analysis: analysis_options(&input.root, false),
-                        complexity: true,
-                        file_scores: true,
-                        hotspots: true,
-                        targets: true,
+                        flags: HEALTH_SECTIONS,
                         ..ComplexityOptions::default()
                     };
                     run_health_with_runner(&options, &EngineHealthRunner)
@@ -1524,10 +1524,10 @@ fn stable_inspect_file_evidence_bundle_json(c: &mut Criterion) {
 fn stable_dead_code_many_exports_json(c: &mut Criterion) {
     let input = create_fix_project();
 
-    let (status, issue_count, rendered_bytes) =
+    let (status, finding_count, rendered_bytes) =
         benchmark_dead_code_json(&input.root, bench_threads());
     assert_eq!(status, std::process::ExitCode::SUCCESS);
-    assert_eq!(issue_count, DEAD_CODE_FINDING_COUNT);
+    assert_eq!(finding_count, DEAD_CODE_FINDING_COUNT);
     assert!(rendered_bytes > 0);
 
     c.bench_function("stable_dead_code_many_exports_json", |bencher| {
@@ -1544,10 +1544,10 @@ fn stable_dead_code_many_exports_json(c: &mut Criterion) {
 fn stable_dead_code_bun_lock_many_packages_json(c: &mut Criterion) {
     let input = create_bun_lock_override_project();
 
-    let (status, issue_count, rendered_bytes) =
+    let (status, finding_count, rendered_bytes) =
         benchmark_dead_code_json(&input.root, bench_threads());
     assert_eq!(status, std::process::ExitCode::SUCCESS);
-    assert_eq!(issue_count, BUN_UNUSED_OVERRIDE_COUNT);
+    assert_eq!(finding_count, BUN_UNUSED_OVERRIDE_COUNT);
     assert!(rendered_bytes > 0);
 
     c.bench_function("stable_dead_code_bun_lock_many_packages_json", |bencher| {

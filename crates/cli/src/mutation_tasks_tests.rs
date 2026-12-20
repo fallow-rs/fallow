@@ -1,8 +1,12 @@
 #![expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
 
 use super::*;
+use crate::mutation_authored_saved::AuthoredDocument;
+use crate::mutation_inspect::{SavedReport, sha256_hex};
 use fallow_mutation::{MutationOptions, SourceKind, instrument};
+use fallow_mutation_runner::mutation_tasks::{covering_test_files, tasks};
 use fallow_output::MutationStaleReason;
+use std::path::Path;
 
 const SOURCE: &str = "export function add(a: number, b: number) {\n  return a + b;\n}\n\nexport function isPositive(n: number) {\n  return n > 0;\n}\n";
 
@@ -41,6 +45,7 @@ fn entry(
 fn report(mutants: &[serde_json::Value], completion: &str) -> SavedReport {
     let value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": completion, "reasons": [] },
         "mutants": mutants,
@@ -151,6 +156,7 @@ fn a_plan_document_and_an_escaping_path_are_refused() {
 
     let escaping: SavedReport = serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{"mutant_id": "m1", "file": "../x.ts", "line": 1, "column": 1,
                      "span": [0, 1], "operator": "x", "status": "survived"}],
     }))
@@ -235,6 +241,7 @@ fn the_markdown_batch_fences_the_code_longer_than_its_backticks() {
     let plus = find(source, ">", ">=");
     let value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{"mutant_id": plus.id.as_str(), "file": "src/math.ts", "line": 1,
                      "column": 1, "span": [plus.span.0, plus.span.1], "operator": "x",
                      "status": "survived"}],
@@ -330,6 +337,7 @@ fn scoped_report(scope: Option<serde_json::Value>) -> SavedReport {
     let plus = find(SOURCE, "+", "-");
     let mut value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": "complete", "reasons": [] },
         "mutants": [
@@ -398,6 +406,7 @@ fn status_entry(file: &str, id: &str, status: &str) -> serde_json::Value {
 fn the_scope_lists_only_files_with_a_run_result() {
     let report: SavedReport = serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": "partial", "reasons": ["mutant-limit"] },
         "scope": { "kind": "all" },
@@ -519,8 +528,8 @@ fn a_surviving_reverted_change_mutant_is_no_task() {
     assert_eq!(batch.summary.survived, 0);
 }
 
-fn authored_spec(replace: &str) -> fallow_api::AuthoredMutantSpec {
-    fallow_api::AuthoredMutantSpec {
+fn authored_spec(replace: &str) -> fallow_mutation_runner::AuthoredMutantSpec {
+    fallow_mutation_runner::AuthoredMutantSpec {
         id: "positive-zero".to_owned(),
         source: "src/math.ts".to_owned(),
         find: "n > 0".to_owned(),
@@ -535,6 +544,7 @@ fn authored_report(status: &str) -> SavedReport {
     let start = u32::try_from(SOURCE.find("n > 0").unwrap()).unwrap();
     let value = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "files": [],
         "authored": {
@@ -544,7 +554,7 @@ fn authored_report(status: &str) -> SavedReport {
                 "author": "reviewer",
                 "intent": "zero counts as positive",
                 "file": "src/math.ts",
-                "patch_sha256": fallow_api::authored_patch_sha256(&authored_spec("n >= 0")),
+                "patch_sha256": fallow_mutation_runner::authored_patch_sha256(&authored_spec("n >= 0")),
                 "source_sha256": sha256_hex(SOURCE.as_bytes()),
                 "status": status,
                 "result": {
@@ -675,6 +685,7 @@ export function check(x: number, limit: number, logger: { debug: (m: string) => 
             .collect();
         serde_json::from_value(serde_json::json!({
             "kind": "mutation",
+            "id_epoch": fallow_output::MUTATION_ID_EPOCH,
             "schema_version": "2",
             "completion": { "status": "complete", "reasons": [] },
             "mutants": items,
@@ -721,6 +732,7 @@ export function check(x: number, limit: number, logger: { debug: (m: string) => 
 fn stale_tasks_preserve_saved_logger_classification_behind_regular_strings() {
     let report: SavedReport = serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "schema_version": "2",
         "completion": { "status": "complete", "reasons": [] },
         "mutants": [
@@ -771,12 +783,13 @@ fn stale_tasks_preserve_saved_logger_classification_behind_regular_strings() {
 
 fn overlay_and_356_report(
     source: &str,
-    overlay_spec: &fallow_api::AuthoredMutantSpec,
-    switch_spec: &fallow_api::AuthoredMutantSpec,
+    overlay_spec: &fallow_mutation_runner::AuthoredMutantSpec,
+    switch_spec: &fallow_mutation_runner::AuthoredMutantSpec,
 ) -> SavedReport {
     let sha = sha256_hex(source.as_bytes());
     serde_json::from_value(serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "authored": {
             "counts": { "total": 2, "detected": 0, "survived": 2, "does_not_apply": 0, "other": 0 },
@@ -786,7 +799,7 @@ fn overlay_and_356_report(
                     "author": "reviewer",
                     "intent": "the retry admits a fourth attempt",
                     "file": "src/math.ts",
-                    "patch_sha256": fallow_api::authored_patch_sha256(overlay_spec),
+                    "patch_sha256": fallow_mutation_runner::authored_patch_sha256(overlay_spec),
                     "source_sha256": sha,
                     "status": "survived",
                     "result": {
@@ -803,7 +816,7 @@ fn overlay_and_356_report(
                     "author": "reviewer",
                     "intent": "zero counts as positive",
                     "file": "src/math.ts",
-                    "patch_sha256": fallow_api::authored_patch_sha256(switch_spec),
+                    "patch_sha256": fallow_mutation_runner::authored_patch_sha256(switch_spec),
                     "source_sha256": sha,
                     "status": "survived",
                     "result": {
@@ -825,7 +838,7 @@ fn an_overlay_authored_survivor_carries_mode_while_a_356_report_omits_it() {
     let source =
         "export const LIMIT = 3;\nexport function isPositive(n: number) {\n  return n > 0;\n}\n";
     let dir = project(source);
-    let overlay_spec = fallow_api::AuthoredMutantSpec {
+    let overlay_spec = fallow_mutation_runner::AuthoredMutantSpec {
         id: "limit-raised".to_owned(),
         source: "src/math.ts".to_owned(),
         find: "export const LIMIT = 3;".to_owned(),

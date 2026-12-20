@@ -1,3 +1,4 @@
+use crate::resolved_run::SessionAdjustmentsFlags;
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
@@ -50,8 +51,8 @@ fn resolve(inputs: &RunInputs) -> ResolvedRun {
 }
 
 const SPLIT_CONFIG: &str = r#"{
-  "production": { "deadCode": true, "health": true, "dupes": false },
-  "duplicates": { "enabled": true }
+  "production": { "deadCode": true, "health": true, "duplication": false },
+  "duplication": { "enabled": true }
 }"#;
 
 #[test]
@@ -82,7 +83,7 @@ fn each_production_mode_gets_its_own_config() {
         ProductionModes {
             dead_code: true,
             health: true,
-            dupes: false,
+            duplication: false,
         }
     );
     let runnable = |analysis| match run.analysis(analysis) {
@@ -90,25 +91,25 @@ fn each_production_mode_gets_its_own_config() {
         AnalysisSlot::Skipped { .. } => panic!("{analysis:?} runs"),
     };
     let dead_code = runnable(PlannedAnalysis::DeadCode);
-    let dupes = runnable(PlannedAnalysis::Duplication);
+    let duplication = runnable(PlannedAnalysis::Duplication);
     let health = runnable(PlannedAnalysis::Health);
     assert_eq!(dead_code.analysis(), PlannedAnalysis::DeadCode);
-    assert!(dead_code.config().production);
-    assert!(!dupes.config().production);
+    assert!(dead_code.config().production());
+    assert!(!duplication.config().production());
     assert!(dead_code.shares_files_with(health));
-    assert!(!dead_code.shares_files_with(dupes));
+    assert!(!dead_code.shares_files_with(duplication));
     assert_eq!(
         run.config().production,
         fallow_config::ProductionConfig::PerAnalysis(fallow_config::PerAnalysisProductionConfig {
             dead_code: true,
             health: true,
-            dupes: false,
+            duplication: false,
             ignore: Vec::new(),
         }),
         "the run keeps the config before the production mode is flattened"
     );
     let session = dead_code.open_session();
-    assert!(session.config().production);
+    assert!(session.config().production());
     assert_eq!(
         session.config_path(),
         Some(root.join(".fallowrc.json").as_path())
@@ -117,20 +118,20 @@ fn each_production_mode_gets_its_own_config() {
 
 #[test]
 fn a_skipped_analysis_has_its_config_key() {
-    let (_dir, root) = project(Some(r#"{ "duplicates": { "enabled": false } }"#));
+    let (_dir, root) = project(Some(r#"{ "duplication": { "enabled": false } }"#));
     let run = resolve(&combined(&root));
     let AnalysisSlot::Skipped { reason } = run.analysis(PlannedAnalysis::Duplication) else {
         panic!("duplication is off");
     };
     assert_eq!(
         reason.value(),
-        &AnalysisSelection::Skipped(SkipReason::Config(ConfigKey::DuplicatesEnabled))
+        &AnalysisSelection::Skipped(SkipReason::Config(ConfigKey::DuplicationEnabled))
     );
     assert_eq!(
         reason.source(),
         &Source::ConfigFile {
             file: root.join(".fallowrc.json"),
-            key: "duplicates.enabled",
+            key: "duplication.enabled",
         }
     );
 }
@@ -141,19 +142,18 @@ fn a_session_adjustment_leaves_the_run_and_other_sessions_unchanged() {
     let run = resolve(&combined(&root));
     let dead_code = runnable(&run, PlannedAnalysis::DeadCode);
     let session = dead_code.open_session_adjusted(SessionAdjustments {
-        show_cascade: true,
-        shared_state: true,
+        flags: SessionAdjustmentsFlags::SHOW_CASCADE.with(SessionAdjustmentsFlags::SHARED_STATE),
         ..Default::default()
     });
-    assert!(session.config().show_cascade);
-    assert!(!dead_code.config().show_cascade);
+    assert!(session.config().show_cascade());
+    assert!(!dead_code.config().show_cascade());
     let plain = dead_code.open_session();
-    assert!(!plain.config().show_cascade);
+    assert!(!plain.config().show_cascade());
     assert_ne!(
         session.config().cache_config_hash,
         plain.config().cache_config_hash
     );
-    assert_eq!(session.config().production, plain.config().production);
+    assert_eq!(session.config().production(), plain.config().production());
     assert_eq!(session.config().threads, plain.config().threads);
 }
 
@@ -162,7 +162,7 @@ fn the_view_names_each_decision_and_no_env_value() {
     let (_dir, root) = project(Some(SPLIT_CONFIG));
     let env = EnvSnapshot::from_pairs(
         &[
-            ("FALLOW_PRODUCTION_DUPES", "true"),
+            ("FALLOW_PRODUCTION_DUPLICATION", "true"),
             ("FALLOW_CHANGED_SINCE", "secret-ref"),
         ],
         Some(&root),
@@ -181,7 +181,7 @@ fn the_view_names_each_decision_and_no_env_value() {
     assert_eq!(view["command"], "combined");
     assert_eq!(
         view["analyses"]["duplication"]["production"]["source"],
-        serde_json::json!({ "kind": "environment", "name": "FALLOW_PRODUCTION_DUPES" })
+        serde_json::json!({ "kind": "environment", "name": "FALLOW_PRODUCTION_DUPLICATION" })
     );
     assert_eq!(
         view["analyses"]["dead_code"]["production"]["source"]["key"],
@@ -197,7 +197,7 @@ fn the_view_names_each_decision_and_no_env_value() {
     assert_eq!(
         view["env"],
         serde_json::json!({
-            "read": ["FALLOW_PRODUCTION_DUPES"],
+            "read": ["FALLOW_PRODUCTION_DUPLICATION"],
             "ignored": ["FALLOW_CHANGED_SINCE"],
         })
     );
@@ -318,14 +318,14 @@ fn the_own_duplication_scope_keeps_the_given_settings() {
     inputs.cache_dir = Some(given(PathBuf::from("given-cache")));
     inputs.include_entry_exports = Some(given(true));
     let run = resolve(&inputs);
-    let dupes = runnable(&run, PlannedAnalysis::Duplication);
-    assert_eq!(dupes.config().max_file_size_bytes, Some(MB));
+    let duplication = runnable(&run, PlannedAnalysis::Duplication);
+    assert_eq!(duplication.config().max_file_size_bytes, Some(MB));
     let own = own_duplication_config(&run);
-    assert!(!own.production);
+    assert!(!own.production());
     assert_eq!(own.max_file_size_bytes, Some(MB));
     assert_eq!(own.cache_dir, root.join("given-cache"));
-    assert!(own.include_entry_exports);
-    assert_eq!(own.cache_dir, dupes.config().cache_dir);
+    assert!(own.include_entry_exports());
+    assert_eq!(own.cache_dir, duplication.config().cache_dir);
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn the_own_duplication_scope_reads_the_environment() {
 
 /// A split production config with a package baseline.
 const BASELINE_CONFIG: &str = r#"{
-  "production": { "deadCode": true, "health": true, "dupes": false },
+  "production": { "deadCode": true, "health": true, "duplication": false },
   "workspaces": { "changedSince": { "packages/web": "main" } }
 }"#;
 
@@ -391,6 +391,25 @@ fn a_given_package_baselines_wins_over_the_environment() {
             .workspace_changed_since
             .is_empty()
     );
+}
+
+#[test]
+fn a_run_sees_a_checkout_created_after_a_failed_run() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let checkout = dunce::canonicalize(dir.path()).expect("canonical root");
+    let root = checkout.join("app");
+    std::fs::create_dir(&root).expect("app dir");
+    std::fs::write(root.join("package.json"), r#"{"name":"app"}"#).expect("package.json");
+    std::fs::write(checkout.join("CODEOWNERS"), "* @team\n").expect("CODEOWNERS");
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"codeowners":"../CODEOWNERS"}"#,
+    )
+    .expect("config");
+
+    resolve_run(&combined(&root)).expect_err("the path leaves the project");
+    std::fs::create_dir(checkout.join(".git")).expect("git marker");
+    resolve_run(&combined(&root)).expect("the path is inside the checkout");
 }
 
 #[test]
@@ -460,10 +479,10 @@ fn a_rule_adjustment_opens_a_session_after_the_workspace_discovery() {
         panic!("dead code runs");
     };
     let session = dead_code.open_session_adjusted(SessionAdjustments {
-        show_cascade: true,
+        flags: SessionAdjustmentsFlags::SHOW_CASCADE,
         ..Default::default()
     });
-    assert!(session.config().show_cascade);
+    assert!(session.config().show_cascade());
     assert!(
         session
             .config()
@@ -472,9 +491,43 @@ fn a_rule_adjustment_opens_a_session_after_the_workspace_discovery() {
     );
 }
 
+#[test]
+fn api_type_aware_inputs_override_the_environment_and_config_independently() {
+    use fallow_config::TypeAwareRequire;
+    let (_dir, root) = project(Some(
+        r#"{"typeAware":{"enabled":false,"projects":["config.json"],"require":"best-effort"}}"#,
+    ));
+    let mut inputs = RunInputs::new(
+        Surface::Api,
+        EnvSnapshot::from_pairs(
+            &[
+                ("FALLOW_TYPE_AWARE", "1"),
+                ("FALLOW_TYPE_AWARE_PROJECTS", "env.json"),
+                ("FALLOW_TYPE_AWARE_REQUIRE", "complete"),
+            ],
+            Some(&root),
+        ),
+        CommandKind::DeadCode,
+        SelectionInput::Single(PlannedAnalysis::DeadCode),
+    );
+    let run = resolve(&inputs);
+    let env = run.type_aware().unwrap();
+    assert!(env.enabled.value());
+    assert_eq!(env.projects.value(), &[PathBuf::from("env.json")]);
+    assert_eq!(*env.require.value(), TypeAwareRequire::Complete);
+    inputs.type_aware.enabled = Some(given(false));
+    inputs.type_aware.projects = Some(given(vec![PathBuf::from("api.json")]));
+    inputs.type_aware.require = Some(given(TypeAwareRequire::BestEffort));
+    let run = resolve(&inputs);
+    let api = run.type_aware().unwrap();
+    assert!(!api.enabled.value());
+    assert_eq!(api.projects.value(), &[PathBuf::from("api.json")]);
+    assert_eq!(*api.require.value(), TypeAwareRequire::BestEffort);
+}
+
 /// The run resolves with a type-aware value that it cannot use, and returns
-/// the error only to a reader of the type-aware settings. The language server
-/// reads no type-aware variable.
+/// the error only to a reader of the type-aware settings. Duplication and the
+/// language server read no type-aware variable.
 #[test]
 fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
     let (_dir, root) = project(Some(r#"{ "typeAware": { "enabled": true } }"#));
@@ -482,8 +535,8 @@ fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
     let inputs = RunInputs::new(
         Surface::Cli,
         env.clone(),
-        CommandKind::Dupes,
-        SelectionInput::Single(PlannedAnalysis::Duplication),
+        CommandKind::DeadCode,
+        SelectionInput::Single(PlannedAnalysis::DeadCode),
     );
     let run = resolve(&inputs);
     assert!(matches!(
@@ -494,21 +547,45 @@ fn an_unknown_type_aware_value_fails_only_the_type_aware_reader() {
             ..
         })
     ));
-    let lsp = RunInputs::new(
-        Surface::Lsp,
-        env,
-        CommandKind::Editor,
-        SelectionInput::Single(PlannedAnalysis::DeadCode),
-    );
-    let settings = resolve(&lsp).type_aware().cloned().expect("settings");
-    assert!(settings.enabled.value());
-    assert!(matches!(
-        settings.enabled.source(),
-        Source::ConfigFile {
-            key: "typeAware.enabled",
-            ..
-        }
-    ));
+    for (surface, command, analysis) in [
+        (Surface::Lsp, CommandKind::Editor, PlannedAnalysis::DeadCode),
+        (
+            Surface::Cli,
+            CommandKind::Duplication,
+            PlannedAnalysis::Duplication,
+        ),
+        (
+            Surface::Mcp,
+            CommandKind::Duplication,
+            PlannedAnalysis::Duplication,
+        ),
+        (
+            Surface::Node,
+            CommandKind::Duplication,
+            PlannedAnalysis::Duplication,
+        ),
+    ] {
+        let inputs = RunInputs::new(
+            surface,
+            env.clone(),
+            command,
+            SelectionInput::Single(analysis),
+        );
+        let run = resolve(&inputs);
+        let settings = run.type_aware().expect("settings");
+        assert!(
+            run.env_ignored()
+                .contains(&fallow_config::EnvVar::TypeAware)
+        );
+        assert!(settings.enabled.value());
+        assert!(matches!(
+            settings.enabled.source(),
+            Source::ConfigFile {
+                key: "typeAware.enabled",
+                ..
+            }
+        ));
+    }
 }
 
 /// Whether `files` lists the source file `name` under `src/`.
@@ -535,7 +612,7 @@ fn a_session_in_the_same_production_mode_takes_over_the_walk() {
 
     let session = runnable(&run, PlannedAnalysis::DeadCode).open_session_adjusted_with_walk(
         SessionAdjustments {
-            show_cascade: true,
+            flags: SessionAdjustmentsFlags::SHOW_CASCADE,
             ..Default::default()
         },
         walked,
@@ -557,7 +634,7 @@ fn a_session_in_another_production_mode_walks_the_files_itself() {
 
     let session = runnable(&run, PlannedAnalysis::DeadCode).open_session_adjusted_with_walk(
         SessionAdjustments {
-            show_cascade: true,
+            flags: SessionAdjustmentsFlags::SHOW_CASCADE,
             ..Default::default()
         },
         walked,

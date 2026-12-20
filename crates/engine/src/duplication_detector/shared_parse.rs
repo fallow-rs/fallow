@@ -2,7 +2,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -14,10 +14,10 @@ use super::tokenize::{
     tokenize_file_with_options, tokenize_js_ts_program, tokenize_js_ts_program_without_source,
 };
 use super::{
-    DuplicatesConfig, IgnoreSet, TokenizeOutcome, TokenizedFile, build_ignore_set, stale_markers,
+    DuplicationConfig, IgnoreSet, TokenizeOutcome, TokenizedFile, build_ignore_set, stale_markers,
     token_cache_entry, without_byte_order_mark,
 };
-use crate::suppress::{self, IssueKind};
+use crate::suppress::{self, Rule};
 
 /// Number of hash-map shards used by [`SharedParseTokens`] to avoid global
 /// mutex contention across parallel parser threads.
@@ -27,6 +27,18 @@ const SHARED_PARSE_SHARDS: usize = 16;
 pub(super) enum SharedParseEntry {
     /// Complete token data, hashes, source text, and suppressions.
     Full(Box<TokenCacheEntry>),
+    /// Uncached exact-clone file without suppression markers: keeps hashes,
+    /// compact exact token data, invocation spans, line count, and a content
+    /// digest of the first read, omitting full source text, token strings, and
+    /// function spans.
+    Compact {
+        hashed_tokens: Vec<HashedToken>,
+        exact: super::token_stream::ExactTokens,
+        atomic_invocation_spans: Vec<oxc_span::Span>,
+        literal_argument_spans: Vec<oxc_span::Span>,
+        line_count: usize,
+        source_digest: super::SourceDigest,
+    },
     /// Non-focus file without suppression markers: keeps only hashed tokens
     /// and line count until shingle prefiltering selects the file as a clone
     /// candidate.
@@ -80,7 +92,8 @@ fn shard_index(path: &Path) -> usize {
 /// before clone detection.
 pub struct SharedParseTokens {
     root: PathBuf,
-    ignores: Option<IgnoreSet>,
+    ignore_config: DuplicationConfig,
+    ignores: OnceLock<Option<IgnoreSet>>,
     normalization: NormalizationPlan,
     type_stripping: TypeStripping,
     skip_imports: bool,
@@ -89,8 +102,51 @@ pub struct SharedParseTokens {
     /// `hashed_tokens` and `line_count` and hydrate full tokens only if
     /// shingle prefiltering keeps them.
     focused: Option<FocusedDeferral>,
+    /// When set, uncached exact-clone runs without identifier consistency
+    /// compact files without suppression markers during parse and drop files
+    /// shorter than this token threshold.
+    compact_min_tokens: Option<usize>,
     /// The tokens of each file, sharded by path hash.
     entries: [Mutex<FxHashMap<PathBuf, SharedParseEntry>>; SHARED_PARSE_SHARDS],
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static IGNORE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The detector can use different ignore patterns with the same tokens.
+pub(super) fn detection_ignores<'a>(
+    config: &DuplicationConfig,
+    shared: Option<&'a SharedParseTokens>,
+    local: &'a OnceLock<Option<IgnoreSet>>,
+) -> Option<&'a IgnoreSet> {
+    let slot = shared
+        .filter(|store| {
+            store.ignore_config.ignore_defaults == config.ignore_defaults
+                && store.ignore_config.ignore == config.ignore
+                && store.ignore_config.tests == config.tests
+        })
+        .map_or(local, |store| &store.ignores);
+    ignore_set(config, slot)
+}
+
+/// Only the built-in patterns stay the same across projects.
+fn ignore_set<'a>(
+    config: &DuplicationConfig,
+    local: &'a OnceLock<Option<IgnoreSet>>,
+) -> Option<&'a IgnoreSet> {
+    static DEFAULTS: OnceLock<Option<IgnoreSet>> = OnceLock::new();
+    let slot = if config.ignore_defaults
+        && config.tests.ignore
+        && config.tests.patterns.is_empty()
+        && config.ignore.is_empty()
+    {
+        &DEFAULTS
+    } else {
+        local
+    };
+    slot.get_or_init(|| build_ignore_set(config)).as_ref()
 }
 
 impl SharedParseTokens {
@@ -99,8 +155,23 @@ impl SharedParseTokens {
     /// Make the store before the parse starts. The token cache records the
     /// time of this call as the time before the source reads.
     #[must_use]
-    pub fn new(root: &Path, config: &DuplicatesConfig) -> Self {
-        Self::new_inner(root, config, None)
+    pub fn new(root: &Path, config: &DuplicationConfig) -> Self {
+        Self::new_inner(root, config, None, None)
+    }
+
+    /// An empty store for an uncached exact-clone analysis that compacts
+    /// files without suppression markers directly during parse.
+    #[must_use]
+    pub fn new_compact(root: &Path, config: &DuplicationConfig) -> Self {
+        let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
+            config.mode,
+            &config.normalization,
+        ));
+        let compact_min_tokens = (!config.near
+            && super::consistency_scope_for_plan(normalization)
+                == super::ConsistencyScope::Disabled)
+            .then_some(config.min_tokens);
+        Self::new_inner(root, config, None, compact_min_tokens)
     }
 
     /// An empty store for an uncached focused exact-clone analysis.
@@ -111,25 +182,38 @@ impl SharedParseTokens {
     #[must_use]
     pub fn new_focused(
         root: &Path,
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
         focus_files: &FxHashSet<PathBuf>,
     ) -> Self {
         let focused = (!config.near).then(|| FocusedDeferral::new(focus_files, config.min_tokens));
-        Self::new_inner(root, config, focused)
+        Self::new_inner(root, config, focused, None)
     }
 
-    fn new_inner(root: &Path, config: &DuplicatesConfig, focused: Option<FocusedDeferral>) -> Self {
+    fn new_inner(
+        root: &Path,
+        config: &DuplicationConfig,
+        focused: Option<FocusedDeferral>,
+        compact_min_tokens: Option<usize>,
+    ) -> Self {
         Self {
             root: root.to_path_buf(),
-            ignores: build_ignore_set(config),
+            // A full cache hit supplies no programs. Defer the globs until the first path check.
+            ignore_config: DuplicationConfig {
+                ignore_defaults: config.ignore_defaults,
+                ignore: config.ignore.clone(),
+                tests: config.tests.clone(),
+                ..DuplicationConfig::default()
+            },
+            ignores: OnceLock::new(),
             normalization: NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
                 config.mode,
                 &config.normalization,
             )),
-            type_stripping: TypeStripping::from_cross_language(config.cross_language),
+            type_stripping: TypeStripping::for_config(config),
             skip_imports: config.ignore_imports,
             read_started_ns: fallow_types::source_fingerprint::now_ns(),
             focused,
+            compact_min_tokens,
             entries: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
         }
     }
@@ -137,7 +221,7 @@ impl SharedParseTokens {
     /// Whether the store can serve a duplication analysis with `config`.
     pub(super) fn serves(
         &self,
-        config: &DuplicatesConfig,
+        config: &DuplicationConfig,
         has_cache: bool,
         has_focus: bool,
     ) -> bool {
@@ -146,7 +230,7 @@ impl SharedParseTokens {
             &config.normalization,
         ));
         if normalization != self.normalization
-            || TypeStripping::from_cross_language(config.cross_language) != self.type_stripping
+            || TypeStripping::for_config(config) != self.type_stripping
             || config.ignore_imports != self.skip_imports
         {
             return false;
@@ -156,6 +240,13 @@ impl SharedParseTokens {
                 && has_focus
                 && !config.near
                 && config.min_tokens == focused.min_tokens;
+        }
+        if let Some(min_tokens) = self.compact_min_tokens {
+            return !has_cache
+                && !config.near
+                && config.min_tokens == min_tokens
+                && super::consistency_scope_for_plan(normalization)
+                    == super::ConsistencyScope::Disabled;
         }
         true
     }
@@ -181,7 +272,7 @@ impl SharedParseTokens {
     /// The analysis checks the pattern and the symlinks again, so a file that
     /// this check keeps only costs the tokenization.
     fn ignored(&self, path: &Path) -> bool {
-        let Some(ignores) = &self.ignores else {
+        let Some(ignores) = ignore_set(&self.ignore_config, &self.ignores) else {
             return false;
         };
         let relative = path.strip_prefix(&self.root).unwrap_or(path);
@@ -226,6 +317,32 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
             self.insert(program.path.to_path_buf(), entry);
             return;
         }
+        if let Some(min_tokens) = self.compact_min_tokens
+            && !program.source.contains("fallow-")
+        {
+            let file_tokens = tokenize_js_ts_program_without_source(
+                &parsed,
+                self.type_stripping,
+                self.skip_imports,
+            );
+            let entry = if file_tokens.tokens.is_empty() || file_tokens.tokens.len() < min_tokens {
+                SharedParseEntry::TooSmall
+            } else {
+                let hashed_tokens =
+                    normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
+                let exact = file_tokens.tokens.into_exact();
+                SharedParseEntry::Compact {
+                    hashed_tokens,
+                    exact,
+                    atomic_invocation_spans: file_tokens.atomic_invocation_spans,
+                    literal_argument_spans: file_tokens.literal_argument_spans,
+                    line_count: file_tokens.line_count,
+                    source_digest: super::SourceDigest::of(program.source),
+                }
+            };
+            self.insert(program.path.to_path_buf(), entry);
+            return;
+        }
         let file_tokens = tokenize_js_ts_program(&parsed, self.type_stripping, self.skip_imports);
         let entry = token_cache_entry(program.source, file_tokens, self.normalization);
         self.insert(
@@ -247,10 +364,15 @@ pub(super) fn tokenized_file_from_entry(
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < min_tokens {
         let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty())
-            .then(|| TokenizeOutcome::TooSmall(path.to_path_buf(), markers));
+        return (!markers.is_empty() || !range_problems.is_empty()).then(|| {
+            TokenizeOutcome::TooSmall(super::SmallFileMarkers {
+                path: path.to_path_buf(),
+                suppressions: markers,
+                range_problems,
+            })
+        });
     }
-    let file_suppressed = suppress::is_file_suppressed(&suppressions, IssueKind::CodeDuplication);
+    let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
         path: path.to_path_buf(),
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
@@ -261,6 +383,7 @@ pub(super) fn tokenized_file_from_entry(
         range_problems,
         file_suppressed,
         detail: super::TokenDetail::Full,
+        source_digest: None,
     })))
 }
 
@@ -273,6 +396,37 @@ pub(super) fn tokenized_file_from_shared(
 ) -> Option<TokenizeOutcome> {
     match entry {
         SharedParseEntry::TooSmall => None,
+        SharedParseEntry::Compact {
+            hashed_tokens,
+            exact,
+            atomic_invocation_spans,
+            literal_argument_spans,
+            line_count,
+            source_digest,
+        } => {
+            if hashed_tokens.len() < min_tokens {
+                return None;
+            }
+            Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
+                path: path.to_path_buf(),
+                hashed_tokens,
+                file_tokens: FileTokens {
+                    tokens: TokenStream::default(),
+                    function_spans: Vec::new(),
+                    atomic_invocation_spans,
+                    literal_argument_spans,
+                    source: String::new(),
+                    line_count,
+                },
+                metadata,
+                cache_hit: false,
+                suppressions: Vec::new(),
+                range_problems: Vec::new(),
+                file_suppressed: false,
+                detail: super::TokenDetail::Exact(exact),
+                source_digest: Some(source_digest),
+            })))
+        }
         SharedParseEntry::Deferred {
             hashed_tokens,
             line_count,
@@ -297,6 +451,7 @@ pub(super) fn tokenized_file_from_shared(
                 range_problems: Vec::new(),
                 file_suppressed: false,
                 detail: super::TokenDetail::Deferred,
+                source_digest: None,
             })))
         }
         SharedParseEntry::Full(entry) => {
@@ -461,12 +616,12 @@ mod tests {
     #[test]
     fn the_shared_parse_gives_the_tokens_of_the_duplication_tokenizer() {
         for config in [
-            DuplicatesConfig::default(),
-            DuplicatesConfig {
+            DuplicationConfig::default(),
+            DuplicationConfig {
                 cross_language: true,
                 ignore_imports: false,
-                mode: fallow_config::DetectionMode::Semantic,
-                ..DuplicatesConfig::default()
+                mode: fallow_config::DetectionMode::Loose,
+                ..DuplicationConfig::default()
             },
         ] {
             let dir = tempfile::tempdir().expect("temp dir");
@@ -516,7 +671,9 @@ mod tests {
                 ("src/card.ts", "export const value = 1;\n"),
             ],
         );
-        let store = SharedParseTokens::new(dir.path(), &DuplicatesConfig::default());
+        let mut config = DuplicationConfig::default();
+        config.tests.ignore = true;
+        let store = SharedParseTokens::new(dir.path(), &config);
         parse_observed(&files, &store);
         assert!(
             store.take(&files[0].path).is_none(),
@@ -533,13 +690,40 @@ mod tests {
     }
 
     #[test]
+    fn shared_parse_compiles_custom_ignores_only_on_first_use() {
+        use super::super::detect_duplication_sharing_parse;
+
+        let root = Path::new("/project");
+        let config = DuplicationConfig {
+            ignore: vec!["**/generated/**".into()],
+            ..DuplicationConfig::default()
+        };
+        let before = IGNORE_BUILDS.get();
+        let store = SharedParseTokens::new_compact(root, &config);
+        assert_eq!(IGNORE_BUILDS.get(), before);
+        assert!(store.ignored(&root.join("generated/a.ts")));
+        assert!(!store.ignored(&root.join("src/a.ts")));
+        let detect = |config: &DuplicationConfig| {
+            detect_duplication_sharing_parse(root, &[], config, None, None, Some(&store));
+        };
+        detect(&config);
+        assert_eq!(IGNORE_BUILDS.get(), before + 1);
+
+        detect(&DuplicationConfig {
+            ignore: vec!["**/vendor/**".into()],
+            ..config
+        });
+        assert_eq!(IGNORE_BUILDS.get(), before + 2);
+    }
+
+    #[test]
     fn a_store_serves_only_its_own_token_settings() {
-        let config = DuplicatesConfig::default();
+        let config = DuplicationConfig::default();
         let store = SharedParseTokens::new(Path::new("/project"), &config);
         assert!(store.serves(&config, false, false));
         assert!(store.serves(&config, true, true));
         assert!(!store.serves(
-            &DuplicatesConfig {
+            &DuplicationConfig {
                 cross_language: !config.cross_language,
                 ..config.clone()
             },
@@ -547,7 +731,7 @@ mod tests {
             false,
         ));
         assert!(!store.serves(
-            &DuplicatesConfig {
+            &DuplicationConfig {
                 ignore_imports: !config.ignore_imports,
                 ..config.clone()
             },
@@ -555,8 +739,8 @@ mod tests {
             false,
         ));
         assert!(!store.serves(
-            &DuplicatesConfig {
-                mode: fallow_config::DetectionMode::Semantic,
+            &DuplicationConfig {
+                mode: fallow_config::DetectionMode::Loose,
                 ..config
             },
             false,
@@ -566,11 +750,11 @@ mod tests {
 
     #[test]
     fn focused_store_serves_only_compatible_uncached_exact_runs() {
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             min_tokens: 15,
             min_lines: 3,
             min_corpus_size_for_shingle_filter: 2,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut focus = FxHashSet::default();
         focus.insert(PathBuf::from("/project/focus.ts"));
@@ -580,7 +764,7 @@ mod tests {
         assert!(!store.serves(&config, true, true));
         assert!(!store.serves(&config, false, false));
         assert!(!store.serves(
-            &DuplicatesConfig {
+            &DuplicationConfig {
                 near: true,
                 ..config.clone()
             },
@@ -588,7 +772,7 @@ mod tests {
             true,
         ));
         assert!(!store.serves(
-            &DuplicatesConfig {
+            &DuplicationConfig {
                 min_tokens: config.min_tokens + 1,
                 ..config
             },
@@ -626,11 +810,11 @@ export function computeSummary(items: number[], offset: number): number {
                 ),
             ],
         );
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             min_tokens: 15,
             min_lines: 3,
             min_corpus_size_for_shingle_filter: 2,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut focus = FxHashSet::default();
         focus.insert(files[0].path.clone());
@@ -657,7 +841,7 @@ export function computeSummary(items: number[], offset: number): number {
         ));
 
         let delta_slot = super::super::AuditDupeDeltaSlot::default();
-        let focused_report = super::super::detect_duplicates_sharing_parse_with_delta(
+        let focused_report = super::super::detect_duplication_sharing_parse_with_delta(
             &super::super::SharedParseDuplicateInput {
                 root: dir.path(),
                 files: &files,
@@ -666,10 +850,11 @@ export function computeSummary(items: number[], offset: number): number {
                 cache_root: None,
                 shared_parse: Some(&store),
                 delta_slot: Some(&delta_slot),
+                discovered_symlinks: None,
             },
         );
         let baseline_report =
-            super::super::detect_duplicates(dir.path(), &files, &config, Some(&focus), None);
+            super::super::detect_duplication(dir.path(), &files, &config, Some(&focus), None);
         assert_eq!(
             serde_json::to_value(&focused_report.report).expect("focused json"),
             serde_json::to_value(&baseline_report.report).expect("baseline json"),
@@ -724,11 +909,11 @@ export function computeSummaryVariant(items: number[], offset: number): number {
             dir.path(),
             &[("focus.ts", focus_body), ("partner.ts", near_partner)],
         );
-        let head_config = DuplicatesConfig {
+        let head_config = DuplicationConfig {
             min_tokens: 15,
             min_lines: 3,
             min_corpus_size_for_shingle_filter: 2,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut focus = FxHashSet::default();
         focus.insert(files[0].path.clone());
@@ -736,7 +921,7 @@ export function computeSummaryVariant(items: number[], offset: number): number {
         parse_observed(&files, &store);
 
         let delta_slot = super::super::AuditDupeDeltaSlot::default();
-        let _ = super::super::detect_duplicates_sharing_parse_with_delta(
+        let _ = super::super::detect_duplication_sharing_parse_with_delta(
             &super::super::SharedParseDuplicateInput {
                 root: dir.path(),
                 files: &files,
@@ -745,6 +930,7 @@ export function computeSummaryVariant(items: number[], offset: number): number {
                 cache_root: None,
                 shared_parse: Some(&store),
                 delta_slot: Some(&delta_slot),
+                discovered_symlinks: None,
             },
         );
         let delta_state = delta_slot
@@ -752,7 +938,7 @@ export function computeSummaryVariant(items: number[], offset: number): number {
             .expect("delta lock")
             .expect("captured delta");
 
-        let near_config = DuplicatesConfig {
+        let near_config = DuplicationConfig {
             near: true,
             ..head_config
         };
@@ -766,7 +952,7 @@ export function computeSummaryVariant(items: number[], offset: number): number {
             &base_sources,
         );
         let baseline =
-            super::super::detect_duplicates(dir.path(), &files, &near_config, Some(&focus), None);
+            super::super::detect_duplication(dir.path(), &files, &near_config, Some(&focus), None);
         assert_eq!(
             serde_json::to_value(&replay.report).expect("replay json"),
             serde_json::to_value(&baseline.report).expect("baseline json"),
@@ -800,19 +986,19 @@ export function computeSummary(items: number[], offset: number): number {
                 ("partner.ts", shared_body),
             ],
         );
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             min_tokens: 15,
             min_lines: 3,
             min_corpus_size_for_shingle_filter: 2,
             check_stale_markers: true,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut focus = FxHashSet::default();
         focus.insert(files[0].path.clone());
         let store = SharedParseTokens::new_focused(dir.path(), &config, &focus);
         parse_observed(&files, &store);
 
-        let focused_report = super::super::detect_duplicates_sharing_parse(
+        let focused_report = super::super::detect_duplication_sharing_parse(
             dir.path(),
             &files,
             &config,
@@ -821,7 +1007,7 @@ export function computeSummary(items: number[], offset: number): number {
             Some(&store),
         );
         let baseline_report =
-            super::super::detect_duplicates(dir.path(), &files, &config, Some(&focus), None);
+            super::super::detect_duplication(dir.path(), &files, &config, Some(&focus), None);
         assert!(focused_report.report.stale_suppressions.is_empty());
         assert_eq!(
             serde_json::to_value(&focused_report.report).expect("focused json"),

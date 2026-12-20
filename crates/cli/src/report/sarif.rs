@@ -8,10 +8,10 @@ use fallow_config::RulesConfig;
 #[cfg(test)]
 use fallow_config::Severity;
 use fallow_output::{
-    SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document, build_sarif_result,
-    build_sarif_rule,
+    SarifDocument, SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document,
+    build_sarif_result, build_sarif_rule,
 };
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::{AnalysisResults, SecurityFinding};
 
 use super::emit_json;
@@ -43,7 +43,18 @@ pub fn api_sarif_document(
     root: &Path,
     rules: &RulesConfig,
 ) -> serde_json::Value {
-    fallow_api::build_sarif(results, root, rules, &sarif_rule)
+    dead_code_sarif_document(results, root, rules).to_value()
+}
+
+/// The dead-code SARIF document, with the rule definitions of the explain
+/// module.
+#[must_use]
+pub fn dead_code_sarif_document<'a>(
+    results: &'a AnalysisResults,
+    root: &'a Path,
+    rules: &'a RulesConfig,
+) -> SarifDocument<'a> {
+    fallow_output::dead_code_sarif_document(results, root, rules, &sarif_rule)
 }
 
 /// The duplication input of a multi-run SARIF document, with the rule
@@ -378,15 +389,18 @@ fn envelope_sarif_document_with_context(
         annotate_saved_sarif_grouping(&mut sarif, kind, resolver);
         return sarif;
     }
-    if kind == EnvelopeKind::Dupes
+    if kind == EnvelopeKind::Duplication
         && let Ok(report) = DuplicationReport::deserialize(envelope)
     {
         let sarif = resolver.map_or_else(
-            || fallow_api::build_duplication_sarif(&report, root, &sarif_rule),
+            || fallow_output::build_duplication_sarif(&report, root, &sarif_rule),
             |resolver| {
-                fallow_api::build_grouped_duplication_sarif(&report, root, &sarif_rule, |group| {
-                    super::dupes_grouping::largest_owner(group, root, resolver)
-                })
+                fallow_output::build_grouped_duplication_sarif(
+                    &report,
+                    root,
+                    &sarif_rule,
+                    |group| super::duplication_grouping::largest_owner(group, root, resolver),
+                )
             },
         );
         return sarif;
@@ -448,11 +462,11 @@ fn annotation_sarif_document(
     let mut sources = fallow_output::SarifSourceSnippetCache::with_root(root);
 
     for annotation in annotations {
-        let rule_id = native_rule_id(&annotation.title);
+        let rule_id = annotation.rule_id;
         let fallback_level = annotation_level(annotation.level);
-        let level = if is_dead_code_rule_id(&rule_id) {
+        let level = if is_dead_code_rule_id(rule_id) {
             rules
-                .get(&rule_id)
+                .get(rule_id)
                 .and_then(|rule| {
                     rule.pointer("/defaultConfiguration/level")
                         .and_then(serde_json::Value::as_str)
@@ -463,8 +477,8 @@ fn annotation_sarif_document(
         }
         .to_string();
         rules
-            .entry(rule_id.clone())
-            .or_insert_with(|| sarif_rule(&rule_id, &annotation.title, &level));
+            .entry(rule_id.to_owned())
+            .or_insert_with(|| sarif_rule(rule_id, &annotation.title, &level));
 
         let uri = options.rebase.apply(&annotation.path);
         let region = annotation.line.map(|line| {
@@ -474,7 +488,7 @@ fn annotation_sarif_document(
         });
         let message = format!("{}: {}", annotation.title, annotation.message);
         let mut result = build_sarif_result(SarifResultInput {
-            rule_id: &rule_id,
+            rule_id,
             level: &level,
             message: &message,
             uri: &uri,
@@ -560,8 +574,8 @@ fn saved_audit_sarif(
         .ok()
         .flatten();
     let clone_grades = audit_clone_sarif_grades_of(envelope);
-    Some(fallow_api::build_audit_sarif(
-        fallow_api::AuditSarifOutputInput {
+    Some(fallow_output::audit_output::build_audit_sarif(
+        fallow_output::audit_output::AuditSarifOutputInput {
             dead_code: dead_code.as_ref(),
             duplication: duplication
                 .as_ref()
@@ -582,47 +596,36 @@ fn saved_combined_sarif(
 ) -> Option<serde_json::Value> {
     let rules = saved_report_rules(root, report_config);
     let dead_code = parse_optional_section::<AnalysisResults>(envelope, "/check").ok()?;
-    let duplication = parse_optional_section::<DuplicationReport>(envelope, "/dupes").ok()?;
+    let duplication = parse_optional_section::<DuplicationReport>(envelope, "/duplication").ok()?;
     let health = match envelope.pointer("/health") {
         Some(value) => Some(fallow_output::health_report_from_saved_value(value)?),
         None => None,
     };
 
-    let mut runs = Vec::new();
-    if let Some(results) = dead_code {
-        let mut sarif = api_sarif_document(&results, root, &rules);
+    let mut combined = SarifDocument::without_runs();
+    if let Some(results) = &dead_code {
+        let mut sarif = dead_code_sarif_document(results, root, &rules);
         if let Some(type_aware) = envelope_type_aware(envelope) {
-            annotate_type_aware_sarif_value(&mut sarif, type_aware);
+            annotate_type_aware_sarif_value(sarif.envelope_mut(), type_aware);
         }
         annotate_config_pattern_sarif(
-            &mut sarif,
+            sarif.envelope_mut(),
             &super::config_pattern_text::envelope_diagnostics(envelope),
         );
-        fallow_output::extend_sarif_runs_with_category(
-            &mut runs,
-            &sarif,
-            fallow_output::SARIF_CATEGORY_DEAD_CODE,
-        );
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DEAD_CODE);
     }
-    if let Some(report) = duplication {
-        fallow_output::extend_sarif_runs_with_duplication(
-            &mut runs,
-            api_duplication_sarif_input(&report, root),
-            fallow_output::SARIF_CATEGORY_DUPES,
-        );
+    if let Some(sarif) = duplication.as_ref().and_then(|report| {
+        fallow_output::duplication_run_sarif_document(api_duplication_sarif_input(report, root))
+    }) {
+        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
     }
-    if let Some(report) = health {
-        fallow_output::extend_sarif_runs_with_category(
-            &mut runs,
-            &api_health_sarif_document(&report, root),
+    if let Some(report) = &health {
+        combined.append_runs(
+            health_sarif_document(report, root),
             fallow_output::SARIF_CATEGORY_HEALTH,
         );
     }
-    Some(serde_json::json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": runs,
-    }))
+    Some(combined.to_value())
 }
 
 fn parse_optional_section<T: serde::de::DeserializeOwned>(
@@ -644,28 +647,24 @@ fn annotate_saved_sarif_grouping(
         return;
     };
     let property = match kind {
-        EnvelopeKind::Health | EnvelopeKind::Dupes => "group",
+        EnvelopeKind::Health | EnvelopeKind::Duplication => "group",
         _ => "owner",
     };
-    fallow_api::annotate_sarif_results(sarif, property, |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
-        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
-    });
+    fallow_output::annotate_sarif_results(sarif, property, owner_of_uri(resolver));
 }
 
 pub(super) fn envelope_rule_level_with_config(
     kind: EnvelopeKind,
-    title: &str,
+    rule_id: &str,
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<String> {
-    let rule_id = native_rule_id(title);
     envelope_sarif_base_with_config(kind, root, report_config)
         .pointer("/runs/0/tool/driver/rules")
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .find(|rule| rule.get("id").and_then(serde_json::Value::as_str) == Some(rule_id.as_str()))
+        .find(|rule| rule.get("id").and_then(serde_json::Value::as_str) == Some(rule_id))
         .and_then(|rule| {
             rule.pointer("/defaultConfiguration/level")
                 .and_then(serde_json::Value::as_str)
@@ -708,9 +707,10 @@ pub fn note_saved_severity_fallback(
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => Some(envelope),
         EnvelopeKind::Audit => envelope.get("dead_code"),
         EnvelopeKind::Combined => envelope.get("check"),
-        EnvelopeKind::Dupes | EnvelopeKind::Health | EnvelopeKind::Security | EnvelopeKind::Fix => {
-            None
-        }
+        EnvelopeKind::Duplication
+        | EnvelopeKind::Health
+        | EnvelopeKind::Security
+        | EnvelopeKind::Fix => None,
     };
     let Some(results) = section.and_then(|value| AnalysisResults::deserialize(value).ok()) else {
         return;
@@ -750,8 +750,8 @@ fn envelope_sarif_base_with_config(
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             api_sarif_document(&AnalysisResults::default(), root, &rules)
         }
-        EnvelopeKind::Dupes => {
-            fallow_api::build_duplication_sarif(&DuplicationReport::default(), root, &sarif_rule)
+        EnvelopeKind::Duplication => {
+            fallow_output::build_duplication_sarif(&DuplicationReport::default(), root, &sarif_rule)
         }
         EnvelopeKind::Health => {
             api_health_sarif_document(&fallow_output::HealthReport::default(), root)
@@ -760,7 +760,7 @@ fn envelope_sarif_base_with_config(
             let mut document = api_sarif_document(&AnalysisResults::default(), root, &rules);
             merge_sarif_rules(
                 &mut document,
-                &fallow_api::build_duplication_sarif(
+                &fallow_output::build_duplication_sarif(
                     &DuplicationReport::default(),
                     root,
                     &sarif_rule,
@@ -772,11 +772,14 @@ fn envelope_sarif_base_with_config(
             );
             document
         }
-        EnvelopeKind::Security | EnvelopeKind::Fix => build_sarif_document(SarifDocumentInput {
-            results: &[],
-            rules: &[],
-            tool_version: env!("CARGO_PKG_VERSION"),
-        }),
+        EnvelopeKind::Security | EnvelopeKind::Fix => build_sarif_document(
+            SarifDocumentInput {
+                rules: Vec::new(),
+                tool_version: env!("CARGO_PKG_VERSION"),
+            },
+            |_| {},
+        )
+        .to_value(),
     }
 }
 
@@ -818,75 +821,8 @@ fn sarif_rule_ids(document: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn native_rule_id(title: &str) -> String {
-    if title.strip_prefix("fallow/").is_some_and(|suffix| {
-        !suffix.is_empty()
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    }) {
-        return title.to_owned();
-    }
-    let fixed = match title {
-        "Dynamic segment conflict" => Some("fallow/dynamic-segment-name-conflict"),
-        "Unused devDependency" => Some("fallow/unused-dev-dependency"),
-        "Unused optionalDependency" => Some("fallow/unused-optional-dependency"),
-        "Stale @expected-unused" | "Unknown suppression kind" => Some("fallow/stale-suppression"),
-        _ if title.starts_with("High cyclomatic complexity") => {
-            Some("fallow/high-cyclomatic-complexity")
-        }
-        _ if title.starts_with("High cognitive complexity") => {
-            Some("fallow/high-cognitive-complexity")
-        }
-        _ if title.starts_with("High complexity") => Some("fallow/high-complexity"),
-        _ if title.starts_with("High CRAP score") => Some("fallow/high-crap-score"),
-        _ if title.starts_with("Long file") => Some("fallow/long-file"),
-        _ if title.starts_with("Refactoring target") => Some("fallow/refactoring-target"),
-        _ if title.starts_with("Runtime coverage") => {
-            let normalized = title.replace('_', "-");
-            if normalized.contains("safe-to-delete") {
-                Some("fallow/runtime-safe-to-delete")
-            } else if normalized.contains("review-required") {
-                Some("fallow/runtime-review-required")
-            } else if normalized.contains("low-traffic") {
-                Some("fallow/runtime-low-traffic")
-            } else if normalized.contains("coverage-unavailable") {
-                Some("fallow/runtime-coverage-unavailable")
-            } else {
-                Some("fallow/runtime-coverage")
-            }
-        }
-        _ if title.starts_with("Coverage intelligence") => {
-            if title.contains("add-test-or-split-before-merge") {
-                Some("fallow/coverage-intelligence-risky-change")
-            } else if title.contains("delete-after-confirming-owner") {
-                Some("fallow/coverage-intelligence-delete")
-            } else if title.contains("refactor-carefully-keep-behavior") {
-                Some("fallow/coverage-intelligence-refactor")
-            } else {
-                Some("fallow/coverage-intelligence-review")
-            }
-        }
-        _ if title.starts_with("Security candidate") => Some("fallow/security-candidate"),
-        _ => None,
-    };
-    if let Some(rule_id) = fixed {
-        return rule_id.to_string();
-    }
-    let slug = title
-        .to_ascii_lowercase()
-        .replace(|character: char| !character.is_ascii_alphanumeric(), "-")
-        .trim_matches('-')
-        .to_string();
-    if slug.is_empty() {
-        "fallow/finding".to_string()
-    } else {
-        format!("fallow/{slug}")
-    }
-}
-
 pub(super) fn is_dead_code_rule_id(rule_id: &str) -> bool {
-    fallow_output::issue_output_contracts()
+    fallow_output::finding_output_contracts()
         .any(|contract| contract.sarif_rule_ids.iter().any(|id| id == rule_id))
         || rule_id == "fallow/missing-suppression-reason"
 }
@@ -905,6 +841,14 @@ fn envelope_type_aware(envelope: &serde_json::Value) -> Option<&serde_json::Valu
         .or_else(|| envelope.pointer("/_meta/check/type_aware"))
 }
 
+/// Resolves the owner of a result from its URI.
+fn owner_of_uri(resolver: &OwnershipResolver) -> impl Fn(&str) -> String + '_ {
+    |uri| {
+        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
+        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
+    }
+}
+
 pub(super) fn print_sarif(
     results: &AnalysisResults,
     root: &Path,
@@ -912,9 +856,9 @@ pub(super) fn print_sarif(
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
     workspace_diagnostics: &[fallow_config::WorkspaceDiagnostic],
 ) -> ExitCode {
-    let mut sarif = api_sarif_document(results, root, rules);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
-    annotate_config_pattern_sarif(&mut sarif, workspace_diagnostics);
+    let mut sarif = dead_code_sarif_document(results, root, rules);
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
+    annotate_config_pattern_sarif(sarif.envelope_mut(), workspace_diagnostics);
     emit_json(&sarif, "SARIF")
 }
 
@@ -927,19 +871,15 @@ pub(super) fn print_grouped_sarif(
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
     workspace_diagnostics: &[fallow_config::WorkspaceDiagnostic],
 ) -> ExitCode {
-    let mut sarif = api_sarif_document(results, root, rules);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
-    annotate_config_pattern_sarif(&mut sarif, workspace_diagnostics);
-    fallow_api::annotate_sarif_results(&mut sarif, "owner", |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
-        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
-    });
-
+    let mut sarif = dead_code_sarif_document(results, root, rules)
+        .with_result_property("owner", owner_of_uri(resolver));
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
+    annotate_config_pattern_sarif(sarif.envelope_mut(), workspace_diagnostics);
     emit_json(&sarif, "SARIF")
 }
 
 pub(super) fn print_duplication_sarif(report: &DuplicationReport, root: &Path) -> ExitCode {
-    let sarif = fallow_api::build_duplication_sarif(report, root, &sarif_rule);
+    let sarif = fallow_output::duplication_sarif_document(report, root, &sarif_rule);
     emit_json(&sarif, "SARIF")
 }
 
@@ -948,9 +888,10 @@ pub(super) fn print_grouped_duplication_sarif(
     root: &Path,
     resolver: &OwnershipResolver,
 ) -> ExitCode {
-    let sarif = fallow_api::build_grouped_duplication_sarif(report, root, &sarif_rule, |group| {
-        super::dupes_grouping::largest_owner(group, root, resolver)
-    });
+    let sarif =
+        fallow_output::grouped_duplication_sarif_document(report, root, &sarif_rule, |group| {
+            super::duplication_grouping::largest_owner(group, root, resolver)
+        });
     emit_json(&sarif, "SARIF")
 }
 
@@ -959,7 +900,17 @@ pub fn api_health_sarif_document(
     report: &fallow_output::HealthReport,
     root: &Path,
 ) -> serde_json::Value {
-    fallow_api::build_health_sarif(report, root, &sarif_rule)
+    health_sarif_document(report, root).to_value()
+}
+
+/// The health SARIF document, with the rule definitions of the explain
+/// module.
+#[must_use]
+pub fn health_sarif_document<'a>(
+    report: &'a fallow_output::HealthReport,
+    root: &'a Path,
+) -> SarifDocument<'a> {
+    fallow_output::health_sarif_document(report, root, &sarif_rule)
 }
 
 pub(super) fn print_health_sarif(
@@ -967,8 +918,8 @@ pub(super) fn print_health_sarif(
     root: &Path,
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ExitCode {
-    let mut sarif = api_health_sarif_document(report, root);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
+    let mut sarif = health_sarif_document(report, root);
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
     emit_json(&sarif, "SARIF")
 }
 
@@ -978,13 +929,9 @@ pub(super) fn print_grouped_health_sarif(
     resolver: &OwnershipResolver,
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ExitCode {
-    let mut sarif = api_health_sarif_document(report, root);
-    annotate_type_aware_sarif(&mut sarif, type_aware);
-    fallow_api::annotate_sarif_results(&mut sarif, "group", |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
-        grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
-    });
-
+    let mut sarif =
+        health_sarif_document(report, root).with_result_property("group", owner_of_uri(resolver));
+    annotate_type_aware_sarif(sarif.envelope_mut(), type_aware);
     emit_json(&sarif, "SARIF")
 }
 
@@ -1063,46 +1010,89 @@ mod tests {
     }
 
     #[test]
-    fn saved_renderer_uses_native_rule_ids_for_non_slug_titles() {
-        assert_eq!(
-            native_rule_id("Unused devDependency"),
-            "fallow/unused-dev-dependency"
-        );
-        assert_eq!(
-            native_rule_id("Dynamic segment conflict"),
-            "fallow/dynamic-segment-name-conflict"
-        );
-        assert_eq!(
-            native_rule_id("Runtime coverage (safe_to_delete)"),
-            "fallow/runtime-safe-to-delete"
-        );
-        assert_eq!(
-            native_rule_id("High cyclomatic complexity (high)"),
-            "fallow/high-cyclomatic-complexity"
-        );
-        assert_eq!(
-            native_rule_id("High cognitive complexity (moderate)"),
-            "fallow/high-cognitive-complexity"
-        );
-        assert_eq!(
-            native_rule_id("High CRAP score (critical)"),
-            "fallow/high-crap-score"
-        );
-    }
+    fn saved_ci_rule_ids_have_one_registry_owner() {
+        use fallow_types::rules::{RULES, RuleSurface};
+        use serde_json::json;
 
-    #[test]
-    fn consumer_contract_canonical_rule_ids_are_idempotent_and_titles_still_normalize() {
-        for (title, expected) in [
-            ("fallow/css-token-drift", "fallow/css-token-drift"),
-            ("fallow/added-dependency", "fallow/added-dependency"),
-            ("fallow/removed-export", "fallow/removed-export"),
-            ("fallow/rule-123", "fallow/rule-123"),
-            ("fallow/", "fallow/fallow"),
-            ("fallow/CSS-token-drift", "fallow/fallow-css-token-drift"),
-            ("fallow/css/token", "fallow/fallow-css-token"),
-            ("Unused export", "fallow/unused-export"),
+        let registry: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../npm/fallow/rule-registry.json"))
+                .unwrap();
+        let mut ids = std::collections::BTreeSet::new();
+        for row in registry["rules"].as_array().unwrap() {
+            let id = row["rule_id"].as_str().unwrap();
+            assert!(ids.insert(id), "duplicate registry row for {id}");
+            for field in ["sarif_rule_ids", "codeclimate_check_names"] {
+                for emitted in row[field].as_array().into_iter().flatten() {
+                    assert_eq!(emitted, id, "{field} on {id}");
+                }
+            }
+        }
+        let mut check = json!({});
+        for meta in fallow_types::finding_meta::result_finding_metas() {
+            check[meta.result_key] = json!([{
+                "path":"a.ts", "file":"a.ts", "effective_severity":"error", "line":2,
+                "files":["a.ts"], "edges":[{"path":"a.ts"}], "locations":[{"path":"a.ts"}],
+                "hops":[{"file":"a.ts"}], "imported_from":[{"path":"a.ts"}], "used_in":[{"path":"a.ts"}]
+            }]);
+        }
+        check["stale_suppressions"] = json!([{}, {"missing_reason":true}]);
+        let mut security = Vec::new();
+        let mut styling = Vec::new();
+        let mut audit = Vec::new();
+        for row in RULES.iter().filter(|row| !row.inventory) {
+            assert!(ids.contains(row.rule.report_id()), "{}", row.code);
+            if row.surface() == Some(RuleSurface::Security) {
+                security.push(json!({"category":row.code,"kind":"tainted-sink"}));
+            } else if row.code.starts_with("css-") {
+                styling.push(json!({"code":row.code}));
+            } else if row.docs_category == "audit" {
+                audit.push(json!({"rule":row.code}));
+            }
+        }
+        let audit = json!({
+            "dead_code":check,
+            "complexity":{
+                "findings":[{"exceeded":"both"},{"exceeded":"cognitive"},{"exceeded":"all"},{"exceeded":"file_lines"}],
+                "styling_findings":styling, "targets":[{}],
+                "runtime_coverage":{"findings":[{"verdict":"safe_to_delete"},{"verdict":"review_required"},
+                    {"verdict":"low_traffic"},{"verdict":"coverage_unavailable"},{"verdict":"unknown"}]},
+                "coverage_intelligence":{"findings":[{"recommendation":"add-test-or-split-before-merge"},
+                    {"recommendation":"delete-after-confirming-owner"},{"recommendation":"review-before-changing"},
+                    {"recommendation":"refactor-carefully-keep-behavior"}]}
+            },
+            "duplication":{"clone_groups":[{"instances":[{"file":"a.ts"},{"file":"b.ts"}]}],
+                "range_marker_problems":[{"problem":"unmatched_end","path":"a.ts","line":2}]},
+            "diff_risk":{"findings":audit}
+        });
+        let root = tempfile::tempdir().unwrap();
+        for (kind, envelope, expected) in [
+            (
+                EnvelopeKind::Audit,
+                audit,
+                "fallow/high-cyclomatic-complexity",
+            ),
+            (
+                EnvelopeKind::Security,
+                json!({"security_findings":security}),
+                "fallow/dangerous-html",
+            ),
         ] {
-            assert_eq!(native_rule_id(title), expected, "{title}");
+            let sarif =
+                annotation_sarif_document(kind, &envelope, root.path(), ConfigFlags::default());
+            let rows = super::super::codeclimate::annotation_codeclimate_findings(
+                kind,
+                &envelope,
+                root.path(),
+                ConfigFlags::default(),
+                None,
+            );
+            let results = sarif["runs"][0]["results"].as_array().unwrap();
+            assert_eq!(results.len(), rows.len());
+            assert!(rows.iter().any(|row| row.check_name == expected));
+            for (result, row) in results.iter().zip(rows) {
+                assert_eq!(result["ruleId"], row.check_name);
+                assert!(ids.contains(row.check_name.as_str()), "{}", row.check_name);
+            }
         }
     }
 
@@ -1181,7 +1171,7 @@ mod tests {
         let root = tempfile::tempdir().expect("tempdir");
         std::fs::write(
             root.path().join(".fallowrc.json"),
-            r#"{"rules":{"unused-files":"warn"}}"#,
+            r#"{"rules":{"unused-file":"warn"}}"#,
         )
         .expect("write config");
         let mut results = AnalysisResults::default();
@@ -1233,11 +1223,11 @@ mod tests {
         let root = tempfile::tempdir().expect("root");
         std::fs::write(
             root.path().join(".fallowrc.json"),
-            r#"{"rules":{"unused-files":"warn"}}"#,
+            r#"{"rules":{"unused-file":"warn"}}"#,
         )
         .expect("write discovered config");
         let explicit = root.path().join("ci.json");
-        std::fs::write(&explicit, r#"{"rules":{"unused-files":"error"}}"#)
+        std::fs::write(&explicit, r#"{"rules":{"unused-file":"error"}}"#)
             .expect("write explicit config");
         let envelope = serde_json::json!({
             "kind": "dead-code",
@@ -1265,7 +1255,7 @@ mod tests {
         let line = "/* \u{e9} \u{1f600} */ export const shared = () => 1;";
         let byte_col = line.find("export").expect("token");
         let envelope = serde_json::json!({
-            "kind": "dupes",
+            "kind": "duplication",
             "clone_groups": [{
                 "instances": [
                     {"file": "src/a.ts", "start_line": 1, "end_line": 1, "start_col": byte_col, "end_col": line.len()},
@@ -1282,7 +1272,7 @@ mod tests {
 
         let first = |root: &Path| {
             let sarif = annotation_sarif_document(
-                EnvelopeKind::Dupes,
+                EnvelopeKind::Duplication,
                 &envelope,
                 root,
                 ConfigFlags::default(),
@@ -1343,7 +1333,7 @@ mod tests {
                 serde_json::json!({"unused_files": false}),
             ),
             (
-                EnvelopeKind::Dupes,
+                EnvelopeKind::Duplication,
                 serde_json::json!({"clone_groups": false}),
             ),
             (
@@ -1357,7 +1347,10 @@ mod tests {
                 serde_json::json!({"duplication": false}),
             ),
             (EnvelopeKind::Combined, serde_json::json!({"check": false})),
-            (EnvelopeKind::Combined, serde_json::json!({"dupes": false})),
+            (
+                EnvelopeKind::Combined,
+                serde_json::json!({"duplication": false}),
+            ),
         ] {
             let expected =
                 annotation_sarif_document(kind, &envelope, root.path(), ConfigFlags::default());

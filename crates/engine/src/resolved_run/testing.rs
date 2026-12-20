@@ -117,7 +117,8 @@ impl ResolvedRunBuilder {
 
     /// The thread count of the run.
     #[must_use]
-    pub const fn threads(mut self, threads: usize) -> Self {
+    #[cfg(test)]
+    const fn threads(mut self, threads: usize) -> Self {
         self.threads = threads;
         self
     }
@@ -137,7 +138,7 @@ impl ResolvedRunBuilder {
         for (analysis, on) in &self.production_per_analysis {
             let slot = match analysis {
                 PlannedAnalysis::DeadCode => &mut inputs.production_dead_code,
-                PlannedAnalysis::Duplication => &mut inputs.production_dupes,
+                PlannedAnalysis::Duplication => &mut inputs.production_duplication,
                 PlannedAnalysis::Health => &mut inputs.production_health,
             };
             *slot = Some(given(*on));
@@ -225,6 +226,7 @@ pub mod duplication_runs {
 #[cfg(test)]
 mod tests {
     use fallow_config::ProductionConfig;
+    use fallow_config::ResolvedConfigFlags;
     use fallow_types::sourced::Source;
 
     use super::*;
@@ -285,7 +287,7 @@ mod tests {
             .threads(3)
             .build_adjusted(|config| {
                 adjusted += 1;
-                config.show_cascade = true;
+                config.runtime = config.runtime.with(ResolvedConfigFlags::SHOW_CASCADE);
             });
         assert_eq!(adjusted, 2, "one config per production mode");
         assert!(!*run.production(PlannedAnalysis::Health).value());
@@ -294,7 +296,7 @@ mod tests {
         let AnalysisSlot::Runs(dead_code) = run.analysis(PlannedAnalysis::DeadCode) else {
             panic!("dead code runs");
         };
-        assert!(dead_code.config().show_cascade);
+        assert!(dead_code.config().show_cascade());
     }
 
     #[test]

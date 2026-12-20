@@ -8,9 +8,10 @@
 //! and the agent pattern. When a config file exists, the plugin reads these
 //! values and they replace the default entry patterns.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
-use super::{Plugin, PluginResult, config_parser};
+use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@flue/runtime"];
 
@@ -68,13 +69,15 @@ impl Plugin for FluePlugin {
         DISCOVERY_HIDDEN_DIRS
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
         let config_dir = config_path.parent().unwrap_or(root);
         let source_root = source_root(config_dir);
-        let values = config_entry_values(source, config_path, source_root);
+        let values = config_entry_values(ast, source_root);
 
         result.extend_config_dir_entry_patterns(values, config_path, root);
         result.replace_entry_patterns = true;
@@ -97,8 +100,8 @@ fn source_root(config_dir: &Path) -> &'static str {
 /// A module key with a string value names its module file relative to the
 /// config directory. A missing key uses the default file name in the source
 /// root. The `agents` value is a pattern relative to the source root.
-fn config_entry_values(source: &str, config_path: &Path, source_root: &str) -> Vec<String> {
-    let configured = |key: &str| config_parser::extract_config_string(source, config_path, &[key]);
+fn config_entry_values(ast: &ParsedConfigAst<'_, '_>, source_root: &str) -> Vec<String> {
+    let configured = |key: &str| ast.string(&[key]);
 
     let mut values: Vec<String> = MODULE_NAMES
         .iter()
@@ -133,7 +136,9 @@ mod tests {
             import { defineConfig } from "@flue/runtime/config";
             export default defineConfig({ target: "node" });
         "#;
-        let values = config_entry_values(source, Path::new("/p/flue.config.ts"), "src");
+        let values = ParsedConfigAst::with(source, Path::new("/p/flue.config.ts"), |ast| {
+            config_entry_values(ast, "src")
+        });
         assert_eq!(
             values,
             vec![
@@ -155,7 +160,9 @@ mod tests {
                 agents: "assistants/*.ts",
             });
         "#;
-        let values = config_entry_values(source, Path::new("/p/flue.config.ts"), ".flue");
+        let values = ParsedConfigAst::with(source, Path::new("/p/flue.config.ts"), |ast| {
+            config_entry_values(ast, ".flue")
+        });
         assert_eq!(
             values,
             vec![
@@ -169,14 +176,17 @@ mod tests {
 
     #[test]
     fn root_source_root_has_no_prefix() {
-        let values = config_entry_values("export default {}", Path::new("/p/flue.config.js"), "");
+        let values =
+            ParsedConfigAst::with("export default {}", Path::new("/p/flue.config.js"), |ast| {
+                config_entry_values(ast, "")
+            });
         assert_eq!(values[0], "app.{ts,mts,js,mjs}");
         assert_eq!(values[3], AGENTS_PATTERN);
     }
 
     #[test]
     fn resolve_config_replaces_static_entries() {
-        let result = FluePlugin.resolve_config(
+        let result = FluePlugin.resolve_fixture(
             Path::new("/project/flue.config.ts"),
             r#"export default { app: "./server/routes.ts" };"#,
             Path::new("/project"),

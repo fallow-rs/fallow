@@ -1,5 +1,5 @@
 //! MCP output tests for whole-file overlay authored mutants in
-//! `mutation_tasks` and `mutation_inspect`.
+//! `mutation tasks` and `mutation inspect`.
 
 #![expect(
     clippy::unwrap_used,
@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use fallow_api::{AuthoredMutantSpec, authored_patch_sha256};
+use fallow_mutation_runner::{AuthoredMutantSpec, authored_patch_sha256};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -178,6 +178,7 @@ fn write_fixture(root: &std::path::Path) {
     let switch_start = u32::try_from(SOURCE.find("n > 0").unwrap()).unwrap();
     let report = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "authored": {
             "counts": { "total": 2, "detected": 0, "survived": 2, "does_not_apply": 0, "other": 0 },
@@ -237,8 +238,8 @@ fn mutation_tasks_and_inspect_expose_overlay_mode_over_mcp() {
 
     let tasks = server.call_tool(
         2,
-        "mutation_tasks",
-        &serde_json::json!({
+        "mutation",
+        &serde_json::json!({"kind":"tasks",
             "root": root_str,
             "report": "report.json",
             "mutants": "authored.json"
@@ -269,8 +270,8 @@ fn mutation_tasks_and_inspect_expose_overlay_mode_over_mcp() {
 
     let packet = server.call_tool(
         3,
-        "mutation_inspect",
-        &serde_json::json!({
+        "mutation",
+        &serde_json::json!({"kind":"inspect",
             "root": root_str,
             "mutant_id": "limit-raised",
             "report": "report.json",

@@ -48,3 +48,40 @@ fn a_run_without_a_clock_timeout_keeps_the_plain_timeout_count() {
     assert!(text.contains("timeout 1  "), "{text}");
     assert!(!text.contains("by the clock"), "{text}");
 }
+
+#[test]
+fn the_headline_distinguishes_crash_kills_from_unsettled_results() {
+    let crash = MutantResult {
+        failure_kind: Some(fallow_output::MutantFailureKind::Crash),
+        ..mutant("m1", "src/a.ts", 1, MutantStatus::Killed)
+    };
+    let detected = run_text(&report(vec![crash.clone()], Vec::new()), &OPTIONS);
+    assert!(
+        detected.contains("The tests detected each mutant that ran."),
+        "{detected}"
+    );
+    assert!(
+        detected.contains("Score 100.0%  killed 1  survived 0  timeout 0  crash 1  complete"),
+        "{detected}"
+    );
+
+    let mut mutants = vec![crash, mutant("m2", "src/a.ts", 2, MutantStatus::Flaky)];
+    let unsettled = run_text(&report(mutants.clone(), Vec::new()), &OPTIONS);
+    assert!(
+        unsettled
+            .contains("No mutant survived. 1 result is not settled: 1 flaky, 0 runner errors."),
+        "{unsettled}"
+    );
+    assert!(unsettled.contains("crash 1  unreliable 1"), "{unsettled}");
+    assert!(!unsettled.contains("detected each mutant"), "{unsettled}");
+
+    mutants.push(mutant("m3", "src/a.ts", 3, MutantStatus::Survived));
+    let survivors = run_text(&report(mutants, Vec::new()), &OPTIONS);
+    assert!(survivors.contains("Survived (1)"), "{survivors}");
+    assert!(!survivors.contains("No mutant survived"), "{survivors}");
+
+    let uncovered = mutant("m4", "src/a.ts", 4, MutantStatus::NoCoverage);
+    let unscored = run_text(&report(vec![uncovered], Vec::new()), &OPTIONS);
+    assert!(unscored.contains("No mutant was counted."), "{unscored}");
+    assert!(!unscored.contains("crash "), "{unscored}");
+}

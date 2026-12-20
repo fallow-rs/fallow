@@ -10,6 +10,7 @@
 //! static path) are surfaced in-band via [`TaintedSinkStats`], never silently
 //! dropped: an empty finding set with a non-zero count is not a clean bill.
 
+use fallow_security::MatcherFlags;
 use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -19,14 +20,14 @@ use fallow_types::extract::{
     ImportedName, ModuleInfo, SanitizedSinkArg, SanitizerScope, SecurityUrlShape, SinkSite,
     TaintedBinding,
 };
-use fallow_types::output::{IssueAction, SuppressFileAction, SuppressFileKind};
+use fallow_types::output::{FindingAction, SuppressFileAction, SuppressFileKind};
 use fallow_types::results::{
     SecurityCandidate, SecurityCandidateBoundary, SecurityCandidateSink, SecurityFinding,
     SecurityFindingKind, SecurityNetworkContext, SecuritySeverity,
     SecurityUnresolvedCalleeDiagnostic, TraceHop, TraceHopRole,
 };
 use fallow_types::security_stable_id::SecurityStableIdInput;
-use fallow_types::suppress::IssueKind;
+use fallow_types::suppress::Rule;
 
 use super::browser_only::BrowserOnly;
 use super::rank::module_input_source_kinds;
@@ -38,15 +39,10 @@ use fallow_security::{
     AliasedCallee, CalleePattern, Matcher, ProvenanceBindings, WrittenCallee, catalogue,
 };
 
-/// The inline suppression kind token for the tainted-sink catalogue rule. ONE
-/// token covers every catalogue category.
-const SUPPRESS_KIND: &str = "security-sink";
-
 /// The catalogue category of a server-side request forgery sink.
 const SSRF_CATEGORY: &str = "ssrf";
 
-/// Include/exclude scope over catalogue category ids. Built from
-/// `config.security.categories`; both unset admits every category.
+/// Catalogue ids enabled in at least one path.
 #[derive(Debug, Default, Clone)]
 pub struct CategoryFilter {
     include: Option<Vec<String>>,
@@ -58,38 +54,6 @@ impl CategoryFilter {
     #[must_use]
     pub fn new(include: Option<Vec<String>>, exclude: Option<Vec<String>>) -> Self {
         Self { include, exclude }
-    }
-
-    /// Build a filter from the `security.categories` config section.
-    #[must_use]
-    pub fn from_categories(categories: Option<&fallow_config::SecurityCategories>) -> Self {
-        Self::new(
-            categories.and_then(|c| c.include.clone()),
-            categories.and_then(|c| c.exclude.clone()),
-        )
-    }
-
-    /// Build a filter from v4 per-code security rules.
-    ///
-    /// Admits every sink code enabled at the top level or in any override.
-    /// Opt-in codes (`hardcoded-secret`, `secret-to-network`) are admitted only
-    /// when explicitly enabled by code name.
-    #[must_use]
-    pub fn from_v4_config(config: &fallow_config::ResolvedConfig) -> Self {
-        let mut include = Vec::new();
-        for &code in fallow_types::security_rules::SECURITY_SINK_CODES {
-            let enabled = config.rules.security_code_severity(code) != fallow_config::Severity::Off
-                || config.overrides.iter().any(|ov| {
-                    ov.rules
-                        .security_codes
-                        .get(code)
-                        .is_some_and(|&severity| severity != fallow_config::Severity::Off)
-                });
-            if enabled {
-                include.push(code.to_owned());
-            }
-        }
-        Self::new(Some(include), None)
     }
 
     /// Whether the given category id is admitted. When `include` is set, only
@@ -144,12 +108,12 @@ pub struct TaintedSinkStats {
 
 /// Build the machine-actionable file-level suppress hint emitted on every
 /// finding (`auto_fixable: false`: verifying the candidate is the agent's job).
-pub(super) fn build_actions() -> Vec<IssueAction> {
-    vec![IssueAction::SuppressFile(SuppressFileAction {
+pub(super) fn build_actions(code: &str) -> Vec<FindingAction> {
+    vec![FindingAction::SuppressFile(SuppressFileAction {
         kind: SuppressFileKind::SuppressFile,
         auto_fixable: false,
         description: "Suppress with a file-level comment at the top of the file".to_string(),
-        comment: format!("// fallow-ignore-file {SUPPRESS_KIND}"),
+        comment: format!("// fallow-ignore-file {code}"),
     })]
 }
 
@@ -435,7 +399,7 @@ fn matcher_admits_sink(
         && matcher.options_may_enable_satisfied(sink.call_options.as_deref())
         && matcher.options_enabled_satisfied(sink.call_options.as_deref())
         && matcher.context_satisfied(&sink.arg_idents)
-        && (!matcher.requires_source || source.is_some())
+        && (!matcher.flags.contains(MatcherFlags::REQUIRES_SOURCE) || source.is_some())
         // Source-KIND gate (#890): when set, the matched source's id must be one
         // of the listed kinds. Lets `secret-to-network` fire only on a SECRET
         // source, not request input.
@@ -448,10 +412,8 @@ fn matcher_admits_sink(
 /// only category that carries a [`SecurityNetworkContext`] destination signal.
 const NETWORK_EXFIL_CATEGORY: &str = "secret-to-network";
 
-/// Catalogue categories admitted ONLY when explicitly listed in
-/// `security.categories.include` (issue #890). A `secret-to-network` candidate
-/// fires on intended auth as often as on exfil, so it must be opt-in; an absent
-/// include list never admits it.
+/// Network matches can also describe intended authentication. Require
+/// an explicit severity on the network code before scanning for them.
 const INCLUDE_REQUIRED_CATEGORIES: &[&str] = &[NETWORK_EXFIL_CATEGORY];
 
 /// Shared options for the catalogue-driven tainted-sink detector.
@@ -480,9 +442,6 @@ fn active_matchers(
         .matchers()
         .iter()
         .map(|m| {
-            // Include-required categories (#890) are admitted only when explicitly
-            // listed in `security.categories.include`; everything else uses the
-            // normal include/exclude scope.
             let admitted = if is_include_required_category(&m.id) {
                 category_filter.explicitly_admits(&m.id)
             } else {
@@ -637,7 +596,7 @@ fn build_tainted_sink_finding(input: &TaintedSinkFindingInput<'_>) -> SecurityFi
             role: TraceHopRole::Sink,
             secret_reads: Vec::new(),
         }],
-        actions: build_actions(),
+        actions: build_actions(&matcher.id),
         dead_code: None,
         reachability: None,
         candidate,
@@ -786,12 +745,7 @@ fn module_allows_tainted_sink_scan(
         .path
         .strip_prefix(run.context.root)
         .unwrap_or(&node.path);
-    if is_low_value_anchor(rel_path) {
-        return false;
-    }
-
-    !run.suppressions
-        .is_file_suppressed(node.file_id, IssueKind::SecuritySink)
+    !is_low_value_anchor(rel_path)
 }
 
 /// Whether a matcher may use a source of kind `id`. A deployment secret backs
@@ -800,7 +754,7 @@ fn module_allows_tainted_sink_scan(
 /// `ignored_source_kinds` never backs the row.
 fn matcher_accepts_source_kind(matcher: &Matcher, id: &str) -> bool {
     !matcher.ignored_source_kinds.iter().any(|kind| kind == id)
-        && (matcher.secret_sources
+        && (matcher.flags.contains(MatcherFlags::SECRET_SOURCES)
             || !matcher.requires_source_kinds.is_empty()
             || !catalogue().is_secret_source(id))
 }
@@ -888,10 +842,13 @@ fn module_source_satisfied(
             .iter()
             .any(|kind| matcher_accepts_source_kind(matcher, kind))
     };
-    !matcher.requires_module_source || source.is_some() || accepts(module_kinds.get(run)) || {
-        let importers = module_kinds.importers(run);
-        !importers.is_empty() && importers.iter().all(accepts)
-    }
+    !matcher.flags.contains(MatcherFlags::REQUIRES_MODULE_SOURCE)
+        || source.is_some()
+        || accepts(module_kinds.get(run))
+        || {
+            let importers = module_kinds.importers(run);
+            !importers.is_empty() && importers.iter().all(accepts)
+        }
 }
 
 /// The active rows that can match the sink, in catalogue order. A row
@@ -982,12 +939,12 @@ fn calls_imported_inert_function(
     let Some(import) = module
         .imports
         .iter()
-        .find(|import| import.local_name == local && !import.is_type_only)
+        .find(|import| import.local_name() == local && !import.is_type_only)
     else {
         return false;
     };
-    let export = match &import.imported_name {
-        ImportedName::Named(name) => name.as_str(),
+    let export = match import.imported_name() {
+        ImportedName::Named(name) => name,
         ImportedName::Default => "default",
         ImportedName::Namespace | ImportedName::SideEffect => return false,
     };
@@ -996,7 +953,7 @@ fn calls_imported_inert_function(
         .filter(|(_, symbols)| {
             symbols.iter().any(|symbol| {
                 symbol.local_name == local
-                    && symbol.imported_name == (&import.imported_name).into()
+                    && symbol.imported_name == (import.imported_name()).into()
                     && !symbol.is_type_only
             })
         })
@@ -1081,12 +1038,9 @@ fn collect_module_tainted_sinks(
             line_offsets_by_file: run.line_offsets_by_file,
             file_id,
         });
-        if run.suppressions.is_security_suppressed(
-            file_id,
-            line,
-            IssueKind::SecuritySink,
-            &matcher.id,
-        ) {
+        if Rule::from_code(&matcher.id)
+            .is_some_and(|rule| run.suppressions.is_suppressed(file_id, line, rule))
+        {
             if !matcher.reads_several_arguments()
                 || suppressed_multi_arg_calls.insert((sink.span_start, std::ptr::from_ref(matcher)))
             {
@@ -1300,17 +1254,18 @@ mod tests {
 
     fn aliased_import_module(source: &str, exported: &str, local: &str) -> ModuleInfo {
         ModuleInfo {
-            imports: vec![fallow_types::extract::ImportInfo {
-                source: source.to_owned(),
-                imported_name: ImportedName::Named(exported.to_owned()),
-                local_name: local.to_owned(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::new(0, 10),
-                statement_span: oxc_span::Span::default(),
-            }],
+            imports: vec![
+                fallow_types::extract::ImportInfo::new(
+                    source.to_owned(),
+                    ImportedName::Named(exported.to_owned()),
+                    local.to_owned(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                ),
+            ],
             ..ModuleInfo::empty(FileId(0))
         }
     }
@@ -1447,7 +1402,6 @@ mod tests {
     fn sql_matcher_excludes_browser_apis_and_keeps_browser_named_db_queries() {
         use fallow_types::discover::FileId;
         use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SinkArgKind, SinkShape};
-        use oxc_span::Span;
 
         let sql = catalogue()
             .matchers()
@@ -1478,33 +1432,21 @@ mod tests {
         assert!(matches(&empty, "db.query"));
 
         let polyfill = ModuleInfo {
-            imports: vec![ImportInfo {
-                source: "webextension-polyfill".to_owned(),
-                imported_name: ImportedName::Default,
-                local_name: "ext".to_owned(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::default(),
-                source_span: Span::default(),
-                statement_span: Span::default(),
-            }],
+            imports: vec![ImportInfo::new(
+                "webextension-polyfill".to_owned(),
+                ImportedName::Default,
+                "ext".to_owned(),
+            )],
             ..ModuleInfo::empty(FileId(0))
         };
         assert!(!matches(&polyfill, "ext.tabs.query"));
 
         let pg = ModuleInfo {
-            imports: vec![ImportInfo {
-                source: "pg".to_owned(),
-                imported_name: ImportedName::Default,
-                local_name: "browser".to_owned(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: Span::default(),
-                source_span: Span::default(),
-                statement_span: Span::default(),
-            }],
+            imports: vec![ImportInfo::new(
+                "pg".to_owned(),
+                ImportedName::Default,
+                "browser".to_owned(),
+            )],
             ..ModuleInfo::empty(FileId(0))
         };
         assert!(matches(&pg, "browser.query"));

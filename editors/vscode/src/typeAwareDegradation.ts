@@ -18,10 +18,15 @@ interface TypeAwareMetaBlock {
 
 /**
  * The combined run carries the dead-code section's provenance under
- * `_meta.check`; a single-section run carries it at the envelope root.
+ * `_meta.dead_code`; a single-section run carries it at the envelope root.
  */
 interface TypeAwareDegradationEnvelope {
-  readonly _meta?: (TypeAwareMetaBlock & { readonly check?: TypeAwareMetaBlock | null }) | null;
+  readonly _meta?:
+    | (TypeAwareMetaBlock & {
+        readonly dead_code?: TypeAwareMetaBlock | null;
+        readonly check?: TypeAwareMetaBlock | null;
+      })
+    | null;
 }
 
 /**
@@ -35,7 +40,11 @@ interface TypeAwareDegradationEnvelope {
 export const typeAwareDegradationWarnings = (
   result: TypeAwareDegradationEnvelope | null | undefined,
 ): readonly string[] => {
-  const meta = result?._meta?.check?.type_aware ?? result?._meta?.type_aware ?? null;
+  const meta =
+    result?._meta?.dead_code?.type_aware ??
+    result?._meta?.check?.type_aware ??
+    result?._meta?.type_aware ??
+    null;
   if (!meta || meta.executed !== false) {
     return [];
   }

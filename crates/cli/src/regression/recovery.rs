@@ -16,7 +16,7 @@ pub struct RegressionArgs<'a> {
     cli: Option<&'a Cli>,
     pub retirement: Option<&'a RetirementArgs>,
     pub production: Option<bool>,
-    pub selectors: &'a [String],
+    pub selectors: &'a [&'static str],
     pub syntactic_fallback: bool,
 }
 
@@ -71,15 +71,12 @@ impl BaselineCommand<'_> {
                 (command, args)
             }
             Self::Flags(args) => (flags_command(args.retirement), args),
-            Self::EntryWeight(args) => ("fallow list --entry-weight".to_owned(), args),
+            Self::EntryWeight(args) => ("fallow project info --entry-weight".to_owned(), args),
         };
         if let Some(path) = file {
             append_path(&mut command, "--save-regression-baseline", path);
         } else {
-            command.push_str(match self {
-                Self::Check { .. } => " --save-regression-baseline",
-                Self::Flags(_) | Self::EntryWeight(_) => " --save-regression-baseline <PATH>",
-            });
+            command.push_str(" --save-regression-baseline <PATH>");
         }
         if let Some(cli) = args.cli {
             append_scope(&mut command, cli, self, args);
@@ -95,6 +92,26 @@ impl BaselineCommand<'_> {
             _ => instruction,
         };
         format!("{instruction}: {}", self.save(path))
+    }
+
+    pub(super) fn migrate(self, path: &Path) -> String {
+        let mut command = "fallow migrate v4".to_owned();
+        // The loader resolves paths from the working directory. Migration uses the project root.
+        let absolute = self
+            .root_flag()
+            .filter(|root| {
+                path.is_relative() && std::env::current_dir().is_ok_and(|cwd| cwd != *root)
+            })
+            .and_then(|_| std::path::absolute(path).ok());
+        append_path(
+            &mut command,
+            "--regression-baseline",
+            absolute.as_deref().unwrap_or(path),
+        );
+        if let Some(root) = self.root_flag() {
+            append_path(&mut command, "--root", root);
+        }
+        format!("Run `{command}` to preview, then `{command} --write`.")
     }
 
     pub(super) fn regenerate(self, path: &Path) -> String {

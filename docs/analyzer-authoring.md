@@ -19,10 +19,10 @@ Pick the public identity before writing detection code:
 - suppression token: the token after `// fallow-ignore-next-line` or `// fallow-ignore-file`.
 - filter flag: only when `fallow dead-code` needs a dedicated selector.
 - result key: the `AnalysisResults` array that carries the finding in JSON, if any.
-- count policy: whether that result key contributes to `total_issues()`.
+- count policy: whether that result key contributes to `total_findings()`.
 - docs anchor: where `fallow explain` and output formats should point users.
 
-Common contract facts live in `crates/types/src/issue_meta.rs`. Add the row
+Common contract facts live in `crates/types/src/finding_meta.rs`. Add the row
 there first when the finding has a stable issue code, LSP diagnostic code,
 filter flag, or suppression token. Keep prose and caveats in the surface that
 owns them.
@@ -48,14 +48,14 @@ source.
 
 Use this as the default map for a new finding:
 
-- `crates/types/src/suppress.rs`: add an `IssueKind` only when the finding is suppressible or must persist in cache-facing data.
-- `crates/types/src/issue_meta.rs`: add shared code, aliases, labels, config key, filter flag, result key, count policy, MCP selector, suppression token, and LSP exposure.
+- `crates/types/src/rules.rs`: set the suppression token and scope on the rule.
+- `crates/types/src/finding_meta.rs`: add shared code, aliases, labels, config key, filter flag, result key, count policy, MCP selector, suppression token, and LSP exposure.
 - `crates/config/src/config/rules.rs`: add the rule severity field, aliases, defaults, and unknown-key suggestions.
-- `crates/api/src/explain.rs`: add the `RuleDef`, docs path, guide text, and aliases for `fallow explain`.
+- `crates/output/src/explain/mod.rs`: add the `RuleDef`, docs path, guide text, and aliases for `fallow explain`.
 - Analyzer code: keep extraction, graph facts, and reporting changes in the narrowest crate that already owns that stage.
-- Rule example: add a project in `crates/api/rule-examples/<rule>/`. `rule_example_tests` runs it in SARIF, JSON, Code Climate and compact output, and checks that each format reports each finding in the same file and on the same line. Set `"anchor": "file-level"` in `example.json` when the finding is on a whole file. Otherwise keep the code of the finding away from line 1, column 0, because a location that a format fills in for a missing span is there.
+- Rule example: add a project in `crates/output/rule-examples/<rule>/`. `rule_example_tests` runs it in SARIF, JSON, Code Climate and compact output, and checks that each format reports each finding in the same file and on the same line. Set `"anchor": "file-level"` in `example.json` when the finding is on a whole file. Otherwise keep the code of the finding away from line 1, column 0, because a location that a format fills in for a missing span is there.
 - Output formats: verify human, JSON, SARIF, Code Climate, compact, markdown, GitHub, and GitLab consumers when the finding is user visible.
-- Total counts: if a new serialized `AnalysisResults` array contributes to `total_issues()`, add it to `TOTAL_ISSUE_RESULT_KEYS` and set the metadata row's `counts_in_total`. If the array is advisory, keep `counts_in_total` false so schema consumers know not to gate PR summary surfaces on it.
+- Total counts: if a new serialized `AnalysisResults` array contributes to `total_findings()`, add it to `TOTAL_FINDING_RESULT_KEYS` and set the metadata row's `counts_in_total`. If the array is advisory, keep `counts_in_total` false so schema consumers know not to gate PR summary surfaces on it.
 - Actions: add suppress, fix, trace, or config actions when agents can act on the finding safely.
 - LSP and MCP: prefer the shared metadata row for contract facts. Keep editor and agent guidance hand-written where nuance matters.
 - Contract bundle: run `npm run generate:contracts` after changing schema, output, issue registry, CLI capability, TS type, NAPI type, agent-doc surfaces, or the contract surface manifest.
@@ -114,7 +114,7 @@ Recommended fixture row format for docs, tests, or review notes:
 | `unused-load-data-key` | `tests/fixtures/sveltekit-*`, `tests/fixtures/react-router-loader-data`, `tests/fixtures/remix-loader-data`, `tests/fixtures/route-loader-data-no-dep` | Reports unused SvelteKit, React Router, and Remix loader data keys while keeping visible data reads live. |
 | `invalid-client-export` | `tests/fixtures/invalid-client-export-no-next` | Abstains outside Next.js. |
 | `constant-parameter` | `crates/core/src/analyze/constant_parameter_tests.rs` | One control project reports both reasons. Each abstain reason has a variant of that project that records exactly that reason, so the test fails when the condition is removed. |
-| `security-sink` | `tests/fixtures/security-*` | Keeps security categories gated by configured matcher and category rules. |
+| `security-sinks` | `tests/fixtures/security-*` | Checks severity and evidence scope independently for each sink rule. |
 
 Keep synthetic fixtures small, but include at least one distilled framework
 regression when the rule depends on framework conventions.
@@ -137,7 +137,7 @@ npm run generate:contracts:check
 
 The check command fails on drift without rewriting committed files. It verifies
 the full generated contract bundle: config/plugin/rule-pack schemas, output
-schema, npm `schema.json`, npm `capabilities.json`, npm `issue-registry.json`,
+schema, npm `schema.json`, npm `capabilities.json`, npm `rule-registry.json`,
 TS output contracts, NAPI types, agent-facing docs, and CI path-filter coverage
 for every generated path listed in `scripts/contract-surfaces.mjs`.
 

@@ -416,6 +416,102 @@ mod tests {
         }
     }
 
+    /// A session as the programmatic API, the language server and the watch
+    /// mode open it: the config load found the workspaces before.
+    #[cfg(unix)]
+    fn open_session(root: &std::path::Path) -> crate::session::AnalysisSession {
+        use crate::programmatic::{AnalysisOptions, run};
+        let options = AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            ..Default::default()
+        };
+        let resolved = run::resolve_programmatic_run(&options, &run::ProgrammaticEntry::DeadCode)
+            .expect("the run resolves");
+        run::runnable(&resolved, fallow_config::PlannedAnalysis::DeadCode)
+            .expect("dead code runs")
+            .open_session()
+    }
+
+    /// The root directory becomes a link to another package while another
+    /// analysis in the process holds its canonical directory pass open
+    /// (#6977).
+    #[cfg(unix)]
+    #[test]
+    fn a_refreshed_session_reads_the_manifest_of_a_replaced_root() {
+        use fallow_io::canonical_cache::{begin_canonical_dir_pass, canonicalize_dir};
+        let project = tempfile::tempdir().expect("project");
+        let base = dunce::canonicalize(project.path()).expect("canonical base");
+        for name in ["a", "b"] {
+            let package = base.join(name);
+            std::fs::create_dir_all(package.join("bin")).expect("bin dir");
+            let manifest = format!(r#"{{"name":"{name}","bin":"bin/{name}"}}"#);
+            std::fs::write(package.join("package.json"), manifest).expect("manifest");
+            let script = "#!/usr/bin/env node\nconsole.log(1);\n";
+            std::fs::write(package.join("bin").join(name), script).expect("script");
+        }
+        let root = base.join("current");
+        std::fs::rename(base.join("a"), &root).expect("root is a directory");
+        let mut session = open_session(&root);
+
+        let _other_analysis = begin_canonical_dir_pass();
+        canonicalize_dir(&root).expect("canonical root");
+        std::fs::rename(&root, base.join("saved")).expect("move the root");
+        std::os::unix::fs::symlink("b", &root).expect("link to b");
+        session.refresh_discovery();
+
+        let name = session
+            .discovery()
+            .root_pkg()
+            .and_then(|pkg| pkg.name.clone());
+        assert_eq!(name.as_deref(), Some("b"));
+        assert!(
+            session
+                .files()
+                .iter()
+                .any(|file| file.path.ends_with("bin/b")),
+            "{:?}",
+            session.files()
+        );
+    }
+
+    /// A package script runs a shell helper through a link that gets another
+    /// target between two runs of one session (#6977).
+    #[cfg(unix)]
+    #[test]
+    fn a_refreshed_session_follows_a_retargeted_shell_helper() {
+        let project = tempfile::tempdir().expect("project");
+        let root = dunce::canonicalize(project.path()).expect("canonical root");
+        for name in ["a", "b"] {
+            std::fs::write(root.join(format!("{name}.sh")), format!("node {name}.js\n"))
+                .expect("helper");
+            std::fs::write(root.join(format!("{name}.js")), "console.log(1);\n").expect("script");
+        }
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","scripts":{"start":"bash run.sh"}}"#,
+        )
+        .expect("manifest");
+        let link = root.join("run.sh");
+        std::os::unix::fs::symlink("a.sh", &link).expect("link to a");
+        let mut session = open_session(&root);
+        let runs = |session: &crate::session::AnalysisSession, script: &str| {
+            crate::list_inventory::collect_listing_inventory(session, true)
+                .expect("inventory")
+                .entry_points
+                .expect("entry points")
+                .iter()
+                .any(|entry| entry.path.ends_with(script))
+        };
+        assert!(runs(&session, "a.js"));
+
+        std::fs::remove_file(&link).expect("remove link");
+        std::os::unix::fs::symlink("b.sh", &link).expect("link to b");
+        session.refresh_discovery();
+
+        assert!(runs(&session, "b.js"));
+        assert!(!runs(&session, "a.js"));
+    }
+
     #[test]
     fn a_refreshed_session_sees_created_and_deleted_files() {
         let project = tempfile::tempdir().expect("project");
@@ -462,6 +558,44 @@ mod tests {
             !unused_files.contains(&"module3.ts".to_string()),
             "the deleted file leaves no finding: {unused_files:?}"
         );
+    }
+
+    /// The check for a config file reads the directory listing of a run. A
+    /// listing that outlives its run hides the new file or folder, and the
+    /// dependency stays unused.
+    #[test]
+    fn a_config_file_created_between_two_runs_uses_its_dependency() {
+        for (dependency, config, text) in [
+            (
+                "autoprefixer",
+                ".postcssrc",
+                "plugins:\n  autoprefixer: {}\n",
+            ),
+            ("husky", ".husky/pre-commit", "npm test\n"),
+        ] {
+            let project = tempfile::tempdir().expect("project");
+            write_project(project.path());
+            let manifest = serde_json::json!({
+                "name": "app",
+                "main": "src/index.ts",
+                "devDependencies": { dependency: "1.0.0" },
+            });
+            std::fs::write(project.path().join("package.json"), manifest.to_string())
+                .expect("manifest");
+            let mut session = crate::session::AnalysisSession::load_default(project.path());
+            let unused = |session: &crate::session::AnalysisSession| {
+                let output = session.analyze_dead_code().expect("analysis succeeds");
+                output.results.unused_dev_dependencies.len()
+            };
+            assert_eq!(unused(&session), 1, "{config} does not exist");
+
+            let config = project.path().join(config);
+            std::fs::create_dir_all(config.parent().expect("folder")).expect("folder");
+            std::fs::write(&config, text).expect("config");
+            session.refresh_discovery();
+
+            assert_eq!(unused(&session), 0, "{dependency} has a config");
+        }
     }
 
     #[test]
@@ -575,8 +709,8 @@ mod tests {
         assert_eq!(session.parse_counts().disk_cache_hits, 0, "no full parse");
     }
 
-    /// The editor walks the project again before each pass. A pass that finds
-    /// no changed file parses nothing (issue #7014).
+    /// Watch mode and the editor walk the project again before each pass. A
+    /// pass that finds no changed file parses nothing (issue #7014).
     #[test]
     fn a_new_walk_keeps_the_source_diagnostics_of_the_kept_modules() {
         let project = tempfile::tempdir().expect("project");

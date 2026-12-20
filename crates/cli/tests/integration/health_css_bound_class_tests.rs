@@ -72,7 +72,7 @@ fn audit_css_deep_ignores_vue_bound_class_expressions() {
         "HEAD",
         "--gate",
         "all",
-        "--only",
+        "--only-analyses",
         "health",
         "--css-deep",
         "--format",
@@ -80,7 +80,7 @@ fn audit_css_deep_ignores_vue_bound_class_expressions() {
         "--quiet",
     ]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings: Vec<(String, u64, String, String)> = json["complexity"]["styling_findings"]
         .as_array()
         .into_iter()

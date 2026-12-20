@@ -1,6 +1,6 @@
 //! Shared audit JSON payload contracts for programmatic consumers.
 
-use crate::{AuditCommand, CodeClimateIssue, codeclimate_issues_to_value};
+use crate::{AuditCommand, CodeClimateFinding, codeclimate_findings_to_value};
 use fallow_config::{AuditGate, AuditWorsened};
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::output::NextStep;
@@ -11,39 +11,43 @@ use serde::Serialize;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum AuditVerdict {
-    /// No issues in changed files.
+    /// No findings in changed files.
     Pass,
-    /// Issues found, but all are warn-severity.
+    /// Findings found, but all are warn-severity.
     Warn,
-    /// Error-severity issues found in changed files.
+    /// Error-severity findings found in changed files.
     Fail,
 }
 
 /// Per-category summary counts for the audit result.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct AuditSummary {
-    /// Total dead-code issues reported for the changed files.
-    pub dead_code_issues: usize,
-    /// Whether any reported dead-code issue has error severity.
+    /// Total dead-code findings reported for the changed files.
+    pub dead_code_findings: usize,
+    /// Whether any reported dead-code finding has error severity.
     pub dead_code_has_errors: bool,
     /// True when the audit selection skips the dead-code sub-analysis: by
-    /// `--only`, `--skip`, `audit.deadCode = false` or `AuditOptions`. The
+    /// `--only-analyses`, `--skip-analyses`, `audit.deadCode = false` or `AuditOptions`. The
     /// dead-code counts are then 0 and do not mean a clean result. A skip
     /// sets this field also when `changed_files_count` is 0. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dead_code_skipped: bool,
     /// True when the audit selection skips the health sub-analysis: by
-    /// `--only`, `--skip`, `audit.health = false` or `AuditOptions`. The
+    /// `--only-analyses`, `--skip-analyses`, `audit.health = false` or `AuditOptions`. The
     /// complexity and styling counts are then 0 and do not mean a clean
     /// result. A skip sets this field also when `changed_files_count` is 0.
     /// Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub complexity_skipped: bool,
     /// True when the audit selection skips the duplication sub-analysis: by
-    /// `--only`, `--skip`, `audit.dupes = false` or `AuditOptions`. The
-    /// config key `duplicates.enabled = false` also skips it, unless
-    /// `audit.dupes`, a flag or an option selects it. The clone-group counts
+    /// `--only-analyses`, `--skip-analyses`, `audit.duplication = false` or `AuditOptions`. The
+    /// config key `duplication.enabled = false` also skips it, unless
+    /// `audit.duplication`, a flag or an option selects it. The clone-group counts
     /// are then 0 and do not mean a clean result. A skip sets this field also
     /// when `changed_files_count` is 0. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -55,9 +59,13 @@ pub struct AuditSummary {
     pub max_cyclomatic: Option<u16>,
     /// Clone groups touching the changed files.
     pub duplication_clone_groups: usize,
+    /// Invalid suppression markers in changed files.
+    pub invalid_suppression_marker_findings: usize,
+    /// Invalid threshold overrides in changed files.
+    pub invalid_threshold_override_findings: usize,
 }
 
-/// New-vs-inherited issue counts for audit.
+/// New-vs-inherited finding counts for audit.
 #[derive(Debug, Default, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AuditAttribution {
@@ -82,6 +90,9 @@ pub struct AuditAttribution {
     /// also counted in `complexity_inherited`.
     #[serde(default)]
     pub complexity_worsened: usize,
+    /// How to enable the saved budget when error mode used the change base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worsened_diagnostic: Option<&'static str>,
     /// Clone regions that fail the new-only gate: a member clone group has a
     /// copy that the base snapshot does not have. Overlapping clone groups
     /// are one region.
@@ -89,6 +100,14 @@ pub struct AuditAttribution {
     /// Clone regions that do not fail the new-only gate, also the regions
     /// whose copies the change edited.
     pub duplication_inherited: usize,
+    /// Invalid suppression markers absent from the base snapshot.
+    pub invalid_suppression_marker_introduced: usize,
+    /// Invalid suppression markers present in the base snapshot.
+    pub invalid_suppression_marker_inherited: usize,
+    /// Invalid threshold overrides absent from the base snapshot.
+    pub invalid_threshold_override_introduced: usize,
+    /// Invalid threshold overrides present in the base snapshot.
+    pub invalid_threshold_override_inherited: usize,
 }
 
 /// Header fields shared by audit JSON and review-brief subtract sections.
@@ -113,7 +132,7 @@ pub struct AuditJsonHeaderInput {
     /// `Some(true)` when the base snapshot was skipped, so no attribution
     /// ran; omitted from JSON when `None`.
     pub base_snapshot_skipped: Option<bool>,
-    /// Per-category issue counts.
+    /// Per-category finding counts.
     pub summary: AuditSummary,
     /// New-vs-inherited counts and the configured gate.
     pub attribution: AuditAttribution,
@@ -186,14 +205,14 @@ pub struct AuditSarifOutputInput<'a> {
 
 /// Typed audit CodeClimate assembly input.
 pub struct AuditCodeClimateOutputInput {
-    /// Dead-code issues, emitted first in the combined array.
-    pub dead_code: Vec<CodeClimateIssue>,
-    /// Duplication issues, emitted after dead code.
-    pub duplication: Vec<CodeClimateIssue>,
-    /// Health issues, emitted after duplication.
-    pub health: Vec<CodeClimateIssue>,
-    /// Diff-risk issues, emitted last.
-    pub diff_risk: Vec<CodeClimateIssue>,
+    /// Dead-code findings, emitted first in the combined array.
+    pub dead_code: Vec<CodeClimateFinding>,
+    /// Duplication findings, emitted after dead code.
+    pub duplication: Vec<CodeClimateFinding>,
+    /// Health findings, emitted after duplication.
+    pub health: Vec<CodeClimateFinding>,
+    /// Diff-risk findings, emitted last.
+    pub diff_risk: Vec<CodeClimateFinding>,
 }
 
 #[derive(Serialize)]
@@ -295,13 +314,29 @@ where
     Duplication: Serialize,
     Complexity: Serialize,
 {
+    audit_render_model(input, analysis_run_id).map(crate::wire::into_report)
+}
+
+/// Build the input for live renderers before the final JSON projection.
+///
+/// # Errors
+/// Returns an error if the model cannot serialize.
+pub fn audit_render_model<DeadCode, Duplication, Complexity>(
+    input: AuditJsonOutputInput<DeadCode, Duplication, Complexity>,
+    analysis_run_id: Option<&str>,
+) -> Result<serde_json::Value, serde_json::Error>
+where
+    DeadCode: Serialize,
+    Duplication: Serialize,
+    Complexity: Serialize,
+{
     let header = audit_header_output(input.header);
     let duplication = input
         .duplication
         .map(serde_json::to_value)
         .transpose()?
         .map(|mut section| {
-            crate::insert_section_schema_version(&mut section, crate::DUPES_SCHEMA_VERSION);
+            crate::insert_section_schema_version(&mut section, crate::DUPLICATION_SCHEMA_VERSION);
             section
         });
     let complexity = input
@@ -472,7 +507,7 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
         crate::extend_sarif_runs_with_duplication(
             &mut all_runs,
             duplication,
-            crate::SARIF_CATEGORY_AUDIT_DUPES,
+            crate::SARIF_CATEGORY_AUDIT_DUPLICATION,
         );
     }
 
@@ -563,20 +598,22 @@ fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json
     })
 }
 
-/// Build combined CodeClimate issues for `fallow audit`.
+/// Build combined CodeClimate findings for `fallow audit`.
 #[must_use]
-pub fn build_audit_codeclimate_issues(input: AuditCodeClimateOutputInput) -> Vec<CodeClimateIssue> {
-    let mut all_issues = input.dead_code;
-    all_issues.extend(input.duplication);
-    all_issues.extend(input.health);
-    all_issues.extend(input.diff_risk);
-    all_issues
+pub fn build_audit_codeclimate_findings(
+    input: AuditCodeClimateOutputInput,
+) -> Vec<CodeClimateFinding> {
+    let mut all_findings = input.dead_code;
+    all_findings.extend(input.duplication);
+    all_findings.extend(input.health);
+    all_findings.extend(input.diff_risk);
+    all_findings
 }
 
-/// Build CodeClimate issues for the diff-risk findings of an audit. Finding
+/// Build CodeClimate findings for the diff-risk findings of an audit. Finding
 /// paths are already root-relative.
 #[must_use]
-pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeClimateIssue> {
+pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeClimateFinding> {
     report
         .findings
         .iter()
@@ -589,7 +626,7 @@ pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeCl
                 &line.to_string(),
                 &finding.evidence,
             ]);
-            crate::build_codeclimate_issue(crate::CodeClimateIssueInput {
+            crate::build_codeclimate_finding(crate::CodeClimateFindingInput {
                 check_name: &check_name,
                 description: &format!("{} ({})", finding.message, finding.evidence),
                 severity: match finding.severity {
@@ -608,13 +645,13 @@ pub fn build_diff_risk_codeclimate(report: &crate::DiffRiskReport) -> Vec<CodeCl
 /// Build the combined CodeClimate JSON array for `fallow audit`.
 #[must_use]
 pub fn build_audit_codeclimate(input: AuditCodeClimateOutputInput) -> serde_json::Value {
-    codeclimate_issues_to_value(&build_audit_codeclimate_issues(input))
+    codeclimate_findings_to_value(&build_audit_codeclimate_findings(input))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::duplicates::DuplicationReport;
+    use fallow_types::duplication::DuplicationReport;
 
     fn header_input() -> AuditJsonHeaderInput {
         AuditJsonHeaderInput {
@@ -628,7 +665,7 @@ mod tests {
             elapsed_ms: ElapsedMs(12),
             base_snapshot_skipped: Some(true),
             summary: AuditSummary {
-                dead_code_issues: 0,
+                dead_code_findings: 0,
                 dead_code_has_errors: false,
                 dead_code_skipped: false,
                 complexity_skipped: false,
@@ -636,6 +673,8 @@ mod tests {
                 complexity_findings: 0,
                 max_cyclomatic: None,
                 duplication_clone_groups: 0,
+                invalid_suppression_marker_findings: 0,
+                invalid_threshold_override_findings: 0,
             },
             attribution: AuditAttribution {
                 gate: AuditGate::NewOnly,
@@ -666,12 +705,12 @@ mod tests {
 
     #[test]
     fn audit_json_serializer_applies_root_kind_and_sections() {
-        let value = serialize_audit_json(
+        let value = audit_render_model(
             AuditJsonOutputInput {
                 gate_outcomes: None,
                 header: header_input(),
                 meta: None,
-                dead_code: Some(serde_json::json!({"total_issues": 0})),
+                dead_code: Some(serde_json::json!({"total_findings": 0})),
                 duplication: None::<serde_json::Value>,
                 complexity: None::<serde_json::Value>,
                 diff_risk: crate::DiffRiskReport::default(),
@@ -685,13 +724,13 @@ mod tests {
         .expect("serialize audit output");
 
         assert_eq!(value["kind"], "audit");
-        assert_eq!(value["dead_code"]["total_issues"], 0);
+        assert_eq!(value["dead_code"]["total_findings"], 0);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-1");
     }
 
     #[test]
     fn audit_json_sections_carry_their_own_schema_version() {
-        let value = serialize_audit_json(
+        let value = audit_render_model(
             AuditJsonOutputInput {
                 gate_outcomes: None,
                 header: header_input(),
@@ -711,7 +750,7 @@ mod tests {
 
         assert_eq!(
             value["duplication"]["schema_version"],
-            crate::DUPES_SCHEMA_VERSION
+            crate::DUPLICATION_SCHEMA_VERSION
         );
         assert_eq!(
             value["complexity"]["schema_version"],
@@ -729,9 +768,9 @@ mod tests {
     #[test]
     fn audit_sarif_combines_runs_and_duplication_run() {
         let duplication = DuplicationReport {
-            clone_groups: vec![fallow_types::duplicates::CloneGroup {
+            clone_groups: vec![fallow_types::duplication::CloneGroup {
                 instances: vec![
-                    fallow_types::duplicates::CloneInstance {
+                    fallow_types::duplication::CloneInstance {
                         is_symlink: false,
                         file: "src/a.ts".into(),
                         start_line: 1,
@@ -741,7 +780,7 @@ mod tests {
                         fragment: "duplicated();".to_string(),
                         added: None,
                     },
-                    fallow_types::duplicates::CloneInstance {
+                    fallow_types::duplication::CloneInstance {
                         is_symlink: false,
                         file: "src/b.ts".into(),
                         start_line: 1,
@@ -755,7 +794,7 @@ mod tests {
                 token_count: 40,
                 line_count: 12,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             }],
             ..DuplicationReport::default()
         };
@@ -787,7 +826,7 @@ mod tests {
         let run = &value["runs"][1];
         assert_eq!(
             run["automationDetails"]["id"],
-            crate::SARIF_CATEGORY_AUDIT_DUPES
+            crate::SARIF_CATEGORY_AUDIT_DUPLICATION
         );
         assert_eq!(
             run["tool"]["driver"]["rules"][0]["id"],
@@ -807,9 +846,9 @@ mod tests {
     }
 
     #[test]
-    fn audit_codeclimate_combines_issue_sections() {
-        let issue = CodeClimateIssue {
-            kind: crate::CodeClimateIssueKind::Issue,
+    fn audit_codeclimate_combines_finding_sections() {
+        let finding = CodeClimateFinding {
+            kind: crate::CodeClimateFindingKind::Finding,
             check_name: "fallow/test".to_string(),
             description: "test".to_string(),
             severity: crate::CodeClimateSeverity::Minor,
@@ -825,17 +864,16 @@ mod tests {
             categories: vec!["Bug Risk".to_string()],
             owner: None,
             group: None,
-            legacy_fingerprint: None,
             audit: None,
         };
 
         let value = build_audit_codeclimate(AuditCodeClimateOutputInput {
-            dead_code: vec![issue.clone()],
-            duplication: vec![issue.clone()],
-            health: vec![issue.clone()],
-            diff_risk: vec![issue],
+            dead_code: vec![finding.clone()],
+            duplication: vec![finding.clone()],
+            health: vec![finding.clone()],
+            diff_risk: vec![finding],
         });
 
-        assert_eq!(value.as_array().expect("issues").len(), 4);
+        assert_eq!(value.as_array().expect("findings").len(), 4);
     }
 }

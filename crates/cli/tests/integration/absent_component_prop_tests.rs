@@ -1,5 +1,5 @@
 //! Process-level opt-in, saved reports and manual-fix contracts.
-use super::common::{copy_fixture, parse_json, run_fallow_in_root};
+use super::common::{copy_fixture, run_fallow_in_root};
 
 #[test]
 fn absent_component_props_cli_selection_and_saved_native_formats() {
@@ -9,7 +9,7 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
         "dead-code",
         root,
         &[
-            "--absent-component-props",
+            "--only-rules=absent-component-prop",
             "--format",
             "json",
             "--quiet",
@@ -17,7 +17,7 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     assert_eq!(report["summary"]["absent_component_props"], 1);
     assert_eq!(
         report["absent_component_props"][0]["prop_name"],
@@ -34,7 +34,7 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
             "dead-code",
             root,
             &[
-                "--absent-component-props",
+                "--only-rules=absent-component-prop",
                 "--format",
                 format,
                 "--quiet",
@@ -45,6 +45,11 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
         assert!(
             rendered.stdout.contains("Card.highlight"),
             "live report omitted candidate in {format}: {}",
+            rendered.stdout
+        );
+        assert!(
+            format != "human" || rendered.stdout.contains("\n    Inspected callers: "),
+            "{}",
             rendered.stdout
         );
     }
@@ -102,14 +107,14 @@ fn configured_error_candidates_gate_cli_and_remain_manual_in_fix_dry_run() {
     let dir = copy_fixture("absent-component-prop");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{"rules":{"absent-component-props":"error"}}"#,
+        r#"{"rules":{"absent-component-prop":"error"}}"#,
     )
     .unwrap();
     let output = run_fallow_in_root(
         "dead-code",
         dir.path(),
         &[
-            "--absent-component-props",
+            "--only-rules=absent-component-prop",
             "--format",
             "json",
             "--quiet",
@@ -117,7 +122,7 @@ fn configured_error_candidates_gate_cli_and_remain_manual_in_fix_dry_run() {
         ],
     );
     assert_eq!(output.code, 1, "{}", output.stderr);
-    let finding = parse_json(&output)["absent_component_props"][0].clone();
+    let finding = crate::common::parse_analysis(&output)["absent_component_props"][0].clone();
     assert_eq!(finding["effective_severity"], "error");
     assert!(
         finding["actions"]
@@ -133,7 +138,7 @@ fn configured_error_candidates_gate_cli_and_remain_manual_in_fix_dry_run() {
         &["--dry-run", "--format", "json", "--quiet", "--no-cache"],
     );
     assert!(dry.code == 0 || dry.code == 1, "{}", dry.stderr);
-    let report = parse_json(&dry);
+    let report = crate::common::parse_analysis(&dry);
     assert!(
         !report["fixes"]
             .as_array()

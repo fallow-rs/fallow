@@ -1,118 +1,11 @@
-//! `--only-rules` reports the same as the boolean issue-type flag that it
-//! replaces. Version 4 removes the flags, so a script that moves to the rule
-//! list must keep its report.
-
-use fallow_types::issue_meta::{DEAD_CODE_FILTER_FLAGS, ISSUE_KIND_META};
+//! Selection after migration to v4 rule names.
 
 use crate::common::{
-    copy_fixture, parse_json, run_fallow, run_fallow_in_root, run_fallow_raw, strip_volatile_fields,
+    copy_fixture, parse_json, run_fallow_in_root, run_fallow_raw, strip_volatile_fields,
 };
 
-fn report(subcommand: &str, fixture: &str, args: &[&str]) -> (i32, serde_json::Value) {
-    let mut args = args.to_vec();
-    args.extend(["--format", "json", "--quiet"]);
-    let output = run_fallow(subcommand, fixture, &args);
-    let mut json = parse_json(&output);
-    strip_volatile_fields(&mut json);
-    (output.code, json)
-}
-
-/// The architecture filters belong to `fallow architecture --only-rules`.
-fn is_architecture(flag: &str) -> bool {
-    ISSUE_KIND_META
-        .iter()
-        .any(|meta| meta.filter_flag == Some(flag) && meta.architecture_flag().is_some())
-}
-
 #[test]
-fn each_dead_code_flag_and_its_report_codes_give_the_same_report() {
-    for flag in DEAD_CODE_FILTER_FLAGS.iter().copied() {
-        if is_architecture(flag) {
-            continue;
-        }
-        let codes: Vec<&str> = ISSUE_KIND_META
-            .iter()
-            .filter(|meta| meta.filter_flag == Some(flag))
-            .map(|meta| meta.code)
-            .collect();
-        let list = codes.join(",");
-        let old = report("dead-code", "basic-project", &[flag]);
-        let new = report("dead-code", "basic-project", &["--only-rules", &list]);
-        assert_eq!(old, new, "{flag} and --only-rules {list}");
-    }
-}
-
-#[test]
-fn dependency_groups_give_the_report_of_the_unused_deps_flag() {
-    let old = report("dead-code", "basic-project", &["--unused-deps"]);
-    let new = report(
-        "dead-code",
-        "basic-project",
-        &["--only-rules", "unused-deps,misplaced-deps"],
-    );
-    assert_eq!(old, new);
-    let (_, json) = new;
-    assert!(
-        json["unused_dependencies"]
-            .as_array()
-            .is_some_and(|items| !items.is_empty()),
-        "the fixture must have a finding for the comparison to mean something"
-    );
-}
-
-#[test]
-fn each_architecture_flag_and_its_rule_name_give_the_same_report() {
-    for (flag, name) in [
-        ("--cycles", "cycles"),
-        ("--boundaries", "boundaries"),
-        ("--policy", "policy-violation"),
-    ] {
-        let old = report("architecture", "boundary-bulletproof", &[flag]);
-        let new = report(
-            "architecture",
-            "boundary-bulletproof",
-            &["--only-rules", name],
-        );
-        assert_eq!(old, new, "{flag} and --only-rules {name}");
-    }
-}
-
-#[test]
-fn skip_rules_drops_only_the_listed_codes() {
-    let (_, all) = report(
-        "dead-code",
-        "basic-project",
-        &["--only-rules", "unused-file,unused-export,unused-type"],
-    );
-    let (_, skipped) = report(
-        "dead-code",
-        "basic-project",
-        &["--skip-rules", "unused-export"],
-    );
-    assert_eq!(skipped["unused_exports"], serde_json::json!([]));
-    assert_eq!(skipped["unused_files"], all["unused_files"]);
-    assert_eq!(skipped["unused_types"], all["unused_types"]);
-}
-
-#[test]
-fn a_rule_list_with_a_boolean_flag_exits_2() {
-    let output = run_fallow(
-        "dead-code",
-        "basic-project",
-        &["--only-rules", "unused-export", "--unused-files", "--quiet"],
-    );
-    assert_eq!(output.code, 2);
-    assert!(
-        output
-            .stderr
-            .contains("--only-rules cannot be used with --unused-files"),
-        "{}",
-        output.stderr
-    );
-}
-
-#[test]
-fn an_issue_type_flag_drops_the_react_findings_that_it_does_not_select() {
+fn only_rules_excludes_unselected_react_findings() {
     let dir = copy_fixture("prop-drilling");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
@@ -121,30 +14,29 @@ fn an_issue_type_flag_drops_the_react_findings_that_it_does_not_select() {
     .unwrap();
     let all = run_fallow_in_root("dead-code", dir.path(), &["--format", "json", "--quiet"]);
     assert!(
-        parse_json(&all)["prop_drilling_chains"]
+        parse_json(&all)["findings"]
             .as_array()
-            .is_some_and(|items| !items.is_empty()),
+            .is_some_and(|items| items.iter().any(|f| f["rule"] == "prop-drilling")),
         "the fixture must have a prop-drilling finding"
     );
     let narrowed = run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-files", "--format", "json", "--quiet"],
+        &["--only-rules", "unused-file", "--format", "json", "--quiet"],
     );
     assert!(
-        parse_json(&narrowed)["prop_drilling_chains"]
+        parse_json(&narrowed)["findings"]
             .as_array()
-            .is_none_or(Vec::is_empty),
+            .is_some_and(|items| items.iter().all(|f| f["rule"] == "unused-file")),
         "{}",
         narrowed.stdout
     );
     assert_eq!(narrowed.code, 0, "{}", narrowed.stderr);
 }
 
-/// `fallow migrate v4 --write` rewrites a script so that v3 reports the same
-/// as before the rewrite.
+/// Migrated scripts must select the same rules as their v3 flags.
 #[test]
-fn a_migrated_script_gives_the_report_of_the_original() {
+fn migrated_scripts_select_the_v3_rules() {
     let dir = copy_fixture("basic-project");
     let root = dir.path();
     let scripts = [
@@ -185,9 +77,83 @@ fn a_migrated_script_gives_the_report_of_the_original() {
         strip_volatile_fields(&mut json);
         (output.code, json)
     };
-    for (index, old) in scripts.iter().enumerate() {
+    let expected = [
+        "fallow dead-code --only-rules unused-export,unused-deps,misplaced-deps",
+        "fallow dead-code --only-rules unused-file,unused-type",
+        "fallow dead-code --only-rules suppressions",
+        "fallow architecture --only-rules cycles,boundaries",
+    ];
+    for (index, old) in expected.iter().enumerate() {
         let new = migrated["scripts"][format!("s{index}")].as_str().unwrap();
         assert!(new.contains("--only-rules"), "{new}");
         assert_eq!(run(old), run(new), "{old} => {new}");
     }
+}
+
+#[test]
+fn one_ranked_function_can_have_two_independent_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".fallowrc.json"), r#"{
+        "health":{"maxCyclomatic":1,"maxCognitive":1},
+        "rules":{"high-cyclomatic-complexity":"error","complexity":"off","high-cognitive-complexity":"warn"}
+    }"#).unwrap();
+    let run = |marker: &str, only: &str| {
+        std::fs::write(root.join("index.ts"), format!("{marker}\nexport function grade(x:number){{ if (x>0){{if(x>3){{return x}}}}return 0 }}")).unwrap();
+        let out = run_fallow_in_root(
+            "health",
+            root,
+            &[
+                "--top",
+                "1",
+                "--format",
+                "json",
+                "--quiet",
+                "--only-rules",
+                only,
+            ],
+        );
+        (out.code, parse_json(&out))
+    };
+    let (code, both) = run("", "complexity");
+    assert_eq!(code, 1, "{both}");
+    assert_eq!(both["summary"]["functions_above_threshold"], 1);
+    assert_eq!(both["summary"]["total_findings"], 2);
+    for (i, (rule, level)) in [
+        ("high-cyclomatic-complexity", "error"),
+        ("high-cognitive-complexity", "warn"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = &both["findings"][i];
+        assert_eq!(row["rule"], rule);
+        assert_eq!(row["severity"], level);
+        assert!(
+            row["finding_id"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("f1:{rule}:"))
+        );
+        assert_eq!(both["summary"]["by_rule"][rule], 1);
+    }
+    let (code, one) = run(
+        "// fallow-ignore-next-line high-cyclomatic-complexity",
+        "complexity",
+    );
+    assert_eq!(code, 0, "{one}");
+    assert_eq!(one["summary"]["total_findings"], 1);
+    assert_eq!(one["findings"][0]["rule"], "high-cognitive-complexity");
+    let (_, none) = run("// fallow-ignore-next-line complexity", "complexity");
+    assert_eq!(none["summary"]["total_findings"], 0);
+    let (_, file) = run("", "untested-file");
+    assert_eq!(
+        file["summary"]["by_rule"],
+        serde_json::json!({"untested-file":1})
+    );
 }

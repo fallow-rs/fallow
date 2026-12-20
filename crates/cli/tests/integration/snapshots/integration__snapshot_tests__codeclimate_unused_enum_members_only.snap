@@ -10,7 +10,7 @@ expression: json_str
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "090d4d65832bf868",
     "location": {
       "path": "src/enums.ts",

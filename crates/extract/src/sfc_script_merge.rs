@@ -1,5 +1,6 @@
 //! Merge script-local extraction into host-file coordinates.
 use super::*;
+use crate::visitor::VisitorFlags;
 
 pub(super) struct SfcScriptMergeInput<'a> {
     pub(super) kind: SfcKind,
@@ -38,9 +39,11 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     let script = input.script;
     let parser_return = parse_script(&allocator, script, input);
     let mut extractor = ModuleInfoExtractor::new();
-    extractor.sfc_script = true;
-    extractor.sfc_shares_imports = input.shares_imports;
-    extractor.skip_security = !input.gates.security;
+    extractor.flags = extractor
+        .flags
+        .with(VisitorFlags::SFC_SCRIPT)
+        .with_value(VisitorFlags::SFC_SHARES_IMPORTS, input.shares_imports)
+        .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
     extractor.set_top_level_is_component_body(is_template_visible_script(input.kind, input.script));
     extractor.set_template_reads_root(
         input.kind == SfcKind::Svelte || is_template_visible_script(input.kind, input.script),
@@ -204,10 +207,10 @@ impl SharedScopeReferences {
                 extractor
                     .imports
                     .iter()
-                    .map(|import| &import.local_name)
-                    .chain(&extractor.import_equals_bindings)
+                    .map(|import| import.local_name())
+                    .chain(extractor.import_equals_bindings.iter().map(String::as_str))
                     .filter(|name| !name.is_empty())
-                    .cloned(),
+                    .map(str::to_owned),
             );
             return;
         }
@@ -285,7 +288,9 @@ pub(super) fn credit_shared_scope_references(
 /// the instance script.
 fn shares_template_scope(kind: SfcKind, script: &SfcScript, has_setup_script: bool) -> bool {
     match kind {
-        SfcKind::Vue => script.is_setup || has_setup_script,
+        SfcKind::Vue => {
+            script.flags.contains(crate::sfc::SfcScriptFlags::IS_SETUP) || has_setup_script
+        }
         SfcKind::Svelte => true,
     }
 }

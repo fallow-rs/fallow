@@ -1,9 +1,7 @@
 use super::*;
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
 use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::extract::{
-    ExportInfo, ExportName, ImportInfo, ModuleLoadMechanism, VisibilityTag,
-};
+use fallow_types::extract::{ExportInfo, ExportName, ImportInfo, ModuleLoadMechanism};
 
 use super::super::ModuleGraph;
 use super::super::effective_exports::EffectiveExportIndex;
@@ -15,18 +13,9 @@ const TARGET: FileId = FileId(9);
 fn target_export_index(exports: &[ExportSymbol]) -> EffectiveExportIndex {
     let infos: Vec<ExportInfo> = exports
         .iter()
-        .map(|export| ExportInfo {
-            name: export.name.clone(),
-            local_name: Some(export.name.to_string()),
-            is_type_only: export.is_type_only,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: export.span,
-            members: Vec::new(),
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
+        .map(|export| {
+            ExportInfo::new(export.name.clone(), export.is_type_only, export.span)
+                .with_local_name(Some(export.name.to_string()))
         })
         .collect();
     EffectiveExportIndex::build(&[ResolvedModule {
@@ -350,8 +339,8 @@ fn create_synthetic_exports_with_star_re_export() {
     )];
     let re_exports = vec![ReExportEdge {
         source_file: FileId(2),
-        imported_name: "*".to_string(),
-        exported_name: "*".to_string(),
+        imported_name: crate::graph::symbols::SymId::STAR,
+        exported_name: crate::graph::symbols::SymId::STAR,
         is_type_only: false,
         span: oxc_span::Span::default(),
     }];
@@ -370,8 +359,8 @@ fn create_synthetic_exports_skips_already_found() {
     let mut exports = Vec::new();
     let re_exports = vec![ReExportEdge {
         source_file: FileId(2),
-        imported_name: "*".to_string(),
-        exported_name: "*".to_string(),
+        imported_name: crate::graph::symbols::SymId::STAR,
+        exported_name: crate::graph::symbols::SymId::STAR,
         is_type_only: false,
         span: oxc_span::Span::default(),
     }];
@@ -392,8 +381,8 @@ fn create_synthetic_exports_no_star_re_exports() {
     let mut exports = Vec::new();
     let re_exports = vec![ReExportEdge {
         source_file: FileId(2),
-        imported_name: "foo".to_string(),
-        exported_name: "foo".to_string(),
+        imported_name: crate::graph::symbols::SymId::DEFAULT,
+        exported_name: crate::graph::symbols::SymId::DEFAULT,
         is_type_only: false,
         span: oxc_span::Span::default(),
     }];
@@ -439,17 +428,15 @@ fn attach_ref_skips_unused_binding() {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: fallow_types::extract::ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Named("foo".to_string()),
-                    local_name: "foo".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: fallow_types::extract::ImportInfo::named(
+                    "./utils".to_string(),
+                    "foo".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             unused_import_bindings: FxHashSet::from_iter(["foo".to_string()]),
@@ -460,19 +447,11 @@ fn attach_ref_skips_unused_binding() {
         ResolvedModule {
             file_id: FileId(1),
             path: std::path::PathBuf::from("/project/utils.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("foo".to_string()),
-                local_name: Some("foo".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "foo".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -512,17 +491,16 @@ fn attach_ref_namespace_narrows_to_member_accesses() {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: fallow_types::extract::ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Namespace,
-                    local_name: "utils".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: fallow_types::extract::ImportInfo::new(
+                    "./utils".to_string(),
+                    ImportedName::Namespace,
+                    "utils".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             member_accesses: vec![fallow_types::extract::MemberAccess {
@@ -536,32 +514,16 @@ fn attach_ref_namespace_narrows_to_member_accesses() {
             file_id: FileId(1),
             path: std::path::PathBuf::from("/project/utils.ts"),
             exports: vec![
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("foo".to_string()),
-                    local_name: Some("foo".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("bar".to_string()),
-                    local_name: Some("bar".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(25, 45),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
+                fallow_types::extract::ExportInfo::named(
+                    "foo".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                ),
+                fallow_types::extract::ExportInfo::named(
+                    "bar".to_string(),
+                    false,
+                    oxc_span::Span::new(25, 45),
+                ),
             ]
             .into(),
             ..Default::default()
@@ -613,17 +575,16 @@ fn attach_ref_namespace_whole_object_marks_all() {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: fallow_types::extract::ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Namespace,
-                    local_name: "utils".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: fallow_types::extract::ImportInfo::new(
+                    "./utils".to_string(),
+                    ImportedName::Namespace,
+                    "utils".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             whole_object_uses: vec!["utils".to_string()].into(),
@@ -633,32 +594,16 @@ fn attach_ref_namespace_whole_object_marks_all() {
             file_id: FileId(1),
             path: std::path::PathBuf::from("/project/utils.ts"),
             exports: vec![
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("foo".to_string()),
-                    local_name: Some("foo".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("bar".to_string()),
-                    local_name: Some("bar".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(25, 45),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
+                fallow_types::extract::ExportInfo::named(
+                    "foo".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                ),
+                fallow_types::extract::ExportInfo::named(
+                    "bar".to_string(),
+                    false,
+                    oxc_span::Span::new(25, 45),
+                ),
             ]
             .into(),
             ..Default::default()
@@ -736,18 +681,9 @@ fn desired_import_namespaces_credits_both_lanes_only_for_the_ambient_star() {
 /// Target module for the ambient star tests: `Foo` is both an interface
 /// and a const, `bar` is a plain value, and there is a default export.
 fn type_value_pair_module(file_id: FileId) -> ResolvedModule {
-    let export = |name: ExportName, is_type_only: bool, start: u32| ExportInfo {
-        name,
-        local_name: Some("x".to_string()),
-        is_type_only,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(start, start + 10),
-        members: vec![],
-        is_side_effect_used: false,
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
+    let export = |name: ExportName, is_type_only: bool, start: u32| {
+        ExportInfo::new(name, is_type_only, oxc_span::Span::new(start, start + 10))
+            .with_local_name(Some("x".to_string()))
     };
     ResolvedModule {
         file_id,
@@ -795,24 +731,17 @@ fn ambient_star_graph(imports: Vec<ImportInfo>) -> ModuleGraph {
 }
 
 fn ambient_import(imported_name: ImportedName) -> ImportInfo {
-    ImportInfo {
-        source: "./impl".to_string(),
-        imported_name,
-        local_name: String::new(),
-        is_type_only: true,
-        is_type_only_star: false,
-        from_style: false,
-        span: oxc_span::Span::new(0, 10),
-        source_span: oxc_span::Span::default(),
-        statement_span: oxc_span::Span::default(),
-    }
+    ImportInfo::new("./impl".to_string(), imported_name, String::new())
+        .with_spans(
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::default(),
+            oxc_span::Span::default(),
+        )
+        .with_type_only(true)
 }
 
 fn ambient_type_star_import(imported_name: ImportedName) -> ImportInfo {
-    ImportInfo {
-        is_type_only_star: true,
-        ..ambient_import(imported_name)
-    }
+    ambient_import(imported_name).with_type_only_star(true)
 }
 
 fn lanes_of(
@@ -981,17 +910,16 @@ fn attach_ref_namespace_whole_object_on_entry_point_marks_all_not_nothing() {
                 file_id: FileId(0),
                 path: std::path::PathBuf::from("/project/entry.ts"),
                 resolved_imports: vec![ResolvedImport {
-                    info: fallow_types::extract::ImportInfo {
-                        source: "./utils".to_string(),
-                        imported_name: ImportedName::Namespace,
-                        local_name: "utils".to_string(),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(0, 10),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: fallow_types::extract::ImportInfo::new(
+                        "./utils".to_string(),
+                        ImportedName::Namespace,
+                        "utils".to_string(),
+                    )
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                     target: ResolveResult::InternalModule(FileId(1)),
                 }],
                 whole_object_uses: whole_object_uses.into(),
@@ -1001,32 +929,16 @@ fn attach_ref_namespace_whole_object_on_entry_point_marks_all_not_nothing() {
                 file_id: FileId(1),
                 path: std::path::PathBuf::from("/project/utils.ts"),
                 exports: vec![
-                    fallow_types::extract::ExportInfo {
-                        name: ExportName::Named("foo".to_string()),
-                        local_name: Some("foo".to_string()),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(0, 20),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    },
-                    fallow_types::extract::ExportInfo {
-                        name: ExportName::Named("bar".to_string()),
-                        local_name: Some("bar".to_string()),
-                        is_type_only: false,
-                        visibility: VisibilityTag::None,
-                        expected_unused_reason: None,
-                        span: oxc_span::Span::new(25, 45),
-                        members: vec![],
-                        is_side_effect_used: false,
-                        super_class: None,
-                        deprecated: false,
-                        deprecated_reason: None,
-                    },
+                    fallow_types::extract::ExportInfo::named(
+                        "foo".to_string(),
+                        false,
+                        oxc_span::Span::new(0, 20),
+                    ),
+                    fallow_types::extract::ExportInfo::named(
+                        "bar".to_string(),
+                        false,
+                        oxc_span::Span::new(25, 45),
+                    ),
                 ]
                 .into(),
                 ..Default::default()
@@ -1081,17 +993,16 @@ fn attach_ref_css_module_narrows_to_member_accesses() {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: fallow_types::extract::ImportInfo {
-                    source: "./Button.module.css".to_string(),
-                    imported_name: ImportedName::Default,
-                    local_name: "styles".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: fallow_types::extract::ImportInfo::new(
+                    "./Button.module.css".to_string(),
+                    ImportedName::Default,
+                    "styles".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             member_accesses: vec![fallow_types::extract::MemberAccess {
@@ -1105,32 +1016,16 @@ fn attach_ref_css_module_narrows_to_member_accesses() {
             file_id: FileId(1),
             path: std::path::PathBuf::from("/project/Button.module.css"),
             exports: vec![
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("primary".to_string()),
-                    local_name: Some("primary".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("secondary".to_string()),
-                    local_name: Some("secondary".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(25, 45),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
+                fallow_types::extract::ExportInfo::named(
+                    "primary".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                ),
+                fallow_types::extract::ExportInfo::named(
+                    "secondary".to_string(),
+                    false,
+                    oxc_span::Span::new(25, 45),
+                ),
             ]
             .into(),
             ..Default::default()
@@ -1182,17 +1077,16 @@ fn attach_ref_default_import_creates_reference() {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: fallow_types::extract::ImportInfo {
-                    source: "./component".to_string(),
-                    imported_name: ImportedName::Default,
-                    local_name: "Component".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: fallow_types::extract::ImportInfo::new(
+                    "./component".to_string(),
+                    ImportedName::Default,
+                    "Component".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -1200,19 +1094,14 @@ fn attach_ref_default_import_creates_reference() {
         ResolvedModule {
             file_id: FileId(1),
             path: std::path::PathBuf::from("/project/component.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Default,
-                local_name: Some("Component".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![
+                fallow_types::extract::ExportInfo::new(
+                    ExportName::Default,
+                    false,
+                    oxc_span::Span::new(0, 20),
+                )
+                .with_local_name(Some("Component".to_string())),
+            ]
             .into(),
             ..Default::default()
         },
@@ -1246,17 +1135,13 @@ fn type_only_package_usage_tracked_through_build() {
         file_id: FileId(0),
         path: std::path::PathBuf::from("/project/entry.ts"),
         resolved_imports: vec![ResolvedImport {
-            info: fallow_types::extract::ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Named("FC".to_string()),
-                local_name: "FC".to_string(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: fallow_types::extract::ImportInfo::named("react".to_string(), "FC".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(true),
             target: ResolveResult::NpmPackage("react".to_string()),
         }],
         ..Default::default()
@@ -1349,8 +1234,8 @@ fn create_synthetic_exports_skips_default_member() {
     let mut exports = Vec::new();
     let re_exports = vec![ReExportEdge {
         source_file: FileId(2),
-        imported_name: "*".to_string(),
-        exported_name: "*".to_string(),
+        imported_name: crate::graph::symbols::SymId::STAR,
+        exported_name: crate::graph::symbols::SymId::STAR,
         is_type_only: false,
         span: oxc_span::Span::default(),
     }];

@@ -17,10 +17,10 @@ use xxhash_rust::xxh3::xxh3_64;
 use super::normalize::{HashedToken, NormalizationPlan};
 use super::token_stream::{PackedKind, TokenStream};
 use super::tokenize::{FileTokens, TypeStripping};
-use crate::suppress::{IssueKind, Suppression};
-use fallow_extract::cache::DUPES_CACHE_VERSION;
+use crate::suppress::{Rule, Suppression};
+use fallow_extract::cache::DUPLICATION_CACHE_VERSION;
 
-const MAX_DUPES_CACHE_SIZE: u64 = 512 * 1024 * 1024;
+const MAX_DUPLICATION_CACHE_SIZE: u64 = 512 * 1024 * 1024;
 
 /// Extracted token payload cached for one file.
 pub(super) struct TokenPayload<'a> {
@@ -163,13 +163,13 @@ impl TokenCache {
     pub(super) fn load(cache_root: &Path, write_base: &Path) -> Self {
         let dir = cache_root
             .join("cache")
-            .join(format!("dupes-tokens-v{DUPES_CACHE_VERSION}"));
+            .join(format!("duplication-tokens-v{DUPLICATION_CACHE_VERSION}"));
         let store = CacheTarget::inside(write_base)
             .with_dir(&dir)
-            .read_file("cache.bin", MAX_DUPES_CACHE_SIZE)
+            .read_file("cache.bin", MAX_DUPLICATION_CACHE_SIZE)
             .ok()
             .and_then(|data| bitcode::decode::<CacheStore>(&data).ok())
-            .filter(|store| store.version == DUPES_CACHE_VERSION && store.is_well_formed())
+            .filter(|store| store.version == DUPLICATION_CACHE_VERSION && store.is_well_formed())
             .unwrap_or_else(CacheStore::new);
 
         Self {
@@ -340,7 +340,7 @@ fn ensure_cache_gitignore(cache_dir: &Path) -> Result<(), String> {
 impl CacheStore {
     fn new() -> Self {
         Self {
-            version: DUPES_CACHE_VERSION,
+            version: DUPLICATION_CACHE_VERSION,
             entries: FxHashMap::default(),
         }
     }
@@ -438,7 +438,7 @@ impl CachedTokenFile {
             .map(|suppression| {
                 let target = if suppression.kind == 0 {
                     None
-                } else if suppression.kind == IssueKind::PolicyViolation.to_discriminant()
+                } else if suppression.kind == Rule::PolicyViolation.cache_index()
                     && !suppression.policy_pack.is_empty()
                     && !suppression.policy_rule_id.is_empty()
                 {
@@ -446,17 +446,8 @@ impl CachedTokenFile {
                         suppression.policy_pack.clone(),
                         suppression.policy_rule_id.clone(),
                     )))
-                } else if matches!(
-                    IssueKind::from_discriminant(suppression.kind),
-                    Some(IssueKind::SecuritySink | IssueKind::SecurityClientServerLeak)
-                ) && !suppression.policy_rule_id.is_empty()
-                {
-                    fallow_types::security_rules::canonical_security_rule_code(
-                        &suppression.policy_rule_id,
-                    )
-                    .map(SuppressionTarget::SecurityCode)
                 } else {
-                    IssueKind::from_discriminant(suppression.kind).map(SuppressionTarget::Issue)
+                    SuppressionTarget::from_cache_index(suppression.kind)
                 };
                 Suppression {
                     line: suppression.line,
@@ -506,22 +497,17 @@ const fn cached_span(span: Span) -> CachedSpan {
 fn cached_suppression(suppression: &Suppression) -> CachedSuppression {
     let (kind, policy_pack, policy_rule_id) = match &suppression.target {
         None => (0, String::new(), String::new()),
-        Some(SuppressionTarget::Issue(kind)) => {
-            (kind.to_discriminant(), String::new(), String::new())
+        Some(SuppressionTarget::Group(group)) => {
+            (group.cache_index(), String::new(), String::new())
+        }
+        Some(SuppressionTarget::Finding(kind)) => {
+            (kind.cache_index(), String::new(), String::new())
         }
         Some(SuppressionTarget::PolicyRule(target)) => (
-            IssueKind::PolicyViolation.to_discriminant(),
+            Rule::PolicyViolation.cache_index(),
             target.pack.clone(),
             target.rule_id.clone(),
         ),
-        Some(SuppressionTarget::SecurityCode(code)) => {
-            let group = if fallow_types::security_rules::is_server_leak_code(code) {
-                IssueKind::SecurityClientServerLeak
-            } else {
-                IssueKind::SecuritySink
-            };
-            (group.to_discriminant(), String::new(), (*code).to_owned())
-        }
     };
     CachedSuppression {
         line: suppression.line,
@@ -540,13 +526,13 @@ fn cache_key(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::tokenize::{IdentifierRole, SourceToken, TokenKind, TokenKindRef};
+    use crate::duplication::tokenize::{IdentifierRole, SourceToken, TokenKind, TokenKindRef};
     use fallow_config::{DetectionMode, ResolvedNormalization};
 
     fn mode() -> TokenCacheMode {
         TokenCacheMode::new(
             NormalizationPlan::from(ResolvedNormalization::resolve(
-                DetectionMode::Mild,
+                DetectionMode::Exact,
                 &fallow_config::NormalizationConfig::default(),
             )),
             TypeStripping::None,
@@ -569,7 +555,7 @@ mod tests {
                 source: source.to_owned(),
                 line_count: 1,
             },
-            suppressions: vec![Suppression::issue(2, 1, IssueKind::CodeDuplication)],
+            suppressions: vec![Suppression::finding(2, 1, Rule::CodeDuplication)],
             range_problems: Vec::new(),
         }
     }
@@ -624,8 +610,8 @@ mod tests {
         assert_eq!(hit.suppressions[0].line, 2);
         assert_eq!(hit.suppressions[0].comment_line, 1);
         assert_eq!(
-            hit.suppressions[0].issue_kind_target(),
-            Some(IssueKind::CodeDuplication)
+            hit.suppressions[0].finding_kind_target(),
+            Some(Rule::CodeDuplication)
         );
     }
 
@@ -638,7 +624,7 @@ mod tests {
         let gitignore = dir
             .path()
             .join("cache")
-            .join(format!("dupes-tokens-v{DUPES_CACHE_VERSION}"))
+            .join(format!("duplication-tokens-v{DUPLICATION_CACHE_VERSION}"))
             .join(".gitignore");
         assert_eq!(
             std::fs::read_to_string(gitignore).expect("read gitignore"),
@@ -749,7 +735,7 @@ mod tests {
 
         let changed_mode = TokenCacheMode::new(
             NormalizationPlan::from(ResolvedNormalization::resolve(
-                DetectionMode::Semantic,
+                DetectionMode::Loose,
                 &fallow_config::NormalizationConfig::default(),
             )),
             TypeStripping::None,
@@ -806,10 +792,10 @@ mod tests {
         let cache_dir = dir
             .path()
             .join("cache")
-            .join(format!("dupes-tokens-v{DUPES_CACHE_VERSION}"));
+            .join(format!("duplication-tokens-v{DUPLICATION_CACHE_VERSION}"));
         std::fs::create_dir_all(&cache_dir).expect("cache dir");
         let mut store = CacheStore::new();
-        store.version = DUPES_CACHE_VERSION + 1;
+        store.version = DUPLICATION_CACHE_VERSION + 1;
         let entry = entry("const value = 1;\n");
         store.entries.insert(
             cache_key(&file),
@@ -833,7 +819,7 @@ mod tests {
     #[test]
     fn range_run_does_not_read_the_previous_version_cache() {
         use crate::discover::{DiscoveredFile, FileId};
-        use crate::duplicates::DuplicatesConfig;
+        use crate::duplication::DuplicationConfig;
 
         let dir = tempfile::tempdir().expect("temp dir");
         let cache_root = tempfile::tempdir().expect("cache root");
@@ -854,12 +840,12 @@ mod tests {
                 }
             })
             .collect();
-        let config = DuplicatesConfig {
+        let config = DuplicationConfig {
             min_corpus_size_for_token_cache: 0,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let run = || {
-            super::super::detect_duplicates(
+            super::super::detect_duplication(
                 dir.path(),
                 &files,
                 &config,
@@ -876,11 +862,14 @@ mod tests {
         // Rewrite the cache as the previous version stored it: its own
         // directory and version, and no range in the suppressions.
         let cache_dir = cache_root.path().join("cache");
-        let current = cache_dir.join(format!("dupes-tokens-v{DUPES_CACHE_VERSION}"));
-        let previous = cache_dir.join(format!("dupes-tokens-v{}", DUPES_CACHE_VERSION - 1));
+        let current = cache_dir.join(format!("duplication-tokens-v{DUPLICATION_CACHE_VERSION}"));
+        let previous = cache_dir.join(format!(
+            "duplication-tokens-v{}",
+            DUPLICATION_CACHE_VERSION - 1
+        ));
         let bytes = std::fs::read(current.join("cache.bin")).expect("read cache");
         let mut store: CacheStore = bitcode::decode(&bytes).expect("decode cache");
-        store.version = DUPES_CACHE_VERSION - 1;
+        store.version = DUPLICATION_CACHE_VERSION - 1;
         for entry in store.entries.values_mut() {
             entry.suppressions.clear();
             entry.range_problems.clear();

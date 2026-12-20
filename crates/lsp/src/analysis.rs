@@ -2,13 +2,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use fallow_api::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
-use fallow_api::{
+use crate::editor::{
     EditorAnalysisOutput, EditorAnalysisResults as AnalysisResults,
     EditorAnalysisSession as AnalysisSession, EditorDuplicationReport as DuplicationReport,
-    EditorInlineComplexityFinding as InlineComplexityFinding, PackageChangeScope,
+    EditorInlineComplexityFinding as InlineComplexityFinding,
 };
-use fallow_config::{DuplicatesConfig, EnvSnapshot, RunInputs};
+use fallow_config::{DuplicationConfig, EnvSnapshot, RunInputs};
+use fallow_engine::change_scope::{ChangeScope, ChangeScopeOwner, ChangeScopeRequest};
+use fallow_engine::package_baselines::PackageChangeScope;
 use ls_types::MessageType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -28,12 +29,12 @@ pub struct RunParseWork {
     /// Project sessions that loaded their config and walked the project for
     /// this run, as opposed to kept sessions.
     pub sessions_loaded: usize,
-    /// Parse counts of the run. See [`fallow_api::EditorSessionParseCounts`].
-    pub parse: fallow_api::EditorSessionParseCounts,
+    /// Parse counts of the run. See [`crate::editor::EditorSessionParseCounts`].
+    pub parse: crate::editor::EditorSessionParseCounts,
 }
 
 impl RunParseWork {
-    fn add(&mut self, parse: fallow_api::EditorSessionParseCounts) {
+    fn add(&mut self, parse: crate::editor::EditorSessionParseCounts) {
         self.parse.modules_parsed += parse.modules_parsed;
         self.parse.disk_cache_hits += parse.disk_cache_hits;
         self.parse.modules_reused += parse.modules_reused;
@@ -77,7 +78,7 @@ pub fn load_project_session(
     project_root: &Path,
     inputs: &RunInputs,
 ) -> Result<LoadedSession, String> {
-    let run = fallow_api::run::resolve_run(inputs).map_err(|err| {
+    let run = fallow_engine::programmatic::run::resolve_run(inputs).map_err(|err| {
         let explicit = inputs.config_path.as_ref().map(|given| {
             err.config_file()
                 .map_or_else(|| project_root.join(&given.value), Path::to_path_buf)
@@ -186,8 +187,9 @@ pub struct ProjectRootAnalysisInput<'a> {
     pub run_options: &'a LspInitializationOptions,
     pub duplication_options: Option<&'a LspDuplicationOptions>,
     pub inline_complexity_enabled: bool,
-    pub type_aware_sessions: &'a Arc<Mutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
-    pub type_aware_changes: &'a fallow_api::TypeAwareFileChanges,
+    pub type_aware_sessions:
+        &'a Arc<Mutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
+    pub type_aware_changes: &'a fallow_type_aware::TypeAwareFileChanges,
     pub cancellation: &'a Arc<AtomicBool>,
     /// Set when a newer workspace event supersedes this run.
     pub run_cancellation: &'a Arc<AtomicBool>,
@@ -211,8 +213,8 @@ pub struct BlockingAnalysisInput {
     pub run_options: LspInitializationOptions,
     pub duplication_options: Option<LspDuplicationOptions>,
     pub inline_complexity_enabled: bool,
-    pub type_aware_sessions: Arc<Mutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
-    pub type_aware_changes: fallow_api::TypeAwareFileChanges,
+    pub type_aware_sessions: Arc<Mutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
+    pub type_aware_changes: fallow_type_aware::TypeAwareFileChanges,
     pub root: PathBuf,
     pub toplevel: Option<PathBuf>,
     pub changed_since: Option<String>,
@@ -242,10 +244,17 @@ pub struct BlockingAnalysisOutput {
 }
 
 #[derive(Debug)]
+enum Failure {
+    Analysis,
+    InvalidProjects,
+    Cancelled,
+}
+
+#[derive(Debug)]
 pub struct ProjectAnalysisError {
     project_root: PathBuf,
     message: String,
-    cancelled: bool,
+    failure: Failure,
     /// An earlier project root of the run finished, so its type-aware pass
     /// may have used the pending changes.
     after_earlier_roots: bool,
@@ -256,7 +265,7 @@ impl ProjectAnalysisError {
         Self {
             project_root: project_root.to_path_buf(),
             message,
-            cancelled: false,
+            failure: Failure::Analysis,
             after_earlier_roots: false,
         }
     }
@@ -267,20 +276,25 @@ impl ProjectAnalysisError {
         Self {
             project_root: project_root.to_path_buf(),
             message: "a newer workspace event superseded the analysis".to_string(),
-            cancelled: true,
+            failure: Failure::Cancelled,
             after_earlier_roots: false,
         }
     }
 
     /// Whether the run was cancelled rather than failed.
     pub const fn is_cancelled(&self) -> bool {
-        self.cancelled
+        matches!(self.failure, Failure::Cancelled)
+    }
+
+    /// A project path the user can correct in the editor or config.
+    pub const fn invalid_projects(&self) -> bool {
+        matches!(self.failure, Failure::InvalidProjects)
     }
 
     /// Whether the run stopped before any type-aware pass could use the
     /// pending type-aware changes. The sidecar then never saw them.
     pub const fn type_aware_changes_unused(&self) -> bool {
-        self.cancelled && !self.after_earlier_roots
+        self.is_cancelled() && !self.after_earlier_roots
     }
 
     pub const fn after_earlier_roots(mut self) -> Self {
@@ -357,6 +371,12 @@ pub fn analyze_project_root(
             (loaded.session, loaded.sources, loaded.fallback_warning)
         }
     };
+    sources
+        .validate_projects()
+        .map_err(|message| ProjectAnalysisError {
+            failure: Failure::InvalidProjects,
+            ..ProjectAnalysisError::failed(input.project_root, message)
+        })?;
     session.set_cancellation(Arc::clone(input.run_cancellation));
 
     // A fallback session is not kept, so each run reports the config error
@@ -384,12 +404,12 @@ pub fn analyze_project_root(
         .config_messages
         .extend(notice_messages(input.project_root, sources.notices()));
 
-    let duplicates_config = input.duplication_options.map_or_else(
-        || session.config().duplicates.clone(),
-        |options| session.config().duplicates.merged(&options.inputs()),
+    let duplication_config = input.duplication_options.map_or_else(
+        || session.config().duplication.clone(),
+        |options| session.config().duplication.merged(&options.inputs()),
     );
     let before = session.parse_counts();
-    let result = run_typed_project_analysis(input, &session, &duplicates_config);
+    let result = run_typed_project_analysis(input, &session, &duplication_config);
     input.parse_work.add(session.parse_counts().since(before));
     // A failed run may leave a session in a state that the next run should
     // not trust, so only a finished or cancelled run keeps it.
@@ -410,7 +430,7 @@ pub fn analyze_project_root(
 fn run_typed_project_analysis(
     input: &mut ProjectRootAnalysisInput<'_>,
     session: &AnalysisSession,
-    duplicates_config: &DuplicatesConfig,
+    duplication_config: &DuplicationConfig,
 ) -> Result<(), ProjectAnalysisError> {
     if input.run_cancellation.load(Ordering::SeqCst) {
         return Err(ProjectAnalysisError::cancelled(input.project_root));
@@ -418,7 +438,7 @@ fn run_typed_project_analysis(
     let change_scope = resolve_project_change_scope(input, session);
     let mut output = session
         .analyze_project_with_changed_files(
-            duplicates_config,
+            duplication_config,
             input.inline_complexity_enabled,
             input.changed_files,
         )
@@ -482,8 +502,8 @@ fn run_typed_project_analysis(
     session.apply_change_scope(&mut output, &change_scope);
     if input.inline_complexity_enabled {
         let mut findings =
-            fallow_api::collect_inline_complexity(session.config(), &output.dead_code);
-        fallow_api::filter_inline_complexity_by_change_scope(&mut findings, &change_scope);
+            crate::editor::collect_inline_complexity(session.config(), &output.dead_code);
+        crate::editor::filter_inline_complexity_by_change_scope(&mut findings, &change_scope);
         input.merged_inline_complexity.extend(findings);
     }
     input
@@ -536,13 +556,13 @@ struct TypeAwareProjectRefinement<'a> {
     canonical_root: &'a Path,
     cancellation: &'a Arc<AtomicBool>,
     session: &'a AnalysisSession,
-    changes: Option<&'a fallow_api::TypeAwareFileChanges>,
-    options: &'a fallow_api::TypeAwareOptions,
-    output: &'a mut fallow_api::EditorDeadCodeAnalysisOutput,
+    changes: Option<&'a fallow_type_aware::TypeAwareFileChanges>,
+    options: &'a fallow_engine::programmatic::TypeAwareOptions,
+    output: &'a mut crate::editor::EditorDeadCodeAnalysisOutput,
 }
 
 fn refine_type_aware_project(
-    sessions: &Arc<Mutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
+    sessions: &Arc<Mutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
     refinement: TypeAwareProjectRefinement<'_>,
 ) -> Result<(), String> {
     let TypeAwareProjectRefinement {
@@ -558,13 +578,13 @@ fn refine_type_aware_project(
     }
     let mut sessions = sessions.lock().unwrap_or_else(|error| error.into_inner());
     if !sessions.contains_key(canonical_root) {
-        let semantic_session = match fallow_api::TypeAwareSession::new_cancellable(
+        let semantic_session = match fallow_type_aware::TypeAwareSession::new_cancellable(
             canonical_root,
             Arc::clone(cancellation),
         ) {
             Ok(session) => session,
             Err(error) => {
-                fallow_api::discard_unverified_semantic_candidates(&mut output.results);
+                fallow_type_aware::discard_unverified_semantic_candidates(&mut output.results);
                 return Err(error.to_string());
             }
         };
@@ -577,7 +597,7 @@ fn refine_type_aware_project(
         semantic_session,
         changes,
         options,
-        &fallow_api::DeadCodeFilters::default(),
+        &fallow_types::finding_filter_set::Selection::Default,
         output,
     );
     if let Err(error) = result {
@@ -589,13 +609,13 @@ fn refine_type_aware_project(
 }
 
 fn changes_for_project(
-    changes: &fallow_api::TypeAwareFileChanges,
+    changes: &fallow_type_aware::TypeAwareFileChanges,
     root: &Path,
-) -> Option<fallow_api::TypeAwareFileChanges> {
+) -> Option<fallow_type_aware::TypeAwareFileChanges> {
     if changes.invalidate_all {
-        return Some(fallow_api::TypeAwareFileChanges {
+        return Some(fallow_type_aware::TypeAwareFileChanges {
             invalidate_all: true,
-            ..fallow_api::TypeAwareFileChanges::default()
+            ..fallow_type_aware::TypeAwareFileChanges::default()
         });
     }
     let relative = |paths: &[PathBuf]| {
@@ -604,7 +624,7 @@ fn changes_for_project(
             .filter_map(|path| path.strip_prefix(root).ok().map(Path::to_path_buf))
             .collect::<Vec<_>>()
     };
-    let project_changes = fallow_api::TypeAwareFileChanges {
+    let project_changes = fallow_type_aware::TypeAwareFileChanges {
         changed: relative(&changes.changed),
         created: relative(&changes.created),
         deleted: relative(&changes.deleted),
@@ -666,7 +686,7 @@ pub fn run_blocking_analysis(
 
     if let Some(changed_files) = changed_scope.files.as_ref() {
         analysis.filter_by_changed_files(changed_files, &input.root);
-        fallow_api::filter_inline_complexity_by_changed_files(
+        crate::editor::filter_inline_complexity_by_changed_files(
             &mut inline_complexity,
             changed_files,
         );
@@ -723,7 +743,7 @@ fn resolve_changed_since_scope(
         };
     };
 
-    match fallow_api::try_get_changed_files_with_toplevel(root, toplevel, git_ref) {
+    match crate::editor::try_get_changed_files_with_toplevel(root, toplevel, git_ref) {
         Ok(changed) => {
             let count = changed.len();
             ChangedSinceScope {

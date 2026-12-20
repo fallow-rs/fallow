@@ -2,8 +2,8 @@
 
 use super::*;
 
-pub(super) fn dead_code_rule_severity(rules: &RulesConfig, issue_code: &str) -> Option<Severity> {
-    let severity = match issue_code {
+pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -> Option<Severity> {
+    let severity = match finding_code {
         "unused-file" => rules.unused_files,
         "unused-export" => rules.unused_exports,
         "unused-type" => rules.unused_types,
@@ -31,9 +31,9 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, issue_code: &str) -> 
         "circular-dependency" => rules.circular_dependencies,
         "re-export-cycle" => rules.re_export_cycle,
         "package-cycle" => rules.package_cycle,
-        "boundary-violation" | "boundary-coverage" | "boundary-call-violation" => {
-            rules.boundary_violation
-        }
+        "boundary-violation" => rules.boundary_violation,
+        "boundary-coverage" => rules.boundary_coverage,
+        "boundary-call-violation" => rules.boundary_call_violation,
         "policy-violation" => rules.policy_violation,
         "invalid-client-export" => rules.invalid_client_export,
         "mixed-client-server-barrel" => rules.mixed_client_server_barrel,
@@ -57,6 +57,7 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, issue_code: &str) -> 
         "duplicate-prop-shape" => rules.duplicate_prop_shape,
         "route-collision" => rules.route_collision,
         "dynamic-segment-name-conflict" => rules.dynamic_segment_name_conflict,
+        "missing-suppression-reason" => rules.require_suppression_reason,
         "stale-suppression" => rules.stale_suppressions,
         "unused-catalog-entry" => rules.unused_catalog_entries,
         "empty-catalog-group" => rules.empty_catalog_groups,

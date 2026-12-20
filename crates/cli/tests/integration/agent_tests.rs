@@ -49,7 +49,7 @@ fn agent_temp_dir(suffix: &str) -> PathBuf {
 
 fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandOutput {
     let root_str = root.to_str().unwrap();
-    let mut full: Vec<&str> = vec!["agent"];
+    let mut full: Vec<&str> = vec!["setup", "agent"];
     full.extend_from_slice(args);
     full.extend_from_slice(&["--root", root_str, "--format", "json"]);
     run_fallow_raw_with_env(
@@ -69,44 +69,7 @@ fn run_agent(root: &Path, home: &Path, args: &[&str]) -> crate::common::CommandO
     )
 }
 
-#[test]
-fn grok_alias_and_detection_keep_cursor_reports_and_paths() {
-    let dir = agent_temp_dir("grok");
-    let home = dir.join("home");
-    fs::create_dir_all(&home).unwrap();
-    fs::create_dir(dir.join(".grok")).unwrap();
-    let status = run_agent(&dir, &home, &["status"]);
-    let json = crate::common::parse_json(&status);
-    assert_eq!(
-        json["evidence"],
-        serde_json::json!([{"harness":"cursor","evidence":[".grok"]}])
-    );
-    assert!(
-        json["surfaces"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["harness"] == "cursor")
-    );
-
-    let install = run_agent(&dir, &home, &["install", "--harness=grok"]);
-    assert_eq!(install.code, 0, "{}", install.stderr);
-    assert_eq!(
-        crate::common::parse_json(&install)["harnesses"],
-        serde_json::json!(["cursor"])
-    );
-    assert!(dir.join(".cursor/mcp.json").is_file());
-    assert!(dir.join("AGENTS.md").is_file());
-    assert!(!dir.join(".grok/mcp.json").exists());
-    let remove = run_agent(&dir, &home, &["uninstall", "--harness", "grok,cursor"]);
-    assert_eq!(
-        crate::common::parse_json(&remove)["harnesses"],
-        serde_json::json!(["cursor"])
-    );
-    let _ = fs::remove_dir_all(dir);
-}
-
-/// The hooks that `fallow agent install` writes run the local `fallow`
+/// The hooks that `fallow setup agent install` writes run the local `fallow`
 /// package. Without a fallow config, those hooks are the only use of the
 /// `fallow` devDependency, so dead-code must not report it as unused.
 #[test]
@@ -140,7 +103,7 @@ fn installed_agent_hooks_credit_the_fallow_dev_dependency() {
 
     let output =
         crate::common::run_fallow_in_root("dead-code", &dir, &["--format", "json", "--quiet"]);
-    let json = crate::common::parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let unused: Vec<&str> = json["unused_dev_dependencies"]
         .as_array()
         .unwrap()
@@ -238,7 +201,7 @@ fn install_dry_run_names_the_apply_command() {
     assert_eq!(first["mutating"], true);
     let command = first["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow agent install --harness codex --without mcp --root "),
+        command.starts_with("fallow setup agent install --harness codex --without mcp --root "),
         "the command must repeat the plan flags and drop --dry-run: {command}"
     );
     assert!(!command.contains("--dry-run"), "{command}");
@@ -284,7 +247,7 @@ fn install_strict_writes_strict_mode_into_the_gate() {
     let json = crate::common::parse_json(&dry);
     let command = json["next_actions"][0]["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow agent install --harness codex --without mcp --strict "),
+        command.starts_with("fallow setup agent install --harness codex --without mcp --strict "),
         "{command}"
     );
 
@@ -314,6 +277,7 @@ fn install_dry_run_apply_command_repeats_a_detected_harness() {
     let root_str = dir.to_str().unwrap();
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "install",
             "--dry-run",
@@ -336,7 +300,7 @@ fn install_dry_run_apply_command_repeats_a_detected_harness() {
     assert_eq!(first["id"], "agent-install-apply", "json: {json}");
     let command = first["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow agent install --harness claude --root "),
+        command.starts_with("fallow setup agent install --harness claude --root "),
         "a detected harness must be explicit in the apply command: {command}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -365,6 +329,7 @@ fn codex_mcp_add_uses_the_user_level_launcher() {
     .unwrap();
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "install",
             "--harness",
@@ -398,6 +363,7 @@ fn codex_mcp_add_uses_the_user_level_launcher() {
 fn status_json(dir: &Path, home: &Path) -> serde_json::Value {
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "status",
             "--root",
@@ -633,6 +599,7 @@ fn plain_cli_binary_is_not_an_mcp_launcher() {
 
     let output = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "install",
             "--dry-run",
@@ -695,6 +662,61 @@ fn nothing_detected_writes_only_neutral_files() {
 }
 
 #[test]
+fn grok_harness_has_one_cli_and_json_spelling() {
+    let dir = agent_temp_dir("grok");
+    let home = dir.join("home");
+    for old in ["cursor", "grok-build"] {
+        let output = run_agent(
+            &dir,
+            &home,
+            &["install", &format!("--harness=claude,{old}")],
+        );
+        assert_eq!(output.code, 2);
+        let report = crate::common::parse_json(&output);
+        let hint = format!("Unknown harness '{old}'. Cursor is now Grok Build. Use 'grok'.");
+        assert!(
+            report["message"].as_str().unwrap().contains(&hint),
+            "{report}"
+        );
+    }
+    let legacy = crate::common::run_fallow_raw(&[
+        "agent",
+        "install",
+        "--harness",
+        "cursor",
+        "--format",
+        "json",
+        "--root",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(legacy.code, 2);
+    let error = crate::common::parse_json(&legacy);
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("fallow setup agent install --harness grok"),
+        "{error}"
+    );
+    assert!(!dir.join("AGENTS.md").exists());
+    fs::create_dir(dir.join(".grok")).unwrap();
+    let output = run_agent(&dir, &home, &["install"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let report = crate::common::parse_json(&output);
+    assert_eq!(report["harnesses"], serde_json::json!(["grok"]));
+    assert!(dir.join(".cursor/mcp.json").is_file());
+    assert!(dir.join(".grok/skills/fallow/SKILL.md").is_file());
+    let status = run_agent(&dir, &home, &["status"]);
+    let report = crate::common::parse_json(&status);
+    let rows = report["surfaces"].as_array().unwrap();
+    assert!(
+        rows.iter()
+            .any(|row| row["harness"] == "grok" && row["state"] == "installed")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn foreign_skill_is_refused_with_exit_two() {
     let dir = agent_temp_dir("foreign-skill");
     let home = dir.join("home");
@@ -702,7 +724,7 @@ fn foreign_skill_is_refused_with_exit_two() {
     let skill = dir.join(".agents/skills/fallow");
     fs::create_dir_all(&skill).unwrap();
     fs::write(skill.join("SKILL.md"), "---\nname: fallow\n---\nmine\n").unwrap();
-    let output = run_agent(&dir, &home, &["install", "--harness", "cursor"]);
+    let output = run_agent(&dir, &home, &["install", "--harness", "grok"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     let json = crate::common::parse_json(&output);
     let refused = json["steps"]
@@ -752,6 +774,7 @@ fn status_reports_path_drift_only_when_the_gate_runs_the_path_fallow() {
     let status = || {
         let output = run_fallow_raw_with_env(
             &[
+                "setup",
                 "agent",
                 "status",
                 "--root",
@@ -832,12 +855,14 @@ fn install_approve_command_keeps_the_root_and_the_excluded_steps() {
     let root = shell_quoted(&dir);
     assert_eq!(
         next_action_command(&json, "claude-approve-mcp"),
-        format!("fallow agent install --harness claude --without hooks --approve --root {root}"),
+        format!(
+            "fallow setup agent install --harness claude --without hooks --approve --root {root}"
+        ),
         "the approve command must not repeat --force"
     );
     assert_eq!(
         next_action_command(&json, "recommend-config"),
-        format!("fallow recommend --format json --root {root}")
+        format!("fallow setup recommend --format json --root {root}")
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -867,11 +892,11 @@ fn status_suggests_user_install_for_stale_and_foreign_home_skills() {
         let root = shell_quoted(&dir);
         assert_eq!(
             next_action_command(&json, "agent-install-user"),
-            format!("fallow agent install --user --dry-run --root {root}")
+            format!("fallow setup agent install --user --dry-run --root {root}")
         );
         assert_eq!(
             next_action_command(&json, "agent-install-user-force"),
-            format!("fallow agent install --user --force --root {root}")
+            format!("fallow setup agent install --user --force --root {root}")
         );
 
         let apply = run_agent(&dir, &home, &["install", "--user", "--force"]);
@@ -982,6 +1007,7 @@ fn install_and_status_warn_for_a_codex_gate_in_a_nested_repository() {
     assert!(install.stderr.contains(WARNING), "{}", install.stderr);
     let status = run_fallow_raw_with_env(
         &[
+            "setup",
             "agent",
             "status",
             "--root",
@@ -1012,7 +1038,8 @@ fn opencode_gemini_and_copilot_install_status_and_selective_uninstall() {
     let install = run_agent(&dir, &home, &["install"]);
     assert_eq!(install.code, 0, "{}", install.stderr);
     let json = crate::common::parse_json(&install);
-    assert_eq!(json["schema_version"], 3);
+    assert_eq!(json["protocol_version"], 1);
+    assert_eq!(json["schema_version"], 1);
     assert_eq!(
         json["harnesses"],
         serde_json::json!(["opencode", "gemini", "copilot"])
@@ -1027,7 +1054,8 @@ fn opencode_gemini_and_copilot_install_status_and_selective_uninstall() {
     let status = run_agent(&dir, &home, &["status"]);
     assert_eq!(status.code, 0, "{}", status.stderr);
     let status_json = crate::common::parse_json(&status);
-    assert_eq!(status_json["schema_version"], 3);
+    assert_eq!(status_json["protocol_version"], 1);
+    assert_eq!(status_json["schema_version"], 1);
     let detected: Vec<&str> = status_json["evidence"]
         .as_array()
         .unwrap()

@@ -79,6 +79,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
 if [ "$1" = hooks ]; then exec "$FALLOW_TEST_NATIVE" "$@"; fi
 if [ "$1" = --version ]; then echo 'fallow {}'; exit 0; fi
 cat "$FALLOW_TEST_REPORT"
+if grep -q pass "$FALLOW_TEST_REPORT"; then exit 0; fi
 exit 1
 "#,
             env!("CARGO_PKG_VERSION")
@@ -86,6 +87,58 @@ exit 1
     );
     std::fs::write(root.join(".stub-report"), r#"{"verdict":"fail","unused_exports":[{"path":"src/api.ts","export_name":"unused","introduced":true,"actions":[]}]}"#).unwrap();
     (temp, root, script, bin)
+}
+
+/// Installed gates use the probe to select the JSON reader. A failed
+/// probe can let a commit through without a report.
+#[test]
+fn gate_runtime_keeps_the_installed_protocol_silent() {
+    let root = tempfile::tempdir().unwrap();
+    for (operation, input, expected) in [
+        ("probe", "", "fallow-gate-json-v1\n"),
+        ("input", "{}", "\0\0"),
+        (
+            "input",
+            r#"{"command":{},"tool_input":{"command":"git push"},"cwd":"/app"}"#,
+            "git push\0/app\0",
+        ),
+        (
+            "shell-input",
+            r#"{"command":"git push","cwd":"/app","tool_input":{"command":42}}"#,
+            "git push\0/app\0",
+        ),
+        (
+            "findings",
+            r#"{"dead_code":{"findings":[{"rule":"unused-export","actions":[],"details":{"introduced":true,"path":"lib.ts","line":2,"export_name":"unused"}}]}}"#,
+            "unused-export lib.ts:2 unused\n",
+        ),
+        ("report", r#"{"verdict":"fail"}"#, "fail\0false\0\0"),
+    ] {
+        let mut child = Command::new(crate::common::fallow_bin())
+            .args(["hooks", "gate-runtime", operation])
+            .current_dir(root.path())
+            .env("HOME", root.path())
+            .env("CLAUDE_CONFIG_DIR", root.path())
+            .env("CLAUDECODE", "1")
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("FALLOW_CLAUDE_CODE_HINT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{operation}");
+        assert_eq!(result.stdout, expected.as_bytes(), "{operation}");
+        assert!(result.stderr.is_empty(), "{operation}: {:?}", result.stderr);
+    }
 }
 
 #[test]
@@ -109,7 +162,7 @@ fn native_json_gate_blocks_without_jq_and_names_the_finding() {
 
     let installed = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&root)
         .env("HOME", &root)
@@ -125,7 +178,7 @@ fn native_json_gate_blocks_without_jq_and_names_the_finding() {
     symlink(crate::common::fallow_bin(), status_bin.join("fallow")).unwrap();
     let read_status = || {
         let result = Command::new(crate::common::fallow_bin())
-            .args(["agent", "status", "--format", "json", "--root"])
+            .args(["setup", "agent", "status", "--format", "json", "--root"])
             .arg(&root)
             .env("HOME", &root)
             .env("PATH", &status_bin)
@@ -302,7 +355,7 @@ fn native_json_status_inventories_project_launchers_without_executing_them() {
     let (_temp, root, _script, bin) = fixture();
     let install = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&root)
         .env("HOME", &root)
@@ -331,7 +384,7 @@ fn native_json_status_inventories_project_launchers_without_executing_them() {
             std::fs::remove_file(local.join("fallow")).unwrap();
         }
         let result = Command::new(crate::common::fallow_bin())
-            .args(["agent", "status", "--root"])
+            .args(["setup", "agent", "status", "--root"])
             .arg(&root)
             .args(["--format", "json"])
             .env("HOME", &root)
@@ -372,7 +425,7 @@ fn native_json_status_preserves_unverified_ancestor_project_launchers() {
     std::fs::create_dir_all(&app).unwrap();
     let installed = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&app)
         .env("HOME", &root)
@@ -391,7 +444,7 @@ fn native_json_status_preserves_unverified_ancestor_project_launchers() {
     );
     let path = format!("{}:{}", local.display(), bin.display());
     let result = Command::new(crate::common::fallow_bin())
-        .args(["agent", "status", "--root"])
+        .args(["setup", "agent", "status", "--root"])
         .arg(&app)
         .args(["--format", "json"])
         .env("HOME", &root)
@@ -479,7 +532,7 @@ fn native_json_status_does_not_certify_a_reader_outside_the_audit_root() {
     );
     let installed = Command::new(crate::common::fallow_bin())
         .args([
-            "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+            "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
         ])
         .arg(&app)
         .env("HOME", &root)
@@ -513,7 +566,7 @@ fn native_json_status_does_not_certify_a_reader_outside_the_audit_root() {
         String::from_utf8_lossy(&output.stderr)
     );
     let result = Command::new(crate::common::fallow_bin())
-        .args(["agent", "status", "--root"])
+        .args(["setup", "agent", "status", "--root"])
         .arg(&app)
         .args(["--format", "json"])
         .env("HOME", &root)
@@ -565,7 +618,7 @@ fn native_json_status_does_not_execute_ancestor_owned_tools() {
             }
             let installed = Command::new(crate::common::fallow_bin())
                 .args([
-                    "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
+                    "setup", "hooks", "install", "--target", "agent", "--agent", "codex", "--root",
                 ])
                 .arg(&app)
                 .env("HOME", &workspace)
@@ -602,7 +655,7 @@ fn native_json_status_does_not_execute_ancestor_owned_tools() {
                 format!("{}:{}", tools.display(), bin.display())
             };
             let result = Command::new(crate::common::fallow_bin())
-                .args(["agent", "status", "--root"])
+                .args(["setup", "agent", "status", "--root"])
                 .arg(&app)
                 .args(["--format", "json"])
                 .current_dir(temp.path())
@@ -709,5 +762,31 @@ fn gate_audits_quote_obfuscated_git_writes() {
             "`{command}` skipped the audit: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+}
+
+#[test]
+fn installed_gate_versions_agree_on_pass_and_fail() {
+    let (_temp, root, script, bin) = fixture();
+    let payload = serde_json::to_vec(
+        &serde_json::json!({"cwd": root, "tool_input": {"command": "git commit -m test"}}),
+    )
+    .unwrap();
+    // The v3 template differs only in the installation instructions.
+    let current = project_gate();
+    let installed = current.replace("fallow setup agent install", "fallow agent install");
+    for (verdict, expected) in [("fail", 2), ("pass", 0)] {
+        std::fs::write(
+            root.join(".stub-report"),
+            format!(r#"{{"verdict":"{verdict}"}}"#),
+        )
+        .unwrap();
+        let run = |template: &str| {
+            std::fs::write(&script, template).unwrap();
+            let output = run_gate(&root, &script, &bin, &payload);
+            assert_eq!(output.status.code(), Some(expected), "{output:?}");
+            (output.stdout, output.stderr)
+        };
+        assert_eq!(run(&installed), run(&current));
     }
 }

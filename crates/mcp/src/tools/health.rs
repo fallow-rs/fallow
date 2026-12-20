@@ -1,14 +1,16 @@
+use fallow_engine::programmatic::ComplexityFlags;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::params::HealthParams;
 
-use fallow_api::run::EnvSnapshot;
-use fallow_api::{
-    AnalysisOptions, ComplexityOptions, ComplexitySort, CoverageInputs, OwnershipEmailMode,
-    ProgrammaticError, TargetEffort, run_health as run_api_health,
-    serialize_health_programmatic_json,
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
+    ComplexityOptions, ComplexitySort, CoverageInputs, OwnershipEmailMode, TargetEffort,
+    run_health as run_api_health, serialize_health_programmatic_json,
 };
+use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
@@ -18,37 +20,25 @@ use super::{
         run_api_blocking, shared_params, typed_tool_result, typed_type_aware,
         workspace_patterns_from_param,
     },
-    fallback_policy::{baseline_requested, filled, grouped_requested, type_aware_requested},
-    push_baseline, push_global, push_no_baseline, push_remote_extends, push_scope, push_str_flag,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    run_tool, validation_error_body,
+    validation_error_body,
 };
 
-/// Run `check_health` through the typed API when parameters map cleanly to the
-/// programmatic contract, falling back to the CLI for CLI-only surfaces.
-pub async fn run_health(binary: &str, params: HealthParams) -> Result<CallToolResult, McpError> {
-    super::warn_baseline_mode(params.baseline_mode);
-    if !requires_cli_fallback(&params) {
-        let cancellation = call_cancellation();
-        let options = match health_options_from_params(
-            &params,
-            Some(Arc::clone(&cancellation)),
-            EnvSnapshot::capture(),
-        ) {
-            Ok(options) => options,
-            Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
-        };
-        let result = run_api_blocking("check_health", cancellation, move || {
-            health_typed_value(options, None)
-        })
-        .await?;
-        if let Some(result) = typed_tool_result("check_health", result) {
-            return Ok(result);
-        }
-    }
-
-    let args = build_health_args(&params);
-    run_tool(binary, "check_health", &args).await
+pub async fn run_health(params: HealthParams) -> Result<CallToolResult, McpError> {
+    let cancellation = call_cancellation();
+    let options = match health_report_from_params(
+        &params,
+        Some(Arc::clone(&cancellation)),
+        EnvSnapshot::capture(),
+    ) {
+        Ok(options) => options,
+        Err(msg) => return Ok(CallToolResult::error(vec![ContentBlock::text(msg)])),
+    };
+    let result = run_api_blocking("check_health", cancellation, move || {
+        health_typed_value(options, None)
+    })
+    .await?;
+    Ok(typed_tool_result("check_health", result))
 }
 
 /// The typed route's blocking body: resolve the coverage inputs with the CLI's
@@ -57,28 +47,21 @@ pub async fn run_health(binary: &str, params: HealthParams) -> Result<CallToolRe
 /// environment as [`run_health`] does. Production and the precedence tests both
 /// call this, so the tests hold the shipping code rather than a parallel copy
 /// of it.
-fn health_typed_value(
-    options: ComplexityOptions,
+pub(super) fn health_typed_value(
+    mut options: fallow_engine::programmatic::HealthReportOptions,
     env: Option<CoverageInputs>,
 ) -> Result<serde_json::Value, ProgrammaticError> {
-    let options = with_resolved_coverage(options, env)?;
+    options.complexity = with_resolved_coverage(options.complexity, env)?;
     run_api_health(&options).and_then(serialize_health_programmatic_json)
 }
 
-/// [`health_typed_value`] reached the way [`run_health`] reaches it: through
-/// the CLI-fallback decision and the same parameter mapping, without the async
-/// rmcp shell. `env` is injected so the precedence can be exercised without
-/// mutating the process environment.
+/// Run the same parameter mapping as [`run_health`] with a test environment.
 #[cfg(test)]
 fn run_health_api_value_with_env(
     params: &HealthParams,
     env: Option<CoverageInputs>,
 ) -> Result<Option<serde_json::Value>, String> {
-    if requires_cli_fallback(params) {
-        return Ok(None);
-    }
-
-    let options = health_options_from_params(params, None, EnvSnapshot::capture())?;
+    let options = health_report_from_params(params, None, EnvSnapshot::capture())?;
     super::api_runtime::typed_api_value(health_typed_value(options, env))
 }
 
@@ -99,270 +82,33 @@ fn with_resolved_coverage(
     Ok(options)
 }
 
-/// Build CLI arguments for the `check_health` tool.
-pub fn build_health_args(params: &HealthParams) -> Vec<String> {
-    HealthArgsBuilder {
-        args: vec![
-            "health".to_string(),
-            "--format".to_string(),
-            "json".to_string(),
-            "--quiet".to_string(),
-            "--explain".to_string(),
-        ],
-        params,
-    }
-    .build()
-}
-
-struct HealthArgsBuilder<'a> {
-    args: Vec<String>,
-    params: &'a HealthParams,
-}
-
-impl HealthArgsBuilder<'_> {
-    fn build(mut self) -> Vec<String> {
-        self.push_global_scope();
-        self.push_thresholds();
-        self.push_sort_and_diff();
-        self.push_analysis_sections();
-        self.push_ownership();
-        self.push_target_and_coverage_gates();
-        self.push_score_and_severity();
-        self.push_history();
-        self.push_snapshot_and_baseline();
-        self.push_coverage();
-        self.push_runtime_coverage();
-        push_str_flag(
-            &mut self.args,
-            "--group-by",
-            self.params.group_by.as_deref(),
-        );
-        push_str_flag(&mut self.args, "--group", self.params.group.as_deref());
-        self.args
-    }
-
-    fn push_global_scope(&mut self) {
-        push_global(
-            &mut self.args,
-            self.params.root.as_deref(),
-            self.params.config.as_deref(),
-            self.params.no_cache,
-            self.params.threads,
-        );
-        push_remote_extends(&mut self.args, self.params.allow_remote_extends);
-        super::push_type_aware(
-            &mut self.args,
-            self.params.type_aware,
-            self.params.type_aware_projects.as_deref(),
-            self.params.type_aware_require,
-        );
-        push_scope(
-            &mut self.args,
-            self.params.production,
-            self.params.workspace.as_deref(),
-        );
-    }
-
-    fn push_thresholds(&mut self) {
-        if let Some(max_cyclomatic) = self.params.max_cyclomatic {
-            self.args
-                .extend(["--max-cyclomatic".to_string(), max_cyclomatic.to_string()]);
-        }
-        if let Some(max_cognitive) = self.params.max_cognitive {
-            self.args
-                .extend(["--max-cognitive".to_string(), max_cognitive.to_string()]);
-        }
-        if let Some(max_crap) = self.params.max_crap {
-            self.args
-                .extend(["--max-crap".to_string(), format!("{max_crap}")]);
-        }
-        if let Some(max_file_lines) = self.params.max_file_lines {
-            self.args
-                .extend(["--max-file-lines".to_string(), max_file_lines.to_string()]);
-        }
-        if let Some(top) = self.params.top {
-            self.args.extend(["--top".to_string(), top.to_string()]);
-        }
-    }
-
-    fn push_sort_and_diff(&mut self) {
-        push_str_flag(&mut self.args, "--sort", self.params.sort.as_deref());
-        push_str_flag(
-            &mut self.args,
-            "--changed-since",
-            self.params.changed_since.as_deref(),
-        );
-    }
-
-    fn push_analysis_sections(&mut self) {
-        if self.params.complexity == Some(true) {
-            self.args.push("--complexity".to_string());
-        }
-        if self.params.complexity_breakdown == Some(true) {
-            self.args.push("--complexity-breakdown".to_string());
-        }
-        if self.params.file_scores == Some(true) {
-            self.args.push("--file-scores".to_string());
-        }
-        if self.params.css == Some(true) {
-            self.args.push("--css".to_string());
-        }
-        if self.params.type_coupling == Some(true) {
-            self.args.push("--type-coupling".to_string());
-        }
-    }
-
-    fn push_ownership(&mut self) {
-        let ownership_active =
-            self.params.ownership == Some(true) || self.params.ownership_email_mode.is_some();
-        if self.params.hotspots == Some(true) || ownership_active {
-            self.args.push("--hotspots".to_string());
-        }
-        if ownership_active {
-            self.args.push("--ownership".to_string());
-        }
-        if let Some(mode) = self.params.ownership_email_mode {
-            self.args
-                .extend(["--ownership-emails".to_string(), mode.as_cli().to_string()]);
-        }
-    }
-
-    fn push_target_and_coverage_gates(&mut self) {
-        if self.params.targets == Some(true) {
-            self.args.push("--targets".to_string());
-        }
-        if self.params.coverage_gaps == Some(true) {
-            self.args.push("--coverage-gaps".to_string());
-        }
-        if self.params.shallow_directories == Some(true) {
-            self.args.push("--shallow-directories".to_string());
-        }
-    }
-
-    fn push_score_and_severity(&mut self) {
-        if self.params.score == Some(true) {
-            self.args.push("--score".to_string());
-        }
-        if let Some(min_score) = self.params.min_score {
-            self.args
-                .extend(["--min-score".to_string(), min_score.to_string()]);
-        }
-        push_str_flag(
-            &mut self.args,
-            "--min-severity",
-            self.params.min_severity.as_deref(),
-        );
-    }
-
-    fn push_history(&mut self) {
-        push_str_flag(&mut self.args, "--since", self.params.since.as_deref());
-        if let Some(min_commits) = self.params.min_commits {
-            self.args
-                .extend(["--min-commits".to_string(), min_commits.to_string()]);
-        }
-        push_str_flag(
-            &mut self.args,
-            "--churn-file",
-            self.params.churn_file.as_deref(),
-        );
-    }
-
-    fn push_snapshot_and_baseline(&mut self) {
-        if let Some(ref path) = self.params.save_snapshot {
-            if path.is_empty() {
-                self.args.push("--save-snapshot".to_string());
-            } else {
-                self.args
-                    .extend(["--save-snapshot".to_string(), path.clone()]);
-            }
-        }
-        push_baseline(
-            &mut self.args,
-            self.params.baseline.as_deref(),
-            self.params.save_baseline.as_deref(),
-        );
-        push_no_baseline(&mut self.args, self.params.no_baseline);
-        push_str_flag(
-            &mut self.args,
-            "--baseline-mode",
-            self.params.baseline_mode.map(|mode| mode.as_cli()),
-        );
-        if self.params.trend == Some(true) {
-            self.args.push("--trend".to_string());
-        }
-        push_str_flag(
-            &mut self.args,
-            "--trend-from",
-            self.params.trend_from.as_deref(),
-        );
-        push_str_flag(&mut self.args, "--effort", self.params.effort.as_deref());
-        if self.params.summary == Some(true) {
-            self.args.push("--summary".to_string());
-        }
-    }
-
-    fn push_coverage(&mut self) {
-        push_str_flag(
-            &mut self.args,
-            "--coverage",
-            self.params.coverage.as_deref(),
-        );
-        push_str_flag(
-            &mut self.args,
-            "--coverage-root",
-            self.params.coverage_root.as_deref(),
-        );
-        push_str_flag(
-            &mut self.args,
-            "--runtime-coverage",
-            self.params.runtime_coverage.as_deref(),
-        );
-    }
-
-    fn push_runtime_coverage(&mut self) {
-        if let Some(min_invocations_hot) = self.params.min_invocations_hot {
-            self.args.extend([
-                "--min-invocations-hot".to_string(),
-                min_invocations_hot.to_string(),
-            ]);
-        }
-        if let Some(min_observation_volume) = self.params.min_observation_volume {
-            self.args.extend([
-                "--min-observation-volume".to_string(),
-                min_observation_volume.to_string(),
-            ]);
-        }
-        if let Some(low_traffic_threshold) = self.params.low_traffic_threshold {
-            self.args.extend([
-                "--low-traffic-threshold".to_string(),
-                format!("{low_traffic_threshold}"),
-            ]);
-        }
-    }
-}
-
-fn requires_cli_fallback(params: &HealthParams) -> bool {
-    params.type_coupling == Some(true)
-        || params.shallow_directories == Some(true)
-        || type_aware_requested(
-            params.type_aware,
-            params.type_aware_projects.as_deref(),
-            params.type_aware_require.as_ref(),
-        )
-        || params.min_score.is_some()
-        || filled(params.min_severity.as_deref())
-        || filled(params.churn_file.as_deref())
-        || params.save_snapshot.is_some()
-        || baseline_requested(params.baseline.as_deref(), params.save_baseline.as_deref())
-        || params.trend == Some(true)
-        || filled(params.trend_from.as_deref())
-        || filled(params.group.as_deref())
-        || params.summary == Some(true)
-        || filled(params.runtime_coverage.as_deref())
-        || params.min_invocations_hot.is_some()
-        || params.min_observation_volume.is_some()
-        || params.low_traffic_threshold.is_some()
-        || grouped_requested(params.group_by.as_deref())
+pub(super) fn health_report_from_params(
+    params: &HealthParams,
+    cancellation: Option<Arc<AtomicBool>>,
+    env: EnvSnapshot,
+) -> Result<fallow_engine::programmatic::HealthReportOptions, String> {
+    let complexity = health_options_from_params(params, cancellation, env)?;
+    let min_severity = params
+        .min_severity
+        .as_ref()
+        .map(|name| {
+            serde_json::from_value(serde_json::Value::String(name.clone()))
+                .map_err(|err| validation_error_body(err.to_string()))
+        })
+        .transpose()?;
+    Ok(fallow_engine::programmatic::HealthReportOptions {
+        complexity,
+        min_score: params.min_score,
+        min_severity,
+        churn_file: non_empty_path(params.churn_file.as_deref()),
+        trend_from: non_empty_path(params.trend_from.as_deref()),
+        trend: params.trend.unwrap_or(false),
+        shallow_directories: params.shallow_directories.unwrap_or(false),
+        type_coupling: params.type_coupling.unwrap_or(false),
+        companion: Some(fallow_type_aware::programmatic_coupling),
+        group_filter: workspace_patterns_from_param(params.group.as_deref()),
+        ..Default::default()
+    })
 }
 
 pub(super) fn health_options_from_params(
@@ -370,6 +116,13 @@ pub(super) fn health_options_from_params(
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<ComplexityOptions, String> {
+    let mut gates =
+        fallow_engine::programmatic::GateOptions::report(params.group_by.as_deref(), false)
+            .map_err(super::validation_error_body)?;
+    // Health baselines always use identity matching.
+    let (None | Some(crate::params::BaselineModeParam::Identity)) = params.baseline_mode;
+    params.findings.apply(&mut gates);
+    gates.baselines.health = super::api_runtime::non_empty_path(params.baseline.as_deref());
     let call = typed_call(
         TypedTool::CheckHealth,
         shared_params!(params),
@@ -378,11 +131,30 @@ pub(super) fn health_options_from_params(
         cancellation,
     );
     Ok(ComplexityOptions {
+        selection: super::analyze::selection(
+            params.only_rules.as_deref(),
+            params.skip_rules.as_deref(),
+            fallow_types::rules::RuleSurface::Health,
+        )?,
+        runtime_coverage: non_empty_path(params.runtime_coverage.as_deref()).map(|path| {
+            fallow_engine::health::RuntimeCoverageOptions {
+                path,
+                min_invocations_hot: params.min_invocations_hot.unwrap_or(100),
+                min_observation_volume: params.min_observation_volume,
+                low_traffic_threshold: params.low_traffic_threshold,
+            }
+        }),
         analysis: AnalysisOptions {
+            gates,
             changed_since: non_empty_string(params.changed_since.as_deref()),
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
             explain: true,
-            type_aware: typed_type_aware(params.type_aware),
+            type_aware_require_explicit: params.type_aware_require.is_some(),
+            type_aware: typed_type_aware(
+                params.type_aware,
+                params.type_aware_projects.as_deref(),
+                params.type_aware_require,
+            ),
             no_baseline: params.no_baseline.unwrap_or(false),
             ..call.analysis
         },
@@ -392,27 +164,27 @@ pub(super) fn health_options_from_params(
         max_file_lines: params.max_file_lines,
         top: params.top,
         sort: complexity_sort_from_param(params.sort.as_deref())?,
-        complexity_breakdown: params.complexity_breakdown.unwrap_or(false),
-        complexity: params.complexity.unwrap_or(false),
-        file_scores: params.file_scores.unwrap_or(false),
-        coverage_gaps: params.coverage_gaps.unwrap_or(false),
-        config_activates_coverage_gaps: false,
-        hotspots: params.hotspots.unwrap_or(false),
-        ownership: params.ownership.unwrap_or(false),
+        flags: fallow_types::flag_set!(ComplexityFlags {
+            COMPLEXITY_BREAKDOWN: params.complexity_breakdown.unwrap_or(false),
+            COMPLEXITY: params.complexity.unwrap_or(false),
+            FILE_SCORES: params.file_scores.unwrap_or(false),
+            COVERAGE_GAPS: params.coverage_gaps.unwrap_or(false),
+            HOTSPOTS: params.hotspots.unwrap_or(false),
+            OWNERSHIP: params.ownership.unwrap_or(false),
+            TARGETS: params.targets.unwrap_or(false),
+            CSS: params.css.unwrap_or(false),
+            // Same as `fallow health --css`: the project-wide stylesheet pass runs.
+            CSS_DEEP: params.css.unwrap_or(false),
+            SCORE: params.score.unwrap_or(false),
+        }),
         ownership_emails: params
             .ownership_email_mode
             .map(ownership_email_mode_from_param),
-        targets: params.targets.unwrap_or(false),
-        css: params.css.unwrap_or(false),
-        // Same as `fallow health --css`: the project-wide stylesheet pass runs.
-        css_deep: params.css.unwrap_or(false),
         effort: target_effort_from_param(params.effort.as_deref())?,
-        score: params.score.unwrap_or(false),
         since: non_empty_string(params.since.as_deref()),
         min_commits: params.min_commits,
         coverage: non_empty_path(params.coverage.as_deref()),
         coverage_root: non_empty_path(params.coverage_root.as_deref()),
-        coverage_relocated: false,
     })
 }
 
@@ -453,6 +225,7 @@ fn target_effort_from_param(value: Option<&str>) -> Result<Option<TargetEffort>,
 
 #[cfg(test)]
 mod tests {
+    use fallow_engine::programmatic::ComplexityFlags;
     use std::path::PathBuf;
 
     use rmcp::model::ContentBlock;
@@ -467,7 +240,6 @@ mod tests {
             ..HealthParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options =
             health_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert_eq!(
@@ -509,7 +281,6 @@ mod tests {
             ..HealthParams::default()
         };
 
-        assert!(!requires_cli_fallback(&params));
         let options =
             health_options_from_params(&params, None, EnvSnapshot::capture()).expect("options");
         assert!(options.analysis.root.is_none());
@@ -527,23 +298,27 @@ mod tests {
         assert_eq!(options.max_crap, Some(24.5));
         assert_eq!(options.top, Some(5));
         assert!(matches!(options.sort, ComplexitySort::Severity));
-        assert!(options.complexity_breakdown);
-        assert!(options.complexity);
-        assert!(options.css);
         assert!(
-            options.css_deep,
+            options
+                .flags
+                .contains(ComplexityFlags::COMPLEXITY_BREAKDOWN)
+        );
+        assert!(options.flags.contains(ComplexityFlags::COMPLEXITY));
+        assert!(options.flags.contains(ComplexityFlags::CSS));
+        assert!(
+            options.flags.contains(ComplexityFlags::CSS_DEEP),
             "css runs the stylesheet pass of `health --css`"
         );
-        assert!(options.file_scores);
-        assert!(options.hotspots);
-        assert!(options.ownership);
+        assert!(options.flags.contains(ComplexityFlags::FILE_SCORES));
+        assert!(options.flags.contains(ComplexityFlags::HOTSPOTS));
+        assert!(options.flags.contains(ComplexityFlags::OWNERSHIP));
         assert!(matches!(
             options.ownership_emails,
             Some(OwnershipEmailMode::Anonymized)
         ));
-        assert!(options.targets);
-        assert!(options.coverage_gaps);
-        assert!(options.score);
+        assert!(options.flags.contains(ComplexityFlags::TARGETS));
+        assert!(options.flags.contains(ComplexityFlags::COVERAGE_GAPS));
+        assert!(options.flags.contains(ComplexityFlags::SCORE));
         assert_eq!(options.since.as_deref(), Some("90d"));
         assert_eq!(options.min_commits, Some(2));
         assert_eq!(
@@ -559,8 +334,8 @@ mod tests {
         let options =
             health_options_from_params(&HealthParams::default(), None, EnvSnapshot::capture())
                 .expect("options");
-        assert!(!options.css);
-        assert!(!options.css_deep);
+        assert!(!options.flags.contains(ComplexityFlags::CSS));
+        assert!(!options.flags.contains(ComplexityFlags::CSS_DEEP));
     }
 
     #[test]
@@ -582,70 +357,6 @@ mod tests {
         assert!(err.contains("Invalid effort"));
     }
 
-    #[test]
-    fn cli_fallback_keeps_cli_only_health_surfaces() {
-        for params in [
-            HealthParams {
-                min_score: Some(80.0),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                min_severity: Some("high".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                churn_file: Some("churn.json".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                save_snapshot: Some(String::new()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                baseline: Some("baseline.json".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                save_baseline: Some("baseline.json".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                trend: Some(true),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                summary: Some(true),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                runtime_coverage: Some("coverage".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                min_invocations_hot: Some(1),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                min_observation_volume: Some(1),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                low_traffic_threshold: Some(0.1),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                group_by: Some("owner".to_string()),
-                ..HealthParams::default()
-            },
-            HealthParams {
-                shallow_directories: Some(true),
-                ..HealthParams::default()
-            },
-        ] {
-            assert!(requires_cli_fallback(&params));
-        }
-    }
-
     #[tokio::test]
     async fn run_health_api_path_returns_json_without_cli_binary() {
         let project = tempfile::tempdir().expect("project");
@@ -655,15 +366,12 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_health(
-            "unused-binary-on-api-path",
-            HealthParams {
-                root: Some(project.path().display().to_string()),
-                complexity: Some(true),
-                no_cache: Some(true),
-                ..HealthParams::default()
-            },
-        )
+        let result = run_health(HealthParams {
+            root: Some(project.path().display().to_string()),
+            complexity: Some(true),
+            no_cache: Some(true),
+            ..HealthParams::default()
+        })
         .await
         .expect("mcp result");
 
@@ -817,15 +525,9 @@ mod tests {
         }
     }
 
-    /// `typeAware.enabled` in config makes `fallow health` without a section
-    /// add type coupling. The typed route cannot run that, so the tool runs
-    /// the CLI. With a section selected, the CLI skips type coupling and the
-    /// typed route answers.
     #[tokio::test]
-    async fn config_type_aware_falls_back_to_the_cli() {
-        use super::super::api_runtime::{
-            MISSING_FALLBACK_BINARY, assert_cli_fallback_ran, write_type_aware_config,
-        };
+    async fn configured_type_aware_runs_in_process() {
+        use super::super::api_runtime::{assert_report, write_type_aware_config};
         let project = tempfile::tempdir().expect("project");
         std::fs::write(
             project.path().join("index.ts"),
@@ -838,14 +540,10 @@ mod tests {
             no_cache: Some(true),
             ..HealthParams::default()
         };
-        assert!(!requires_cli_fallback(&params()));
-        assert_eq!(
-            run_health_api_value_with_env(&params(), Some(CoverageInputs::default())),
-            Ok(None)
-        );
-        assert_cli_fallback_ran(run_health(MISSING_FALLBACK_BINARY, params()).await);
 
-        // `type_aware: false` keeps the run syntactic on both routes.
+        assert_report(run_health(params()).await, "health");
+
+        // `type_aware: false` keeps the run syntactic.
         let off = || HealthParams {
             type_aware: Some(false),
             ..params()
@@ -856,7 +554,14 @@ mod tests {
                 .is_some(),
             "`type_aware: false` stays on the typed route"
         );
-        assert!(build_health_args(&off()).contains(&"--no-type-aware".to_string()));
+        assert_eq!(
+            health_options_from_params(&off(), None, EnvSnapshot::none())
+                .expect("health options")
+                .analysis
+                .type_aware
+                .enabled,
+            Some(false)
+        );
 
         let section = HealthParams {
             complexity: Some(true),
@@ -870,18 +575,18 @@ mod tests {
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `health` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "check_health",
             &serde_json::json!({}),
-            |params: HealthParams| build_health_args(&params),
-            |params: HealthParams| {
-                health_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &HealthParams| {
+                health_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

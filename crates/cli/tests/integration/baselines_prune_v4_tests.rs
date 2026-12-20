@@ -1,4 +1,4 @@
-//! `fallow baselines prune` with the version 4 files of `fallow migrate v4`.
+//! `fallow config baselines prune` with the version 4 files of `fallow migrate v4`.
 //!
 //! Prune must judge a migrated file as it judges the v3 file, and a write
 //! must keep the version 4 format.
@@ -58,7 +58,7 @@ fn fallow(root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 fn prune(root: &Path, extra: &[&str]) -> (CommandOutput, Value) {
-    let mut args = vec!["baselines", "prune", "--format", "json"];
+    let mut args = vec!["config", "baselines", "prune", "--format", "json"];
     args.extend_from_slice(extra);
     let output = fallow(root, &args);
     let json = parse_json(&output);
@@ -75,7 +75,7 @@ fn status<'a>(json: &'a Value, kind: &str) -> &'a Value {
 }
 
 /// A project with a complex function, a clone pair and an unused file, with
-/// v3 baselines saved in production mode and migrated to version 4.
+/// v4 baselines saved in production mode. Migration must leave them readable.
 fn migrated(config: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
@@ -96,9 +96,9 @@ fn migrated(config: &str) -> TempDir {
     write(root, "src/dead.ts", "export const dead = 1;\n");
     let config: Value = serde_json::from_str(config).unwrap();
     for (kind, key, extra) in [
-        ("dead-code", "deadCode", &[][..]),
+        ("dead-code", "dead_code", &[][..]),
         ("health", "health", &["--baseline-mode", "identity"]),
-        ("dupes", "dupes", &[]),
+        ("duplication", "duplication", &[]),
     ] {
         let path = config["baselines"][key].as_str().unwrap();
         let mut args = vec![kind, "--production", "--save-baseline", path];
@@ -111,8 +111,7 @@ fn migrated(config: &str) -> TempDir {
     dir
 }
 
-const SEPARATE: &str =
-    r#"{"baselines":{"deadCode":"dead.json","health":"health.json","dupes":"dupes.json"}}"#;
+const SEPARATE: &str = r#"{"baselines":{"dead_code":"dead.json","health":"health.json","duplication":"duplication.json"}}"#;
 
 #[test]
 fn a_shared_v4_file_keeps_the_prune_of_each_analysis() {
@@ -122,7 +121,7 @@ fn a_shared_v4_file_keeps_the_prune_of_each_analysis() {
     for (file, section) in [
         ("dead.json", "dead_code"),
         ("health.json", "health"),
-        ("dupes.json", "duplication"),
+        ("duplication.json", "duplication"),
     ] {
         all[section] = read(root, file)[section].clone();
     }
@@ -137,12 +136,12 @@ fn a_shared_v4_file_keeps_the_prune_of_each_analysis() {
     write(root, "src/complex.ts", "export const big = 1;\n");
     let (output, json) = prune(root, &["--production"]);
     assert_eq!(output.code, 0, "{}", output.stdout);
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         assert_eq!(status(&json, kind), "pruned", "{json}");
     }
     let (output, json) = prune(root, &["--production", "--check"]);
     assert_eq!(output.code, 0, "{}", output.stdout);
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         assert_eq!(status(&json, kind), "unchanged", "{json}");
     }
 }
@@ -157,7 +156,10 @@ fn a_moved_function_keeps_its_v4_health_entry() {
         "src/index.ts",
         "import { a } from './a';\nimport { b } from './b';\nimport { big } from './moved';\nconsole.log(a, b, big);\n",
     );
-    let (output, json) = prune(root, &["--production", "--only", "health", "--check"]);
+    let (output, json) = prune(
+        root,
+        &["--production", "--only-analyses", "health", "--check"],
+    );
     assert_eq!(output.code, 0, "{}", output.stdout);
     assert_eq!(status(&json, "health"), "unchanged", "{json}");
 }
@@ -166,7 +168,7 @@ fn a_moved_function_keeps_its_v4_health_entry() {
 fn a_v4_clone_key_matches_on_all_16_hex_digits() {
     let dir = migrated(SEPARATE);
     let root = dir.path();
-    let mut file = read(root, "dupes.json");
+    let mut file = read(root, "duplication.json");
     let live = file["duplication"]["normalized_clone_fingerprints"][0]
         .as_str()
         .unwrap()
@@ -175,12 +177,12 @@ fn a_v4_clone_key_matches_on_all_16_hex_digits() {
     let stale = format!("dup:00000000{}:2", &hash[8..]);
     assert_ne!(stale, live);
     file["duplication"]["normalized_clone_fingerprints"] = json!([stale, live]);
-    write(root, "dupes.json", &file.to_string());
-    let (output, json) = prune(root, &["--production", "--only", "dupes"]);
+    write(root, "duplication.json", &file.to_string());
+    let (output, json) = prune(root, &["--production", "--only-analyses", "duplication"]);
     assert_eq!(output.code, 0, "{}", output.stdout);
-    assert_eq!(status(&json, "dupes"), "pruned", "{json}");
+    assert_eq!(status(&json, "duplication"), "pruned", "{json}");
     assert_eq!(
-        read(root, "dupes.json")["duplication"]["normalized_clone_fingerprints"],
+        read(root, "duplication.json")["duplication"]["normalized_clone_fingerprints"],
         json!([live])
     );
 }
@@ -193,10 +195,10 @@ fn changed_settings_refuse_a_v4_prune() {
     config["duplication"]["minTokens"] = 1000.into();
     config["health"] = json!({"maxCyclomatic": 5});
     write(root, ".fallowrc.json", &config.to_string());
-    let before = std::fs::read_to_string(root.join("dupes.json")).unwrap();
+    let before = std::fs::read_to_string(root.join("duplication.json")).unwrap();
     let (output, json) = prune(root, &["--production"]);
     assert_eq!(output.code, 2, "{}", output.stdout);
-    for kind in ["dupes", "health"] {
+    for kind in ["duplication", "health"] {
         let file = json["files"]
             .as_array()
             .unwrap()
@@ -206,7 +208,7 @@ fn changed_settings_refuse_a_v4_prune() {
         assert_eq!(file["reason_code"], "settings-mismatch", "{json}");
     }
     assert_eq!(
-        std::fs::read_to_string(root.join("dupes.json")).unwrap(),
+        std::fs::read_to_string(root.join("duplication.json")).unwrap(),
         before
     );
 }
@@ -223,7 +225,7 @@ fn a_type_aware_v4_file_gets_a_type_aware_command() {
         root,
         &[
             "--production",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--no-type-aware",
             "--check",
@@ -236,19 +238,20 @@ fn a_type_aware_v4_file_gets_a_type_aware_command() {
 }
 
 #[test]
-fn a_v4_issue_type_filtered_baseline_keeps_its_entries() {
+fn a_v4_rule_filtered_baseline_keeps_its_entries() {
     let dir = copy_fixture("test-only-exports");
     let root = dir.path();
     write(
         root,
         ".fallowrc.json",
-        r#"{"baselines":{"deadCode":"dead.json"}}"#,
+        r#"{"baselines":{"dead_code":"dead.json"}}"#,
     );
     let save = fallow(
         root,
         &[
             "dead-code",
-            "--test-only-exports",
+            "--only-rules",
+            "test-only-export",
             "--no-type-aware",
             "--save-baseline",
             "dead.json",

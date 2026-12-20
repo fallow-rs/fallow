@@ -101,10 +101,11 @@ impl ImportElisionConfigs {
             return elision;
         }
         let elision = if !dir.starts_with(&self.root)
-            || DENO_CONFIGS.iter().any(|name| dir.join(name).is_file())
-        {
+            || DENO_CONFIGS.iter().any(|name| {
+                crate::discover::project_read::is_probed_file_if_cached(&dir.join(name))
+            }) {
             UNKNOWN
-        } else if dir.join(TSCONFIG).is_file() {
+        } else if crate::discover::project_read::is_probed_file_if_cached(&dir.join(TSCONFIG)) {
             self.dir_configs_elision(dir)
         } else if dir == self.root {
             DEFAULTS
@@ -126,15 +127,26 @@ impl ImportElisionConfigs {
         let Some(references) = self.references(&config) else {
             return UNKNOWN;
         };
-        let siblings = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(is_sibling_config)
+        let siblings: Vec<PathBuf> =
+            crate::discover::project_read::with_listed_dir_entries(dir, |entries| {
+                entries
+                    .iter()
+                    .filter(|entry| is_sibling_config(entry.name.as_ref()))
+                    .map(|entry| dir.join(entry.name.as_ref()))
+                    .collect()
+            })
+            .unwrap_or_else(|| {
+                std::fs::read_dir(dir)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(is_sibling_config)
+                    })
+                    .collect()
             });
         let configs: Vec<PathBuf> = std::iter::once(config)
             .chain(siblings)

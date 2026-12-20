@@ -103,7 +103,7 @@ impl<'a> ModuleInfoExtractor {
     /// boundary. The stored class name is the factory module's own LOCAL name,
     /// resolved at analyze time through this module's imports to the real class
     /// export. Only strict entries qualify, bounding over-credit. Must run after
-    /// `resolve_factory_return_aliases` has populated the strict map. See issue
+    /// `resolve_factory_return_aliases` has populated the strict map. See finding
     /// #1441 (Part A).
     pub(in crate::visitor) fn collect_exported_factory_returns(&self) -> Vec<FactoryReturnExport> {
         if self.strict_factory_return_functions.is_empty()
@@ -114,10 +114,10 @@ impl<'a> ModuleInfoExtractor {
         }
         let mut out = Vec::new();
         for export in &self.exports {
-            if export.is_type_only {
+            if export.is_type_only() {
                 continue;
             }
-            let local_name = match (export.local_name.as_deref(), &export.name) {
+            let local_name = match (export.local_name(), &export.name) {
                 (Some(local), _) => local,
                 (None, ExportName::Named(name)) => name.as_str(),
                 (None, ExportName::Default) => continue,
@@ -201,9 +201,8 @@ impl<'a> ModuleInfoExtractor {
     /// `resolve_imported_call_element_accesses` turns it into a fact that
     /// the analysis resolves through the array return type of the export.
     fn imported_call_element_receiver(&self, name: &str) -> Option<String> {
-        self.imports
-            .iter()
-            .any(|import| import.local_name == name && !import.is_type_only)
+        self.imports_for_local(name)
+            .any(|import| !import.is_type_only)
             .then(|| format!("{name}(){IMPORTED_CALL_ELEMENT_SUFFIX}"))
     }
 
@@ -223,9 +222,8 @@ impl<'a> ModuleInfoExtractor {
                 continue;
             };
             if self
-                .imports
-                .iter()
-                .any(|import| import.local_name == callee && !import.is_type_only)
+                .imports_for_local(callee)
+                .any(|import| !import.is_type_only)
             {
                 facts.push(FactoryFnMemberAccessFact {
                     callee_name: callee.to_string(),

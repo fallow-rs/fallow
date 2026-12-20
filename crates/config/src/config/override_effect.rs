@@ -14,27 +14,23 @@ type OverrideSeverity = fn(&PartialRulesConfig) -> Option<Severity>;
 type TopLevelSeverity = fn(&RulesConfig) -> Severity;
 
 /// Each row is the canonical rule name, whether `ignoreDependencies` or
-/// `--unused-deps` concerns the rule, and the override field of the rule.
+/// `--only-rules unused-deps` concerns the rule, and the override field of the rule.
 const PROJECT_LEVEL_RULES: [(&str, bool, OverrideSeverity); 11] = [
-    ("unused-dependencies", true, |r| r.unused_dependencies),
-    ("unused-dev-dependencies", true, |r| {
-        r.unused_dev_dependencies
-    }),
-    ("unused-optional-dependencies", true, |r| {
+    ("unused-dependency", true, |r| r.unused_dependencies),
+    ("unused-dev-dependency", true, |r| r.unused_dev_dependencies),
+    ("unused-optional-dependency", true, |r| {
         r.unused_optional_dependencies
     }),
-    ("unlisted-dependencies", true, |r| r.unlisted_dependencies),
-    ("unlisted-binaries", false, |r| r.unlisted_binaries),
-    ("type-only-dependencies", true, |r| r.type_only_dependencies),
-    ("test-only-dependencies", true, |r| r.test_only_dependencies),
-    ("dev-dependencies-in-production", true, |r| {
+    ("unlisted-dependency", true, |r| r.unlisted_dependencies),
+    ("unlisted-binary", false, |r| r.unlisted_binaries),
+    ("type-only-dependency", true, |r| r.type_only_dependencies),
+    ("test-only-dependency", true, |r| r.test_only_dependencies),
+    ("dev-dependency-in-production", true, |r| {
         r.dev_dependencies_in_production
     }),
-    ("duplicate-exports", false, |r| r.duplicate_exports),
+    ("duplicate-export", false, |r| r.duplicate_exports),
     ("re-export-cycle", false, |r| r.re_export_cycle),
-    ("unused-catalog-entries", false, |r| {
-        r.unused_catalog_entries
-    }),
+    ("unused-catalog-entry", false, |r| r.unused_catalog_entries),
 ];
 
 /// The rules for which a run confirms that an override does not start the
@@ -42,41 +38,61 @@ const PROJECT_LEVEL_RULES: [(&str, bool, OverrideSeverity); 11] = [
 /// a fixture gives a finding with the rule on and none with the override.
 /// The list excludes security rules, because `fallow security` starts its
 /// detector by itself.
-const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 15] = [
-    ("unused-files", |r| r.unused_files, |r| r.unused_files),
-    ("unused-exports", |r| r.unused_exports, |r| r.unused_exports),
-    ("unused-types", |r| r.unused_types, |r| r.unused_types),
+const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 19] = [
+    ("unused-file", |r| r.unused_files, |r| r.unused_files),
+    ("unused-export", |r| r.unused_exports, |r| r.unused_exports),
+    ("unused-type", |r| r.unused_types, |r| r.unused_types),
     (
-        "private-type-leaks",
+        "private-type-leak",
         |r| r.private_type_leaks,
         |r| r.private_type_leaks,
     ),
     (
-        "unused-enum-members",
+        "unused-enum-member",
         |r| r.unused_enum_members,
         |r| r.unused_enum_members,
     ),
     (
-        "unused-class-members",
+        "unused-class-member",
         |r| r.unused_class_members,
         |r| r.unused_class_members,
     ),
     (
-        "unresolved-imports",
+        "unresolved-import",
         |r| r.unresolved_imports,
         |r| r.unresolved_imports,
     ),
     (
-        "circular-dependencies",
+        "circular-dependency",
         |r| r.circular_dependencies,
         |r| r.circular_dependencies,
     ),
     (
-        "deprecated-exports-in-use",
+        "deprecated-export-in-use",
         |r| r.deprecated_exports_in_use,
         |r| r.deprecated_exports_in_use,
     ),
-    ("coverage-gaps", |r| r.coverage_gaps, |r| r.coverage_gaps),
+    (
+        "boundary-violation",
+        |r| r.boundary_violation,
+        |r| r.boundary_violation,
+    ),
+    (
+        "boundary-coverage",
+        |r| r.boundary_coverage,
+        |r| r.boundary_coverage,
+    ),
+    (
+        "boundary-call-violation",
+        |r| r.boundary_call_violation,
+        |r| r.boundary_call_violation,
+    ),
+    ("untested-file", |r| r.untested_file, |r| r.untested_file),
+    (
+        "untested-export",
+        |r| r.untested_export,
+        |r| r.untested_export,
+    ),
     (
         "css-token-drift",
         |r| r.css_token_drift,
@@ -107,7 +123,7 @@ const BASE_GATED_RULES: [(&str, OverrideSeverity, TopLevelSeverity); 15] = [
 /// One `overrides` rule that cannot change the result of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IneffectiveOverrideRule {
-    /// The canonical rule name, also when the config uses an alias.
+    /// The rule code.
     pub rule: &'static str,
     /// The `overrides[].files` globs, as written in the config.
     pub files: Vec<String>,
@@ -128,29 +144,13 @@ pub fn project_level_override_rules(rules: &PartialRulesConfig) -> Vec<&'static 
         .collect()
 }
 
-/// Whether the key `key` of an `overrides[].rules` map sets `rule`, directly
-/// or through an alias.
-pub(super) fn key_sets_rule(key: &str, rule: &str) -> bool {
-    let map = serde_json::json!({ key: "off" });
-    let Ok(rules) = super::rule_keys::partial_rules_from_value(&map) else {
-        return false;
-    };
-    let in_project_level = PROJECT_LEVEL_RULES
-        .iter()
-        .any(|(name, _, severity)| *name == rule && severity(&rules).is_some());
-    in_project_level
-        || BASE_GATED_RULES
-            .iter()
-            .any(|(name, severity, _)| *name == rule && severity(&rules).is_some())
-}
-
 impl ResolvedConfig {
     /// The `overrides` rules that cannot change a result of this config, in
     /// config order. Equal `(rule, files, reason)` entries appear once,
     /// because a merged config has no user-visible index to tell them apart.
     ///
     /// Read this after CLI flags changed `rules`: a flag such as
-    /// `--private-type-leaks` starts the detector, and the override then works.
+    /// `--only-rules private-type-leak` starts the detector, and the override then works.
     #[must_use]
     pub fn ineffective_override_rules(&self) -> Vec<IneffectiveOverrideRule> {
         let mut entries: Vec<IneffectiveOverrideRule> = Vec::new();
@@ -189,21 +189,6 @@ impl ResolvedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_alias_key_sets_the_canonical_rule() {
-        assert!(key_sets_rule(
-            "dev-dependency-in-production",
-            "dev-dependencies-in-production"
-        ));
-        assert!(key_sets_rule(
-            "dev-dependencies-in-production",
-            "dev-dependencies-in-production"
-        ));
-        assert!(key_sets_rule("unused-file", "unused-files"));
-        assert!(!key_sets_rule("unused-files", "unused-exports"));
-        assert!(!key_sets_rule("not-a-rule", "unused-files"));
-    }
 
     #[test]
     fn the_two_tables_share_no_rule() {

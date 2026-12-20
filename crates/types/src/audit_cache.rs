@@ -194,9 +194,13 @@ pub struct AuditTypeAwareFingerprint {
 
 /// Typed payload hashed to address an audit base-snapshot cache entry.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The cache format stores each field separately"
+)]
 pub struct AuditCacheKeyPayload {
     /// Audit base snapshot cache schema version.
-    pub cache_version: u8,
+    pub cache_version: u32,
     /// Fallow CLI version that produced the key.
     pub cli_version: String,
     /// Resolved git SHA for the base ref.
@@ -214,7 +218,7 @@ pub struct AuditCacheKeyPayload {
     /// Health-specific production override.
     pub production_health: Option<bool>,
     /// Duplication-specific production override.
-    pub production_dupes: Option<bool>,
+    pub production_duplication: Option<bool>,
     /// Workspace filters.
     pub workspace: Option<Vec<String>>,
     /// Changed-workspaces base ref, when enabled.
@@ -244,7 +248,7 @@ pub struct AuditCacheKeyPayload {
     /// Whether audit ran the health sub-analysis for the base snapshot.
     pub health: bool,
     /// Whether audit ran the duplication sub-analysis for the base snapshot.
-    pub dupes: bool,
+    pub duplication: bool,
     /// Which dead-code findings the selection keeps: `all`, `only` (the
     /// architecture findings) or `exclude` (all but the architecture findings).
     pub architecture: String,
@@ -272,7 +276,7 @@ impl AuditCacheKeyBuilder {
     /// Start a cache-key payload with the invariant identity fields.
     #[must_use]
     pub fn new(
-        cache_version: u8,
+        cache_version: u32,
         cli_version: impl Into<String>,
         base_sha: impl Into<String>,
         config_file: AuditConfigFingerprint,
@@ -290,7 +294,7 @@ impl AuditCacheKeyBuilder {
                 production: false,
                 production_dead_code: None,
                 production_health: None,
-                production_dupes: None,
+                production_duplication: None,
                 workspace: None,
                 changed_workspaces: None,
                 group_by: None,
@@ -303,7 +307,7 @@ impl AuditCacheKeyBuilder {
                 coverage_root: None,
                 dead_code: true,
                 health: true,
-                dupes: true,
+                duplication: true,
                 architecture: "all".to_string(),
                 css: false,
                 css_deep: false,
@@ -320,12 +324,12 @@ impl AuditCacheKeyBuilder {
         production: bool,
         dead_code: Option<bool>,
         health: Option<bool>,
-        dupes: Option<bool>,
+        duplication: Option<bool>,
     ) -> Self {
         self.payload.production = production;
         self.payload.production_dead_code = dead_code;
         self.payload.production_health = health;
-        self.payload.production_dupes = dupes;
+        self.payload.production_duplication = duplication;
         self
     }
 
@@ -388,12 +392,12 @@ impl AuditCacheKeyBuilder {
         mut self,
         dead_code: bool,
         health: bool,
-        dupes: bool,
+        duplication: bool,
         architecture: impl Into<String>,
     ) -> Self {
         self.payload.dead_code = dead_code;
         self.payload.health = health;
-        self.payload.dupes = dupes;
+        self.payload.duplication = duplication;
         self.payload.architecture = architecture.into();
         self
     }
@@ -535,7 +539,7 @@ mod tests {
 
     #[test]
     fn audit_cache_key_bytes_include_the_analysis_selection() {
-        let build = |dead_code, health, dupes, architecture: &str| {
+        let build = |dead_code, health, duplication, architecture: &str| {
             AuditCacheKeyBuilder::new(
                 1,
                 "1.0.0",
@@ -544,7 +548,7 @@ mod tests {
                 vec!["src/a.ts".to_string()],
                 context(),
             )
-            .analyses(dead_code, health, dupes, architecture)
+            .analyses(dead_code, health, duplication, architecture)
             .to_json_bytes()
             .expect("payload should serialize")
         };

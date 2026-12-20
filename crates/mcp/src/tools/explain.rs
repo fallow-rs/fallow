@@ -1,30 +1,19 @@
 use crate::params::ExplainParams;
 
-use fallow_api::serialize_explain_programmatic_json;
+use fallow_output::explain::serialize_explain_programmatic_json;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
 use super::api_runtime::{json_success, programmatic_error_body};
 
 /// Run the `fallow_explain` tool through the typed programmatic API.
-pub async fn run_explain(_binary: &str, params: ExplainParams) -> Result<CallToolResult, McpError> {
-    match serialize_explain_programmatic_json(&params.issue_type, None) {
+pub async fn run_explain(params: ExplainParams) -> Result<CallToolResult, McpError> {
+    match serialize_explain_programmatic_json(&params.rule, None) {
         Ok(value) => Ok(json_success("fallow_explain", &value)),
         Err(error) => Ok(CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(programmatic_error_body(&error)),
         ])),
     }
-}
-
-/// Build legacy CLI arguments for Code Mode compatibility and tests.
-pub fn build_explain_args(params: &ExplainParams) -> Vec<String> {
-    vec![
-        "explain".to_string(),
-        params.issue_type.clone(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ]
 }
 
 #[cfg(test)]
@@ -35,12 +24,9 @@ mod tests {
 
     #[tokio::test]
     async fn run_explain_uses_api_path_without_cli_binary() {
-        let result = run_explain(
-            "unused-binary-on-api-path",
-            ExplainParams {
-                issue_type: "unused-export".to_string(),
-            },
-        )
+        let result = run_explain(ExplainParams {
+            rule: "unused-export".to_string(),
+        })
         .await
         .expect("mcp result");
 
@@ -57,13 +43,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_explain_returns_structured_api_error_for_unknown_issue_type() {
-        let result = run_explain(
-            "unused-binary-on-api-path",
-            ExplainParams {
-                issue_type: "not-a-real-rule".to_string(),
-            },
-        )
+    async fn run_explain_returns_structured_api_error_for_unknown_rule() {
+        let result = run_explain(ExplainParams {
+            rule: "not-a-real-rule".to_string(),
+        })
         .await
         .expect("mcp result");
 
@@ -77,6 +60,6 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&text.text).expect("json");
         assert_eq!(json["error"], true);
         assert_eq!(json["exit_code"], 2);
-        assert_eq!(json["code"], "unknown_issue_type");
+        assert_eq!(json["code"], "unknown_rule");
     }
 }

@@ -62,6 +62,7 @@
 //! path. Gated on the project declaring `react` / `react-dom` / `next` /
 //! `preact` (the same gate as prop-drilling).
 
+use fallow_types::sort_rows;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -144,7 +145,7 @@ pub fn find_duplicate_prop_shapes(
             continue;
         }
         // Path-sort members for stable `sharing_components` / output (ADR-004).
-        members.sort_by(|a, b| {
+        sort_rows(&mut members, |a, b| {
             a.path
                 .cmp(&b.path)
                 .then(a.span_start.cmp(&b.span_start))
@@ -155,7 +156,7 @@ pub fn find_duplicate_prop_shapes(
 
     // Sort the emitted records by anchor for deterministic output: the shape
     // first (so a group's members stay adjacent), then file / line / component.
-    groups.sort_by(|a, b| {
+    sort_rows(&mut groups, |a, b| {
         a.shape
             .cmp(&b.shape)
             .then(a.file.cmp(&b.file))

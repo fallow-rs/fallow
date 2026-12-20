@@ -18,15 +18,20 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
-fallow-api = { workspace = true, default-features = true }
+fallow-output = { workspace = true }
+fallow-config = { workspace = true }
+fallow-engine = { workspace = true, default-features = true, features = ["release-signatures"] }
+fallow-types = { workspace = true }
+fallow-similar = { workspace = true }
+fallow-type-aware = { workspace = true }
 napi = { version = "3", features = ["serde-json", "tokio_rt"] }
 napi-derive = "3"
+serde.workspace = true
 serde_json = { workspace = true }
 
 [build-dependencies]
 napi-build = "2"
 
 [dev-dependencies]
-fallow-api = { workspace = true, default-features = true, features = ["testing"] }
-fallow-types = { workspace = true }
+fallow-engine = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use fallow_types::duplicates::{CloneGroup, DuplicationReport};
+use fallow_types::duplication::{CloneGroup, DuplicationReport};
 use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::{AnalysisResults, UnusedExport, UnusedMember};
 
@@ -202,7 +202,7 @@ fn compact_misconfigured_override_line(
 }
 
 /// Build compact output lines for analysis results.
-/// Each issue is represented as a single `prefix:details` line.
+/// Each finding is represented as a single `prefix:details` line.
 pub fn build_compact_lines(results: &AnalysisResults, root: &Path) -> Vec<String> {
     CompactLineBuilder::new(results, root).build()
 }
@@ -570,7 +570,7 @@ impl<'a> CompactLineBuilder<'a> {
     }
 
     /// Push compact lines for component health findings. Advisory findings stay
-    /// outside `total_issues`; explicit prop enforcement contributes to it.
+    /// outside `total_findings`; explicit prop enforcement contributes to it.
     fn push_component_health_lines(&mut self) {
         for finding in &self.results.prop_drilling_chains {
             let chain = &finding.chain;
@@ -1042,12 +1042,9 @@ fn push_health_findings_compact(
             .max_file_lines
             .map(|max| format!(",line_count={},max_file_lines={max}", finding.line_count))
             .unwrap_or_default();
-        // The `high-complexity:` row prefix is deliberately kept even for a
-        // CRAP-only breach (other machine formats route that to
-        // `fallow/high-crap-score`): renaming a line prefix breaks grep-based CI
-        // consumers, and `exceeded=` carries the dimension instead (issue #2163).
+        let code = finding.exceeded.rule_code().unwrap_or("complexity");
         lines.push(format!(
-            "high-complexity:{}:{}:{}:cyclomatic={},cognitive={},severity={},exceeded={}{}{}",
+            "{code}:{}:{}:{}:cyclomatic={},cognitive={},severity={},exceeded={}{}{}",
             relative,
             finding.line,
             finding.name,
@@ -1371,7 +1368,7 @@ pub fn build_duplication_compact_lines(
     for (index, group) in report.clone_groups.iter().enumerate() {
         let fingerprint = fingerprint_for(group);
         let location = match group.location {
-            fallow_types::duplicates::CloneLocation::Source => String::new(),
+            fallow_types::duplication::CloneLocation::Source => String::new(),
             location => format!(",location={}", location.as_str()),
         };
         for instance in &group.instances {
@@ -1392,6 +1389,14 @@ pub fn build_duplication_compact_lines(
                 },
             ));
         }
+    }
+    for marker in &report.range_marker_problems {
+        lines.push(format!(
+            "invalid-suppression-marker:{}:{}:{}",
+            compact_path(&marker.path, root),
+            marker.problem.line,
+            marker.problem.kind.description()
+        ));
     }
     lines.extend(
         report

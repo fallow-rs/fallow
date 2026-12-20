@@ -27,11 +27,14 @@ The core crates are:
 | `fallow-core` | Internal detector backend used by `fallow-engine` for private detector phases. |
 | `fallow-engine` | Session, discovery, parsing, graph construction, and typed analysis orchestration. |
 | `fallow-output` | Shared output contracts, action builders, summaries, SARIF builders, and reusable formatter pieces. |
-| `fallow-api` | Workspace Rust facade and programmatic workflow adapters. |
+| `fallow-type-aware` | TypeScript companion client and optional mutation test integration. |
+| `fallow-similar` | Similar-code companion client and protocol. |
 
 The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
-`fallow-node`. They should translate options, call `fallow-api` or
-`fallow-engine`, and serialize at their own boundary.
+`fallow-node`. They translate options, call `fallow_engine::programmatic`,
+and serialize the result. The engine selects the passes and decides which
+passes can share a file walk, parse, or report. Hosts supply companion
+callbacks when a request needs semantic data.
 
 ## Dependency Rules
 
@@ -44,18 +47,20 @@ The protocol adapters are `fallow-cli`, `fallow-lsp`, `fallow-mcp`, and
 - `fallow-core` is a backend implementation crate, not a supported embedder
   surface. `fallow-engine` owns the adapter boundary and is the only product
   crate that may depend on it directly.
-- Protocol adapters must not call `fallow-core` directly. Use `fallow-api` or
-  `fallow-engine`.
+- LSP, MCP and Node may call `fallow-engine` and `fallow-output` directly.
+  They must not depend on `fallow-cli` or `fallow-core`.
+- Import shared types from the crate that defines them. Use
+  `fallow_engine::programmatic` for typed analysis.
 - `fallow-output` must not start analysis by depending on `fallow-core`,
-  `fallow-engine`, or `fallow-api`.
+  `fallow-engine`, `fallow-type-aware` or `fallow-similar`.
 - Analyzer logic belongs in the lowest crate that already owns the required
   facts. Do not put detector behavior in CLI, LSP, MCP, NAPI, or VS Code code.
-- `fallow-api` is the sole Rust owner of the optional TypeScript semantic
+- `fallow-type-aware` is the sole Rust owner of the optional TypeScript semantic
   protocol, including request and response types, validation, conservative
   reconciliation, binary discovery, and subprocess invocation.
 - Protocol adapters must not define semantic wire types, validate semantic
   responses, reconcile semantic findings, or manage the semantic child
-  process. They may select options, call `fallow-api`, render the typed result,
+  process. They may select options, call `fallow-type-aware`, render the typed result,
   and apply their surface-specific exit policy.
 - Shared child-process lifecycle behavior belongs in `fallow-process`; adapters
   must not fork their own timeout, process-tree setup, termination, or cleanup
@@ -79,10 +84,15 @@ cargo fallow boundaries --fail-on-issues
 
 The rules are in `[workspace.metadata.fallow.boundaries]` of the root
 `Cargo.toml`. cargo-fallow reads the crate edges from `cargo metadata`. The
-`architecture_boundaries` Rust tests also guard source-level invariants such as
-backend adapter containment and shared output-helper ownership. Repository
-policy tests and contract generation guard type-aware manifest/docs drift plus
-protocol and package parity.
+source rules in the same table guard source-level invariants, such as backend
+adapter containment and shared output-helper ownership. A `require` pattern
+names code that a file must contain. The `architecture_boundaries` Rust tests
+hold the checks that a rule cannot express, such as the order of two calls or
+two copies that must agree. The `source_rules` tests read the patterns of the
+rules. They also find a longer name that contains a pattern, and a file that
+cargo-fallow skips because it cannot parse it. Repository policy tests and
+contract generation guard type-aware manifest/docs drift plus protocol and
+package parity.
 
 ## IO And Cache Rules
 
@@ -90,7 +100,7 @@ protocol and package parity.
   cache ownership belong in session/runtime setup, not output formatting.
 - The engine function `fallow_engine::project_config::load_config_file` is
   the one loader of the config file. The project config entry points of the
-  engine, the config reads of `fallow-api` and each config read of the CLI
+  engine, the programmatic runners and each config read of the CLI
   call it, so each surface gets the same trust policy for remote `extends`
   and the same error detail. The
   source rule `config-load-through-engine-loader` in the root `Cargo.toml`
@@ -106,12 +116,12 @@ protocol and package parity.
   the engine) and the config parse bench, each with the exact count of calls.
 - A session of a release build comes from a resolved run
   (`fallow_engine::resolved_run`): `Runnable::open_session` or
-  `open_session_adjusted`, or `fallow_api::EditorAnalysisSession::open`. The
+  `open_session_adjusted`, or `fallow_lsp::editor::EditorAnalysisSession::open`. The
   constructors that load or take a config without a run
   (`AnalysisSession::load*`, `AnalysisSession::from_config`, the
   `EditorAnalysisSession::load*` constructors, the `config_for_project*`
   loads, `ProjectConfig`) exist only under `cfg(test)` and the `testing`
-  feature of `fallow-config`, `fallow-engine` and `fallow-api`. Only a
+  feature of `fallow-config` and `fallow-engine`. Only a
   `[dev-dependencies]` entry may turn that feature on; the test
   `crates/cli/src/testing_feature_tests.rs` reads each manifest and fails on
   another entry.
@@ -139,8 +149,8 @@ protocol and package parity.
 - A warm run of a persisted cache must give the same result as a
   `--no-cache` run. The cache model tests in
   `crates/engine/tests/integration/cache_model` check this for the graph,
-  extract and dupes caches over edit sequences. The tests in
-  `crates/api/src/mutation/cache_model` check it for the mutation result
+  extract and duplication caches over edit sequences. The tests in
+  `crates/mutation-runner/src/mutation/cache_model` check it for the mutation result
   cache: they run the real Vitest and `bun test` runners, trace the project
   files that each runner reads, and check that an edit of each traced file
   changes the result cache key. A new runner input needs a key part and a
@@ -179,7 +189,7 @@ protocol and package parity.
 
 New issue kinds and public fields must update the contract source first:
 
-- issue metadata in `crates/types/src/issue_meta.rs`
+- issue metadata in `crates/types/src/finding_meta.rs`
 - output envelope types and action builders
 - schema generation and generated TypeScript/NAPI artifacts
 - LSP diagnostics and MCP selectors when exposed there
@@ -221,8 +231,8 @@ as user-visible behavior.
 These are final ownership rules:
 
 - `fallow-core` can contain private detector mechanics and compatibility
-  shims, but product Rust adapters should use `fallow-api` or typed
-  `fallow-engine` contracts. Workspace crate APIs are not semver-stable
+  shims, but product Rust adapters should use typed
+  `fallow_engine::programmatic` contracts. Workspace crate APIs are not semver-stable
   external consumer surfaces.
 - Protocol-specific prose can remain local when it is intentionally
   audience-specific. Factual inventories must come from manifests, schemas, or

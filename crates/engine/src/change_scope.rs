@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_output::{PackageBaselineStatus, RequestName, RequestOutcome};
-use fallow_types::duplicates::DuplicationReport;
+use fallow_types::duplication::DuplicationReport;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
 
@@ -149,6 +149,13 @@ fn resolve_packages(
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
 ) -> Result<ResolvedPackages, PackageBaselineError> {
+    if config.config_root.is_some() && config.workspace_changed_since.contains_key(".") {
+        return Ok(stood_down(
+            "unknown-workspace",
+            "the selected package is the analysis root",
+            "Run from the config directory to compare its workspace packages.",
+        ));
+    }
     match PackageChangeScope::resolve(&config.root, &config.workspace_changed_since, workspaces) {
         Ok(packages) => Ok(ResolvedPackages {
             packages,
@@ -179,7 +186,7 @@ fn resolve_packages(
             Ok(stood_down(
                 "unknown-workspace",
                 &format!("'{key}' names no workspace package of this project{hint}"),
-                "Use a workspace root as `fallow list --workspaces` prints it.",
+                "Use a workspace root as `fallow project workspaces` prints it.",
             ))
         }
         Err(err) => Err(err),
@@ -281,7 +288,7 @@ impl ChangeScope {
     /// The `scope_reasons` channel that narrowed the run, when a change ref
     /// did: the package map, or a global ref. The saved-baseline comparison of
     /// `check` and finding-id queries read this: a finding outside the scope
-    /// is hidden, not gone. `dupes` compares its baseline with the report
+    /// is hidden, not gone. `duplication` compares its baseline with the report
     /// before the package map narrows it, so it reads only the global ref.
     #[must_use]
     pub const fn scope_reason(&self) -> Option<fallow_output::ScopeReason> {

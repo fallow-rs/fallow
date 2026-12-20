@@ -60,10 +60,10 @@ pub fn collect(
             facts.incomplete_frameworks.push(framework);
         }
         let imported = imports.iter().find(|import| {
-            !import.local_name.is_empty()
-                && (import.local_name == name
+            !import.local_name().is_empty()
+                && (import.local_name() == name
                     || (framework == ComponentFramework::Vue
-                        && kebab_to_camel_case(name).eq_ignore_ascii_case(&import.local_name)))
+                        && kebab_to_camel_case(name).eq_ignore_ascii_case(import.local_name())))
         });
         let Some(target) = target_for_tag(name, imported, framework, start as u32 + offset) else {
             continue;
@@ -81,7 +81,10 @@ pub fn collect(
         // Template scope and dynamic aliases require the framework's compiler.
         // Retaining caller uncertainty prevents a shadowed tag from proving absence.
         if imported.is_some()
-            && template_binding_may_shadow(source, imported.map_or("", |import| &import.local_name))
+            && template_binding_may_shadow(
+                source,
+                imported.map_or("", |import| import.local_name()),
+            )
         {
             unknown_props = true;
         }
@@ -193,9 +196,9 @@ fn collect_attribute_escapes(
             }
         }
         for import in imports {
-            if !import.local_name.is_empty() && words.contains(&import.local_name.as_str()) {
+            if !import.local_name().is_empty() && words.contains(&import.local_name()) {
                 facts.escapes.push(ComponentReference::Import {
-                    local: import.local_name.clone(),
+                    local: import.local_name().to_owned(),
                     span_start: import.span.start,
                 });
             }
@@ -417,7 +420,7 @@ fn target_for_tag(
 ) -> Option<ComponentReference> {
     Some(if let Some(import) = imported {
         ComponentReference::Import {
-            local: import.local_name.clone(),
+            local: import.local_name().to_owned(),
             span_start: import.span.start,
         }
     } else if framework == ComponentFramework::Angular

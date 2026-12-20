@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "missing-suppression-reason": "warn"
+  }
+}

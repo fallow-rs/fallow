@@ -238,9 +238,9 @@ fn no_hint_from_the_agent_setup_commands() {
     let project = copy_fixture("basic-project");
     let home = tempfile::tempdir().expect("temp home");
     for args in [
-        ["agent", "status"],
-        ["agent", "uninstall"],
-        ["hooks", "status"],
+        ["setup", "agent", "status"],
+        ["setup", "agent", "uninstall"],
+        ["setup", "hooks", "status"],
     ] {
         let mut cmd = Command::new(fallow_bin());
         for key in AMBIENT_ENV {

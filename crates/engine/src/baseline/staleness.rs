@@ -26,7 +26,7 @@ pub struct LoadedBaselineFacts {
 /// baseline still describes the project.
 ///
 /// Every command that accepts `--baseline` builds one of these and asks it the
-/// same two questions, so `dead-code`, `dupes` and `health` cannot answer
+/// same two questions, so `dead-code`, `duplication` and `health` cannot answer
 /// "is this baseline stale enough to say something" three different ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BaselineStaleness {
@@ -130,8 +130,8 @@ impl BaselineStaleness {
     /// Unlike the count rule it is not suppressed by `change_scoped`, because
     /// telling a foreign file from this command's own needs no project-wide run.
     #[must_use]
-    pub fn to_envelope(
-        &self,
+    pub(crate) fn to_envelope(
+        self,
         moved_entries: usize,
         scope_reasons: fallow_output::BaselineScopeReasons,
         unrecognised_format: bool,

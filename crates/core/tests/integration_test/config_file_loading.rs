@@ -110,7 +110,7 @@ fn error_no_package_json_produces_empty_results() {
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(
-        results.total_issues(),
+        results.total_findings(),
         0,
         "no package.json should produce empty results"
     );
@@ -133,13 +133,13 @@ fn toml_config_loads_and_applies_rules() {
     assert_eq!(
         loaded.rules.unused_files,
         Severity::Warn,
-        "unused-files should be Warn per fallow.toml"
+        "unused-file should be Warn per fallow.toml"
     );
 
     assert_eq!(
         loaded.rules.unused_exports,
         Severity::Error,
-        "unused-exports should default to Error"
+        "unused-export should default to Error"
     );
 
     let resolved = loaded.resolve(root, OutputFormat::Human, 4, true, true, None);

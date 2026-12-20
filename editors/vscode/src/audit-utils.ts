@@ -1,16 +1,7 @@
 import { escapeMarkdownText } from "./markdown-utils.js";
 import type { AuditGate, AuditOutput, AuditVerdict, AuditWorsened } from "./types.js";
 import { appendTypeAwareArgs, type TypeAwareArgsOptions } from "./type-aware-utils.js";
-import {
-  appendAllowRemoteExtends,
-  appendCommonScopeArgs,
-  compareVersions,
-  type BuiltCliArgs,
-  type SkippedCliCapability,
-} from "./cli-args-utils.js";
-
-/** `fallow audit --worsened` first ships after v3.34.1. */
-export const AUDIT_WORSENED_MIN_CLI_VERSION = "3.34.2";
+import { appendAllowRemoteExtends, appendCommonScopeArgs } from "./cli-args-utils.js";
 
 interface AuditArgsOptions {
   /**
@@ -24,26 +15,23 @@ interface AuditArgsOptions {
   readonly configPath: string;
   readonly gate: AuditGate;
   /**
-   * Worsened-finding mode. A value forwards `--worsened <mode>` (version-gated);
+   * Worsened-finding mode. A value forwards `--worsened <mode>`;
    * `undefined` forwards nothing, so the run defers to `audit.worsened` in the
    * project config.
    */
   readonly worsened?: AuditWorsened;
   /**
    * Monorepo workspace scope (a package name). When non-empty, forwarded as
-   * `--workspace <name>` so the audit verdict reflects only that package. NOT
-   * version-gated: `--workspace` is a long-standing global CLI flag. Mirrors
+   * `--workspace <name>` so the audit verdict reflects only that package. Mirrors
    * the workspace forwarding in `buildAnalysisArgs`.
    */
   readonly workspace: string;
   /**
-   * `true` forwards `--allow-remote-extends` (version-gated), so the audit
+   * `true` forwards `--allow-remote-extends`, so the audit
    * reads a config with an `https://` extends entry.
    */
   readonly allowRemoteExtends: boolean;
   readonly typeAware?: TypeAwareArgsOptions;
-  /** Version of the exact CLI binary this argv will be passed to. */
-  readonly cliVersion: string | null;
 }
 
 /**
@@ -51,22 +39,15 @@ interface AuditArgsOptions {
  * config / VS Code access) so the flag-forwarding rules can be unit-tested.
  *
  * `audit` is the first positional (the subcommand selector) and must precede
- * every flag. The argv stays lean: only flags that shipped with the `audit`
- * command itself are emitted (`--format`, `--quiet`, `--changed-since`,
- * `--production`, `--config`, `--gate`), plus `--worsened` for a CLI that
- * supports it. Type-aware options are gated against
- * the resolved binary, and unknown versions use the shared tolerant executor.
- * Audit owns its own sub-pass selection, so no `--skip` is passed. The
- * sidebar's `--dupes-*` tuning knobs are intentionally not forwarded.
+ * every flag. Audit owns its own analysis selection.
  *
  * `--gate all` is appended only when explicitly requested. The CLI default is
  * `new-only`, so omitting the flag for the default keeps the argv minimal and
  * matches the established `buildAnalysisArgs` style (default values are no-ops
  * we simply omit).
  */
-export const buildAuditArgs = (options: AuditArgsOptions): BuiltCliArgs => {
+export const buildAuditArgs = (options: AuditArgsOptions): string[] => {
   const args = ["audit", "--format", "json", "--quiet"];
-  const skipped: SkippedCliCapability[] = [];
 
   appendCommonScopeArgs(args, options);
 
@@ -74,34 +55,18 @@ export const buildAuditArgs = (options: AuditArgsOptions): BuiltCliArgs => {
     args.push("--production");
   }
 
-  const skippedRemote = appendAllowRemoteExtends(
-    args,
-    options.allowRemoteExtends,
-    options.cliVersion,
-  );
-  if (skippedRemote) {
-    skipped.push(skippedRemote);
-  }
-
-  const skippedTypeAware = appendTypeAwareArgs(args, options.typeAware, options.cliVersion);
-  if (skippedTypeAware) {
-    skipped.push(skippedTypeAware);
-  }
+  appendAllowRemoteExtends(args, options.allowRemoteExtends);
+  appendTypeAwareArgs(args, options.typeAware);
 
   if (options.gate === "all") {
     args.push("--gate", "all");
   }
 
   if (options.worsened !== undefined) {
-    const { cliVersion } = options;
-    if (cliVersion !== null && compareVersions(cliVersion, AUDIT_WORSENED_MIN_CLI_VERSION) < 0) {
-      skipped.push({ flag: "--worsened", requires: AUDIT_WORSENED_MIN_CLI_VERSION, cliVersion });
-    } else {
-      args.push("--worsened", options.worsened);
-    }
+    args.push("--worsened", options.worsened);
   }
 
-  return { args, skipped };
+  return args;
 };
 
 /**
@@ -119,7 +84,8 @@ interface AuditVerdictPresentation {
 }
 
 const stylingGatingCount = (audit: AuditOutput): number => {
-  const findings = audit.complexity?.styling_findings ?? [];
+  const findings =
+    audit.health?.findings.flatMap((row) => ("sub_kind" in row.details ? [row.details] : [])) ?? [];
   const newOnly = audit.attribution.gate === "new-only";
   return findings.filter(
     (finding) =>
@@ -149,34 +115,8 @@ export const auditVerdictPresentation = (verdict: AuditVerdict): AuditVerdictPre
   return { icon: "$(pass)", label: "pass", background: null };
 };
 
-/**
- * Count of gating findings that drove the verdict, matched to the active gate.
- *
- * The CLI owns the verdict; this count exists only so the number the user sees
- * in the status bar and tooltip is the number the active gate actually fails
- * on. Under `new-only` the verdict reflects *introduced* findings, so the count
- * sums the `*_introduced` attribution fields (inherited noise that does not
- * flip the verdict is excluded). Under `all` every finding in the changed set
- * is gating, so the count sums the `summary` totals.
- */
-export const gatingCount = (audit: AuditOutput): number => {
-  if (audit.attribution.gate === "all") {
-    return (
-      audit.summary.dead_code_issues +
-      audit.summary.complexity_findings +
-      audit.summary.duplication_clone_groups +
-      stylingGatingCount(audit) +
-      diffRiskGatingCount(audit)
-    );
-  }
-  return (
-    audit.attribution.dead_code_introduced +
-    audit.attribution.complexity_introduced +
-    audit.attribution.duplication_introduced +
-    stylingGatingCount(audit) +
-    diffRiskGatingCount(audit)
-  );
-};
+/** The status bar and the tooltip count the same findings for the active gate. */
+export const gatingCount = (audit: AuditOutput): number => countRows(gatingRows(audit));
 
 /** Header line framing audit output as static candidates pending verification (#903). */
 export const AUDIT_CANDIDATE_HEADER =
@@ -224,15 +164,15 @@ interface GatingRow {
   readonly label: string;
 }
 
-/**
- * Per-category gating breakdown for the active gate. Mirrors `gatingCount`'s
- * source selection so the rows sum to the displayed count.
- */
+const countRows = (rows: readonly GatingRow[]): number =>
+  rows.reduce((total, row) => total + row.count, 0);
+
+// Older CLIs omit the invalid comment counts.
 const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
   const all = audit.attribution.gate === "all";
   return [
     {
-      count: all ? audit.summary.dead_code_issues : audit.attribution.dead_code_introduced,
+      count: all ? audit.summary.dead_code_findings : audit.attribution.dead_code_introduced,
       icon: "$(circle-slash)",
       label: "dead-code candidate",
     },
@@ -247,6 +187,20 @@ const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
         : audit.attribution.duplication_introduced,
       icon: "$(copy)",
       label: "duplication candidate",
+    },
+    {
+      count: all
+        ? (audit.summary.invalid_suppression_marker_findings ?? 0)
+        : (audit.attribution.invalid_suppression_marker_introduced ?? 0),
+      icon: "$(comment)",
+      label: "invalid suppression marker",
+    },
+    {
+      count: all
+        ? (audit.summary.invalid_threshold_override_findings ?? 0)
+        : (audit.attribution.invalid_threshold_override_introduced ?? 0),
+      icon: "$(settings-gear)",
+      label: "invalid threshold override",
     },
     {
       count: stylingGatingCount(audit),
@@ -275,7 +229,8 @@ const gatingRows = (audit: AuditOutput): readonly GatingRow[] => {
  */
 export const buildAuditSummaryLines = (audit: AuditOutput): string[] => {
   const presentation = auditVerdictPresentation(audit.verdict);
-  const count = gatingCount(audit);
+  const rows = gatingRows(audit);
+  const count = countRows(rows);
   const gating = count > 0 ? ` (${count} gating ${count === 1 ? "candidate" : "candidates"})` : "";
   const base = formatAuditBase(audit, escapeMarkdownText);
   const fileWord = audit.changed_files_count === 1 ? "file" : "files";
@@ -284,7 +239,7 @@ export const buildAuditSummaryLines = (audit: AuditOutput): string[] => {
     `$(git-branch) ${audit.changed_files_count} changed ${fileWord} vs ${base}`,
   ];
 
-  for (const row of gatingRows(audit)) {
+  for (const row of rows) {
     if (row.count > 0) {
       lines.push(`${row.icon} ${row.count} ${row.label}${row.count === 1 ? "" : "s"}`);
     }

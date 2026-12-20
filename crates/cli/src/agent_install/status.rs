@@ -1,4 +1,4 @@
-//! `fallow agent status`: read-only view of every managed surface.
+//! `fallow setup agent status`: read-only view of every managed surface.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -8,15 +8,17 @@ use serde::Serialize;
 use super::{
     Harness, NextAction, SCHEMA_VERSION, Step, display_path, hosts, mcp, resolve_root, skill,
 };
-use crate::setup_hooks::{build_hooks_status, find_managed_block_bounds};
+use crate::setup_hooks::{find_managed_block_bounds, inspect_hooks};
 use crate::state_file::{Existing, read_optional_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SurfaceState {
     Installed,
-    /// Installed by an older fallow; rerun `agent install` to refresh.
+    /// Installed by an older fallow; rerun `setup agent install` to refresh.
     Stale,
+    /// A managed skill with local edits. Replacement requires --force.
+    Edited,
     Absent,
     /// Present but not written by fallow.
     Foreign,
@@ -80,7 +82,7 @@ impl GateRuntime {
     fn probe(root: &Path, hooks: &crate::setup_hooks::HooksStatusReport) -> Self {
         Self {
             jq_missing: mcp::find_on_path("jq").is_none(),
-            native_gates: [&hooks.claude, &hooks.codex_gate]
+            native_gates: [&hooks.claude, &hooks.codex_gate, &hooks.grok]
                 .into_iter()
                 .filter_map(|status| native_gate_probe(root, status))
                 .collect(),
@@ -124,11 +126,12 @@ fn native_gate_probe(
     // A user-scope gate records the path of its fallow. The comparison
     // accepts any recorded path in the exact line that the install writes.
     let user = crate::setup_hooks::is_user_scope_gate_script(&text);
-    let trusted = if user {
-        crate::setup_hooks::render_gate_script(true, None, false)
-    } else {
-        crate::setup_hooks::rendered_gate_script()
-    };
+    let trusted = crate::setup_hooks::render_event_script(
+        user,
+        None,
+        false,
+        status.path.starts_with(".cursor/"),
+    );
     if !gate_matches_template(&text, &trusted, user) {
         return Some((status.path.clone(), NativeGateState::Modified));
     }
@@ -303,7 +306,7 @@ struct StatusReport {
     next_actions: Vec<NextAction>,
 }
 
-/// Entry point for `fallow agent status`.
+/// Entry point for `fallow setup agent status`.
 pub fn run_agent_status(
     root: &Path,
     root_explicit: bool,
@@ -345,7 +348,10 @@ pub fn run_agent_status(
             print!("{}", render_human(&report));
             ExitCode::SUCCESS
         }
-        _ => crate::error::emit_input_error("agent status supports human and json output", output),
+        _ => crate::error::emit_input_error(
+            "setup agent status supports human and json output",
+            output,
+        ),
     }
 }
 
@@ -369,12 +375,12 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
         "GEMINI.md",
     ));
 
-    for (harness, name, dir) in skill_dirs(root) {
+    for (harness, name, dir) in skill_dirs(root, false) {
         rows.push(skill_row(root, home, harness, name, &dir));
     }
     if let Some(home) = home {
         let user_scope = home != root;
-        for (harness, name, dir) in skill_dirs(home) {
+        for (harness, name, dir) in skill_dirs(home, true) {
             if skill::inspect(&dir) != skill::SkillState::Absent {
                 let mut row = skill_row(root, Some(home), harness, name, &dir);
                 row.user_scope = user_scope;
@@ -398,7 +404,7 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
     rows.push(mcp_row(
         root,
         home,
-        Harness::Cursor,
+        Harness::Grok,
         &root.join(mcp::cursor_file()),
     ));
     rows.push(opencode_project_mcp_row(root, home));
@@ -424,11 +430,28 @@ fn surfaces(root: &Path, home: Option<&Path>) -> Vec<SurfaceStatus> {
         rows.extend(user_gate_rows(root, home));
     }
 
-    let hooks = build_hooks_status(root);
+    let inspection = inspect_hooks(root);
+    let hooks = inspection.report;
     let runtime = GateRuntime::probe(root, &hooks);
-    rows.push(hook_row(Some(Harness::Claude), &hooks.claude, &runtime));
-    rows.push(hook_row(Some(Harness::Codex), &hooks.codex_gate, &runtime));
-    rows.push(hook_row(Some(Harness::Codex), &hooks.codex, &runtime));
+    rows.push(hook_row(Some(Harness::Grok), &hooks.grok, false, &runtime));
+    rows.push(hook_row(
+        Some(Harness::Claude),
+        &hooks.claude,
+        inspection.claude_handler_stale,
+        &runtime,
+    ));
+    rows.push(hook_row(
+        Some(Harness::Codex),
+        &hooks.codex_gate,
+        inspection.codex_handler_stale,
+        &runtime,
+    ));
+    rows.push(hook_row(
+        Some(Harness::Codex),
+        &hooks.codex,
+        false,
+        &runtime,
+    ));
     rows
 }
 
@@ -495,7 +518,7 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
         ),
         (Harness::Codex, codex_path, root.join(mcp::codex_file())),
         (
-            Harness::Cursor,
+            Harness::Grok,
             home.join(mcp::cursor_file()),
             root.join(mcp::cursor_file()),
         ),
@@ -533,7 +556,7 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
             let fix = if harness == Harness::Claude {
                 "run the claude mcp add command that agent install --user prints"
             } else {
-                "agent install --user writes an absolute launcher"
+                "setup agent install --user writes an absolute launcher"
             };
             row.state = SurfaceState::Stale;
             row.detail = Some(format!(
@@ -599,7 +622,11 @@ fn runs_a_package_runner(command: &mcp::McpCommand) -> bool {
 /// without the user scope comes from an older fallow and searches launchers in
 /// the session tree, so it is stale.
 fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
-    [(Harness::Claude, ".claude"), (Harness::Codex, ".codex")]
+    [
+        (Harness::Claude, ".claude"),
+        (Harness::Codex, ".codex"),
+        (Harness::Grok, ".cursor"),
+    ]
         .into_iter()
         .filter_map(|(harness, dir)| {
             let path = home.join(dir).join("hooks").join("fallow-gate.sh");
@@ -607,7 +634,11 @@ fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
             if !crate::setup_hooks::is_generated_gate_script(&text) {
                 return None;
             }
-            let (state, detail) = if crate::setup_hooks::is_user_scope_gate_script(&text) {
+            let (state, detail) = if harness == Harness::Grok
+                && !crate::setup_hooks::grok_status(home, true).installed
+            {
+                (SurfaceState::Stale, "missing beforeShellExecution handler")
+            } else if crate::setup_hooks::is_user_scope_gate_script(&text) {
                 (SurfaceState::Installed, "user-level gate script")
             } else {
                 (
@@ -629,9 +660,8 @@ fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
 }
 
 /// Every released skill directory under `base`, harness-neutral first.
-fn skill_dirs(base: &Path) -> Vec<(Option<Harness>, &'static str, PathBuf)> {
-    [(None, ".agents"), (Some(Harness::Claude), ".claude")]
-        .into_iter()
+fn skill_dirs(base: &Path, user: bool) -> Vec<(Option<Harness>, &'static str, PathBuf)> {
+    skill::roots(user)
         .flat_map(|(harness, host)| {
             skill::RELEASED_SKILLS.iter().map(move |released| {
                 (
@@ -740,8 +770,20 @@ fn skill_row(
             SurfaceState::Foreign,
             Some(format!("skill named {name} without a fallow marker")),
         ),
-        skill::SkillState::Managed { flavor, version } => {
-            let state = if version == env!("CARGO_PKG_VERSION") {
+        skill::SkillState::Managed {
+            flavor,
+            version,
+            owners,
+            modified,
+        } => {
+            let readers = if owners.is_empty() {
+                String::new()
+            } else {
+                format!(", read by {}", owners.join(", "))
+            };
+            let state = if modified {
+                SurfaceState::Edited
+            } else if version == env!("CARGO_PKG_VERSION") {
                 SurfaceState::Installed
             } else {
                 SurfaceState::Stale
@@ -749,11 +791,12 @@ fn skill_row(
             (
                 state,
                 Some(format!(
-                    "{} skill from fallow {version}",
+                    "{} skill from fallow {version}{readers}{}",
                     match flavor {
                         skill::Flavor::Stub => "pointer",
                         skill::Flavor::Embedded => "embedded",
-                    }
+                    },
+                    if modified { " (modified)" } else { "" }
                 )),
             )
         }
@@ -808,6 +851,7 @@ fn mcp_row(root: &Path, home: Option<&Path>, harness: Harness, path: &Path) -> S
 fn hook_row(
     harness: Option<Harness>,
     status: &crate::setup_hooks::HookSurfaceStatus,
+    handler_stale: bool,
     runtime: &GateRuntime,
 ) -> SurfaceStatus {
     // Only a script-backed surface executes the gate; the AGENTS.md routing
@@ -818,7 +862,7 @@ fn hook_row(
         _ => None,
     };
     let script_stale = script_version.is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
-        || (status.installed && status.handler_stale);
+        || (status.installed && handler_stale);
     let state = if status.installed {
         if script_stale || blocker.is_some() {
             SurfaceState::Stale
@@ -831,7 +875,7 @@ fn hook_row(
         SurfaceState::Absent
     };
     let mut parts: Vec<String> = Vec::new();
-    if status.installed && status.handler_stale {
+    if status.installed && handler_stale {
         parts.push(
             "the hook handler is not the one that this fallow writes for this root, so it may not run this gate"
                 .to_string(),
@@ -892,7 +936,7 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
         }) {
             next.push(NextAction {
                 id,
-                command: format!("fallow agent install{user_flag} --dry-run{scope}"),
+                command: format!("fallow setup agent install{user_flag} --dry-run{scope}"),
                 reason: format!(
                     "Shows what agent install{user_flag} would write for the absent or stale {scope_name} surfaces above; drop --dry-run to apply."
                 ),
@@ -905,15 +949,15 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
         ("agent-install-force", "", "project", false),
         ("agent-install-user-force", " --user", "user-scope", true),
     ] {
-        if surfaces
-            .iter()
-            .any(|row| row.user_scope == matches_scope && row.state == SurfaceState::Foreign)
-        {
+        if surfaces.iter().any(|row| {
+            row.user_scope == matches_scope
+                && matches!(row.state, SurfaceState::Foreign | SurfaceState::Edited)
+        }) {
             next.push(NextAction {
                 id,
-                command: format!("fallow agent install{user_flag} --force{scope}"),
+                command: format!("fallow setup agent install{user_flag} --force{scope}"),
                 reason: format!(
-                    "Foreign {scope_name} surfaces were not written by fallow; --force replaces them, otherwise they are left alone."
+                    "Review foreign files and edited skills in the {scope_name} scope before using --force. This command replaces them."
                 ),
                 mutating: true,
             });
@@ -964,7 +1008,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     {
         next.push(NextAction {
             id: "gate-script-refresh",
-            command: format!("fallow hooks install --target agent --force --dry-run{scope}"),
+            command: format!("fallow setup hooks install --target agent --force --dry-run{scope}"),
             reason: "Review the installed gate's edits and this preview before replacing it. Status does not execute modified hook scripts or verify their runtime.".to_string(),
             mutating: false,
         });
@@ -988,8 +1032,9 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
 fn render_human(report: &StatusReport) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    let _ = writeln!(out, "fallow agent status");
+    let _ = writeln!(out, "fallow setup agent status");
     let _ = writeln!(out, "  root: {}", report.root);
+    let mut name = super::human_harness_names();
     if report.evidence.is_empty() {
         let _ = writeln!(out, "  detected: none");
     } else {
@@ -997,7 +1042,7 @@ fn render_human(report: &StatusReport) -> String {
             let _ = writeln!(
                 out,
                 "  detected: {} ({})",
-                detection.harness.report_name(true),
+                name(detection.harness),
                 detection.evidence.join(", ")
             );
         }
@@ -1005,15 +1050,13 @@ fn render_human(report: &StatusReport) -> String {
     out.push('\n');
     for row in &report.surfaces {
         let label = match row.harness {
-            Some(harness) => {
-                let first = !report.evidence.iter().any(|d| d.harness == harness);
-                format!("{} ({})", row.step.as_str(), harness.report_name(first))
-            }
+            Some(harness) => format!("{} ({})", row.step.as_str(), name(harness)),
             None => row.step.as_str().to_string(),
         };
         let state = match row.state {
             SurfaceState::Installed => "installed",
             SurfaceState::Stale => "stale",
+            SurfaceState::Edited => "edited",
             SurfaceState::Absent => "absent",
             SurfaceState::Foreign => "foreign",
         };
@@ -1047,6 +1090,54 @@ mod tests {
     use crate::agent_install::MARKER_PREFIX;
     use crate::setup_hooks::HookSurfaceStatus;
 
+    #[test]
+    fn claude_and_grok_report_managed_skills_and_servers_and_partial_drift() {
+        use crate::agent_install::{Mode, tests};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let ctx = tests::ctx(root, Mode::Install);
+        let harnesses = &[Harness::Claude, Harness::Grok];
+        skill::install(&ctx, harnesses);
+        mcp::install(&ctx, harnesses, Some(&tests::npx_fallow_command()), true);
+        let rows = surfaces(root, None);
+        let state = |rows: &[SurfaceStatus], path: &str| {
+            rows.iter().find(|row| row.path == path).unwrap().state
+        };
+        let terminal = ".grok/skills/fallow";
+        let shared = ".agents/skills/fallow";
+        for path in [
+            terminal,
+            shared,
+            ".claude/skills/fallow",
+            ".mcp.json",
+            ".cursor/mcp.json",
+        ] {
+            assert_eq!(state(&rows, path), SurfaceState::Installed, "{path}");
+        }
+        let file = root.join(terminal).join("SKILL.md");
+        let original = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{original}\nedit")).unwrap();
+        let edited = surfaces(root, None);
+        assert_eq!(
+            serde_json::to_value(state(&edited, terminal)).unwrap(),
+            "edited"
+        );
+        assert!(
+            status_next_actions(&edited, None)
+                .iter()
+                .any(|action| action.id == "agent-install-force")
+        );
+        std::fs::write(&file, "foreign").unwrap();
+        assert_eq!(
+            state(&surfaces(root, None), terminal),
+            SurfaceState::Foreign
+        );
+        std::fs::remove_file(file).unwrap();
+        let rows = surfaces(root, None);
+        assert_eq!(state(&rows, terminal), SurfaceState::Absent);
+        assert_eq!(state(&rows, shared), SurfaceState::Installed);
+    }
+
     fn codex_gate_row(rows: &[SurfaceStatus]) -> &SurfaceStatus {
         rows.iter()
             .find(|row| {
@@ -1066,13 +1157,9 @@ mod tests {
         let opts = crate::setup_hooks::SetupHooksOptions {
             root: dir.path(),
             agent: Some(crate::setup_hooks::HookAgentArg::Codex),
-            dry_run: false,
-            force: false,
-            user: false,
+            flags: crate::setup_hooks::SetupHooksFlags::empty(),
             home: None,
-            gitignore_claude: false,
             strict: None,
-            uninstall: false,
         };
         crate::setup_hooks::execute_agent_hooks(&opts, crate::setup_hooks::Mode::Install)
             .unwrap()
@@ -1102,7 +1189,6 @@ mod tests {
             path: ".claude/hooks/fallow-gate.sh".to_string(),
             script_version: script_version.map(str::to_string),
             min_version_floor: Some("2.85.0".to_string()),
-            handler_stale: false,
         }
     }
 
@@ -1111,6 +1197,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some("1.0.0")),
+            false,
             &GateRuntime::default(),
         );
         assert_eq!(row.state, SurfaceState::Stale);
@@ -1131,6 +1218,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
             &GateRuntime::default(),
         );
         assert_eq!(row.state, SurfaceState::Installed);
@@ -1147,6 +1235,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
             &runtime,
         );
         assert_eq!(row.state, SurfaceState::Stale);
@@ -1186,6 +1275,7 @@ mod tests {
             let row = hook_row(
                 Some(Harness::Claude),
                 &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+                false,
                 &runtime,
             );
             if ready {
@@ -1213,6 +1303,7 @@ mod tests {
         let row = hook_row(
             Some(Harness::Claude),
             &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
             &runtime,
         );
         assert_eq!(row.state, SurfaceState::Stale);
@@ -1239,7 +1330,7 @@ mod tests {
             native_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
-        let row = hook_row(Some(Harness::Claude), &status, &runtime);
+        let row = hook_row(Some(Harness::Claude), &status, false, &runtime);
         assert_eq!(row.state, SurfaceState::Absent);
         assert_eq!(row.blocker, None);
         assert!(
@@ -1258,14 +1349,13 @@ mod tests {
             path: "AGENTS.md".to_string(),
             script_version: None,
             min_version_floor: None,
-            handler_stale: false,
         };
         let runtime = GateRuntime {
             jq_missing: true,
             native_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
-        let row = hook_row(Some(Harness::Codex), &status, &runtime);
+        let row = hook_row(Some(Harness::Codex), &status, false, &runtime);
         assert_eq!(row.state, SurfaceState::Installed);
         assert_eq!(row.blocker, None);
         assert_eq!(row.detail, None);
@@ -1562,14 +1652,14 @@ mod tests {
                 .iter()
                 .find(|a| a.id == "agent-install-user")
                 .map(|a| a.command.as_str()),
-            Some("fallow agent install --user --dry-run")
+            Some("fallow setup agent install --user --dry-run")
         );
         assert_eq!(
             actions
                 .iter()
                 .find(|a| a.id == "agent-install-user-force")
                 .map(|a| a.command.as_str()),
-            Some("fallow agent install --user --force")
+            Some("fallow setup agent install --user --force")
         );
         assert!(
             !actions.iter().any(|a| a.id == "agent-install-force"),
@@ -1603,7 +1693,7 @@ mod tests {
                 .iter()
                 .find(|a| a.id == "agent-install-user")
                 .map(|a| a.command.as_str()),
-            Some("fallow agent install --user --dry-run --root /repo")
+            Some("fallow setup agent install --user --dry-run --root /repo")
         );
     }
 }

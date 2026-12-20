@@ -122,7 +122,7 @@ fn store_member_names(info: &crate::ModuleInfo, export: &str) -> Vec<String> {
         .find(|e| e.name.to_string() == export)
         .map(|e| {
             let mut names: Vec<String> = e
-                .members
+                .members()
                 .iter()
                 .filter(|m| m.kind == MemberKind::StoreMember)
                 .map(|m| m.name.clone())
@@ -1149,7 +1149,7 @@ fn merge_into_extends_semantic_facts() {
 #[test]
 fn merge_into_ors_cjs_flag() {
     let mut base = parse("export const x = 1;");
-    assert!(!base.has_cjs_exports);
+    assert!(!base.has_cjs_exports());
 
     let allocator = oxc_allocator::Allocator::default();
     let source_type = oxc_span::SourceType::from_path(Path::new("cjs.ts")).unwrap_or_default();
@@ -1159,7 +1159,7 @@ fn merge_into_ors_cjs_flag() {
     oxc_ast_visit::Visit::visit_program(&mut extractor, &parser_return.program);
     extractor.merge_into(&mut base);
 
-    assert!(base.has_cjs_exports, "merge_into should OR the cjs flag");
+    assert!(base.has_cjs_exports(), "merge_into should OR the cjs flag");
 }
 
 #[test]
@@ -2517,7 +2517,7 @@ fn extracts_public_class_methods_and_properties() {
         .iter()
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "MyService"));
     assert!(class_export.is_some());
-    let members = &class_export.unwrap().members;
+    let members = &class_export.unwrap().members();
     assert!(
         members
             .iter()
@@ -2626,7 +2626,7 @@ fn skips_private_members_and_marks_protected_members() {
         .exports
         .iter()
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "Foo"));
-    let members = &class_export.unwrap().members;
+    let members = &class_export.unwrap().members();
     assert!(
         !members.iter().any(|m| m.name == "secret"),
         "private members should be skipped"
@@ -2666,7 +2666,7 @@ fn class_member_with_decorator_flagged() {
         .exports
         .iter()
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "Service"));
-    let members = &class_export.unwrap().members;
+    let members = &class_export.unwrap().members();
     let handler = members.iter().find(|m| m.name == "handler");
     assert!(handler.is_some());
     assert!(
@@ -2702,14 +2702,14 @@ fn local_class_export_specifier_keeps_members_and_heritage() {
         .expect("SecureCommand export should exist");
     assert!(
         class_export
-            .members
+            .members()
             .iter()
             .any(|m| m.name == "authorize" && m.kind == MemberKind::ClassMethod),
         "export specifier should preserve class methods"
     );
     assert!(
         class_export
-            .members
+            .members()
             .iter()
             .any(|m| m.name == "cleanup" && m.kind == MemberKind::ClassMethod),
         "export specifier should preserve all public class methods"
@@ -2741,7 +2741,7 @@ fn extracts_enum_members() {
         .iter()
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "Direction"));
     assert!(enum_export.is_some());
-    let members = &enum_export.unwrap().members;
+    let members = &enum_export.unwrap().members();
     assert_eq!(members.len(), 4);
     assert!(members.iter().all(|m| m.kind == MemberKind::EnumMember));
     assert!(members.iter().any(|m| m.name == "Up"));
@@ -7042,8 +7042,8 @@ fn export_type_specifier_on_individual_spec() {
         .iter()
         .find(|e| matches!(&e.name, ExportName::Named(n) if n == "B"))
         .unwrap();
-    assert!(!a_export.is_type_only);
-    assert!(b_export.is_type_only);
+    assert!(!a_export.is_type_only());
+    assert!(b_export.is_type_only());
 }
 
 #[test]
@@ -7117,14 +7117,14 @@ fn ambient_module_named_re_export_keeps_reference_without_file_export() {
         assert!(entry.is_type_only);
     }
     assert!(
-        matches!(&entries[0].imported_name, ImportedName::Named(n) if n == "helper"),
+        matches!(entries[0].imported_name(), ImportedName::Named(n) if n == "helper"),
         "first specifier must credit `helper`: {:?}",
-        entries[0].imported_name
+        entries[0].imported_name()
     );
     assert!(
-        matches!(&entries[1].imported_name, ImportedName::Named(n) if n == "other"),
+        matches!(entries[1].imported_name(), ImportedName::Named(n) if n == "other"),
         "aliased specifier must credit the source-side name `other`: {:?}",
-        entries[1].imported_name
+        entries[1].imported_name()
     );
 }
 
@@ -7144,12 +7144,12 @@ fn default_specifiers_record_the_written_name() {
     let plain = info
         .imports
         .iter()
-        .find(|i| i.source == "./impl" && i.local_name == "Impl")
+        .find(|i| i.source == "./impl" && i.local_name() == "Impl")
         .expect("the `default as Impl` specifier must be recorded");
     assert!(
-        matches!(&plain.imported_name, ImportedName::Named(n) if n == "default"),
+        matches!(plain.imported_name(), ImportedName::Named(n) if n == "default"),
         "a `default` import specifier keeps its written name: {:?}",
-        plain.imported_name
+        plain.imported_name()
     );
 
     let ambient: Vec<_> = info
@@ -7164,14 +7164,14 @@ fn default_specifiers_record_the_written_name() {
         info.imports
     );
     assert!(
-        matches!(&ambient[0].imported_name, ImportedName::Named(n) if n == "default"),
+        matches!(ambient[0].imported_name(), ImportedName::Named(n) if n == "default"),
         "an ambient `default` re-export keeps its written name: {:?}",
-        ambient[0].imported_name
+        ambient[0].imported_name()
     );
     assert!(
-        matches!(&ambient[1].imported_name, ImportedName::Named(n) if n == "Y"),
+        matches!(ambient[1].imported_name(), ImportedName::Named(n) if n == "Y"),
         "the named half keeps the source-side name: {:?}",
-        ambient[1].imported_name
+        ambient[1].imported_name()
     );
 }
 
@@ -7190,7 +7190,7 @@ fn ambient_module_bare_re_export_keeps_side_effect_reference() {
         .find(|i| i.source == "./impl")
         .expect("bare re-export source inside an ambient module must stay referenced");
     assert!(entry.is_type_only);
-    assert!(matches!(entry.imported_name, ImportedName::SideEffect));
+    assert!(matches!(entry.imported_name(), ImportedName::SideEffect));
 }
 
 fn export_names(info: &crate::ModuleInfo) -> Vec<String> {
@@ -7322,14 +7322,14 @@ fn exported_namespace_member_extraction_is_unchanged() {
     );
     assert_eq!(export_names(&info), ["Foo"]);
     let members: Vec<&str> = info.exports[0]
-        .members
+        .members()
         .iter()
         .map(|m| m.name.as_str())
         .collect();
     assert_eq!(members, ["x", "Bar", "Bar.y"]);
     assert!(
         info.exports[0]
-            .members
+            .members()
             .iter()
             .all(|m| m.kind == MemberKind::NamespaceMember)
     );
@@ -7376,7 +7376,10 @@ fn assert_ambient_star_credits_whole_module(
     } else {
         vec![ImportedName::Namespace]
     };
-    let kinds: Vec<ImportedName> = entries.iter().map(|i| i.imported_name.clone()).collect();
+    let kinds: Vec<ImportedName> = entries
+        .iter()
+        .map(|i| i.imported_name().into_owned())
+        .collect();
     assert_eq!(
         kinds, expected,
         "the whole-module imports for {source} must match the ES star surface: {:?}",
@@ -7384,9 +7387,9 @@ fn assert_ambient_star_credits_whole_module(
     );
     for entry in entries {
         assert!(
-            entry.local_name.is_empty(),
+            entry.local_name().is_empty(),
             "an ambient star re-export binds no local name: {:?}",
-            entry.local_name
+            entry.local_name()
         );
         assert!(entry.is_type_only, "ambient bodies are erased at runtime");
         assert_eq!(
@@ -7475,14 +7478,14 @@ fn ambient_module_bare_specifier_re_exports_are_type_only_usage() {
         .find(|i| i.source == "named-dep")
         .expect("named bare-specifier re-export must reference its package");
     assert!(named.is_type_only);
-    assert!(matches!(&named.imported_name, ImportedName::Named(n) if n == "Named"));
+    assert!(matches!(named.imported_name(), ImportedName::Named(n) if n == "Named"));
     let star = info
         .imports
         .iter()
         .find(|i| i.source == "star-dep")
         .expect("star bare-specifier re-export must reference its package");
     assert!(star.is_type_only);
-    assert!(matches!(star.imported_name, ImportedName::Namespace));
+    assert!(matches!(star.imported_name(), ImportedName::Namespace));
 }
 
 #[test]
@@ -7620,8 +7623,8 @@ fn css_module_default_import_rest_destructure_records_whole_object_use() {
 fn import_default_and_namespace() {
     let info = parse("import def, * as ns from './mod';");
     assert_eq!(info.imports.len(), 2);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Default);
-    assert_eq!(info.imports[1].imported_name, ImportedName::Namespace);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Default);
+    assert_eq!(info.imports[1].imported_name(), ImportedName::Namespace);
 }
 
 #[test]
@@ -7629,7 +7632,7 @@ fn import_type_namespace() {
     let info = parse("import type * as Types from './types';");
     assert_eq!(info.imports.len(), 1);
     assert!(info.imports[0].is_type_only);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Namespace);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Namespace);
 }
 
 #[test]
@@ -7637,7 +7640,7 @@ fn import_type_default() {
     let info = parse("import type React from 'react';");
     assert_eq!(info.imports.len(), 1);
     assert!(info.imports[0].is_type_only);
-    assert_eq!(info.imports[0].imported_name, ImportedName::Default);
+    assert_eq!(info.imports[0].imported_name(), ImportedName::Default);
 }
 
 #[test]
@@ -7861,7 +7864,7 @@ fn record_with_non_identifier_key_no_whole_object_use() {
 #[test]
 fn cjs_module_exports_object_keys() {
     let info = parse("module.exports = { foo: 1, bar: 2, baz: 3 };");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
     assert_eq!(info.exports.len(), 3);
     assert!(
         info.semantic_facts
@@ -7910,7 +7913,7 @@ fn cjs_object_map_provenance_fails_closed_for_ambiguous_forms() {
 #[test]
 fn cjs_module_exports_non_object() {
     let info = parse("module.exports = someValue;");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
     assert!(info.exports.is_empty());
 }
 
@@ -7957,7 +7960,7 @@ fn ssr_safe_html_element_alias_canonicalizes_superclass() {
         .iter()
         .find(|export| export.name.to_string() == "NativeElement")
         .expect("NativeElement export should be extracted");
-    assert_eq!(native_element.super_class.as_deref(), Some("HTMLElement"));
+    assert_eq!(native_element.super_class(), Some("HTMLElement"));
 }
 
 #[test]
@@ -7978,7 +7981,7 @@ fn shadowed_html_element_alias_keeps_local_superclass() {
         .iter()
         .find(|export| export.name.to_string() == "LocalElement")
         .expect("LocalElement export should be extracted");
-    assert_eq!(local_element.super_class.as_deref(), Some("LocalBase"));
+    assert_eq!(local_element.super_class(), Some("LocalBase"));
 }
 
 #[test]
@@ -9433,7 +9436,7 @@ fn self_returning_instance_method_flagged() {
         .exports
         .iter()
         .find(|e| matches!(&e.name, crate::ExportName::Named(n) if n == "Builder"))
-        .map(|e| e.members.iter().collect())
+        .map(|e| e.members().iter().collect())
         .unwrap_or_default();
 
     let set_x = builder_members
@@ -9492,7 +9495,7 @@ fn static_factory_with_declared_return_type_qualifies() {
         .exports
         .iter()
         .find(|e| matches!(&e.name, crate::ExportName::Named(n) if n == "Builder"))
-        .map(|e| e.members.iter().collect())
+        .map(|e| e.members().iter().collect())
         .unwrap_or_default();
 
     let create_with_defaults = builder_members
@@ -9903,7 +9906,7 @@ fn empty_source_produces_no_results() {
     assert!(info.re_exports.is_empty());
     assert!(info.dynamic_imports.is_empty());
     assert!(info.require_calls.is_empty());
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -9921,7 +9924,7 @@ fn mixed_esm_and_cjs_in_same_file() {
             .iter()
             .any(|e| matches!(&e.name, ExportName::Named(n) if n == "y"))
     );
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
 }
 
 #[test]
@@ -10001,7 +10004,7 @@ fn export_default_of_default_import_is_re_export_of_default() {
     assert_eq!(info.re_exports[0].imported_name, "default");
     assert_eq!(info.re_exports[0].exported_name, "default");
     assert!(!info.re_exports[0].is_type_only);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -10042,21 +10045,21 @@ fn export_assignment_of_import_is_re_export_of_default() {
     assert_eq!(info.re_exports[0].source, "./a");
     assert_eq!(info.re_exports[0].imported_name, "default");
     assert_eq!(info.re_exports[0].exported_name, "default");
-    assert!(info.has_cjs_exports);
+    assert!(info.has_cjs_exports());
 }
 
 #[test]
 fn export_assignment_of_local_binding_records_nothing() {
     let info = parse("const Thing = 1;\nexport = Thing;");
     assert_eq!(info.re_exports.len(), 0);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
 fn export_assignment_inside_ambient_module_is_not_a_file_forward() {
     let info = parse("import Thing from './a';\ndeclare module 'pkg' {\n  export = Thing;\n}");
     assert_eq!(info.re_exports.len(), 0);
-    assert!(!info.has_cjs_exports);
+    assert!(!info.has_cjs_exports());
 }
 
 #[test]
@@ -10113,17 +10116,17 @@ fn angular_component_style_url_emits_side_effect_import() {
     let side_effect_count = info
         .imports
         .iter()
-        .filter(|i| matches!(i.imported_name, ImportedName::SideEffect))
+        .filter(|i| matches!(i.imported_name(), ImportedName::SideEffect))
         .count();
     assert_eq!(side_effect_count, 2);
     let has_html = info
         .imports
         .iter()
-        .any(|i| i.source == "./app.html" && matches!(i.imported_name, ImportedName::SideEffect));
+        .any(|i| i.source == "./app.html" && matches!(i.imported_name(), ImportedName::SideEffect));
     let has_scss = info
         .imports
         .iter()
-        .any(|i| i.source == "./app.scss" && matches!(i.imported_name, ImportedName::SideEffect));
+        .any(|i| i.source == "./app.scss" && matches!(i.imported_name(), ImportedName::SideEffect));
     assert!(has_html);
     assert!(has_scss);
 }
@@ -10145,7 +10148,7 @@ fn angular_component_style_url_without_dot_slash_normalized() {
     let sources: Vec<&str> = info
         .imports
         .iter()
-        .filter(|i| matches!(i.imported_name, ImportedName::SideEffect))
+        .filter(|i| matches!(i.imported_name(), ImportedName::SideEffect))
         .map(|i| i.source.as_str())
         .collect();
     assert!(sources.contains(&"./app.component.html"));
@@ -10169,7 +10172,7 @@ fn angular_component_style_urls_array_without_dot_slash_normalized() {
     let sources: Vec<&str> = info
         .imports
         .iter()
-        .filter(|i| matches!(i.imported_name, ImportedName::SideEffect))
+        .filter(|i| matches!(i.imported_name(), ImportedName::SideEffect))
         .map(|i| i.source.as_str())
         .collect();
     assert!(sources.contains(&"./app.component.html"));
@@ -10195,7 +10198,7 @@ fn angular_component_without_template_url_no_side_effect() {
     let side_effect_count = info
         .imports
         .iter()
-        .filter(|i| matches!(i.imported_name, ImportedName::SideEffect))
+        .filter(|i| matches!(i.imported_name(), ImportedName::SideEffect))
         .count();
     assert_eq!(side_effect_count, 0);
 }
@@ -10213,7 +10216,7 @@ fn non_component_decorator_ignored() {
     let side_effect_count = info
         .imports
         .iter()
-        .filter(|i| matches!(i.imported_name, ImportedName::SideEffect))
+        .filter(|i| matches!(i.imported_name(), ImportedName::SideEffect))
         .count();
     assert_eq!(side_effect_count, 0);
 }
@@ -10522,12 +10525,12 @@ fn angular_signal_input_marks_member_as_decorated() {
         .find(|e| e.name.to_string() == "App")
         .unwrap();
     let label = app_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "label")
         .unwrap();
     let required = app_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "required")
         .unwrap();
@@ -10562,7 +10565,7 @@ fn angular_signal_output_model_viewchild_marks_as_decorated() {
         .unwrap();
     for member_name in &["saved", "count", "myButton", "icon", "items", "tabs"] {
         let member = app_export
-            .members
+            .members()
             .iter()
             .find(|m| m.name == *member_name)
             .unwrap_or_else(|| panic!("member {member_name} not found"));
@@ -10587,7 +10590,7 @@ fn angular_signal_apis_not_marked_on_non_angular_class() {
         .iter()
         .find(|e| e.name.to_string() == "PlainClass")
         .unwrap();
-    let label = export.members.iter().find(|m| m.name == "label").unwrap();
+    let label = export.members().iter().find(|m| m.name == "label").unwrap();
     assert!(
         !label.has_decorator,
         "signal APIs on non-Angular class should not set has_decorator"
@@ -10613,12 +10616,12 @@ fn angular_regular_property_not_marked_as_decorated() {
         .find(|e| e.name.to_string() == "App")
         .unwrap();
     let regular = app_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "regularProp")
         .unwrap();
     let another = app_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "anotherProp")
         .unwrap();
@@ -10653,7 +10656,7 @@ fn angular_output_from_observable_marks_as_decorated() {
         .find(|e| e.name.to_string() == "App")
         .unwrap();
     let saved = app_export
-        .members
+        .members()
         .iter()
         .find(|m| m.name == "saved")
         .unwrap();
@@ -10744,7 +10747,7 @@ fn ts_import_type_with_identifier_qualifier_named() {
         .expect("typeof import('./composables/useCounter') must produce an import");
     assert!(entry.is_type_only, "typeof import() is always type-only");
     assert!(matches!(
-        &entry.imported_name,
+        entry.imported_name(),
         ImportedName::Named(n) if n == "useCounter"
     ));
 }
@@ -10759,7 +10762,7 @@ fn ts_import_type_with_qualified_name_credits_root() {
         .expect("typeof import('./mod') must produce an import");
     assert!(entry.is_type_only);
     assert!(
-        matches!(&entry.imported_name, ImportedName::Named(n) if n == "A"),
+        matches!(entry.imported_name(), ImportedName::Named(n) if n == "A"),
         "qualified name credits root identifier"
     );
 }
@@ -10773,7 +10776,7 @@ fn ts_import_type_without_qualifier_is_side_effect() {
         .find(|i| i.source == "./MyButton.vue")
         .expect("typeof import('./MyButton.vue') must produce an import");
     assert!(entry.is_type_only);
-    assert!(matches!(entry.imported_name, ImportedName::SideEffect));
+    assert!(matches!(entry.imported_name(), ImportedName::SideEffect));
 }
 
 #[test]
@@ -10805,7 +10808,7 @@ fn ts_import_type_inside_actual_dts_file() {
         });
     assert!(entry.is_type_only);
     assert!(matches!(
-        &entry.imported_name,
+        entry.imported_name(),
         ImportedName::Named(n) if n == "useCounter"
     ));
 }
@@ -10826,7 +10829,7 @@ fn ts_import_type_inside_declare_module_augmentation() {
         .find(|i| i.source == "./src/components/MyButton.vue")
         .expect("typeof import() inside `declare module` must produce an import");
     assert!(entry.is_type_only);
-    assert!(matches!(entry.imported_name, ImportedName::SideEffect));
+    assert!(matches!(entry.imported_name(), ImportedName::SideEffect));
 }
 
 #[test]
@@ -12987,9 +12990,7 @@ fn binding_references(info: &ModuleInfo) -> Vec<BindingReferenceRow<'_>> {
         .iter()
         .map(|reference| {
             (
-                info.imports[reference.import_index as usize]
-                    .local_name
-                    .as_str(),
+                info.imports[reference.import_index as usize].local_name(),
                 &*reference.member_path,
                 reference.kind,
                 reference.span_start as usize,

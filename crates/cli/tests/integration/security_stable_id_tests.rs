@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::run_fallow_in_root;
 
 const PACKAGE_JSON: &str =
     r#"{ "name": "stable-id", "private": true, "type": "module", "main": "src/index.js" }"#;
@@ -27,7 +27,7 @@ fn write_project(root: &Path, file: &str, source: &str) {
 
 /// The config that turns on the include-required `hardcoded-secret` category.
 const SECRET_CONFIG: &str =
-    r#"{ "security": { "categories": { "include": ["hardcoded-secret"] } } }"#;
+    r#"{ "rules": {"hardcoded-secret":"warn"}, "security": {"candidates":["hardcoded-secret"]} }"#;
 
 fn findings_for(file: &str, source: &str) -> Vec<serde_json::Value> {
     findings_with_config(file, source, None)
@@ -42,10 +42,10 @@ fn findings_with_config(file: &str, source: &str, config: Option<&str>) -> Vec<s
     let output = run_fallow_in_root(
         "security",
         project.path(),
-        &["--no-cache", "--format", "json", "--quiet"],
+        &["--candidates", "--no-cache", "--format", "json", "--quiet"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    parse_json(&output)["security_findings"]
+    crate::common::parse_analysis(&output)["security_findings"]
         .as_array()
         .expect("findings array")
         .clone()
@@ -269,7 +269,7 @@ fn stable_id_ordinal_counts_a_suppressed_sink() {
 
     let suppressed = source.replacen(
         "  el.innerHTML",
-        "  // fallow-ignore-next-line security-sink\n  el.innerHTML",
+        "  // fallow-ignore-next-line security-sinks\n  el.innerHTML",
         1,
     );
     assert_eq!(
@@ -296,7 +296,7 @@ fn stable_id_of_a_client_server_leak_follows_the_secret_names() {
             &["--no-cache", "--format", "json", "--quiet"],
         );
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         let findings = json["security_findings"].as_array().expect("findings");
         assert_eq!(findings.len(), 1, "findings: {findings:?}");
         findings[0]["stable_finding_id"]

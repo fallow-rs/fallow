@@ -1753,7 +1753,7 @@ fn discover_child_zones(project_root: &Path, zone: &BoundaryZone) -> DiscoveryOu
     }
 
     let mut zones: Vec<_> = accumulator.zones_by_name.into_values().collect();
-    zones.sort_by(|a, b| a.name.cmp(&b.name));
+    fallow_types::sort_rows(&mut zones, |a, b| a.name.cmp(&b.name));
     let source_indices: Vec<usize> = zones
         .iter()
         .map(|z| {

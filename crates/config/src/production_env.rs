@@ -12,7 +12,7 @@ pub const PRODUCTION_DEAD_CODE_ENV: &str = "FALLOW_PRODUCTION_DEAD_CODE";
 /// The production variable of the health analysis.
 pub const PRODUCTION_HEALTH_ENV: &str = "FALLOW_PRODUCTION_HEALTH";
 /// The production variable of the duplication analysis.
-pub const PRODUCTION_DUPES_ENV: &str = "FALLOW_PRODUCTION_DUPES";
+pub const PRODUCTION_DUPLICATION_ENV: &str = "FALLOW_PRODUCTION_DUPLICATION";
 
 /// The boolean value of an environment variable: `1`, `true`, `yes` and `on`
 /// are `true`; `0`, `false`, `no` and `off` are `false`. The case and the
@@ -36,8 +36,8 @@ pub struct ProductionEnv {
     pub dead_code: Option<bool>,
     /// `FALLOW_PRODUCTION_HEALTH`.
     pub health: Option<bool>,
-    /// `FALLOW_PRODUCTION_DUPES`.
-    pub dupes: Option<bool>,
+    /// `FALLOW_PRODUCTION_DUPLICATION`.
+    pub duplication: Option<bool>,
 }
 
 impl ProductionEnv {
@@ -50,7 +50,7 @@ impl ProductionEnv {
             global: read(PRODUCTION_ENV),
             dead_code: read(PRODUCTION_DEAD_CODE_ENV),
             health: read(PRODUCTION_HEALTH_ENV),
-            dupes: read(PRODUCTION_DUPES_ENV),
+            duplication: read(PRODUCTION_DUPLICATION_ENV),
         }
     }
 
@@ -62,7 +62,7 @@ impl ProductionEnv {
         let own = match analysis {
             ProductionAnalysis::DeadCode => self.dead_code,
             ProductionAnalysis::Health => self.health,
-            ProductionAnalysis::Dupes => self.dupes,
+            ProductionAnalysis::Duplication => self.duplication,
         };
         match own {
             Some(value) => Some(value),
@@ -93,12 +93,15 @@ mod tests {
         let env = ProductionEnv::from_lookup(|name| match name {
             PRODUCTION_ENV => Some("1".to_owned()),
             PRODUCTION_HEALTH_ENV => Some("false".to_owned()),
-            PRODUCTION_DUPES_ENV => Some("maybe".to_owned()),
+            PRODUCTION_DUPLICATION_ENV => Some("maybe".to_owned()),
             _ => None,
         });
         assert_eq!(env.override_for(ProductionAnalysis::DeadCode), Some(true));
         assert_eq!(env.override_for(ProductionAnalysis::Health), Some(false));
-        assert_eq!(env.override_for(ProductionAnalysis::Dupes), Some(true));
+        assert_eq!(
+            env.override_for(ProductionAnalysis::Duplication),
+            Some(true)
+        );
         assert_eq!(
             ProductionEnv::default().override_for(ProductionAnalysis::DeadCode),
             None

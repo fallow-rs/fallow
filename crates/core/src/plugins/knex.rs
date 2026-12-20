@@ -41,17 +41,20 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
         let mut result = PluginResult::default();
-        result.extend_entry_patterns(configured_entry_patterns(source, config_path, root));
+        result.extend_entry_patterns(configured_entry_patterns(ast, root));
         result
     }
 }
 
 /// The entry patterns of the directories that the knexfile names. A knexfile
 /// holds one config, or one config for each environment.
-fn configured_entry_patterns(source: &str, config_path: &Path, root: &Path) -> Vec<String> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn configured_entry_patterns(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) -> Vec<String> {
+    ast.read(|program| {
         let config = config_parser::find_config_object(program)?;
         let environments = config
             .properties
@@ -66,7 +69,7 @@ fn configured_entry_patterns(source: &str, config_path: &Path, root: &Path) -> V
         for config in std::iter::once(config).chain(environments) {
             for section in DIRECTORY_SECTIONS {
                 if let Some(object) = config_parser::property_object(config, section) {
-                    push_section_patterns(section, object, config_path, root, &mut patterns);
+                    push_section_patterns(section, object, ast.path, root, &mut patterns);
                 }
             }
         }
@@ -171,11 +174,9 @@ mod tests {
     use super::*;
 
     fn patterns(source: &str) -> Vec<String> {
-        configured_entry_patterns(
-            source,
-            Path::new("/project/knexfile.ts"),
-            Path::new("/project"),
-        )
+        config_parser::ParsedConfigAst::with(source, Path::new("/project/knexfile.ts"), |ast| {
+            configured_entry_patterns(ast, Path::new("/project"))
+        })
     }
 
     #[test]

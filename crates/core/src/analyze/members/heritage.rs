@@ -415,8 +415,8 @@ pub(super) fn build_parent_to_children(
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
 
         for export in resolved.exports.iter() {
-            if let Some(super_local) = &export.super_class {
-                let Some(parent_keys) = local_to_export_keys.get(super_local.as_str()) else {
+            if let Some(super_local) = export.super_class() {
+                let Some(parent_keys) = local_to_export_keys.get(super_local) else {
                     continue;
                 };
                 let child_key = ExportKey::new(resolved.file_id, export.name.to_string());

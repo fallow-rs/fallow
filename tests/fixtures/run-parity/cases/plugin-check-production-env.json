@@ -1,0 +1,42 @@
+{
+  "name": "plugin-check-production-env",
+  "files": {
+    ".fallowrc.json": "{\"production\":true}",
+    "package.json": "{}"
+  },
+  "env": {
+    "FALLOW_PRODUCTION": "false"
+  },
+  "inputs": {
+    "cli": {
+      "argv": [
+        "fallow",
+        "config",
+        "plugins"
+      ]
+    },
+    "lsp": {
+      "not_expressible": "The language server has no plugin-check command"
+    },
+    "vscode": {
+      "not_expressible": "The editor has no plugin-check input for the language server"
+    },
+    "node": {
+      "not_expressible": "The Node bindings have no plugin-check function"
+    },
+    "api": {
+      "not_expressible": "The Rust API has no plugin-check entry point"
+    },
+    "mcp": {
+      "not_expressible": "The MCP server has no typed plugin-check tool"
+    }
+  },
+  "expected": {
+    "surface": "<row>",
+    "command": "plugin-check",
+    "analyses.dead_code.production": {
+      "value": false,
+      "source": "environment:FALLOW_PRODUCTION"
+    }
+  }
+}

@@ -16,26 +16,14 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Read stdout of `fallow watch` until it holds one complete JSON value.
 fn first_watch_frame(root: &std::path::Path) -> serde_json::Value {
-    let mut command = fallow_command();
-    command
+    let mut child = fallow_command()
         .args(["--root", root.to_str().expect("utf8 path")])
-        .args(["watch", "--format", "json", "--quiet", "--no-cache"]);
-    read_frame(command).0
-}
-
-pub fn read_frame(mut command: std::process::Command) -> (serde_json::Value, String) {
-    let mut child = command
+        .args(["watch", "--format", "json", "--quiet", "--no-cache"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .expect("start fallow watch");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let errors = std::thread::spawn(move || {
-        let mut text = String::new();
-        stderr.read_to_string(&mut text).expect("watch stderr");
-        text
-    });
     let mut stdout = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -57,10 +45,7 @@ pub fn read_frame(mut command: std::process::Command) -> (serde_json::Value, Str
     let frame = rx.recv_timeout(FRAME_TIMEOUT);
     let _ = child.kill();
     let _ = child.wait();
-    (
-        frame.expect("fallow watch prints a JSON frame"),
-        errors.join().expect("read watch stderr"),
-    )
+    frame.expect("fallow watch prints a JSON frame")
 }
 
 fn diagnostics(json: &serde_json::Value) -> &[serde_json::Value] {

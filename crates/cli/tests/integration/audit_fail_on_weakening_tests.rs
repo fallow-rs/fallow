@@ -171,10 +171,10 @@ fn human_output_names_each_signal() {
 /// The review brief never fails a run, so the gate stands down there.
 #[test]
 fn brief_stands_down() {
-    let tmp = fixture("{}");
+    let tmp = fixture(r#"{"audit": {"failOnWeakening": true}}"#);
     skip_a_test(tmp.path());
 
-    let (code, json) = audit_json(tmp.path(), &["--brief", "--fail-on-weakening"]);
+    let (code, json) = audit_json(tmp.path(), &["--brief"]);
     assert_eq!(code, 0, "{json}");
 }
 
@@ -340,7 +340,7 @@ fn the_trusted_file_scan_reads_rule_packs_under_any_analysis_selection() {
     let (code, json) = audit_json(
         tmp.path(),
         &[
-            "--only",
+            "--only-analyses",
             "health",
             "--fail-on-weakening=trusted-file-edited",
         ],

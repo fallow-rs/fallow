@@ -978,7 +978,7 @@ fn override_rule_ineffective_is_an_advisory_root_note() {
 fn requested_rule_off_is_an_advisory_root_note() {
     let root = Path::new("/project");
     let kind = WorkspaceDiagnosticKind::RequestedRuleOff {
-        rule: "unused-dependencies".to_owned(),
+        rule: "unused-dependency".to_owned(),
         flag: "--unused-deps".to_owned(),
     };
     let diag = WorkspaceDiagnostic::new(root, root.to_path_buf(), kind.clone());
@@ -989,16 +989,16 @@ fn requested_rule_off_is_an_advisory_root_note() {
     assert_eq!(kind.ineffective_override(), None);
     assert_eq!(
         kind.requested_rule_off(),
-        Some(("unused-dependencies", "--unused-deps"))
+        Some(("unused-dependency", "--unused-deps"))
     );
     assert_eq!(
         diag.message,
-        "unused-dependencies is off in config, so --unused-deps did not check it. Set the rule \
+        "unused-dependency is off in config, so --unused-deps did not check it. Set the rule \
          to \"error\" or \"warn\" to run this check."
     );
     let json = serde_json::to_value(&diag).expect("serialize");
     assert_eq!(json["kind"], "requested-rule-off");
-    assert_eq!(json["rule"], "unused-dependencies");
+    assert_eq!(json["rule"], "unused-dependency");
     assert_eq!(json["flag"], "--unused-deps");
     assert!(json.get("degrades_analysis").is_none());
 }
@@ -1010,16 +1010,16 @@ fn override_rule_ineffective_base_off_message_names_the_scoped_remedy() {
         root,
         root.to_path_buf(),
         WorkspaceDiagnosticKind::OverrideRuleIneffective {
-            rule: "unused-files".to_owned(),
+            rule: "unused-file".to_owned(),
             files: vec!["gen/**".to_owned()],
             reason: "base-rule-off".to_owned(),
         },
     );
     assert_eq!(
         diag.message,
-        "overrides.rules.unused-files has no effect for files matching [gen/**]: the top-level \
+        "overrides.rules.unused-file has no effect for files matching [gen/**]: the top-level \
          rule is off, by default or by config, so the detector does not run. Set \
-         `rules.unused-files` to `warn` or `error`. Then add an override that sets `off` for the \
+         `rules.unused-file` to `warn` or `error`. Then add an override that sets `off` for the \
          other files."
     );
 }
@@ -1087,11 +1087,11 @@ fn unmatched_config_pattern_kinds_are_advisory_root_notes() {
             "gone in src/a.ts",
         ),
         (
-            WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched {
+            WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched {
                 pattern: "src/never/**".to_owned(),
             },
-            "duplicates-ignore-unmatched",
-            "duplicates.ignore",
+            "duplication-ignore-unmatched",
+            "duplication.ignore",
             "src/never/**",
         ),
         (

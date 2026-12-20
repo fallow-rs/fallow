@@ -1,4 +1,4 @@
-//! Engine-owned health runners for non-CLI callers.
+//! Health preparation and ungrouped health runs.
 
 use std::time::Instant;
 use std::{path::PathBuf, sync::Arc};
@@ -7,14 +7,14 @@ use fallow_config::WorkspaceInfo;
 use rustc_hash::FxHashSet;
 
 use crate::{
-    duplicates::DuplicationReport, resolved_run::Runnable, results::DeadCodeAnalysisArtifacts,
+    duplication::DuplicationReport, resolved_run::Runnable, results::DeadCodeAnalysisArtifacts,
     session::AnalysisSession,
 };
 
 use super::pipeline::HealthPipelineRunInputs;
 use super::{
     HealthAnalysisResult, HealthError, HealthExecutionOptions, HealthScopeInputs, HealthSeams,
-    NoGroupResolver, RuntimeCoverageOptions, RuntimeCoverageSeamInput, validate_health_churn_file,
+    NoGroupResolver, validate_health_churn_file,
 };
 
 /// A loaded project session for a health run without a presentation grouping
@@ -68,8 +68,156 @@ impl UngroupedHealthSession {
         ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
     ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
         let Self { session, config_ms } = self;
-        run_ungrouped_health_on_session(options, ws_roots, &session, config_ms)
+        run_ungrouped_health_on_session(
+            options,
+            ws_roots,
+            &session,
+            config_ms,
+            Some(&crate::programmatic::extensions::ExtensionCoverageProvider),
+        )
     }
+
+    /// Run health with the provider selected by the command host.
+    pub fn run_with_provider(
+        self,
+        options: &HealthExecutionOptions<'_>,
+        provider: &dyn super::RuntimeCoverageProvider,
+    ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
+        run_ungrouped_health_on_session(
+            options,
+            None,
+            &self.session,
+            self.config_ms,
+            Some(provider),
+        )
+    }
+}
+
+/// A scoped detector must form its own clone groups after the scope resolves.
+fn share_duplication_parse(
+    options: &HealthExecutionOptions<'_>,
+    config: &fallow_config::ResolvedConfig,
+) -> bool {
+    super::derived_sections::health_needs_duplication(options, config)
+        && options.changed_since.is_none()
+        && options.changed_files.is_none()
+        && options.workspace.is_none()
+        && options.changed_workspaces.is_none()
+        && options.scope.is_none()
+        && config.health.ignore.is_empty()
+}
+
+/// Only a detector that writes the token cache needs full entries for every script.
+pub(super) fn health_token_cache_dir(
+    flags: super::HealthExecutionFlags,
+    config: &fallow_config::ResolvedConfig,
+    file_count: usize,
+) -> Option<&std::path::Path> {
+    (!flags.contains(super::HealthExecutionFlags::NO_CACHE)
+        && file_count >= config.duplication.min_corpus_size_for_token_cache)
+        .then_some(config.cache_dir.as_path())
+}
+
+/// Collect tokens while each program is live. Release the tokens before the graph build.
+fn parse_with_duplication(
+    options: &HealthExecutionOptions<'_>,
+    session: &AnalysisSession,
+) -> (
+    crate::session::SharedParsedAnalysisSessionParts,
+    Option<Arc<DuplicationReport>>,
+) {
+    use crate::duplication::{
+        SharedParseDuplicationRequest, SharedParseTokens, find_duplication_sharing_parse_with_delta,
+    };
+
+    let config = session.config();
+    let cache_dir = health_token_cache_dir(options.flags, config, session.files().len());
+    let tokens = match cache_dir {
+        Some(_) => SharedParseTokens::new(&config.root, &config.duplication),
+        None => SharedParseTokens::new_compact(&config.root, &config.duplication),
+    };
+    let parsed = session.parse_modules_sharing_parse(true, None, &tokens);
+    let mut parse_ms = parsed.metrics.parse_ms;
+    // A cache hit has no live program. Let health read the token cache at its usual stage.
+    let report = (parsed.metrics.cache_misses != 0).then(|| {
+        let detection_start = Instant::now();
+        let duplication =
+            find_duplication_sharing_parse_with_delta(&SharedParseDuplicationRequest {
+                root: &config.root,
+                files: session.files(),
+                discovered_symlinks: None,
+                config: &config.duplication,
+                changed_files: None,
+                cache_dir,
+                shared_parse: &tokens,
+                delta_slot: None,
+            });
+        parse_ms = detection_start
+            .elapsed()
+            .as_secs_f64()
+            .mul_add(1000.0, parse_ms);
+        Arc::new(duplication.report)
+    });
+    drop(tokens);
+    let parts = crate::session::SharedParsedAnalysisSessionParts {
+        config: config.clone(),
+        files: session.files().to_vec(),
+        modules: parsed.modules,
+        workspaces: session.workspaces().to_vec(),
+        workspace_diagnostics: session.current_workspace_diagnostics(),
+        parse_ms,
+        parse_cpu_ms: parsed.metrics.parse_cpu_ms,
+    };
+    (parts, report)
+}
+
+/// Prepare the inputs for a standalone health run without a second copy of the modules.
+pub fn prepare_uncached_health(
+    options: &HealthExecutionOptions<'_>,
+    session: &AnalysisSession,
+) -> crate::EngineResult<super::HealthPipelineInputs> {
+    let (parts, pre_computed_duplication) = if share_duplication_parse(options, session.config()) {
+        parse_with_duplication(options, session)
+    } else {
+        let parts = session.parsed_parts_uncached(true);
+        (
+            crate::session::SharedParsedAnalysisSessionParts {
+                config: parts.config,
+                files: parts.files,
+                modules: parts.modules.into(),
+                workspaces: parts.workspaces,
+                workspace_diagnostics: parts.workspace_diagnostics,
+                parse_ms: parts.parse_ms,
+                parse_cpu_ms: parts.parse_cpu_ms,
+            },
+            None,
+        )
+    };
+    let pre_computed_analysis =
+        super::should_precompute_dead_code_analysis(options, session.config())
+            .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
+            .transpose()?;
+    let workspace_diagnostics = if pre_computed_analysis.is_some() {
+        session.current_workspace_diagnostics()
+    } else {
+        parts.workspace_diagnostics
+    };
+    Ok(super::HealthPipelineInputs {
+        config: parts.config,
+        files: parts.files,
+        modules: parts.modules,
+        config_ms: 0.0,
+        discover_ms: 0.0,
+        parse_ms: parts.parse_ms,
+        parse_cpu_ms: parts.parse_cpu_ms,
+        shared_parse: false,
+        dead_code_results: None,
+        styling_artifacts: None,
+        pre_computed_analysis,
+        pre_computed_duplication,
+        workspaces: parts.workspaces,
+        workspace_diagnostics,
+    })
 }
 
 fn run_ungrouped_health_on_session(
@@ -77,40 +225,36 @@ fn run_ungrouped_health_on_session(
     ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
     session: &AnalysisSession,
     config_ms: f64,
+    provider: Option<&dyn super::RuntimeCoverageProvider>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
     let changed_files = options
         .changed_since
         .and_then(|git_ref| session.changed_files_since(git_ref).ok());
-    let parts = session.parsed_parts_uncached(true);
-    let pre_computed_analysis =
-        super::should_precompute_dead_code_analysis(options, session.config())
-            .then(|| session.analyze_dead_code_with_parsed_modules(&parts.modules))
-            .transpose()
-            .map_err(|_| HealthError::message("analysis failed", 2))?;
-    let workspace_diagnostics = if pre_computed_analysis.is_some() {
-        session.current_workspace_diagnostics()
-    } else {
-        parts.workspace_diagnostics
-    };
+    let parts = prepare_uncached_health(options, session)
+        .map_err(|_| HealthError::message("analysis failed", 2))?;
+    let workspace_diagnostics = parts.workspace_diagnostics;
 
     let changed_files_analyzed = changed_files_analyzed(changed_files.as_ref(), &parts.files);
-    run_ungrouped_health_from_parts(HealthRunPartsInput {
-        options,
-        ws_roots,
-        config: parts.config,
-        files: parts.files,
-        modules: parts.modules,
-        workspaces: parts.workspaces,
-        workspace_diagnostics,
-        parse_ms: parts.parse_ms,
-        parse_cpu_ms: parts.parse_cpu_ms,
-        changed_files,
-        config_ms,
-        shared_parse: false,
-        pre_computed_analysis,
-        pre_computed_duplication: None,
-        styling_artifacts: None,
-    })
+    run_ungrouped_health_from_parts(
+        HealthRunPartsInput {
+            options,
+            ws_roots,
+            config: parts.config,
+            files: parts.files,
+            modules: parts.modules,
+            workspaces: parts.workspaces,
+            workspace_diagnostics,
+            parse_ms: parts.parse_ms,
+            parse_cpu_ms: parts.parse_cpu_ms,
+            changed_files,
+            config_ms,
+            shared_parse: false,
+            pre_computed_analysis: parts.pre_computed_analysis,
+            pre_computed_duplication: parts.pre_computed_duplication,
+            styling_artifacts: None,
+        },
+        provider,
+    )
     .map(|result| HealthAnalysisResult {
         changed_files_analyzed,
         ..result
@@ -153,7 +297,7 @@ pub fn run_ungrouped_health_with_session_artifacts(
     session: &AnalysisSession,
     changed_files: Option<Vec<PathBuf>>,
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<Arc<DuplicationReport>>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
     validate_health_churn_file(options)?;
 
@@ -170,25 +314,31 @@ pub fn run_ungrouped_health_with_session_artifacts(
         parts.workspace_diagnostics
     };
 
-    let styling_artifacts = options.css.then(|| session.styling_analysis_artifacts());
+    let styling_artifacts = options
+        .flags
+        .contains(crate::health::HealthExecutionFlags::CSS)
+        .then(|| session.styling_analysis_artifacts());
     let changed_files_analyzed = changed_files_analyzed(changed_files.as_ref(), &parts.files);
-    run_ungrouped_health_from_parts(HealthRunPartsInput {
-        options,
-        ws_roots,
-        config: parts.config,
-        files: parts.files,
-        modules: parts.modules,
-        workspaces: parts.workspaces,
-        workspace_diagnostics,
-        parse_ms: parts.parse_ms,
-        parse_cpu_ms: parts.parse_cpu_ms,
-        changed_files,
-        config_ms: 0.0,
-        shared_parse,
-        pre_computed_analysis,
-        pre_computed_duplication,
-        styling_artifacts,
-    })
+    run_ungrouped_health_from_parts(
+        HealthRunPartsInput {
+            options,
+            ws_roots,
+            config: parts.config,
+            files: parts.files,
+            modules: parts.modules,
+            workspaces: parts.workspaces,
+            workspace_diagnostics,
+            parse_ms: parts.parse_ms,
+            parse_cpu_ms: parts.parse_cpu_ms,
+            changed_files,
+            config_ms: 0.0,
+            shared_parse,
+            pre_computed_analysis,
+            pre_computed_duplication,
+            styling_artifacts,
+        },
+        Some(&crate::programmatic::extensions::ExtensionCoverageProvider),
+    )
     .map(|result| HealthAnalysisResult {
         changed_files_analyzed,
         ..result
@@ -225,12 +375,13 @@ struct HealthRunPartsInput<'a, M> {
     config_ms: f64,
     shared_parse: bool,
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<DuplicationReport>,
+    pre_computed_duplication: Option<Arc<DuplicationReport>>,
     styling_artifacts: Option<Arc<super::StylingAnalysisArtifacts>>,
 }
 
 fn run_ungrouped_health_from_parts<M: AsRef<[fallow_types::extract::ModuleInfo]>>(
     input: HealthRunPartsInput<'_, M>,
+    provider: Option<&dyn super::RuntimeCoverageProvider>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
     let HealthRunPartsInput {
         options,
@@ -256,7 +407,7 @@ fn run_ungrouped_health_from_parts<M: AsRef<[fallow_types::extract::ModuleInfo]>
         group_resolver: None,
     };
     let seams = HealthSeams {
-        runtime_coverage_analyzer: &programmatic_runtime_coverage_seam,
+        runtime_coverage_provider: provider,
         note_graph_structure: &|_module_count, _edge_count| {},
     };
 
@@ -281,11 +432,4 @@ fn run_ungrouped_health_from_parts<M: AsRef<[fallow_types::extract::ModuleInfo]>
         scope_inputs,
         &seams,
     )
-}
-
-fn programmatic_runtime_coverage_seam(
-    _options: &RuntimeCoverageOptions,
-    _input: RuntimeCoverageSeamInput<'_>,
-) -> Result<fallow_output::RuntimeCoverageReport, u8> {
-    Err(2)
 }

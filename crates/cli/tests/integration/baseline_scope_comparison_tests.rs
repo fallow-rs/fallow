@@ -1,6 +1,6 @@
 //! A loaded baseline is judged against the scope the file records (issue #4070).
 //!
-//! `--fail-on-stale-baseline` and `fallow baselines prune` compare the run with
+//! `--fail-on-stale-baseline` and `fallow config baselines prune` compare the run with
 //! the file, channel by channel. A run in the mode of the file can judge it, and
 //! a run in another mode cannot. A prune in another mode would remove valid
 //! entries, so it refuses and leaves the file as it is.
@@ -28,7 +28,7 @@ const LIB_TEST_FIXED: &str =
     "import { onlyTestedA } from './lib.js';\n\nconsole.log(onlyTestedA);\n";
 const REMOVED_ENTRY: &str = "onlyTestedB";
 /// Findings stay at warn, so the exit code reports the stale-baseline gate only.
-const RULES: &str = r#""rules":{"unused-files":"warn","unused-exports":"warn"}"#;
+const RULES: &str = r#""rules":{"unused-file":"warn","unused-export":"warn"}"#;
 
 fn write(root: &Path, path: &str, content: &str) {
     let path = root.join(path);
@@ -121,6 +121,7 @@ fn gate_command(dir: &TempDir, command: &str, flags: &[&str]) -> (CommandOutput,
 fn prune(dir: &TempDir, kind_flag: &str, flags: &[&str]) -> (CommandOutput, Value) {
     // A prune flag resolves a relative path against the project root.
     let mut args = vec![
+        "config",
         "baselines",
         "prune",
         kind_flag,
@@ -189,10 +190,14 @@ fn assert_refused(path: &Path, before: &str, json: &Value) {
 #[test]
 fn a_same_mode_run_gates_a_production_baseline_with_the_same_filter() {
     let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
     fix_one_entry(&dir);
 
-    let (output, json) = gate(&dir, &["--production", "--unused-exports"]);
+    let (output, json) = gate(&dir, &["--production", "--only-rules=unused-export"]);
 
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(
@@ -215,10 +220,14 @@ fn a_same_mode_run_gates_a_production_baseline_with_the_same_filter() {
 #[test]
 fn the_command_in_the_gate_failure_removes_only_the_fixed_entry() {
     let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
     fix_one_entry(&dir);
 
-    let (output, _) = gate(&dir, &["--production", "--unused-exports"]);
+    let (output, _) = gate(&dir, &["--production", "--only-rules=unused-export"]);
     let printed = output
         .stderr
         .split("Remove only the stale entries with: ")
@@ -241,7 +250,7 @@ fn the_command_in_the_gate_failure_removes_only_the_fixed_entry() {
     let removed = removed_keys(&json);
     assert_eq!(removed.len(), 1, "{json}");
     assert!(removed[0].contains(REMOVED_ENTRY), "{json}");
-    let (rerun, _) = gate(&dir, &["--production", "--unused-exports"]);
+    let (rerun, _) = gate(&dir, &["--production", "--only-rules=unused-export"]);
     assert_eq!(rerun.code, 0, "{}", rerun.stderr);
 }
 
@@ -271,96 +280,42 @@ fn the_stale_advisory_of_a_same_mode_run_keeps_the_mode_in_its_remedy() {
     assert!(
         output
             .stderr
-            .contains("fallow baselines prune --production"),
+            .contains("fallow config baselines prune --production"),
         "{}",
         output.stderr
     );
 }
 
-/// Case B: a file with no production record stays inert under a production run.
 #[test]
-fn a_production_run_does_not_judge_a_file_without_a_production_record() {
-    let dir = project();
-    save(&dir, "dead-code", &[]);
-
-    let (output, json) = gate(&dir, &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["production"], "{json}");
-    assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "skipped");
-    assert!(
-        output.stderr.contains(
-            "does not record production mode and this run uses it. Save it again with \
-             --production, or run without --production, to gate on it."
-        ),
-        "{}",
-        output.stderr
-    );
+fn production_mismatches_fail_in_both_directions() {
+    for (saved, run) in [
+        (&["--production"][..], &[][..]),
+        (&[][..], &["--production"][..]),
+    ] {
+        let dir = project();
+        save(&dir, "dead-code", saved);
+        let (output, json) = gate(&dir, run);
+        assert_eq!(output.code, 2, "{json}");
+        assert!(json.to_string().contains("production"), "{json}");
+    }
 }
 
-/// Case C: a whole-project run sees findings that a production file never held.
-/// The gate failed here, and its remedy removed every valid entry.
-#[test]
-fn a_run_without_production_does_not_fail_on_a_production_baseline() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production"]);
-
-    let (output, json) = gate(&dir, &[]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "{}",
-        output.stderr
-    );
-    assert_eq!(scope_reasons(&json), ["production"], "{json}");
-    assert_eq!(json["baseline_staleness"]["gate_trips"], false, "{json}");
-    assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "skipped");
-    assert!(
-        output.stderr.contains(
-            "was saved with --production and this run does not use it. Add --production to gate \
-             on it."
-        ),
-        "{}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("Save it again from a run without"),
-        "the two lines must give one remedy: {}",
-        output.stderr
-    );
-}
-
-/// An agent cannot read the direction from `scope_reasons`, so the step carries it.
-#[test]
-fn the_recheck_step_of_a_run_without_production_adds_the_flag() {
-    let dir = project();
-    save(&dir, "dead-code", &["--production"]);
-
-    let (_, json) = gate(&dir, &[]);
-
-    let recheck = step(&json, "recheck-baseline").unwrap_or_else(|| panic!("no step in {json}"));
-    let command = recheck["command"].as_str().unwrap();
-    assert!(command.ends_with(" --production"), "{command}");
-    assert_eq!(
-        recheck["reason"],
-        "the baseline was saved with --production and this run was not"
-    );
-}
-
-/// Case D: equal reason names do not mean equal scope.
 #[test]
 fn a_filter_that_does_not_cover_the_file_stays_skipped() {
     let dir = project();
-    save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
 
-    let (output, json) = gate(&dir, &["--production", "--unused-files"]);
+    let (output, json) = gate(&dir, &["--production", "--only-rules=unused-file"]);
 
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["issue-type-filter"], "{json}");
+    assert_eq!(output.code, 2, "{}", output.stderr);
+    assert_eq!(scope_reasons(&json), ["rule-filter"], "{json}");
     assert!(
         output.stderr.contains(
-            "holds unused_exports, which this run does not report. Re-run without the issue-type \
+            "holds unused_exports, which this run does not report. Re-run without the rule \
              filter"
         ),
         "{}",
@@ -376,7 +331,7 @@ fn a_filter_only_run_gates_a_file_it_covers() {
     save(&dir, "dead-code", &[]);
     write(dir.path(), "src/lib.js", LIB_FIXED);
 
-    let (output, json) = gate(&dir, &["--unused-exports"]);
+    let (output, json) = gate(&dir, &["--only-rules=unused-export"]);
 
     assert_eq!(output.code, 1, "{}", output.stderr);
     assert!(scope_reasons(&json).is_empty(), "{json}");
@@ -401,7 +356,7 @@ fn a_diff_scoped_production_run_stays_skipped_and_its_recheck_keeps_the_mode() {
         &["--production", "--diff-file", diff.to_str().unwrap()],
     );
 
-    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert_eq!(scope_reasons(&json), ["diff"], "{json}");
     assert_eq!(json["gate_outcomes"]["stale-baseline"]["status"], "skipped");
     assert!(
@@ -450,7 +405,7 @@ fn a_bare_run_gates_a_production_baseline_in_the_same_mode() {
     assert!(
         output
             .stderr
-            .contains("fallow baselines prune --production"),
+            .contains("fallow config baselines prune --production"),
         "{}",
         output.stderr
     );
@@ -467,29 +422,9 @@ fn include_entry_exports_follows_the_same_rule_at_the_gate() {
     assert_eq!(same["baseline_staleness"]["change_scoped"], false, "{same}");
     assert_eq!(same["gate_outcomes"]["stale-baseline"]["status"], "pass");
 
-    let (plain_output, plain) = gate(&dir, &[]);
-    assert_eq!(plain_output.code, 0, "{}", plain_output.stderr);
-    assert_eq!(scope_reasons(&plain), ["include-entry-exports"], "{plain}");
-    assert!(
-        plain_output
-            .stderr
-            .contains("was saved with --include-entry-exports and this run does not use it"),
-        "{}",
-        plain_output.stderr
-    );
-
-    let dir = project();
-    save(&dir, "dead-code", &[]);
-    let (output, json) = gate(&dir, &["--include-entry-exports"]);
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(scope_reasons(&json), ["include-entry-exports"], "{json}");
-    assert!(
-        output
-            .stderr
-            .contains("does not record --include-entry-exports and this run uses it"),
-        "{}",
-        output.stderr
-    );
+    let (other, json) = gate(&dir, &[]);
+    assert_eq!(other.code, 2, "{json}");
+    assert!(json.to_string().contains("incompatible baseline settings"));
 }
 
 /// Cases F and H: the plain prune removed every valid entry with exit 0.
@@ -505,7 +440,7 @@ fn prune_refuses_a_production_baseline_without_production() {
     assert_refused(&path, &before, &json);
     assert_eq!(
         action(&json, "prune-baselines")["command"],
-        "fallow baselines prune --production --only dead-code --dead-code-baseline baseline.json"
+        "fallow config baselines prune --production --only-analyses dead-code --dead-code-baseline baseline.json"
     );
 }
 
@@ -531,7 +466,11 @@ fn prune_does_not_refuse_a_file_with_no_entries() {
 #[test]
 fn prune_with_production_removes_only_the_fixed_entry() {
     let dir = project();
-    let path = save(&dir, "dead-code", &["--production", "--unused-exports"]);
+    let path = save(
+        &dir,
+        "dead-code",
+        &["--production", "--only-rules=unused-export"],
+    );
     fix_one_entry(&dir);
 
     let (check, check_json) = prune_dead_code(&dir, &["--production", "--check"]);
@@ -542,7 +481,7 @@ fn prune_with_production_removes_only_the_fixed_entry() {
     assert_eq!(
         action(&check_json, "prune-baselines")["command"],
         format!(
-            "fallow baselines prune --root {} --production --dead-code-baseline baseline.json",
+            "fallow config baselines prune --root {} --production --dead-code-baseline baseline.json",
             fallow_engine::shell_quote::shell_quote(root_arg(&dir))
         )
     );
@@ -571,6 +510,7 @@ fn prune_refuses_a_file_without_a_production_record_under_the_flag() {
     let human = fallow(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--production",
@@ -602,7 +542,7 @@ fn prune_honors_include_entry_exports() {
     assert_refused(&path, &before, &plain_json);
     assert_eq!(
         action(&plain_json, "prune-baselines")["command"],
-        "fallow baselines prune --include-entry-exports --only dead-code --dead-code-baseline baseline.json"
+        "fallow config baselines prune --include-entry-exports --only-analyses dead-code --dead-code-baseline baseline.json"
     );
 
     let (flag, flag_json) = prune_dead_code(&dir, &["--include-entry-exports"]);
@@ -674,32 +614,19 @@ fn a_health_baseline_saved_in_production_prunes_in_production_only() {
     assert_refused(&path, &before, &plain_json);
     assert_eq!(
         action(&plain_json, "prune-baselines")["command"],
-        "fallow baselines prune --production --only health --health-baseline baseline.json"
+        "fallow config baselines prune --production --only-analyses health --health-baseline baseline.json"
     );
 }
 
-/// The health gate stays inert in production mode and says what is true.
 #[test]
-fn the_health_gate_stays_inert_in_production_mode() {
+fn health_compares_matching_production_settings() {
     let dir = health_project();
     save(&dir, "health", &["--production"]);
-
-    let (output, _) = gate_command(&dir, "health", &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("fallow does not gate a health baseline in production mode")
-            && output
-                .stderr
-                .contains("Run without --production to gate on it."),
-        "{}",
-        output.stderr
-    );
+    let (output, json) = gate_command(&dir, "health", &["--production"]);
+    assert_eq!(output.code, 0, "{json}");
+    assert_eq!(json["baseline_staleness"]["change_scoped"], false, "{json}");
 }
 
-/// A function long enough to form a clone group with a copy of itself.
 fn clone_source(name: &str) -> String {
     format!(
         "export function {name}(items, factor) {{
@@ -728,7 +655,7 @@ fn clone_source(name: &str) -> String {
 
 /// One clone pair: one copy ships and one is a story, which a production run
 /// does not see.
-fn dupes_project() -> TempDir {
+fn duplication_project() -> TempDir {
     let dir = project();
     write(
         dir.path(),
@@ -737,42 +664,41 @@ fn dupes_project() -> TempDir {
     );
     write(dir.path(), "src/a.js", &clone_source("a"));
     write(dir.path(), "src/a.stories.js", &clone_source("b"));
+    write(
+        dir.path(),
+        ".fallowrc.json",
+        r#"{"duplication":{"tests":{"ignore":false}}}"#,
+    );
     dir
 }
 
 #[test]
-fn prune_refuses_a_dupes_baseline_without_a_production_record() {
-    let dir = dupes_project();
-    let path = save(&dir, "dupes", &[]);
+fn prune_refuses_a_duplication_baseline_without_a_production_record() {
+    let dir = duplication_project();
+    let path = save(&dir, "duplication", &[]);
     let before = std::fs::read_to_string(&path).unwrap();
     assert!(
-        before.contains("a.stories.js"),
+        serde_json::from_str::<Value>(&before).unwrap()["duplication"]["normalized_clone_fingerprints"]
+            .as_array()
+            .is_some_and(|keys| !keys.is_empty()),
         "the fixture needs a clone group: {before}"
     );
 
-    let (output, json) = prune(&dir, "--dupes-baseline", &["--production"]);
+    let (output, json) = prune(&dir, "--duplication-baseline", &["--production"]);
 
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert_refused(&path, &before, &json);
     assert_eq!(
         action(&json, "resave-baseline")["command"],
-        "fallow dupes --production --save-baseline baseline.json"
+        "fallow duplication --production --save-baseline baseline.json"
     );
 }
 
 #[test]
-fn the_dupes_gate_stays_inert_in_production_mode() {
-    let dir = dupes_project();
-    save(&dir, "dupes", &[]);
-
-    let (output, _) = gate_command(&dir, "dupes", &["--production"]);
-
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(
-        output
-            .stderr
-            .contains("fallow does not gate a dupes baseline in production mode"),
-        "{}",
-        output.stderr
-    );
+fn duplication_refuses_incompatible_production_settings() {
+    let dir = duplication_project();
+    save(&dir, "duplication", &[]);
+    let (output, json) = gate_command(&dir, "duplication", &["--production"]);
+    assert_eq!(output.code, 2, "{json}");
+    assert!(json.to_string().contains("production"));
 }

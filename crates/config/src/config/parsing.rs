@@ -9,8 +9,6 @@ use super::FallowConfig;
 
 #[path = "parsing_extends.rs"]
 pub(super) mod extends_entry;
-#[path = "migration_input.rs"]
-mod migration_input;
 #[cfg(test)]
 use extends_entry::MAX_EXTENDS_ENTRIES;
 use extends_entry::{
@@ -56,8 +54,6 @@ pub trait RemoteExtendsFetcher: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ConfigLoadOptions {
-    /// Analysis root for warnings about paths in ancestor configs.
-    pub analysis_root: Option<PathBuf>,
     /// Permit `https://` entries in the config inheritance graph.
     pub allow_remote_extends: bool,
     /// The time limit of the fetch of one remote `extends` entry. The host
@@ -66,6 +62,7 @@ pub struct ConfigLoadOptions {
     pub extends_timeout: Duration,
     /// The host transport. The resolver also requires [`Self::allow_remote_extends`].
     pub remote_fetcher: Option<Arc<dyn RemoteExtendsFetcher>>,
+    head_root: Option<PathBuf>,
 }
 
 impl ConfigLoadOptions {
@@ -75,10 +72,17 @@ impl ConfigLoadOptions {
     pub const fn new(allow_remote_extends: bool) -> Self {
         Self {
             allow_remote_extends,
-            analysis_root: None,
             remote_fetcher: None,
+            head_root: None,
             extends_timeout: Duration::from_secs(DEFAULT_URL_TIMEOUT_SECS),
         }
+    }
+
+    /// Reuse a head config for the matching package in a comparison checkout.
+    #[must_use]
+    pub fn with_head_root(mut self, root: &Path) -> Self {
+        self.head_root = Some(root.to_owned());
+        self
     }
 
     /// Set the transport without a change to the trust policy.
@@ -122,6 +126,7 @@ impl ConfigFormat {
 fn deep_merge_json(base: &mut serde_json::Value, overlay: serde_json::Value) {
     match (base, overlay) {
         (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) => {
+            super::rule_groups::apply_sink_group(base_map, &overlay_map);
             for (key, value) in overlay_map {
                 if let Some(base_value) = base_map.get_mut(&key) {
                     deep_merge_json(base_value, value);
@@ -389,6 +394,15 @@ fn resolve_npm_package(
     specifier: &str,
     source_config: &Path,
 ) -> Result<PathBuf, miette::Report> {
+    resolve_npm_package_in(config_dir, specifier, source_config, None)
+}
+
+fn resolve_npm_package_in(
+    config_dir: &Path,
+    specifier: &str,
+    source_config: &Path,
+    confined_root: Option<&Path>,
+) -> Result<PathBuf, miette::Report> {
     let specifier = specifier.trim();
     if specifier.is_empty() {
         return Err(miette::miette!(
@@ -402,8 +416,30 @@ fn resolve_npm_package(
 
     let mut dir = Some(config_dir);
     while let Some(d) = dir {
+        if let Some(confined) = confined_root {
+            let canonical_dir = dunce::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+            if !canonical_dir.starts_with(confined) {
+                return Err(miette::miette!(
+                    "Cannot migrate a config with an extends source outside the project"
+                ));
+            }
+        }
         let candidate = d.join("node_modules").join(package_name);
         if candidate.is_dir() {
+            if let Some(confined) = confined_root {
+                let canonical_candidate = dunce::canonicalize(&candidate).map_err(|e| {
+                    miette::miette!(
+                        "Config file not found or unresolvable: {}: {}",
+                        candidate.display(),
+                        e
+                    )
+                })?;
+                if !canonical_candidate.starts_with(confined) {
+                    return Err(miette::miette!(
+                        "Cannot migrate a config with an extends source outside the project"
+                    ));
+                }
+            }
             return if let Some(sub) = subpath {
                 let file = candidate.join(sub);
                 if file.exists() {
@@ -564,6 +600,7 @@ impl RemoteExtendsFetcher for NoRemoteFetcher {
 }
 
 struct ExtendsResolver {
+    migrating: bool,
     options: ConfigLoadOptions,
     active: FxHashSet<ConfigResourceId>,
     resolved: FxHashMap<ConfigResourceId, ResolvedConfig>,
@@ -584,6 +621,12 @@ struct ExtendsResolver {
     /// Each local file of the walk with its own value, and whether it is
     /// inside `scope`.
     local_values: Vec<super::outside_root::LocalValue>,
+    /// Canonical local files in post-order (parents before children).
+    local_topo: Vec<PathBuf>,
+    /// Optional in-memory replacements keyed by canonical file path.
+    overrides: FxHashMap<PathBuf, serde_json::Value>,
+    /// When set, refuse any `extends` target outside this canonical root before reading it.
+    confined_root: Option<PathBuf>,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -622,6 +665,7 @@ struct ResolvedConfig {
 impl ExtendsResolver {
     fn new(options: ConfigLoadOptions) -> Self {
         Self {
+            migrating: false,
             options,
             active: FxHashSet::default(),
             resolved: FxHashMap::default(),
@@ -631,7 +675,20 @@ impl ExtendsResolver {
             record_merge_order: false,
             scope: None,
             local_values: Vec::new(),
+            local_topo: Vec::new(),
+            overrides: FxHashMap::default(),
+            confined_root: None,
         }
+    }
+
+    fn with_overrides(mut self, overrides: FxHashMap<PathBuf, serde_json::Value>) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    fn with_confined_root(mut self, root: PathBuf) -> Self {
+        self.confined_root = Some(root);
+        self
     }
 
     /// Record the merge order of the walk. A normal load does not need it.
@@ -687,6 +744,14 @@ impl ExtendsResolver {
                 e
             )
         })?;
+        if let Some(confined) = &self.confined_root
+            && depth > 0
+            && !canonical.starts_with(confined)
+        {
+            return Err(miette::miette!(
+                "Cannot migrate a config with an extends source outside the project"
+            ));
+        }
         let identity = ConfigResourceId::Local(canonical.clone());
         // The first file is the config of the project, and it can be a link
         // to a file elsewhere. The scope comes from the directory that holds
@@ -720,6 +785,7 @@ impl ExtendsResolver {
         let order = self.close_order_frame(&identity, result.is_ok());
         if let Ok(value) = &result {
             self.remember_resolved(identity, value, order);
+            self.local_topo.push(canonical);
         }
         result
     }
@@ -758,16 +824,19 @@ impl ExtendsResolver {
         depth: usize,
         inside: bool,
     ) -> Result<serde_json::Value, miette::Report> {
-        let mut value = parse_config_to_value_in(path, inside)?;
+        let mut value = if let Some(overridden) = self.overrides.get(path) {
+            overridden.clone()
+        } else {
+            parse_config_to_value_in(path, inside)?
+        };
         let extends = extract_extends(&mut value, &path.display().to_string())?;
-        let authored = super::v4_names::has_v4_key_names(&value).then(|| value.clone());
-        super::v4_names::accept_v4_key_names(&mut value, &path.display().to_string())
-            .map_err(|message| miette::miette!(message))?;
-        self.local_values.push(super::outside_root::LocalValue::new(
-            path, inside, &value, authored,
-        ));
+        self.local_values
+            .push(super::outside_root::LocalValue::new(path, inside, &value));
         super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
-        super::rule_keys::canonicalize_local_value(&mut value, path, inside)?;
+        super::rule_groups::prepare(&mut value, self.migrating)?;
+        if self.migrating {
+            migration::canonicalize_source_aliases(&mut value);
+        }
         if extends.is_empty() {
             return Ok(value);
         }
@@ -786,6 +855,7 @@ impl ExtendsResolver {
             }
         };
         let extends = keep_last_entries(extends, Clone::clone);
+        let confined_root = self.confined_root.as_deref();
         let targets = extends
             .iter()
             .map(|entry| {
@@ -795,6 +865,7 @@ impl ExtendsResolver {
                     entry,
                     sealed,
                     sealed_dir_canonical: sealed_dir_canonical.as_deref(),
+                    confined_root,
                 })
             })
             .collect::<Result<Vec<_>, _>>()
@@ -868,11 +939,9 @@ impl ExtendsResolver {
         let mut value = fetcher
             .fetch(url, self.options.extends_timeout)
             .map_err(|message| miette::miette!(message))?;
-        super::v4_names::accept_v4_key_names(&mut value, &url_display)
-            .map_err(|message| miette::miette!(message))?;
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
-        super::rule_keys::canonicalize_remote_value(&mut value, &url_display)?;
+        super::rule_groups::prepare(&mut value, self.migrating)?;
         if extends.is_empty() {
             return Ok(value);
         }
@@ -956,20 +1025,8 @@ fn resolve_extends(
     ExtendsResolver::new(options).resolve_local(path, depth)
 }
 
-/// Collect every unknown key under `rules` or `overrides[].rules` in a merged
-/// config value (issue #467, phase 1).
-///
-/// Today `RulesConfig` / `PartialRulesConfig` carry serde aliases but NOT
-/// `deny_unknown_fields`, so typos like `unsued-files` are silently dropped and
-/// the user's intent is lost. This pass walks the merged value before
-/// deserialization and surfaces every unknown key, with a Levenshtein-distance
-/// suggestion when the typo is close to a known name.
-///
-/// Returns the findings so the caller can render them; tests can assert
-/// against the list without subscribing to tracing output.
-///
-/// Phase 2 (a future minor release) flips both structs to
-/// `#[serde(deny_unknown_fields)]` and the warning becomes a hard error.
+/// Check the effective rule names after inheritance. An override array in
+/// the child replaces the entire array in the parent.
 fn collect_unknown_rule_keys(merged: &serde_json::Value) -> Vec<super::rules::UnknownRuleKey> {
     use super::rules::find_unknown_rule_keys;
 
@@ -991,46 +1048,10 @@ fn collect_unknown_rule_keys(merged: &serde_json::Value) -> Vec<super::rules::Un
     findings
 }
 
-thread_local! {
-    /// Per-thread capture of unknown-rule findings, for the wiring regression
-    /// test in this module. Each test installs a fresh capture via
-    /// [`capture_unknown_rule_warnings`], runs `FallowConfig::load`, and reads
-    /// back the findings. Thread-local so parallel test execution does not
-    /// race; bypassed entirely in production code (`UnknownRuleCapture::None`).
-    #[cfg(test)]
-    static UNKNOWN_RULE_CAPTURE: std::cell::RefCell<Option<Vec<super::rules::UnknownRuleKey>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Install a thread-local capture buffer and run `body`. Returns the findings
-/// emitted by every `warn_on_unknown_rule_keys` call within `body`'s call tree
-/// on the current thread, in order. Test-only.
-#[cfg(test)]
-fn capture_unknown_rule_warnings<F: FnOnce() -> R, R>(
-    body: F,
-) -> (R, Vec<super::rules::UnknownRuleKey>) {
-    UNKNOWN_RULE_CAPTURE.with(|cell| {
-        *cell.borrow_mut() = Some(Vec::new());
-    });
-    let result = body();
-    let findings = UNKNOWN_RULE_CAPTURE.with(|cell| cell.borrow_mut().take().unwrap_or_default());
-    (result, findings)
-}
-
-/// Emit a `tracing::warn!` per finding from [`collect_unknown_rule_keys`].
-///
-/// `config_path` is the file the merged value originated from; it appears in
-/// the warning text AND in the dedupe key so two different config files with
-/// the same typo each warn once instead of the second one being silenced.
-///
-/// Deduplicates within the process: `FallowConfig::load` runs multiple times
-/// per analysis (combined mode runs check + dupes + health, each through the
-/// same config load path), so without a dedupe the same typo emits 3+ warnings
-/// per run.
 /// `MAJOR.MINOR.PATCH` as a comparable triple. Deliberately not a full semver
 /// parser: the config field mirrors the release tag format, which the release
 /// workflow already constrains to exactly three numbers.
-pub(super) fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
+fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.split('.');
     let triple = (
         parts.next()?.parse().ok()?,
@@ -1083,47 +1104,57 @@ fn assert_binary_meets_minimum_version(
     ))
 }
 
-fn warn_on_unknown_rule_keys(config_path: &Path, merged: &serde_json::Value) {
-    use std::sync::{Mutex, OnceLock};
+fn validate_rule_names(
+    path: &Path,
+    merged: &serde_json::Value,
+    local_values: &[super::outside_root::LocalValue],
+) -> Result<(), miette::Report> {
+    let Some(finding) = collect_unknown_rule_keys(merged).into_iter().next() else {
+        return Ok(());
+    };
 
-    static WARNED: OnceLock<Mutex<FxHashSet<String>>> = OnceLock::new();
-    let warned = WARNED.get_or_init(|| Mutex::new(FxHashSet::default()));
-
-    let path_display = config_path.display().to_string();
-
-    for finding in collect_unknown_rule_keys(merged) {
-        let dedupe_key = format!("{path_display}::{}::{}", finding.context, finding.key);
-        if let Ok(mut set) = warned.lock()
-            && !set.insert(dedupe_key)
-        {
-            continue;
-        }
-
-        #[cfg(test)]
-        UNKNOWN_RULE_CAPTURE.with(|cell| {
-            if let Some(buf) = cell.borrow_mut().as_mut() {
-                buf.push(finding.clone());
+    // Top-level rules merge by name. An override index belongs to the file
+    // that supplied the entire array. Only show keys from project files.
+    let mut sources = local_values
+        .iter()
+        .filter(|value| value.inside)
+        .filter(|value| {
+            if finding.context == "rules" {
+                value
+                    .value
+                    .get("rules")
+                    .is_some_and(|rules| rules.get(&finding.key).is_some())
+            } else {
+                value.value.get("overrides") == merged.get("overrides")
             }
         });
-
-        if let Some(suggestion) = finding.suggestion {
-            tracing::warn!(
-                "unknown rule '{key}' in {context} of {path} (did you mean '{suggestion}'?); \
-                 the rule will be ignored. A future release will reject unknown rule names.",
-                key = finding.key,
-                context = finding.context,
-                path = path_display,
-            );
-        } else {
-            tracing::warn!(
-                "unknown rule '{key}' in {context} of {path}; the rule will be ignored. \
-                 A future release will reject unknown rule names.",
-                key = finding.key,
-                context = finding.context,
-                path = path_display,
-            );
+    let path = match (sources.next(), sources.next()) {
+        (Some(value), None) => &value.path,
+        (None, _) if super::outside_root::has_outside(local_values) => {
+            return Err(super::outside_root::merged_error(path, local_values));
         }
-    }
+        _ => path,
+    };
+    let hint = if let Some(codes) = super::rules::group_rule_codes(&finding.key) {
+        format!(". Set these rules separately: '{}'.", codes.join("', '"))
+    } else if let Some(code) = super::rules::replacement_rule_code(&finding.key) {
+        format!(". Use '{code}'.")
+    } else {
+        finding.suggestion.map_or_else(
+            || {
+                ". Correct or remove the rule. If the rule needs a newer version of fallow, \
+             set minimumVersion and upgrade fallow."
+                    .to_owned()
+            },
+            |name| format!(" (did you mean '{name}'?)"),
+        )
+    };
+    Err(miette::miette!(
+        "unknown rule '{}' in {} of {}{hint}",
+        finding.key.escape_debug(),
+        finding.context,
+        path.display()
+    ))
 }
 
 /// Return the lower-precedence config names from [`CONFIG_NAMES`] that ALSO
@@ -1221,7 +1252,7 @@ fn warn_on_unknown_workspace_keys(
 ///
 /// Deduplicates within the process keyed on the canonical directory, because
 /// `find_and_load` runs multiple times per analysis (combined mode loads config
-/// for check + dupes + health); without the dedupe the same directory would
+/// for check + duplication + health); without the dedupe the same directory would
 /// warn 3+ times per run. Two different directories with coexisting configs
 /// warn independently.
 fn warn_on_coexisting_configs(chosen_path: &Path, shadowed: &[&str]) {
@@ -1270,6 +1301,13 @@ fn warn_on_coexisting_configs(chosen_path: &Path, shadowed: &[&str]) {
     );
 }
 
+const OLD_DUPLICATION_KEYS: [(&str, &str); 4] = [
+    ("", "duplicates"),
+    ("/audit", "dupes"),
+    ("/production", "dupes"),
+    ("/baselines", "dupes"),
+];
+
 impl FallowConfig {
     /// Load config from a fallow config file (TOML or JSON/JSONC).
     ///
@@ -1281,7 +1319,7 @@ impl FallowConfig {
     /// and deep-merged before this config's values are applied.
     ///
     /// User-supplied glob patterns (`entry`, `ignorePatterns`,
-    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `mutation.include`,
+    /// `dynamicallyLoaded`, `duplication.ignore`, `similarCode.ignore`, `mutation.include`,
     /// `mutation.ignore`, `health.ignore`, `health.thresholdOverrides[].files`, `boundaries.zones[].patterns`, `overrides[].files`,
     /// `ignoreExports[].file`, `ignoreCatalogReferences[].consumer`) are
     /// validated against absolute paths, `..` traversal segments, and invalid
@@ -1309,14 +1347,48 @@ impl FallowConfig {
         path: &Path,
         options: ConfigLoadOptions,
     ) -> Result<Self, miette::Report> {
+        Self::load_for_root(path, path.parent().unwrap_or(path), options)
+    }
+
+    /// Load the merged file for an analysis rooted at `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::load_with_options`].
+    pub fn load_for_root(
+        path: &Path,
+        root: &Path,
+        options: ConfigLoadOptions,
+    ) -> Result<Self, miette::Report> {
+        let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+        let source_root = options.head_root.as_deref().unwrap_or(&root);
+        let policy_base = super::config_path_base(source_root, path);
+        let base = super::path_base::checkout_base(&root, source_root, &policy_base);
         let mut resolver = ExtendsResolver::new(options);
-        let merged = resolver.resolve_local(path, 0)?;
-        super::path_base::warn_narrow_root(
-            resolver.options.analysis_root.as_deref(),
-            path,
-            &merged,
+        let mut merged = resolver.resolve_local(path, 0)?;
+        if base == root {
+            super::path_base::normalize_anchors(&mut merged);
+            return Self::from_merged(path, merged, &resolver.local_values);
+        }
+        // Validate the authored document first. Projection must not hide a
+        // malformed glob or an unknown key in a rule outside this package.
+        let mut authored = merged.clone();
+        super::path_base::normalize_anchors(&mut authored);
+        let original = Self::from_merged(path, authored, &resolver.local_values)?;
+        let paths = super::path_base::project(
+            &mut merged,
+            base,
+            &root,
+            &policy_base,
+            &original.outside_keys,
         );
-        Self::from_merged(path, merged, &resolver.local_values)
+        let mut config: Self = serde_json::from_value(merged)
+            .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
+        config.outside_keys = original.outside_keys;
+        config.type_aware.require_explicit = original.type_aware.require_explicit;
+        config.paths = paths;
+        config.check_merged_values()?;
+        Ok(config)
     }
 
     /// The local files that a load of the config file at `path` reads.
@@ -1362,37 +1434,44 @@ impl FallowConfig {
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
-        let outside = super::outside_root::has_outside(local_values);
-        if outside {
-            for value in local_values.iter().filter(|value| value.inside) {
-                warn_on_unknown_rule_keys(path, &value.value);
-                super::deprecations::warn(&value.path, &value.value);
-            }
-        } else {
-            warn_on_unknown_rule_keys(path, &merged);
-            super::deprecations::warn(path, &merged);
+        if merged.get("duplicates").is_some() {
+            return Err(miette::miette!(
+                "duplicates was removed in v4. Use duplication. {}",
+                fallow_types::MIGRATE_V4_HINT
+            ));
         }
+        for (section, key, replacement) in [
+            ("audit", "dupes", "audit.duplication"),
+            ("production", "dupes", "production.duplication"),
+            ("baselines", "dupes", "baselines.duplication"),
+            ("workspaces", "packages", "workspaces.patterns"),
+            ("audit", "failOnWarnings", "audit.failOnFindings"),
+            ("audit", "deadCodeBaseline", "baselines.dead_code"),
+            ("audit", "healthBaseline", "baselines.health"),
+            ("audit", "dupesBaseline", "baselines.duplication"),
+            ("regression", "baseline", "the --regression-baseline option"),
+            ("baselines", "deadCode", "baselines.dead_code"),
+        ] {
+            if merged[section].get(key).is_some() {
+                return Err(miette::miette!(
+                    "{section}.{key} was removed in v4. Use {replacement}. {}",
+                    fallow_types::MIGRATE_V4_HINT
+                ));
+            }
+        }
+        validate_rule_names(path, &merged, local_values)?;
 
-        let private_type_leaks_configured = merged
-            .get("rules")
-            .and_then(serde_json::Value::as_object)
-            .is_some_and(|rules| {
-                rules.contains_key("private-type-leaks") || rules.contains_key("private-type-leak")
-            });
-        let mut merged = merged;
-        super::v4_names::ignore_v4_settings(&mut merged, true);
-        super::v4_names::accept_v4_duplication_mode(&mut merged);
-        let mut config: Self = serde_json::from_value(merged.clone()).map_err(|e| {
-            if outside {
+        let require_explicit = merged.pointer("/typeAware/require").is_some();
+        let mut config: Self = serde_json::from_value(merged).map_err(|e| {
+            if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);
             }
             let reason = crate::parse_error::describe_json(&e);
             let hint = unknown_field_hint(path, &reason);
             miette::miette!("{reason} in {}{hint}", path.display())
         })?;
-        config.rules.private_type_leaks_configured = private_type_leaks_configured;
-        super::rule_keys::populate_v4_security_rules(&mut config, local_values, &merged, path)?;
         config.outside_keys = outside_keys;
+        config.type_aware.require_explicit = require_explicit;
         warn_on_unknown_workspace_keys(path, config.workspaces.as_ref(), &config.outside_keys);
         config.check_merged_values()?;
         Ok(config)
@@ -1419,13 +1498,6 @@ impl FallowConfig {
             return Err(invalid(vec![
                 "security.requestReceivers entries must be non-empty strings".to_owned(),
             ]));
-        }
-        let invalid_candidates = config.security.invalid_candidates();
-        if !invalid_candidates.is_empty() {
-            return Err(invalid(vec![format!(
-                "security.candidates contains unknown security rule names: {}",
-                invalid_candidates.join(", ")
-            )]));
         }
         let mut health_errors = config.health.threshold_override_errors();
         health_errors.extend(config.health.change_coupling.errors());
@@ -1470,7 +1542,7 @@ impl FallowConfig {
     /// time.
     ///
     /// Covered filesystem glob fields: `entry`, `ignorePatterns`, `ignoreFindings`,
-    /// `dynamicallyLoaded`, `duplicates.ignore`, `similarCode.ignore`, `mutation.include`,
+    /// `dynamicallyLoaded`, `duplication.ignore`, `similarCode.ignore`, `mutation.include`,
     /// `mutation.ignore`, `health.ignore`, `health.thresholdOverrides[].files`, `overrides[].files`, `ignoreExports[].file`,
     /// `ignoreCatalogReferences[].consumer`, `boundaries.zones[].patterns`,
     /// `boundaries.coverage.allowUnmatched`,
@@ -1508,85 +1580,6 @@ impl FallowConfig {
             }
         }
 
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
-    }
-
-    /// The config keys that name one file, with their values.
-    pub(super) fn file_path_keys(&self) -> [(Option<String>, &'static str); 8] {
-        let coverage = self
-            .health
-            .coverage
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned());
-        [
-            (self.codeowners.clone(), "codeowners"),
-            (coverage, "health.coverage"),
-            (
-                self.audit.dead_code_baseline.clone(),
-                "audit.deadCodeBaseline",
-            ),
-            (self.audit.health_baseline.clone(), "audit.healthBaseline"),
-            (self.audit.dupes_baseline.clone(), "audit.dupesBaseline"),
-            (self.baselines.dead_code.clone(), "baselines.deadCode"),
-            (self.baselines.health.clone(), "baselines.health"),
-            (self.baselines.dupes.clone(), "baselines.dupes"),
-        ]
-    }
-
-    /// Check that each config key that names one file resolves inside the
-    /// project scope base of `root` (see [`crate::project_scope_base`]). A
-    /// relative path is taken from `root`, so a config of a monorepo package
-    /// can name `../../.github/CODEOWNERS`. An absolute path is allowed too.
-    /// A key whose path leaves the scope base, by text or through a link,
-    /// is refused. A path that does not exist yet passes, so a later read
-    /// can report it as missing. When `root` does not resolve, each key that
-    /// is set is refused. CLI flags and environment variables that override
-    /// these keys are not checked here.
-    ///
-    /// # Errors
-    ///
-    /// Returns one message for each refused key. A message names the key and
-    /// its value, never a resolved path outside `root`.
-    pub fn check_file_path_keys_inside(&self, root: &Path) -> Result<(), Vec<String>> {
-        let canonical_root = dunce::canonicalize(root).ok();
-        let base = crate::project_scope_base(root);
-        let given_base = canonical_root.as_deref().map_or_else(
-            || base.clone(),
-            |canonical_root| crate::project_read::base_as_given(root, canonical_root, &base),
-        );
-        let errors: Vec<String> = self
-            .file_path_keys()
-            .into_iter()
-            .filter_map(|(value, field)| value.map(|value| (value, field)))
-            .filter(|(value, _)| {
-                canonical_root.as_deref().is_none_or(|canonical_root| {
-                    crate::project_read::project_path_entry(
-                        &base,
-                        &given_base,
-                        canonical_root,
-                        Path::new(value),
-                    ) == crate::project_read::ProjectEntry::Outside
-                })
-            })
-            .map(|(value, field)| {
-                if self.outside_keys.covers(field) {
-                    format!(
-                        "{field}: a value from a config file outside the project ({}) resolves \
-                         to a location outside the project scope base. The text of a file \
-                         outside the project is not shown",
-                        self.outside_keys.file_list()
-                    )
-                } else {
-                    format!(
-                        "{field}: '{value}' resolves to a location outside the project scope base"
-                    )
-                }
-            })
-            .collect();
         if errors.is_empty() {
             Ok(())
         } else {
@@ -1632,10 +1625,10 @@ impl FallowConfig {
             "ignoreUnresolvedImports",
             errors,
         );
-        validate_user_globs(&self.duplicates.ignore, "duplicates.ignore", errors);
+        validate_user_globs(&self.duplication.ignore, "duplication.ignore", errors);
         validate_user_globs(
-            &self.duplicates.tests.patterns,
-            "duplicates.tests.patterns",
+            &self.duplication.tests.patterns,
+            "duplication.tests.patterns",
             errors,
         );
         validate_user_globs(&self.similar_code.ignore, "similarCode.ignore", errors);
@@ -1709,6 +1702,11 @@ impl FallowConfig {
             return;
         };
         for key in workspaces.changed_since.keys() {
+            // An authored key must name a child. A projected key can name
+            // this root itself, which the change scope reports as unavailable.
+            if key == "." && self.paths.config_root.is_some() {
+                continue;
+            }
             if let Err(e) =
                 super::glob_validation::validate_workspace_root_key(key, "workspaces.changedSince")
             {
@@ -1768,7 +1766,7 @@ impl FallowConfig {
                 if entry_present(&candidate) {
                     check_discovered_config(dir, &candidate)?;
                     warn_on_coexisting_configs(&candidate, &shadowed_config_names(dir, idx));
-                    match Self::load_with_options(&candidate, options) {
+                    match Self::load_for_root(&candidate, start, options) {
                         Ok(config) => return Ok(Some((config, candidate))),
                         Err(e) => {
                             // Most load errors already name the config file;
@@ -1900,7 +1898,7 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
     {
         return " (annotations belong in a // comment; .fallowrc.json accepts JSONC)".to_owned();
     }
-    // `duplicates` and `typeAware` have an `enabled` key, `boundaries` has not.
+    // `duplication` and `typeAware` have an `enabled` key, `boundaries` has not.
     if reason.contains("unknown field `enabled`") && reason.contains("`presetPublicFiles`") {
         return " (boundaries has no `enabled` key; remove the `boundaries` section to turn the checks off)".to_owned();
     }
@@ -1921,6 +1919,9 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
         .map(|known| format!(" (did you mean `{known}`?)"))
         .unwrap_or_default()
 }
+
+#[path = "parsing_migration.rs"]
+mod migration;
 
 #[cfg(test)]
 #[path = "parsing_tests.rs"]

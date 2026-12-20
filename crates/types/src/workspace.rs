@@ -138,7 +138,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// A repository that clones other repositories into the workspace in CI
     /// declares such patterns. The packages there can consume catalog
-    /// entries, so the run does not report `unused-catalog-entries` while a
+    /// entries, so the run does not report `unused-catalog-entry` while a
     /// pattern of this kind exists. For a `packages` entry of the
     /// `pnpm-workspace.yaml` of a nested pnpm project, the pattern is
     /// relative to that file, and the run does not report the unused entries
@@ -183,7 +183,7 @@ pub enum WorkspaceDiagnosticKind {
     /// out-of-memory blowup a single multi-MB generated/vendored/bundled file
     /// causes (issue #1086). Surfaced by source discovery, not workspace
     /// discovery, but shares this channel so the skip is visible in
-    /// `workspace_diagnostics[]` on `fallow dead-code / dupes / health` JSON.
+    /// `workspace_diagnostics[]` on `fallow dead-code / duplication / health` JSON.
     SkippedLargeFile {
         /// On-disk size of the skipped file in bytes.
         size_bytes: u64,
@@ -228,7 +228,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// Surfaced by source discovery, not workspace discovery, but shares this
     /// channel so the skip is visible in `workspace_diagnostics[]` on
-    /// `fallow dead-code / dupes / health` JSON.
+    /// `fallow dead-code / duplication / health` JSON.
     ///
     /// Unlike the two skipped-file kinds beside it, this one is capped. To
     /// bound the directory reads the check costs, a run classifies at most 64
@@ -285,7 +285,7 @@ pub enum WorkspaceDiagnosticKind {
     /// `package-lock.json`, or `npm-shrinkwrap.json`. A `yarn.lock` is never
     /// consulted (yarn ignores `overrides`), so it does not prevent the skip
     /// either. The manifest declares overrides, so the
-    /// `unused-dependency-overrides` check would otherwise have run; without
+    /// `unused-dependency-override` check would otherwise have run; without
     /// resolution ground truth it would flag every transitive-only pin, so no
     /// unused-override findings are reported at all (issue #2358). Surfaced
     /// by the override analysis, not workspace discovery, but shares this
@@ -341,7 +341,7 @@ pub enum WorkspaceDiagnosticKind {
     ///
     /// This is the unconfigured zero, not the user-chosen one: a project that
     /// sets `boundary-violation: off` asked for silence and can see that
-    /// choice in `fallow config`. A project that left `boundaries` empty
+    /// choice in `fallow config show`. A project that left `boundaries` empty
     /// cannot distinguish "no violations" from "nothing was measured".
     BoundariesNotConfigured,
     /// `rulePacks` is empty while `policy-violation` is not `off`, so the
@@ -707,8 +707,8 @@ pub enum WorkspaceDiagnosticKind {
     /// this run. The usual cause is a typo in the scope or the name.
     ///
     /// The dead-code run records it only when the unused-dependency check ran
-    /// and the run reports dependency findings. A run filtered to other issue
-    /// types (`--unused-files`) or scoped to files (`--file`) does not record
+    /// and the run reports dependency findings. A run filtered to other finding
+    /// types (`--only-rules unused-file`) or scoped to files (`--file`) does not record
     /// it. An exact-name entry never produces it. `path` is the project root.
     ///
     /// Not a degraded run: the analysis measured what it was asked to, so
@@ -722,7 +722,7 @@ pub enum WorkspaceDiagnosticKind {
     /// the path.
     ///
     /// The pattern is compared with every finding the analysis produced,
-    /// before issue-type filters and scope filters, so a filtered run does not
+    /// before rule filters and scope filters, so a filtered run does not
     /// make a pattern look unused. `path` is the project root.
     ///
     /// Not a degraded run, for the same reason as
@@ -776,10 +776,10 @@ pub enum WorkspaceDiagnosticKind {
         /// The export name, as written in the config.
         export: String,
     },
-    /// A `duplicates.ignore` glob that matched no file of the dead-code run
+    /// A `duplication.ignore` glob that matched no file of the dead-code run
     /// (issue #5167). Not for a `--production` run. `path` is the root. Not
     /// degraded.
-    DuplicatesIgnoreUnmatched {
+    DuplicationIgnoreUnmatched {
         /// The glob, as written in the config.
         pattern: String,
     },
@@ -813,7 +813,7 @@ pub enum WorkspaceDiagnosticKind {
     /// (issue #4623): no cycle has exactly these files in this order, from
     /// any start file. The usual cause is a cycle that the code no longer
     /// has, or a path that is not relative to the project root. Not for a
-    /// `--production` run, nor a run with the `circular-dependencies` rule
+    /// `--production` run, nor a run with the `circular-dependency` rule
     /// off. `path` is the root. Not degraded.
     CircularDependenciesAllowUnmatched {
         /// The entry as one line: the files joined by `, ` in brackets.
@@ -834,7 +834,9 @@ pub enum WorkspaceDiagnosticKind {
         /// Why the rule has no effect, as a kebab-case token.
         reason: String,
     },
-    /// An explicit issue-type selection asked for a rule that the config sets
+    /// The project sets a threshold but disables clone groups.
+    DuplicationThresholdSkipped,
+    /// An explicit rule selection asked for a rule that the config sets
     /// to `off`, so that check did not run (issue #4067). One entry per rule.
     /// The opt-in flags that turn their rule on and a run with no selection
     /// never report it. `path` is the root. Not degraded: the run measured
@@ -842,7 +844,7 @@ pub enum WorkspaceDiagnosticKind {
     RequestedRuleOff {
         /// The canonical rule name in `rules`.
         rule: String,
-        /// The canonical CLI selector of the request, such as `--unused-deps`.
+        /// The canonical CLI selector of the request, such as `--only-rules unused-deps`.
         /// A typed API or MCP request reports the same selector.
         flag: String,
     },
@@ -861,12 +863,12 @@ pub enum WorkspaceDiagnosticKind {
         run_node_modules: NodeModulesState,
     },
     /// A flag of the request had no effect on the run, for example
-    /// `--dupes-baseline` when the config turns the duplication analysis off,
+    /// `--duplication-baseline` when the config turns the duplication analysis off,
     /// or `--production` on a command that does not read the production mode.
     /// The run goes on. `path` is the root. Not degraded: the run measured
     /// what the config and the command ask for.
     InertFlag {
-        /// The flag, as the user spelled it, such as `--dupes-baseline`.
+        /// The flag, as the user spelled it, such as `--duplication-baseline`.
         flag: String,
         /// The analysis that the flag is for: `dead-code`, `duplication` or
         /// `health`.
@@ -886,6 +888,12 @@ pub enum WorkspaceDiagnosticKind {
     ConfigLoadFellBack {
         /// The error of the discovered config.
         error: String,
+    },
+    /// The package contains automatic plugins outside the discovery
+    /// locations of the selected ancestor config.
+    PluginFilesIgnored {
+        /// Paths to add to `plugins`, relative to the config directory.
+        files: Vec<String>,
     },
     /// Two or more config files exist in one directory. The run loaded the
     /// file with the highest precedence and ignored the other one. One entry
@@ -1020,7 +1028,7 @@ impl WorkspaceDiagnostic {
     /// `path` is stored absolute so callers can act on it. Every JSON envelope
     /// emits it project-relative instead: the analysis envelopes get there
     /// through the post-serialisation `strip_root_prefix` pass, which the
-    /// `fallow workspaces` / `fallow list --workspaces` envelope and the MCP
+    /// `fallow project workspaces` / `fallow project workspaces` envelope and the MCP
     /// `project_info` tool never run, so those emitted the absolute path while
     /// the sibling `workspaces[].path` next to it was relative. They normalise
     /// at the typed layer with this method instead.
@@ -1351,25 +1359,25 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
             "Skipped dependency-override resolution for '{display}': bun's legacy binary bun.lockb \
              sits next to it, fallow cannot read the binary format, and no parseable text lockfile \
              (bun.lock, pnpm-lock.yaml, package-lock.json, or npm-shrinkwrap.json) was found to \
-             use instead, so unused-dependency-overrides findings are not reported. Run bun install \
+             use instead, so unused-dependency-override findings are not reported. Run bun install \
              --save-text-lockfile (bun 1.2 or newer) to write a text bun.lock, or delete the stale \
              bun.lockb if this repository no longer uses bun."
         ),
         WorkspaceDiagnosticKind::BunLockOverrideResolutionSkipped => format!(
             "Skipped dependency-override resolution because '{display}' could not be parsed and \
-             no readable pnpm or npm lockfile was available, so unused-dependency-overrides \
+             no readable pnpm or npm lockfile was available, so unused-dependency-override \
              findings are not reported. Run bun install to regenerate the text lockfile, then \
              rerun fallow."
         ),
         WorkspaceDiagnosticKind::PnpmLockOverrideResolutionSkipped => format!(
             "Skipped dependency-override resolution because '{display}' could not be parsed and \
-             no other parseable lockfile was available, so unused-dependency-overrides findings \
+             no other parseable lockfile was available, so unused-dependency-override findings \
              are not reported. Resolve any merge-conflict markers in the lockfile, or run pnpm \
              install to regenerate it, then rerun fallow."
         ),
         WorkspaceDiagnosticKind::NpmLockOverrideResolutionSkipped => format!(
             "Skipped dependency-override resolution because '{display}' could not be parsed and \
-             no other parseable lockfile was available, so unused-dependency-overrides findings \
+             no other parseable lockfile was available, so unused-dependency-override findings \
              are not reported. Resolve any merge-conflict markers in the lockfile, or run npm \
              install to regenerate it, then rerun fallow."
         ),
@@ -1471,6 +1479,7 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         }
         WorkspaceDiagnosticKind::InertFlag { .. }
         | WorkspaceDiagnosticKind::ConfigLoadFellBack { .. }
+        | WorkspaceDiagnosticKind::PluginFilesIgnored { .. }
         | WorkspaceDiagnosticKind::ConfigFileShadowed { .. }
         | WorkspaceDiagnosticKind::ConfigFileNameUnrecognized { .. }
         | WorkspaceDiagnosticKind::UnknownSecurityCategory { .. }
@@ -1514,11 +1523,12 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         | WorkspaceDiagnosticKind::IgnorePatternsEntryRedundant { .. }
         | WorkspaceDiagnosticKind::IgnoreExportsFileUnmatched { .. }
         | WorkspaceDiagnosticKind::IgnoreExportsNameUnmatched { .. }
-        | WorkspaceDiagnosticKind::DuplicatesIgnoreUnmatched { .. }
+        | WorkspaceDiagnosticKind::DuplicationIgnoreUnmatched { .. }
         | WorkspaceDiagnosticKind::HealthIgnoreUnmatched { .. }
         | WorkspaceDiagnosticKind::OverrideFilesUnmatched { .. }
         | WorkspaceDiagnosticKind::CircularDependenciesAllowUnmatched { .. }
         | WorkspaceDiagnosticKind::OverrideRuleIneffective { .. }
+        | WorkspaceDiagnosticKind::DuplicationThresholdSkipped
         | WorkspaceDiagnosticKind::RequestedRuleOff { .. } => {
             config_entry::config_entry_message(kind)
         }

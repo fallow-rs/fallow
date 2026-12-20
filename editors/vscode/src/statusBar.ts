@@ -28,7 +28,7 @@ import type { AnalysisCompleteParams } from "./statusBar-utils.js";
 import type {
   FallowAnalysisScope,
   FallowCheckResult,
-  FallowDupesResult,
+  FallowDuplicationResult,
   HealthOutput,
 } from "./types.js";
 export type { AnalysisCompleteParams } from "./statusBar-utils.js";
@@ -98,11 +98,11 @@ export const refreshStatusBar = (): void => {
 /** Update the item from CLI analysis results. */
 export const updateStatusBar = (
   checkResult: FallowCheckResult | null,
-  dupesResult: FallowDupesResult | null,
+  duplicationResult: FallowDuplicationResult | null,
   scope: FallowAnalysisScope | null,
 ): void => {
   update({
-    analysis: { kind: "result", params: buildParamsFromCli(checkResult, dupesResult, scope) },
+    analysis: { kind: "result", params: buildParamsFromCli(checkResult, duplicationResult, scope) },
   });
 };
 

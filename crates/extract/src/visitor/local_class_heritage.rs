@@ -36,7 +36,7 @@ impl ModuleInfoExtractor {
             .collect();
         let mut enriched_exports: FxHashMap<&str, usize> = FxHashMap::default();
         for export in &mut self.exports {
-            let Some(local_name) = export.local_name.as_deref() else {
+            let Some(local_name) = export.local_name() else {
                 continue;
             };
             let Some((class_name, local_class)) =
@@ -50,11 +50,13 @@ impl ModuleInfoExtractor {
             }
             *enriched += 1;
 
-            if export.members.is_empty() {
-                export.members = local_class.members.clone();
+            if export.members().is_empty() {
+                export.set_members(local_class.members.clone());
             }
-            if export.super_class.is_none() {
-                export.super_class = local_class.super_class.clone();
+            if export.super_class().is_none()
+                && let Some(name) = &local_class.super_class
+            {
+                export.set_super_class(name.clone());
             }
 
             let export_name = export.name.to_string();
@@ -103,12 +105,12 @@ impl ModuleInfoExtractor {
         let exported_locals: FxHashSet<&str> = self
             .exports
             .iter()
-            .filter_map(|export| export.local_name.as_deref())
+            .filter_map(|export| export.local_name())
             .collect();
         let imported_locals: FxHashSet<&str> = self
             .imports
             .iter()
-            .map(|import| import.local_name.as_str())
+            .map(|import| import.local_name())
             .collect();
 
         for heritage in &mut self.class_heritage {
@@ -172,7 +174,7 @@ impl ModuleInfoExtractor {
         let exported_locals: FxHashSet<&str> = self
             .exports
             .iter()
-            .filter_map(|export| export.local_name.as_deref())
+            .filter_map(|export| export.local_name())
             .collect();
         let mut accesses = Vec::new();
         for fact in &self.semantic_facts {

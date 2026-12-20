@@ -291,9 +291,13 @@ fn a_finding_gets_the_caveats_of_the_walk_of_its_own_analysis() {
     for production in [false, true] {
         let mut own = crate::project_config::default_project_config(root).config;
         own.max_file_size_bytes = Some(128);
-        own.production = production;
+        own.runtime = own
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, production);
         let mut other = own.clone();
-        other.production = !production;
+        other.runtime = other
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::PRODUCTION, !production);
 
         let session = AnalysisSession::from_resolved_config(own).expect("session loads");
         AnalysisSession::from_resolved_config(other).expect("the second walk ends last");

@@ -1,4 +1,4 @@
-//! Import bindings share a UTF-8 buffer. Only the builder needs the name index.
+//! Import and re-export bindings share a UTF-8 buffer. Only the builder needs the name index.
 
 use fallow_types::extract::{ImportLoadKind, ImportedName, ModuleLoadMechanism};
 use oxc_span::Span;
@@ -13,6 +13,12 @@ use super::import_elision::{BindingUse, MetadataEmit};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) struct SymId(u32);
 
+impl SymId {
+    // These two spellings are tested by passes that only borrow module nodes.
+    pub(super) const STAR: Self = Self(1);
+    pub(super) const DEFAULT: Self = Self(2);
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct SymbolArena {
     bytes: String,
@@ -22,8 +28,8 @@ pub(super) struct SymbolArena {
 impl Default for SymbolArena {
     fn default() -> Self {
         Self {
-            bytes: String::new(),
-            ends: vec![0],
+            bytes: "*default".to_owned(),
+            ends: vec![0, 1, 8],
         }
     }
 }
@@ -33,7 +39,8 @@ impl SymbolArena {
         deserializer: D,
     ) -> Result<Self, D::Error> {
         let arena = Self::deserialize(deserializer)?;
-        if arena.ends.first() != Some(&0)
+        if !arena.ends.starts_with(&[0, 1, 8])
+            || !arena.bytes.starts_with("*default")
             || arena.ends.last().copied().map(|end| end as usize) != Some(arena.bytes.len())
             || !arena.ends.is_sorted()
             || !arena
@@ -51,9 +58,16 @@ impl SymbolArena {
         self.ends.shrink_to_fit();
     }
 
-    fn intern<'a>(&mut self, name: &'a str, index: &mut FxHashMap<&'a str, SymId>) -> SymId {
-        if name.is_empty() {
-            return SymId(0);
+    pub(super) fn intern<'a>(
+        &mut self,
+        name: &'a str,
+        index: &mut FxHashMap<&'a str, SymId>,
+    ) -> SymId {
+        match name {
+            "" => return SymId(0),
+            "*" => return SymId::STAR,
+            "default" => return SymId::DEFAULT,
+            _ => {}
         }
         *index.entry(name).or_insert_with(|| {
             let Ok(id) = u32::try_from(self.ends.len()) else {
@@ -68,7 +82,11 @@ impl SymbolArena {
         })
     }
 
-    fn get(&self, id: SymId) -> &str {
+    pub(super) fn contains(&self, id: SymId) -> bool {
+        (id.0 as usize) < self.ends.len()
+    }
+
+    pub(super) fn get(&self, id: SymId) -> &str {
         let i = id.0 as usize;
         let start = self.ends[i.saturating_sub(1)];
         &self.bytes[start as usize..self.ends[i] as usize]
@@ -90,6 +108,12 @@ pub enum ImportedNameRef<'a> {
 
 impl<'a> From<&'a ImportedName> for ImportedNameRef<'a> {
     fn from(name: &'a ImportedName) -> Self {
+        Self::from(name.as_borrowed())
+    }
+}
+
+impl<'a> From<ImportedName<&'a str>> for ImportedNameRef<'a> {
+    fn from(name: ImportedName<&'a str>) -> Self {
         match name {
             ImportedName::Named(name) => Self::Named(name),
             ImportedName::Default => Self::Default,
@@ -304,16 +328,47 @@ mod tests {
                 assert_eq!(view.load_kind, load_kind);
             }
         }
-        assert_eq!(arena.bytes, "caféalias");
-        assert_eq!(arena.ends, [0, 5, 10]);
+        assert_eq!(arena.bytes, "*defaultcaféalias");
+        assert_eq!(arena.ends, [0, 1, 8, 13, 18]);
+    }
+
+    #[test]
+    fn graph_decode_checks_both_re_export_names() {
+        let mut graph = build_simple_graph();
+        let mut names = FxHashMap::default();
+        let imported = graph.edges.arena.intern("café", &mut names);
+        let exported = graph.edges.arena.intern("alias", &mut names);
+        graph.modules[0]
+            .re_exports
+            .push(crate::graph::ReExportEdge {
+                source_file: fallow_types::discover::FileId(1),
+                imported_name: imported,
+                exported_name: exported,
+                is_type_only: true,
+                span: Span::new(1, 21),
+            });
+        let decode = |graph: &ModuleGraph| {
+            let bytes = postcard::to_allocvec(graph).expect("encode graph");
+            postcard::from_bytes::<ModuleGraph>(&bytes)
+        };
+        let restored = decode(&graph).expect("valid names");
+        let edge = &restored.modules[0].re_exports[0];
+        assert_eq!(edge.imported_name(&restored), "café");
+        assert_eq!(edge.exported_name(&restored), "alias");
+        let invalid = SymId(u32::try_from(graph.edges.arena.ends.len()).unwrap());
+        graph.modules[0].re_exports[0].imported_name = invalid;
+        assert!(decode(&graph).is_err());
+        graph.modules[0].re_exports[0].imported_name = imported;
+        graph.modules[0].re_exports[0].exported_name = invalid;
+        assert!(decode(&graph).is_err());
     }
 
     #[test]
     fn graph_decode_rejects_invalid_name_ranges_ids_and_tags() {
         let mut graph = build_simple_graph();
-        graph.edges.arena.bytes = "éa".to_owned();
-        graph.edges.arena.ends = vec![0, 2, 3];
-        graph.edges.edge_symbols[0].local = SymId(2);
+        graph.edges.arena.bytes = "*defaultéa".to_owned();
+        graph.edges.arena.ends = vec![0, 1, 8, 10, 11];
+        graph.edges.edge_symbols[0].local = SymId(4);
         let decodes = |graph: &ModuleGraph| {
             let bytes = postcard::to_allocvec(graph).expect("encode the graph");
             postcard::from_bytes::<ModuleGraph>(&bytes).is_ok()
@@ -322,23 +377,23 @@ mod tests {
         for ends in [
             vec![],
             vec![1, 2, 3],
-            vec![0, 1, 3],
-            vec![0, 4, 3],
-            vec![0, 3, 2, 3],
-            vec![0, 2],
+            vec![0, 1, 8, 9, 11],
+            vec![0, 1, 8, 12, 11],
+            vec![0, 1, 8, 11, 10, 11],
+            vec![0, 1, 8, 10],
         ] {
             graph.edges.arena.ends = ends;
             assert!(!decodes(&graph));
         }
-        graph.edges.arena.ends = vec![0, 2, 3];
+        graph.edges.arena.ends = vec![0, 1, 8, 10, 11];
         let valid = graph.edges.edge_symbols[0];
         for invalid in [
             EdgeBinding {
-                imported: SymId(3),
+                imported: SymId(5),
                 ..valid
             },
             EdgeBinding {
-                local: SymId(3),
+                local: SymId(5),
                 ..valid
             },
             EdgeBinding {

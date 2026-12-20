@@ -131,7 +131,7 @@ fn flags_json_omits_the_unconfigured_detector_diagnostics_of_the_dead_code_pass(
 /// `--baseline` accepts it, and it is inert when no baseline is loaded.
 #[test]
 fn fail_on_stale_baseline_is_a_global_flag() {
-    for subcommand in ["dead-code", "check", "dupes", "health", "audit"] {
+    for subcommand in ["dead-code", "duplication", "health", "audit"] {
         let mut args = vec!["--no-cache", "--quiet", "--fail-on-stale-baseline"];
         if subcommand == "audit" {
             // The fixture lives inside this repository, and a detached CI
@@ -187,7 +187,7 @@ fn reasons(row: &serde_json::Value) -> Vec<&str> {
 fn retirement_groups_sites_into_one_row_per_flag() {
     let json = retirement_json(&[]);
     assert_eq!(
-        json["schema_version"], 8,
+        json["schema_version"], 1,
         "the block moves no schema version"
     );
     assert_eq!(json["retirement"]["summary"]["distinct_flags"], 8);
@@ -861,6 +861,7 @@ fn regression_gate_fails_when_a_flag_is_added() {
     let json_out = gate_run(project.path(), &json_args);
     assert_eq!(json_out.code, 1, "stderr: {}", json_out.stderr);
     let json: serde_json::Value = serde_json::from_str(&json_out.stdout).expect("JSON");
+    assert_eq!(json["exit_code"], json_out.code);
     let regression = &json["retirement"]["regression"];
     assert_eq!(regression["status"], "exceeded", "{regression}");
     assert_eq!(regression["metrics"][0]["metric"], "distinct_flags");
@@ -1024,21 +1025,21 @@ fn retirement_output_snapshots_for_every_format() {
 #[test]
 fn the_api_route_builds_the_same_retirement_block_as_the_cli() {
     let cli = vendor_json(&[]);
-    let options = fallow_api::FeatureFlagsOptions {
-        analysis: fallow_api::AnalysisOptions {
+    let options = fallow_engine::programmatic::FeatureFlagsOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(fixture_path("flags-vendor")),
             no_cache: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         top: None,
-        retirement: Some(fallow_api::FeatureFlagsRetirementOptions {
+        retirement: Some(fallow_engine::programmatic::FeatureFlagsRetirementOptions {
             flag_age: fallow_types::flag_retirement::FlagAgeMode::Off,
             flag_state: Some(std::path::PathBuf::from(vendor_state_path())),
-            ..fallow_api::FeatureFlagsRetirementOptions::default()
+            ..fallow_engine::programmatic::FeatureFlagsRetirementOptions::default()
         }),
     };
-    let api = fallow_api::run_feature_flags(&options)
-        .and_then(fallow_api::serialize_feature_flags_programmatic_json)
+    let api = fallow_engine::programmatic::run_feature_flags(&options)
+        .and_then(fallow_engine::programmatic::serialize_feature_flags_programmatic_json)
         .expect("API run");
     assert_eq!(api["retirement"], cli["retirement"]);
     assert_eq!(api["feature_flags"], cli["feature_flags"]);
@@ -1131,7 +1132,7 @@ fn unconfirmed_calls_with_different_default_providers_share_one_row() {
         serde_json::from_str(&codeclimate.stdout).expect("valid CodeClimate JSON");
     let fingerprints: Vec<&str> = issues
         .as_array()
-        .expect("issue array")
+        .expect("finding array")
         .iter()
         .filter_map(|issue| issue["fingerprint"].as_str())
         .collect();
@@ -1159,7 +1160,7 @@ fn flags_help_hides_rejected_globals_and_lists_output_file() {
         );
         for rejected in [
             "--ci",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--sarif-file",
             "--json-file",
             "--baseline",
@@ -1172,7 +1173,7 @@ fn flags_help_hides_rejected_globals_and_lists_output_file() {
             "--group",
             "--churn-file",
             "--type-aware-project",
-            "--dupes-mode",
+            "--duplication-mode",
         ] {
             let found = text
                 .split(|c: char| c.is_whitespace() || c == ',' || c == '[' || c == ']')
@@ -1218,8 +1219,8 @@ fn flags_help_hides_rejected_globals_and_lists_output_file() {
             out.stdout
         );
         assert!(
-            !out.stdout.contains("--fail-on-issues"),
-            "{args:?} must hide --fail-on-issues:\n{}",
+            !out.stdout.contains("--fail-on-findings"),
+            "{args:?} must hide --fail-on-findings:\n{}",
             out.stdout
         );
     }
@@ -1231,7 +1232,7 @@ fn flags_help_hides_rejected_globals_and_lists_output_file() {
     assert_eq!(envelope["exit_code"], 0);
     let msg = envelope["message"].as_str().expect("message string");
     assert!(msg.contains("--output-file"), "JSON help:\n{msg}");
-    assert!(!msg.contains("--fail-on-issues"), "JSON help:\n{msg}");
+    assert!(!msg.contains("--fail-on-findings"), "JSON help:\n{msg}");
 
     for args in [
         &["similar-code", "help", "status"][..],

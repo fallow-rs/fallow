@@ -1,4 +1,4 @@
-//! Deep-dive helpers for the `fallow dupes --trace` inspector: a stable
+//! Deep-dive helpers for the `fallow duplication --trace` inspector: a stable
 //! content fingerprint that addresses a clone group across runs, a group-level
 //! refactoring suggestion, and a best-effort "dominant identifier" name for the
 //! extracted function.
@@ -12,7 +12,7 @@ use std::path::Path;
 
 use fallow_config::DetectionMode;
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use super::tokenize::{
@@ -62,9 +62,7 @@ impl CloneFingerprintKey {
 
 /// Report-scoped clone fingerprint assignment.
 ///
-/// Most reports retain the short `dup:<8hex>` handle. If two report entries
-/// collide on those low 32 bits, only the colliding entries widen to
-/// `dup:<16hex>`. If a full 64-bit collision ever occurs inside one report,
+/// Each handle has 16 hex digits. When a full hash occurs more than once,
 /// every entry in that collision bucket receives a deterministic `-rN` suffix.
 /// Legacy `-N` suffixes deliberately do not resolve, since their assignment
 /// depended on the absolute checkout path and could address a different group.
@@ -84,7 +82,7 @@ impl CloneFingerprintSet {
     /// Assign collision-free fingerprints for the report's clone groups and
     /// return the assigned handle for each input group in order.
     #[must_use]
-    pub fn from_groups_with_ordered(groups: &[CloneGroup]) -> (Self, Vec<String>) {
+    pub(crate) fn from_groups_with_ordered(groups: &[CloneGroup]) -> (Self, Vec<String>) {
         let entries: Vec<_> = groups
             .par_iter()
             .map(|group| {
@@ -101,7 +99,7 @@ impl CloneFingerprintSet {
     /// Assign collision-free fingerprints for borrowed clone groups, with the
     /// same result as [`Self::from_groups`] for the same groups.
     #[must_use]
-    pub fn from_group_refs(groups: &[&CloneGroup]) -> Self {
+    pub(crate) fn from_group_refs(groups: &[&CloneGroup]) -> Self {
         let entries: Vec<_> = groups
             .par_iter()
             .map(|group| {
@@ -124,7 +122,7 @@ impl CloneFingerprintSet {
             .unwrap_or_else(|| clone_fingerprint(&group.instances))
     }
 
-    /// Return the config key used by `duplicates.ignoredClones` for a group.
+    /// Return the config key used by `duplication.ignoredClones` for a group.
     #[must_use]
     pub fn ignored_clone_key_for_group(&self, group: &CloneGroup) -> String {
         format!(
@@ -134,22 +132,9 @@ impl CloneFingerprintSet {
         )
     }
 
-    /// Return the full `dup:<16hex>:<count>` key of a group whose assigned
-    /// key `assigned` is the short form. `None` when the assigned key is
-    /// already full, as after a collision of the low 32 bits.
-    ///
-    /// v4 and `fallow migrate v4` write the full key of every group.
-    #[must_use]
-    pub(crate) fn full_ignored_clone_key(group: &CloneGroup, assigned: &str) -> Option<String> {
-        let hash = hash_instances(&group.instances);
-        let count = group.instances.len();
-        let short = format!("{}:{count}", fingerprint_for_hash(hash));
-        (assigned == short).then(|| format!("{FINGERPRINT_PREFIX}{hash:016x}:{count}"))
-    }
-
     /// Return the assigned fingerprint for clone-group parts.
     #[must_use]
-    pub fn fingerprint_for_parts(
+    pub(crate) fn fingerprint_for_parts(
         &self,
         instances: &[CloneInstance],
         token_count: usize,
@@ -168,7 +153,7 @@ impl CloneFingerprintSet {
     /// absent from the lookup table, so callers get `None` instead of the first
     /// matching group.
     #[must_use]
-    pub fn find_group<'a>(
+    pub(crate) fn find_group<'a>(
         &self,
         groups: &'a [CloneGroup],
         fingerprint: &str,
@@ -191,12 +176,9 @@ impl CloneFingerprintSet {
     fn from_hashed_entries_ordered(
         entries: &[(&CloneGroup, u64, CloneFingerprintKey)],
     ) -> (Self, Vec<String>) {
-        let mut short_counts: FxHashMap<u32, usize> =
-            FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
         let mut full_counts: FxHashMap<u64, usize> =
             FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
         for (_, hash, _) in entries {
-            *short_counts.entry(*hash as u32).or_insert(0) += 1;
             *full_counts.entry(*hash).or_insert(0) += 1;
         }
 
@@ -228,35 +210,23 @@ impl CloneFingerprintSet {
         );
 
         let mut full_ordinals: FxHashMap<u64, usize> = FxHashMap::default();
-        let mut ambiguous_short_handles: FxHashSet<String> = FxHashSet::default();
         let mut by_key =
             FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
         let mut key_by_fingerprint =
             FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
 
         for (_, key, hash, _) in &sorted_entries {
-            let short = *hash as u32;
-            let short_handle = format!("{FINGERPRINT_PREFIX}{short:08x}");
-            let fingerprint = if short_counts.get(&short).copied().unwrap_or(0) == 1 {
-                short_handle
+            let full_handle = fingerprint_for_hash(*hash);
+            let fingerprint = if full_counts.get(hash).copied().unwrap_or(0) == 1 {
+                full_handle
             } else {
-                ambiguous_short_handles.insert(short_handle);
-                let full_handle = format!("{FINGERPRINT_PREFIX}{hash:016x}");
-                if full_counts.get(hash).copied().unwrap_or(0) == 1 {
-                    full_handle
-                } else {
-                    let ordinal = full_ordinals.entry(*hash).or_insert(0);
-                    *ordinal += 1;
-                    format!("{full_handle}-r{ordinal}")
-                }
+                let ordinal = full_ordinals.entry(*hash).or_insert(0);
+                *ordinal += 1;
+                format!("{full_handle}-r{ordinal}")
             };
 
             key_by_fingerprint.insert(fingerprint.clone(), key.clone());
             by_key.insert(key.clone(), fingerprint);
-        }
-
-        for handle in ambiguous_short_handles {
-            key_by_fingerprint.remove(&handle);
         }
 
         let mut ordered = vec![String::new(); entries.len()];
@@ -276,7 +246,7 @@ impl CloneFingerprintSet {
     }
 }
 
-/// Compute a mode-independent normalized short content fingerprint for a clone
+/// Compute a mode-independent normalized content fingerprint for a clone
 /// group from all distinct instance token sequences.
 ///
 /// Whitespace, comments, and line endings are absent from the normalized token
@@ -285,13 +255,11 @@ impl CloneFingerprintSet {
 /// changes the group identity. Instance count is deliberately excluded and is
 /// appended separately by [`CloneFingerprintSet::ignored_clone_key_for_group`].
 ///
-/// Use [`CloneFingerprintSet`] for user-facing report output, since it widens
-/// only the rare colliding handles while preserving this short form for the
-/// common case.
+/// Use the report fingerprint set to distinguish full hash collisions.
 ///
 /// Hashes the empty string for an empty group (never produced by the detector,
 /// which guarantees `>= 2` instances), so the result is still a well-formed
-/// `dup:<8hex>` handle.
+/// `dup:<16hex>` handle.
 #[must_use]
 pub fn clone_fingerprint(instances: &[CloneInstance]) -> String {
     fingerprint_for_hash(hash_instances(instances))
@@ -365,7 +333,7 @@ fn update_hash_bytes(hasher: &mut Xxh3, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-pub fn hash_instances(instances: &[CloneInstance]) -> u64 {
+fn hash_instances(instances: &[CloneInstance]) -> u64 {
     let mut sequences = distinct_fragment_inputs(instances)
         .into_iter()
         .map(|(kind, fragment)| normalized_fragment_sequence(kind.path(), fragment))
@@ -401,7 +369,7 @@ fn normalized_fragment_sequence(path: &Path, fragment: &str) -> Vec<u64> {
         // sequence and the baseline matches groups by report order.
         tokens = super::tokenize::tokenize_unparsed_fragment(fragment);
     }
-    super::normalize::normalize_and_hash(&tokens, DetectionMode::Strict)
+    super::normalize::normalize_and_hash(&tokens, DetectionMode::Exact)
         .into_iter()
         .map(|token| token.hash)
         .collect()
@@ -441,7 +409,7 @@ pub fn is_unparsed_collision_key(key: &str) -> bool {
 }
 
 fn fingerprint_for_hash(hash: u64) -> String {
-    format!("{FINGERPRINT_PREFIX}{:08x}", hash as u32)
+    format!("{FINGERPRINT_PREFIX}{hash:016x}")
 }
 
 /// Build a per-group `ExtractFunction` refactoring suggestion.
@@ -482,39 +450,55 @@ pub fn dominant_identifier(group: &CloneGroup) -> Option<String> {
         *counts.entry(word).or_insert(0) += 1;
     }
 
-    let mut candidates: Vec<_> = counts
-        .into_iter()
-        .map(|(word, count)| IdentifierCandidate {
+    let mut best: Option<IdentifierCandidate<'_>> = None;
+    let mut runner_up: Option<IdentifierCandidate<'_>> = None;
+    for (word, count) in counts {
+        let candidate = IdentifierCandidate {
             word,
             count,
             score: identifier_score(word, count),
-        })
-        .collect();
-    candidates.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then_with(|| b.count.cmp(&a.count))
-            .then_with(|| a.word.cmp(b.word))
-    });
+        };
+        if best
+            .as_ref()
+            .is_none_or(|cur| candidate_ranks_ahead(&candidate, cur))
+        {
+            runner_up = best.replace(candidate);
+        } else if runner_up
+            .as_ref()
+            .is_none_or(|cur| candidate_ranks_ahead(&candidate, cur))
+        {
+            runner_up = Some(candidate);
+        }
+    }
 
-    let best = candidates.first()?;
+    let best = best?;
     if best.count < 2 {
         return None;
     }
 
-    let runner_up = candidates.get(1);
-    if runner_up.is_some_and(|next| best.score.saturating_sub(next.score) < 2) {
+    if runner_up
+        .as_ref()
+        .is_some_and(|next| best.score.saturating_sub(next.score) < 2)
+    {
         return None;
     }
 
     if is_plain_single_token(best.word) {
-        let next_count = runner_up.map_or(0, |candidate| candidate.count);
+        let next_count = runner_up.as_ref().map_or(0, |candidate| candidate.count);
         if best.count < 3 || best.count < next_count + 2 {
             return None;
         }
     }
 
     Some(best.word.to_string())
+}
+
+fn candidate_ranks_ahead(a: &IdentifierCandidate<'_>, b: &IdentifierCandidate<'_>) -> bool {
+    b.score
+        .cmp(&a.score)
+        .then_with(|| b.count.cmp(&a.count))
+        .then_with(|| a.word.cmp(b.word))
+        .is_lt()
 }
 
 #[derive(Debug)]
@@ -737,7 +721,7 @@ mod tests {
             token_count: 40,
             line_count,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }
     }
 
@@ -763,7 +747,7 @@ mod tests {
     }
 
     /// Groups with unique code, plus pairs with the same code in other files,
-    /// so the set holds both short handles and full-hash `-rN` handles.
+    /// so the set holds both plain handles and `-rN` handles.
     fn many_groups(root: &Path) -> Vec<CloneGroup> {
         let mut groups: Vec<CloneGroup> = (0..1500)
             .map(|index| {
@@ -993,8 +977,6 @@ mod tests {
         super::super::apply_ignored_clones_filter(&mut relocated, std::slice::from_ref(&legacy));
         assert_eq!(relocated.clone_groups.len(), original.clone_groups.len());
         partial_baseline.normalized_clone_fingerprints = vec![legacy];
-        // Populated old raw/location fields must not turn a normalized-key miss
-        // into an ambiguous fallback suppression.
         let filtered = filter_new_clone_groups(relocated, &partial_baseline, root);
         assert_eq!(filtered.clone_groups.len(), original.clone_groups.len());
     }
@@ -1006,7 +988,7 @@ mod tests {
         let fp2 = clone_fingerprint(&g.instances);
         assert_eq!(fp1, fp2);
         assert!(fp1.starts_with("dup:"));
-        assert_eq!(fp1.len(), "dup:".len() + 8);
+        assert_eq!(fp1.len(), "dup:".len() + 16);
     }
 
     #[test]
@@ -1134,7 +1116,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_set_widens_only_colliding_short_handles() {
+    fn fingerprint_set_always_uses_the_full_hash() {
         let a = group(&["alpha()"], 2);
         let b = group(&["beta()"], 2);
         let c = group(&["gamma()"], 2);
@@ -1154,7 +1136,10 @@ mod tests {
             fingerprints.fingerprint_for_group(&b),
             "dup:0000000212345678"
         );
-        assert_eq!(fingerprints.fingerprint_for_group(&c), "dup:87654321");
+        assert_eq!(
+            fingerprints.fingerprint_for_group(&c),
+            "dup:0000000387654321"
+        );
         assert!(
             fingerprints
                 .find_group(&[a.clone(), b.clone(), c.clone()], "dup:12345678")

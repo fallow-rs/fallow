@@ -1,10 +1,10 @@
-//! CodeClimate issues for catalog entries, catalog references and dependency
+//! CodeClimate findings for catalog entries, catalog references and dependency
 //! overrides.
 
 use super::*;
 
-pub(super) fn push_unresolved_catalog_reference_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_unresolved_catalog_reference_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnresolvedCatalogReferenceFinding],
     root: &Path,
     severity: Severity,
@@ -49,11 +49,11 @@ pub(super) fn push_unresolved_catalog_reference_issues(
                 finding.available_in_catalogs.join(", ")
             );
         }
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unresolved-catalog-reference",
                 description: &description,
                 severity: level,
@@ -66,8 +66,8 @@ pub(super) fn push_unresolved_catalog_reference_issues(
     }
 }
 
-pub(super) fn push_misconfigured_dependency_override_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_misconfigured_dependency_override_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::MisconfiguredDependencyOverrideFinding],
     root: &Path,
     severity: Severity,
@@ -95,11 +95,11 @@ pub(super) fn push_misconfigured_dependency_override_issues(
             finding.raw_value,
             finding.reason.describe(),
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/misconfigured-dependency-override",
                 description: &description,
                 severity: level,
@@ -112,8 +112,8 @@ pub(super) fn push_misconfigured_dependency_override_issues(
     }
 }
 
-pub(super) fn push_unused_catalog_entry_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_unused_catalog_entry_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     entries: &[fallow_types::output_dead_code::UnusedCatalogEntryFinding],
     root: &Path,
     severity: Severity,
@@ -146,11 +146,11 @@ pub(super) fn push_unused_catalog_entry_issues(
                 entry.entry_name, entry.catalog_name
             )
         };
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-catalog-entry",
                 description: &description,
                 severity: level,
@@ -163,8 +163,8 @@ pub(super) fn push_unused_catalog_entry_issues(
     }
 }
 
-pub(super) fn push_empty_catalog_group_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_empty_catalog_group_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     groups: &[fallow_types::output_dead_code::EmptyCatalogGroupFinding],
     root: &Path,
     severity: Severity,
@@ -185,11 +185,11 @@ pub(super) fn push_empty_catalog_group_issues(
             &line_str,
             &group.catalog_name,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/empty-catalog-group",
                 description: &format!("Catalog group '{}' has no entries", group.catalog_name),
                 severity: level,
@@ -202,8 +202,8 @@ pub(super) fn push_empty_catalog_group_issues(
     }
 }
 
-pub(super) fn push_unused_dependency_override_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_unused_dependency_override_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedDependencyOverrideFinding],
     root: &Path,
     severity: Severity,
@@ -233,11 +233,11 @@ pub(super) fn push_unused_dependency_override_issues(
             use std::fmt::Write as _;
             let _ = write!(description, " ({hint})");
         }
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-dependency-override",
                 description: &description,
                 severity: level,

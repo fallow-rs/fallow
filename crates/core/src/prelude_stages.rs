@@ -26,6 +26,7 @@ pub fn prepare_dead_code_backend_prelude(
     config: &ResolvedConfig,
     discovery: AnalysisDiscovery,
 ) -> Result<DeadCodeBackendPrelude<'_>, FallowError> {
+    let canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
     let progress = new_analysis_progress(config);
     let pipeline_start = Instant::now();
     let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
@@ -48,6 +49,7 @@ pub fn prepare_dead_code_backend_prelude(
         plugin_result,
         plugins_ms,
         scripts_ms,
+        _canonical_dir_pass: canonical_dir_pass,
     })
 }
 
@@ -67,6 +69,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
     discovery: AnalysisDiscovery,
     run_beside: &RunBeside<'_>,
 ) -> Result<DeadCodeBackendPrelude<'a>, FallowError> {
+    let canonical_dir_pass = fallow_io::canonical_cache::join_canonical_dir_pass();
     let progress = new_analysis_progress(config);
     let pipeline_start = Instant::now();
     let workspace_pkgs = load_workspace_packages(&discovery.workspaces);
@@ -91,7 +94,8 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         workspace_pkgs: &workspace_pkgs,
         config_candidates: &discovery.config_candidates,
     };
-    let _listings = crate::discover::project_read::ListingScope::open();
+    let _listings = crate::discover::project_read::ListingScope::enter();
+    let _bins = crate::scripts::BinScanGuard::default();
     let mut scripts = None;
     let mut plugins = None;
     run_beside(
@@ -113,6 +117,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
         plugin_result,
         plugins_ms,
         scripts_ms,
+        _canonical_dir_pass: canonical_dir_pass,
     })
 }
 
@@ -121,7 +126,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
 pub fn run_plugins_and_scripts_staged(
     input: &PluginScriptInput<'_>,
 ) -> Result<(plugins::AggregatedPluginResult, f64, f64), FallowError> {
-    let _listings = crate::discover::project_read::ListingScope::open();
+    let _listings = crate::discover::project_read::ListingScope::enter();
     let (mut plugin_result, plugins_ms) = run_plugin_stage_in_scope(input)?;
     let t = Instant::now();
     analyze_all_scripts(

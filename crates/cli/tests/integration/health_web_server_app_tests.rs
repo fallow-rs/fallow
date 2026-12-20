@@ -5,7 +5,7 @@ use std::path::Path;
 
 use tempfile::tempdir;
 
-use super::common::{copy_fixture_tree, fixture_path, parse_json, run_fallow_in_root};
+use super::common::{copy_fixture_tree, fixture_path, run_fallow_in_root};
 
 const FIXTURE: &str = "issue-5270-playwright-webserver-app";
 
@@ -16,7 +16,7 @@ fn coverage_gaps(root: &Path) -> (Vec<String>, Vec<String>) {
         root,
         &["--coverage-gaps", "--format", "json", "--quiet"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = &json["coverage_gaps"];
     let path_of = |item: &serde_json::Value| {
         item["path"]
@@ -44,7 +44,7 @@ fn coverage_gaps(root: &Path) -> (Vec<String>, Vec<String>) {
 
 fn unused_files(root: &Path) -> Vec<String> {
     let output = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     json["unused_files"]
         .as_array()
         .expect("unused_files is an array")

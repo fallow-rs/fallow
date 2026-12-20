@@ -1,10 +1,9 @@
 //! The machine-readable verdict of every gate a run evaluated.
 //!
 //! One shape for every command that can fail a build, so a consumer reads the
-//! same members whether the envelope came from `dead-code`, `dupes`, `health`,
+//! same members whether the envelope came from `dead-code`, `duplication`, `health`,
 //! `audit` or `security`. Carried as `gate_outcomes` at the envelope root. The
-//! CLI always emits it with the command's default exit rule, except on `dupes`,
-//! which has no default rule.
+//! CLI always emits it with the default exit rule of each active section.
 //!
 //! Every entry is a projection of the rule that decides the exit code, computed
 //! once and then read by the exit path, so nothing here restates a rule that
@@ -36,6 +35,7 @@
 //! so the emitter cannot drift, and a gate added later is an additive optional
 //! key that bumps no `schema_version`.
 
+use crate::exit_code::status_of;
 use serde::Serialize;
 
 pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStatus};
@@ -47,19 +47,15 @@ pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStat
 /// goes missing. Serialized as kebab-case and published as an open set: a name
 /// that a consumer does not recognize means "some gate", not an error.
 ///
-/// The default exit rule of a command is always in `gate_outcomes`, also when
-/// no flag armed a gate: `error-severity-findings` on `dead-code`, `check` and
-/// the combined run (with `health-findings` when the combined run analyzed
-/// health), `health-findings` on `health`, `security-advisory` on `security`
-/// and `audit-verdict` on `audit`. `dupes` has no default exit rule, so a
-/// `dupes` run that armed no gate carries no object and always exits 0. The
-/// typed programmatic API runs no CLI gate and leaves the object absent.
+/// Each analysis includes its default verdict. The duplication section
+/// reports `duplication-findings`, even when the rule is off or excluded.
+/// The bare run includes the verdict of each section it ran.
 ///
-/// A gate reports `skipped` when it stands down: a change-scoped baseline
-/// comparison, `health --report-only`, a security advisory that a
-/// configured `--gate` shadows, or an `audit-verdict` in a shallow clone
-/// whose auto-detected base is HEAD itself. That audit compared no file and
-/// still exits 0. `type-aware-fallback` is always `skipped`.
+/// A change-scoped baseline check or a security advisory that a configured
+/// `--gate` shadows can report `skipped`. A shallow clone with no base
+/// reports a skipped audit verdict and exits 2. `type-aware-fallback`
+/// is always `skipped`. `--report-only` keeps each computed verdict
+/// and sets `enforced` to false.
 /// Only `audit-verdict` reports `warn`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -67,13 +63,13 @@ pub use fallow_report_protocol::{GateFile, GateFileReason, GateOutcome, GateStat
 pub enum GateName {
     /// The CLI's own severity rule: any finding whose effective severity is
     /// `error` fails the run. This is NOT a count threshold, and
-    /// `--fail-on-issues` only promotes warn-tier rules into it, so a project
+    /// `--fail-on-findings` only promotes warn-tier rules into it, so a project
     /// with a rule set to `warn` can report findings and still exit 0.
     /// `observed` is the number of findings at `error` severity and
     /// `threshold_label` is `error`.
     ErrorSeverityFindings,
-    /// `--fail-on-regression`: issue counts grew past `--tolerance` compared
-    /// with the regression baseline. `threshold` is the allowance in issues.
+    /// `--fail-on-regression`: finding counts grew past `--tolerance` compared
+    /// with the regression baseline. `threshold` is the allowance in findings.
     /// `threshold_label` is the tolerance as the user wrote it (`"50%"` or
     /// `"5"`), because the grouped envelope carries no `regression` object.
     Regression,
@@ -87,9 +83,9 @@ pub enum GateName {
     /// `--threshold`: duplication exceeded the configured percentage.
     /// `observed` is the duplication percentage.
     DuplicationThreshold,
-    /// `--fail-on-issues` or `--ci` on `dupes` and on the bare run: at least
-    /// one clone group remains after the baseline and suppression filters.
-    /// `observed` is the number of clone groups and `threshold` is zero.
+    /// The number of clone groups at error severity after baseline and
+    /// suppression filters. The threshold is zero. When the rule is off
+    /// or excluded, this gate and the percentage gate are skipped.
     DuplicationFindings,
     /// `--min-score`: the health score fell below the configured minimum.
     /// `observed` is the health score.
@@ -99,11 +95,10 @@ pub enum GateName {
     /// `observed` is the number of findings at or above the floor, and
     /// `threshold_label` is the floor (`moderate`, `high` or `critical`).
     HealthMinSeverity,
-    /// The health findings gate with no severity floor: a complexity finding
-    /// whose `complexity-*` rule is `error` fails the run. `observed` is the
-    /// number of these findings and `threshold_label` is `error`. Inert when
-    /// `--min-score` is set alone, which is what "complexity findings become
-    /// informational" means.
+    /// The health findings gate with no severity floor: a complexity or
+    /// styling finding whose rule resolves to `error` fails the run.
+    /// `observed` is the number of blocking findings and `threshold_label` is
+    /// `error`.
     HealthFindings,
     /// The coverage-gap gate, configured through `rules.coverage-gaps`.
     HealthCoverageGaps,
@@ -136,7 +131,7 @@ pub enum GateName {
     /// under `typeAware.require: best-effort`, and no sidecar was found. The
     /// run reports the findings that the pass can disprove (`unused-export`,
     /// `unused-type`, `unused-class-member`, `private-type-leak`) at `warn`,
-    /// also under `--fail-on-issues`, so they do not fail
+    /// also under `--fail-on-findings`, so they do not fail
     /// `error-severity-findings`. Always `status: skipped`
     /// and `enforced: false`. Absent when the sidecar ran, also when it
     /// failed or timed out: those runs keep the configured severities.
@@ -150,6 +145,8 @@ pub enum GateName {
     /// The gate is never armed by default, because
     /// the parser also rejects valid syntax that is newer than the parser.
     ParseError,
+    /// A CI analysis found no source files in its input.
+    EmptyAnalysis,
     /// `fallow mutation --min-score` or `mutation.minScore`. `observed` is the
     /// score in percent, and `threshold` is the minimum. `skipped` when no
     /// mutant was counted. Absent on a recheck, because the score of a
@@ -183,6 +180,15 @@ pub enum GateName {
 }
 
 impl GateName {
+    /// Exit status of an enforced failure.
+    #[must_use]
+    pub const fn failure_code(self) -> u8 {
+        match self {
+            Self::Security => crate::exit_code::SECURITY_GATE_EXIT_CODE,
+            _ => crate::exit_code::EXIT_GATE_FAILED,
+        }
+    }
+
     /// Every gate name this build can emit, in declaration order.
     ///
     /// Exists so a surface that has to cover the set exhaustively, such as the
@@ -190,7 +196,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -209,6 +215,7 @@ impl GateName {
         Self::TypeAwareRequire,
         Self::TypeAwareFallback,
         Self::ParseError,
+        Self::EmptyAnalysis,
         Self::MutationMinScore,
         Self::MutationMinCoverage,
         Self::GuardrailWeakening,
@@ -238,12 +245,72 @@ impl GateName {
             Self::TypeAwareRequire => "type-aware-require",
             Self::TypeAwareFallback => "type-aware-fallback",
             Self::ParseError => "parse-error",
+            Self::EmptyAnalysis => "empty-analysis",
             Self::MutationMinScore => "mutation-min-score",
             Self::MutationMinCoverage => "mutation-min-coverage",
             Self::GuardrailWeakening => "guardrail-weakening",
             Self::StaleThresholdOverride => "stale-threshold-override",
         }
     }
+}
+
+/// The number of stale `code-duplication` markers at `error` severity.
+#[must_use]
+pub fn error_severity_count(stale_markers: &[fallow_types::results::StaleSuppression]) -> usize {
+    stale_markers
+        .iter()
+        .filter(|finding| {
+            finding.effective_severity
+                == Some(fallow_types::output_dead_code::EffectiveSeverity::Error)
+        })
+        .count()
+}
+
+/// All formats use the count of errors after any warning promotion.
+#[must_use]
+pub fn error_severity_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
+    error_count_outcome(error_findings, enforced)
+}
+
+/// A gate that fails on any finding at `error` severity, with the number of
+/// these findings as `observed`.
+fn error_count_outcome(error_findings: usize, enforced: bool) -> GateOutcome {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a finding count never approaches the f64 integer limit"
+    )]
+    let observed = error_findings as f64;
+    GateOutcome::counted(status_of(error_findings > 0), enforced, observed, "error")
+}
+
+/// The default exit rule of `health`: a complexity finding whose
+/// `complexity-*` rule is `error` fails the run.
+/// Also the verdict of the health section of the combined run.
+///
+/// `observed` is the number of findings at `error` severity, so a reader of
+/// the envelope sees how many findings fail the run.
+#[must_use]
+pub fn health_findings_outcome(blocking: usize, enforced: bool) -> GateOutcome {
+    error_count_outcome(blocking, enforced)
+}
+
+/// The duplication threshold gate, `None` when no threshold was configured.
+#[must_use]
+pub fn duplication_threshold_outcome(
+    threshold: Option<f64>,
+    duplication_percentage: f64,
+    enforced: bool,
+) -> Option<GateOutcome> {
+    let threshold = threshold?;
+    Some(GateOutcome::measured(
+        status_of(duplication_percentage > threshold),
+        // Arming, not the verdict: `enforced` answers "would a failure here
+        // fail the run", so a passing threshold gate on a command that exits
+        // on it still reports true, exactly as the stale-baseline gate does.
+        enforced,
+        duplication_percentage,
+        threshold,
+    ))
 }
 
 /// The verdict of every gate a run evaluated, keyed by [`GateName`].

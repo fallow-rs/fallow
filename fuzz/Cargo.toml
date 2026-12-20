@@ -15,7 +15,9 @@ libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 fallow-config = { path = "../crates/config" }
 fallow-core = { path = "../crates/core" }
-fallow-engine = { path = "../crates/engine" }
+# The targets use only `codeowners` and `thread_pool`. The other features of
+# the engine make the sanitizer build larger.
+fallow-engine = { path = "../crates/engine", default-features = false, features = ["analysis"] }
 fallow-extract = { path = "../crates/extract" }
 fallow-types = { path = "../crates/types" }
 bitcode = "0.6"

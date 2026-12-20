@@ -248,33 +248,21 @@ fn new_callee(path: &str, span_start: u32) -> CalleeUse {
 }
 
 fn export(name: ExportName, is_type_only: bool, span_start: u32) -> ExportInfo {
-    ExportInfo {
+    ExportInfo::new(
         name,
-        local_name: None,
         is_type_only,
-        is_side_effect_used: false,
-        visibility: VisibilityTag::None,
-        expected_unused_reason: None,
-        span: oxc_span::Span::new(span_start, span_start + 1),
-        members: Vec::new(),
-        super_class: None,
-        deprecated: false,
-        deprecated_reason: None,
-    }
+        oxc_span::Span::new(span_start, span_start + 1),
+    )
 }
 
 fn import(source: &str, imported: ImportedName, local: &str, is_type_only: bool) -> ImportInfo {
-    ImportInfo {
-        source: source.to_string(),
-        imported_name: imported,
-        local_name: local.to_string(),
-        is_type_only,
-        is_type_only_star: false,
-        from_style: false,
-        span: oxc_span::Span::new(0, 10),
-        source_span: oxc_span::Span::new(0, 10),
-        statement_span: oxc_span::Span::default(),
-    }
+    ImportInfo::new(source.to_string(), imported, local.to_string())
+        .with_spans(
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::default(),
+        )
+        .with_type_only(is_type_only)
 }
 
 fn require_call(source: &str, local: Option<&str>, destructured: &[&str]) -> RequireCallInfo {
@@ -1312,10 +1300,10 @@ fn allow_names_consumes_a_suppression_only_on_a_reported_site() {
             )],
         );
         m.suppressions
-            .push(fallow_types::suppress::Suppression::issue(
+            .push(fallow_types::suppress::Suppression::finding(
                 1,
                 1,
-                crate::suppress::IssueKind::PolicyViolation,
+                crate::suppress::Rule::PolicyViolation,
             ));
         let modules = vec![m];
         let suppressions = SuppressionContext::new(&modules);
@@ -1357,7 +1345,7 @@ fn policy_finding_explains_the_list_only_for_a_rule_with_a_list() {
             },
             &config,
         );
-        let fallow_types::output::IssueAction::Fix(fix) = &finding.actions[0] else {
+        let fallow_types::output::FindingAction::Fix(fix) = &finding.actions[0] else {
             panic!("first action is the fix");
         };
         fix.note.clone().expect("fix has a note")
@@ -1560,10 +1548,10 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
     let mut line_module = module(0, vec![callee("console.log", 25)], Vec::new());
     line_module
         .suppressions
-        .push(fallow_types::suppress::Suppression::issue(
+        .push(fallow_types::suppress::Suppression::finding(
             3,
             2,
-            crate::suppress::IssueKind::PolicyViolation,
+            crate::suppress::Rule::PolicyViolation,
         ));
     line_module.line_offsets = vec![0, 10, 20, 30].into();
 
@@ -1571,10 +1559,10 @@ fn line_and_file_suppressions_are_honored_and_consumed() {
     let mut file_module = module(1, vec![callee("console.log", 0)], Vec::new());
     file_module
         .suppressions
-        .push(fallow_types::suppress::Suppression::issue(
+        .push(fallow_types::suppress::Suppression::finding(
             0,
             1,
-            crate::suppress::IssueKind::PolicyViolation,
+            crate::suppress::Rule::PolicyViolation,
         ));
 
     let modules = vec![line_module, file_module];
@@ -1692,7 +1680,7 @@ fn stale_scoped_policy_suppression_preserves_full_token() {
     assert!(matches!(
         &stale[0].origin,
         SuppressionOrigin::Comment {
-            issue_kind: Some(token),
+            finding_kind: Some(token),
             is_file_level: true,
             kind_known: true,
             ..
@@ -1956,7 +1944,7 @@ fn banned_effect_matches_fs_promises_on_a_module_import() {
 }
 
 /// Issue #5164: a stale policy-rule marker gets no `next_line_kinds` hint,
-/// because an issue-kind marker does not suppress a policy finding and the
+/// because a finding-kind marker does not suppress a policy finding and the
 /// hint would give the wrong advice.
 #[test]
 fn stale_policy_marker_names_no_other_kind() {
@@ -1979,7 +1967,7 @@ fn stale_policy_marker_names_no_other_kind() {
     let modules = vec![line_module];
     let suppressions = SuppressionContext::new(&modules);
 
-    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::IssueKind::UnusedExport));
+    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::Rule::UnusedExport));
 
     let stale = suppressions.find_stale(&graph, &config);
     assert_eq!(stale.len(), 1, "the policy marker is stale: {stale:?}");
@@ -2001,20 +1989,16 @@ fn stale_marker_does_not_name_a_kind_that_is_off() {
     let mut line_module = module(0, Vec::new(), Vec::new());
     line_module
         .suppressions
-        .push(fallow_types::suppress::Suppression::issue(
+        .push(fallow_types::suppress::Suppression::finding(
             3,
             2,
-            crate::suppress::IssueKind::UnusedExport,
+            crate::suppress::Rule::UnusedExport,
         ));
     let modules = vec![line_module];
     let suppressions = SuppressionContext::new(&modules);
 
-    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::IssueKind::UnusedType));
-    assert!(!suppressions.is_suppressed(
-        FileId(0),
-        3,
-        crate::suppress::IssueKind::UnusedEnumMember
-    ));
+    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::Rule::UnusedType));
+    assert!(!suppressions.is_suppressed(FileId(0), 3, crate::suppress::Rule::UnusedEnumMember));
 
     let stale = suppressions.find_stale(&graph, &config);
     assert_eq!(stale.len(), 1, "the marker is stale: {stale:?}");

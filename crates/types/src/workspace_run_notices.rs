@@ -18,6 +18,14 @@ pub(super) fn run_notice_message(display: &str, kind: &WorkspaceDiagnosticKind) 
             "The config did not load ({error}), so this run uses the default config. Fix the \
              config file to use its settings."
         ),
+        WorkspaceDiagnosticKind::PluginFilesIgnored { files } => format!(
+            "No run with this config loads {}. List these files in `plugins` in the config to load them.",
+            files
+                .iter()
+                .map(|file| format!("{file:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         WorkspaceDiagnosticKind::ConfigFileShadowed { used, ignored } => format!(
             "Two fallow config files exist in one directory: this run loads '{used}' and \
              ignores '{display}' ({ignored}). Remove the file that you do not use."
@@ -96,15 +104,15 @@ mod tests {
     }
 
     #[test]
-    fn the_inert_dupes_baseline_message_names_the_key() {
+    fn the_inert_duplication_baseline_message_names_the_key() {
         assert_eq!(
             message(WorkspaceDiagnosticKind::InertFlag {
-                flag: "--dupes-baseline".to_owned(),
+                flag: "--duplication-baseline".to_owned(),
                 analysis: "duplication".to_owned(),
                 reason: "off-by-config".to_owned(),
-                key: Some("duplicates.enabled".to_owned()),
+                key: Some("duplication.enabled".to_owned()),
             }),
-            "--dupes-baseline has no effect: duplicates.enabled is false in the config, so the \
+            "--duplication-baseline has no effect: duplication.enabled is false in the config, so the \
              duplication analysis does not run."
         );
     }

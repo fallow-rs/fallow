@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     CACHE_DIR_ENV, CACHE_MAX_SIZE_ENV, PACKAGE_BASELINES_ENV, PRODUCTION_DEAD_CODE_ENV,
-    PRODUCTION_DUPES_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV, bool_env_value,
+    PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV, bool_env_value,
 };
 
 /// The number of variables in [`EnvVar::ALL`].
-const ENV_VAR_COUNT: usize = 17;
+const ENV_VAR_COUNT: usize = 18;
 
 /// An environment variable that changes a run decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,8 +25,10 @@ pub enum EnvVar {
     ProductionDeadCode,
     /// `FALLOW_PRODUCTION_HEALTH`.
     ProductionHealth,
-    /// `FALLOW_PRODUCTION_DUPES`.
-    ProductionDupes,
+    /// `FALLOW_PRODUCTION_DUPLICATION`.
+    ProductionDuplication,
+    /// A removed spelling. Its presence is an input error.
+    RemovedProductionDuplication,
     /// `FALLOW_MAX_FILE_SIZE`.
     MaxFileSize,
     /// `FALLOW_CACHE_DIR`.
@@ -61,7 +63,8 @@ impl EnvVar {
         Self::Production,
         Self::ProductionDeadCode,
         Self::ProductionHealth,
-        Self::ProductionDupes,
+        Self::ProductionDuplication,
+        Self::RemovedProductionDuplication,
         Self::MaxFileSize,
         Self::CacheDir,
         Self::CacheMaxSize,
@@ -84,7 +87,8 @@ impl EnvVar {
             Self::Production => PRODUCTION_ENV,
             Self::ProductionDeadCode => PRODUCTION_DEAD_CODE_ENV,
             Self::ProductionHealth => PRODUCTION_HEALTH_ENV,
-            Self::ProductionDupes => PRODUCTION_DUPES_ENV,
+            Self::ProductionDuplication => PRODUCTION_DUPLICATION_ENV,
+            Self::RemovedProductionDuplication => "FALLOW_PRODUCTION_DUPES",
             Self::MaxFileSize => "FALLOW_MAX_FILE_SIZE",
             Self::CacheDir => CACHE_DIR_ENV,
             Self::CacheMaxSize => CACHE_MAX_SIZE_ENV,
@@ -307,7 +311,7 @@ mod tests {
         );
         assert_eq!(env.bool(EnvVar::Production), EnvValue::Set(true));
         assert_eq!(env.bool(EnvVar::ProductionHealth), EnvValue::Invalid);
-        assert_eq!(env.bool(EnvVar::ProductionDupes), EnvValue::Unset);
+        assert_eq!(env.bool(EnvVar::ProductionDuplication), EnvValue::Unset);
     }
 
     #[test]

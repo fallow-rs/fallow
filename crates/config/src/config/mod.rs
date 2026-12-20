@@ -5,8 +5,7 @@ mod baselines_config;
 mod boundaries;
 mod config_regex;
 mod dependency_ignore;
-mod deprecations;
-mod duplicates_config;
+mod duplication_config;
 mod entry_effect;
 mod entry_span;
 mod finding_ignore;
@@ -18,29 +17,28 @@ mod ignore_list_effect;
 mod ignore_patterns;
 mod ignore_workspaces;
 mod keep_export_tags;
-mod legacy_glob;
 mod markup_extensions;
 mod mutation;
 mod outside_root;
 mod outside_values;
-mod path_base;
 #[cfg(all(test, unix))]
 pub use outside_root::test_tracked_link_probe;
 pub use outside_root::{OutsideKeys, TrackedLinkProbe, set_tracked_link_probe};
 pub use outside_values::{outside_value_error, outside_value_files};
 mod override_effect;
 mod parsing;
+mod path_base;
+pub use path_base::{ConfigPaths, config_path_base};
 mod plugin_entry_filter;
 mod production_excluded_zones;
 mod resolution;
 mod resolve;
-mod rule_keys;
+mod rule_groups;
 mod rules;
 mod run_plan;
 mod similar_code;
 mod type_aware;
 mod used_class_members;
-mod v4_names;
 mod workspace_settings;
 
 pub use approved_dependencies::ApprovedDependencyRule;
@@ -66,9 +64,9 @@ pub use boundaries::{
 pub(crate) use boundaries::{expand_boundary_preset, wildcard_placement_error};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
-pub use duplicates_config::{
-    DetectionMode, DuplicatesConfig, DuplicatesTestsConfig, NormalizationConfig,
-    ResolvedNormalization,
+pub use duplication_config::{
+    DetectionMode, DuplicationConfig, DuplicationTestsConfig, NormalizationConfig,
+    ResolvedNormalization, is_valid_ignored_clone_key, reject_legacy_clone_handle,
 };
 pub use entry_effect::EntryEffectRecord;
 pub use entry_span::ConfigEntrySpan;
@@ -93,10 +91,6 @@ pub use ignore_patterns::{IgnorePatternSet, UNLIFTABLE_IGNORE_SEGMENTS};
 pub(crate) use ignore_workspaces::collect_relative_strings;
 pub use ignore_workspaces::{BoundIgnoreWorkspacesSnapshot, IgnoreWorkspacesMatcher};
 pub use keep_export_tags::{KeepExportTag, KeepExportTags};
-pub use legacy_glob::{
-    LegacyGlobGroup, LegacyGlobNarrowing, find_legacy_glob_narrowings, has_single_segment_wildcard,
-    suggest_cross_directory_rewrite,
-};
 pub use markup_extensions::{
     DEFAULT_MARKUP_EXTENSIONS, resolve_markup_extensions, template_markup_extension,
 };
@@ -116,31 +110,26 @@ pub use resolution::{
     CompiledIgnoreDependencyOverrideRule, CompiledIgnoreExportRule, ConfigOverride,
     DEFAULT_IGNORE_PATTERNS, DEFAULT_MAX_FILE_SIZE_BYTES, DEFAULT_MAX_FILE_SIZE_MB,
     IgnoreCatalogReferenceRule, IgnoreDependencyOverrideRule, IgnoreExportRule,
-    PACKAGE_BASELINES_ENV, ResolvedConfig, ResolvedOverride, cache_config_hash,
-    cache_dir_from_env_value, cache_max_size_env_override, cache_max_size_from_env_value,
-    config_cache_dir, package_baselines_disabled_by_env_value, resolve_max_file_size_bytes,
+    PACKAGE_BASELINES_ENV, ResolvedConfig, ResolvedConfigFlags, ResolvedOverride,
+    cache_config_hash, cache_dir_from_env_value, cache_max_size_env_override,
+    cache_max_size_from_env_value, config_cache_dir, package_baselines_disabled_by_env_value,
+    resolve_max_file_size_bytes,
 };
 pub use resolve::ResolveConfig;
-pub use rule_keys::{
-    canonicalize_rule_keys, check_mixed_security_config, extract_security_codes,
-    partial_rules_from_value, rule_severity_key,
-};
+mod security_levels;
 pub use rules::{
     KNOWN_RULE_NAMES, PartialRulesConfig, RulesConfig, SEMANTIC_REFINABLE_KINDS,
     SYMBOL_USE_REFINABLE_KINDS, Severity, any_symbol_use_rule_active, closest_known_rule_name,
-    default_severity_for_kind, is_known_rule_name, is_opt_in_kind,
+    default_severity_for_kind, is_opt_in_kind, replacement_rule_code,
 };
 pub use run_plan::{
     AnalysisRequest, AnalysisSelection, ConfigKey, PlanSections, PlannedAnalysis, RunCommand,
     RunPlan, RunRequest, SkipReason, plan_run,
 };
+pub use security_levels::SecurityLevels;
 pub use similar_code::SimilarCodeConfig;
 pub use type_aware::{TypeAwareConfig, TypeAwareRequire};
 pub use used_class_members::{ScopedUsedClassMemberRule, UsedClassMemberRule};
-pub use v4_names::{
-    V4_KEY_NAMES, V4KeyName, accept_v4_duplication_mode, accept_v4_key_names, has_v4_key_names,
-    ignore_v4_settings,
-};
 pub use workspace_settings::ResolvedWorkspaceSettings;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -254,28 +243,28 @@ impl IgnoreExportsUsedInFileConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IgnoreExportsUsedInFileByKind {
-    /// Ignore locally used value exports for `unused-exports`. This leaves `test-only-exports` and `unused-types` unchanged.
+    /// Ignore locally used value exports for `unused-export`. This leaves `test-only-export` and `unused-type` unchanged.
     #[serde(default)]
     pub unused_exports: bool,
-    /// Ignore locally used exports for `test-only-exports`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-exports` to `warn` or `error` to enable the rule.
+    /// Ignore locally used exports for `test-only-export`. If omitted, only the `type` and `interface` settings apply to this rule. Set `rules.test-only-export` to `warn` or `error` to enable the rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_only_exports: Option<bool>,
-    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one issue type, setting either `type` or `interface` enables the same type-only suppression.
+    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Because fallow groups type aliases and interfaces under one rule, setting either `type` or `interface` enables the same type-only suppression.
     #[serde(default, rename = "type")]
     pub type_: bool,
-    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Fallow groups interfaces and type aliases under one issue type, so `interface` behaves identically to `type`: setting either key enables type-only same-file suppression.
+    /// If `true`, ignore type-only exports that are referenced in their own file (default: `false`). Fallow groups interfaces and type aliases under one rule, so `interface` behaves identically to `type`: setting either key enables type-only same-file suppression.
     #[serde(default)]
     pub interface: bool,
 }
 
-/// Options for the `unused-component-props` rule.
+/// Options for the `unused-component-prop` rule.
 ///
 /// Exempts component props whose local destructured binding name matches a regex, following the leading-underscore convention for intentionally unused props (for example in Svelte 5 `$props()` or React destructuring, matching TypeScript `noUnusedParameters` and ESLint `varsIgnorePattern` or `argsIgnorePattern`). Leave `ignorePattern` unset to keep default behavior.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct UnusedComponentPropsConfig {
-    /// Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-props`.
+    /// Regex matched against each declared prop's local destructured binding name (such as `_stage` in `let { stage: _stage } = $props()`), falling back to the public prop name if there is no alias. Matching props are treated as intentionally unused and are not reported by `unused-component-prop`.
     ///
     /// Matching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^_` to match a leading underscore. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -290,7 +279,7 @@ impl UnusedComponentPropsConfig {
     }
 }
 
-/// Options for the `circular-dependencies` rule.
+/// Options for the `circular-dependency` rule.
 ///
 /// By default, every runtime import edge participates in cycle detection and only type-only edges are skipped.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -351,7 +340,7 @@ impl CircularDependenciesConfig {
     }
 }
 
-/// Options for the `low-signal-tests` rule.
+/// Options for the `low-signal-test` rule.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -438,7 +427,7 @@ impl FallowConfig {
     }
 }
 
-/// Options for the `test-only-exports` rule.
+/// Options for the `test-only-export` rule.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -464,7 +453,7 @@ impl TestOnlyExportsConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct EffectConfig {
-    /// Report unused exported Effect schemas under `unused-types` instead of `unused-exports` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `"unused-types": "off"`.
+    /// Report unused exported Effect schemas under `unused-type` instead of `unused-export` (default: `false`). Because an Effect schema defines both a runtime value and a type (`typeof User.Type`), teams that keep exported types as contracts can hide unused schemas with `"unused-type": "off"`.
     ///
     /// Recognized schemas include classes extending a `Schema` class factory (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, `Schema.TaggedRequest`, `Schema.Error`, `Schema.Opaque`) and `const` bindings built from `Schema` constructors, members, or `pipe` chains (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand("Id"))`). Each `pipe` argument must be a `Schema` transform or an `HttpApiSchema` transform call such as `HttpApiSchema.status(201)`.
     ///
@@ -541,7 +530,10 @@ fn extends_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schem
 // root object and otherwise flag syntax the loader accepts. They are
 // annotations only: nothing in fallow reads them back.
 #[cfg_attr(feature = "schema", schemars(extend("allowComments" = true, "allowTrailingCommas" = true)))]
-#[cfg_attr(feature = "schema", schemars(transform = v4_names::root_schema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each field maps to a configuration key"
+)]
 pub struct FallowConfig {
     /// JSON Schema URL used by editors for autocomplete and validation in the config file. Has no effect on analysis, and fallow omits it when saving a config file.
     ///
@@ -619,7 +611,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub ignore_dependencies: Vec<String>,
 
-    /// Binary names or globs excluded from `unlisted-binaries` findings (default: `[]`). Use this for binaries provided by the operating system, CI image, or tools outside `node_modules` (for example, `["gnome-extensions", "tailscale"]`).
+    /// Binary names or globs excluded from `unlisted-binary` findings (default: `[]`). Use this for binaries provided by the operating system, CI image, or tools outside `node_modules` (for example, `["gnome-extensions", "tailscale"]`).
     ///
     /// Entries without glob characters match exact binary names; entries with `*`, `?`, `[`, or `{` match as globs, so `xcrun*` matches every binary starting with `xcrun`. Fallow already skips shell builtins and common OS tools such as `git`, `ssh-keygen`, `curl`, and `ffmpeg`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -641,7 +633,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub ignore_unresolved_imports: Vec<String>,
 
-    /// Per-file rules that exempt named exports from `unused-exports` and `duplicate-exports` findings for files matching a glob.
+    /// Per-file rules that exempt named exports from `unused-export` and `duplicate-export` findings for files matching a glob.
     ///
     /// Each entry has the form `{ file: <glob>, exports: [<name>, ...] }`, where `exports: ["*"]` exempts every export in matching files. Designed for component-library barrel files (such as shadcn, Radix, or bits-ui `index.ts`) that intentionally re-export the same short names across many files. `fallow fix` can add entries for duplicate exports. A single `*` matches within one path segment; use `**` to match across directories. An invalid `file` glob fails config load.
     #[serde(default)]
@@ -663,11 +655,11 @@ pub struct FallowConfig {
 
     /// Ignore exports used in their declaring file. The default is `false`. Set `true` for all export rules or choose individual rules and kinds. Export specifiers such as `export { foo }` and `export default foo` do not count as uses.
     ///
-    /// With `test-only-exports` enabled, `{ "testOnlyExports": true }` allows a locally used helper that tests import while `unused-exports` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.
+    /// With `test-only-export` enabled, `{ "testOnlyExports": true }` allows a locally used helper that tests import while `unused-export` still reports a locally used helper that no other file imports. Set `type` or `interface` to ignore locally used types.
     #[serde(default)]
     pub ignore_exports_used_in_file: IgnoreExportsUsedInFileConfig,
 
-    /// JSDoc visibility tags that exempt an export from `unused-exports`: `public` (also `@api public`), `internal`, `alpha`, and `beta`, with or without a leading `@`.
+    /// JSDoc visibility tags that exempt an export from `unused-export`: `public` (also `@api public`), `internal`, `alpha`, and `beta`, with or without a leading `@`.
     ///
     /// All four tags are enabled by default, so tagged exports are not reported as unused and count as public API for re-exports that forward them. Tags omitted from this list are checked like untagged exports: set `["public"]` if `@internal`, `@alpha`, and `@beta` mark internal code (such as `/** @internal Exported for tests. */`), or `[]` to check `@public` exports too. `@expected-unused` is always active and cannot be configured.
     #[serde(default)]
@@ -686,19 +678,22 @@ pub struct FallowConfig {
     #[serde(default)]
     pub used_class_members: Vec<UsedClassMemberRule>,
 
-    /// Configuration for code duplication detection (`fallow dupes`, bare `fallow`, `fallow audit`, and the health score).
+    /// Configuration for code duplication detection (`fallow duplication`, bare `fallow`, `fallow audit`, and the health score).
     ///
-    /// Key options include `enabled` (default `true`), `mode` (`strict`, `mild` default, `weak`, or `semantic`: `strict` and `mild` match under AST tokenization, `weak` ignores string literals, and `semantic` ignores all identifiers and literals for Type-2 clone groups), `near` (default `false`, adds bounded function-scoped near-miss detection), `minTokens` (`50`), `minLines` (`5`), `minOccurrences` (integer >= `2`; lower values fail config load), and `threshold` (maximum duplication percentage; the default `0` disables the gate rather than enforcing zero tolerance).
-    ///
-    /// Filtering and normalization options include `ignore` globs, `ignoredClones` (reviewed clone groups hidden until their code or instance count changes), `ignoreDefaults` (`true`, merges built-in ignores for generated output, tests, and mocks), `skipLocal` (report only the clone groups with instances in two or more directories), `ignoreSymlinks` (`false`, exclude symlinked paths and directories), `crossLanguage` (strip TypeScript type annotations to match `.ts` against `.js`), `ignoreImports` (`true`, strip ES imports, re-exports, and top-level static `require` bindings), and `normalization` (`ignoreIdentifiers`, `ignoreStringValues`, `ignoreNumericValues`, and `consistentIdentifiers` for one-to-one identifier mapping when `ignoreIdentifiers` is active).
+    /// The default mode matches exact AST tokens. Structural mode permits local
+    /// renames. Loose mode also normalizes API names and literals. The minimum
+    /// is 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do
+    /// not count toward the optional percentage threshold.
+    /// Generated output, symlinked paths, imports and test files are excluded by default.
+    /// Set duplication.tests.ignore to false to analyze test files.
     #[serde(default)]
-    pub duplicates: DuplicatesConfig,
+    pub duplication: DuplicationConfig,
 
     /// Configuration for the opt-in local `similar-code` workflow: `threshold` (default `0.80`, model-specific cosine similarity floor), `minLines` (default `3`), and extra `ignore` globs. Provider identity, setup, executables, endpoints, credentials, and consent cannot be configured in a project config file.
     #[serde(default)]
     pub similar_code: SimilarCodeConfig,
 
-    /// Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `dupes`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.
+    /// Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `dead-code`, `health`, or `duplication`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.
     #[serde(default, skip_serializing_if = "MutationConfig::is_default")]
     pub mutation: MutationConfig,
 
@@ -714,17 +709,17 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "TypeAwareConfig::is_default")]
     pub type_aware: TypeAwareConfig,
 
-    /// Per-issue-type severity settings keyed by kebab-case issue type: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-files": "error", "unused-exports": "warn", "private-type-leaks": "off" }`).
+    /// Use the report code for each severity setting: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ "unused-file": "error", "unused-export": "warn", "private-type-leak": "off" }`).
     ///
-    /// Most issue types default to `error`. Dev and optional dependency, component, store, inject, CSS, and catalog issue types default to `warn`. Opt-in issue types (such as `private-type-leaks`, `deprecated-exports-in-use`, `security-*`, `prop-drilling`, `thin-wrapper`, `duplicate-prop-shape`, `absent-component-props`, `constant-parameters`, `coverage-gaps`, `feature-flags`, `require-suppression-reason`, `diverged-clone-sibling`, and `added-dependency`) default to `off`. Singular aliases (such as `unused-file`) and the severity aliases `warning` and `none` are also accepted.
-    #[serde(default)]
+    /// Most rules default to `warn`. The rule descriptions give the defaults. Use only report codes such as `unused-file`. Set each member of a selection group separately.
+    #[serde(default, deserialize_with = "rules::deserialize_project_rules")]
     pub rules: RulesConfig,
 
     #[serde(
         default,
         skip_serializing_if = "UnusedComponentPropsConfig::is_default"
     )]
-    /// Options for the `unused-component-props` rule.
+    /// Options for the `unused-component-prop` rule.
     ///
     /// Sets `ignorePattern`, a regex matched against each declared prop's local destructured binding name (falling back to the public prop name if unaliased) to exempt intentionally unused props such as `{ "ignorePattern": "^_" }` for `_stage`. Matching is unanchored (substring, like JavaScript `RegExp.test`), so anchor with `^`. Invalid regexes fail config load. Applies to Vue, Svelte, Astro, React, and Preact props.
     pub unused_component_props: UnusedComponentPropsConfig,
@@ -733,7 +728,7 @@ pub struct FallowConfig {
         default,
         skip_serializing_if = "CircularDependenciesConfig::is_default"
     )]
-    /// Options for the `circular-dependencies` rule: `ignoreLazyImports` and `allow` (accepted cycles).
+    /// Options for the `circular-dependency` rule: `ignoreLazyImports` and `allow` (accepted cycles).
     ///
     /// Set `{ "ignoreLazyImports": true }` to skip import edges that load on demand or on another thread during cycle detection: `import()` inside a function, template `import()`, lazy `import.meta.glob`, worker URLs, and webpack worker loader requests like `worker-loader!./work.js`. Top-level `await import()`, `require()`, eager `import.meta.glob`, and edges that also have a static import remain in the cycle graph. Defaults to `false`.
     pub circular_dependencies: CircularDependenciesConfig,
@@ -741,27 +736,27 @@ pub struct FallowConfig {
     #[serde(default, skip_serializing_if = "EffectConfig::is_default")]
     /// Options for projects that use the Effect library, containing `schemaExportsAsTypes` (default: `false`).
     ///
-    /// Set `{ "schemaExportsAsTypes": true }` to report unused exported Effect schemas under `unused-types` instead of `unused-exports`, so `"unused-types": "off"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand("Id"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand("Id"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).
+    /// Set `{ "schemaExportsAsTypes": true }` to report unused exported Effect schemas under `unused-type` instead of `unused-export`, so `"unused-type": "off"` hides them. Recognized schemas include classes extending `Schema` class factories (`Schema.Class`, `Schema.TaggedClass`, `Schema.TaggedError`, and the other `Schema` factories), `const` schemas (`Schema.Struct({...})`, `Schema.String.pipe(Schema.brand("Id"))`), re-exports of schemas from other modules, and in modules that import Effect, chains on imported schemas (`Imported.pipe(Schema.brand("Id"))`, `Imported.annotations({...})`) and aliases (`export const Copy = Imported`).
     ///
     /// Also recognized: calls to local or imported functions whose every `return` produces a schema (`export const User = makeUser()`), conditional expressions where both branches are schemas (`flag ? Schema.String : Schema.Number`), namespace-import members (`Imported.makeUser()`), calls to functions that return a schema argument (`identity(Schema.String)`), members of local `const` object or array literals (`schemas[0]`, `factories.make()`) and destructured exports of them, and calls to lowercase `Schema` members whose declared return type in Effect 3 or Effect 4 is a schema (`Schema.optional(...)`). Decoders, encoders, guards, and annotation IDs (such as `Schema.BrandSchemaId`) do not count. `Schema` must come from `effect`, `effect/Schema`, or `@effect/schema`.
     pub effect: EffectConfig,
 
     /// Set `includeTypes` to `true` to check type-only exports alongside values.
-    /// Enable the rule with `rules.test-only-exports` or `--test-only-exports`.
+    /// Enable the rule with `rules.test-only-export` or `--only-rules test-only-export`.
     #[serde(default, skip_serializing_if = "TestOnlyExportsConfig::is_default")]
     pub test_only_exports: TestOnlyExportsConfig,
 
     #[serde(default, skip_serializing_if = "LowSignalTestsConfig::is_default")]
-    /// Options for the `low-signal-tests` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
+    /// Options for the `low-signal-test` rule: `categories` (subset of `smoke`, `mock-call-mirror`, `real-timer-wait`, `wall-clock-perf`, `duplicate-table-case`) and `keep` (root-relative globs whose static-import-reachable test files produce no findings).
     pub low_signal_tests: LowSignalTestsConfig,
 
-    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `error`).
+    /// Architecture boundary configuration defining source zones and allowed imports between them. Violations report as `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` findings (severity controlled by `rules.boundary-violation`, default `warn`).
     ///
     /// Supports `preset` (`layered`, `hexagonal`, `feature-sliced`, `bulletproof`, or `deep-modules`, whose default zones and rules merge with user-defined zones and rules taking precedence), `presetPublicFiles`, `zones` (`name`, `patterns`, `autoDiscover`, optional `root`, and `publicFiles`), `rules` (`from`, `allow`, `allowTypeOnly`), `coverage` (`requireAllFiles` and `allowUnmatched` globs), and `calls` (a `forbidden` list of `{ from, callee }` banned-call rules per zone).
     #[serde(default)]
     pub boundaries: BoundaryConfig,
 
-    /// Feature-flag detection settings. Feature-flag findings are reported only when the `feature-flags` rule is enabled (default: `off`).
+    /// Feature-flag detection settings. Feature-flag findings are reported only when the `feature-flag` rule is enabled (default: `off`).
     ///
     /// Supports `sdkPatterns` (custom call signatures `{ function, nameArg, provider? }` with zero-based `nameArg`, default `0`, merged with built-ins for LaunchDarkly, Statsig, Unleash, GrowthBook, Split, PostHog, Vercel Flags, ConfigCat, Flagsmith, Optimizely, and Eppo), `envPrefixes` (environment variable prefixes for `process.env.*` and `import.meta.env.*`, merged with built-ins), `configObjectHeuristics` (default `false`; if `true`, reports property accesses on objects whose name contains `feature`, `flag`, or `toggle` as low-confidence flags, with a higher false-positive rate), and `vendorKeyPrefix` (prefix stripped from `--flag-state` vendor keys).
     #[serde(default)]
@@ -771,11 +766,11 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub shared_state_allowlist: Vec<[String; 2]>,
 
-    /// Settings for the opt-in `fallow security` candidate catalogue.
+    /// Security evidence and request settings.
     ///
-    /// Supports `categories` (an object with `include` and `exclude` arrays of category IDs: `include` restricts analysis to listed categories, `exclude` removes categories from the active set, and leaving both unset enables all standard categories) and `requestReceivers` (project-local HTTP request object names added to the built-in `*.query`, `*.params`, and `*.body` allowlist).
+    /// Use `rules` to enable or disable security checks and to set their severity. Enable `hardcoded-secret` and `secret-to-network` explicitly by setting each code to `warn` or `error`.
     ///
-    /// The `hardcoded-secret` and `secret-to-network` categories run only if explicitly listed in `categories.include`. Run `fallow security --help` or inspect the `security_categories` block of `fallow schema` for the list of valid category IDs, titles, CWEs, and include-required flags.
+    /// Use `candidates` to report matches without source evidence for enabled codes or groups. Use `requestReceivers` to add HTTP request object names to the built-in `*.query`, `*.params`, and `*.body` allowlist.
     #[serde(default)]
     pub security: SecurityConfig,
 
@@ -787,11 +782,11 @@ pub struct FallowConfig {
     #[serde(default)]
     pub resolve: ResolveConfig,
 
-    /// Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`.
+    /// Enable production mode, which excludes test, spec, story, and dev files from discovery and sets `unused-dev-dependency` and `unused-optional-dependency` to `off`.
     ///
-    /// Accepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, dupes?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow dupes`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.
+    /// Accepts a boolean (`false` by default) applied to all analyses, or a per-analysis object `{ deadCode?, health?, duplication?, ignore? }`. Each analysis flag (boolean, default `false`) scopes production mode to its standalone command (`fallow dead-code`, `fallow health`, `fallow duplication`) and its pass in bare `fallow` and `fallow audit`. `ignore` adds extra globs excluded only in production mode.
     ///
-    /// Precedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-dupes`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.
+    /// Precedence from highest to lowest: CLI flags (`--production`, `--no-production`, `--production-dead-code`, `--production-health`, `--production-duplication`), per-analysis `FALLOW_PRODUCTION_*` env vars, `FALLOW_PRODUCTION`, and this config value.
     #[serde(default)]
     pub production: ProductionConfig,
 
@@ -827,9 +822,9 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
     pub markup_extensions: Vec<String>,
 
-    /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of issue types to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
+    /// Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
     ///
-    /// For most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependencies`, `unused-dev-dependencies`, `unused-optional-dependencies`, `unlisted-dependencies`, `unlisted-binaries`, `type-only-dependencies`, `test-only-dependencies`, `dev-dependencies-in-production`, `duplicate-exports`, `re-export-cycle`, and `unused-catalog-entries`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+    /// For most rules, an override cannot enable a detector that is `off` at the top level; turn the rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
     #[serde(default)]
     pub overrides: Vec<ConfigOverride>,
 
@@ -841,15 +836,11 @@ pub struct FallowConfig {
     #[serde(default)]
     pub public_packages: Vec<String>,
 
-    /// Embedded finding-count baseline compared by `--fail-on-regression`, which fails only if finding counts grow past the configured tolerance. Usually written by `--save-regression-baseline` rather than edited by hand. Contains a single `baseline` object with `totalIssues` and per-issue-type counts (such as `unusedExports`, `boundaryViolations`, and `policyViolations`), each defaulting to `0`. Omit when no embedded baseline is used.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regression: Option<RegressionConfig>,
-
-    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnWarnings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `dupes`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches), and deprecated per-analysis baseline paths (`deadCodeBaseline`, `healthBaseline`, `dupesBaseline`; prefer top-level `baselines`). The matching CLI flag overrides each field.
+    /// In-repo defaults for `fallow audit` (the changed-code check), so CLI flags do not need to be repeated on every run. Supports `gate` (`new-only` or `all`), `worsened` (`warn`, `error`, or `off`), `failOnFindings` (fail the verdict on a counted `warn` finding), sub-analysis toggles (`deadCode`, `health`, `duplication`, `css`, `cssDeep`), `typeAware`, `cacheMaxAgeDays` (retention window in days for reusable base-snapshot worktree caches). The matching CLI flag overrides each field.
     #[serde(default, skip_serializing_if = "AuditConfig::is_empty")]
     pub audit: AuditConfig,
 
-    /// Shared baseline file paths (`deadCode`, `health`, and `dupes`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Prefer these keys over `audit.deadCodeBaseline`, `audit.healthBaseline`, and `audit.dupesBaseline` (which `fallow audit` and `fallow baselines prune` still fall back to if unset here). Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// Shared baseline file paths (`dead_code`, `health`, and `duplication`), resolved relative to the project root and read by every command that accepts that baseline without a CLI flag. A baseline flag overrides the matching key for that run, and `--no-baseline` disables all baselines for that run. Use one file for all analyses or a different path for each analysis.
     #[serde(default, skip_serializing_if = "BaselinesConfig::is_empty")]
     pub baselines: BaselinesConfig,
 
@@ -857,7 +848,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub sealed: bool,
 
-    /// Check exports of all entry-point files for `unused-exports` (default: `false`; CLI equivalent: `--include-entry-exports`).
+    /// Check exports of all entry-point files for `unused-export` (default: `false`; CLI equivalent: `--include-entry-exports`).
     ///
     /// When `false`, fallow treats all exports of an entry-point file as used unless a plugin `usedExports` rule matches that file (in which case unlisted exports, such as a misspelled `meatdata` instead of `metadata` in a framework route, are reported). When `true`, package entries and other unmatched entry-point files are checked too, while names listed in plugin `usedExports` stay credited.
     ///
@@ -865,7 +856,7 @@ pub struct FallowConfig {
     #[serde(default)]
     pub include_entry_exports: bool,
 
-    /// Keep `unused-exports`, `unused-types`, `unused-class-members`, `unused-enum-members`, and `namespace-escapes` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.
+    /// Keep `unused-export`, `unused-type`, `unused-class-member`, `unused-enum-member`, and `namespace-escape` findings on files that are already reported as unused files (default: `false`; CLI equivalent: `--show-cascade`). When `false`, fallow hides these cascading findings and reports their count in `cascade_hidden`, because deleting the unused file removes them.
     #[serde(default)]
     pub show_cascade: bool,
 
@@ -894,43 +885,32 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[doc(hidden)]
     pub outside_keys: OutsideKeys,
+
+    /// Path diagnostics from the merged file, before analysis defaults.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub paths: ConfigPaths,
 }
 
-/// Configuration for the opt-in `fallow security` candidate catalogue.
-///
-/// Leaving `categories` unset enables all standard categories. `hardcoded-secret` and `secret-to-network` run only if explicitly listed in `security.categories.include`.
+/// Evidence and request sources for the security analysis.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SecurityConfig {
-    /// Legacy v3 include and exclude filters over security category IDs (for example, `dangerous-html`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub categories: Option<SecurityCategories>,
-    /// V4 list of security rule codes or groups (`security-sinks`, `server-leaks`)
-    /// that opt into reporting matches without source evidence in v4.0.0. On
-    /// v3.59, entries are validated and setting this field activates v4 security
-    /// rule semantics while keeping full v3 candidate detection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub candidates: Option<Vec<String>>,
+    /// Report matches without source evidence for these security codes or groups.
+    /// This does not enable disabled checks.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_candidates"
+    )]
+    pub candidates: Vec<String>,
     /// Extra project-local names for HTTP request objects, added to the built-in allowlist for `*.query`, `*.params`, and `*.body` sources. Extends rather than replaces the built-ins and does not affect `*.searchParams`, which stays ungated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub request_receivers: Vec<String>,
 }
 
 impl SecurityConfig {
-    /// Return any entries in `security.candidates` that are not valid security
-    /// rule codes or groups (`security-sinks`, `server-leaks`).
-    #[must_use]
-    pub fn invalid_candidates(&self) -> Vec<&str> {
-        let Some(candidates) = &self.candidates else {
-            return Vec::new();
-        };
-        candidates
-            .iter()
-            .map(String::as_str)
-            .filter(|entry| !fallow_types::security_rules::is_v4_security_rule_name(entry))
-            .collect()
-    }
     /// The configured `requestReceivers` trimmed, lowercased, and deduplicated in first-seen order, with empty entries dropped; the form the matcher compares receiver names against (matching is case-insensitive).
     #[must_use]
     pub fn normalized_request_receivers(&self) -> Vec<String> {
@@ -953,19 +933,16 @@ impl SecurityConfig {
     }
 }
 
-/// Include and exclude lists for active security categories.
-///
-/// If `include` is set, only listed categories run; `exclude` removes categories from the active set. Leaving both unset enables all standard categories. `hardcoded-secret` and `secret-to-network` always require explicit inclusion.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct SecurityCategories {
-    /// Category IDs to enable. If set, all unlisted categories are excluded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub include: Option<Vec<String>>,
-    /// Category IDs to remove from the active set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exclude: Option<Vec<String>>,
+fn deserialize_candidates<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<String>, D::Error> {
+    let names = Vec::<String>::deserialize(deserializer)?;
+    fallow_types::rules::resolve_rule_names(
+        names.iter().map(String::as_str),
+        fallow_types::rules::RuleSurface::Security,
+    )
+    .map_err(serde::de::Error::custom)?;
+    Ok(names)
 }
 
 /// Location and size limit for fallow's persistent analysis caches (default directory: `<root>/.fallow`).
@@ -998,7 +975,7 @@ pub enum ProductionAnalysis {
     /// Complexity and health scoring.
     Health,
     /// Clone detection.
-    Dupes,
+    Duplication,
 }
 
 /// Configuration for `production`: excludes test, spec, story, and dev files from discovery, either globally or per analysis.
@@ -1008,7 +985,7 @@ pub enum ProductionAnalysis {
 pub enum ProductionConfig {
     /// Boolean applied to every analysis (default: `false`).
     Global(bool),
-    /// Per-analysis object (`{ deadCode?, health?, dupes?, ignore? }`) scoping production mode individually.
+    /// Per-analysis object (`{ deadCode?, health?, duplication?, ignore? }`) scoping production mode individually.
     PerAnalysis(PerAnalysisProductionConfig),
 }
 
@@ -1085,7 +1062,7 @@ impl ProductionConfig {
             Self::PerAnalysis(config) => match analysis {
                 ProductionAnalysis::DeadCode => config.dead_code,
                 ProductionAnalysis::Health => config.health,
-                ProductionAnalysis::Dupes => config.dupes,
+                ProductionAnalysis::Duplication => config.duplication,
             },
         }
     }
@@ -1095,7 +1072,7 @@ impl ProductionConfig {
     pub const fn global(&self) -> bool {
         match self {
             Self::Global(value) => *value,
-            Self::PerAnalysis(config) => config.dead_code && config.health && config.dupes,
+            Self::PerAnalysis(config) => config.dead_code && config.health && config.duplication,
         }
     }
 
@@ -1104,7 +1081,7 @@ impl ProductionConfig {
     pub const fn any_enabled(&self) -> bool {
         match self {
             Self::Global(value) => *value,
-            Self::PerAnalysis(config) => config.dead_code || config.health || config.dupes,
+            Self::PerAnalysis(config) => config.dead_code || config.health || config.duplication,
         }
     }
 
@@ -1127,7 +1104,7 @@ impl ProductionConfig {
         Self::PerAnalysis(PerAnalysisProductionConfig {
             dead_code: enabled,
             health: enabled,
-            dupes: enabled,
+            duplication: enabled,
             ignore: ignore.to_vec(),
         })
     }
@@ -1136,15 +1113,14 @@ impl ProductionConfig {
 /// Object form of `production`, enabling production mode independently for each analysis in bare `fallow` and `fallow audit`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(transform = v4_names::production_schema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct PerAnalysisProductionConfig {
-    /// Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependencies` and `unused-optional-dependencies` to `off`, while health and duplication still analyze the full project.
+    /// Enable production mode for dead-code analysis only (default: `false`). Excludes test, spec, story, and dev files and sets `unused-dev-dependency` and `unused-optional-dependency` to `off`, while health and duplication still analyze the full project.
     pub dead_code: bool,
     /// Enable production mode for health analysis only (default: `false`). Scores only shipped code (excluding test, spec, story, and dev files), while dead-code and duplication still analyze the full project.
     pub health: bool,
     /// Enable production mode for duplication analysis only (default: `false`). Runs clone detection on shipped code only (excluding test, spec, story, and dev files), while dead-code and health still analyze the full project.
-    pub dupes: bool,
+    pub duplication: bool,
     /// Project-root-relative glob patterns for extra paths excluded only in production mode, on top of the built-in test, spec, story, and dev patterns (default: `[]`).
     ///
     /// Normal runs keep these paths. Applies to every analysis running in production mode, including when activated by `--production` or `FALLOW_PRODUCTION*`. Use this for tooling, CI scripts, seeds, and test harnesses that never ship (for example, `["scripts/**"]`). A single `*` matches within one path segment; use `**` to match across directories.
@@ -1152,10 +1128,32 @@ pub struct PerAnalysisProductionConfig {
     pub ignore: Vec<String>,
 }
 
+/// Growth allowed above a saved health anchor under the new-only gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct WorsenedTolerance {
+    /// Additional cyclomatic points. The default is 2.
+    pub cyclomatic: u16,
+    /// Additional cognitive points. The default is 3.
+    pub cognitive: u16,
+    /// Additional lines, including comments and blank lines. The default is 5.
+    pub lines: u32,
+}
+
+impl Default for WorsenedTolerance {
+    fn default() -> Self {
+        Self {
+            cyclomatic: 2,
+            cognitive: 3,
+            lines: 5,
+        }
+    }
+}
+
 /// In-repo defaults for `fallow audit`. The matching CLI flag overrides each field.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(transform = v4_names::audit_schema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AuditConfig {
     /// Selects which findings determine the `fallow audit` verdict (default: `new-only`; CLI override: `--gate`).
@@ -1166,21 +1164,25 @@ pub struct AuditConfig {
 
     /// Controls how a worsened complexity finding affects the `fallow audit` verdict under `gate: new-only` (default: `warn`; CLI override: `--worsened`).
     ///
-    /// A finding is worsened if it already existed in the base snapshot and a measured value increased: any increase in cyclomatic complexity, cognitive complexity, or CRAP counts, and line count (including comments and blank lines) must increase by at least 5 lines. If an exceeded metric increases, the finding stays worsened within the same severity tier (`moderate`, `high`, `critical`) and becomes introduced if it moves to a higher tier or exceeds a metric that the base finding did not exceed.
+    /// With a saved health anchor, growth must exceed the margin in `worsenedTolerance`. Without one, any increase in complexity or CRAP counts. Line count must increase by at least 5. A new threshold violation or a higher severity tier still counts as introduced when the metric grows.
     ///
     /// `warn` sets the verdict to at least `warn` without failing the run. `error` treats worsened findings like introduced findings. `off` ignores growth in metrics that do not exceed their threshold, while growth in an already exceeded metric still produces at least `warn`.
     #[serde(default, skip_serializing_if = "AuditWorsened::is_default")]
     pub worsened: AuditWorsened,
 
-    /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-warnings` and `--no-fail-on-warnings`).
-    ///
-    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `dupes: false`, or pass `--only dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// Growth allowed above the lower of each saved metric and its value at the base of the change. Run `fallow health --save-baseline` to save anchors. CRAP must increase and either cyclomatic complexity must exceed its margin or measured coverage must drop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fail_on_warnings: Option<bool>,
+    pub worsened_tolerance: Option<WorsenedTolerance>,
+
+    /// Fail the `fallow audit` verdict on a `warn` finding that the active gate counts (default: `false`; CLI override: `--fail-on-findings` and `--no-fail-on-findings`).
+    ///
+    /// Under `gate: new-only`, the gate counts introduced findings, and worsened complexity findings under `worsened: error`. Under `gate: all`, it counts every finding in the changed files. A counted `warn` dead-code, complexity, or clone-group finding then fails the audit with exit code 1, and the JSON `verdict` is `fail`. Each finding keeps its configured severity. Diff-risk findings, worsened findings that the gate does not count, and advisory component-health warnings stay `warn`. To gate on dead code only, set `health: false` and `duplication: false`, or pass `--only-analyses dead-code`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fail_on_findings: Option<bool>,
 
     /// Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).
     ///
-    /// `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnWarnings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-tests` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+    /// `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-test` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fail_on_weakening: Option<FailOnWeakening>,
 
@@ -1192,21 +1194,21 @@ pub struct AuditConfig {
 
     /// Run the dead-code pass in `fallow audit` (unused files, exports, types, members, and dependencies, plus boundary violations and circular dependencies). Enabled by default when unset.
     ///
-    /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip dead-code` disables it for one run, and `--only` replaces this selection. Review briefs (`--brief` and `fallow review`) always run all passes because they need the module graph.
+    /// Set to `false` to omit dead-code analysis from the verdict, summary, and base-snapshot comparison. `--skip-analyses dead-code` disables it for one run, and `--only-analyses` replaces this selection. Review briefs (`--brief`) always run all passes because they need the module graph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<bool>,
 
     /// Run the health pass in `fallow audit` (complexity, CRAP, and styling findings). Enabled by default when unset.
     ///
-    /// Set to `false` to omit health analysis from the verdict, summary, and base-snapshot comparison. `--skip health` disables it for one run, and `--only` replaces this selection.
+    /// Set to `false` to omit health analysis from the verdict, summary, and base-snapshot comparison. `--skip-analyses health` disables it for one run, and `--only-analyses` replaces this selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<bool>,
 
-    /// Run the duplication pass in `fallow audit`. When unset, inherits `duplicates.enabled` (enabled by default).
+    /// Run the duplication pass in `fallow audit`. When unset, inherits `duplication.enabled` (enabled by default).
     ///
-    /// Set to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip dupes` disables it for one run, and `--only` replaces this selection.
+    /// Set to `false` to omit clone groups from the verdict, summary, and base-snapshot comparison. `--skip-analyses duplication` disables it for one run, and `--only-analyses` replaces this selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes: Option<bool>,
+    pub duplication: Option<bool>,
 
     /// Run styling analytics (CSS and CSS-in-JS) during the `fallow audit` health pass (enabled by default when unset). Styling findings do not change the verdict unless a `css-*` rule is set to `error`. Set to `false` to skip styling analysis; `--no-css` disables it regardless.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1215,24 +1217,6 @@ pub struct AuditConfig {
     /// Run the project-wide CSS reachability pass in `fallow audit`, narrowing cross-file findings back to changed files (enabled by default when unset, and runs only if styling analytics are enabled). Set to `false` to keep local styling analytics without the whole-project scan; `--css-deep` enables it and `--no-css-deep` disables it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css_deep: Option<bool>,
-
-    /// Deprecated: use `baselines.deadCode`, which every command reads.
-    ///
-    /// Path to a saved dead-code baseline file (created by `fallow dead-code --save-baseline`), resolved relative to the project root, to suppress pre-existing dead-code findings in `fallow audit`. Overridden by `--dead-code-baseline`. Uses a separate format from `healthBaseline` and `dupesBaseline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dead_code_baseline: Option<String>,
-
-    /// Deprecated: use `baselines.health`, which every command reads.
-    ///
-    /// Path to a saved health baseline file (created by `fallow health --save-baseline`), resolved relative to the project root, to suppress pre-existing complexity and health findings in `fallow audit`. Overridden by `--health-baseline`. Uses a separate format from `deadCodeBaseline` and `dupesBaseline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub health_baseline: Option<String>,
-
-    /// Deprecated: use `baselines.dupes`, which every command reads.
-    ///
-    /// Path to a saved duplication baseline file (created by `fallow dupes --save-baseline`), resolved relative to the project root, to suppress pre-existing clone groups in `fallow audit`. Overridden by `--dupes-baseline`. Uses a separate format from `deadCodeBaseline` and `healthBaseline`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dupes_baseline: Option<String>,
 
     /// Retention window, in whole days, for the reusable base-snapshot worktree caches created by `fallow audit` (default: `30` days; `0` disables cleanup; overridden by `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`).
     ///
@@ -1265,17 +1249,15 @@ impl AuditConfig {
     pub fn is_empty(&self) -> bool {
         self.gate.is_default()
             && self.worsened.is_default()
-            && self.fail_on_warnings.is_none()
+            && self.worsened_tolerance.is_none()
+            && self.fail_on_findings.is_none()
             && self.fail_on_weakening.is_none()
             && self.gate_test_files.is_none()
             && self.dead_code.is_none()
             && self.health.is_none()
-            && self.dupes.is_none()
+            && self.duplication.is_none()
             && self.css.is_none()
             && self.css_deep.is_none()
-            && self.dead_code_baseline.is_none()
-            && self.health_baseline.is_none()
-            && self.dupes_baseline.is_none()
             && self.cache_max_age_days.is_none()
             && self.cache_max_size_mb.is_none()
             && self.type_aware.is_none()
@@ -1331,18 +1313,6 @@ impl AuditWorsened {
     }
 }
 
-/// Configuration for `regression`, storing the saved finding-count baseline for `--fail-on-regression`.
-#[derive(Debug, Default, Clone, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct RegressionConfig {
-    /// Saved per-issue-type finding counts compared by `--fail-on-regression`, which fails only if counts grow past the configured tolerance.
-    ///
-    /// Usually written by `--save-regression-baseline` rather than edited by hand. Each count (`totalIssues` and per-issue-type fields such as `unusedExports`, `boundaryViolations`, and `policyViolations`) defaults to `0` if omitted. Leave unset when no baseline is embedded in the config file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub baseline: Option<RegressionBaseline>,
-}
-
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde skip_serializing_if requires a reference"
@@ -1351,7 +1321,7 @@ const fn is_zero_count(count: &usize) -> bool {
     *count == 0
 }
 
-/// Saved per-issue-type finding counts written by `--save-regression-baseline` and compared by `--fail-on-regression`. Missing fields default to `0` so trimmed baselines remain valid.
+/// Saved per-rule finding counts written by `--save-regression-baseline` and compared by `--fail-on-regression`. Missing fields default to `0` so trimmed baselines remain valid.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -1367,46 +1337,46 @@ pub struct RegressionBaseline {
     /// Compatibility identity for the analysis that produced these counts. Missing values in existing config files are treated as syntactic.
     #[serde(default)]
     pub analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity,
-    /// Baseline count across all issue types.
+    /// Baseline count across all rules.
     #[serde(default)]
-    pub total_issues: usize,
-    /// Baseline count of `unused-files` findings.
+    pub total_findings: usize,
+    /// Baseline count of `unused-file` findings.
     #[serde(default)]
     pub unused_files: usize,
-    /// Baseline count of `unused-exports` findings.
+    /// Baseline count of `unused-export` findings.
     #[serde(default)]
     pub unused_exports: usize,
-    /// Baseline count of `unused-types` findings.
+    /// Baseline count of `unused-type` findings.
     #[serde(default)]
     pub unused_types: usize,
-    /// Baseline count of `unused-dependencies` findings.
+    /// Baseline count of `unused-dependency` findings.
     #[serde(default)]
     pub unused_dependencies: usize,
-    /// Baseline count of `unused-dev-dependencies` findings.
+    /// Baseline count of `unused-dev-dependency` findings.
     #[serde(default)]
     pub unused_dev_dependencies: usize,
-    /// Baseline count of `unused-optional-dependencies` findings.
+    /// Baseline count of `unused-optional-dependency` findings.
     #[serde(default)]
     pub unused_optional_dependencies: usize,
-    /// Baseline count of `unused-enum-members` findings.
+    /// Baseline count of `unused-enum-member` findings.
     #[serde(default)]
     pub unused_enum_members: usize,
-    /// Baseline count of `unused-class-members` findings.
+    /// Baseline count of `unused-class-member` findings.
     #[serde(default)]
     pub unused_class_members: usize,
-    /// Baseline count of `unresolved-imports` findings.
+    /// Baseline count of `unresolved-import` findings.
     #[serde(default)]
     pub unresolved_imports: usize,
-    /// Baseline count of `unlisted-dependencies` findings.
+    /// Baseline count of `unlisted-dependency` findings.
     #[serde(default)]
     pub unlisted_dependencies: usize,
-    /// Baseline count of `unlisted-binaries` findings.
+    /// Baseline count of `unlisted-binary` findings.
     #[serde(default)]
     pub unlisted_binaries: usize,
-    /// Baseline count of `duplicate-exports` findings.
+    /// Baseline count of `duplicate-export` findings.
     #[serde(default)]
     pub duplicate_exports: usize,
-    /// Baseline count of `circular-dependencies` findings.
+    /// Baseline count of `circular-dependency` findings.
     #[serde(default)]
     pub circular_dependencies: usize,
     /// Baseline count of `re-export-cycle` findings.
@@ -1415,13 +1385,13 @@ pub struct RegressionBaseline {
     /// Baseline count of `package-cycle` findings.
     #[serde(default)]
     pub package_cycles: usize,
-    /// Baseline count of `type-only-dependencies` findings.
+    /// Baseline count of `type-only-dependency` findings.
     #[serde(default)]
     pub type_only_dependencies: usize,
-    /// Baseline count of `test-only-dependencies` findings.
+    /// Baseline count of `test-only-dependency` findings.
     #[serde(default)]
     pub test_only_dependencies: usize,
-    /// Baseline count of `dev-dependencies-in-production` findings.
+    /// Baseline count of `dev-dependency-in-production` findings.
     #[serde(default)]
     pub dev_dependencies_in_production: usize,
     /// Baseline count of `boundary-violation` findings.
@@ -1498,8 +1468,8 @@ mod tests {
             "ignoreDependencies": ["postcss"],
             "production": true,
             "plugins": ["custom-plugin.toml"],
-            "rules": {"unused-files": "warn"},
-            "duplicates": {"enabled": false},
+            "rules": {"unused-file": "warn"},
+            "duplication": {"enabled": false},
             "health": {"maxCyclomatic": 30}
         }"#;
         let config: FallowConfig = serde_json::from_str(json).unwrap();
@@ -1517,7 +1487,7 @@ mod tests {
         assert!(config.production);
         assert_eq!(config.plugins, vec!["custom-plugin.toml"]);
         assert_eq!(config.rules.unused_files, Severity::Warn);
-        assert!(!config.duplicates.enabled);
+        assert!(!config.duplication.enabled);
         assert_eq!(config.health.max_cyclomatic, 30);
     }
 
@@ -1565,12 +1535,16 @@ mod tests {
     #[test]
     fn deserialize_json_per_analysis_production_mode() {
         let config: FallowConfig = serde_json::from_str(
-            r#"{"production": {"deadCode": false, "health": true, "dupes": false}}"#,
+            r#"{"production": {"deadCode": false, "health": true, "duplication": false}}"#,
         )
         .unwrap();
         assert!(!config.production.for_analysis(ProductionAnalysis::DeadCode));
         assert!(config.production.for_analysis(ProductionAnalysis::Health));
-        assert!(!config.production.for_analysis(ProductionAnalysis::Dupes));
+        assert!(
+            !config
+                .production
+                .for_analysis(ProductionAnalysis::Duplication)
+        );
     }
 
     #[test]
@@ -1609,7 +1583,7 @@ mod tests {
             serde_json::from_str(r#"{"production": {"deadCode": true, "health": true}}"#).unwrap();
         assert!(!partial.production.global());
         let all: FallowConfig = serde_json::from_str(
-            r#"{"production": {"deadCode": true, "health": true, "dupes": true}}"#,
+            r#"{"production": {"deadCode": true, "health": true, "duplication": true}}"#,
         )
         .unwrap();
         assert!(all.production.global());
@@ -1640,20 +1614,6 @@ mod tests {
                     members: vec!["execute".to_string()],
                 }),
             ]
-        );
-    }
-
-    #[test]
-    fn workspaces_packages_key_is_accepted_as_patterns_alias() {
-        // An older `fallow init --toml` wrote `[workspaces]` with a `packages`
-        // key; the back-compat serde alias keeps those existing configs scoping
-        // instead of silently dropping the (unknown) key and losing the patterns.
-        let config: FallowConfig =
-            toml::from_str("[workspaces]\npackages = [\"packages/*\", \"apps/*\"]").unwrap();
-        assert_eq!(
-            config.workspaces.map(|w| w.patterns).unwrap_or_default(),
-            vec!["packages/*".to_string(), "apps/*".to_string()],
-            "the `packages` alias must populate `patterns`"
         );
     }
 
@@ -1735,37 +1695,14 @@ mod tests {
     }
 
     #[test]
-    fn regression_config_deserialize_json() {
-        let json = r#"{
-            "regression": {
-                "baseline": {
-                    "totalIssues": 42,
-                    "unusedFiles": 10,
-                    "unusedExports": 5,
-                    "circularDependencies": 2
-                }
-            }
-        }"#;
-        let config: FallowConfig = serde_json::from_str(json).unwrap();
-        let regression = config.regression.unwrap();
-        let baseline = regression.baseline.unwrap();
-        assert_eq!(baseline.total_issues, 42);
-        assert_eq!(baseline.unused_files, 10);
-        assert_eq!(baseline.unused_exports, 5);
-        assert_eq!(baseline.circular_dependencies, 2);
-        assert_eq!(baseline.unused_types, 0);
-        assert_eq!(baseline.boundary_violations, 0);
-    }
-
-    #[test]
     fn deserialize_json_with_overrides() {
         let json = r#"{
             "overrides": [
                 {
                     "files": ["*.test.ts", "*.spec.ts"],
                     "rules": {
-                        "unused-exports": "off",
-                        "unused-files": "warn"
+                        "unused-export": "off",
+                        "unused-file": "warn"
                     }
                 }
             ]

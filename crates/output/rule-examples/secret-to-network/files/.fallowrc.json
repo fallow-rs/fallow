@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "secret-to-network": "warn"
+  },
+  "security": {
+    "candidates": [
+      "secret-to-network"
+    ]
+  }
+}

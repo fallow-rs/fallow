@@ -9,7 +9,7 @@
 benchmarks/
 coverage/
 dead-code.md
-dupes.md
+duplication.md
 health.md
 node_modules/
 npm/fallow/skills/

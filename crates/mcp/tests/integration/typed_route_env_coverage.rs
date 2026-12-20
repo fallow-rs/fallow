@@ -71,9 +71,11 @@ fn analyze_typed_route_reads_max_file_size_from_the_process_environment() {
     let mut without_env = McpServer::start_with_options(false, None, false, None, None, None);
     let unlimited = without_env.analyze(project.path());
     assert!(
-        unlimited["unused_files"]
-            .as_array()
-            .is_some_and(|files| files.iter().any(|file| file["path"] == "src/huge.ts")),
+        unlimited["findings"].as_array().is_some_and(|files| {
+            files.iter().any(|file| {
+                file["rule"] == "unused-file" && file["location"]["path"] == "src/huge.ts"
+            })
+        }),
         "the same file stays analyzable under the default limit: {unlimited}"
     );
 }
@@ -119,7 +121,7 @@ fn analyze_typed_route_reads_cache_dir_from_the_process_environment() {
         McpServer::start_with_options(false, None, false, None, None, Some(&cache_dir));
     let report = server.analyze_with_cache(project.path(), true);
     assert!(
-        report["unused_files"].is_array(),
+        report["findings"].is_array(),
         "the typed analyze route must answer: {report}"
     );
     assert!(
@@ -205,7 +207,7 @@ fn analyze_typed_route_reports_the_ambient_changed_since_ref() {
             "init",
         ],
     ] {
-        let status = fallow_api::git_fixture::fixture_git_command(project.path())
+        let status = fallow_engine::git_fixture::fixture_git_command(project.path())
             .args(&args)
             .status()
             .expect("git");
@@ -237,9 +239,12 @@ fn listing_tools_fail_on_an_ambient_ref_that_does_not_resolve() {
     init_git(project.path());
     let root = project.path().display().to_string();
 
-    for tool in ["project_info", "list_boundaries"] {
+    for tool in ["info", "boundaries"] {
         let mut server = McpServer::start_with_changed_since("refs/heads/does-not-exist");
-        let result = server.call_raw(tool, &serde_json::json!({ "root": root, "no_cache": true }));
+        let result = server.call_raw(
+            "project",
+            &serde_json::json!({ "kind":tool,"root": root, "no_cache": true }),
+        );
         assert_eq!(result["isError"], true, "`{tool}` must fail: {result}");
         let text = result["content"][0]["text"].as_str().unwrap_or_default();
         assert!(
@@ -257,16 +262,16 @@ fn trace_tools_answer_the_same_with_a_bad_ambient_ref() {
     let project = tempfile::tempdir().expect("project dir");
     write_large_file_project(project.path());
     init_git(project.path());
-    let arguments = serde_json::json!({
+    let arguments = serde_json::json!({"kind":"file",
         "root": project.path().display().to_string(),
         "file": "src/index.ts",
         "no_cache": true
     });
 
     let mut with_ref = McpServer::start_with_changed_since("refs/heads/does-not-exist");
-    let traced = with_ref.call_raw("trace_file", &arguments);
+    let traced = with_ref.call_raw("inspect", &arguments);
     let mut without_ref = McpServer::start(false);
-    let plain = without_ref.call_raw("trace_file", &arguments);
+    let plain = without_ref.call_raw("inspect", &arguments);
     assert_ne!(traced["isError"], true, "{traced}");
     assert_eq!(traced["content"], plain["content"]);
 }
@@ -288,7 +293,7 @@ fn init_git(root: &Path) {
             "init",
         ],
     ] {
-        let status = fallow_api::git_fixture::fixture_git_command(root)
+        let status = fallow_engine::git_fixture::fixture_git_command(root)
             .args(&args)
             .status()
             .expect("git");
@@ -304,6 +309,11 @@ fn trace_symbol_typed_route_does_not_credit_an_unreachable_consumer() {
     let mut server = McpServer::start_type_aware();
     let trace = server.trace_symbol(project.path(), "src/lonely.ts", "helper");
 
+    assert_eq!(trace["exit_code"], 1);
+    assert_eq!(trace["type_aware"]["enabled"], true);
+    let gate = &trace["gate_outcomes"]["type-aware-require"];
+    assert_eq!(gate["status"], "fail");
+    assert_eq!(gate["enforced"], true);
     assert_eq!(trace["is_used"], false);
     assert_eq!(
         trace["semantic"]["assertion"],
@@ -326,6 +336,7 @@ fn branchy_coverage_source(root: &Path, with_env: bool) -> Option<String> {
         .as_array()
         .expect("findings array")
         .iter()
+        .map(|row| &row["details"])
         .find(|finding| finding["name"].as_str() == Some("branchy"))
         .unwrap_or_else(|| panic!("branchy stays above max_crap in both modes: {health}"));
     finding["coverage_source"].as_str().map(str::to_string)
@@ -479,6 +490,9 @@ impl McpServer {
     /// Start the server with the default options and extra environment.
     pub fn start_with_env(extra_env: &[(&str, &str)]) -> Self {
         let mut command = Self::command(false, None, false, None, None, None);
+        command
+            .env_remove("FALLOW_PRODUCTION")
+            .env_remove("FALLOW_PRODUCTION_DEAD_CODE");
         for (name, value) in extra_env {
             command.env(name, value);
         }
@@ -577,19 +591,19 @@ impl McpServer {
     /// pass no coverage input of their own.
     fn check_health(&mut self, root: &Path) -> serde_json::Value {
         let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "check_health",
-                "arguments": {
-                    "root": root.display().to_string(),
-                    "complexity": true,
-                    "max_crap": 10.0,
-                    "no_cache": true
-                }
-            }
-        });
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "method": "tools/call",
+                   "params": {
+                       "name":"analyze",
+        "arguments":{"kind":"health",
+                           "root": root.display().to_string(),
+                           "complexity": true,
+                           "max_crap": 10.0,
+                           "no_cache": true
+                       }
+                   }
+               });
         self.send(&serde_json::to_string(&request).expect("serialize request"));
         let response = self.response(2);
         let result = &response["result"];
@@ -609,17 +623,17 @@ impl McpServer {
 
     fn analyze_with_cache(&mut self, root: &Path, cache: bool) -> serde_json::Value {
         let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "analyze",
-                "arguments": {
-                    "root": root.display().to_string(),
-                    "no_cache": !cache
-                }
-            }
-        });
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "method": "tools/call",
+                   "params": {
+                       "name":"analyze",
+        "arguments":{"kind":"dead-code",
+                           "root": root.display().to_string(),
+                           "no_cache": !cache
+                       }
+                   }
+               });
         self.send(&serde_json::to_string(&request).expect("serialize request"));
         let response = self.response(2);
         let result = &response["result"];
@@ -632,19 +646,20 @@ impl McpServer {
 
     fn trace_symbol(&mut self, root: &Path, file: &str, export_name: &str) -> serde_json::Value {
         let request = serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "trace_symbol",
-                "arguments": {
-                    "root": root.display().to_string(),
-                    "file": file,
-                    "export_name": export_name,
-                    "no_cache": true
-                }
-            }
-        });
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "method": "tools/call",
+                   "params": {
+                       "name":"trace",
+        "arguments":{"kind":"symbol",
+                           "root": root.display().to_string(),
+                           "file": file,
+                           "export_name": export_name,
+                           "type_aware_require": "complete",
+                           "no_cache": true
+                       }
+                   }
+               });
         self.send(&serde_json::to_string(&request).expect("serialize request"));
         let response = self.response(2);
         let result = &response["result"];

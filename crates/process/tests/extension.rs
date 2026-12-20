@@ -8,30 +8,18 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use ed25519_dalek::{Signer as _, SigningKey};
 use fallow_process::extension::wire::{
     ControlFrame, Frame, MAX_CHUNK_BYTES, MAX_FRAME_BYTES, Wire,
 };
 use fallow_process::extension::{
-    CANCEL_GRACE, ClientError, ClientOptions, DEFAULT_HANDSHAKE_TIMEOUT, ExtensionClient,
-    ExtensionManifest, ExtensionTrustError, ManifestSignatureVerifier, STDERR_TAIL_CAP,
-    VerifiedExtension, discover,
+    CANCEL_GRACE, ClientError, ClientOptions, DEFAULT_HANDSHAKE_TIMEOUT, Ed25519Verifier,
+    ExtensionClient, ExtensionEnv, ExtensionManifest, STDERR_TAIL_CAP, VerifiedExtension, discover,
 };
 use sha2::{Digest, Sha256};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct FixtureSignature(Vec<u8>);
-
-impl ManifestSignatureVerifier for FixtureSignature {
-    fn verify(&self, bytes: &[u8], signature: &str) -> Result<(), ExtensionTrustError> {
-        if self.0 == bytes && signature == "peer" {
-            Ok(())
-        } else {
-            Err(ExtensionTrustError::InvalidSignature)
-        }
-    }
-}
 
 fn install_peer(root: &Path) -> TestResult<VerifiedExtension> {
     let binary = root.join("peer.exe");
@@ -57,21 +45,28 @@ fn install_peer(root: &Path) -> TestResult<VerifiedExtension> {
     for byte in Sha256::digest(fs::read(&binary)?) {
         write!(sha256, "{byte:02x}")?;
     }
-    let manifest = ExtensionManifest {
+    let mut manifest = ExtensionManifest {
         schema_version: 1,
         extension_name: "peer".into(),
         reserved_commands: vec!["run".into()],
         binary_rel_path: "peer.exe".into(),
         binary_sha256: sha256,
         protocol_version: 1,
-        signature: "peer".into(),
+        signature: String::new(),
     };
-    fs::write(
-        root.join("peer.fallow-extension.json"),
-        serde_json::to_vec(&manifest)?,
-    )?;
-    let signature = FixtureSignature(manifest.canonical_payload()?);
-    Ok(discover(&binary, None, &signature)?
+    let key = SigningKey::from_bytes(&[7; 32]);
+    manifest.signature = format!("{:x}", key.sign(&manifest.canonical_payload()?));
+    let path = root.join("peer.fallow-extension.json");
+    fs::write(&path, serde_json::to_vec(&manifest)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+    let verifier = Ed25519Verifier::new(key.verifying_key().to_bytes());
+    Ok(discover(&binary, None, &verifier)?
         .pop()
         .ok_or("Missing verified peer")?)
 }
@@ -196,7 +191,7 @@ fn cancel_is_bounded_even_when_the_child_stops_reading() -> TestResult {
         cancel_grace: CANCEL_GRACE / 2,
         ..ClientOptions::default()
     };
-    let parent = ExtensionClient::spawn(&peer, &["parent".into()], options)?;
+    let parent = ExtensionClient::spawn(&peer, &["parent".into()], options.clone())?;
     let exit = parent.cancel()?;
     assert!(exit.status.success() && !exit.forced);
     assert_ne!(
@@ -209,7 +204,7 @@ fn cancel_is_bounded_even_when_the_child_stops_reading() -> TestResult {
     );
 
     for mode in ["stubborn", "blocked"] {
-        let mut client = ExtensionClient::spawn(&peer, &[mode.into()], options)?;
+        let mut client = ExtensionClient::spawn(&peer, &[mode.into()], options.clone())?;
         #[cfg(unix)]
         let pid = client.id();
         if mode == "blocked" {
@@ -235,6 +230,31 @@ fn cancel_is_bounded_even_when_the_child_stops_reading() -> TestResult {
         #[cfg(unix)]
         assert_reaped(pid);
     }
+    Ok(())
+}
+
+#[test]
+fn only_selected_host_variables_reach_interactive_and_framed_children() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let peer = install_peer(dir.path())?;
+    let exact = if cfg!(windows) {
+        "cargo_pkg_name"
+    } else {
+        "CARGO_PKG_NAME"
+    };
+    let env = ExtensionEnv::from_host(&[exact], &["CARGO_PKG_VERSION_"]);
+    let mut command = peer.interactive_command_with_env(&["env".into()], &env)?;
+    assert!(command.get_envs().all(|(name, value)| {
+        let name = name.to_string_lossy();
+        value.is_some() && (name == "CARGO_PKG_NAME" || name.starts_with("CARGO_PKG_VERSION_"))
+    }));
+    assert!(command.status()?.success());
+    let options = ClientOptions {
+        env,
+        ..ClientOptions::default()
+    };
+    let client = ExtensionClient::spawn(&peer, &["env-wire".into()], options)?;
+    assert!(client.cancel()?.status.success());
     Ok(())
 }
 

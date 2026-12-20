@@ -73,7 +73,7 @@ fn write_project_with(root: &std::path::Path, config_name: &str, config: &str) {
 
 fn analyze(root: &std::path::Path) -> fallow_core::results::AnalysisResults {
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.force_include_entry_exports();
     crate::run(&config).expect("analysis should succeed")
 }
 
@@ -536,7 +536,7 @@ fn nested_next_config_wildcard_aliases_stay_scoped_and_preserve_exact_tsconfig_w
     );
 
     let mut config = create_config(root.to_path_buf());
-    config.include_entry_exports = true;
+    config.force_include_entry_exports();
     config.entry_patterns = vec!["apps/*/app/page.tsx".to_string()];
     let results = crate::run(&config).expect("analysis should succeed");
 

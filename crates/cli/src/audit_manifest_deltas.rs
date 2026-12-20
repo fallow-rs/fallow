@@ -1,23 +1,23 @@
 //! Human lines of the manifest deltas of `fallow audit` and
 //! `fallow audit --brief`. The shared audit runner reads the manifests
-//! (`fallow_api::audit_run::AuditManifestDeltas`).
+//! (`fallow_engine::audit::audit_run::AuditManifestDeltas`).
 
 use std::path::PathBuf;
 
-use fallow_api::audit_run::{AuditManifestDeltas, ManifestReadInput};
 use fallow_config::WorkspaceInfo;
+use fallow_engine::audit::audit_run::{AuditManifestDeltas, ManifestReadInput};
 use fallow_engine::workspace_scope::WorkspaceScope;
 use rustc_hash::FxHashSet;
 
 use super::AuditOptions;
 use crate::audit_brief::ReviewDeltas;
-use crate::audit_decision_surface::DependencyAnchor;
 use crate::check::CheckResult;
+use fallow_engine::programmatic::decision_surface::DependencyAnchor;
 
 /// The workspace selection of the audit (`--workspace`,
 /// `--changed-workspaces`). The head run already reported an invalid
 /// selection, so an error selects every workspace.
-pub(super) fn selected_workspaces(
+fn selected_workspaces(
     opts: &AuditOptions<'_>,
     workspaces: &[WorkspaceInfo],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
@@ -46,7 +46,7 @@ pub(super) fn preloaded_manifest_deltas(
         .iter()
         .any(|path| path.ends_with("package.json"))
     {
-        fallow_api::audit_run::renamed_files(opts.root, base_ref)
+        fallow_engine::audit::audit_run::renamed_files(opts.root, base_ref)
     } else {
         Vec::new()
     };
@@ -84,8 +84,11 @@ pub(super) fn fill_review_deltas(
     let has_base_snapshot = review_deltas.is_some();
     if has_base_snapshot || !dependency_anchors.is_empty() || !workspace_packages_added.is_empty() {
         let deltas = review_deltas.get_or_insert_with(Default::default);
-        fallow_api::dependency_deltas::fill_dependency_delta_keys(deltas, dependency_anchors);
-        fallow_api::dependency_deltas::fill_workspace_package_delta_keys(
+        fallow_engine::programmatic::dependency_deltas::fill_dependency_delta_keys(
+            deltas,
+            dependency_anchors,
+        );
+        fallow_engine::programmatic::dependency_deltas::fill_workspace_package_delta_keys(
             deltas,
             workspace_packages_added,
         );

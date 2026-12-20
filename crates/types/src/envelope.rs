@@ -45,7 +45,7 @@ use crate::semantic::{
 /// changes do not advance dead-code or unrelated sibling envelopes. The
 /// runtime-coverage block is extended additively as the protocol evolves
 /// (currently 0.3, which adds an optional capture_quality summary field). Other
-/// additive examples: dupes --group-by adds optional grouped_by, total_issues,
+/// additive examples: duplication --group-by adds optional grouped_by, total_findings,
 /// groups fields without bumping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -71,7 +71,7 @@ pub struct ElapsedMs(pub u64);
 /// present at the base ref (introduced by the current changeset); `false`
 /// means it was inherited. Clone groups compare by content, not by key alone:
 /// `true` means the group adds a copy that the base did not have, or makes
-/// two different pieces of old code equal, and no `duplicates.ignoredClones`
+/// two different pieces of old code equal, and no `duplication.ignoredClones`
 /// entry accepts it. A group whose copies the change edited inside one base
 /// clone serializes `false`, and its region has the grade `inherited-edited`
 /// (issue #4968). A clone group whose key is new but whose instances contain
@@ -109,14 +109,14 @@ const fn zero_count(count: &usize) -> bool {
     *count == 0
 }
 
-/// Per-category issue counts for dead-code analysis. Always present in
-/// `CheckOutput`; when `--summary` is used the individual issue arrays are
+/// Per-category finding counts for dead-code analysis. Always present in
+/// `CheckOutput`; when `--summary` is used the individual finding arrays are
 /// omitted but this object stays populated.
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CheckSummary {
-    /// Total number of issues across all categories.
-    pub total_issues: usize,
+    /// Total number of findings across all categories.
+    pub total_findings: usize,
     /// Prop chains whose saved effective severity explicitly enforces error policy.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub prop_drilling_chains: usize,
@@ -138,7 +138,7 @@ pub struct CheckSummary {
     pub deprecated_exports_in_use: usize,
     /// Combined count of unused entries across `dependencies`,
     /// `devDependencies`, and `optionalDependencies`. The per-section
-    /// breakdown lives in the individual issue arrays on `CheckOutput`.
+    /// breakdown lives in the individual finding arrays on `CheckOutput`.
     pub unused_dependencies: usize,
     /// Unused enum members.
     pub unused_enum_members: usize,
@@ -295,7 +295,7 @@ pub struct CheckSummary {
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BaselineDeltas {
-    /// Net change in total issues vs baseline (positive = more issues).
+    /// Net change in total findings vs baseline (positive = more findings).
     pub total_delta: i64,
     /// Per-category breakdown of current, baseline, and delta counts.
     pub per_category: BTreeMap<String, BaselineCategoryDelta>,
@@ -305,29 +305,29 @@ pub struct BaselineDeltas {
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BaselineCategoryDelta {
-    /// Current issue count for this category.
+    /// Current finding count for this category.
     pub current: usize,
-    /// Baseline issue count for this category.
+    /// Baseline finding count for this category.
     pub baseline: usize,
     /// Change from baseline (current - baseline).
     pub delta: i64,
 }
 
 /// Baseline match statistics. Shows how many baseline entries existed and how
-/// many matched current issues. Useful for detecting stale baselines
+/// many matched current findings. Useful for detecting stale baselines
 /// programmatically. Only present in `CheckOutput` when `--baseline` is used.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BaselineMatch {
     /// Total number of entries in the loaded baseline file.
     pub entries: usize,
-    /// Number of baseline entries that matched current issues and were
+    /// Number of baseline entries that matched current findings and were
     /// filtered.
     pub matched: usize,
 }
 
 /// Result of regression detection (`--fail-on-regression`). Compares current
-/// issue counts against a baseline from config or an explicit file.
+/// finding counts against a baseline from config or an explicit file.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct RegressionResult {
@@ -361,9 +361,9 @@ pub struct RegressionResult {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum RegressionStatus {
-    /// Issue count within tolerance.
+    /// Finding count within tolerance.
     Pass,
-    /// Issue count exceeded tolerance.
+    /// Finding count exceeded tolerance.
     Exceeded,
     /// Regression check did not run (missing baseline, etc.).
     Skipped,
@@ -374,7 +374,7 @@ pub enum RegressionStatus {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum RegressionToleranceKind {
-    /// Tolerance is interpreted as an absolute issue-count delta.
+    /// Tolerance is interpreted as an absolute finding-count delta.
     Absolute,
     /// Tolerance is interpreted as a percentage of the baseline total.
     Percentage,

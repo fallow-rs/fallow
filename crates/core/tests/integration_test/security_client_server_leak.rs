@@ -6,7 +6,6 @@
 //! barrel chain, a no-directive control, package self-reference exports, and a
 //! dynamic-import blind-spot file.
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFindingKind, TraceHopRole};
 
 use super::common::{create_config, create_config_with_rules, fixture_path};
@@ -14,7 +13,7 @@ use super::common::{create_config, create_config_with_rules, fixture_path};
 fn analyze_with_security() -> AnalysisResults {
     let root = fixture_path("security-client-server-leak");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_client_server_leak = Severity::Warn;
+        super::common::enable_security_group(rules, "server-leaks");
     });
     crate::run(&config).expect("analysis should succeed")
 }
@@ -246,7 +245,7 @@ fn package_self_reference_import_condition_does_not_visit_server_entry() {
 #[test]
 fn file_level_suppression_opts_out() {
     // suppressed-client.tsx leaks but carries a file-level
-    // `// fallow-ignore-file security-client-server-leak`, so it is not flagged.
+    // `// fallow-ignore-file server-leaks`, so it is not flagged.
     let results = analyze_with_security();
     assert!(
         !anchored_on(&results, "src/suppressed-client.tsx"),
@@ -713,7 +712,7 @@ fn default_off_emits_no_security_findings() {
     // it never reaches JSON output regardless.
     let root = fixture_path("security-client-server-leak");
     let config = create_config(root);
-    assert_eq!(config.rules.security_client_server_leak, Severity::Off);
+    assert!(!config.rules.security.enabled());
     let results = crate::run(&config).expect("analysis should succeed");
     assert!(
         results.security_findings.is_empty(),

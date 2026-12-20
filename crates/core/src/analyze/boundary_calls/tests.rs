@@ -131,17 +131,13 @@ fn new_callee(path: &str, span_start: u32) -> CalleeUse {
 }
 
 fn import(source: &str, imported: ImportedName, local: &str, is_type_only: bool) -> ImportInfo {
-    ImportInfo {
-        source: source.to_string(),
-        imported_name: imported,
-        local_name: local.to_string(),
-        is_type_only,
-        is_type_only_star: false,
-        from_style: false,
-        span: oxc_span::Span::new(0, 10),
-        source_span: oxc_span::Span::new(0, 10),
-        statement_span: oxc_span::Span::default(),
-    }
+    ImportInfo::new(source.to_string(), imported, local.to_string())
+        .with_spans(
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::new(0, 10),
+            oxc_span::Span::default(),
+        )
+        .with_type_only(is_type_only)
 }
 
 #[test]
@@ -419,10 +415,10 @@ fn file_level_suppression_is_consumed() {
     let config = make_config(root.clone(), vec![forbid("domain", "console.*")]);
     let graph = build_graph(&root, &["src/domain/rules.ts"]);
     let mut m = module(0, vec![callee("console.log", 0)], Vec::new());
-    m.suppressions.push(Suppression::issue(
+    m.suppressions.push(Suppression::finding(
         0,
         1,
-        crate::suppress::IssueKind::BoundaryViolation,
+        crate::suppress::Rule::BoundaryCallViolation,
     ));
     let modules = vec![m];
     let suppressions = SuppressionContext::new(&modules);
@@ -440,10 +436,10 @@ fn line_level_suppression_is_consumed() {
     let graph = build_graph(&root, &["src/domain/rules.ts"]);
     // Offsets put span 25 on line 3; the suppression targets line 3.
     let mut m = module(0, vec![callee("console.log", 25)], Vec::new());
-    m.suppressions.push(Suppression::issue(
+    m.suppressions.push(Suppression::finding(
         3,
         2,
-        crate::suppress::IssueKind::BoundaryViolation,
+        crate::suppress::Rule::BoundaryCallViolation,
     ));
     let modules = vec![m];
     let suppressions = SuppressionContext::new(&modules);

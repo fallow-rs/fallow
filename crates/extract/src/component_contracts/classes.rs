@@ -105,12 +105,12 @@ impl ContractCollector<'_, '_> {
             return false;
         };
         self.imports.iter().any(|import| {
-            import.local_name == local
+            import.local_name() == local
                 && (import.source == source
                     || (source == "lit" && import.source.starts_with("lit/")))
-                && match &import.imported_name {
+                && match import.imported_name() {
                     fallow_types::extract::ImportedName::Named(name) => {
-                        member.is_none() && names.contains(&name.as_str())
+                        member.is_none() && names.contains(&name)
                     }
                     fallow_types::extract::ImportedName::Default => {
                         member.is_none() && names.contains(&"default")

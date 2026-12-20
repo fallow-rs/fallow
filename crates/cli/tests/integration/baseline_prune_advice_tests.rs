@@ -26,7 +26,7 @@ fn baseline_clients_can_count_stale_entries_and_format_a_prune_command() {
     assert_eq!(
         BaselineKind::Health.prune_command(&baseline, mode),
         format!(
-            "fallow baselines prune --production --only health --health-baseline {}",
+            "fallow config baselines prune --production --only-analyses health --health-baseline {}",
             shell_quote(baseline.to_str().unwrap())
         )
     );
@@ -69,11 +69,15 @@ fn check_prune_advice(command: &str, production: bool) {
     for path in copies {
         fs::remove_file(path).unwrap();
     }
-    let loaded = run(&["--baseline", baseline, "--fail-on-stale-baseline"]);
+    let mut load = vec!["--baseline", baseline, "--fail-on-stale-baseline"];
+    if production {
+        load.push("--production");
+    }
+    let loaded = run(&load);
     assert_eq!(loaded.code, 1, "{}", loaded.stderr);
     let mode = if production { " --production" } else { "" };
     let expected = format!(
-        "fallow baselines prune{mode} --only {command} --{command}-baseline {} --root {}",
+        "fallow config baselines prune{mode} --only-analyses {command} --{command}-baseline {} --root {}",
         shell_quote(cwd.join(baseline).to_str().unwrap()),
         shell_quote(root.to_str().unwrap())
     );

@@ -61,6 +61,8 @@ pub(in crate::migrate) struct Plan {
     pub root: PathBuf,
     pub notes: Vec<String>,
     edits: Vec<Edit>,
+    noted_baselines: rustc_hash::FxHashSet<PathBuf>,
+    regression_source: Option<PathBuf>,
     pub(super) shared: super::config_paths::SharedConfigs,
 }
 
@@ -72,7 +74,40 @@ impl Plan {
                 "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
             ],
             edits: Vec::new(),
+            noted_baselines: rustc_hash::FxHashSet::default(),
+            regression_source: None,
             shared: super::config_paths::SharedConfigs::default(),
+        }
+    }
+
+    pub(super) fn claim_regression_source(&mut self, path: &Path) -> Result<(), String> {
+        let display = |p: &Path| {
+            p.strip_prefix(&self.root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        if let Some(prior) = &self.regression_source {
+            return Err(format!(
+                "Multiple configs define regression.baseline ({} and {}), which both target fallow-regression.json. Remove one embedded regression baseline before migration.",
+                display(prior),
+                display(path)
+            ));
+        }
+        self.regression_source = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    pub(super) fn note_v4_only_key(&mut self, key: &str) {
+        let replacement = format!(
+            "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept {key}."
+        );
+        if let Some(first) = self.notes.first_mut()
+            && first.starts_with("fallow 3.59 and later read the upgraded files.")
+        {
+            *first = replacement;
+        } else if !self.notes.iter().any(|note| note == &replacement) {
+            self.notes.insert(0, replacement);
         }
     }
 
@@ -88,6 +123,14 @@ impl Plan {
 
     pub(super) fn has(&self, path: &Path) -> bool {
         self.edits.iter().any(|e| e.path == path)
+    }
+
+    pub(in crate::migrate) fn note_baseline(&mut self, path: PathBuf) {
+        self.noted_baselines.insert(path);
+    }
+
+    pub(super) fn is_noted_baseline(&self, path: &Path) -> bool {
+        self.noted_baselines.contains(path)
     }
 
     /// Whether an edit adds `text` to a file that did not contain it.

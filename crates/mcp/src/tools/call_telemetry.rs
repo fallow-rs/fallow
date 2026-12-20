@@ -1,11 +1,9 @@
-//! Opt-in telemetry for tool calls that run in this process.
+//! Opt-in telemetry for MCP tool calls.
 //!
-//! A tool call that runs the fallow CLI gets its events from those CLI runs,
-//! tagged with the `mcp` surface and the tool name. Most analysis tools run in
-//! this process through `fallow-api` instead, so no CLI event exists for them.
-//! For such a call, the server runs `fallow telemetry record` after the
-//! answer. The CLI owns the consent rules, the event schema and the spool, so
-//! this module decides only whether a call needs that command.
+//! Connect owns consent, event formatting and the spool. The server asks
+//! the signed Connect extension to record every completed call after it
+//! returns the answer, including in-process calls, signed extension calls
+//! (`fallow-coverage`, `fallow-connect feedback`), and `code_execute` snippets.
 //!
 //! All the work happens after the answer, on a detached task. The server
 //! runs `record` only while `fallow telemetry status` reports `on` or
@@ -15,14 +13,13 @@
 
 use std::future::Future;
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResponse, ErrorCode};
 use serde::Deserialize;
-use tokio::process::Command;
+
 use tokio::sync::{Mutex, Semaphore};
 
 use super::call_counts;
@@ -54,10 +51,10 @@ const RECORD_TIMEOUT: Duration = Duration::from_secs(60);
 const RECORD_SLOTS: usize = 2;
 
 tokio::task_local! {
-    static CLI_STARTED: Arc<AtomicBool>;
+    pub(super) static ROUTE: (&'static str,&'static str);
 }
 
-/// What the CLI does with a call event in the current telemetry state.
+/// What Connect does with a call event in the current telemetry state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wanted {
     /// Telemetry is off: no `record` process.
@@ -126,28 +123,26 @@ pub(super) async fn forget_state() {
     *STATE.lock().await = None;
 }
 
-/// Note that the current tool call started a fallow CLI process. That process
-/// records the event of the call.
-pub(super) fn note_cli_started() {
-    let _ = CLI_STARTED.try_with(|started| started.store(true, Ordering::Relaxed));
-}
-
-/// Run one tool call and, when it ran in this process, record it after the
-/// answer. The answer never waits for telemetry.
-pub async fn track_call<F>(binary: &str, tool: &str, work: F) -> Result<CallToolResponse, McpError>
+/// Run one tool call and record it after the answer. The answer never waits
+/// for telemetry.
+pub async fn track_call<F>(
+    binary: &str,
+    tool: &str,
+    operation: &'static str,
+    work: F,
+) -> Result<CallToolResponse, McpError>
 where
     F: Future<Output = Result<CallToolResponse, McpError>>,
 {
     let started = Instant::now();
-    let cli_started = Arc::new(AtomicBool::new(false));
     let in_flight = InFlight::start();
-    let result = CLI_STARTED.scope(Arc::clone(&cli_started), work).await;
+    let name = recorded_tool(tool).unwrap_or_default();
+    let result = ROUTE.scope((name, operation), work).await;
     drop(in_flight);
     let Some(tool) = recorded_tool(tool) else {
         return result;
     };
-    if cli_started.load(Ordering::Relaxed) || fallow_types::telemetry_opt_out::telemetry_opted_out()
-    {
+    if fallow_types::telemetry_opt_out::telemetry_opted_out() {
         return result;
     }
     let Some(signal) = extract_call_signal(tool, &result, telemetry_known_off()) else {
@@ -158,8 +153,8 @@ where
     tokio::spawn(async move {
         let wanted = telemetry_wanted(&binary).await;
         if wanted != Wanted::No {
-            let outcome = build_outcome(tool, signal);
-            run_record(&binary, tool, elapsed, outcome, wanted).await;
+            let outcome = build_outcome(tool, operation, signal);
+            run_record(&binary, tool, operation, elapsed, outcome, wanted).await;
         }
     });
     result
@@ -184,7 +179,7 @@ fn telemetry_known_off() -> bool {
 /// Extract the minimal payload needed by the detached telemetry task. Returns
 /// `None` for a call that waits for client input (its completing request
 /// records the call). `known_off` is the cached telemetry reading: when it is
-/// true the result text is not copied, because no event will be recorded.
+/// true, the result text is not copied because no event will be recorded.
 fn extract_call_signal(
     tool: &str,
     result: &Result<CallToolResponse, McpError>,
@@ -260,7 +255,7 @@ fn recorded_tool(tool: &str) -> Option<&'static str> {
 }
 
 /// Build the classified [`Outcome`] on the detached telemetry task.
-fn build_outcome(tool: &str, signal: CallSignal) -> Outcome {
+fn build_outcome(tool: &str, operation: &str, signal: CallSignal) -> Outcome {
     match signal {
         CallSignal::Success { text } => {
             let truncated = if tool == "code_execute" {
@@ -269,7 +264,12 @@ fn build_outcome(tool: &str, signal: CallSignal) -> Outcome {
                 false
             };
             let count = if call_counts::has_count(tool) {
-                text.and_then(|body| call_counts::result_count(tool, &body))
+                text.and_then(|body| {
+                    call_counts::result_count(
+                        if tool == "analyze" { operation } else { tool },
+                        &body,
+                    )
+                })
             } else {
                 None
             };
@@ -450,9 +450,11 @@ fn fresh(reading: Option<Reading>, now: Instant) -> Option<Wanted> {
 /// Run `fallow telemetry status`. `None` when the run fails, times out or
 /// prints no status.
 async fn read_state(binary: &str) -> Option<Wanted> {
-    let mut command = Command::new(binary);
+    let mut command =
+        super::fallback_policy::prepare(binary, &["telemetry".into(), "status".into()])
+            .await
+            .ok()?;
     command
-        .args(["telemetry", "status", "--format", "json", "--quiet"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -480,17 +482,29 @@ fn wanted_from_status(stdout: &[u8]) -> Option<Wanted> {
 
 /// Run `fallow telemetry record` for one call, in a bounded slot and under
 /// [`RECORD_TIMEOUT`]. Its result never reaches the client.
-async fn run_record(binary: &str, tool: &str, elapsed: Duration, outcome: Outcome, wanted: Wanted) {
+async fn run_record(
+    binary: &str,
+    tool: &str,
+    operation: &str,
+    elapsed: Duration,
+    outcome: Outcome,
+    wanted: Wanted,
+) {
     let Ok(_slot) = RECORDS.acquire().await else {
         return;
     };
-    let mut command = Command::new(binary);
+    let Ok(mut command) =
+        super::fallback_policy::prepare(binary, &["telemetry".into(), "record".into()]).await
+    else {
+        return;
+    };
     let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
     command
-        .args(["telemetry", "record", "--duration-ms"])
+        .arg("--duration-ms")
         .arg(duration_ms.to_string())
         .env("FALLOW_INTEGRATION_SURFACE", "mcp")
         .env("FALLOW_MCP_TOOL", tool)
+        .env("FALLOW_MCP_OPERATION", operation)
         .env_remove(MCP_FAILURE_REASON_ENV)
         .env_remove(MCP_TRUNCATED_ENV)
         .stdin(Stdio::null())
@@ -575,8 +589,8 @@ mod tests {
     }
 
     fn outcome_for(result: &Result<CallToolResponse, McpError>) -> Option<Outcome> {
-        extract_call_signal("project_info", result, false)
-            .map(|signal| build_outcome("project_info", signal))
+        extract_call_signal("project", result, false)
+            .map(|signal| build_outcome("project", "info", signal))
     }
 
     #[test]
@@ -594,22 +608,37 @@ mod tests {
 
         for (body, expected_reason, expected_truncated) in [
             (
-                r#"{"error":true,"exit_code":2,"message":"bad input"}"#,
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_MCP_INVALID_ARGUMENT"}"#,
                 "validation",
                 None,
             ),
             (
-                r#"{"error":true,"exit_code":2,"code":"unknown_issue_type","message":"bad"}"#,
+                r#"{"error":true,"exit_code":2,"code":"cloud_repo_invalid"}"#,
                 "validation",
                 None,
             ),
             (
-                r#"{"error":true,"exit_code":2,"code":"future_validation_code"}"#,
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_FLAG_STATE_INVALID"}"#,
                 "validation",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_AUDIT_BASE_NOT_FOUND"}"#,
+                "diff",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_REGRESSION_BASELINE_INVALID"}"#,
+                "config",
                 None,
             ),
             (
                 r#"{"error":true,"exit_code":2,"truncated":true,"code":"FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT"}"#,
+                "analysis",
+                Some(true),
+            ),
+            (
+                r#"{"schema_version":"mcp-code-execute/v1","ok":false,"calls":[{"tool":"project","ok":false,"error_kind":"output_limit"}]}"#,
                 "analysis",
                 Some(true),
             ),
@@ -632,7 +661,7 @@ mod tests {
             );
         }
 
-        let invalid_params = Err(McpError::invalid_params("missing field", None));
+        let invalid_params = Err(McpError::invalid_params("tool not found", None));
         assert_eq!(
             outcome_for(&invalid_params),
             Some(Outcome {
@@ -642,91 +671,80 @@ mod tests {
                 truncated: None,
             })
         );
+    }
 
-        let internal_error = Err(McpError::internal_error("boom", None));
+    #[test]
+    fn all_manifest_tools_including_code_execute_are_recorded() {
+        assert_eq!(recorded_tool("project"), Some("project"));
+        assert_eq!(recorded_tool("code_execute"), Some("code_execute"));
+        assert_eq!(recorded_tool("../private/tool"), None);
+    }
+
+    #[test]
+    fn code_execute_truncation_envelopes_classify_as_size_limit() {
+        let project = tempfile::tempdir().expect("temp project");
+        std::fs::create_dir_all(project.path().join("src")).expect("src dir");
+        std::fs::write(
+            project.path().join("package.json"),
+            r#"{"name":"code-mode-telemetry","main":"src/index.ts"}"#,
+        )
+        .expect("package.json");
+        std::fs::write(
+            project.path().join("src/index.ts"),
+            "export const value = 1;\n",
+        )
+        .expect("index.ts");
+
+        let top_level_err = super::super::code_mode::execute_code_mode(
+            String::new(),
+            crate::params::CodeExecuteParams {
+                root: Some(project.path().to_string_lossy().into_owned()),
+                code: "return 'x'.repeat(200);".to_string(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(50),
+            },
+            None,
+        )
+        .expect_err("oversized snippet return must fail");
         assert_eq!(
-            outcome_for(&internal_error),
-            Some(Outcome {
-                failed: true,
-                count: None,
-                failure_reason: Some("unknown"),
-                truncated: None,
-            })
+            classify_error_body(Some(&top_level_err)),
+            ("analysis", Some(true)),
+            "{top_level_err}"
         );
-    }
 
-    #[test]
-    fn code_mode_errors_map_to_failure_reason_and_truncation() {
-        for (body, expected_reason, expected_truncated) in [
-            (
-                r#"{"schema_version":"mcp-code-execute/v1","ok":false,"truncated":true}"#,
-                "analysis",
-                Some(true),
-            ),
-            (
-                r#"{"schema_version":"mcp-code-execute/v1","ok":false,"calls":[{"tool":"project_info","ok":false,"error_kind":"output_limit"}]}"#,
-                "analysis",
-                Some(true),
-            ),
-            (
-                r#"{"schema_version":"mcp-code-execute/v1","ok":false,"calls":[{"tool":"analyze","ok":false,"error_kind":"invalid_params"}]}"#,
-                "validation",
-                None,
-            ),
-        ] {
-            let result = Ok(CallToolResult::error(vec![ContentBlock::text(body)]).into());
-            assert_eq!(
-                outcome_for(&result),
-                Some(Outcome {
-                    failed: true,
-                    count: None,
-                    failure_reason: Some(expected_reason),
-                    truncated: expected_truncated,
-                }),
-                "{body}"
-            );
-        }
-    }
-
-    #[test]
-    fn error_codes_map_to_allowlisted_failure_reasons() {
-        for (code, expected) in [
-            ("FALLOW_MCP_CANCELLED", Some("signal")),
-            ("FALLOW_CANCELLED", Some("signal")),
-            ("FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT", Some("analysis")),
-            ("FALLOW_MCP_API_TIMEOUT", Some("analysis")),
-            ("FALLOW_TYPE_AWARE_INCOMPLETE", Some("gate")),
-            ("FALLOW_CHANGED_FILES_FAILED", Some("diff")),
-            ("FALLOW_AUDIT_BASE_NOT_FOUND", Some("diff")),
-            ("FALLOW_CONFIG_LOAD_FAILED", Some("config")),
-            ("FALLOW_BASELINE_INVALID", Some("config")),
-            ("FALLOW_REGRESSION_BASELINE_INVALID", Some("config")),
-            ("FALLOW_PACKAGE_BASELINE_FAILED", Some("config")),
-            ("cloud_api_key_missing", Some("auth")),
-            ("unknown_issue_type", Some("validation")),
-            ("cloud_repo_invalid", Some("validation")),
-            ("cloud_change_kind_invalid", Some("validation")),
-            ("FALLOW_FLAG_STATE_INVALID", Some("validation")),
-            ("FALLOW_MCP_ROOT_OUTSIDE_SCOPE", Some("validation")),
-            ("FALLOW_MCP_SAVE_TARGET_NOT_FALLOW", Some("validation")),
-            ("FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE", Some("validation")),
-            ("FALLOW_MCP_INVALID_CANDIDATE_SNAPSHOT", Some("validation")),
-            ("FALLOW_INVALID_ROOT", Some("validation")),
-            ("FALLOW_RUST_UNSUPPORTED_TOOL", Some("validation")),
-            ("FALLOW_MUTATION_PLAN_FAILED", Some("analysis")),
-            ("UNEXPECTED_CODE", None),
-        ] {
-            assert_eq!(classify_error_code(code), expected, "{code}");
-        }
-    }
-
-    #[test]
-    fn caught_code_execute_host_output_limit_still_marks_truncation() {
-        let body = r#"{"schema_version":"mcp-code-execute/v1","ok":true,"result":1,"calls":[{"tool":"project_info","ok":false,"error_kind":"output_limit"}]}"#;
-        let result = Ok(CallToolResult::success(vec![ContentBlock::text(body)]).into());
-        let signal = extract_call_signal("code_execute", &result, false).expect("signal");
+        let host_limit_err = super::super::code_mode::execute_code_mode(
+            String::new(),
+            crate::params::CodeExecuteParams {
+                root: Some(project.path().to_string_lossy().into_owned()),
+                code: "({ fallow }) => fallow.project({ kind: 'info' })".to_string(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(50),
+            },
+            None,
+        )
+        .expect_err("oversized host call output must fail");
         assert_eq!(
-            build_outcome("code_execute", signal),
+            classify_error_body(Some(&host_limit_err)),
+            ("analysis", Some(true)),
+            "{host_limit_err}"
+        );
+
+        let caught_host_limit_ok = super::super::code_mode::execute_code_mode(
+            String::new(),
+            crate::params::CodeExecuteParams {
+                root: Some(project.path().to_string_lossy().into_owned()),
+                code: "({ fallow }) => { try { fallow.project({ kind: 'info' }); } catch (e) { return 1; } return 0; }".to_string(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(50),
+            },
+            None,
+        )
+        .expect("snippet that catches host output_limit must succeed");
+        let caught_result =
+            Ok(CallToolResult::success(vec![ContentBlock::text(caught_host_limit_ok)]).into());
+        let signal = extract_call_signal("code_execute", &caught_result, false).expect("signal");
+        assert_eq!(
+            build_outcome("code_execute", "", signal),
             Outcome {
                 failed: false,
                 count: None,
@@ -734,21 +752,5 @@ mod tests {
                 truncated: Some(true),
             }
         );
-    }
-
-    #[test]
-    fn all_manifest_tools_including_code_execute_are_recorded() {
-        assert_eq!(recorded_tool("project_info"), Some("project_info"));
-        assert_eq!(recorded_tool("code_execute"), Some("code_execute"));
-        assert_eq!(recorded_tool("../private/tool"), None);
-    }
-
-    #[tokio::test]
-    async fn a_cli_start_inside_the_call_is_seen() {
-        let started = Arc::new(AtomicBool::new(false));
-        CLI_STARTED
-            .scope(Arc::clone(&started), async { note_cli_started() })
-            .await;
-        assert!(started.load(Ordering::Relaxed));
     }
 }

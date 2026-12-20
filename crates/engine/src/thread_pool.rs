@@ -30,3 +30,17 @@ pub fn worker_pool_builder(threads: usize) -> rayon::ThreadPoolBuilder {
 pub fn register_thread_stack(size: usize) {
     fallow_extract::register_thread_stack(size);
 }
+
+/// Give each audit fixture its own workers. During a nested join, a waiting
+/// worker on a shared pool can start another full audit on the same stack.
+///
+/// # Panics
+///
+/// Panics if the worker pool cannot start or the fixture panics.
+#[cfg(any(test, feature = "testing"))]
+pub fn in_audit_pool<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    worker_pool_builder(2)
+        .build()
+        .unwrap_or_else(|error| panic!("cannot start audit workers: {error}"))
+        .install(run)
+}

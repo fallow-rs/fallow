@@ -434,7 +434,8 @@ fn an_unrelated_hook_or_override_keeps_the_surface_modeled() {
         "export default { routeRules: { '/docs/components': { prerender: true } }, hooks: { 'pages:extend'() {} } };\n",
     ] {
         let project = nuxt_project(config);
-        let envelope = parse_json(&dead_code_json(&root_arg(&project), &["--quiet"]));
+        let envelope =
+            crate::common::parse_analysis(&dead_code_json(&root_arg(&project), &["--quiet"]));
         assert!(
             of_kind(&envelope, NOT_MODELED).is_empty(),
             "{config}: {}",
@@ -478,7 +479,8 @@ fn a_component_hook_keeps_the_patterns_in_every_shape() {
             "<template><Btn /></template>\n",
         )
         .expect("page");
-        let envelope = parse_json(&dead_code_json(&root_arg(&project), &["--quiet"]));
+        let envelope =
+            crate::common::parse_analysis(&dead_code_json(&root_arg(&project), &["--quiet"]));
         let unused: Vec<&str> = envelope["unused_files"]
             .as_array()
             .map_or(&[] as &[Value], Vec::as_slice)
@@ -503,7 +505,7 @@ fn a_component_hook_keeps_the_patterns_in_every_shape() {
 fn the_check_envelope_carries_the_advisory_too() {
     let project = federation_project("export default { name: 'host', exposes: buildExposes() };\n");
     let envelope = parse_json(&run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         &root_arg(&project),
         "--format",

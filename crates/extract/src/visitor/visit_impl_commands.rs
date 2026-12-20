@@ -92,10 +92,7 @@ impl ModuleInfoExtractor {
                 let property = member.property.name.as_str();
                 if object.name == BUN_GLOBAL
                     && !self.nested_scope_shadows(BUN_GLOBAL)
-                    && !self
-                        .imports
-                        .iter()
-                        .any(|import| import.local_name == BUN_GLOBAL)
+                    && !self.has_imported_local(BUN_GLOBAL)
                 {
                     return match property {
                         "spawn" | "spawnSync" => Some(CommandApi::BunSpawn),
@@ -119,11 +116,11 @@ impl ModuleInfoExtractor {
         if !self.node_runtime_cache.has_command_api || self.nested_scope_shadows(name) {
             return None;
         }
-        let imported = self.imports.iter().find_map(|import| {
-            if import.local_name != name || import.is_type_only {
+        let imported = self.imports_for_local(name).find_map(|import| {
+            if import.is_type_only {
                 return None;
             }
-            match &import.imported_name {
+            match import.imported_name() {
                 ImportedName::Named(imported) => command_api_export(&import.source, imported),
                 ImportedName::Default | ImportedName::Namespace => {
                     is_child_process_source(&import.source)

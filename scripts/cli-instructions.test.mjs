@@ -76,7 +76,7 @@ const writeExecutable = (path, body) => {
 
 // A stand-in for fallow: it prints a small report with the kind of its command.
 const REPORT_STUB = `case "$1" in
-  config-schema) echo '{"properties":{"rules":{"default":{}}}}' ;;
+  schema) echo '{"properties":{"rules":{"default":{}}}}' ;;
   dead-code) echo '{"kind":"dead-code","elapsed_ms":7}' ;;
   *) echo '{"kind":"combined","elapsed_ms":7}' ;;
 esac`;

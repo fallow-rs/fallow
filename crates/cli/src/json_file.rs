@@ -85,6 +85,10 @@ pub fn arm(path: &Path, pretty: bool, quiet: bool) -> Result<(), String> {
 /// `render` is the `--format json` renderer of the command. It writes through
 /// the report sink, which [`crate::report::sink::capture`] collects, so the
 /// file holds the same bytes that `--format json` prints.
+///
+/// The code that `render` returns says only whether the report rendered. A
+/// gate code belongs in the document and in the result of the command, not
+/// here: every other code than 0 leaves the file empty.
 pub fn write(render: impl FnOnce(JsonStyle) -> ExitCode) {
     let state = std::mem::replace(&mut *lock(), State::Written);
     let request = match state {
@@ -126,7 +130,7 @@ fn render_with_run_id(render: impl FnOnce() -> ExitCode) -> (String, ExitCode) {
     let has_run_id = crate::output_runtime::telemetry_analysis_run_id().is_some();
     if !has_run_id {
         crate::output_runtime::set_telemetry_analysis_run_id(Some(
-            crate::telemetry::new_analysis_run_id(),
+            fallow_output::host::new_analysis_run_id(),
         ));
     }
     let captured = crate::report::sink::capture(render);
@@ -176,11 +180,11 @@ mod tests {
     use super::*;
 
     /// Serialize changes to the process-wide request and telemetry run ID.
-    use crate::report::sink::tests::TEST_GUARD;
+    use crate::report::sink_test_guard;
 
     #[test]
     fn first_write_takes_the_request_and_a_later_write_does_nothing() {
-        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = sink_test_guard();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("nested/report.json");
         arm(&path, false, true).expect("arm");
@@ -205,7 +209,7 @@ mod tests {
 
     #[test]
     fn pretty_selects_the_pretty_style() {
-        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = sink_test_guard();
         let dir = tempfile::tempdir().expect("tempdir");
         arm(&dir.path().join("report.json"), true, true).expect("arm");
         write(|style| {
@@ -217,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_failed_render_gives_exit_code_2() {
-        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = sink_test_guard();
         let dir = tempfile::tempdir().expect("tempdir");
         arm(&dir.path().join("report.json"), false, true).expect("arm");
         write(|_| exit_invalid_input());
@@ -226,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_request_that_no_command_took_gives_exit_code_2() {
-        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = sink_test_guard();
         let dir = tempfile::tempdir().expect("tempdir");
         arm(&dir.path().join("report.json"), false, true).expect("arm");
         assert_eq!(
@@ -241,7 +245,7 @@ mod tests {
 
     #[test]
     fn a_parent_that_is_a_file_is_refused() {
-        let _guard = TEST_GUARD.lock().unwrap_or_else(|p| p.into_inner());
+        let _guard = sink_test_guard();
         let dir = tempfile::tempdir().expect("tempdir");
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, "x").expect("write");

@@ -11,7 +11,7 @@ pub(super) struct UnusedDependencyOverridesInput<'a, 'b> {
     pub(super) findings: &'b [fallow_types::output_dead_code::UnusedDependencyOverrideFinding],
     pub(super) severity: fallow_config::Severity,
     pub(super) max_items: usize,
-    pub(super) total_issues: usize,
+    pub(super) total_findings: usize,
     pub(super) root: &'b Path,
 }
 
@@ -30,7 +30,7 @@ pub(super) fn push_unused_dependency_overrides_section(
             title: "Unused dependency overrides",
             level,
             max: input.max_items,
-            total_issues: input.total_issues,
+            total_findings: input.total_findings,
         },
         |finding| {
             let finding = &finding.entry;
@@ -62,14 +62,13 @@ pub(super) fn push_unused_dependency_overrides_section(
 
 /// Render misconfigured dependency overrides as a two-tier block: a
 /// headline row shows `raw_key  source  path:line`, then an indented detail
-/// row shows the parsed reason. Package managers reject or ignore these shapes, so the
-/// rule defaults to error.
+/// row shows the parsed reason.
 pub(super) fn push_misconfigured_dependency_overrides_section(
     lines: &mut Vec<String>,
     findings: &[fallow_types::output_dead_code::MisconfiguredDependencyOverrideFinding],
     severity: fallow_config::Severity,
     max_items: usize,
-    total_issues: usize,
+    total_findings: usize,
     root: &Path,
 ) {
     if findings.is_empty() {
@@ -83,7 +82,7 @@ pub(super) fn push_misconfigured_dependency_overrides_section(
             title: "Misconfigured dependency overrides",
             level,
             max: max_items,
-            total_issues,
+            total_findings,
         },
         |finding| {
             let finding = &finding.entry;

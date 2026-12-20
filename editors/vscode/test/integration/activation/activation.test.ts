@@ -1,4 +1,5 @@
 import * as assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as path from "node:path";
 // VS Code injects this module into the extension host at runtime.
 // fallow-ignore-next-line unlisted-dependency
@@ -38,9 +39,7 @@ describe("activation without a root package.json", () => {
     assert.ok(folder, "workspace folder should exist");
     const extension = fallowExtension();
 
-    await vscode.window.showTextDocument(
-      vscode.Uri.file(path.join(folder.uri.fsPath, "notes.md")),
-    );
+    await vscode.window.showTextDocument(vscode.Uri.file(path.join(folder.uri.fsPath, "notes.md")));
     await sleep(STARTUP_SETTLE_MS);
     assert.equal(
       extension.isActive,
@@ -56,5 +55,8 @@ describe("activation without a root package.json", () => {
       true,
       "opening a TypeScript file must activate the extension",
     );
+    assert.equal(extension.exports, undefined, "a v3 CLI must leave the analysis API disabled");
+    await vscode.commands.executeCommand("fallow.analyze");
+    assert.equal(fs.existsSync(path.join(folder.uri.fsPath, ".fallow-cli-log.jsonl")), false);
   });
 });

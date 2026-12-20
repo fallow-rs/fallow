@@ -30,13 +30,13 @@ const SKILL_CLI_REFERENCE_FILES = Object.freeze(
 );
 
 /**
- * The mutation runner companion files that `fallow-api` embeds, as paths
+ * The mutation runner companion files that `fallow-mutation-runner` embeds, as paths
  * relative to `tools/mutation-runner/src`. The generator copies each file to
- * `crates/api/src/mutation/companion/`, because a published crate cannot read
+ * `crates/mutation-runner/src/mutation/companion/`, because a published crate cannot read
  * a file outside its own directory.
  */
 export const MUTATION_COMPANION_SOURCE_ROOT = "tools/mutation-runner/src";
-export const MUTATION_COMPANION_TARGET_ROOT = "crates/api/src/mutation/companion";
+export const MUTATION_COMPANION_TARGET_ROOT = "crates/mutation-runner/src/mutation/companion";
 export const MUTATION_COMPANION_FILES = Object.freeze([
   "adapters/bun-test.mjs",
   "adapters/child-process.mjs",
@@ -73,30 +73,30 @@ export const MUTATION_COMPANION_FILES = Object.freeze([
 export const contractSurfaces = Object.freeze([
   {
     id: "config-schema",
-    owner: "fallow config-schema",
+    owner: "fallow schema config",
     generatedPaths: ["schema.json", "crates/config/schemas/schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "plugin-schema",
-    owner: "fallow plugin-schema",
+    owner: "fallow schema plugin",
     generatedPaths: ["plugin-schema.json", "crates/config/schemas/plugin-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/plugin-authoring.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "rule-pack-schema",
-    owner: "fallow rule-pack-schema",
+    owner: "fallow schema rule-pack",
     generatedPaths: ["rule-pack-schema.json", "crates/config/schemas/rule-pack-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/fallow-compliance.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "capability-schema",
@@ -105,16 +105,16 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
-    id: "issue-registry",
-    owner: "fallow schema issue_types",
-    generatedPaths: ["npm/fallow/issue-registry.json"],
+    id: "rule-registry",
+    owner: "fallow schema rules",
+    generatedPaths: ["npm/fallow/rule-registry.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "cli-reference",
@@ -123,7 +123,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/reference/cli-internals.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "output-schema",
@@ -132,16 +132,16 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/backwards-compatibility.md", "docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "similar-code-snapshot-schema",
     owner: "fallow-schema-emit --similar-code-snapshot",
-    generatedPaths: ["crates/api/similar-code-snapshot-schema.json"],
+    generatedPaths: ["crates/mcp/similar-code-snapshot-schema.json"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/similar-code-analysis.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "typescript-output-contract",
@@ -149,14 +149,14 @@ export const contractSurfaces = Object.freeze([
     generatedPaths: [
       "editors/vscode/src/generated/output-contract.d.ts",
       "editors/vscode/src/generated/lsp-initialization-options.d.ts",
-      "editors/vscode/src/generated/issue-types.ts",
+      "editors/vscode/src/generated/rules.ts",
       "editors/vscode/package.json",
       "npm/fallow/types/output-contract.d.ts",
     ],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "agent-docs",
@@ -165,14 +165,14 @@ export const contractSurfaces = Object.freeze([
       "npm/fallow/skills/fallow/SKILL.md",
       "npm/fallow/skills/fallow/references/cli-reference.md",
       ...SKILL_CLI_REFERENCE_FILES,
-      "npm/fallow/skills/fallow/references/issue-types.md",
+      "npm/fallow/skills/fallow/references/rules.md",
       "npm/fallow/skills/fallow/references/mcp.md",
       "scripts/agent-doc-curated-seeds.json",
     ],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/analyzer-authoring.md"],
     publicStability: "stable",
-    newIssueKind: true,
+    newFindingKind: true,
   },
   {
     id: "napi-types",
@@ -181,25 +181,25 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: ["crates/napi/README.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "type-aware-protocol",
-    owner: "crates/api/type-aware-protocol.json",
+    owner: "crates/engine/type-aware-protocol.json",
     generatedPaths: ["tools/type-aware-sidecar/src/generated-protocol.mjs"],
     checkCommand: "npm run generate:contracts:check",
     docs: ["docs/type-aware-analysis.md", "docs/backwards-compatibility.md"],
     publicStability: "stable",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "mutation-runner-protocol",
-    owner: "crates/api/mutation-runner-protocol.json",
+    owner: "crates/mutation-runner/mutation-runner-protocol.json",
     generatedPaths: [`${MUTATION_COMPANION_SOURCE_ROOT}/generated-protocol.mjs`],
     checkCommand: "npm run generate:contracts:check",
     docs: [],
     publicStability: "internal",
-    newIssueKind: false,
+    newFindingKind: false,
   },
   {
     id: "mutation-runner-companion",
@@ -210,7 +210,7 @@ export const contractSurfaces = Object.freeze([
     checkCommand: "npm run generate:contracts:check",
     docs: [],
     publicStability: "internal",
-    newIssueKind: false,
+    newFindingKind: false,
   },
 ]);
 

@@ -6,17 +6,17 @@ use fallow_types::envelope::{
     BaselineDeltas, BaselineMatch, CheckSummary, ElapsedMs, EntryPoints, Meta, RegressionResult,
     SchemaVersion, ToolVersion,
 };
-use fallow_types::output::{IssueAction, NextStep};
+use fallow_types::output::{FindingAction, NextStep};
 use fallow_types::output_health::{HealthFindingAction, HealthFindingActionType};
 use fallow_types::results::AnalysisResults;
 use fallow_types::workspace::WorkspaceDiagnostic;
 use serde::Serialize;
 
 use crate::HealthReport;
-use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
+use crate::root_envelopes::{attach_telemetry_meta, render_model};
 
 /// Current schema version for the dead-code/check JSON envelope.
-pub const CHECK_SCHEMA_VERSION: u32 = 13;
+pub const CHECK_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the dead-code envelope's exact version.
 #[cfg(feature = "schema")]
@@ -29,7 +29,7 @@ struct CheckSchemaVersion(u32);
 ///
 /// The architecture body is the dead-code body, so a change to that shared
 /// body bumps this version and [`CHECK_SCHEMA_VERSION`] together.
-pub const ARCHITECTURE_SCHEMA_VERSION: u32 = 4;
+pub const ARCHITECTURE_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the architecture envelope's exact version.
 ///
@@ -49,7 +49,7 @@ pub struct ArchitectureSchemaVersion(u32);
 /// string off the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CheckEnvelope {
-    /// `fallow dead-code`, and every embedded `check` section.
+    /// `fallow dead-code`, and every embedded `dead_code` section.
     #[default]
     DeadCode,
     /// `fallow architecture`.
@@ -102,11 +102,11 @@ pub const fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
-/// Envelope emitted by `fallow dead-code --format json` (plus the `check`
+/// Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`
 /// block inside the combined and audit envelopes).
 ///
 /// The body is the full `AnalysisResults` flattened into the envelope so
-/// every issue array (`unused_files`, `unused_exports`, ...) lives at the
+/// every finding array (`unused_files`, `unused_exports`, ...) lives at the
 /// top level, matching the existing wire shape. `entry_points` lifts the
 /// otherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back
 /// into the JSON output. `summary` carries the per-category counts the
@@ -123,14 +123,14 @@ pub struct CheckOutput<R = AnalysisResults> {
     pub version: ToolVersion,
     /// Wall-clock analysis duration in milliseconds.
     pub elapsed_ms: ElapsedMs,
-    /// Total findings across all issue arrays; excludes `next_steps`.
-    pub total_issues: usize,
+    /// Total findings across all finding arrays; excludes `next_steps`.
+    pub total_findings: usize,
     /// Entry-point totals per source, when the analysis recorded them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_points: Option<EntryPoints>,
     /// Per-category finding counts.
     pub summary: CheckSummary,
-    /// Full analysis results, flattened so each issue array sits at the
+    /// Full analysis results, flattened so each finding array sits at the
     /// envelope root.
     #[serde(flatten)]
     pub results: R,
@@ -208,7 +208,7 @@ pub struct CheckOutput<R = AnalysisResults> {
     ///
     /// Analysis-stage and plugin-stage kinds therefore reach only the envelopes
     /// whose run includes a dead-code analyze pass, never a standalone
-    /// `fallow dupes --format json`. `path` is project-root-relative with
+    /// `fallow duplication --format json`. `path` is project-root-relative with
     /// forward slashes; the array is omitted when empty. The same list is
     /// repeated on each top-level command's envelope so single-command
     /// consumers see it without having to look at a separate top-level field.
@@ -242,17 +242,17 @@ pub struct CheckOutput<R = AnalysisResults> {
     /// adjacent verification capabilities (trace, complexity breakdown, audit,
     /// workspace scoping). Each command is runnable as-is and never mutating;
     /// see [`NextStep`] for both contracts. Omitted when empty or when
-    /// `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_issues`.
+    /// `FALLOW_SUGGESTIONS=off`; does NOT contribute to `total_findings`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<NextStep>,
 }
 
 /// Envelope emitted by `fallow dead-code --group-by ... --format json`.
 ///
-/// Issues are partitioned into resolver buckets (CODEOWNERS team, directory
+/// Findings are partitioned into resolver buckets (CODEOWNERS team, directory
 /// prefix, workspace package, or GitLab CODEOWNERS section) instead of flat
-/// arrays. Each bucket carries the same issue-array shape as the ungrouped
-/// `CheckOutput` body, plus per-group `key` / `owners` / `total_issues`.
+/// arrays. Each bucket carries the same finding-array shape as the ungrouped
+/// `CheckOutput` body, plus per-group `key` / `owners` / `total_findings`.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(
@@ -269,10 +269,10 @@ pub struct CheckGroupedOutput {
     pub version: ToolVersion,
     /// Wall-clock analysis duration in milliseconds.
     pub elapsed_ms: ElapsedMs,
-    /// Resolver the issues were grouped by.
+    /// Resolver the findings were grouped by.
     pub grouped_by: GroupByMode,
     /// Total findings across all groups.
-    pub total_issues: usize,
+    pub total_findings: usize,
     /// One bucket per resolver key.
     pub groups: Vec<CheckGroupedEntry>,
     /// `true` when the `unused-load-data-key` detector abstained for the whole
@@ -288,6 +288,9 @@ pub struct CheckGroupedOutput {
     /// zero, like the flat `CheckOutput` field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
+    /// Placement findings hidden by `--only-rules unused-deps` across all groups before baselines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misplaced_dependencies_hidden: Option<usize>,
     /// This run's view of the loaded baseline, present only in baseline runs.
     /// Carries the staleness counts, the advisory verdict and `gate_trips`, the
     /// same boolean `--fail-on-stale-baseline` exits on, so a CI integration
@@ -329,7 +332,7 @@ pub struct CheckGroupedOutput {
     /// URL and the rule definitions.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Meta>,
-    /// Diagnostics collected for the full analysis before issue grouping.
+    /// Diagnostics collected for the full analysis before finding grouping.
     /// See [`CheckOutput::workspace_diagnostics`] for the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
@@ -351,13 +354,13 @@ pub struct CheckGroupedEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owners: Option<Vec<String>>,
     /// Findings in this group.
-    pub total_issues: usize,
+    pub total_findings: usize,
     /// Group-scoped analysis results, flattened like the ungrouped body.
     #[serde(flatten)]
     pub results: AnalysisResults,
 }
 
-/// Resolver mode label for grouped envelopes (dead-code, dupes, health).
+/// Resolver mode label for grouped envelopes (dead-code, duplication, health).
 ///
 /// `owner` groups by CODEOWNERS team, `directory` groups by top-level
 /// directory prefix, `package` groups by workspace package name, `section`
@@ -407,7 +410,7 @@ pub fn build_check_output(input: CheckOutputInput) -> CheckOutput {
     check_envelope(input)
 }
 
-fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
+pub fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
     input: CheckOutputInput<R>,
 ) -> CheckOutput<R> {
     let results = input.results.borrow();
@@ -419,7 +422,7 @@ fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
         schema_version: SchemaVersion(input.schema_version),
         version: ToolVersion(input.version),
         elapsed_ms: ElapsedMs(input.elapsed.as_millis() as u64),
-        total_issues: results.total_issues(),
+        total_findings: results.total_findings(),
         entry_points: results
             .entry_point_summary
             .as_ref()
@@ -452,7 +455,7 @@ fn serialize_check_family_json_output<T: Serialize>(
     kind: &'static str,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    let mut value = serialize_named_json_output(output, kind)?;
+    let mut value = render_model(output, kind)?;
     attach_telemetry_meta(&mut value, analysis_run_id);
     Ok(value)
 }
@@ -632,6 +635,79 @@ pub fn harmonize_multi_kind_suppress_line_actions(results: &mut AnalysisResults)
     rewrite_dead_code_suppress_line_actions(results, &anchors);
 }
 
+/// Harmonized `// fallow-ignore-next-line ...` comment maps computed on
+/// borrowed dead-code and health results without cloning either report.
+pub struct HarmonizedComments {
+    pub dead_code: rustc_hash::FxHashMap<(&'static str, usize), String>,
+    pub health_findings: rustc_hash::FxHashMap<usize, String>,
+    pub health_prop_drilling: rustc_hash::FxHashMap<usize, String>,
+}
+
+/// Compute multi-kind harmonized suppress-line comments for borrowed results.
+pub fn compute_harmonized_comments(
+    dead_code: Option<&AnalysisResults>,
+    health: Option<&HealthReport>,
+) -> HarmonizedComments {
+    let mut anchors: BTreeMap<SuppressAnchor, Vec<String>> = BTreeMap::new();
+    if let Some(results) = dead_code {
+        collect_dead_code_suppress_line_anchors(results, &mut anchors);
+    }
+    if let Some(report) = health {
+        collect_health_suppress_line_anchors(report, &mut anchors);
+    }
+    retain_multi_kind_anchors(&mut anchors);
+    let mut out = HarmonizedComments {
+        dead_code: rustc_hash::FxHashMap::default(),
+        health_findings: rustc_hash::FxHashMap::default(),
+        health_prop_drilling: rustc_hash::FxHashMap::default(),
+    };
+    if anchors.is_empty() {
+        return out;
+    }
+    if let Some(results) = dead_code {
+        macro_rules! index_comments {
+            ($($field:ident => $($site:ident).+),+ $(,)?) => {
+                $(
+                    for (index, row) in results.$field.iter().enumerate() {
+                        if let Some((path, line)) = suppression_site!(row, $($site).+)
+                            && let Some(kinds) = anchors.get(&suppress_anchor(path, line))
+                        {
+                            out.dead_code.insert(
+                                (stringify!($field), index),
+                                format!("// fallow-ignore-next-line {}", kinds.join(", ")),
+                            );
+                        }
+                    }
+                )+
+            };
+        }
+        suppression_families!(index_comments);
+    }
+    if let Some(report) = health {
+        for (index, finding) in report.findings.iter().enumerate() {
+            let anchor = suppress_anchor(&finding.violation.path, finding.violation.line);
+            if let Some(kinds) = anchors.get(&anchor) {
+                out.health_findings.insert(
+                    index,
+                    format!("// fallow-ignore-next-line {}", kinds.join(", ")),
+                );
+            }
+        }
+        for (index, finding) in report.prop_drilling_chains.iter().enumerate() {
+            if let Some(hop) = finding.chain.hops.first() {
+                let anchor = suppress_anchor(&hop.file, hop.line);
+                if let Some(kinds) = anchors.get(&anchor) {
+                    out.health_prop_drilling.insert(
+                        index,
+                        format!("// fallow-ignore-next-line {}", kinds.join(", ")),
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Merge same-line suppress actions across dead-code and health sections.
 ///
 /// Combined and audit output can surface both dead-code and complexity findings
@@ -714,6 +790,11 @@ fn collect_health_suppress_line_anchors(
     anchors: &mut BTreeMap<SuppressAnchor, Vec<String>>,
 ) {
     for finding in &report.findings {
+        // Sibling thresholds have separate suppress actions. Only combine
+        // them with other families already anchored at this location.
+        if !anchors.contains_key(&suppress_anchor(&finding.path, finding.line)) {
+            continue;
+        }
         collect_health_action_kinds(
             &finding.violation.path,
             finding.violation.line,
@@ -753,7 +834,7 @@ fn rewrite_health_suppress_line_actions(
 fn collect_action_kinds(
     path: &Path,
     line: u32,
-    actions: &[IssueAction],
+    actions: &[FindingAction],
     anchors: &mut BTreeMap<SuppressAnchor, Vec<String>>,
 ) {
     for action in actions {
@@ -786,9 +867,9 @@ fn collect_health_action_kinds(
     }
 }
 
-fn rewrite_action_comments(actions: &mut [IssueAction], comment: &str) {
+fn rewrite_action_comments(actions: &mut [FindingAction], comment: &str) {
     for action in actions {
-        if let IssueAction::SuppressLine(suppress) = action {
+        if let FindingAction::SuppressLine(suppress) = action {
             suppress.comment = comment.to_string();
         }
     }
@@ -806,9 +887,9 @@ fn suppress_anchor(path: &Path, line: u32) -> SuppressAnchor {
     (path.display().to_string(), line)
 }
 
-fn suppress_line_comment(action: &IssueAction) -> Option<&str> {
+fn suppress_line_comment(action: &FindingAction) -> Option<&str> {
     match action {
-        IssueAction::SuppressLine(action) => Some(&action.comment),
+        FindingAction::SuppressLine(action) => Some(&action.comment),
         _ => None,
     }
 }
@@ -868,7 +949,7 @@ fn suppression_kind_rank(kind: &str) -> usize {
 #[must_use]
 pub fn build_check_summary(results: &AnalysisResults) -> CheckSummary {
     CheckSummary {
-        total_issues: results.total_issues(),
+        total_findings: results.total_findings(),
         prop_drilling_chains: results.enforced_prop_drilling_count(),
         thin_wrappers: results.enforced_thin_wrapper_count(),
         duplicate_prop_shapes: results.enforced_duplicate_prop_shape_count(),
@@ -942,7 +1023,7 @@ mod tests {
     use fallow_types::workspace::WorkspaceDiagnosticKind;
 
     #[test]
-    fn build_check_output_counts_issues_and_entry_points() {
+    fn build_check_output_counts_findings_and_entry_points() {
         let mut results = AnalysisResults::default();
         results
             .unused_files
@@ -962,7 +1043,7 @@ mod tests {
         });
 
         assert_eq!(output.schema_version.0, 7);
-        assert_eq!(output.total_issues, 1);
+        assert_eq!(output.total_findings, 1);
         assert_eq!(output.summary.unused_files, 1);
         assert_eq!(output.elapsed_ms.0, 42);
     }
@@ -1249,10 +1330,11 @@ mod tests {
             version: ToolVersion("0.0.0".to_string()),
             elapsed_ms: ElapsedMs(1),
             grouped_by: GroupByMode::Directory,
-            total_issues: 0,
+            total_findings: 0,
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
+            misplaced_dependencies_hidden: None,
             meta: None,
             workspace_diagnostics: vec![WorkspaceDiagnostic::new(
                 root,
@@ -1291,10 +1373,11 @@ mod tests {
             version: ToolVersion("0.0.0".to_string()),
             elapsed_ms: ElapsedMs(1),
             grouped_by: GroupByMode::Directory,
-            total_issues: 0,
+            total_findings: 0,
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
+            misplaced_dependencies_hidden: None,
             meta: None,
             workspace_diagnostics: Vec::new(),
             next_steps: Vec::new(),
@@ -1340,9 +1423,9 @@ mod tests {
         );
     }
 
-    fn suppress_comment(actions: &[IssueAction]) -> Option<&str> {
+    fn suppress_comment(actions: &[FindingAction]) -> Option<&str> {
         actions.iter().find_map(|action| match action {
-            IssueAction::SuppressLine(action) => Some(action.comment.as_str()),
+            FindingAction::SuppressLine(action) => Some(action.comment.as_str()),
             _ => None,
         })
     }

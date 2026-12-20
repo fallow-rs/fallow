@@ -1,5 +1,5 @@
 //! Add an entry to the `.gitignore` of the project, for
-//! `fallow hooks install --target agent --gitignore-claude`.
+//! `fallow setup hooks install --target agent --gitignore-claude`.
 
 use std::path::Path;
 

@@ -37,6 +37,8 @@ use rustc_hash::FxHashSet;
 /// original value, which is the same value they would have computed.
 static CHANGED_SINCE_OUTCOME: OnceLock<RequestOutcome> = OnceLock::new();
 
+pub use fallow_output::exit_code::{comparison_failed, incomplete_comparison};
+
 /// The changed files of an applied `--changed-since` request, normalized the
 /// way the result filter normalizes them, so the scope count and the filter
 /// agree on which file is "changed".
@@ -55,7 +57,7 @@ static CHANGED_SINCE_ANALYZED: Mutex<Option<FxHashSet<PathBuf>>> = Mutex::new(No
 
 /// The `workspaces.changedSince` map as the run's first analysis resolved it.
 ///
-/// `check` and `dupes` of a combined run resolve the same map against the
+/// `check` and `duplication` of a combined run resolve the same map against the
 /// same workspaces, so they share one resolution: Git resolves each mapped
 /// ref once per run, and both sections publish the same outcome.
 static PACKAGE_BASELINES: PackageBaselineCache = PackageBaselineCache::new();
@@ -72,6 +74,12 @@ pub fn package_baseline_cache() -> &'static PackageBaselineCache {
 /// The same sentence travels on the envelope as the `package-baselines`
 /// request outcome.
 pub fn warn_if_package_baselines_stood_down(scope: &ChangeScope) {
+    if scope
+        .request_outcome()
+        .is_some_and(|entry| entry.status == RequestStatus::NotApplied)
+    {
+        incomplete_comparison();
+    }
     if let Some(message) = scope.stand_down_message()
         && PACKAGE_BASELINES_WARNED.set(()).is_ok()
     {
@@ -106,6 +114,7 @@ pub fn record_changed_since_result(
             Some(files)
         }
         Err(err) => {
+            incomplete_comparison();
             let message = err.changed_since_message(git_ref);
             eprintln!("Warning: {message}");
             record_changed_since(RequestOutcome::not_applied(

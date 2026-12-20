@@ -11,7 +11,7 @@ use fallow_types::discover::DiscoveredFile;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use crate::suppress::Suppression;
+use super::SmallFileMarkers;
 
 use super::{
     DuplicationTokenizeContext, TokenCacheEntry, TokenizeOutcome, TokenizedCorpus, TokenizedFile,
@@ -19,7 +19,7 @@ use super::{
     tokenize_duplication_file,
 };
 
-const ZERO_TOTALS: crate::duplicates::CorpusTotals = crate::duplicates::CorpusTotals {
+const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::CorpusTotals {
     files: 0,
     lines: 0,
     tokens: 0,
@@ -30,12 +30,13 @@ const ZERO_TOTALS: crate::duplicates::CorpusTotals = crate::duplicates::CorpusTo
 pub(super) fn tokenize_duplication_files(
     input: &super::TokenizeCorpusInput<'_>,
     ctx: &DuplicationTokenizeContext<'_>,
-) -> (Vec<TokenizedFile>, Vec<(PathBuf, Vec<Suppression>)>) {
+) -> (Vec<TokenizedFile>, Vec<SmallFileMarkers>) {
     // Drop unused token data on the worker that allocated it. The next
     // file can reuse that memory before the corpus reaches the shingle filter.
-    let compact = ctx.token_cache.is_none()
-        && ctx.shared_parse.is_none()
-        && input.focus_files.is_none()
+    // Keep `file_tokens.source` here so warm runs and standalone runs never
+    // re-read surviving clone files from disk; only `SharedParseTokens::new_compact`
+    // omits source text during parse.
+    let can_compact = input.focus_files.is_none()
         && !input.retain_full_corpus
         && !ctx.config.near
         && super::consistency_scope_for_plan(ctx.normalization)
@@ -45,9 +46,11 @@ pub(super) fn tokenize_duplication_files(
         .par_iter()
         .filter_map(|file| tokenize_duplication_file(file, ctx))
         .map(|mut outcome| {
-            if compact
+            if can_compact
                 && let TokenizeOutcome::Tokenized(file) = &mut outcome
+                && (ctx.token_cache.is_none() || file.cache_hit)
                 && file.suppressions.is_empty()
+                && matches!(file.detail, super::TokenDetail::Full)
             {
                 let tokens = std::mem::take(&mut file.file_tokens.tokens);
                 file.detail = super::TokenDetail::Exact(tokens.into_exact());
@@ -61,7 +64,7 @@ pub(super) fn tokenize_duplication_files(
     for outcome in outcomes {
         match outcome {
             TokenizeOutcome::Tokenized(file) => tokenized.push(*file),
-            TokenizeOutcome::TooSmall(path, markers) => small.push((path, markers)),
+            TokenizeOutcome::TooSmall(markers) => small.push(markers),
         }
     }
     (tokenized, small)
@@ -150,7 +153,7 @@ fn tokenize_focused_streaming(
         .collect();
 
     let mut kept = Vec::with_capacity(focus_outcomes.len());
-    let mut small_files: Vec<(PathBuf, Vec<Suppression>)> = Vec::new();
+    let mut small_files: Vec<SmallFileMarkers> = Vec::new();
     let mut focus_shingles = FxHashSet::default();
     let mut totals = ZERO_TOTALS;
     for (idx, outcome) in focus_outcomes {
@@ -168,7 +171,7 @@ fn tokenize_focused_streaming(
                 }
                 kept.push((idx, *file));
             }
-            TokenizeOutcome::TooSmall(path, markers) => small_files.push((path, markers)),
+            TokenizeOutcome::TooSmall(markers) => small_files.push(markers),
         }
     }
 
@@ -232,8 +235,8 @@ mod tests {
     use fallow_types::discover::DiscoveredFile;
     use rustc_hash::FxHashSet;
 
-    use super::super::detect_duplicates;
-    use super::super::types::DuplicatesConfig;
+    use super::super::detect_duplication;
+    use super::super::types::DuplicationConfig;
 
     #[test]
     fn focused_streaming_matches_non_streaming_with_suppressed_focus_and_bom() {
@@ -311,19 +314,19 @@ export function computeSummary(items: number[], scale: number): number {
             .into_iter()
             .collect();
 
-        let streaming_config = DuplicatesConfig {
+        let streaming_config = DuplicationConfig {
             min_tokens: 25,
             min_lines: 4,
             min_corpus_size_for_shingle_filter: 10,
             check_stale_markers: true,
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
-        let baseline_config = DuplicatesConfig {
+        let baseline_config = DuplicationConfig {
             min_corpus_size_for_shingle_filter: usize::MAX,
             ..streaming_config.clone()
         };
 
-        let streamed = detect_duplicates(
+        let streamed = detect_duplication(
             dir.path(),
             &files,
             &streaming_config,
@@ -332,7 +335,7 @@ export function computeSummary(items: number[], scale: number): number {
         )
         .report;
         let baseline =
-            detect_duplicates(dir.path(), &files, &baseline_config, Some(&focus_set), None).report;
+            detect_duplication(dir.path(), &files, &baseline_config, Some(&focus_set), None).report;
 
         assert_eq!(
             serde_json::to_string(&streamed).expect("serialize streamed"),

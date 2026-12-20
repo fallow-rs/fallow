@@ -17,7 +17,7 @@ const PROJECT_B = `b::${PROJECT_FILE}::checks per project`;
 const startOn = async (fixture, configPath, env = {}) => {
   const companion = startCompanion();
   let nextId = 1;
-  const request = (message) => companion.request({ v: 1, id: nextId++, ...message });
+  const request = (message) => companion.request({ id: nextId++, ...message });
   const ready = await request({
     type: "init",
     root: fixture.root,
@@ -206,7 +206,7 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const overlayCompanion = startCompanion();
       companions.push(overlayCompanion);
       let nextId = 1;
-      const req = (message) => overlayCompanion.request({ v: 1, id: nextId++, ...message });
+      const req = (message) => overlayCompanion.request({ id: nextId++, ...message });
       const ready = await req({
         type: "init",
         root: fixture.root,

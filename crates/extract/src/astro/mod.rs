@@ -6,6 +6,8 @@
 //! scripts at build time when the script tag opts into Astro processing, so
 //! both processed reference shapes must keep their targets reachable.
 
+use crate::sfc::SfcScriptFlags;
+use crate::sfc_props::PropFlags;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -406,7 +408,7 @@ fn extend_template_expression_usage(
     let import_locals: FxHashSet<&str> = info
         .imports
         .iter()
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect();
     let mut accesses = Vec::new();
     let mut whole_object_uses = Vec::new();
@@ -547,13 +549,10 @@ pub fn extract_astro_frontmatter(source: &str) -> Option<SfcScript> {
         let body_match = cap.name("body");
         SfcScript {
             body: body_match.map_or("", |m| m.as_str()).to_string(),
-            is_typescript: true, // Astro frontmatter is always TS-compatible
-            is_jsx: false,
+            flags: SfcScriptFlags::IS_TYPESCRIPT, // Astro frontmatter is always TS-compatible
             byte_offset: body_match.map_or(0, |m| m.start()),
             src: None,
             src_span: None,
-            is_setup: false,
-            is_context_module: false,
             generic_attr: None,
         }
     })
@@ -828,7 +827,9 @@ fn analyze_astro_frontmatter(
         .with_options(crate::parse_options::astro_frontmatter_parse_options())
         .parse();
     let mut extractor = ModuleInfoExtractor::new();
-    extractor.skip_security = !gates.security;
+    extractor.flags = extractor
+        .flags
+        .with_value(crate::visitor::VisitorFlags::SKIP_SECURITY, !gates.security);
     extractor.set_top_level_is_component_body(true);
     extractor.set_template_reads_root(true);
     extractor.visit_program(&parser_return.program);
@@ -877,10 +878,14 @@ fn apply_astro_props(
     template: &str,
     frontmatter_offset: usize,
 ) {
-    if harvest.has_unharvestable_props {
+    if harvest.flags.contains(PropFlags::HAS_UNHARVESTABLE_PROPS) {
         info.update_sfc_facts(|facts| facts.has_unharvestable_props = true);
     }
-    if harvest.has_props_attrs_fallthrough || template.contains("...Astro.props") {
+    if harvest
+        .flags
+        .contains(PropFlags::HAS_PROPS_ATTRS_FALLTHROUGH)
+        || template.contains("...Astro.props")
+    {
         info.update_sfc_facts(|facts| facts.has_props_attrs_fallthrough = true);
     }
     let incomplete = info.has_props_attrs_fallthrough();
@@ -921,20 +926,21 @@ fn extend_processed_script_src_imports(
                 (template_offset + open.start) as u32,
                 (template_offset + open.end) as u32,
             );
-            imports.push(ImportInfo {
-                source: normalize_asset_url(raw),
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: tag_span,
-                source_span: Span::new(
-                    template_offset as u32 + source_span.start,
-                    template_offset as u32 + source_span.end,
+            imports.push(
+                ImportInfo::new(
+                    normalize_asset_url(raw),
+                    ImportedName::SideEffect,
+                    String::new(),
+                )
+                .with_spans(
+                    tag_span,
+                    Span::new(
+                        template_offset as u32 + source_span.start,
+                        template_offset as u32 + source_span.end,
+                    ),
+                    Span::default(),
                 ),
-                statement_span: Span::default(),
-            });
+            );
         }
     }
 }
@@ -956,12 +962,14 @@ fn analyze_template_scripts(
         .map(|m| (m.start(), m.end()))
         .collect();
 
+    let import_start = extractor.imports.len();
     extend_processed_script_src_imports(
         &mut extractor.imports,
         template,
         template_offset,
         &comment_ranges,
     );
+    extractor.sync_import_index_from(import_start);
     let mut degradation = crate::parse_degradation::ParseDegradation::default();
     for open in blocks::scan(template, &SCRIPT_PREFIX_RE, Some(&SCRIPT_CLOSE_RE)) {
         if pos_in_ranges(&comment_ranges, open.start) {
@@ -1241,7 +1249,7 @@ mod tests {
         assert_eq!(info.imports.len(), 1);
         assert_eq!(info.imports[0].source, "../scripts/bar");
         assert!(matches!(
-            info.imports[0].imported_name,
+            info.imports[0].imported_name(),
             crate::ImportedName::SideEffect
         ));
     }

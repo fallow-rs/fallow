@@ -1,6 +1,6 @@
 # Semantic Similar-Code Workflow
 
-Similar-code is an opt-in, local semantic discovery workflow. It complements deterministic `fallow dupes`; it does not replace clone detection, tests, or human judgment.
+Similar-code is an opt-in, local semantic discovery workflow. It complements deterministic `fallow duplication`; it does not replace clone detection, tests, or human judgment.
 
 1. Check readiness with `fallow similar-code status --format json --quiet`. If the companion is missing, ask the user to install `fallow-similar-code` at the same version as `fallow`. If the pinned model is missing, ask the user to run `fallow similar-code setup --local`. Agents must not authorize setup or run it on the user's behalf.
 2. Run discovery once. Preserve its independent JSON envelope so inspection and review use the exact candidate set:
@@ -9,7 +9,7 @@ Similar-code is an opt-in, local semantic discovery workflow. It complements det
    fallow similar-code --file src/services/api.ts --format json --quiet > similar-code.json
    ```
 
-   In Node, call `detectSimilarCode({ files: ["src/services/api.ts"] })`. Over MCP, call standalone `find_similar_code` with `paths: ["src/services/api.ts"]`. Do not use Code Mode for similar-code because its 30-second window cannot accommodate documented cold inference. The standalone MCP tools have a dedicated 15-minute timeout.
+   In Node, call `similarCode({ files: ["src/services/api.ts"] })`. In MCP, call `similar_code` with `kind: "find"` and `files: ["src/services/api.ts"]`. The tool has a 15-minute timeout. Code Mode does not expose it.
 3. Inspect a candidate before judging it. Hand off the original raw discovery document so inspect selects that exact candidate without rerunning global retrieval or ranking:
 
    ```bash
@@ -17,7 +17,7 @@ Similar-code is an opt-in, local semantic discovery workflow. It complements det
      --format json --quiet
    ```
 
-   Over MCP, call standalone `inspect_similar_code` with `candidate_id` and a typed `snapshot` containing the unchanged discovery `schema_version`, `generation`, selected `candidate`, `completion`, and `diagnostics`. Treat `generation.scope.paths` as provenance, not as an argument list. Inspect re-extracts only the two snapshot endpoints, validates both current source hashes, and fails closed on stale source. Review source, callers, callees, tests, side effects, ownership, and missing evidence.
+   In MCP, call `similar_code` with `kind: "inspect"`, `candidate_id` and `snapshot`. Keep these fields from the discovery result unchanged in the snapshot. Include `schema_version`, `generation`, selected `candidate`, `completion`, and `diagnostics`. Treat `generation.scope.paths` as provenance, not as an argument list. Inspect re-extracts only the two snapshot endpoints, validates both current source hashes, and fails closed on stale source. Review source, callers, callees, tests, side effects, ownership, and missing evidence.
 4. Author a separate verdict document. Keep the three axes independent. `refactor_safe: true` requires `behaviorally_equivalent: true`, which requires `candidate_worthy: true`. Use `null` for an undecided axis, use `needs-human-review`, and abstain when evidence is incomplete.
 
    ```json schema=SimilarCodeVerdictInput

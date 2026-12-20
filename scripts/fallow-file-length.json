@@ -3,14 +3,15 @@
   "extends": "../.fallowrc.json",
   "minimumVersion": "3.38.0",
   "rules": {
-    "complexity-cyclomatic": "off",
-    "complexity-cognitive": "off",
-    "complexity-crap": "off"
+    "high-cyclomatic-complexity": "off",
+    "high-cognitive-complexity": "off",
+    "high-crap-score": "off",
+    "long-file": "error"
   },
   "audit": {
     "worsened": "error",
     "deadCode": false,
-    "dupes": false
+    "duplication": false
   },
   "health": {
     "thresholdOverrides": [

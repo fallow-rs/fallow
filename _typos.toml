@@ -1,7 +1,7 @@
 [files]
 extend-exclude = [
     "editors/vscode/dist/",
-    "crates/cli/viz-assets/",
+    "crates/viz/assets/",
     "tools/viz-frontend/package-lock.json",
     "*.js.map",
     "tests/fixtures/",
@@ -12,8 +12,9 @@ extend-exclude = [
 ]
 
 [default]
+# Finding IDs contain a hexadecimal digest.
 # Hex hash literal in crates/graph/src/cache/source_pin.rs.
-extend-ignore-re = ['const PIN: \(u32, &str\) = \(\d+, "[0-9a-f]{16}"\);']
+extend-ignore-re = ["f1:[a-z-]+:[0-9a-f]{16}", 'const PIN: \(u32, &str\) = \(\d+, "[0-9a-f]{16}"\);']
 
 [default.extend-identifiers]
 ue = "ue"
@@ -47,10 +48,12 @@ dependnecy = "dependnecy"
 # Intentional misspelling in #449 unknown-suppression-kind tests.
 # `unsed-export` is the close-typo Levenshtein-suggestion fixture.
 unsed = "unsed"
+# Transposed letters in the CLI command suggestion test.
+chekc = "chekc"
 # Intentional misspelling in the MCP unknown-tool did-you-mean tests.
 # `check_helth` is the close-typo fixture the suggestion path must resolve.
 helth = "helth"
-# Intentional misspelling in the MCP unknown-issue-type did-you-mean test.
+# Intentional misspelling in the MCP unknown-rule did-you-mean test.
 # `unused-exort` is the close-typo fixture the suggestion path must resolve.
 exort = "exort"
 # `unparseable` is a valid variant spelling used in VS Code license parsing.

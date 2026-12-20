@@ -13,7 +13,7 @@ Review changes to fallow's human-readable CLI output. This is the default user-f
 2. **Scanability**: Users skim output for their files. Group by file, align columns, use consistent prefixes
 3. **Progressive disclosure**: Summary first, details behind `--verbose` or section flags. Don't dump everything at once
 4. **Terminal compatibility**: Colors via ANSI codes (respect `NO_COLOR`/`CLICOLOR`), no Unicode box drawing that breaks on Windows Terminal, handle narrow terminals gracefully
-5. **Consistency across commands**: check, dupes, health should feel like the same tool. Same prefix style, same severity indicators, same path formatting
+5. **Consistency across commands**: check, duplication, health should feel like the same tool. Same prefix style, same severity indicators, same path formatting
 6. **Empty states**: When no issues are found, say something useful (not just silence)
 7. **Error messages**: Must tell the user what went wrong AND what to do about it
 

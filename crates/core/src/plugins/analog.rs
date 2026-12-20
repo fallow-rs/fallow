@@ -95,19 +95,22 @@ impl Plugin for AnalogPlugin {
         Layout::default().used_export_rules()
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        self.resolve_config_in_project(config_path, source, root, root)
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        self.resolve_config_in_project(ast, root, root)
     }
 
     fn resolve_config_in_project(
         &self,
-        config_path: &Path,
-        source: &str,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
         let mut result = PluginResult::default();
-        let Some(options) = read_options(source, config_path) else {
+        let Some(options) = read_options(ast) else {
             return result;
         };
 
@@ -116,13 +119,13 @@ impl Plugin for AnalogPlugin {
         // directory of Analog against that `srcDir`.
         if let Some(src_dir) = options
             .nitro_src_dir
-            .and_then(|raw| normalize_app_path(&raw, config_path, root))
+            .and_then(|raw| normalize_app_path(&raw, ast.path, root))
         {
             layout.server_dirs = vec![format!("{src_dir}/{DEFAULT_SERVER_DIR}"), src_dir];
         }
         if let Some(entry_server) = options
             .entry_server
-            .and_then(|raw| normalize_app_path(&raw, config_path, root))
+            .and_then(|raw| normalize_app_path(&raw, ast.path, root))
         {
             layout.ssr_entry = entry_server;
         }
@@ -279,8 +282,8 @@ impl AnalogOptions {
     }
 }
 
-fn read_options(source: &str, config_path: &Path) -> Option<AnalogOptions> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn read_options(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Option<AnalogOptions> {
+    ast.read(|program| {
         let mut collector = AnalogCallCollector::default();
         collector.visit_program(program);
         collector.found.then_some(collector.options)
@@ -386,7 +389,7 @@ mod tests {
     }
 
     fn resolve(config: &str, source: &str, root: &str, project_root: &str) -> PluginResult {
-        AnalogPlugin.resolve_config_in_project(
+        AnalogPlugin.resolve_project_fixture(
             Path::new(config),
             source,
             Path::new(root),

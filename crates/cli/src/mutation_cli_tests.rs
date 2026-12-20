@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use fallow_api::MutationRunScope;
 use fallow_config::{MutationConfig, MutationOperatorName, OutputFormat};
+use fallow_mutation_runner::MutationRunScope;
 use fallow_output::{
     MutantLocation, MutantResult, MutantStatus, MutantTestReach, MutationBaselineFailure,
     MutationCompletion, MutationFunctionResult, MutationIncompleteReason, MutationPlanCountsOutput,
@@ -67,6 +67,7 @@ fn input(root: &Path, args: MutationArgs, config: MutationConfig) -> MutationCli
         output_file: None,
         allow_remote_extends: false,
         no_cache: false,
+        production: None,
         threads: 1,
         changed_since: None,
         diff_file: None,
@@ -83,9 +84,8 @@ fn input(root: &Path, args: MutationArgs, config: MutationConfig) -> MutationCli
 #[test]
 fn mutation_cli_resolves_as_cli_surface() {
     let root = Path::new("/repo");
-    let host = crate::run_inputs::cli_host(None);
     let options = run_options(&MutationCliInput {
-        host: Some(host),
+        host: Some(crate::run_inputs::cli_host(None)),
         ..input(root, MutationArgs::default(), MutationConfig::default())
     })
     .expect("run options");
@@ -289,6 +289,7 @@ fn a_recheck_never_samples_whatever_the_config_and_the_flags_say() {
     let digest = crate::mutation_inspect::sha256_hex(b"export const add = (a, b) => a + b;\n");
     let report = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{
             "mutant_id": "a", "file": "src/add.js", "line": 1, "column": 1,
             "span": [0, 1], "operator": "x", "status": "survived",
@@ -443,6 +444,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         },
         killing_tests: Vec::new(),
         kill_matrix_complete: false,
+        reliability_notes: Vec::new(),
         static_mutant: false,
         duration_ms: Some(3),
         test_reach: None,
@@ -467,7 +469,9 @@ fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) ->
         counts.add(mutant.status);
     }
     MutationReport {
-        schema_version: MutationSchemaVersion::V2,
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
+        schema_version: MutationSchemaVersion::V1,
+        reach_audit: None,
         version: ToolVersion("0.0.0".to_owned()),
         elapsed_ms: ElapsedMs(0),
         completion: MutationCompletion::from_reasons(reasons),
@@ -614,6 +618,7 @@ fn a_recheck_drops_the_configured_minimum_so_its_report_has_no_gate_object() {
     std::fs::write(dir.path().join("src/add.js"), source).unwrap();
     let saved = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [{
             "mutant_id": "a", "file": "src/add.js", "line": 1, "column": 1,
             "span": [0, 1], "operator": "x", "status": "survived",
@@ -874,6 +879,18 @@ fn human_baseline_footer_shows_the_test_error_of_a_control_run_failure() {
 }
 
 #[test]
+fn human_output_keeps_the_saved_results_of_another_epoch() {
+    let mut saved = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Survived)],
+        Vec::new(),
+    );
+    let current = run_text(&saved, &OPTIONS);
+    assert!(current.contains("src/a.ts"));
+    saved.id_epoch = 99;
+    assert_eq!(run_text(&saved, &OPTIONS), current);
+}
+
+#[test]
 fn human_run_report_groups_survivors_by_file_in_rank_order() {
     let report = report(
         vec![
@@ -1004,7 +1021,7 @@ fn human_summary_names_pending_equivalent_errors_and_flaky_only_when_not_zero() 
     let text = run_text(&partial, &OPTIONS);
     assert_eq!(
         text.lines().nth(2).unwrap_or_default(),
-        "Score 50.0%  killed 1  survived 1  timeout 0  pending 2  equivalent 1  runtime error 1  flaky 1  partial (mutant-limit)",
+        "Score 50.0%  killed 1  survived 1  timeout 0  unreliable 2  pending 2  equivalent 1  runtime error 1  flaky 1  partial (mutant-limit)",
         "{text}"
     );
 
@@ -1046,6 +1063,7 @@ fn the_summary_line_names_the_sampled_out_mutants() {
 /// A plan with no mutant, of a project with a supported Vitest.
 fn empty_plan() -> MutationPlanOutput {
     MutationPlanOutput {
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
         schema_version: MutationPlanSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         elapsed_ms: ElapsedMs(0),
@@ -1586,7 +1604,8 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
 #[test]
 fn inspect_marks_each_line_of_a_multi_line_mutant() {
     let packet = fallow_output::MutationInspectOutput {
-        schema_version: fallow_output::MutationInspectSchemaVersion::V2,
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
+        schema_version: fallow_output::MutationInspectSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         status: fallow_output::MutationInspectStatus::Fresh,
         stale_reason: None,
@@ -1744,7 +1763,8 @@ fn inspect_packet(
     stale_reason: Option<fallow_output::MutationStaleReason>,
 ) -> fallow_output::MutationInspectOutput {
     fallow_output::MutationInspectOutput {
-        schema_version: fallow_output::MutationInspectSchemaVersion::V2,
+        id_epoch: fallow_output::MUTATION_ID_EPOCH,
+        schema_version: fallow_output::MutationInspectSchemaVersion::V1,
         version: ToolVersion("0.0.0".to_owned()),
         status,
         stale_reason,
@@ -2118,13 +2138,13 @@ fn an_error_line_names_its_mutant() {
         Vec::new(),
     );
     errored.errors = vec![
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: "runtime-error".to_owned(),
             message: "the companion exited".to_owned(),
             mutant_id: Some("m1".to_owned()),
             stderr_tail: None,
         },
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: "test-files-not-discovered".to_owned(),
             message: "the runner does not list 1 static test file".to_owned(),
             mutant_id: None,
@@ -2143,16 +2163,16 @@ fn an_error_line_names_its_mutant() {
 }
 
 #[test]
-fn duplicate_test_ids_show_as_a_warning_and_other_issues_as_errors() {
+fn duplicate_test_ids_show_as_a_warning_and_other_findings_as_errors() {
     let mut warned = report(Vec::new(), Vec::new());
     warned.errors = vec![
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: fallow_output::DUPLICATE_TEST_IDS_CODE.to_owned(),
             message: "2 dry-run test ids belong to tests with the same title".to_owned(),
             mutant_id: None,
             stderr_tail: None,
         },
-        fallow_output::MutationRunIssue {
+        fallow_output::MutationRunFinding {
             code: "runtime-error".to_owned(),
             message: "the companion exited".to_owned(),
             mutant_id: None,
@@ -2923,7 +2943,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/add.js"), source).unwrap();
     let sha = crate::mutation_inspect::sha256_hex(source.as_bytes());
-    let spec = |id: &str| fallow_api::AuthoredMutantSpec {
+    let spec = |id: &str| fallow_mutation_runner::AuthoredMutantSpec {
         id: id.to_owned(),
         source: "src/add.js".to_owned(),
         find: "a + b".to_owned(),
@@ -2937,7 +2957,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
         author: "reviewer".to_owned(),
         intent: "i".to_owned(),
         file: "src/add.js".to_owned(),
-        patch_sha256: fallow_api::authored_patch_sha256(&spec(id)),
+        patch_sha256: fallow_mutation_runner::authored_patch_sha256(&spec(id)),
         source_sha256: Some(sha.clone()),
         status,
         reason: None,
@@ -2961,6 +2981,7 @@ fn a_recheck_merges_the_earlier_authored_mutants_that_it_did_not_run() {
     not_applied.reason = Some(fallow_output::AuthoredNotAppliedReason::NoMatch);
     let saved = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "files": [{ "path": "src/add.js", "source_sha256": sha }],
         "authored": { "mutants": [
@@ -3017,7 +3038,7 @@ fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/limit.ts"), source).unwrap();
     let sha = crate::mutation_inspect::sha256_hex(source.as_bytes());
-    let spec = |id: &str| fallow_api::AuthoredMutantSpec {
+    let spec = |id: &str| fallow_mutation_runner::AuthoredMutantSpec {
         id: id.to_owned(),
         source: "src/limit.ts".to_owned(),
         find: "LIMIT = 3".to_owned(),
@@ -3031,7 +3052,7 @@ fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
         author: "reviewer".to_owned(),
         intent: "raise limit".to_owned(),
         file: "src/limit.ts".to_owned(),
-        patch_sha256: fallow_api::authored_patch_sha256(&spec(id)),
+        patch_sha256: fallow_mutation_runner::authored_patch_sha256(&spec(id)),
         source_sha256: Some(sha.clone()),
         status,
         reason: None,
@@ -3048,6 +3069,7 @@ fn recheck_merge_preserves_overlay_mode_on_new_and_carried_entries() {
     };
     let saved = serde_json::json!({
         "kind": "mutation",
+        "id_epoch": fallow_output::MUTATION_ID_EPOCH,
         "mutants": [],
         "authored": { "mutants": [
             overlay_entry("ov-carried", AuthoredMutantStatus::Survived),

@@ -16,7 +16,7 @@ fn a_parent_path_resolves_against_the_prefix() {
     );
     assert_eq!(apply_path_prefix("", "../x.json"), "../x.json");
 }
-use crate::{CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation};
+use crate::{CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation};
 
 fn category_for_rule(rule_id: &str) -> &'static str {
     match rule_id {
@@ -31,13 +31,13 @@ fn category_for_rule(rule_id: &str) -> &'static str {
 fn command_title_names_each_analysis_command() {
     assert_eq!(command_title("dead-code"), "codebase report");
     assert_eq!(command_title("architecture"), "architecture report");
-    assert_eq!(command_title("dupes"), "duplication report");
+    assert_eq!(command_title("duplication"), "duplication report");
 }
 
 #[test]
-fn ci_issues_carry_the_filesystem_path_of_an_encoded_codeclimate_path() {
-    let typed = vec![CodeClimateIssue {
-        kind: CodeClimateIssueKind::Issue,
+fn ci_findings_carry_the_filesystem_path_of_an_encoded_codeclimate_path() {
+    let typed = vec![CodeClimateFinding {
+        kind: CodeClimateFindingKind::Finding,
         check_name: "fallow/high-complexity".to_owned(),
         description: "Function is complex".to_owned(),
         categories: vec!["Complexity".to_owned()],
@@ -59,22 +59,21 @@ fn ci_issues_carry_the_filesystem_path_of_an_encoded_codeclimate_path() {
         }],
         owner: None,
         group: None,
-        legacy_fingerprint: None,
         audit: None,
     }];
     let value = serde_json::to_value(&typed).expect("typed fixture serializes");
 
-    for issues in [
-        issues_from_codeclimate_issues(&typed),
-        issues_from_codeclimate(&value),
+    for findings in [
+        findings_from_codeclimate_findings(&typed),
+        findings_from_codeclimate(&value),
     ] {
-        assert_eq!(issues[0].path, "app/[id]/page.tsx");
-        assert_eq!(issues[0].other_locations[0].path, "app/[lang]/peer.tsx");
+        assert_eq!(findings[0].path, "app/[id]/page.tsx");
+        assert_eq!(findings[0].other_locations[0].path, "app/[lang]/peer.tsx");
     }
 }
 
 #[test]
-fn typed_codeclimate_issues_extract_like_json_codeclimate() {
+fn typed_codeclimate_findings_extract_like_json_codeclimate() {
     let severities = [
         (CodeClimateSeverity::Info, "info"),
         (CodeClimateSeverity::Minor, "minor"),
@@ -85,8 +84,8 @@ fn typed_codeclimate_issues_extract_like_json_codeclimate() {
     let typed = severities
         .iter()
         .enumerate()
-        .map(|(index, (severity, _))| CodeClimateIssue {
-            kind: CodeClimateIssueKind::Issue,
+        .map(|(index, (severity, _))| CodeClimateFinding {
+            kind: CodeClimateFindingKind::Finding,
             check_name: format!("fallow/rule-{index}"),
             description: format!("Finding {index}"),
             categories: vec!["Complexity".to_owned()],
@@ -108,24 +107,23 @@ fn typed_codeclimate_issues_extract_like_json_codeclimate() {
             }],
             owner: None,
             group: None,
-            legacy_fingerprint: None,
             audit: None,
         })
         .collect::<Vec<_>>();
     let value = serde_json::to_value(&typed).expect("typed fixture serializes");
 
     assert_eq!(
-        issues_from_codeclimate_issues(&typed),
-        issues_from_codeclimate(&value)
+        findings_from_codeclimate_findings(&typed),
+        findings_from_codeclimate(&value)
     );
-    let normalized = issues_from_codeclimate_issues(&typed);
+    let normalized = findings_from_codeclimate_findings(&typed);
     assert_eq!(normalized[0].end_line, Some(3));
     assert_eq!(normalized[0].other_locations[0].path, "src/peer-0.ts");
     assert_eq!(normalized[0].other_locations[0].line, 20);
     assert_eq!(normalized[0].other_locations[0].end_line, 24);
-    let typed_labels = issues_from_codeclimate_issues(&typed)
+    let typed_labels = findings_from_codeclimate_findings(&typed)
         .into_iter()
-        .map(|issue| issue.severity)
+        .map(|finding| finding.severity)
         .collect::<Vec<_>>();
     let expected_labels = severities
         .iter()
@@ -136,7 +134,7 @@ fn typed_codeclimate_issues_extract_like_json_codeclimate() {
 
 #[test]
 fn review_comment_renders_repository_prefixed_peer_ranges() {
-    let issue = CiIssue {
+    let finding = CiFinding {
         rule_id: "fallow/code-duplication".to_owned(),
         description: "11 lines repeat in 2 places (clone group dup:abcd1234)".to_owned(),
         severity: "minor".to_owned(),
@@ -149,12 +147,11 @@ fn review_comment_renders_repository_prefixed_peer_ranges() {
             end_line: 40,
         }],
         fingerprint: "instance-fingerprint".to_owned(),
-        legacy_fingerprint: None,
         audit: None,
     };
     let comment = render_review_comment_for_group(&ReviewCommentRenderInput {
         provider: CiProvider::Gitlab,
-        group: &[&issue],
+        group: &[&finding],
         gitlab_diff_refs: None,
         diff_index: None,
         path_prefix: "packages/app",
@@ -175,8 +172,8 @@ fn review_comment_renders_repository_prefixed_peer_ranges() {
     );
 }
 
-fn pr_comment_issue(rule_id: &str, description: &str, severity: &str, path: &str) -> CiIssue {
-    CiIssue {
+fn pr_comment_finding(rule_id: &str, description: &str, severity: &str, path: &str) -> CiFinding {
+    CiFinding {
         rule_id: rule_id.to_owned(),
         description: description.to_owned(),
         severity: severity.to_owned(),
@@ -185,13 +182,12 @@ fn pr_comment_issue(rule_id: &str, description: &str, severity: &str, path: &str
         end_line: None,
         other_locations: Vec::new(),
         fingerprint: path.to_owned(),
-        legacy_fingerprint: None,
         audit: None,
     }
 }
 
-fn dead_code_issue(line: u64, fingerprint: &str, legacy: Option<&str>) -> CiIssue {
-    CiIssue {
+fn dead_code_finding(line: u64, fingerprint: &str) -> CiFinding {
+    CiFinding {
         rule_id: "fallow/unused-export".to_owned(),
         description: "Export 'helper' is never imported by other modules".to_owned(),
         severity: "major".to_owned(),
@@ -200,12 +196,11 @@ fn dead_code_issue(line: u64, fingerprint: &str, legacy: Option<&str>) -> CiIssu
         end_line: None,
         other_locations: Vec::new(),
         fingerprint: fingerprint.to_owned(),
-        legacy_fingerprint: legacy.map(str::to_owned),
         audit: None,
     }
 }
 
-fn github_comment(group: &[&CiIssue]) -> GitHubReviewComment {
+fn github_comment(group: &[&CiFinding]) -> GitHubReviewComment {
     let comment = render_review_comment_for_group(&ReviewCommentRenderInput {
         provider: CiProvider::Github,
         group,
@@ -223,78 +218,28 @@ fn github_comment(group: &[&CiIssue]) -> GitHubReviewComment {
     comment
 }
 
-/// A comment carries the stable fingerprint in a v3 marker, and the
-/// legacy fingerprint on the side, so a thread with the v2 marker of an
-/// older release still matches.
 #[test]
-fn review_comment_writes_a_v3_marker_and_keeps_the_legacy_fingerprint() {
-    let issue = dead_code_issue(3, "0123456789abcdef", Some("fedcba9876543210"));
-
-    let comment = github_comment(&[&issue]);
-
+fn review_comment_writes_the_stable_fingerprint() {
+    let finding = dead_code_finding(3, "0123456789abcdef");
+    let comment = github_comment(&[&finding]);
     assert!(
         comment
             .body
-            .ends_with("<!-- fallow-fingerprint:v3: 0123456789abcdef -->"),
-        "{}",
-        comment.body
+            .ends_with("<!-- fallow-fingerprint:v4: 0123456789abcdef -->")
     );
-    assert!(!comment.body.contains("fallow-fingerprint:v2:"));
     assert_eq!(comment.fingerprint, "0123456789abcdef");
-    assert_eq!(
-        comment.legacy_fingerprint.as_deref(),
-        Some("fedcba9876543210")
-    );
-    let value = serde_json::to_value(&comment).expect("comment serializes");
-    assert_eq!(value["legacy_fingerprint"], "fedcba9876543210");
-}
-
-/// A finding whose fingerprint did not change carries no legacy value,
-/// and the wire shape has no `legacy_fingerprint` key.
-#[test]
-fn review_comment_omits_an_unchanged_legacy_fingerprint() {
-    let issue = dead_code_issue(3, "0123456789abcdef", None);
-
-    let comment = github_comment(&[&issue]);
-
-    assert_eq!(comment.legacy_fingerprint, None);
-    let value = serde_json::to_value(&comment).expect("comment serializes");
-    assert!(value.get("legacy_fingerprint").is_none());
-}
-
-/// A merged comment gets the composite that the older release computed:
-/// the legacy value of each constituent, or its fingerprint when it has
-/// no legacy value.
-#[test]
-fn merged_review_comment_rebuilds_the_legacy_composite() {
-    let moved = dead_code_issue(3, "0123456789abcdef", Some("fedcba9876543210"));
-    let kept = dead_code_issue(3, "1111111111111111", None);
-
-    let comment = github_comment(&[&moved, &kept]);
-
-    assert_eq!(
-        comment.fingerprint,
-        composite_fingerprint(&["0123456789abcdef", "1111111111111111"])
-    );
-    assert_eq!(
-        comment.legacy_fingerprint,
-        Some(composite_fingerprint(&[
-            "fedcba9876543210",
-            "1111111111111111"
-        ]))
-    );
 }
 
 #[test]
 fn pr_comment_titles_by_content_and_names_its_only_category() {
-    let issues = vec![
-        pr_comment_issue(
+    let findings = vec![
+        pr_comment_finding(
             "fallow/unresolved-import",
             "Import './x' could not be resolved",
             "major",
             "src/a.ts",
         ),
-        pr_comment_issue(
+        pr_comment_finding(
             "fallow/unresolved-import",
             "Import './y' could not be resolved",
             "major",
@@ -304,7 +249,7 @@ fn pr_comment_titles_by_content_and_names_its_only_category() {
     let body = render_pr_comment(&PrCommentRenderInput {
         command: "dead-code",
         provider: CiProvider::Github,
-        issues: &issues,
+        findings: &findings,
         marker_id: "fallow-results".to_owned(),
         max_comments: 50,
         category_for_rule: &category_for_rule,
@@ -323,14 +268,14 @@ fn pr_comment_titles_by_content_and_names_its_only_category() {
 
 #[test]
 fn pr_comment_counts_by_severity_and_opens_a_section_per_category() {
-    let issues = vec![
-        pr_comment_issue(
+    let findings = vec![
+        pr_comment_finding(
             "fallow/unresolved-import",
             "Import './x' could not be resolved",
             "major",
             "src/a.ts",
         ),
-        pr_comment_issue(
+        pr_comment_finding(
             "fallow/unused-dependency",
             "Package 'lodash' is never imported",
             "minor",
@@ -340,7 +285,7 @@ fn pr_comment_counts_by_severity_and_opens_a_section_per_category() {
     let body = render_pr_comment(&PrCommentRenderInput {
         command: "check",
         provider: CiProvider::Github,
-        issues: &issues,
+        findings: &findings,
         marker_id: "fallow-results".to_owned(),
         max_comments: 50,
         category_for_rule: &category_for_rule,
@@ -358,14 +303,14 @@ fn pr_comment_counts_by_severity_and_opens_a_section_per_category() {
 }
 
 fn layout_body(layout: crate::PrCommentLayout, note: Option<&str>) -> String {
-    let issues = vec![
-        pr_comment_issue(
+    let findings = vec![
+        pr_comment_finding(
             "fallow/unresolved-import",
             "Import './x' could not be resolved",
             "major",
             "src/a.ts",
         ),
-        pr_comment_issue(
+        pr_comment_finding(
             "fallow/unused-dependency",
             "Package 'lodash' is never imported",
             "minor",
@@ -375,7 +320,7 @@ fn layout_body(layout: crate::PrCommentLayout, note: Option<&str>) -> String {
     render_pr_comment(&PrCommentRenderInput {
         command: "check",
         provider: CiProvider::Github,
-        issues: &issues,
+        findings: &findings,
         marker_id: "fallow-results".to_owned(),
         max_comments: 50,
         category_for_rule: &category_for_rule,
@@ -442,8 +387,11 @@ fn each_layout_renders_its_own_parts() {
 
 #[test]
 fn the_check_run_title_repeats_the_comment_verdict() {
-    let issues = vec![pr_comment_issue("fallow/a", "x", "minor", "src/a.ts")];
-    assert_eq!(pr_verdict_title(&issues, None), "Review needed: 1 warning");
+    let findings = vec![pr_comment_finding("fallow/a", "x", "minor", "src/a.ts")];
+    assert_eq!(
+        pr_verdict_title(&findings, None),
+        "Review needed: 1 warning"
+    );
     assert_eq!(pr_verdict_title(&[], None), "Quality gate passed");
     assert_eq!(
         pr_verdict_title(&[], Some(ReviewCheckConclusion::Failure)),
@@ -453,15 +401,15 @@ fn the_check_run_title_repeats_the_comment_verdict() {
 
 #[test]
 fn a_capped_table_shows_errors_before_warnings_and_reports_the_total() {
-    let issues = [
-        pr_comment_issue("fallow/a", "first warning", "minor", "src/a.ts"),
-        pr_comment_issue("fallow/a", "second warning", "minor", "src/b.ts"),
-        pr_comment_issue("fallow/a", "last error", "major", "src/c.ts"),
+    let findings = [
+        pr_comment_finding("fallow/a", "first warning", "minor", "src/a.ts"),
+        pr_comment_finding("fallow/a", "second warning", "minor", "src/b.ts"),
+        pr_comment_finding("fallow/a", "last error", "major", "src/c.ts"),
     ];
     let body = render_pr_comment(&PrCommentRenderInput {
         command: "check",
         provider: CiProvider::Github,
-        issues: &issues,
+        findings: &findings,
         marker_id: "fallow-results".to_owned(),
         max_comments: 2,
         category_for_rule: &category_for_rule,
@@ -494,13 +442,12 @@ fn the_tests_section_comes_after_the_registered_sections_and_before_other() {
             _ => "Suppressions",
         }
     };
-    let issues = [
-        pr_comment_issue("fallow/unregistered", "x", "minor", "src/c.ts"),
-        pr_comment_issue("fallow/mutation-survived", "y", "minor", "src/b.ts"),
-        pr_comment_issue("fallow/stale-suppression", "z", "minor", "src/a.ts"),
+    let findings = [
+        pr_comment_finding("fallow/unregistered", "x", "minor", "src/c.ts"),
+        pr_comment_finding("fallow/mutation-survived", "y", "minor", "src/b.ts"),
+        pr_comment_finding("fallow/stale-suppression", "z", "minor", "src/a.ts"),
     ];
-    let refs: Vec<&CiIssue> = issues.iter().collect();
-    let order: Vec<&str> = group_by_category(&refs, &categories)
+    let order: Vec<&str> = group_by_category(&findings.iter().collect::<Vec<_>>(), &categories)
         .into_iter()
         .map(|(category, _)| category)
         .collect();
@@ -512,7 +459,7 @@ fn pr_comment_empty_state_speaks_the_provider_language() {
     let github = render_pr_comment(&PrCommentRenderInput {
         command: "dead-code",
         provider: CiProvider::Github,
-        issues: &[],
+        findings: &[],
         marker_id: "fallow-results".to_owned(),
         max_comments: 50,
         category_for_rule: &category_for_rule,
@@ -524,7 +471,7 @@ fn pr_comment_empty_state_speaks_the_provider_language() {
     let gitlab = render_pr_comment(&PrCommentRenderInput {
         command: "dead-code",
         provider: CiProvider::Gitlab,
-        issues: &[],
+        findings: &[],
         marker_id: "fallow-results".to_owned(),
         max_comments: 50,
         category_for_rule: &category_for_rule,
@@ -601,7 +548,7 @@ fn pr_comment_trailing_section_renders_before_the_footer() {
     let body = render_pr_comment(&PrCommentRenderInput {
         command: "check",
         provider: CiProvider::Github,
-        issues: &[],
+        findings: &[],
         marker_id: "fallow-results".to_owned(),
         max_comments: 50,
         category_for_rule: &category_for_rule,

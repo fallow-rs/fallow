@@ -21,7 +21,7 @@ fn root_with(dir: &Path, files: &[(&str, &str)]) -> PathBuf {
     dunce::canonicalize(dir).expect("canonical root")
 }
 
-/// The head run of `fallow audit` without `--only` or `--skip`.
+/// The head run of `fallow audit` without `--only-analyses` or `--skip-analyses`.
 fn audit_head(root: &Path, env: &[(&str, &str)]) -> ResolvedRun {
     let mut inputs = RunInputs::new(
         Surface::Cli,
@@ -30,7 +30,7 @@ fn audit_head(root: &Path, env: &[(&str, &str)]) -> ResolvedRun {
         SelectionInput::Lists {
             only: Vec::new(),
             skip: Vec::new(),
-            origin: Origin::Flag("--only"),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(Given {
@@ -60,7 +60,7 @@ fn the_worktree_side_keeps_the_head_plan_and_production_modes() {
         &dir.path().join("base"),
         &[(
             ".fallowrc.json",
-            r#"{"duplicates":{"enabled":false},"production":true}"#,
+            r#"{"duplication":{"enabled":false},"production":true}"#,
         )],
     );
     let head_run = audit_head(&head, &[]);

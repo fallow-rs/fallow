@@ -35,8 +35,10 @@ impl ModuleInfoExtractor {
             .extend(facts.into_iter().map(SemanticFact::SharedState));
     }
     pub(crate) fn append_shared_state_imports(&mut self, mut other: Self) {
-        other.rebase_shared_state(self.imports.len() as u32);
+        let start = self.imports.len();
+        other.rebase_shared_state(start as u32);
         self.imports.append(&mut other.imports);
+        self.sync_import_index_from(start);
         self.html_template_assets
             .append(&mut other.html_template_assets);
         self.semantic_facts

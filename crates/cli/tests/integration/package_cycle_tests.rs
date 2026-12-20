@@ -4,7 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{copy_fixture, parse_json, run_fallow, run_fallow_in_root};
+use crate::common::{copy_fixture, parse_analysis, run_fallow, run_fallow_in_root};
 
 const FIXTURE: &str = "package-cycle-workspace";
 
@@ -19,12 +19,12 @@ fn write_rules(root: &std::path::Path, severity: &str) {
 #[test]
 fn reproduction_reports_package_cycle_as_json() {
     let output = run_fallow(
-        "dead-code",
+        "architecture",
         FIXTURE,
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "warn does not fail: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["summary"]["package_cycles"], 1);
     assert_eq!(json["circular_dependencies"].as_array().unwrap().len(), 0);
     let cycles = json["package_cycles"].as_array().unwrap();
@@ -47,12 +47,12 @@ fn error_severity_fails_the_run() {
     let dir = copy_fixture(FIXTURE);
     write_rules(dir.path(), "error");
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 1, "error severity fails: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"][0]["effective_severity"], "error");
 }
 
@@ -61,22 +61,22 @@ fn off_severity_hides_the_finding() {
     let dir = copy_fixture(FIXTURE);
     write_rules(dir.path(), "off");
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
 }
 
 #[test]
-fn package_cycles_flag_scopes_the_report() {
+fn cycles_flag_scopes_the_report() {
     let output = run_fallow(
-        "dead-code",
+        "architecture",
         FIXTURE,
         &[
-            "--package-cycles",
+            "--only-rules=cycles",
             "--format",
             "json",
             "--quiet",
@@ -84,14 +84,14 @@ fn package_cycles_flag_scopes_the_report() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().unwrap().len(), 1);
-    assert_eq!(json["total_issues"], 1);
+    assert_eq!(json["total_findings"], 1);
 }
 
 #[test]
 fn human_output_lists_packages_and_example_imports() {
-    let output = run_fallow("dead-code", FIXTURE, &["--no-cache"]);
+    let output = run_fallow("architecture", FIXTURE, &["--no-cache"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert!(
         output.stdout.contains("Package cycles (1)"),
@@ -128,14 +128,14 @@ fn per_file_off_on_every_importing_file_hides_the_cycle() {
     let dir = copy_fixture(FIXTURE);
     write_override(dir.path(), &["packages/**"]);
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
 }
 
 /// The hop from `@repro/a` to `@repro/b` has one import. A per-file `off`
@@ -146,12 +146,12 @@ fn per_file_off_on_the_only_import_of_a_hop_hides_the_cycle() {
     let dir = copy_fixture(FIXTURE);
     write_override(dir.path(), &["packages/a/**"]);
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &["--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 0);
 }
 
@@ -189,18 +189,18 @@ fn per_file_off_keeps_the_cycle_while_another_import_keeps_each_hop() {
     add_second_import_per_hop(dir.path(), "");
     write_override(dir.path(), &["packages/a/src/m.ts", "packages/b/src/v.ts"]);
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &[
             "--format",
             "json",
             "--quiet",
             "--no-cache",
-            "--package-cycles",
+            "--only-rules=cycles",
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 1);
     assert_eq!(
         example_paths(&json),
@@ -215,18 +215,18 @@ fn inline_suppression_keeps_the_cycle_while_another_import_keeps_each_hop() {
     let dir = copy_fixture(FIXTURE);
     add_second_import_per_hop(dir.path(), "// fallow-ignore-next-line package-cycle\n");
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &[
             "--format",
             "json",
             "--quiet",
             "--no-cache",
-            "--package-cycles",
+            "--only-rules=cycles",
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(json["package_cycles"].as_array().map_or(0, Vec::len), 1);
     assert_eq!(
         example_paths(&json),
@@ -239,10 +239,10 @@ fn inline_suppression_keeps_the_cycle_while_another_import_keeps_each_hop() {
 #[test]
 fn group_by_directory_puts_the_cycle_in_a_group_as_json() {
     let output = run_fallow(
-        "dead-code",
+        "architecture",
         FIXTURE,
         &[
-            "--package-cycles",
+            "--only-rules=cycles",
             "--group-by",
             "directory",
             "--format",
@@ -252,12 +252,12 @@ fn group_by_directory_puts_the_cycle_in_a_group_as_json() {
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
-    assert_eq!(json["total_issues"], 1);
+    let json = parse_analysis(&output);
+    assert_eq!(json["total_findings"], 1);
     let groups = json["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{}", output.stdout);
     assert_eq!(groups[0]["key"], "packages");
-    assert_eq!(groups[0]["total_issues"], 1);
+    assert_eq!(groups[0]["total_findings"], 1);
     let cycles = groups[0]["package_cycles"].as_array().unwrap();
     assert_eq!(cycles.len(), 1);
     assert_eq!(
@@ -269,9 +269,14 @@ fn group_by_directory_puts_the_cycle_in_a_group_as_json() {
 #[test]
 fn group_by_directory_lists_the_cycle_in_human_output() {
     let output = run_fallow(
-        "dead-code",
+        "architecture",
         FIXTURE,
-        &["--package-cycles", "--group-by", "directory", "--no-cache"],
+        &[
+            "--only-rules=cycles",
+            "--group-by",
+            "directory",
+            "--no-cache",
+        ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert!(
@@ -291,10 +296,10 @@ fn group_by_directory_lists_the_cycle_in_human_output() {
 #[test]
 fn group_by_directory_puts_the_re_export_cycle_in_a_group_as_json() {
     let output = run_fallow(
-        "dead-code",
+        "architecture",
         "re-export-cycle-2-node",
         &[
-            "--re-export-cycles",
+            "--only-rules=cycles",
             "--group-by",
             "directory",
             "--format",
@@ -303,18 +308,32 @@ fn group_by_directory_puts_the_re_export_cycle_in_a_group_as_json() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
-    assert_eq!(json["total_issues"], 1, "{}", output.stdout);
+    let json = crate::common::parse_json(&output);
+    assert_eq!(json["total_findings"], 2, "{}", output.stdout);
     let groups = json["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 1, "{}", output.stdout);
     assert_eq!(groups[0]["key"], "src");
-    assert_eq!(groups[0]["re_export_cycles"].as_array().unwrap().len(), 1);
+    let rows = groups[0]["findings"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["rule"] == "re-export-cycle"));
+}
+
+#[test]
+fn bare_failure_names_the_package_cycle_section() {
+    let dir = copy_fixture(FIXTURE);
+    let output =
+        crate::common::run_fallow_raw_in_dir(dir.path(), &["--no-cache", "--fail-on-findings"]);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(
+        output.stderr.contains("Failed: architecture (1 finding)"),
+        "{}",
+        output.stderr
+    );
 }
 
 const SUPPRESS: &str = "// fallow-ignore-next-line package-cycle\n";
 
 /// Write `packages/a/src/x.ts` with two imports from one target module, run
-/// the full dead-code report and return the JSON.
+/// the combined report and return the JSON.
 fn run_with_two_imports_in_one_file(first: &str, second: &str) -> serde_json::Value {
     let dir = copy_fixture(FIXTURE);
     std::fs::write(
@@ -327,13 +346,18 @@ fn run_with_two_imports_in_one_file(first: &str, second: &str) -> serde_json::Va
         format!("{first}\nexport const x = () => y();\n{second}\n"),
     )
     .expect("write a/src/x.ts");
-    let output = run_fallow_in_root(
-        "dead-code",
-        dir.path(),
-        &["--format", "json", "--quiet", "--no-cache"],
-    );
-    assert_eq!(output.code, 0, "{}", output.stderr);
-    parse_json(&output)
+    let output = crate::common::run_fallow_raw(&[
+        "--root",
+        dir.path().to_str().unwrap(),
+        "--only-analyses",
+        "dead-code,architecture",
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert!(output.code <= 1, "{}", output.stderr);
+    parse_analysis(&output)["check"].take()
 }
 
 /// Lines of the stale suppressions in `packages/a/src/x.ts`.

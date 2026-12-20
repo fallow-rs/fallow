@@ -33,7 +33,7 @@ ADJUDICATION_COUNTERS = (
 def load_register(path):
     """Load and validate the adjudication register.
 
-    Returns a dict keyed on (project, issue_type, path, export_name) mapping to
+    Returns a dict keyed on (project, rule, path, export_name) mapping to
     the record's verdict. A malformed register is a hard error: a register that
     silently drops records would understate the unadjudicated backlog.
     """
@@ -72,7 +72,7 @@ def load_register(path):
 
         key = (
             record["project"],
-            record["issue_type"],
+            record["rule"],
             record["path"],
             record["export_name"],
         )
@@ -159,9 +159,9 @@ def main():
         for key in totals:
             totals[key] += summary[key]
 
-        for issue_type, data in report.get("by_type", {}).items():
-            if issue_type not in agg_by_type:
-                agg_by_type[issue_type] = {
+        for rule, data in report.get("by_type", {}).items():
+            if rule not in agg_by_type:
+                agg_by_type[rule] = {
                     "fallow_count": 0,
                     "knip_count": 0,
                     "agreed": 0,
@@ -169,7 +169,7 @@ def main():
                     "knip_only": 0,
                 }
             for field in ("fallow_count", "knip_count", "agreed", "fallow_only", "knip_only"):
-                agg_by_type[issue_type][field] += data[field]
+                agg_by_type[rule][field] += data[field]
 
     # Calculate agreement percentages
     total_unique = totals["agreed"] + totals["fallow_only"] + totals["knip_only"]

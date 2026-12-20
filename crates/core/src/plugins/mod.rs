@@ -1409,11 +1409,12 @@ pub trait Plugin: Send + Sync {
         Vec::new()
     }
 
-    /// Parse a config file's AST to discover additional entries, dependencies, etc.
-    ///
-    /// Called for each config file matching `config_patterns()`. The source code
-    /// and parsed AST are provided, use [`config_parser`] utilities to extract values.
-    fn resolve_config(&self, _config_path: &Path, _source: &str, _root: &Path) -> PluginResult {
+    /// Read one matching config. All plugins for the file share its syntax tree.
+    fn resolve_config(
+        &self,
+        _ast: &config_parser::ParsedConfigAst<'_, '_>,
+        _root: &Path,
+    ) -> PluginResult {
         PluginResult::default()
     }
 
@@ -1427,12 +1428,11 @@ pub trait Plugin: Send + Sync {
     /// `project_root`.
     fn resolve_config_in_project(
         &self,
-        config_path: &Path,
-        source: &str,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         _project_root: &Path,
     ) -> PluginResult {
-        self.resolve_config(config_path, source, root)
+        self.resolve_config(ast, root)
     }
 
     /// Parse a config file that a package script passes with `--config` or
@@ -1440,12 +1440,29 @@ pub trait Plugin: Send + Sync {
     /// subdirectory. The default is [`Plugin::resolve_config_in_project`].
     fn resolve_script_config(
         &self,
-        config_path: &Path,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+        project_root: &Path,
+    ) -> PluginResult {
+        self.resolve_config_in_project(ast, root, project_root)
+    }
+
+    #[cfg(test)]
+    fn resolve_fixture(&self, path: &Path, source: &str, root: &Path) -> PluginResult {
+        config_parser::ParsedConfigAst::with(source, path, |ast| self.resolve_config(ast, root))
+    }
+
+    #[cfg(test)]
+    fn resolve_project_fixture(
+        &self,
+        path: &Path,
         source: &str,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
-        self.resolve_config_in_project(config_path, source, root, project_root)
+        config_parser::ParsedConfigAst::with(source, path, |ast| {
+            self.resolve_config_in_project(ast, root, project_root)
+        })
     }
 
     /// Binaries whose `--config` / `-c` argument in a package script names a
@@ -1518,9 +1535,9 @@ pub trait Plugin: Send + Sync {
 ///     config_patterns: CONFIG_PATTERNS,
 ///     always_used: ALWAYS_USED,
 ///     tooling_dependencies: TOOLING_DEPENDENCIES,
-///     resolve_config(config_path, source, _root) {
+///     resolve_config(ast, _root) {
 ///         let mut result = PluginResult::default();
-///         // custom config parsing...
+///         result.referenced_dependencies = ast.imports();
 ///         result
 ///     }
 /// }
@@ -1579,16 +1596,11 @@ macro_rules! define_plugin {
 
             fn resolve_config(
                 &self,
-                config_path: &std::path::Path,
-                source: &str,
+                ast: &crate::plugins::config_parser::ParsedConfigAst<'_, '_>,
                 _root: &std::path::Path,
             ) -> PluginResult {
                 let mut result = PluginResult::default();
-                crate::plugins::add_import_referenced_dependencies(
-                    &mut result,
-                    source,
-                    config_path,
-                );
+                crate::plugins::add_import_referenced_dependencies(&mut result, ast);
                 result
             }
         }
@@ -1612,8 +1624,8 @@ macro_rules! define_plugin {
         $(, package_json_config_key: $pkg_key:expr)?
         $(, script_config_binaries: $script_binaries:expr)?
         $(, used_exports: [$( ($pat:expr, $exports:expr) ),* $(,)?])?
-        , resolve_config($cp:ident, $src:ident, $root:ident) $body:block
-        $(, resolve_config_in_project($pcp:ident, $psrc:ident, $proot:ident, $pproj:ident) $pbody:block)?
+        , resolve_config($ast:ident, $root:ident) $body:block
+        $(, resolve_config_in_project($past:ident, $proot:ident, $pproj:ident) $pbody:block)?
         $(,)?
     ) => {
         pub struct $name;
@@ -1656,8 +1668,7 @@ macro_rules! define_plugin {
 
             fn resolve_config(
                 &self,
-                $cp: &std::path::Path,
-                $src: &str,
+                $ast: &crate::plugins::config_parser::ParsedConfigAst<'_, '_>,
                 $root: &std::path::Path,
             ) -> PluginResult
             $body
@@ -1665,8 +1676,7 @@ macro_rules! define_plugin {
             $(
                 fn resolve_config_in_project(
                     &self,
-                    $pcp: &std::path::Path,
-                    $psrc: &str,
+                    $past: &crate::plugins::config_parser::ParsedConfigAst<'_, '_>,
                     $proot: &std::path::Path,
                     $pproj: &std::path::Path,
                 ) -> PluginResult

@@ -89,7 +89,7 @@ pub fn find_unused_component_inputs(
         collect_module_unused_component_inputs(&ctx, node, module, &mut findings);
     }
 
-    findings.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut findings, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))
@@ -197,7 +197,7 @@ pub(super) fn insert_angular_template_members<'a>(
 /// module. Conservative: any exported class with a `super_class`, or any
 /// `class_heritage` entry with a `super_class`, abstains the whole component.
 fn component_has_extends(module: &ModuleInfo) -> bool {
-    module.exports.iter().any(|e| e.super_class.is_some())
+    module.exports.iter().any(|e| e.super_class().is_some())
         || module
             .class_heritage
             .iter()
@@ -223,7 +223,7 @@ fn external_template_modules<'a>(
     let Some(component) = modules_by_id.get(&from) else {
         return Vec::new();
     };
-    if !component.has_angular_component_template_url {
+    if !component.has_angular_component_template_url() {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -294,6 +294,7 @@ pub(super) fn is_js_reserved_word(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use fallow_types::discover::FileId;
+    use fallow_types::extract::ModuleFlags;
     use fallow_types::extract::{
         AngularFacts, AngularInputMember, AngularTemplateMemberAccessFact, AngularThisSpreadFact,
         ClassHeritageInfo, MemberAccess, SemanticFact,
@@ -390,7 +391,7 @@ mod tests {
     fn external_template_credited_input_is_used() {
         let component = ModuleInfo {
             angular_facts: facts_with_input("title", 10),
-            has_angular_component_template_url: true,
+            module_flags: ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
             ..empty_module()
         };
         let external = ModuleInfo {

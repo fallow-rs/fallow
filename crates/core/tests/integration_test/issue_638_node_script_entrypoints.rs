@@ -26,7 +26,9 @@ fn unused_file_paths(
 fn issue_638_node_script_directory_index_and_fork_runner_are_reachable() {
     let root = fixture_path("issue-638-node-script-entrypoints");
     let mut config = create_config(root.clone());
-    config.production = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::PRODUCTION);
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_paths = unused_file_paths(&root, &results);

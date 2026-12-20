@@ -21,6 +21,47 @@ use crate::{
     write_empty_dead_code_baseline,
 };
 
+// A command such as plugin-check can contain a retired command name.
+#[test]
+fn retired_commands_are_absent_from_the_cli_reference() {
+    const RETIRED_COMMANDS: &[&str] = &[
+        "check",
+        "dupes",
+        "review",
+        "setup-hooks",
+        "config-schema",
+        "plugin-schema",
+        "rule-pack-schema",
+        "trace-error",
+        "audit-cache",
+    ];
+    let output = crate::common::run_fallow_raw(&[
+        "schema",
+        "--cli-reference",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let reference = crate::common::parse_json(&output);
+    let commands = reference["commands"].as_array().unwrap();
+    assert!(
+        commands
+            .iter()
+            .any(|command| command["name"] == "dead-code")
+    );
+    for command in commands {
+        let aliases = command["aliases"].as_array().unwrap();
+        for name in std::iter::once(&command["name"]).chain(aliases) {
+            let name = name.as_str().unwrap();
+            assert!(
+                !RETIRED_COMMANDS.contains(&name),
+                "CLI exposes the retired command {name}"
+            );
+        }
+    }
+}
+
 /// A fixed project that yields findings in every domain, so an empty key set
 /// from a broken normalizer cannot pass as agreement. The same project also
 /// proves that baselines and suppression comments remove findings: without
@@ -37,7 +78,7 @@ fn harness_sees_findings_in_every_domain() {
         let api = api_keys(analysis, &project.root, &Scope::default());
         assert_eq!(
             keys, api,
-            "{analysis:?} CLI and fallow_api differ on the fixed project"
+            "{analysis:?} CLI and fallow_engine differ on the fixed project"
         );
     }
     for args in [
@@ -55,14 +96,60 @@ fn harness_sees_findings_in_every_domain() {
             envelope["kind"]
         );
     }
-    assert_full_baseline_removes_findings(&project);
+    assert_full_baseline_removes_findings(&project, &Analysis::ALL);
     assert_suppressions_remove_findings(&project);
 }
 
+/// Positive control of I6 for `architecture`. The comments of the generated
+/// projects name no architecture rule, so this control has one that does.
+#[test]
+fn i6_control_baseline_and_suppression_remove_architecture_findings() {
+    let with_first_line = |line: &str| {
+        let mut files = all_architecture_kinds_files();
+        files
+            .head
+            .entry("packages/a/src/cycle-a.ts".to_string())
+            .and_modify(|source| *source = format!("{line}\n{source}"));
+        Project::from_head_files(files)
+    };
+    let plain = with_first_line("// drift fixture line");
+    assert_full_baseline_removes_findings(&plain, &[Analysis::Architecture]);
+
+    let keys = |project: &Project| {
+        cli_keys(
+            Analysis::Architecture,
+            &project.root,
+            &Scope::default(),
+            None,
+        )
+    };
+    let without = keys(&plain);
+    let with = keys(&with_first_line(
+        "// fallow-ignore-file circular-dependency",
+    ));
+    let removed: Vec<(&str, &str)> = without
+        .difference(&with)
+        .map(|key| (key.kind.as_str(), key.path.as_str()))
+        .collect();
+    assert_eq!(
+        removed,
+        [(
+            "circular_dependencies",
+            "packages/a/src/cycle-a.ts -> packages/a/src/cycle-b.ts"
+        )],
+        "the comment must remove the import cycle and no other finding"
+    );
+    assert!(
+        with.is_subset(&without),
+        "the comment added a finding\n{}",
+        invariants::diff("plain comment", &without, "suppression comment", &with)
+    );
+}
+
 /// Baseline half of the I6 positive control.
-fn assert_full_baseline_removes_findings(project: &Project) {
+fn assert_full_baseline_removes_findings(project: &Project, analyses: &[Analysis]) {
     let unscoped = Scope::default();
-    for analysis in Analysis::ALL {
+    for &analysis in analyses {
         let full = project
             .scratch
             .join(format!("{}-control.json", analysis.cli_command()));
@@ -101,7 +188,11 @@ fn assert_suppressions_remove_findings(plain: &Project) {
     let with = combined(&suppressed);
     for (analysis, without, with) in [
         (Analysis::DeadCode, &without.dead_code, &with.dead_code),
-        (Analysis::Dupes, &without.dupes, &with.dupes),
+        (
+            Analysis::Duplication,
+            &without.duplication,
+            &with.duplication,
+        ),
         (Analysis::Health, &without.health, &with.health),
     ] {
         let with = invariants::without_suppression_reports(with);
@@ -180,7 +271,7 @@ fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
             symbol: "",
         },
     ];
-    const DUPES: &[MarkedFinding] = &[
+    const DUPLICATION: &[MarkedFinding] = &[
         MarkedFinding {
             kind: crate::keys::DUPLICATION_KIND,
             file: "src/f1.ts",
@@ -199,15 +290,14 @@ fn suppressed_keys(analysis: Analysis) -> &'static [MarkedFinding] {
     }];
     match analysis {
         Analysis::DeadCode => DEAD_CODE,
-        Analysis::Dupes => DUPES,
+        Analysis::Duplication => DUPLICATION,
         Analysis::Health => HEALTH,
+        Analysis::Architecture => &[],
     }
 }
 
-/// Positive control of I2, I10, I14 and I15 for all five architecture
-/// categories: `circular_dependencies`, `re_export_cycles`, `package_cycles`,
-/// `boundary_violations` + `boundary_call_violations`, and `policy_violations`
-/// via top-level `bannedDependencies`.
+/// Compare the three cycle rules, the three boundary rules and the
+/// dependency policy across the CLI, API, MCP and language server.
 #[test]
 #[ignore = "needs the fallow-mcp and fallow-lsp binaries; run with: cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i14_and_i2_control_covers_all_architecture_kinds() {
@@ -215,8 +305,7 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
     lsp::lsp_bin();
     let project = Project::from_head_files(all_architecture_kinds_files());
 
-    // I14: `architecture` matches `dead-code` with the five structure flags,
-    // flat and grouped.
+    // I14 checks the rule ownership of flat and grouped reports.
     for grouped in [false, true] {
         let group_by: &[&str] = if grouped {
             &["--group-by", "directory"]
@@ -227,39 +316,31 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
         arch_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
         let architecture = run_cli(&project.root, &arch_args);
 
-        let mut structure_args: Vec<String> = [
-            "dead-code",
-            "--circular-deps",
-            "--re-export-cycles",
-            "--package-cycles",
-            "--boundary-violations",
-            "--policy-violations",
-        ]
-        .map(str::to_string)
-        .to_vec();
-        structure_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
-        let structure_flags = run_cli(&project.root, &structure_args);
-        cli_envelope(&structure_flags);
+        let mut dead_args = vec!["dead-code".to_owned()];
+        dead_args.extend(group_by.iter().map(|arg| (*arg).to_string()));
+        let dead_code = run_cli(&project.root, &dead_args);
+        cli_envelope(&dead_code);
         project
-            .explain(invariants::i14_architecture_identical(
+            .explain(invariants::i14_separate_reports(
                 &architecture,
-                &structure_flags,
+                &dead_code,
                 grouped,
             ))
             .unwrap_or_else(|err| panic!("all-architecture I14 (grouped={grouped}): {err}"));
     }
 
-    // I2 + I10: CLI, `fallow_api::run_architecture`, MCP Typed and MCP CliFallback
+    // I2 + I10: CLI, `fallow_engine::programmatic::run_architecture`, MCP Typed and MCP CliFallback
     // agree on keys and finding ids, and every architecture category is present.
     let empty_baseline = write_empty_dead_code_baseline(&project.scratch);
     let envelopes =
-        with_server(|server| architecture_envelopes(server, &project.root, &empty_baseline));
+        with_server(|server| architecture_envelopes(server, &project.root, &empty_baseline, None));
     let keyed = architecture_keys(&envelopes);
     for required_kind in [
         "circular_dependencies",
         "re_export_cycles",
         "package_cycles",
         "boundary_violations",
+        "boundary_coverage_violations",
         "boundary_call_violations",
         "policy_violations",
     ] {
@@ -289,7 +370,9 @@ fn i14_and_i2_control_covers_all_architecture_kinds() {
         counts["circularDependencies"] >= 1
             && counts["reExportCycles"] >= 1
             && counts["packageCycles"] >= 1
-            && counts["boundaryViolations"] >= 2
+            && counts["boundaryViolations"] >= 1
+            && counts["boundaryCoverageViolations"] >= 1
+            && counts["boundaryCallViolations"] >= 1
             && counts["policyViolations"] >= 1,
         "LSP missed an architecture category count: {counts:?}"
     );
@@ -306,6 +389,7 @@ fn all_architecture_kinds_files() -> Materialized {
       { "from": "domain", "allow": ["domain"] },
       { "from": "app", "allow": ["app", "domain"] }
     ],
+    "coverage": { "requireAllFiles": true },
     "calls": {
       "forbidden": [
         { "from": "domain", "callee": ["child_process.*"] }
@@ -392,7 +476,7 @@ fn collect_three_surface_envelopes(
             cli_analysis_envelope(analysis, &project.root, scope, None),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             api_envelope(analysis, &project.root, scope),
         ),
         (
@@ -412,7 +496,7 @@ fn collect_three_surface_envelopes(
 }
 
 /// Positive control of I2, I6 and I10 for the `baselines` config section and
-/// `--no-baseline` across CLI, `fallow_api` and MCP Typed.
+/// `--no-baseline` across CLI, `fallow_engine` and MCP Typed.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
@@ -427,8 +511,8 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
     let mut files = fixed_model(false).materialize(true);
     let config = r#"{
   "baselines": {
-    "deadCode": "dead-code-baseline.json",
-    "dupes": "dupes-baseline.json",
+    "dead_code": "dead-code-baseline.json",
+    "duplication": "duplication-baseline.json",
     "health": "health-baseline.json"
   }
 }"#;
@@ -439,9 +523,10 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
         "dead-code-baseline.json".to_string(),
         saved_partials[0].clone(),
     );
-    files
-        .head
-        .insert("dupes-baseline.json".to_string(), saved_partials[1].clone());
+    files.head.insert(
+        "duplication-baseline.json".to_string(),
+        saved_partials[1].clone(),
+    );
     files.head.insert(
         "health-baseline.json".to_string(),
         saved_partials[2].clone(),
@@ -457,7 +542,7 @@ fn i6_control_config_baselines_and_no_baseline_agree_across_surfaces() {
     for analysis in Analysis::ALL {
         let unbaselined_keys = cli_keys(analysis, &source.root, &default_scope, None);
 
-        // With `baselines.*` active: CLI, `fallow_api` and MCP Typed all hide
+        // With `baselines.*` active: CLI, `fallow_engine` and MCP Typed all hide
         // the exact same findings without falling back to the CLI.
         let active_envelopes = collect_three_surface_envelopes(analysis, &project, &default_scope);
         let active_keys: Vec<(String, KeySet)> = active_envelopes
@@ -658,7 +743,7 @@ fn assert_audit_surfaces_agree(
     label: &str,
     cli_extra: &[&str],
     mcp_extra: &Value,
-    api_opts: &fallow_api::AuditOptions,
+    api_opts: &fallow_engine::programmatic::AuditOptions,
 ) -> String {
     let root = &project.root;
     let mut cli_fallback_extra = mcp_extra.clone();
@@ -680,7 +765,7 @@ fn assert_audit_surfaces_agree(
             })),
         ),
         (
-            "fallow_api".to_string(),
+            "fallow_engine".to_string(),
             audit_keys(&api_audit_with_options(api_opts)),
         ),
     ];
@@ -700,16 +785,16 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
     let project = Project::from_files(audit_options_control_files());
     let root = &project.root;
 
-    let base_api_options = || fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
+    let base_api_options = || fallow_engine::programmatic::AuditOptions {
+        analysis: fallow_engine::programmatic::AnalysisOptions {
             root: Some(root.clone()),
             no_cache: true,
             explain: true,
-            ..fallow_api::AnalysisOptions::default()
+            ..fallow_engine::programmatic::AnalysisOptions::default()
         },
         base: Some(BASE_REF.to_string()),
         min_invocations_hot: 100,
-        ..fallow_api::AuditOptions::default()
+        ..fallow_engine::programmatic::AuditOptions::default()
     };
 
     // 1. `--gate-test-files` vs `--no-gate-test-files` scoped to `pkg-a`
@@ -740,13 +825,18 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
     assert_worsened_flag_flips_verdict(&project, &base_api_options);
 
     // 3. `--gate all`, `--workspace pkg-a`, and `--production`.
-    let scenarios: [(&str, &[&str], Value, fallow_api::AuditOptions); 3] = [
+    let scenarios: [(
+        &str,
+        &[&str],
+        Value,
+        fallow_engine::programmatic::AuditOptions,
+    ); 3] = [
         (
             "gate=all",
             &["--gate", "all"],
             json!({ "gate": "all" }),
-            fallow_api::AuditOptions {
-                gate: Some(fallow_api::AuditGate::All),
+            fallow_engine::programmatic::AuditOptions {
+                gate: Some(fallow_config::AuditGate::All),
                 ..base_api_options()
             },
         ),
@@ -754,8 +844,8 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             "workspace=pkg-a",
             &["--workspace", "pkg-a"],
             json!({ "workspace": "pkg-a" }),
-            fallow_api::AuditOptions {
-                analysis: fallow_api::AnalysisOptions {
+            fallow_engine::programmatic::AuditOptions {
+                analysis: fallow_engine::programmatic::AnalysisOptions {
                     workspace: Some(vec!["pkg-a".to_string()]),
                     ..base_api_options().analysis
                 },
@@ -766,8 +856,8 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
             "production=true",
             &["--production"],
             json!({ "production": true }),
-            fallow_api::AuditOptions {
-                analysis: fallow_api::AnalysisOptions {
+            fallow_engine::programmatic::AuditOptions {
+                analysis: fallow_engine::programmatic::AnalysisOptions {
                     production: true,
                     production_override: Some(true),
                     ..base_api_options().analysis
@@ -788,16 +878,16 @@ fn i5_control_audit_options_and_cli_fallback_agree_across_surfaces() {
 /// warn and `error` must fail, with every surface agreeing.
 fn assert_worsened_flag_flips_verdict(
     project: &Project,
-    base_api_options: &impl Fn() -> fallow_api::AuditOptions,
+    base_api_options: &impl Fn() -> fallow_engine::programmatic::AuditOptions,
 ) {
     let mut verdicts = Vec::new();
     for (mode, api_mode) in [
-        ("warn", fallow_api::AuditWorsened::Warn),
-        ("error", fallow_api::AuditWorsened::Error),
+        ("warn", fallow_config::AuditWorsened::Warn),
+        ("error", fallow_config::AuditWorsened::Error),
     ] {
         let mut opts = base_api_options();
         opts.analysis.workspace = Some(vec!["pkg-b".to_string()]);
-        opts.gate = Some(fallow_api::AuditGate::NewOnly);
+        opts.gate = Some(fallow_config::AuditGate::NewOnly);
         opts.worsened = Some(api_mode);
         let verdict = assert_audit_surfaces_agree(
             project,
@@ -845,6 +935,10 @@ fn audit_options_control_files() -> Materialized {
         (
             "package.json",
             r#"{"name":"audit-opts-root","private":true,"workspaces":["packages/*"]}"#,
+        ),
+        (
+            ".fallowrc.json",
+            r#"{"rules":{"high-cyclomatic-complexity":"error","high-cognitive-complexity":"error"}}"#,
         ),
         (
             "packages/a/package.json",
@@ -895,8 +989,8 @@ fn check_flags_parity(root: &std::path::Path, root_str: &str) {
     let cli_flags = cli_envelope(&run_cli(root, &["flags".to_string()]));
     let mcp_flags = with_server(|server| {
         server.call_tool(
-            "feature_flags",
-            &json!({ "root": root_str, "no_cache": true }),
+            "analyze",
+            &json!({ "kind":"flags", "root": root_str, "no_cache": true }),
         )
     });
     let api_flags = api_feature_flags(root);
@@ -921,25 +1015,28 @@ fn check_flags_parity(root: &std::path::Path, root_str: &str) {
         !expected.is_empty(),
         "auxiliary control must detect a feature flag: {cli_flags}"
     );
-    assert_eq!(flag_keys(&mcp_flags), expected, "MCP feature_flags differs");
+    assert_eq!(flag_keys(&mcp_flags), expected, "MCP analyze flags differs");
     assert_eq!(
         flag_keys(&api_flags),
         expected,
-        "fallow_api feature_flags differs"
+        "fallow_engine feature_flags differs"
     );
 }
 
 fn check_suppressions_parity(root: &std::path::Path, root_str: &str) {
-    let cli_supps = cli_envelope(&run_cli(root, &["suppressions".to_string()]));
+    let cli_supps = cli_envelope(&run_cli(
+        root,
+        &["project".to_string(), "suppressions".to_string()],
+    ));
     let mcp_supps = with_server(|server| {
         server.call_tool(
-            "list_suppressions",
-            &json!({ "root": root_str, "no_cache": true }),
+            "project",
+            &json!({ "kind":"suppressions", "root": root_str, "no_cache": true }),
         )
     });
     assert_eq!(
         cli_supps["files"], mcp_supps["files"],
-        "CLI suppressions and MCP list_suppressions differ"
+        "CLI suppressions and MCP project suppressions differ"
     );
     assert!(
         cli_supps["summary"]["total"].as_u64().unwrap_or(0) >= 1,
@@ -951,15 +1048,16 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
     let cli_ds = cli_envelope(&run_cli(
         root,
         &[
-            "decision-surface".to_string(),
+            "audit".to_string(),
+            "--decisions".to_string(),
             "--base".to_string(),
             BASE_REF.to_string(),
         ],
     ));
     let mcp_ds = with_typed_server(|server| {
         server.call_tool(
-            "decision_surface",
-            &json!({ "root": root_str, "base": BASE_REF, "no_cache": true }),
+            "audit",
+            &json!({ "kind":"decision-surface", "root": root_str, "base": BASE_REF, "no_cache": true }),
         )
     });
     let api_ds = api_decision_surface(root);
@@ -995,11 +1093,15 @@ fn check_decision_surface_parity(root: &std::path::Path, root_str: &str) {
             .any(|(_, category)| category == "dependency"),
         "auxiliary control must emit a dependency decision for added-dep: {expected:?}"
     );
-    assert_eq!(ds_keys(&mcp_ds), expected, "MCP decision_surface differs");
+    assert_eq!(
+        ds_keys(&mcp_ds),
+        expected,
+        "MCP audit decision-surface differs"
+    );
     assert_eq!(
         ds_keys(&api_ds),
         expected,
-        "fallow_api decision_surface differs"
+        "fallow_engine decision_surface differs"
     );
 }
 
@@ -1125,7 +1227,7 @@ fn config_controls_see_overrides_and_ignored_duplicates() {
                     })),
                 ),
                 (
-                    "fallow_api".to_string(),
+                    "fallow_engine".to_string(),
                     audit_keys(&crate::surfaces::api_audit(&project.root)),
                 ),
             ]))
@@ -1165,8 +1267,8 @@ fn config_controls_see_overrides_and_ignored_duplicates() {
 fn config_control_files(base: &str, manifest: &str) -> Materialized {
     let config = format!(
         r#"{{
-  "rules": {{ "unused-dependency-overrides": "{base}", "duplicate-exports": "warn" }},
-  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-overrides": "{manifest}" }} }}],
+  "rules": {{ "unused-dependency-override": "{base}", "duplicate-export": "warn" }},
+  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-override": "{manifest}" }} }}],
   "ignoreFindings": ["src/x.ts", "src/y.ts"]
 }}
 "#

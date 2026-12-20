@@ -80,7 +80,13 @@ impl Plugin for PnpmPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let pnpmfiles = match config_path.file_name().and_then(OsStr::to_str) {
             Some(WORKSPACE_FILE) => workspace_pnpmfiles(source),
             Some(NPMRC_FILE) => npmrc_pnpmfiles(source),
@@ -188,7 +194,7 @@ mod tests {
 
     #[test]
     fn workspace_pnpmfile_setting_is_always_used() {
-        let result = PnpmPlugin.resolve_config(
+        let result = PnpmPlugin.resolve_fixture(
             Path::new("/project/pnpm-workspace.yaml"),
             "packages:\n  - packages/*\npnpmfile:\n  - .pnpm/hooks.mjs\n  - ./tools/more.cjs\n",
             Path::new("/project"),
@@ -198,7 +204,7 @@ mod tests {
             vec![".pnpm/hooks.mjs", "tools/more.cjs"]
         );
 
-        let result = PnpmPlugin.resolve_config(
+        let result = PnpmPlugin.resolve_fixture(
             Path::new("/project/pnpm-workspace.yaml"),
             "pnpmfile: hooks/pnpmfile.cjs\n",
             Path::new("/project"),
@@ -208,7 +214,7 @@ mod tests {
 
     #[test]
     fn npmrc_pnpmfile_setting_is_always_used() {
-        let result = PnpmPlugin.resolve_config(
+        let result = PnpmPlugin.resolve_fixture(
             Path::new("/project/.npmrc"),
             "# hooks\nauto-install-peers=true\npnpmfile = \"tools/hooks.cjs\"\npnpmfile=/opt/hooks.cjs\n",
             Path::new("/project"),
@@ -218,7 +224,7 @@ mod tests {
 
     #[test]
     fn pnpmfile_setting_outside_the_root_is_dropped() {
-        let result = PnpmPlugin.resolve_config(
+        let result = PnpmPlugin.resolve_fixture(
             Path::new("/project/.npmrc"),
             "pnpmfile=../shared/hooks.cjs\n",
             Path::new("/project"),

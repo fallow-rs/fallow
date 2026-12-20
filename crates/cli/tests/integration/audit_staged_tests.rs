@@ -18,7 +18,7 @@ use std::process::Command;
 use tempfile::TempDir;
 
 use crate::common::{
-    CommandOutput, commit_all, fallow_bin, git, git_command, parse_json, required_array,
+    CommandOutput, commit_all, fallow_bin, git, git_command, parse_analysis, required_array,
     scrub_analysis_env,
 };
 
@@ -111,7 +111,7 @@ fn untracked_and_unstaged_files_do_not_affect_the_verdict() {
     .unwrap();
 
     let output = audit_staged(dir, &[]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert_eq!(output.code, 0, "stderr: {}\njson: {json}", output.stderr);
     assert_eq!(json["verdict"], "pass", "{json}");
@@ -128,7 +128,7 @@ fn a_staged_file_deleted_from_the_working_tree_is_audited() {
     fs::remove_file(dir.join("src/staged-orphan.ts")).unwrap();
 
     let output = audit_staged(dir, &[]);
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert_eq!(output.code, 1, "stderr: {}\njson: {json}", output.stderr);
     assert_eq!(json["verdict"], "fail", "{json}");
@@ -160,7 +160,7 @@ fn the_index_file_that_git_gives_the_hook_is_audited() {
     assert_eq!(default_index.code, 0, "stderr: {}", default_index.stderr);
 
     let output = audit_staged_with_index(dir, &[], Some(&index_file));
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert_eq!(output.code, 1, "stderr: {}\njson: {json}", output.stderr);
     assert_eq!(
         unused_file_paths(&json),
@@ -182,7 +182,7 @@ fn a_relative_index_file_resolves_against_the_top_level() {
     let output = run(audit_staged_command(dir, &[])
         .current_dir(dir.join("src"))
         .env("GIT_INDEX_FILE", ".git/index"));
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
 
     assert_eq!(output.code, 1, "stderr: {}\njson: {json}", output.stderr);
     assert_eq!(
@@ -251,6 +251,7 @@ fn the_generated_hook_audits_the_staged_index() {
     let install = crate::common::run_fallow_raw_with_clean_git(&[
         "--root",
         dir.to_str().unwrap(),
+        "setup",
         "hooks",
         "install",
         "--target",
@@ -406,7 +407,7 @@ fn an_equal_length_staged_edit_is_parsed_from_the_index() {
 
     let warm = dead_code(dir, &[], None);
     assert_eq!(
-        working_tree_unused_files(&parse_json(&warm)),
+        working_tree_unused_files(&parse_analysis(&warm)),
         vec!["src/b.ts".to_owned()],
         "{}",
         warm.stdout
@@ -414,7 +415,7 @@ fn an_equal_length_staged_edit_is_parsed_from_the_index() {
 
     for _ in 0..2 {
         let staged = run(audit_staged_command(dir, &[]).env_remove("FALLOW_CACHE_DIR"));
-        let json = parse_json(&staged);
+        let json = parse_analysis(&staged);
         assert_eq!(
             unused_file_paths(&json),
             vec!["src/c.ts".to_owned()],
@@ -424,7 +425,7 @@ fn an_equal_length_staged_edit_is_parsed_from_the_index() {
 
     let after = dead_code(dir, &[], None);
     assert_eq!(
-        working_tree_unused_files(&parse_json(&after)),
+        working_tree_unused_files(&parse_analysis(&after)),
         vec!["src/b.ts".to_owned()],
         "{}",
         after.stdout

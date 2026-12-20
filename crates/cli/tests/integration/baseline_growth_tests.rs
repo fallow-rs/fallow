@@ -295,7 +295,8 @@ fn audit_judges_its_dead_code_baseline_against_the_base() {
 fn a_command_without_a_baseline_rejects_the_flag() {
     let dir = committed_baseline_on_main();
     let output = run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--root",
         root_arg(&dir),
         "--quiet",
@@ -306,9 +307,9 @@ fn a_command_without_a_baseline_rejects_the_flag() {
 
 /// Each command that loads a baseline publishes the gate in its own envelope.
 #[test]
-fn dupes_health_and_the_bare_run_publish_the_gate() {
+fn duplication_health_and_the_bare_run_publish_the_gate() {
     let dir = project();
-    for command in ["dupes", "health"] {
+    for command in ["duplication", "health"] {
         let path = dir.path().join(format!("{command}-baseline.json"));
         let path = path.display().to_string();
         let saved = run_fallow_raw(&[
@@ -325,7 +326,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
     save_dead_code_baseline(&dir);
     commit_all(dir.path(), "save baselines");
 
-    for command in ["dupes", "health"] {
+    for command in ["duplication", "health"] {
         let path = dir.path().join(format!("{command}-baseline.json"));
         let path = path.display().to_string();
         let output = run_fallow_raw(&[
@@ -343,7 +344,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
             "main",
         ]);
         assert_eq!(output.code, 0, "{command}: {}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         assert_eq!(
             json["gate_outcomes"]["baseline-growth"]["status"], "pass",
             "{command}: {}",
@@ -357,7 +358,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
     let output = run_fallow_raw(&[
         "--root",
         root_arg(&dir),
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--format",
         "json",
@@ -370,7 +371,7 @@ fn dupes_health_and_the_bare_run_publish_the_gate() {
         "main",
     ]);
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["gate_outcomes"]["baseline-growth"]["status"], "fail",
         "gates: {}",

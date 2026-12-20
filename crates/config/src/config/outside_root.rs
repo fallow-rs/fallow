@@ -22,30 +22,17 @@ pub(super) struct LocalValue {
     pub(super) path: PathBuf,
     /// Whether the file is inside the project.
     pub(super) inside: bool,
-    /// The value of the file without its `extends` key, with v3 key names.
+    /// The value of the file without its `extends` key.
     pub(super) value: serde_json::Value,
-    /// The value as the file spells it, when the file uses a v4 key name.
-    pub(super) authored: Option<serde_json::Value>,
 }
 
 impl LocalValue {
-    pub(super) fn new(
-        path: &Path,
-        inside: bool,
-        value: &serde_json::Value,
-        authored: Option<serde_json::Value>,
-    ) -> Self {
+    pub(super) fn new(path: &Path, inside: bool, value: &serde_json::Value) -> Self {
         Self {
             path: path.to_path_buf(),
             inside,
             value: value.clone(),
-            authored,
         }
-    }
-
-    /// The value as the file spells it.
-    pub(super) fn authored(&self) -> &serde_json::Value {
-        self.authored.as_ref().unwrap_or(&self.value)
     }
 }
 
@@ -173,9 +160,7 @@ impl OutsideKeys {
 /// names the files outside the project only.
 pub(super) fn merged_error(path: &Path, values: &[LocalValue]) -> miette::Report {
     for value in values.iter().filter(|value| value.inside) {
-        let mut config = value.value.clone();
-        super::v4_names::accept_v4_duplication_mode(&mut config);
-        if let Err(error) = serde_json::from_value::<FallowConfig>(config) {
+        if let Err(error) = serde_json::from_value::<FallowConfig>(value.value.clone()) {
             let reason = crate::parse_error::describe_json(&error);
             let hint = super::parsing::unknown_field_hint(&value.path, &reason);
             return miette::miette!("{reason} in {}{hint}", value.path.display());

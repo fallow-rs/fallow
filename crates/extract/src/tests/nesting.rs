@@ -14,7 +14,7 @@ fn parse(path: &str, source: &str) -> ModuleInfo {
 
 fn assert_degraded(info: &ModuleInfo) {
     assert!(
-        info.parse_panicked,
+        info.parse_panicked(),
         "a too-deep file must be a failed parse"
     );
     assert!(info.parse_error_count > 0);
@@ -79,7 +79,7 @@ fn ordinary_nesting_still_parses() {
         "]".repeat(depth)
     );
     let info = parse("src/index.ts", &source);
-    assert!(!info.parse_panicked);
+    assert!(!info.parse_panicked());
     assert_eq!(info.parse_error_count, 0);
     assert_eq!(info.exports.len(), 1);
     assert_eq!(info.imports.len(), 1);
@@ -96,7 +96,7 @@ fn brackets_inside_literals_do_not_count_as_nesting() {
          // {openers}\n/* {openers} */\nexport const e = 1 / (2) / 3;\n"
     );
     let info = parse("src/index.js", &source);
-    assert!(!info.parse_panicked);
+    assert!(!info.parse_panicked());
     assert_eq!(info.exports.len(), 5);
 }
 
@@ -367,7 +367,7 @@ fn a_hash_or_at_url_prefix_does_not_hide_nesting() {
 fn nested_type_arguments_in_parenthesized_patterns_degrade() {
     let source = format!("export const x = r{};\n", "<({[r".repeat(7));
     let info = parse("src/index.ts", &source);
-    assert!(info.parse_nesting_too_deep);
+    assert!(info.parse_nesting_too_deep());
     assert_degraded(&info);
 }
 
@@ -500,7 +500,7 @@ fn deep_inline_html_script_skips_its_body() {
         "]".repeat(DEEP)
     );
     let info = parse("index.html", &source);
-    assert!(!info.parse_panicked, "the page itself must still parse");
+    assert!(!info.parse_panicked(), "the page itself must still parse");
     let sources: Vec<&str> = info
         .imports
         .iter()
@@ -595,7 +595,7 @@ fn nested_type_arguments_in_a_template_attribute_degrade() {
         ),
     ]
     .into_iter()
-    .map(|(path, source)| (path, parse(path, &source).parse_nesting_too_deep))
+    .map(|(path, source)| (path, parse(path, &source).parse_nesting_too_deep()))
     .collect::<Vec<_>>();
     let parsed: Vec<&str> = refused
         .iter()
@@ -615,7 +615,7 @@ fn a_backtick_in_markup_does_not_hide_a_nested_script_block() {
         nested_type_arguments()
     );
     let info = parse("src/App.vue", &source);
-    assert!(info.parse_nesting_too_deep);
+    assert!(info.parse_nesting_too_deep());
 }
 
 /// Real template expressions stay parsed.
@@ -624,8 +624,8 @@ fn ordinary_template_expressions_still_parse() {
     let source = "<script setup lang=\"ts\">\nimport { format } from './format';\n</script>\n\
                   <template><p :title=\"format(a < b ? [1] : { k: [c] })\">{{ format(1) }}</p></template>\n";
     let info = parse("src/App.vue", source);
-    assert!(!info.parse_nesting_too_deep);
-    assert!(!info.parse_panicked);
+    assert!(!info.parse_nesting_too_deep());
+    assert!(!info.parse_panicked());
 }
 
 /// A release-notes page whose prose holds many bare `<`. The text of a markup
@@ -657,14 +657,14 @@ fn import_sources(info: &ModuleInfo) -> Vec<&str> {
 #[test]
 fn bare_less_than_in_markup_prose_keeps_the_page_parsed() {
     let html = parse("index.html", &release_notes_page());
-    assert!(!html.parse_nesting_too_deep);
+    assert!(!html.parse_nesting_too_deep());
     assert!(
         import_sources(&html).contains(&"./main.ts"),
         "{:?}",
         import_sources(&html)
     );
     let mdx = parse("docs/page.mdx", &escaped_less_than_page());
-    assert!(!mdx.parse_nesting_too_deep);
+    assert!(!mdx.parse_nesting_too_deep());
     assert!(
         import_sources(&mdx).contains(&"./Note"),
         "{:?}",
@@ -680,7 +680,7 @@ fn a_hidden_astro_template_expression_degrades() {
         "---\nconst b = 1;\n---\n<div><!-- ' --><p>{{{}}}</p><!-- ' --></div>\n",
         nested_type_arguments()
     );
-    assert!(parse("src/pages/index.astro", &source).parse_nesting_too_deep);
+    assert!(parse("src/pages/index.astro", &source).parse_nesting_too_deep());
 }
 
 /// The same quote pair hides an inline script of an Astro page.
@@ -690,7 +690,7 @@ fn a_hidden_astro_inline_script_degrades() {
         "---\nconst b = 1;\n---\n<!-- ' --><script>export const x = {};</script><!-- ' -->\n",
         nested_type_arguments()
     );
-    assert!(parse("src/pages/index.astro", &source).parse_nesting_too_deep);
+    assert!(parse("src/pages/index.astro", &source).parse_nesting_too_deep());
 }
 
 /// The module federation scan parses each script block of a component on

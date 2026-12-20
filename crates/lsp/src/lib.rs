@@ -18,6 +18,7 @@ mod diagnostics;
 mod disk_fingerprints;
 mod document_state;
 mod document_sync;
+pub mod editor;
 mod hover;
 mod initialization;
 mod markdown;
@@ -58,14 +59,14 @@ fn type_aware_source_file(path: &Path) -> bool {
     )
 }
 
-fn invalidate_type_aware_changes(changes: &mut fallow_api::TypeAwareFileChanges) {
+fn invalidate_type_aware_changes(changes: &mut fallow_type_aware::TypeAwareFileChanges) {
     changes.invalidate_all = true;
     changes.changed.clear();
     changes.created.clear();
     changes.deleted.clear();
 }
 
-fn type_aware_changes_pending(changes: &fallow_api::TypeAwareFileChanges) -> bool {
+fn type_aware_changes_pending(changes: &fallow_type_aware::TypeAwareFileChanges) -> bool {
     changes.invalidate_all
         || !changes.changed.is_empty()
         || !changes.created.is_empty()
@@ -73,8 +74,8 @@ fn type_aware_changes_pending(changes: &fallow_api::TypeAwareFileChanges) -> boo
 }
 
 fn restore_failed_type_aware_changes(
-    pending: &StdMutex<fallow_api::TypeAwareFileChanges>,
-    attempted: &fallow_api::TypeAwareFileChanges,
+    pending: &StdMutex<fallow_type_aware::TypeAwareFileChanges>,
+    attempted: &fallow_type_aware::TypeAwareFileChanges,
 ) {
     if !type_aware_changes_pending(attempted) {
         return;
@@ -87,8 +88,8 @@ fn restore_failed_type_aware_changes(
 /// pass back into the pending set. The sidecar never saw them, so they stay
 /// incremental, unless the merged set exceeds the queue capacity.
 fn requeue_unused_type_aware_changes(
-    pending: &StdMutex<fallow_api::TypeAwareFileChanges>,
-    attempted: &fallow_api::TypeAwareFileChanges,
+    pending: &StdMutex<fallow_type_aware::TypeAwareFileChanges>,
+    attempted: &fallow_type_aware::TypeAwareFileChanges,
 ) {
     if !type_aware_changes_pending(attempted) {
         return;
@@ -100,8 +101,8 @@ fn requeue_unused_type_aware_changes(
 }
 
 fn merge_type_aware_changes(
-    pending: &mut fallow_api::TypeAwareFileChanges,
-    attempted: &fallow_api::TypeAwareFileChanges,
+    pending: &mut fallow_type_aware::TypeAwareFileChanges,
+    attempted: &fallow_type_aware::TypeAwareFileChanges,
 ) {
     if attempted.invalidate_all {
         invalidate_type_aware_changes(pending);
@@ -128,7 +129,7 @@ fn merge_type_aware_changes(
 }
 
 fn record_type_aware_file_change(
-    changes: &mut fallow_api::TypeAwareFileChanges,
+    changes: &mut fallow_type_aware::TypeAwareFileChanges,
     path: PathBuf,
     change_type: FileChangeType,
 ) {
@@ -154,6 +155,17 @@ fn record_type_aware_file_change(
     }
 }
 
+#[cfg(test)]
+use crate::editor::EditorAnalysisOutput;
+#[cfg(test)]
+use crate::editor::EditorAnalysisResults as AnalysisResults;
+#[cfg(test)]
+use crate::editor::EditorDuplicationReport as DuplicationReport;
+#[cfg(test)]
+use crate::editor::EditorInlineComplexityExceeded as InlineComplexityExceeded;
+#[cfg(test)]
+use crate::editor::EditorInlineComplexityFinding as InlineComplexityFinding;
+use crate::editor::resolve_git_toplevel;
 use analysis::{
     BlockingAnalysisInput, BlockingAnalysisOutput, LspAnalysisSnapshot, ProjectAnalysisError,
     SharedSessionStore, run_blocking_analysis,
@@ -169,20 +181,10 @@ use document_state::{
     DocumentState, Documents, RunEvidence, RunStart, document_key, file_path as document_path,
 };
 #[cfg(test)]
-use fallow_api::EditorAnalysisOutput;
-#[cfg(test)]
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-#[cfg(test)]
-use fallow_api::EditorDuplicationReport as DuplicationReport;
-#[cfg(test)]
-use fallow_api::EditorInlineComplexityExceeded as InlineComplexityExceeded;
-#[cfg(test)]
-use fallow_api::EditorInlineComplexityFinding as InlineComplexityFinding;
-use fallow_api::{package_baseline_statuses, resolve_git_toplevel};
-#[cfg(test)]
 use fallow_config::DetectionMode;
 #[cfg(test)]
-use fallow_config::DuplicatesConfig;
+use fallow_config::DuplicationConfig;
+use fallow_engine::change_scope::package_baseline_statuses;
 #[cfg(test)]
 use initialization::LspTypeAwareOptions;
 use initialization::{
@@ -195,8 +197,7 @@ use protocol::analysis_complete_params_for_test;
 #[cfg(test)]
 use protocol::config_load_error_detail;
 use protocol::{
-    AnalysisComplete, AnalysisCompleteInput, IssueTypeInfo, analysis_complete_params,
-    diagnostic_issue_types,
+    AnalysisComplete, AnalysisCompleteInput, RuleInfo, analysis_complete_params, diagnostic_rules,
 };
 use publish::{
     ClientSpellings, DiagnosticCache, PlannedPublish, PublishContext, PullReport, plan_clears,
@@ -226,7 +227,10 @@ const WATCHED_FILE_GLOBS: &[&str] = &[
 ///
 /// Discovery, session invalidation and the config loader own the lists of inputs.
 fn watched_file_globs() -> Vec<String> {
-    let sources = format!("**/*.{{{}}}", fallow_api::SOURCE_EXTENSIONS.join(","));
+    let sources = format!(
+        "**/*.{{{}}}",
+        fallow_engine::discover::SOURCE_EXTENSIONS.join(",")
+    );
     std::iter::once(sources)
         .chain(
             WATCHED_FILE_GLOBS
@@ -252,18 +256,16 @@ fn disabled_diagnostic_codes(options: &LspInitializationOptions) -> FxHashSet<St
         .map(String::as_str)
         .collect();
 
-    fallow_types::issue_meta::diagnostic_issue_metas()
-        .filter(|issue_type| {
-            muted_categories.contains(issue_type.code)
-                || issue_type.config_key.is_some_and(|config_key| {
-                    options
-                        .issue_types
-                        .as_ref()
-                        .and_then(|issue_types| issue_types.get(config_key))
-                        == Some(&false)
-                })
+    fallow_types::finding_meta::diagnostic_finding_metas()
+        .filter(|rule| {
+            muted_categories.contains(rule.code)
+                || options
+                    .rules
+                    .as_ref()
+                    .and_then(|rules| rules.get(rule.code))
+                    == Some(&false)
         })
-        .map(|issue_type| issue_type.code.to_string())
+        .map(|rule| rule.code.to_string())
         .collect()
 }
 
@@ -287,7 +289,7 @@ struct CompletedRun<'a> {
     /// What the server read before the run started.
     start: RunStart,
     analysis_epoch: u64,
-    attempted_type_aware_changes: &'a fallow_api::TypeAwareFileChanges,
+    attempted_type_aware_changes: &'a fallow_type_aware::TypeAwareFileChanges,
 }
 
 /// Why an analysis skips the workspace root.
@@ -342,7 +344,7 @@ struct FallowLspServer {
     /// documents and project state are ready. The first open or save runs the
     /// initial analysis instead.
     startup_analysis_started: Arc<AtomicBool>,
-    /// Diagnostic codes suppressed by `initializationOptions.issueTypes` or
+    /// Diagnostic codes suppressed by `initializationOptions.rules` or
     /// `initializationOptions.mutedCategories`.
     disabled_diagnostic_codes: Arc<RwLock<FxHashSet<String>>>,
     /// Optional git ref from `initializationOptions.changedSince`. When set,
@@ -358,12 +360,12 @@ struct FallowLspServer {
     duplication_options: Arc<RwLock<Option<LspDuplicationOptions>>>,
     /// Whether the client opted in to heuristic complexity code lenses.
     inline_complexity_enabled: Arc<RwLock<bool>>,
-    type_aware_sessions: Arc<StdMutex<FxHashMap<PathBuf, fallow_api::TypeAwareSession>>>,
+    type_aware_sessions: Arc<StdMutex<FxHashMap<PathBuf, fallow_type_aware::TypeAwareSession>>>,
     /// Project sessions kept between runs. See `session_store.rs`.
     editor_sessions: SharedSessionStore,
     /// `initializationOptions.prewarm`: parse the project at `initialized`.
     prewarm: Arc<AtomicBool>,
-    pending_type_aware_changes: Arc<StdMutex<fallow_api::TypeAwareFileChanges>>,
+    pending_type_aware_changes: Arc<StdMutex<fallow_type_aware::TypeAwareFileChanges>>,
     /// The last known content of saved and watched files. See
     /// `disk_fingerprints.rs`.
     disk_fingerprints: Arc<StdMutex<disk_fingerprints::DiskFingerprints>>,
@@ -428,6 +430,15 @@ struct FallowLspServer {
 
 impl LanguageServer for FallowLspServer {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        if params
+            .initialization_options
+            .as_ref()
+            .is_some_and(|options| options.get("issueTypes").is_some())
+        {
+            return Err(tower_lsp_server::jsonrpc::Error::invalid_params(
+                "Use initializationOptions.rules instead of initializationOptions.issueTypes",
+            ));
+        }
         let root = params
             .workspace_folders
             .as_deref()
@@ -557,9 +568,9 @@ impl LanguageServer for FallowLspServer {
     async fn shutdown(&self) -> Result<()> {
         self.cancellation.store(true, Ordering::SeqCst);
         self.lock_scheduler().cancel_running();
-        fallow_api::terminate_active_type_aware_sidecars();
+        fallow_type_aware::terminate_active_type_aware_sidecars();
         let _ = tokio::time::timeout(Duration::from_millis(250), self.analysis_guard.lock()).await;
-        fallow_api::terminate_active_type_aware_sidecars();
+        fallow_type_aware::terminate_active_type_aware_sidecars();
         if let Ok(mut sessions) = self.type_aware_sessions.try_lock() {
             sessions.clear();
         }
@@ -885,7 +896,7 @@ impl FallowLspServer {
             editor_sessions: Arc::default(),
             prewarm: Arc::new(AtomicBool::new(false)),
             pending_type_aware_changes: Arc::new(StdMutex::new(
-                fallow_api::TypeAwareFileChanges::default(),
+                fallow_type_aware::TypeAwareFileChanges::default(),
             )),
             disk_fingerprints: Arc::default(),
             skipped_event_log: Arc::default(),
@@ -909,8 +920,8 @@ impl FallowLspServer {
         clippy::unused_async,
         reason = "tower-lsp-server custom_method handlers are async methods"
     )]
-    async fn issue_types(&self) -> Result<Vec<IssueTypeInfo>> {
-        Ok(diagnostic_issue_types())
+    async fn rules(&self) -> Result<Vec<RuleInfo>> {
+        Ok(diagnostic_rules())
     }
 
     /// Re-drive `workspace/diagnostic/refresh` on demand.
@@ -1195,8 +1206,8 @@ impl FallowLspServer {
         .await;
         if self.analysis.write().await.take().is_some() {
             let empty = analysis_complete_params(AnalysisCompleteInput::new(
-                &fallow_api::EditorAnalysisResults::default(),
-                &fallow_api::EditorDuplicationReport::default(),
+                &crate::editor::EditorAnalysisResults::default(),
+                &crate::editor::EditorDuplicationReport::default(),
             ));
             self.client
                 .send_notification::<AnalysisComplete>(empty)
@@ -1255,16 +1266,23 @@ impl FallowLspServer {
             .await;
     }
 
+    fn skip_analysis(&self, checked_epoch: u64) {
+        let mut scheduler = self.lock_scheduler();
+        scheduler
+            .clear_pending_if_current(checked_epoch, self.analysis_epoch.load(Ordering::SeqCst));
+    }
+
     async fn run_analysis_locked(&self, _guard: tokio::sync::MutexGuard<'_, ()>) {
         if self.cancellation.load(Ordering::SeqCst) {
             return;
         }
 
+        let checked_epoch = self.analysis_epoch.load(Ordering::SeqCst);
         let root = match self.analysis_root().await {
             Ok(Some(root)) => root,
             Ok(None) => return,
             Err(problem) => {
-                self.lock_scheduler().clear_pending();
+                self.skip_analysis(checked_epoch);
                 self.report_root_problem(problem).await;
                 return;
             }
@@ -1272,7 +1290,7 @@ impl FallowLspServer {
 
         let run_options = self.run_options.read().await.clone();
         if !config_requirement_met(&run_options, &root) {
-            self.lock_scheduler().clear_pending();
+            self.skip_analysis(checked_epoch);
             self.withdraw_for_missing_config().await;
             return;
         }
@@ -1281,8 +1299,10 @@ impl FallowLspServer {
         let (analysis_epoch, run_cancellation) = {
             let mut scheduler = self.lock_scheduler();
             let analysis_epoch = self.analysis_epoch.load(Ordering::SeqCst);
-            if self.last_completed_epoch.load(Ordering::SeqCst) == analysis_epoch {
-                scheduler.clear_pending();
+            if scheduler.clear_pending_if_current(
+                self.last_completed_epoch.load(Ordering::SeqCst),
+                analysis_epoch,
+            ) {
                 return;
             }
             (analysis_epoch, scheduler.start_run())
@@ -1396,6 +1416,11 @@ impl FallowLspServer {
                 )
             }
             Ok(Err(error)) => {
+                if error.invalid_projects() {
+                    self.client
+                        .show_message(MessageType::ERROR, error.to_string())
+                        .await;
+                }
                 restore_failed_type_aware_changes(
                     &self.pending_type_aware_changes,
                     run.attempted_type_aware_changes,
@@ -1842,7 +1867,12 @@ async fn serve_stdio() {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::build(FallowLspServer::new)
-        .custom_method("fallow/issueTypes", FallowLspServer::issue_types)
+        .custom_method("fallow/rules", FallowLspServer::rules)
+        .custom_method("fallow/issueTypes", |_: &FallowLspServer| async {
+            Err::<(), _>(tower_lsp_server::jsonrpc::Error::invalid_params(
+                "Use fallow/rules instead of fallow/issueTypes",
+            ))
+        })
         .custom_method(
             "fallow/refreshDiagnostics",
             FallowLspServer::refresh_diagnostics,
@@ -1861,7 +1891,7 @@ fn config_requirement_met(options: &LspInitializationOptions, root: &Path) -> bo
             .config_path
             .as_deref()
             .is_some_and(|path| !path.trim().is_empty())
-        || fallow_api::find_config_file(root).is_some()
+        || fallow_engine::project_config::find_config_file(root).is_some()
 }
 
 /// Resolve the single analysis root for an LSP run: the canonicalized
@@ -1938,3 +1968,6 @@ mod document_staleness_tests;
 #[cfg(test)]
 #[path = "tests_require_config.rs"]
 mod require_config_tests;
+
+#[cfg(test)]
+mod lifecycle_tests;

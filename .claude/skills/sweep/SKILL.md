@@ -46,11 +46,11 @@ at the end of every objective, without a prompt from the maintainer.
    `Refs #N`, and after a pull request closes without a merge. Do not
    change an issue that another owner works on.
 7. Check each pull request in the list of step 1 with
-   `gh pr view <url> --json state,mergeCommit`. When the merged-commit wait
+   `gh pr view <url> --json state,mergeCommit,baseRefName`. When the merged-commit wait
    of `ship` already confirmed green CI for a merge commit in this session,
    and that wait ran without `--min-checks`, use that result.
    For each other merge commit, run
-   `node scripts/ship-wait-checks.mjs --commit <sha> --follow-main` (for a
+   `node scripts/ship-wait-checks.mjs --commit <sha> --follow <base branch>` (for a
    companion repository, use the commands of the ship skill). Each pull
    request is merged with green merged-commit CI, or goes in the report as
    blocked, with the blocker and the next action. Armed auto-merge does not

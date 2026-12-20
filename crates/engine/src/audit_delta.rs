@@ -7,6 +7,7 @@
 //! from their base text, avoiding base worktree creation and duplicate full-repo
 //! parsing.
 
+use fallow_config::ResolvedConfigFlags;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -85,7 +86,7 @@ impl AuditDeadCodeDeltaState {
         need_complexity: bool,
         head_results: Option<&AnalysisResults>,
     ) -> Option<BaseDeadCodeDeltaOutput> {
-        if self.config.production {
+        if self.config.production() {
             return None;
         }
         let modified_paths: Vec<&Path> = base_sources.keys().map(PathBuf::as_path).collect();
@@ -117,7 +118,9 @@ impl AuditDeadCodeDeltaState {
         );
         if changed_indices.iter().any(|&idx| {
             let module = &base_modules[idx];
-            module.parse_error_count > 0 || module.parse_panicked || module.parse_nesting_too_deep
+            module.parse_error_count > 0
+                || module.parse_panicked()
+                || module.parse_nesting_too_deep()
         }) {
             return None;
         }
@@ -138,7 +141,7 @@ impl AuditDeadCodeDeltaState {
 
         let mut base_config = self.config;
         base_config.analysis_snapshot = fallow_config::AnalysisSnapshot::Base;
-        base_config.no_cache = true;
+        base_config.runtime = base_config.runtime.with(ResolvedConfigFlags::NO_CACHE);
         // Manifest and lockfile detectors only report findings anchored to
         // package.json / pnpm-workspace.yaml, which cannot be in `base_sources`
         // (and are dropped by `scope_dependency_findings`). For uncached audits
@@ -149,7 +152,9 @@ impl AuditDeadCodeDeltaState {
         if !configure_base_delta_rules(&mut base_config, head_results) {
             return None;
         }
-        let prelude = core_backend::prelude_from_owned_parts(&base_config, self.prelude_parts);
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude =
+            core_backend::prelude_from_owned_parts(&read_scopes, &base_config, self.prelude_parts);
         let mut resolved = match self.delta_resolve {
             Some(delta) => core_backend::resolve_dead_code_delta_imports(
                 &prelude,
@@ -326,9 +331,15 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
     off_if_empty(&mut rules.package_cycle, head.package_cycles.is_empty());
     off_if_empty(
         &mut rules.boundary_violation,
-        head.boundary_violations.is_empty()
-            && head.boundary_coverage_violations.is_empty()
-            && head.boundary_call_violations.is_empty(),
+        head.boundary_violations.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.boundary_coverage,
+        head.boundary_coverage_violations.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.boundary_call_violation,
+        head.boundary_call_violations.is_empty(),
     );
     off_if_empty(
         &mut rules.policy_violation,
@@ -342,15 +353,8 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
         &mut rules.require_suppression_reason,
         head.stale_suppressions.is_empty(),
     );
-    off_if_empty(
-        &mut rules.security_client_server_leak,
-        head.security_findings.is_empty(),
-    );
-    off_if_empty(&mut rules.security_sink, head.security_findings.is_empty());
     if head.security_findings.is_empty() {
-        for severity in rules.security_codes.values_mut() {
-            *severity = fallow_config::Severity::Off;
-        }
+        rules.security = fallow_config::SecurityLevels::default();
     }
 }
 
@@ -583,13 +587,13 @@ fn parse_modified_base_modules(
 ) -> (Arc<[ModuleInfo]>, Vec<usize>) {
     let flag_patterns = config.flags.patterns();
     let parse_request = fallow_extract::ParseRequest {
-        needs: fallow_extract::ParseNeeds {
-            complexity: need_complexity,
-            call_facts: config.reads_call_facts(),
-            flags: config.reads_feature_flags(),
-            component_contracts: config.reads_component_contracts(),
-            security: config.reads_security_facts(),
-        },
+        needs: fallow_types::flag_set!(fallow_extract::ParseNeeds {
+            COMPLEXITY: need_complexity,
+            CALL_FACTS: config.reads_call_facts(),
+            FLAGS: config.reads_feature_flags(),
+            COMPONENT_CONTRACTS: config.reads_component_contracts(),
+            SECURITY: config.reads_security_facts(),
+        }),
         cancellation: None,
         flag_patterns: &flag_patterns,
         mode: config.extraction_mode,
@@ -626,20 +630,19 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_sharing_parse_capturing_delta(
+    pub(crate) fn analyze_dead_code_sharing_parse_capturing_delta(
         &self,
         need_complexity: bool,
         retain_graph: bool,
-        tokens: &crate::duplicates::SharedParseTokens,
+        tokens: &crate::duplication::SharedParseTokens,
         delta_slot: &AuditDeadCodeDeltaSlot,
         after_parse: &(dyn Fn() + Sync),
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
         let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
         let pipeline = || {
@@ -666,7 +669,7 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_with_shared_artifacts_capturing_delta(
+    pub(crate) fn analyze_dead_code_with_shared_artifacts_capturing_delta(
         &self,
         need_complexity: bool,
         retain_graph: bool,
@@ -675,9 +678,8 @@ impl AnalysisSession {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
         let parse = || self.parse_modules(need_complexity, cancellation);
-        let (parsed, prelude) = run_beside(parse, || {
-            core_backend::prepare_dead_code_backend_prelude_beside(&self.config, &self.discovery)
-        });
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         self.ensure_not_cancelled("the dead-code pipeline")?;
         run_dead_code_pipeline_capturing_delta(DeltaPipelineInput {
@@ -759,7 +761,7 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &mut detector.results,
     );
-    if config.production {
+    if config.production() {
         stopped("the test-side import scan")?;
         crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
     }

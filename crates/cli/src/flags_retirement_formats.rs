@@ -12,11 +12,8 @@ use fallow_types::flag_retirement::{
     FlagRetirementReport, FlagSiteRole, RetirementFlag, RetirementFlagKind, RetirementReason,
 };
 
-/// SARIF rule id of a retirement candidate.
-pub const SARIF_RULE_ID: &str = "fallow/flag-retirement-candidate";
-
-/// CodeClimate check name of a retirement reason.
-pub const CODECLIMATE_CHECK_NAME: &str = "fallow/flag-retirement";
+/// Rule ID shared by SARIF and CodeClimate.
+const RULE_ID: &str = "fallow/flag-retirement-candidate";
 
 /// Compact tag of a retirement reason.
 const COMPACT_TAG: &str = "flag-retire";
@@ -84,12 +81,12 @@ pub fn compact_lines(report: &FlagRetirementReport) -> Vec<String> {
 #[must_use]
 pub fn sarif_rule() -> serde_json::Value {
     serde_json::json!({
-        "id": SARIF_RULE_ID,
+        "id": RULE_ID,
         "shortDescription": { "text": "Feature flag is a retirement candidate" },
         "fullDescription": {
             "text": "The evidence shows that the flag can be retired. A person decides; Fallow does not remove code."
         },
-        "helpUri": crate::explain::rule_by_id(SARIF_RULE_ID).map(crate::explain::rule_docs_url),
+        "helpUri": crate::explain::rule_by_id(RULE_ID).map(crate::explain::rule_docs_url),
         "defaultConfiguration": { "level": "note" },
     })
 }
@@ -117,7 +114,7 @@ pub fn sarif_results(
                 let _ = write!(message, " (age {days} days)");
             }
             Some(serde_json::json!({
-                "ruleId": SARIF_RULE_ID,
+                "ruleId": RULE_ID,
                 "level": "note",
                 "message": { "text": message },
                 "locations": [{
@@ -141,7 +138,7 @@ pub fn sarif_results(
 /// hashes the flag identity and the reason, so it does not move when a line
 /// moves.
 #[must_use]
-pub fn codeclimate_issues(report: &FlagRetirementReport) -> Vec<serde_json::Value> {
+pub fn codeclimate_findings(report: &FlagRetirementReport) -> Vec<serde_json::Value> {
     let mut issues = Vec::new();
     for row in candidates(report) {
         for reason in &row.reasons {
@@ -163,7 +160,7 @@ pub fn codeclimate_issues(report: &FlagRetirementReport) -> Vec<serde_json::Valu
             ]);
             issues.push(serde_json::json!({
                 "type": "issue",
-                "check_name": CODECLIMATE_CHECK_NAME,
+                "check_name": RULE_ID,
                 "description": format!(
                     "Feature flag '{}' is a retirement candidate ({}): {detail}",
                     row.flag_name,
@@ -331,7 +328,7 @@ mod tests {
             &mut fallow_output::SarifSourceSnippetCache::default(),
         );
         assert_eq!(results.len(), 2);
-        assert_eq!(results[0]["ruleId"], SARIF_RULE_ID);
+        assert_eq!(results[0]["ruleId"], RULE_ID);
         assert_eq!(results[0]["level"], "note");
         let region = &results[0]["locations"][0]["physicalLocation"]["region"];
         assert_eq!(region["startLine"], 7);
@@ -340,19 +337,19 @@ mod tests {
             results[0]["message"]["text"],
             "Feature flag 'beta' is a retirement candidate: single-read-site, fully-rolled-out (age 120 days)"
         );
-        assert_eq!(sarif_rule()["id"], SARIF_RULE_ID);
+        assert_eq!(sarif_rule()["id"], RULE_ID);
     }
 
     #[test]
     fn codeclimate_fingerprints_do_not_follow_the_line() {
-        let issues = codeclimate_issues(&report());
+        let issues = codeclimate_findings(&report());
         assert_eq!(issues.len(), 3);
-        assert_eq!(issues[0]["check_name"], CODECLIMATE_CHECK_NAME);
+        assert_eq!(issues[0]["check_name"], RULE_ID);
         assert_eq!(issues[0]["severity"], "info");
         let mut moved = report();
         moved.flags[0].evidence[0].line = 40;
-        let moved_issues = codeclimate_issues(&moved);
-        assert_eq!(issues[0]["fingerprint"], moved_issues[0]["fingerprint"]);
+        let moved_findings = codeclimate_findings(&moved);
+        assert_eq!(issues[0]["fingerprint"], moved_findings[0]["fingerprint"]);
         assert_ne!(issues[0]["fingerprint"], issues[1]["fingerprint"]);
     }
 

@@ -18,32 +18,35 @@ A verdict is one of these:
 The line numbers are the entry points at the time of writing. Search for the
 function name when a line moved.
 
-## JSON envelopes in `fallow-api`
+## JSON envelopes
 
-| Site | What it builds | Verdict |
-|---|---|---|
-| `crates/api/src/json_output.rs:231` (`serialize_check_json`), `:343` (`serialize_duplication_json`) | the dead-code and duplication JSON documents | move, one envelope per change; no known need |
-| `crates/api/src/combined_output.rs:82` (`serialize_combined_json`) | the bare-run JSON document | move; no known need |
-| `crates/api/src/runtime_json.rs:38` (`serialize_combined_programmatic_json`), `:156` (`serialize_audit_programmatic_json`) | the JSON of the programmatic runs | move; no known need |
-| `crates/api/src/audit_output.rs:228` (`build_audit_header_json`) | the audit JSON header | move; no known need |
-| `crates/api/src/list_output.rs:43` (`build_list_json_output`) | the `fallow list` JSON | move; no known need |
-| `crates/api/src/grouped_output.rs:78` (`group_analysis_results_with`) | the groups of `--group-by` | move with the envelopes that use it |
+`crates/output/src/wire.rs` owns the report header, section names, finding
+shape, rule counts and root metadata. Apply `into_report` after the analysis
+has attached attribution and converted paths to project-relative paths.
+`read_report` checks the protocol and counts before it gives the saved
+report to the same renderers as a live analysis.
 
-The JSON envelope types are in `fallow-output` already
-(`crates/output/src/root_envelopes.rs`). The functions above fill them, so the
-JSON contract has one schema. A move puts the fill code next to the types.
+`fallow-output` builds the check, duplication, combined, audit and list
+documents and their groups. The adapters in `crates/engine/src/programmatic/runtime_json.rs`
+supply engine data, such as clone fingerprints and the audit base snapshot.
+Keep those dependencies in the API. CLI, MCP and Node consumers use the
+same projection at the JSON boundary.
 
-## Text and CodeClimate formats in `fallow-api`
+## Text and CodeClimate formats
 
-| Site | What it builds | Verdict |
-|---|---|---|
-| `crates/api/src/markdown_output.rs:1088` (`build_grouped_markdown`), `:1329`, `:1540`, `:1605` | Markdown | move after the JSON envelopes; no known need |
-| `crates/api/src/compact_output.rs:205` (`build_compact_lines`), `:745`, `:758`, `:803` | the compact lines | move after the JSON envelopes; no known need |
-| `crates/api/src/dead_code_codeclimate.rs:1459` (`build_codeclimate`) and its `dead_code_codeclimate_*.rs` parts | dead-code CodeClimate | move after the JSON envelopes; no known need |
-| `crates/api/src/health_codeclimate.rs:213` (`build_health_codeclimate`) | health CodeClimate | move after the JSON envelopes; no known need |
-| `crates/api/src/dupes_output.rs:448` (`build_duplication_codeclimate`) | duplication CodeClimate | move after the JSON envelopes; no known need |
+`fallow-output` builds Markdown, compact text and CodeClimate reports.
+`crates/engine/src/clone_metadata.rs` supplies fingerprints and names for
+duplication reports. The formatters take this information through the
+`CloneMetadata` trait in `crates/output/src/duplication_output.rs`.
 
 ## Saved-envelope renderers of `fallow report --from`
+
+`crates/output/src/wire.rs` sets `summary.total_findings` to the sum of
+`summary.by_rule`. The combined and audit roots sum the section counts.
+`--changed-files` reads a JSON array of paths relative to the project root,
+applies the engine scope and records it in `_meta.scope`. The CLI rebuilds
+the counts and keeps the exit code of the analysis. It renders a saved
+`fix` report with the same summary renderer as a live preview.
 
 | Site | What it builds | Verdict |
 |---|---|---|
@@ -62,13 +65,10 @@ analysis result, and only the CLI has that input.
 | `crates/cli/src/report/gate_outcome_text.rs` (`summary_line`, `gate_rows`, `exit_reason_line`) | the CLI gate lines from `gate_outcomes` | sentences stay in the CLI; facts from `verdict_facts` |
 | `crates/cli/src/report/request_outcome_text.rs` (`summary_line`) | the CLI request lines from `request_outcomes` | sentences stay in the CLI; facts from `verdict_facts` |
 | `crates/cli/src/report/baseline_advisory_text.rs` (`advisory_line`) | the stale baseline advisory from `baseline_staleness` | sentences stay in the CLI; facts from `verdict_facts` |
-| `crates/mcp/src/tools/gate_verdicts.rs` (`annotate_gate_verdicts`) | the verdicts of a CLI-backed MCP tool | sentences stay in the MCP server; facts from `verdict_facts` |
+| `crates/mcp/src/tools/mod.rs` | The CLI report in `structuredContent` | Read `exit_code` and `gate_outcomes` directly. |
 
-The CLI and the MCP server write different sentences on purpose. For example,
-the CLI baseline advisory uses Markdown and a remedy without a channel, and
-the MCP sentence names the `save_baseline` parameter. So each surface keeps
-its sentences. The facts under the sentences must agree, so both surfaces read
-them from `fallow-output`:
+The MCP server keeps the CLI verdict fields. The CLI uses `fallow-output`
+to format each verdict.
 
 - A gate number shows two decimals at most, and a whole number shows no
   fraction. The mutation score shows one decimal, rounded down. An observed
@@ -86,7 +86,6 @@ them from `fallow-output`:
 
 | Site | What it builds | Verdict |
 |---|---|---|
-| `crates/mcp/src/tools/mod.rs:1173` (`ensure_top_level_warnings`) | the root `warnings` member of an MCP tool result | stays MCP-owned |
 | `crates/cli/src/report/json.rs:143` (`check_output_meta`) | the `_meta` member of the CLI JSON | stays; it picks a builder of `fallow-output` (`check_meta`, `architecture_meta`), and the programmatic JSON has `_meta` too |
 | `crates/lsp/src/diagnostics/unused.rs`, `structural.rs`, `quality.rs` and the other files in `crates/lsp/src/diagnostics/` | the message text of each editor diagnostic | a shared message source later; no known need |
-| `action/scripts/analyze.sh:669` (`BASELINE_STALENESS_JQ`) | the baseline advisory of the GitHub Action, read with `jq` | out of scope: the Action reads the envelope with shell tools |
+| `action/scripts/analyze.sh` | the baseline advisory of the GitHub Action, read with `jq` | out of scope: the Action reads the envelope with shell tools |

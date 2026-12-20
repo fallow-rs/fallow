@@ -4,12 +4,13 @@ expression: redact_version(&json_str)
 ---
 {
   "kind": "dead-code",
-  "schema_version": 13,
+  "protocol_version": 1,
+  "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 0,
-  "total_issues": 2,
+  "total_findings": 2,
   "summary": {
-    "total_issues": 2,
+    "total_findings": 2,
     "unused_files": 0,
     "unused_exports": 0,
     "unused_types": 0,
@@ -58,35 +59,22 @@ expression: redact_version(&json_str)
     "mixed_client_server_barrels": 0,
     "misplaced_directives": 0,
     "route_collisions": 0,
-    "dynamic_segment_name_conflicts": 0
+    "dynamic_segment_name_conflicts": 0,
+    "by_rule": {
+      "re-export-cycle": 2
+    }
   },
-  "unused_files": [],
-  "unused_exports": [],
-  "unused_types": [],
-  "private_type_leaks": [],
-  "deprecated_exports_in_use": [],
-  "unused_dependencies": [],
-  "unused_dev_dependencies": [],
-  "unused_optional_dependencies": [],
-  "unused_enum_members": [],
-  "unused_class_members": [],
-  "unresolved_imports": [],
-  "unlisted_dependencies": [],
-  "unlisted_binaries": [],
-  "duplicate_exports": [],
-  "type_only_dependencies": [],
-  "test_only_dependencies": [],
-  "dev_dependencies_in_production": [],
-  "circular_dependencies": [],
-  "re_export_cycles": [
+  "exit_code": 0,
+  "findings": [
     {
-      "files": [
-        "src/api/index.ts",
-        "src/api/internal/index.ts"
-      ],
-      "kind": "multi-node",
-      "line": 1,
-      "col": 0,
+      "rule": "re-export-cycle",
+      "finding_id": "f1:re-export-cycle:a78ad50b68e3a3e5",
+      "severity": "warn",
+      "location": {
+        "path": "src/api/index.ts",
+        "line": 1,
+        "col": 0
+      },
       "actions": [
         {
           "type": "refactor-re-export-cycle",
@@ -100,15 +88,26 @@ expression: redact_version(&json_str)
           "description": "Suppress with a file-level comment at the top of this file. One suppression on any member breaks the cycle for every member (see the sibling `files` array).",
           "comment": "// fallow-ignore-file re-export-cycle"
         }
-      ]
+      ],
+      "details": {
+        "files": [
+          "src/api/index.ts",
+          "src/api/internal/index.ts"
+        ],
+        "kind": "multi-node",
+        "line": 1,
+        "col": 0
+      }
     },
     {
-      "files": [
-        "src/utils/index.ts"
-      ],
-      "kind": "self-loop",
-      "line": 3,
-      "col": 0,
+      "rule": "re-export-cycle",
+      "finding_id": "f1:re-export-cycle:3f89f9e8eacb245c",
+      "severity": "warn",
+      "location": {
+        "path": "src/utils/index.ts",
+        "line": 3,
+        "col": 0
+      },
       "actions": [
         {
           "type": "refactor-re-export-cycle",
@@ -122,23 +121,19 @@ expression: redact_version(&json_str)
           "description": "Suppress with a file-level comment at the top of this file. The cycle is a self-loop, so the suppression covers the entire finding.",
           "comment": "// fallow-ignore-file re-export-cycle"
         }
-      ]
+      ],
+      "details": {
+        "files": [
+          "src/utils/index.ts"
+        ],
+        "kind": "self-loop",
+        "line": 3,
+        "col": 0
+      }
     }
   ],
-  "package_cycles": [],
-  "boundary_violations": [],
-  "boundary_coverage_violations": [],
-  "boundary_call_violations": [],
-  "policy_violations": [],
-  "stale_suppressions": [],
-  "unused_catalog_entries": [],
-  "empty_catalog_groups": [],
-  "unresolved_catalog_references": [],
-  "unused_dependency_overrides": [],
-  "misconfigured_dependency_overrides": [],
-  "invalid_client_exports": [],
-  "mixed_client_server_barrels": [],
-  "misplaced_directives": [],
-  "route_collisions": [],
-  "dynamic_segment_name_conflicts": []
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  }
 }

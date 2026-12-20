@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use fallow_types::results::{AnalysisResults, SecurityFinding};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::duplicates::{self, DuplicationReport};
+use crate::duplication::{self, DuplicationReport};
 use crate::result_scope::{
     Anchor, ComponentRule, OwnerRule, ProjectFinding, ResultScope, SiteRule,
 };
 
-pub use crate::git_env::{
+pub use crate::git_process::{
     AMBIENT_GIT_ENV_VARS, clear_ambient_git_env, git_command as git_command_in,
 };
 
@@ -281,7 +281,7 @@ pub fn resolve_git_common_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> 
 /// Returns the reason when git is missing, `cwd` is not in a repository, or
 /// git prints anything other than one path.
 pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
-    let mut command = crate::git_env::git_command_with_repository_hooks(cwd);
+    let mut command = crate::git_process::git_command_with_repository_hooks(cwd);
     command.args(["rev-parse", "--git-path", "hooks"]);
     let output =
         spawn_output(&mut command).map_err(|e| ChangedFilesError::GitMissing(e.to_string()))?;
@@ -599,7 +599,7 @@ pub fn try_get_renamed_files(
 /// # Errors
 ///
 /// Returns an error when git cannot resolve the ref or repository state.
-pub fn try_get_renamed_files_from_commit(
+pub(crate) fn try_get_renamed_files_from_commit(
     root: &Path,
     git_ref: &str,
 ) -> Result<Vec<RenamedFile>, ChangedFilesError> {
@@ -1138,7 +1138,7 @@ pub(crate) fn filter_duplication_by_path_scope(
     scope: &impl ChangedPathScope,
     root: &Path,
 ) {
-    report.clone_groups.retain(|group| {
+    report.retain_groups(|group| {
         group
             .instances
             .iter()
@@ -1150,7 +1150,7 @@ pub(crate) fn filter_duplication_by_path_scope(
     report
         .stale_suppressions
         .retain(|finding| scope.contains(&finding.path));
-    duplicates::refresh_scoped_report(report, root);
+    duplication::refresh_scoped_report(report, root);
 }
 
 #[cfg(test)]
@@ -1161,7 +1161,7 @@ mod rename_tests;
 mod tests {
     use super::*;
     use fallow_types::{
-        duplicates::{CloneGroup, CloneInstance, DuplicationStats},
+        duplication::{CloneGroup, CloneInstance, DuplicationStats},
         output_dead_code::{
             EmptyCatalogGroupFinding, UnusedDependencyFinding, UnusedExportFinding,
             UnusedFileFinding,
@@ -1760,7 +1760,7 @@ mod tests {
                     token_count: 20,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplicates::CloneLocation::Source,
+                    ..Default::default()
                 },
                 CloneGroup {
                     instances: vec![
@@ -1788,9 +1788,10 @@ mod tests {
                     token_count: 20,
                     line_count: 5,
                     similarity: None,
-                    location: fallow_types::duplicates::CloneLocation::Source,
+                    ..Default::default()
                 },
             ],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -1845,13 +1846,14 @@ mod tests {
             token_count: line_count * 10,
             line_count,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
         let mut report = DuplicationReport {
             clone_groups: vec![
                 group(["/repo/y.ts", "/repo/z.ts"], 46),
                 group(["/repo/a.ts", "/repo/b.ts"], 7),
             ],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

@@ -18,14 +18,14 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, run_fallow_raw};
 
 const CONFIG: &str = r#"{
   "rules": {
-    "unused-catalog-entries": "error",
-    "unused-dependencies": "off",
-    "unresolved-imports": "off",
-    "unlisted-dependencies": "off"
+    "unused-catalog-entry": "error",
+    "unused-dependency": "off",
+    "unresolved-import": "off",
+    "unlisted-dependency": "off"
   }
 }"#;
 
@@ -114,7 +114,7 @@ fn audit_with(dir: &Path, extra: &[&str]) -> Audit {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let entries = json["dead_code"]["unused_catalog_entries"]
         .as_array()
         .map(|items| {

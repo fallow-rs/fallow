@@ -55,8 +55,8 @@ export const surfaceDifferential = {
       test: testOnly("traces_agree_with_the_report_on_every_surface"),
     },
     {
-      // Before 63672da47 (#3390), `audit`, `dupes --changed-since` and
-      // `dupes --baseline` ordered clone families by duplicated lines.
+      // Before 63672da47 (#3390), `audit`, `duplication --changed-since` and
+      // `duplication --baseline` ordered clone families by duplicated lines.
       commit: "63672da47",
       scope: "the clone family check",
       reason: "the other checks do not test this fix",

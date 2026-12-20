@@ -67,8 +67,8 @@ pub struct RenderFanInComponent {
 
 /// Per-kind hook counts for a React component, summarized from `hook_uses`.
 /// DESCRIPTIVE editor context (the LSP code-lens hook breakdown), never a
-/// finding, severity, or `total_issues` input. `custom` collects every
-/// `use*`-named call that is not a built-in React hook.
+/// finding, severity, or `total_findings` input. `custom` collects every
+/// `use*`-named call that is not one of the four built-ins.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReactHookSummary {
     /// `useState(...)` and `useReducer(...)` call count.
@@ -134,8 +134,8 @@ pub struct ReactPropIntel {
 
 /// Per-component render + prop + hook intelligence for one React component.
 /// DESCRIPTIVE ambient editor context surfaced by the LSP (a component summary
-/// code lens plus per-prop hovers), NOT a finding, IssueKind, severity, or
-/// `total_issues` input. Carried in-process on the `#[serde(skip)]`
+/// code lens plus per-prop hovers), NOT a finding, Rule, severity, or
+/// `total_findings` input. Carried in-process on the `#[serde(skip)]`
 /// `AnalysisResults::react_component_intel` field (like
 /// [`RenderFanInMetric`]); never serialized, so bare `fallow` / `audit` and the
 /// JSON / schema surface are untouched.

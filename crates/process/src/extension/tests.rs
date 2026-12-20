@@ -1,8 +1,13 @@
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
+use ed25519_dalek::{Signer as _, SigningKey};
+
 use super::{
-    ExtensionManifest, ExtensionTrustError as TrustError, ManifestSignatureVerifier, discover,
+    Ed25519Verifier, ExtensionManifest, ExtensionTrustError as TrustError,
+    ManifestSignatureVerifier, discover,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -16,6 +21,8 @@ impl Signed {
     fn install(&mut self, root: &Path, manifest: &ExtensionManifest) -> TestResult {
         self.0.push(manifest.canonical_payload()?);
         fs::write(root.join(MANIFEST), serde_json::to_vec_pretty(manifest)?)?;
+        #[cfg(unix)]
+        fs::set_permissions(root.join(MANIFEST), fs::Permissions::from_mode(0o600))?;
         Ok(())
     }
 }
@@ -33,16 +40,18 @@ impl ManifestSignatureVerifier for Signed {
 fn executable(path: &Path) -> std::io::Result<()> {
     fs::write(path, b"abc")?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 
 fn install(root: &Path) -> std::io::Result<ExtensionManifest> {
     executable(&root.join("host.exe"))?;
     fs::create_dir(root.join("bin"))?;
+    #[cfg(unix)]
+    {
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        fs::set_permissions(root.join("bin"), fs::Permissions::from_mode(0o700))?;
+    }
     executable(&root.join("bin/tool.exe"))?;
     Ok(ExtensionManifest {
         schema_version: 1,
@@ -53,6 +62,50 @@ fn install(root: &Path) -> std::io::Result<ExtensionManifest> {
         protocol_version: 1,
         signature: "fixture".into(),
     })
+}
+
+#[test]
+fn ed25519_binds_the_manifest_to_the_trusted_key() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut manifest = install(dir.path())?;
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let verifier = Ed25519Verifier::new(key.verifying_key().to_bytes());
+    manifest.signature = format!("{:x}", key.sign(&manifest.canonical_payload()?));
+    manifest.verify(&verifier)?;
+
+    let other = SigningKey::from_bytes(&[9; 32]);
+    let wrong_key = Ed25519Verifier::new(other.verifying_key().to_bytes());
+    assert!(matches!(
+        manifest.verify(&wrong_key),
+        Err(TrustError::InvalidSignature)
+    ));
+    manifest.reserved_commands.push("publish".into());
+    assert!(matches!(
+        manifest.verify(&verifier),
+        Err(TrustError::InvalidSignature)
+    ));
+    Ok(())
+}
+
+#[test]
+fn ed25519_requires_128_lowercase_hex_digits() -> TestResult {
+    let key = SigningKey::from_bytes(&[7; 32]);
+    let verifier = Ed25519Verifier::new(key.verifying_key().to_bytes());
+    let payload = b"manifest";
+    let signature = format!("{:x}", key.sign(payload));
+    verifier.verify(payload, &signature)?;
+    for invalid in [
+        signature.to_ascii_uppercase(),
+        signature[..126].to_owned(),
+        format!("{signature}00"),
+        format!("g{}", &signature[1..]),
+    ] {
+        assert!(matches!(
+            verifier.verify(payload, &invalid),
+            Err(TrustError::InvalidSignature)
+        ));
+    }
+    Ok(())
 }
 
 #[test]
@@ -198,7 +251,7 @@ fn discovery_orders_roots_and_rejects_duplicate_names_or_commands() -> TestResul
 #[cfg(unix)]
 #[test]
 fn unsafe_links_and_permissions_fail_before_execution() -> TestResult {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let host = root.join("host.exe");

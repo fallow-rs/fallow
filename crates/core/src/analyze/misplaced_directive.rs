@@ -33,7 +33,7 @@ use fallow_types::extract::{MisplacedDirectiveSite, ModuleInfo};
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::MisplacedDirective;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
 
@@ -55,7 +55,7 @@ const USE_SERVER: &str = "use server";
 /// [`ModuleInfo::misplaced_directives`](fallow_types::extract::ModuleInfo) is
 /// resolved to a `(line, col)` via [`byte_offset_to_line_col`] and emitted as a
 /// [`MisplacedDirective`] anchored at the offending statement. Suppression is
-/// routed through [`SuppressionContext`] with [`IssueKind::MisplacedDirective`]
+/// routed through [`SuppressionContext`] with [`Rule::MisplacedDirective`]
 /// so a `// fallow-ignore-next-line misplaced-directive` comment works and is
 /// recorded as consumed.
 #[must_use]
@@ -110,7 +110,7 @@ fn append_misplaced_directives_for_module(
     for site in module.misplaced_directives() {
         let (line, col) =
             byte_offset_to_line_col(line_offsets_by_file, module.file_id, site.span_start);
-        if suppressions.is_suppressed(module.file_id, line, IssueKind::MisplacedDirective) {
+        if suppressions.is_suppressed(module.file_id, line, Rule::MisplacedDirective) {
             continue;
         }
         findings.push(build_misplaced_directive(path, site, line, col));

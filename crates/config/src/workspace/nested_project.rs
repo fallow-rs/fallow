@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     DeclaredPattern, ManifestCache, WorkspaceDiagnostic, WorkspaceDiagnosticKind, WorkspaceInfo,
-    collect_declared_patterns, expand_patterns_to_workspaces, missing_dir_patterns,
+    WorkspaceScan, collect_declared_patterns, expand_patterns_to_workspaces, missing_dir_patterns,
     pnpm_workspace_packages, register_matched_workspace,
     undeclared::{is_ignored_scan_dir, is_undeclared_scan_skip_dir},
 };
@@ -104,18 +104,11 @@ pub fn is_independent_pnpm_project(root: &Path, ws_root: &Path) -> bool {
     !ManifestPatternMatcher::load(root).declares(root, ws_root)
 }
 
-/// Borrowed inputs of the nested-project scan.
-pub(super) struct NestedProjectScan<'a> {
-    pub(super) root: &'a Path,
-    pub(super) canonical_root: &'a Path,
-    pub(super) ignore_patterns: &'a crate::IgnorePatternSet,
-}
-
 /// Directories up to two levels below the root that are independent
 /// projects, in sorted order. The scan skips the same directories as the
 /// undeclared-workspace scan, skips directories that `ignore_patterns`
 /// excludes, and does not look inside a project it found.
-fn nested_project_roots(scan: &NestedProjectScan<'_>) -> Vec<PathBuf> {
+fn nested_project_roots(scan: &WorkspaceScan<'_>) -> Vec<PathBuf> {
     let matcher = ManifestPatternMatcher::load(scan.root);
     let is_candidate = |dir: &Path| {
         is_nested_project(dir)
@@ -165,7 +158,7 @@ fn scan_dirs(parent: &Path) -> Vec<PathBuf> {
 /// keeps that registration and gets no diagnostic. The members of such a
 /// project are registered all the same.
 pub(super) fn collect_nested_project_workspaces(
-    scan: &NestedProjectScan<'_>,
+    scan: &WorkspaceScan<'_>,
     workspaces: &mut Vec<(WorkspaceInfo, Vec<String>)>,
     diagnostics: &mut Vec<WorkspaceDiagnostic>,
     manifest_cache: &mut ManifestCache,
@@ -209,10 +202,8 @@ pub(super) fn collect_nested_project_workspaces(
         }));
         let patterns = nested_member_patterns(scan.root, &dir, &declared);
         workspaces.extend(expand_patterns_to_workspaces(
-            scan.root,
+            scan,
             &patterns,
-            scan.canonical_root,
-            scan.ignore_patterns,
             diagnostics,
             manifest_cache,
         ));

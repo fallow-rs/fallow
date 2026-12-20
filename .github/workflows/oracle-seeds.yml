@@ -12,7 +12,7 @@ name: Oracle Seeds
 # steps of the failing sequence. Add that sequence to REGRESSIONS in the
 # sequences.rs file of the cache model when you fix the cause: in
 # crates/engine/tests/integration/cache_model for the analysis caches, and in
-# crates/api/src/mutation/cache_model for the mutation result cache. A
+# crates/mutation-runner/src/mutation/cache_model for the mutation result cache. A
 # permutation oracle failure prints the template, the project seed and the
 # permutation seed: add that pair as a fixed test in
 # crates/cli/tests/integration/permutation/oracle.rs when you fix the cause.
@@ -20,7 +20,7 @@ name: Oracle Seeds
 # the unicode_span_oracle module that failed.
 # A reach selection differential failure prints the smallest generated
 # project that still differs. File an issue with it, and add the project to
-# REGRESSIONS in crates/api/src/mutation/cache_model/reach_differential.rs
+# REGRESSIONS in crates/mutation-runner/src/mutation/cache_model/reach_differential.rs
 # when you fix the rule.
 # The platform oracle in crates/cli/tests/integration/platform prints the
 # project seed and the line-ending form of a failing project.
@@ -226,7 +226,7 @@ jobs:
         run: node --test tools/mutation-runner/test/bun*.test.mjs
 
       - name: Build the mutation result cache model tests
-        run: cargo test --locked -p fallow-api --lib --no-run
+        run: cargo test --locked -p fallow-mutation-runner --lib --no-run
 
       - name: Run the wide seed range
         shell: bash
@@ -254,7 +254,7 @@ jobs:
           export FALLOW_MUTATION_CACHE_MODEL_SEED_START="$start"
           echo "Seed numbers $start to $(( start + count - 1 ))"
           status=0
-          cargo test --locked -p fallow-api --lib mutation::cache_model::sequences::seed_sweep_matches_cache_free_runs \
+          cargo test --locked -p fallow-mutation-runner --lib mutation::cache_model::sequences::seed_sweep_matches_cache_free_runs \
             -- --ignored --exact 2>&1 | tee seeds.log || status=$?
           {
             echo "## Mutation result cache model wide seed range"
@@ -302,7 +302,7 @@ jobs:
           export FALLOW_MUTATION_REACH_MODEL_SEED_START="$start"
           echo "Seed numbers $start to $(( start + count - 1 ))"
           status=0
-          cargo test --locked -p fallow-api --lib mutation::cache_model::reach_differential::reach_seed_sweep \
+          cargo test --locked -p fallow-mutation-runner --lib mutation::cache_model::reach_differential::reach_seed_sweep \
             -- --ignored --exact 2>&1 | tee reach-seeds.log || status=$?
           {
             echo "## Reach selection differential wide seed range"
@@ -418,6 +418,7 @@ jobs:
       # The test binary first, then the binaries that it runs.
       - name: Build the surface differential tests
         run: |
+          npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
           cargo test --locked -p fallow-mcp --test integration surface_differential --no-run
           cargo build --locked -p fallow-cli -p fallow-lsp
 

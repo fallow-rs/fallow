@@ -7,10 +7,10 @@
     "benchmarks/knip6/**",
     "reference/knip/**",
     "fuzz/corpus/**",
-    "crates/cli/viz-assets/**",
-    "crates/api/rule-examples/**",
-    "crates/api/src/mutation/companion/**",
-    "crates/api/src/mutation/cache_model/runner-trace/**",
+    "crates/viz/assets/**",
+    "crates/output/rule-examples/**",
+    "crates/mutation-runner/src/mutation/companion/**",
+    "crates/mutation-runner/src/mutation/cache_model/runner-trace/**",
     "tools/mutation-runner/test/fixtures/**",
     "assets/demo-project/**",
     "tests/benchmark-corpus/**",
@@ -47,7 +47,7 @@
       "scripts/styling-corpus-smoke.mjs"
     ]
   },
-  "duplicates": {
+  "duplication": {
     "ignore": [
       "npm/fallow/scripts/**",
       "editors/vscode/src/generated/output-contract.d.ts",

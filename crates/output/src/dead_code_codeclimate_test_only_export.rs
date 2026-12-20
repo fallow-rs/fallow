@@ -1,9 +1,9 @@
-//! CodeClimate issues for test-only exports.
+//! CodeClimate findings for test-only exports.
 
 use super::*;
 
-pub(super) fn push_test_only_export_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+pub(super) fn push_test_only_export_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     exports: &[fallow_types::output_dead_code::TestOnlyExportFinding],
     root: &Path,
     severity: Severity,
@@ -23,11 +23,11 @@ pub(super) fn push_test_only_export_issues(
         } else {
             &parts[..3]
         });
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/test-only-export",
                 description: &export.message(),
                 severity: level,

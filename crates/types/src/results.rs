@@ -1,5 +1,6 @@
-//! Analysis result types for all issue categories.
+//! Analysis result types for all finding categories.
 
+use crate::sort_rows;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,8 @@ use crate::extract::{
     SkippedSecurityCalleeReason,
 };
 use crate::output::{
-    FixAction, FixActionType, IssueAction, SuppressLineAction, SuppressLineKind, SuppressLineScope,
+    FindingAction, FixAction, FixActionType, SuppressLineAction, SuppressLineKind,
+    SuppressLineScope,
 };
 use crate::output_dead_code::{
     BoundaryCallViolationFinding, BoundaryCoverageViolationFinding, BoundaryViolationFinding,
@@ -109,21 +111,21 @@ pub use component_intel::*;
 /// use std::path::PathBuf;
 ///
 /// let mut results = AnalysisResults::default();
-/// assert_eq!(results.total_issues(), 0);
-/// assert!(!results.has_issues());
+/// assert_eq!(results.total_findings(), 0);
+/// assert!(!results.has_findings());
 ///
 /// results
 ///     .unused_files
 ///     .push(UnusedFileFinding::with_actions(UnusedFile {
 ///         path: PathBuf::from("src/dead.ts"),
 ///     }));
-/// assert_eq!(results.total_issues(), 1);
-/// assert!(results.has_issues());
+/// assert_eq!(results.total_findings(), 1);
+/// assert!(results.has_findings());
 /// ```
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AnalysisResults {
-    /// Optional architecture inventory, excluded from issue totals and gates.
+    /// Optional architecture inventory, excluded from finding totals and gates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_state: Option<crate::shared_state::SharedStateInventory>,
     /// Files not reachable from any entry point. Wrapped in
@@ -144,8 +146,7 @@ pub struct AnalysisResults {
     /// typed `actions` array natively.
     pub private_type_leaks: Vec<PrivateTypeLeakFinding>,
     /// Exports marked `@deprecated` that still have at least one consumer in
-    /// a reachable file. Wrapped in [`DeprecatedExportInUseFinding`]. Opt-in: the
-    /// `deprecated-exports-in-use` rule defaults to `off`.
+    /// a reachable file. Wrapped in [`DeprecatedExportInUseFinding`].
     #[serde(default)]
     pub deprecated_exports_in_use: Vec<DeprecatedExportInUseFinding>,
     /// Dependencies listed in package.json but never imported. Wrapped in
@@ -281,7 +282,7 @@ pub struct AnalysisResults {
     /// its effective per-rule severity.
     #[serde(default)]
     pub policy_violations: Vec<PolicyViolationFinding>,
-    /// Suppression comments or JSDoc tags that no longer match any issue.
+    /// Suppression comments or JSDoc tags that no longer match any finding.
     #[serde(default)]
     pub stale_suppressions: Vec<StaleSuppression>,
     /// Entries in package manager catalog sections not referenced by any
@@ -472,15 +473,20 @@ pub struct AnalysisResults {
     /// keeps its JSON.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cascade_hidden: usize,
+    /// Placement findings in scope before baselines and finding ID selection.
+    /// Present when the run selects unused dependencies without misplaced dependencies.
+    /// Use `--only-rules unused-deps,misplaced-deps` for the v3 selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misplaced_dependencies_hidden: Option<usize>,
     /// In-process state of the unused-file cascade filter: the unused-file
     /// candidates of the detector and the findings that the filter removed.
     /// Skipped in machine output; [`Self::cascade_hidden`] is the public count.
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub cascade: CascadeState,
-    /// Number of suppression entries that matched an issue during analysis.
+    /// Number of suppression entries that matched a finding during analysis.
     /// Human output uses this for the suppression footer; it is skipped in
-    /// machine output to avoid changing the public JSON issue contract.
+    /// machine output to avoid changing the public JSON finding contract.
     #[serde(skip)]
     pub suppression_count: usize,
     /// Number of component props exempted from `unused-component-props` this run
@@ -492,19 +498,19 @@ pub struct AnalysisResults {
     pub unused_component_props_exempted: usize,
     /// Suppression comments present in analyzed files this run (every present
     /// marker, all kinds, not only consumed ones). Internal: read in-process by
-    /// `fallow impact` to distinguish a genuinely resolved finding from one
+    /// `fallow project impact` to distinguish a genuinely resolved finding from one
     /// silenced by a `fallow-ignore`. Skipped during serialization, like
     /// [`Self::suppression_count`], so the public JSON output contract is
     /// unchanged.
     #[serde(skip)]
     pub active_suppressions: Vec<ActiveSuppression>,
-    /// Detected feature flag patterns. Advisory output, not included in issue counts.
+    /// Detected feature flag patterns. Advisory output, not included in finding counts.
     /// Skipped during default serialization: injected separately in JSON output when enabled.
     #[serde(skip)]
     pub feature_flags: Vec<FeatureFlag>,
     /// Security candidates to verify, not verified vulnerabilities. Set only when a `security_*`
     /// rule is on (`fallow security` turns them on). Skipped in serialization and not counted in
-    /// `total_issues`, so bare `fallow` never shows them; `fallow security` has its own envelope.
+    /// `total_findings`, so bare `fallow` never shows them; `fallow security` has its own envelope.
     #[serde(skip)]
     pub security_findings: Vec<SecurityFinding>,
     /// Inline-suppressed security candidates. The stable id ordinals count them; then cleared.
@@ -530,7 +536,7 @@ pub struct AnalysisResults {
     #[serde(skip)]
     pub security_unresolved_callee_diagnostics: Vec<SecurityUnresolvedCalleeDiagnostic>,
     /// Usage counts for all exports across the project. Used by the LSP for Code Lens.
-    /// Not included in issue counts -- this is metadata, not an issue type.
+    /// Not included in finding counts -- this is metadata, not a rule.
     /// Skipped during serialization: this is internal LSP data, not part of the JSON output schema.
     #[serde(skip)]
     pub export_usages: Vec<ExportUsage>,
@@ -550,7 +556,7 @@ pub struct AnalysisResults {
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub analysis_dependency_credits: Vec<(String, crate::trace::ToolingCredit)>,
     /// Summary of detected entry points, grouped by discovery source.
-    /// Not included in issue counts -- this is informational metadata.
+    /// Not included in finding counts -- this is informational metadata.
     /// Skipped during serialization: rendered separately in JSON output.
     #[serde(skip)]
     pub entry_point_summary: Option<EntryPointSummary>,
@@ -607,7 +613,7 @@ pub struct CascadeState {
     /// Unused files whose finding an inline `fallow-ignore-file unused-file`
     /// comment suppressed. The cascade filter treats them as reported, so a
     /// suppression comment never makes a hidden finding visible again. An
-    /// issue-type selection without unused files clears this list.
+    /// rule selection without unused files clears this list.
     pub suppressed_unused_files: Vec<PathBuf>,
     /// The findings that the filter removed from the report.
     pub hidden: CascadeHiddenFindings,
@@ -742,6 +748,7 @@ struct AnalysisResultsFrameworkMergeParts {
 struct AnalysisResultsMetadataMergeParts {
     shared_state: Option<crate::shared_state::SharedStateInventory>,
     cascade_hidden: usize,
+    misplaced_dependencies_hidden: Option<usize>,
     cascade: CascadeState,
     suppression_count: usize,
     unused_component_props_exempted: usize,
@@ -766,7 +773,7 @@ struct AnalysisResultsMetadataMergeParts {
 }
 
 macro_rules! counted_analysis_result_fields {
-    ($callback:ident $(, $arg:expr)? ) => {
+    ($callback:ident $(, $arg:tt)? ) => {
         $callback! {
             $($arg,)?
             unused_files => "unused_files",
@@ -972,7 +979,7 @@ impl FindingIgnorePolicy for PropDrillingChainFinding {
 /// Source-owned health families hidden by `ignoreFindings`.
 ///
 /// These live outside the unconditional counted table: only explicit error
-/// findings contribute to `total_issues`; warnings remain advisory.
+/// findings contribute to `total_findings`; warnings remain advisory.
 macro_rules! uncounted_source_owned_result_fields {
     ($callback:ident $(, $arg:expr)? ) => {
         $callback! {
@@ -1009,11 +1016,22 @@ macro_rules! counted_result_field_sum {
 #[path = "results_key_findings.rs"]
 mod result_key_findings;
 
-/// Serialized `AnalysisResults` arrays that contribute to [`AnalysisResults::total_issues`].
-pub const TOTAL_ISSUE_RESULT_KEYS: &[&str] =
+/// Serialized `AnalysisResults` arrays that contribute to [`AnalysisResults::total_findings`].
+pub const TOTAL_FINDING_RESULT_KEYS: &[&str] =
     counted_analysis_result_fields!(counted_result_key_slice);
 
 impl AnalysisResults {
+    /// Keep the findings of a standalone dead-code report.
+    pub fn exclude_architecture(&mut self) {
+        self.circular_dependencies.clear();
+        self.re_export_cycles.clear();
+        self.package_cycles.clear();
+        self.boundary_violations.clear();
+        self.boundary_coverage_violations.clear();
+        self.boundary_call_violations.clear();
+        self.policy_violations.clear();
+    }
+
     /// Remove the export, member and namespace-escape findings whose file
     /// `covered` selects.
     ///
@@ -1094,10 +1112,10 @@ impl AnalysisResults {
         );
     }
 
-    /// Total number of issues found.
+    /// Total number of findings found.
     ///
-    /// Sums across all issue categories (unused files, exports, types,
-    /// dependencies, members, unresolved imports, unlisted deps, duplicates,
+    /// Sums across all finding categories (unused files, exports, types,
+    /// dependencies, members, unresolved imports, unlisted deps, duplication,
     /// type-only deps, circular deps, and boundary violations).
     ///
     /// # Examples
@@ -1122,20 +1140,20 @@ impl AnalysisResults {
     ///         col: 0,
     ///         specifier_col: 0,
     ///     }));
-    /// assert_eq!(results.total_issues(), 2);
+    /// assert_eq!(results.total_findings(), 2);
     /// ```
     #[must_use]
-    pub const fn total_issues(&self) -> usize {
+    pub const fn total_findings(&self) -> usize {
         counted_analysis_result_fields!(counted_result_field_sum, self)
             + self.enforced_prop_drilling_count()
             + self.enforced_thin_wrapper_count()
             + self.enforced_duplicate_prop_shape_count()
     }
 
-    /// Whether any issues were found.
+    /// Whether any findings were found.
     #[must_use]
-    pub const fn has_issues(&self) -> bool {
-        self.total_issues() > 0
+    pub const fn has_findings(&self) -> bool {
+        self.total_findings() > 0
     }
 
     /// Merge `other` into `self`, taking the union of every field.
@@ -1260,646 +1278,11 @@ impl AnalysisResults {
         self.duplicate_prop_shapes
             .extend(parts.duplicate_prop_shapes);
     }
-
-    /// Sort all result arrays for deterministic output ordering.
-    ///
-    /// Parallel collection (rayon, `FxHashMap` iteration) does not guarantee
-    /// insertion order, so the same project can produce different orderings
-    /// across runs. This method canonicalises every result list by sorting on
-    /// (path, line, col, name) so that JSON/SARIF/human output is stable.
-    pub fn sort(&mut self) {
-        self.semantic_framework_contracts.sort();
-        self.sort_core_findings();
-        self.sort_dependency_findings();
-        self.sort_graph_findings();
-        self.sort_catalog_findings();
-        self.sort_metadata_findings();
-        self.sort_export_usages();
-    }
-
-    fn sort_core_findings(&mut self) {
-        self.sort_core_declaration_findings();
-        self.sort_core_member_findings();
-        self.sort_core_framework_findings();
-        self.sort_core_route_and_load_findings();
-    }
-
-    fn sort_core_declaration_findings(&mut self) {
-        self.unused_files
-            .sort_by(|a, b| a.file.path.cmp(&b.file.path));
-
-        self.unused_exports.sort_by(|a, b| {
-            a.export
-                .path
-                .cmp(&b.export.path)
-                .then(a.export.line.cmp(&b.export.line))
-                .then(a.export.export_name.cmp(&b.export.export_name))
-        });
-
-        self.unused_types.sort_by(|a, b| {
-            a.export
-                .path
-                .cmp(&b.export.path)
-                .then(a.export.line.cmp(&b.export.line))
-                .then(a.export.export_name.cmp(&b.export.export_name))
-        });
-
-        self.private_type_leaks.sort_by(|a, b| {
-            a.leak
-                .path
-                .cmp(&b.leak.path)
-                .then(a.leak.line.cmp(&b.leak.line))
-                .then(a.leak.export_name.cmp(&b.leak.export_name))
-                .then(a.leak.type_name.cmp(&b.leak.type_name))
-        });
-
-        self.deprecated_exports_in_use.sort_by(|a, b| {
-            a.export
-                .path
-                .cmp(&b.export.path)
-                .then(a.export.line.cmp(&b.export.line))
-                .then(a.export.export_name.cmp(&b.export.export_name))
-        });
-
-        self.unused_dependencies.sort_by(|a, b| {
-            a.dep
-                .path
-                .cmp(&b.dep.path)
-                .then(a.dep.line.cmp(&b.dep.line))
-                .then(a.dep.package_name.cmp(&b.dep.package_name))
-        });
-
-        self.unused_dev_dependencies.sort_by(|a, b| {
-            a.dep
-                .path
-                .cmp(&b.dep.path)
-                .then(a.dep.line.cmp(&b.dep.line))
-                .then(a.dep.package_name.cmp(&b.dep.package_name))
-        });
-
-        self.unused_optional_dependencies.sort_by(|a, b| {
-            a.dep
-                .path
-                .cmp(&b.dep.path)
-                .then(a.dep.line.cmp(&b.dep.line))
-                .then(a.dep.package_name.cmp(&b.dep.package_name))
-        });
-    }
-
-    fn sort_core_member_findings(&mut self) {
-        self.unused_enum_members.sort_by(|a, b| {
-            a.member
-                .path
-                .cmp(&b.member.path)
-                .then(a.member.line.cmp(&b.member.line))
-                .then(a.member.parent_name.cmp(&b.member.parent_name))
-                .then(a.member.member_name.cmp(&b.member.member_name))
-        });
-
-        self.unused_class_members.sort_by(|a, b| {
-            a.member
-                .path
-                .cmp(&b.member.path)
-                .then(a.member.line.cmp(&b.member.line))
-                .then(a.member.parent_name.cmp(&b.member.parent_name))
-                .then(a.member.member_name.cmp(&b.member.member_name))
-        });
-
-        self.namespace_escapes.sort_by(|a, b| {
-            (
-                &a.escape.path,
-                a.escape.line,
-                a.escape.col,
-                &a.escape.local_name,
-            )
-                .cmp(&(
-                    &b.escape.path,
-                    b.escape.line,
-                    b.escape.col,
-                    &b.escape.local_name,
-                ))
-        });
-
-        self.test_only_exports.sort_by(|a, b| {
-            (
-                &a.export.path,
-                a.export.line,
-                a.export.col,
-                &a.export.export_name,
-            )
-                .cmp(&(
-                    &b.export.path,
-                    b.export.line,
-                    b.export.col,
-                    &b.export.export_name,
-                ))
-        });
-
-        self.low_signal_tests.sort_by(|a, b| {
-            (
-                &a.test.path,
-                a.test.line,
-                a.test.col,
-                a.test.category,
-                &a.test.evidence,
-            )
-                .cmp(&(
-                    &b.test.path,
-                    b.test.line,
-                    b.test.col,
-                    b.test.category,
-                    &b.test.evidence,
-                ))
-        });
-
-        self.unused_protected_class_members.sort_by(|a, b| {
-            a.member
-                .path
-                .cmp(&b.member.path)
-                .then(a.member.line.cmp(&b.member.line))
-                .then(a.member.parent_name.cmp(&b.member.parent_name))
-                .then(a.member.member_name.cmp(&b.member.member_name))
-        });
-
-        self.unused_namespace_members.sort_by(|a, b| {
-            a.member
-                .path
-                .cmp(&b.member.path)
-                .then(a.member.line.cmp(&b.member.line))
-                .then(a.member.parent_name.cmp(&b.member.parent_name))
-                .then(a.member.member_name.cmp(&b.member.member_name))
-        });
-
-        self.unused_store_members.sort_by(|a, b| {
-            a.member
-                .path
-                .cmp(&b.member.path)
-                .then(a.member.line.cmp(&b.member.line))
-                .then(a.member.parent_name.cmp(&b.member.parent_name))
-                .then(a.member.member_name.cmp(&b.member.member_name))
-        });
-
-        self.unresolved_imports.sort_by(|a, b| {
-            a.import
-                .path
-                .cmp(&b.import.path)
-                .then(a.import.line.cmp(&b.import.line))
-                .then(a.import.col.cmp(&b.import.col))
-                .then(a.import.specifier.cmp(&b.import.specifier))
-        });
-    }
-
-    fn sort_core_framework_findings(&mut self) {
-        self.invalid_client_exports.sort_by(|a, b| {
-            a.export
-                .path
-                .cmp(&b.export.path)
-                .then(a.export.line.cmp(&b.export.line))
-                .then(a.export.export_name.cmp(&b.export.export_name))
-        });
-
-        self.mixed_client_server_barrels.sort_by(|a, b| {
-            a.barrel
-                .path
-                .cmp(&b.barrel.path)
-                .then(a.barrel.line.cmp(&b.barrel.line))
-                .then(a.barrel.client_origin.cmp(&b.barrel.client_origin))
-                .then(a.barrel.server_origin.cmp(&b.barrel.server_origin))
-        });
-
-        self.misplaced_directives.sort_by(|a, b| {
-            a.directive_site
-                .path
-                .cmp(&b.directive_site.path)
-                .then(a.directive_site.line.cmp(&b.directive_site.line))
-                .then(a.directive_site.col.cmp(&b.directive_site.col))
-                .then(a.directive_site.directive.cmp(&b.directive_site.directive))
-        });
-
-        self.unprovided_injects.sort_by(|a, b| {
-            a.inject
-                .path
-                .cmp(&b.inject.path)
-                .then(a.inject.line.cmp(&b.inject.line))
-                .then(a.inject.col.cmp(&b.inject.col))
-                .then(a.inject.key_name.cmp(&b.inject.key_name))
-        });
-
-        self.unrendered_components.sort_by(|a, b| {
-            a.component
-                .path
-                .cmp(&b.component.path)
-                .then(a.component.line.cmp(&b.component.line))
-                .then(a.component.col.cmp(&b.component.col))
-                .then(a.component.component_name.cmp(&b.component.component_name))
-        });
-    }
-
-    fn sort_core_route_and_load_findings(&mut self) {
-        self.sort_core_route_findings();
-        self.sort_core_component_prop_and_emit_findings();
-        self.sort_core_component_io_findings();
-        self.sort_core_server_load_findings();
-    }
-
-    fn sort_core_route_findings(&mut self) {
-        self.route_collisions.sort_by(|a, b| {
-            a.collision
-                .path
-                .cmp(&b.collision.path)
-                .then(a.collision.url.cmp(&b.collision.url))
-        });
-
-        self.dynamic_segment_name_conflicts.sort_by(|a, b| {
-            a.conflict
-                .path
-                .cmp(&b.conflict.path)
-                .then(a.conflict.position.cmp(&b.conflict.position))
-        });
-    }
-
-    fn sort_core_component_prop_and_emit_findings(&mut self) {
-        sort_constant_parameters(&mut self.constant_parameters);
-        self.absent_component_props.sort_by(|a, b| {
-            a.prop
-                .path
-                .cmp(&b.prop.path)
-                .then(a.prop.line.cmp(&b.prop.line))
-                .then(a.prop.prop_name.cmp(&b.prop.prop_name))
-        });
-        self.unused_component_props.sort_by(|a, b| {
-            a.prop
-                .path
-                .cmp(&b.prop.path)
-                .then(a.prop.line.cmp(&b.prop.line))
-                .then(a.prop.prop_name.cmp(&b.prop.prop_name))
-        });
-
-        self.unused_component_emits.sort_by(|a, b| {
-            a.emit
-                .path
-                .cmp(&b.emit.path)
-                .then(a.emit.line.cmp(&b.emit.line))
-                .then(a.emit.emit_name.cmp(&b.emit.emit_name))
-        });
-
-        self.unused_svelte_events.sort_by(|a, b| {
-            a.event
-                .path
-                .cmp(&b.event.path)
-                .then(a.event.line.cmp(&b.event.line))
-                .then(a.event.event_name.cmp(&b.event.event_name))
-        });
-        self.sort_effect_findings();
-    }
-
-    fn sort_effect_findings(&mut self) {
-        self.unused_effect_layers.sort_by(|a, b| {
-            a.layer
-                .path
-                .cmp(&b.layer.path)
-                .then(a.layer.line.cmp(&b.layer.line))
-                .then(a.layer.name.cmp(&b.layer.name))
-        });
-        self.unused_tagged_errors.sort_by(|a, b| {
-            a.error
-                .path
-                .cmp(&b.error.path)
-                .then(a.error.line.cmp(&b.error.line))
-                .then(a.error.name.cmp(&b.error.name))
-        });
-        self.unproduced_catch_tags.sort_by(|a, b| {
-            a.catch_tag
-                .path
-                .cmp(&b.catch_tag.path)
-                .then(a.catch_tag.line.cmp(&b.catch_tag.line))
-                .then(a.catch_tag.col.cmp(&b.catch_tag.col))
-                .then(a.catch_tag.tag.cmp(&b.catch_tag.tag))
-        });
-    }
-
-    fn sort_core_component_io_findings(&mut self) {
-        self.unused_component_inputs.sort_by(|a, b| {
-            a.input
-                .path
-                .cmp(&b.input.path)
-                .then(a.input.line.cmp(&b.input.line))
-                .then(a.input.input_name.cmp(&b.input.input_name))
-        });
-
-        self.unused_component_outputs.sort_by(|a, b| {
-            a.output
-                .path
-                .cmp(&b.output.path)
-                .then(a.output.line.cmp(&b.output.line))
-                .then(a.output.output_name.cmp(&b.output.output_name))
-        });
-    }
-
-    fn sort_core_server_load_findings(&mut self) {
-        self.unused_server_actions.sort_by(|a, b| {
-            a.action
-                .path
-                .cmp(&b.action.path)
-                .then(a.action.line.cmp(&b.action.line))
-                .then(a.action.col.cmp(&b.action.col))
-                .then(a.action.action_name.cmp(&b.action.action_name))
-        });
-
-        self.unused_load_data_keys.sort_by(|a, b| {
-            a.key
-                .path
-                .cmp(&b.key.path)
-                .then(a.key.line.cmp(&b.key.line))
-                .then(a.key.col.cmp(&b.key.col))
-                .then(a.key.key_name.cmp(&b.key.key_name))
-        });
-    }
-
-    /// Sort prop-drilling chains by their source hop (first hop): file, line,
-    /// prop, depth, for deterministic output. Split out of `sort_core_findings`
-    /// to keep that function under the unit-size ceiling.
-    fn sort_prop_drilling_chains(&mut self) {
-        self.prop_drilling_chains.sort_by(|a, b| {
-            let a_src = a.chain.hops.first();
-            let b_src = b.chain.hops.first();
-            let a_file = a_src.map(|h| &h.file);
-            let b_file = b_src.map(|h| &h.file);
-            a_file
-                .cmp(&b_file)
-                .then_with(|| a_src.map(|h| h.line).cmp(&b_src.map(|h| h.line)))
-                .then(a.chain.prop.cmp(&b.chain.prop))
-                .then(a.chain.depth.cmp(&b.chain.depth))
-        });
-    }
-
-    /// Sort thin-wrapper findings by file, line, then component for
-    /// deterministic output.
-    fn sort_thin_wrappers(&mut self) {
-        self.thin_wrappers.sort_by(|a, b| {
-            a.wrapper
-                .file
-                .cmp(&b.wrapper.file)
-                .then(a.wrapper.line.cmp(&b.wrapper.line))
-                .then(a.wrapper.component.cmp(&b.wrapper.component))
-        });
-    }
-
-    /// Sort duplicate-prop-shape findings by the shared shape first (so a
-    /// group's members stay adjacent), then file, line, and component, for
-    /// deterministic output.
-    fn sort_duplicate_prop_shapes(&mut self) {
-        self.duplicate_prop_shapes.sort_by(|a, b| {
-            a.shape
-                .shape
-                .cmp(&b.shape.shape)
-                .then(a.shape.file.cmp(&b.shape.file))
-                .then(a.shape.line.cmp(&b.shape.line))
-                .then(a.shape.component.cmp(&b.shape.component))
-        });
-    }
-
-    fn sort_dependency_findings(&mut self) {
-        self.unlisted_dependencies
-            .sort_by(|a, b| a.dep.package_name.cmp(&b.dep.package_name));
-        for dep in &mut self.unlisted_dependencies {
-            dep.dep
-                .imported_from
-                .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-        }
-
-        self.unlisted_binaries
-            .sort_by(|a, b| a.binary.binary_name.cmp(&b.binary.binary_name));
-        for binary in &mut self.unlisted_binaries {
-            binary.binary.used_in.sort_by(|a, b| {
-                a.path
-                    .cmp(&b.path)
-                    .then(a.line.cmp(&b.line))
-                    .then(a.col.cmp(&b.col))
-            });
-        }
-
-        self.duplicate_exports
-            .sort_by(|a, b| a.export.export_name.cmp(&b.export.export_name));
-        for dup in &mut self.duplicate_exports {
-            dup.export
-                .locations
-                .sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
-        }
-        self.duplicate_export_aliases.sort_by(|a, b| {
-            a.alias
-                .path
-                .cmp(&b.alias.path)
-                .then(a.alias.line.cmp(&b.alias.line))
-                .then(a.alias.col.cmp(&b.alias.col))
-                .then_with(|| a.alias.export_names.cmp(&b.alias.export_names))
-        });
-
-        self.type_only_dependencies.sort_by(|a, b| {
-            a.dep
-                .path
-                .cmp(&b.dep.path)
-                .then(a.dep.line.cmp(&b.dep.line))
-                .then(a.dep.package_name.cmp(&b.dep.package_name))
-        });
-
-        self.test_only_dependencies.sort_by(|a, b| {
-            a.dep
-                .path
-                .cmp(&b.dep.path)
-                .then(a.dep.line.cmp(&b.dep.line))
-                .then(a.dep.package_name.cmp(&b.dep.package_name))
-        });
-
-        self.dev_dependencies_in_production.sort_by(|a, b| {
-            a.dep
-                .path
-                .cmp(&b.dep.path)
-                .then(a.dep.line.cmp(&b.dep.line))
-                .then(a.dep.package_name.cmp(&b.dep.package_name))
-        });
-    }
-
-    fn sort_graph_findings(&mut self) {
-        self.circular_dependencies.sort_by(|a, b| {
-            a.cycle
-                .files
-                .cmp(&b.cycle.files)
-                .then(a.cycle.length.cmp(&b.cycle.length))
-        });
-
-        self.re_export_cycles
-            .sort_by(|a, b| a.cycle.files.cmp(&b.cycle.files));
-
-        self.package_cycles.sort_by(|a, b| {
-            a.cycle
-                .length
-                .cmp(&b.cycle.length)
-                .then_with(|| a.cycle.packages.cmp(&b.cycle.packages))
-        });
-
-        self.boundary_violations.sort_by(|a, b| {
-            a.violation
-                .from_path
-                .cmp(&b.violation.from_path)
-                .then(a.violation.line.cmp(&b.violation.line))
-                .then(a.violation.col.cmp(&b.violation.col))
-                .then(a.violation.to_path.cmp(&b.violation.to_path))
-        });
-
-        self.boundary_coverage_violations.sort_by(|a, b| {
-            a.violation
-                .path
-                .cmp(&b.violation.path)
-                .then(a.violation.line.cmp(&b.violation.line))
-                .then(a.violation.col.cmp(&b.violation.col))
-        });
-
-        self.boundary_call_violations.sort_by(|a, b| {
-            a.violation
-                .path
-                .cmp(&b.violation.path)
-                .then(a.violation.line.cmp(&b.violation.line))
-                .then(a.violation.col.cmp(&b.violation.col))
-                .then(a.violation.callee.cmp(&b.violation.callee))
-        });
-
-        self.policy_violations.sort_by(|a, b| {
-            a.violation
-                .path
-                .cmp(&b.violation.path)
-                .then(a.violation.line.cmp(&b.violation.line))
-                .then(a.violation.col.cmp(&b.violation.col))
-                .then(a.violation.rule_id.cmp(&b.violation.rule_id))
-        });
-    }
-
-    fn sort_catalog_findings(&mut self) {
-        self.sort_stale_suppressions();
-        self.sort_unused_catalog_entries();
-        self.sort_empty_catalog_groups();
-        self.sort_unresolved_catalog_references();
-        self.sort_unused_dependency_overrides();
-    }
-
-    /// Sort stale-suppression findings deterministically by path, line, and column.
-    pub fn sort_stale_suppressions(&mut self) {
-        self.stale_suppressions.sort_by(|a, b| {
-            a.path
-                .cmp(&b.path)
-                .then(a.line.cmp(&b.line))
-                .then(a.col.cmp(&b.col))
-        });
-    }
-
-    fn sort_unused_catalog_entries(&mut self) {
-        self.unused_catalog_entries.sort_by(|a, b| {
-            a.entry
-                .path
-                .cmp(&b.entry.path)
-                .then_with(|| {
-                    catalog_sort_key(&a.entry.catalog_name)
-                        .cmp(&catalog_sort_key(&b.entry.catalog_name))
-                })
-                .then(a.entry.catalog_name.cmp(&b.entry.catalog_name))
-                .then(a.entry.entry_name.cmp(&b.entry.entry_name))
-        });
-        for finding in &mut self.unused_catalog_entries {
-            finding.entry.hardcoded_consumers.sort();
-            finding.entry.hardcoded_consumers.dedup();
-        }
-    }
-
-    fn sort_empty_catalog_groups(&mut self) {
-        self.empty_catalog_groups.sort_by(|a, b| {
-            a.group
-                .path
-                .cmp(&b.group.path)
-                .then_with(|| {
-                    catalog_sort_key(&a.group.catalog_name)
-                        .cmp(&catalog_sort_key(&b.group.catalog_name))
-                })
-                .then(a.group.catalog_name.cmp(&b.group.catalog_name))
-                .then(a.group.line.cmp(&b.group.line))
-        });
-    }
-
-    fn sort_unresolved_catalog_references(&mut self) {
-        self.unresolved_catalog_references.sort_by(|a, b| {
-            a.reference
-                .path
-                .cmp(&b.reference.path)
-                .then(a.reference.line.cmp(&b.reference.line))
-                .then_with(|| {
-                    catalog_sort_key(&a.reference.catalog_name)
-                        .cmp(&catalog_sort_key(&b.reference.catalog_name))
-                })
-                .then(a.reference.catalog_name.cmp(&b.reference.catalog_name))
-                .then(a.reference.entry_name.cmp(&b.reference.entry_name))
-        });
-        for finding in &mut self.unresolved_catalog_references {
-            finding.reference.available_in_catalogs.sort();
-            finding.reference.available_in_catalogs.dedup();
-        }
-    }
-
-    fn sort_unused_dependency_overrides(&mut self) {
-        self.unused_dependency_overrides.sort_by(|a, b| {
-            a.entry
-                .path
-                .cmp(&b.entry.path)
-                .then(a.entry.line.cmp(&b.entry.line))
-                .then(a.entry.raw_key.cmp(&b.entry.raw_key))
-        });
-    }
-
-    fn sort_metadata_findings(&mut self) {
-        self.sort_prop_drilling_chains();
-        self.sort_thin_wrappers();
-        self.sort_duplicate_prop_shapes();
-
-        self.misconfigured_dependency_overrides.sort_by(|a, b| {
-            a.entry
-                .path
-                .cmp(&b.entry.path)
-                .then(a.entry.line.cmp(&b.entry.line))
-                .then(a.entry.raw_key.cmp(&b.entry.raw_key))
-        });
-
-        self.feature_flags.sort_by(|a, b| {
-            a.path
-                .cmp(&b.path)
-                .then(a.line.cmp(&b.line))
-                .then(a.flag_name.cmp(&b.flag_name))
-        });
-
-        self.security_unresolved_callee_diagnostics.sort_by(|a, b| {
-            a.path
-                .cmp(&b.path)
-                .then(a.line.cmp(&b.line))
-                .then(a.col.cmp(&b.col))
-                .then(a.reason.cmp(&b.reason))
-                .then(a.expression_kind.cmp(&b.expression_kind))
-        });
-    }
-
-    fn sort_export_usages(&mut self) {
-        for usage in &mut self.export_usages {
-            usage.reference_locations.sort_by(|a, b| {
-                a.path
-                    .cmp(&b.path)
-                    .then(a.line.cmp(&b.line))
-                    .then(a.col.cmp(&b.col))
-            });
-        }
-        self.export_usages.sort_by(|a, b| {
-            a.path
-                .cmp(&b.path)
-                .then(a.line.cmp(&b.line))
-                .then(a.export_name.cmp(&b.export_name))
-        });
-    }
 }
+
+#[path = "results_sort.rs"]
+mod results_sort;
+pub use results_sort::SortTask;
 
 #[path = "results_export_findings.rs"]
 mod export_findings;

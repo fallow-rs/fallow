@@ -1,6 +1,6 @@
 //! Manual review diagnostics for optional inputs absent from inspected callers.
 
-use fallow_api::EditorAnalysisResults as AnalysisResults;
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_types::output_dead_code::{AbsentComponentPropFinding, EffectiveSeverity};
 use ls_types::{
     Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString,

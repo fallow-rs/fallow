@@ -3,27 +3,24 @@ use std::sync::atomic::AtomicBool;
 
 use crate::params::FeatureFlagsParams;
 
-use fallow_api::run::EnvSnapshot;
-use fallow_api::{
-    AnalysisOptions, FeatureFlagsOptions, FeatureFlagsRetirementOptions,
-    run_feature_flags as run_api_feature_flags, serialize_feature_flags_programmatic_json,
+use fallow_engine::programmatic::AnalysisOptions;
+use fallow_engine::programmatic::run::EnvSnapshot;
+use fallow_engine::programmatic::{
+    FeatureFlagsOptions, FeatureFlagsRetirementOptions, run_feature_flags as run_api_feature_flags,
+    serialize_feature_flags_programmatic_json,
 };
 use fallow_types::flag_retirement::FlagAgeMode;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use super::api_runtime::{
-    call_cancellation, json_success, non_empty_path, programmatic_error_body, run_api_blocking,
-    shared_params, workspace_patterns_from_param,
+    call_cancellation, non_empty_path, programmatic_error_body, run_api_blocking, shared_params,
+    typed_tool_result, workspace_patterns_from_param,
 };
 use super::run_inputs::{ToolProduction, TypedTool, typed_call};
-use super::{push_global, push_remote_extends, push_scope};
 
 /// Run `feature_flags` through the typed API.
-pub async fn run_feature_flags(
-    _binary: &str,
-    params: FeatureFlagsParams,
-) -> Result<CallToolResult, McpError> {
+pub async fn run_feature_flags(params: FeatureFlagsParams) -> Result<CallToolResult, McpError> {
     let cancellation = call_cancellation();
     let options = match feature_flags_options_from_params(
         &params,
@@ -36,12 +33,8 @@ pub async fn run_feature_flags(
     let result = run_api_blocking("feature_flags", cancellation, move || {
         run_api_feature_flags(&options).and_then(serialize_feature_flags_programmatic_json)
     })
-    .await?
-    .map_or_else(
-        |err| CallToolResult::error(vec![ContentBlock::text(programmatic_error_body(&err))]),
-        |value| json_success("feature_flags", &value),
-    );
-    Ok(result)
+    .await?;
+    Ok(typed_tool_result("feature_flags", result))
 }
 
 pub fn run_feature_flags_api_value(
@@ -54,41 +47,6 @@ pub fn run_feature_flags_api_value(
         .map_err(|err| programmatic_error_body(&err))?;
 
     Ok(Some(value))
-}
-
-/// Build CLI arguments for the `feature_flags` tool.
-pub fn build_feature_flags_args(params: &FeatureFlagsParams) -> Vec<String> {
-    let mut args = vec![
-        "flags".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-        "--explain".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    if let Some(top) = params.top {
-        args.extend(["--top".to_string(), top.to_string()]);
-    }
-    if params.retirement == Some(true) {
-        args.push("--retirement".to_string());
-        if let Some(ref flag_state) = params.flag_state {
-            args.extend(["--flag-state".to_string(), flag_state.clone()]);
-        }
-        if let Some(ref flag_age) = params.flag_age {
-            args.extend(["--flag-age".to_string(), flag_age.clone()]);
-        }
-    }
-
-    args
 }
 
 /// Map the retirement parameters. `flag_state` and `flag_age` need
@@ -129,13 +87,14 @@ pub(super) fn feature_flags_options_from_params(
     cancellation: Option<Arc<AtomicBool>>,
     env: EnvSnapshot,
 ) -> Result<FeatureFlagsOptions, String> {
-    let call = typed_call(
+    let mut call = typed_call(
         TypedTool::FeatureFlags,
         shared_params!(params),
         ToolProduction::global(params.production),
         env,
         cancellation,
     );
+    params.findings.apply(&mut call.analysis.gates);
     Ok(FeatureFlagsOptions {
         analysis: AnalysisOptions {
             workspace: workspace_patterns_from_param(params.workspace.as_deref()),
@@ -168,14 +127,11 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_feature_flags(
-            "unused-binary-on-api-path",
-            FeatureFlagsParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                ..FeatureFlagsParams::default()
-            },
-        )
+        let result = run_feature_flags(FeatureFlagsParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            ..FeatureFlagsParams::default()
+        })
         .await
         .expect("mcp result");
 
@@ -209,15 +165,12 @@ mod tests {
         )
         .expect("write source");
 
-        let result = run_feature_flags(
-            "unused-binary-on-api-path",
-            FeatureFlagsParams {
-                root: Some(project.path().display().to_string()),
-                no_cache: Some(true),
-                top: Some(1),
-                ..FeatureFlagsParams::default()
-            },
-        )
+        let result = run_feature_flags(FeatureFlagsParams {
+            root: Some(project.path().display().to_string()),
+            no_cache: Some(true),
+            top: Some(1),
+            ..FeatureFlagsParams::default()
+        })
         .await;
 
         let result = result.expect("mcp result");
@@ -237,6 +190,7 @@ mod tests {
         let options = feature_flags_options_from_params(
             &FeatureFlagsParams {
                 root: Some("/repo".to_string()),
+                top: Some(5),
                 retirement: Some(true),
                 flag_state: Some("flag-state.json".to_string()),
                 flag_age: Some("off".to_string()),
@@ -246,6 +200,7 @@ mod tests {
             EnvSnapshot::capture(),
         )
         .expect("options");
+        assert_eq!(options.top, Some(5));
         let retirement = options.retirement.expect("retirement options");
         assert_eq!(retirement.flag_age, FlagAgeMode::Off);
         assert_eq!(
@@ -288,42 +243,21 @@ mod tests {
         .expect_err("flag_state without retirement");
         assert!(orphan.contains("need retirement"), "{orphan}");
     }
-
-    #[test]
-    fn retirement_params_reach_the_cli_args() {
-        let args = build_feature_flags_args(&FeatureFlagsParams {
-            retirement: Some(true),
-            flag_state: Some("state.json".to_string()),
-            flag_age: Some("pickaxe".to_string()),
-            ..FeatureFlagsParams::default()
-        });
-        let tail: Vec<&str> = args.iter().map(String::as_str).skip(5).collect();
-        assert_eq!(
-            tail,
-            vec![
-                "--retirement",
-                "--flag-state",
-                "state.json",
-                "--flag-age",
-                "pickaxe"
-            ]
-        );
-    }
 }
 
 #[cfg(test)]
-mod route_parity_tests {
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
     use super::*;
 
-    /// Both routes of `flags` express the same shared settings.
     #[test]
-    fn typed_and_cli_routes_agree_on_shared_settings() {
-        super::super::route_parity::assert_routes_agree(
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
             "feature_flags",
             &serde_json::json!({}),
-            |params: FeatureFlagsParams| build_feature_flags_args(&params),
-            |params: FeatureFlagsParams| {
-                feature_flags_options_from_params(&params, None, EnvSnapshot::capture())
+            Scope::ALL,
+            |params: &FeatureFlagsParams| {
+                feature_flags_options_from_params(params, None, EnvSnapshot::capture())
                     .expect("options")
                     .analysis
             },

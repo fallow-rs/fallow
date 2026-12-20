@@ -21,12 +21,14 @@ Use this file for a fast architectural map before editing or reviewing.
   helpers.
 - `crates/report-protocol/`: language-neutral report contract (error document,
   gate outcomes, exit codes). It depends on no workspace crate.
-- `crates/api/`: workspace programmatic facade and typed run entry points.
+- `crates/type-aware/` owns the TypeScript companion client.
+- `crates/similar/` owns the similar-code companion client.
+- `crates/connect/`: HTTP clients, cloud authentication, CI posting, telemetry, feedback, and type-aware setup.
 - `crates/cli/`: CLI commands, fixes, terminal output, and format dispatch.
 - `crates/lsp/`: diagnostics, code actions, code lens, and hover.
 - `crates/mcp/`: agent-facing MCP tools over shared APIs with explicit CLI
   fallbacks.
-- `crates/napi/`: Node.js bindings over the workspace programmatic facade.
+- `crates/napi/`: Node.js bindings for programmatic runs.
 - `crates/multicall/`: packaged binary entry that dispatches CLI, LSP, and MCP
   modes.
 - `packaging/crates-io/fallow/`: the `fallow` crate on crates.io. It is outside
@@ -36,6 +38,9 @@ Use this file for a fast architectural map before editing or reviewing.
 - `crates/mutation/`: pure mutant site discovery, mutant ids, and
   mutation-switching instrumentation by text splice. It depends only on Oxc
   crates, not on other workspace crates.
+- `crates/mutation-runner/` owns mutation test execution, the embedded
+  JavaScript companion and the `fallow-mutation` Wire v1 extension.
+- `crates/coverage-runner/` owns coverage commands, the signed sidecar and cloud inspection.
 - `crates/v8-coverage/`: V8 coverage parsing and normalization.
 - `tools/similar-code-sidecar/`: pinned local Candle inference and model setup
   for opt-in semantic similar-code discovery.
@@ -61,8 +66,7 @@ Find the first incorrect stage before editing:
 - Reachability and re-export propagation belong in `crates/graph/src/graph/`.
 - Detection and cross-reference behavior belongs in `crates/core/src/analyze/`
   or command-neutral engine code.
-- Contract shape belongs in `crates/output/` and format assembly in
-  `crates/api/` or `crates/cli/`.
+- Report contracts and shared formatters belong in `crates/output/`.
 - Host-specific behavior belongs in MCP, LSP, editor, action, or CI adapters.
 
 ## High-value paths
@@ -94,17 +98,17 @@ Find the first incorrect stage before editing:
   its source. `env_policy.rs` is the table of the environment variables that
   each surface and command reads. `parity.rs` is the harness of the run
   parity matrix (`tests/fixtures/run-parity/cases/`). Each surface row wires
-  its real translator: `crates/api/src/run_parity_tests.rs`,
+  its real translator: `crates/engine/src/programmatic/run_parity_tests.rs`,
   `crates/napi/src/run_parity_tests.rs`, `crates/lsp/src/run_parity_tests.rs`,
-  `crates/mcp/src/tools/run_parity_tests.rs` (the typed MCP row and the MCP
-  CLI route row) and `editors/vscode/test/run-parity.test.ts`, which compares
-  the initialization options of the extension with the `lsp` input of a case.
+  `crates/mcp/src/tools/run_parity_tests.rs` and
+  `editors/vscode/test/run-parity.test.ts`, which compares the initialization
+  options of the extension with the `lsp` input of a case.
 - `crates/engine/src/results.rs`: engine result carriers.
-- `crates/engine/src/duplicates.rs` and `duplication_detector/`: duplication
+- `crates/engine/src/duplication.rs` and `duplication_detector/`: duplication
   orchestration and detection.
 - `crates/engine/src/similar_code.rs`: provider-neutral semantic candidate
   admission, vector validation, comparison, ranking, and stable identities.
-- `crates/api/src/similar_code/` and `runtime/similar_code.rs`: verified local
+- `crates/similar/src/similar_code/` and its `runtime.rs`: verified local
   provider transport, vector cache, orchestration, inspect evidence, and verdict
   joining.
 - `crates/engine/src/health/`: scoring, hotspots, targets, and coverage gaps.
@@ -115,12 +119,18 @@ Find the first incorrect stage before editing:
   Hotspots, the human check split, orientation, and the audit branching split
   use it. Do not add a private copy. A caller that must also skip other paths
   adds them on top.
-- `crates/api/src/runtime/`: typed programmatic run entry points.
-- `crates/output/src/issue_contract.rs`: output-facing issue metadata.
+- `crates/engine/src/programmatic/runtime/`: typed programmatic run entry points.
+- `crates/output/src/explain/` contains rule descriptions and examples.
+- `crates/output/src/released_skills.rs` reads the skills that
+  `crates/output/build/embed_skills.rs` embeds for the CLI and MCP.
+- `crates/output/src/finding_contract.rs`: output-facing issue metadata.
 - `crates/output/src/root_envelopes.rs`: root envelope policy.
 
 ### Integrations
 
+- `crates/cli/src/doctor/` checks project readiness and renders the report.
+- `crates/lsp/src/editor/` manages analysis sessions and editor results.
+- `crates/mcp/src/schemas.rs` supplies schema resources.
 - `crates/cli/src/report/`: CLI output formats.
 - `crates/mcp/src/tools/`: MCP tools and adapters.
 - `crates/mcp/src/tools/run_inputs.rs`: the API call of each typed tool, with
@@ -131,13 +141,11 @@ Find the first incorrect stage before editing:
 - `crates/napi/src/lib.rs`: Node.js API bindings.
 - `editors/vscode/src/`: editor client and commands.
 - `crates/engine/src/viz.rs`: command-neutral visualization graph data.
-- `crates/cli/src/viz/mod.rs`: visualization command and asset serving.
+- `crates/cli/src/viz/command.rs` runs the analysis and writes the map.
+- `crates/viz/` renders documents in process or over Wire v1.
 - `tools/viz-frontend/src/`: browser rendering and interaction.
-- `action.yml`, `action/scripts/`, `action/jq/`: GitHub Action. The job
-  summary and annotations come from the native `fallow report` formats.
-  `action/jq/filter-changed.jq` and `summary-fix.jq` serve every fallow
-  version. The other `action/jq/` files are frozen legacy renderers for
-  fallow before 3.4.2 and do not get new issue kinds.
+- `action.yml` and `action/scripts/` run the GitHub Action. The CLI applies
+  the changed-file scope and renders job summaries and annotations.
 - `ci/gitlab-ci.yml`, `ci/scripts/`: GitLab CI.
 
 ## System invariants

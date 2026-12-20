@@ -18,33 +18,30 @@ const MAX_REEXPORT_HOPS: usize = 4;
 
 /// Follow default re-exports and query the last reachable program in its parse scope.
 pub(super) fn read_config<R: Send>(
-    config_path: &Path,
-    source: &str,
+    initial: &config_parser::ParsedConfigAst<'_, '_>,
     project_root: &Path,
     read: impl Fn(&config_parser::ParsedConfigAst<'_, '_>) -> R + Sync,
 ) -> R {
     let mut walk = ExtendsWalk::new(project_root);
     let mut visited = FxHashSet::default();
-    visited.insert(config_path.to_path_buf());
-    let mut current: Option<(PathBuf, String)> = None;
+    visited.insert(initial.path.to_path_buf());
+    let mut step = |ast: &config_parser::ParsedConfigAst<'_, '_>| {
+        let path = ast.path;
+        if visited.len() <= MAX_REEXPORT_HOPS
+            && let Some(specifier) = default_reexport_specifier(ast)
+            && let Some(next) = resolve_module(path, &specifier, &mut walk)
+            && visited.insert(next.0.clone())
+        {
+            return std::ops::ControlFlow::Continue(next);
+        }
+        std::ops::ControlFlow::Break(read(ast))
+    };
+    let mut next = step(initial);
     loop {
-        let (path, text) = current
-            .as_ref()
-            .map_or((config_path, source), |(path, text)| {
-                (path.as_path(), text.as_str())
-            });
-        let step = config_parser::with_config_or_empty(text, path, |ast| {
-            if visited.len() <= MAX_REEXPORT_HOPS
-                && let Some(specifier) = default_reexport_specifier(ast)
-                && let Some(next) = resolve_module(path, &specifier, &mut walk)
-                && visited.insert(next.0.clone())
-            {
-                return std::ops::ControlFlow::Continue(next);
+        match next {
+            std::ops::ControlFlow::Continue((path, text)) => {
+                next = config_parser::ParsedConfigAst::with(&text, &path, &mut step);
             }
-            std::ops::ControlFlow::Break(read(ast))
-        });
-        match step {
-            std::ops::ControlFlow::Continue(next) => current = Some(next),
             std::ops::ControlFlow::Break(result) => return result,
         }
     }
@@ -110,8 +107,10 @@ mod tests {
         source: &str,
         root: &Path,
     ) -> Option<(PathBuf, String)> {
-        read_config(config, source, root, |ast| {
-            (ast.path != config).then(|| (ast.path.to_path_buf(), ast.source.to_string()))
+        config_parser::ParsedConfigAst::with(source, config, |ast| {
+            read_config(ast, root, |ast| {
+                (ast.path != config).then(|| (ast.path.to_path_buf(), ast.source.to_string()))
+            })
         })
     }
 

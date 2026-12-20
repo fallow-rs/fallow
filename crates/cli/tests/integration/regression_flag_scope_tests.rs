@@ -13,9 +13,12 @@ use std::path::{Path, PathBuf};
 use crate::common::{CommandOutput, parse_json, run_fallow_raw_in_dir};
 
 /// A small project with one source file.
+///
+/// The returned root has no links. The macOS temp directory is behind one, and
+/// the recovery message prints an absolute path below a linked root.
 fn write_project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create temp dir");
-    let root = dir.path().join("project");
+    let root = dunce::canonicalize(dir.path()).unwrap().join("project");
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(root.join("package.json"), r#"{"name": "regression-scope"}"#).unwrap();
     std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
@@ -61,7 +64,7 @@ const REGRESSION_FLAGS: [(&str, &[&str]); 4] = [
 #[test]
 fn analysis_commands_without_a_regression_baseline_reject_every_regression_flag() {
     let (_dir, root) = write_project();
-    for command in [&["dupes"][..], &["health"][..], &["audit"][..]] {
+    for command in [&["duplication"][..], &["health"][..], &["audit"][..]] {
         for (flag, args) in REGRESSION_FLAGS {
             let output = run(&root, command, args);
             assert_eq!(
@@ -84,7 +87,7 @@ fn analysis_commands_without_a_regression_baseline_reject_every_regression_flag(
 #[test]
 fn a_non_default_tolerance_is_rejected_where_no_regression_gate_runs() {
     let (_dir, root) = write_project();
-    let output = run(&root, &["dupes"], &["--tolerance", "2"]);
+    let output = run(&root, &["duplication"], &["--tolerance", "2"]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(error_message(&output).contains("--tolerance"));
 }
@@ -93,9 +96,9 @@ fn a_non_default_tolerance_is_rejected_where_no_regression_gate_runs() {
 fn a_bare_run_without_dead_code_rejects_the_regression_flags() {
     let (_dir, root) = write_project();
     for selection in [
-        &["--only", "dupes"][..],
-        &["--only", "health"][..],
-        &["--skip", "dead-code"][..],
+        &["--only-analyses", "duplication"][..],
+        &["--only-analyses", "health"][..],
+        &["--skip-analyses", "dead-code,architecture"][..],
     ] {
         let mut args = selection.to_vec();
         args.extend(["--save-regression-baseline", "regression.json"]);
@@ -117,7 +120,10 @@ fn commands_with_a_regression_baseline_still_save_it() {
         (&["dead-code"][..], "dead-code.json"),
         (&["architecture"][..], "architecture.json"),
         (&[][..], "bare.json"),
-        (&["list", "--entry-weight"][..], "entry-weight.json"),
+        (
+            &["project", "info", "--entry-weight"][..],
+            "entry-weight.json",
+        ),
     ] {
         let output = run(&root, command, &["--save-regression-baseline", file]);
         assert_ne!(
@@ -158,7 +164,7 @@ fn file_only_commands_recover_their_own_baseline() {
     };
     for (command, section) in [
         (&["flags", "--retirement"][..], "flags"),
-        (&["list", "--entry-weight"][..], "entry_weight"),
+        (&["project", "info", "--entry-weight"][..], "entry_weight"),
     ] {
         let save = format!(
             "fallow {} --save-regression-baseline {quoted}",
@@ -195,7 +201,7 @@ fn file_only_commands_recover_their_own_baseline() {
 }
 
 #[test]
-#[cfg(feature = "network")]
+#[cfg(feature = "connect")]
 fn recovery_preserves_remote_config_permission_and_a_dash_prefixed_filename() {
     let (_dir, root) = write_project();
     let output = run_fallow_raw_in_dir(
@@ -220,7 +226,7 @@ fn recovery_preserves_remote_config_permission_and_a_dash_prefixed_filename() {
     assert_eq!(run_fallow_raw_in_dir(&root, &args).code, 0);
     let baseline: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("--quiet")).unwrap()).unwrap();
-    assert!(baseline["check"].is_object());
+    assert!(baseline["dead_code"].is_object());
 }
 
 #[test]
@@ -235,13 +241,14 @@ fn entry_weight_gate_without_a_baseline_path_recovers_the_selected_project_and_c
     fs::write(root.join("src/extra-entry.ts"), "console.log(42);\n").unwrap();
     fs::write(
         caller.path().join("custom.json"),
-        r#"{"entry":["src/extra-entry.ts"]}"#,
+        r#"{"entry":["project/src/extra-entry.ts"]}"#,
     )
     .unwrap();
     let output = run_fallow_raw_in_dir(
         caller.path(),
         &[
-            "list",
+            "project",
+            "info",
             "--entry-weight",
             "--root",
             "project",
@@ -275,35 +282,34 @@ fn entry_weight_gate_without_a_baseline_path_recovers_the_selected_project_and_c
 }
 
 #[test]
-fn embedded_identity_hint_saves_into_the_config() {
+fn pathless_save_requires_migration() {
     let (_dir, root) = write_project();
     let save = run(&root, &["dead-code"], &["--save-regression-baseline"]);
-    assert_eq!(save.code, 0, "{}", save.stdout);
-    let path = root.join(".fallowrc.json");
-    let mut config: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    config["regression"]["baseline"]["analysisIdentity"]["mode"] = "type-aware".into();
-    std::fs::write(&path, config.to_string()).unwrap();
-    let rejected = run_fallow_raw_in_dir(
-        &root,
-        &["dead-code", "--fail-on-regression", "--format", "json"],
-    );
-    assert_eq!(rejected.code, 2);
-    let message = error_message(&rejected);
-    assert!(
-        message.ends_with("fallow dead-code --save-regression-baseline"),
-        "{message}"
-    );
+    assert_eq!(save.code, 2, "{}", save.stdout);
+    assert!(error_message(&save).contains("fallow migrate"));
+    assert!(!root.join(".fallowrc.json").exists());
 }
 
 #[test]
 fn regression_deltas_only_use_counts_the_baseline_can_store() {
     let fixture = crate::common::copy_fixture("unused-component-prop");
     let root = fixture.path();
-    let save = run(root, &["dead-code"], &["--save-regression-baseline"]);
+    let save = run(
+        root,
+        &["dead-code"],
+        &["--save-regression-baseline", "saved.json"],
+    );
     assert_eq!(save.code, 0, "{}", save.stdout);
     std::fs::write(root.join("src/orphan.ts"), "export const orphan = 1;").unwrap();
-    let check = run_fallow_raw_in_dir(root, &["dead-code", "--fail-on-regression"]);
+    let check = run_fallow_raw_in_dir(
+        root,
+        &[
+            "dead-code",
+            "--fail-on-regression",
+            "--regression-baseline",
+            "saved.json",
+        ],
+    );
     assert_eq!(check.code, 1);
     assert!(
         check.stderr.contains("unused_files: +1"),
@@ -317,7 +323,7 @@ fn regression_deltas_only_use_counts_the_baseline_can_store() {
     );
 
     let file = "zero.json";
-    std::fs::write(root.join(file), r#"{"schema_version":2,"fallow_version":"3","timestamp":"t","check":{"unused_component_props":0}}"#).unwrap();
+    std::fs::write(root.join(file), r#"{"schema_version":3,"fallow_version":"3","timestamp":"t","dead_code":{"unused_component_props":0}}"#).unwrap();
     let check = run_fallow_raw_in_dir(
         root,
         &[
@@ -344,7 +350,7 @@ fn recovery_runs_from_the_original_directory_with_the_selected_project() {
     for command in [
         &["dead-code", "--no-type-aware"][..],
         &["flags", "--retirement"],
-        &["list", "--entry-weight"],
+        &["project", "info", "--entry-weight"],
     ] {
         let mut args = command.to_vec();
         args.extend([
@@ -390,7 +396,7 @@ fn recovery_saves_the_production_counts() {
     let counts = |path: &str| {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap();
-        saved["check"].clone()
+        saved["dead_code"].clone()
     };
     for (flag, path) in [
         ("--no-production", "all.json"),
@@ -470,7 +476,10 @@ fn combined_recovery_saves_dead_code_identity_without_type_coupling() {
         "{baseline}"
     );
     let checked = run(&gate);
-    assert_eq!(checked.code, 0, "{}", checked.stdout);
+    let gates = &parse_json(&checked)["gate_outcomes"];
+    assert_eq!(gates["regression"]["status"], "pass");
+    assert_eq!(gates["error-severity-findings"]["status"], "fail");
+    assert_eq!(checked.code, 1, "{}", checked.stdout);
 }
 
 #[test]
@@ -507,14 +516,14 @@ fn recovery_explains_syntactic_fallback_and_saves_with_the_sidecar() {
 }
 
 #[test]
-fn recovery_keeps_the_selected_issue_types_and_entry_exports() {
+fn recovery_keeps_the_selected_rules_and_entry_exports() {
     let project = crate::common::copy_fixture("production-mode");
     let root = project.path();
     let output = run_fallow_raw_in_dir(
         root,
         &[
             "dead-code",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--include-entry-exports",
             "--max-file-size",
             "2",
@@ -531,6 +540,135 @@ fn recovery_keeps_the_selected_issue_types_and_entry_exports() {
     let (_, hint) = message.rsplit_once(": fallow ").expect("recovery command");
     assert_eq!(
         hint,
-        "dead-code --save-regression-baseline missing.json --max-file-size 2 --unused-exports --include-entry-exports"
+        "dead-code --save-regression-baseline missing.json --max-file-size 2 --only-rules unused-export --include-entry-exports"
     );
+}
+
+/// A v3 regression total can include used packages. That allowance can hide
+/// a new unused package even when the current run has no misplaced packages.
+#[test]
+fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
+    let dir = crate::common::copy_fixture("type-only-deps");
+    let root = dir.path();
+    let both = [
+        "dead-code",
+        "--production",
+        "--only-rules=unused-deps",
+        "--only-rules=misplaced-deps",
+    ];
+    let save = run(root, &both, &["--save-regression-baseline", "counts.json"]);
+    assert_eq!(
+        parse_json(&save)["summary"]["by_rule"]["type-only-dependency"],
+        1
+    );
+    let gate = [
+        "--fail-on-regression",
+        "--regression-baseline",
+        "counts.json",
+    ];
+    let compatible = run(root, &both, &gate);
+    assert_eq!(compatible.code, 0, "{}", compatible.stdout);
+    std::fs::write(root.join("src/index.ts"), "import 'express';\n").unwrap();
+    let narrow = run(root, &both[..3], &gate);
+    assert_eq!(narrow.code, 2, "{}", narrow.stdout);
+    assert!(error_message(&narrow).contains("--only-rules unused-deps,misplaced-deps"));
+}
+
+#[test]
+fn legacy_regression_recovery_upgrades_the_saved_counts_at_their_original_path() {
+    let (_dir, root) = write_project();
+    for version in [1, 2] {
+        let source = serde_json::json!({
+            "schema_version":version,
+            "timestamp":"2025-01-01T00:00:00Z",
+            "fallow_version":"3.58.0",
+            "check":{"unused_exports":27},
+            "git_sha":"abc123"
+        })
+        .to_string();
+        for file in ["fallow-regression.json", "saved counts.json"] {
+            let path = root.join(file);
+            std::fs::write(&path, &source).unwrap();
+            for command in [
+                &["dead-code"][..],
+                &["architecture"][..],
+                &["flags", "--retirement"][..],
+                &["project", "info", "--entry-weight"][..],
+            ] {
+                let output = run(
+                    &root,
+                    command,
+                    &["--fail-on-regression", "--regression-baseline", file],
+                );
+                assert_eq!(output.code, 2, "{command:?}: {}", output.stdout);
+                let message = error_message(&output);
+                let quoted = fallow_engine::shell_quote::shell_quote(file);
+                assert!(
+                    message.contains("fallow migrate v4")
+                        && message.contains(&format!("--regression-baseline {quoted}"))
+                        && message.contains("--write"),
+                    "{message}"
+                );
+                assert!(!message.contains("--save-regression-baseline"), "{message}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            }
+        }
+    }
+}
+
+#[test]
+fn schema_two_recovery_from_another_directory_targets_the_file_that_was_read() {
+    let (parent, root) = write_project();
+    let path = root.join("counts.json");
+    std::fs::write(
+        &path,
+        r#"{"schema_version":2,"timestamp":"t","fallow_version":"3","check":{}}"#,
+    )
+    .unwrap();
+    // The command prints the working directory as the process reports it. The
+    // canonical spelling gives the same text on each platform: the temp folder
+    // is a symlink on macOS and can be an 8.3 short name on Windows.
+    let output = run_fallow_raw_in_dir(
+        root.parent().unwrap(),
+        &[
+            "dead-code",
+            "--root",
+            "project",
+            "--fail-on-regression",
+            "--regression-baseline",
+            "project/counts.json",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    let message = error_message(&output);
+    let quoted = fallow_engine::shell_quote::shell_quote(&path.to_string_lossy());
+    assert!(
+        message.contains(&format!(
+            "fallow migrate v4 --regression-baseline {quoted} --root project"
+        )),
+        "{message}"
+    );
+
+    // The command must also upgrade the file through the other spelling of
+    // the same folder, which is the printed path when the shell uses it.
+    let other_spelling = parent.path().join("project").join("counts.json");
+    let migrated = run_fallow_raw_in_dir(
+        parent.path(),
+        &[
+            "migrate",
+            "v4",
+            "--regression-baseline",
+            &other_spelling.to_string_lossy(),
+            "--root",
+            "project",
+            "--write",
+        ],
+    );
+    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(upgraded["schema_version"], 3);
 }

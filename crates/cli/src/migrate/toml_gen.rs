@@ -1,10 +1,6 @@
 use super::{MigrationResult, source_label};
 
-#[expect(
-    clippy::expect_used,
-    reason = "the migrated config is a JSON object with no null value, and clamp_to_toml_integers removes each number that TOML cannot hold"
-)]
-pub(super) fn generate_toml(result: &MigrationResult) -> String {
+pub(super) fn generate_toml(result: &MigrationResult) -> Result<String, String> {
     let header = format!(
         "Migrated from {}",
         result
@@ -19,8 +15,7 @@ pub(super) fn generate_toml(result: &MigrationResult) -> String {
         map.retain(|_, value| !value.as_object().is_some_and(serde_json::Map::is_empty));
     }
     clamp_to_toml_integers(&mut config);
-    fallow_config::render_toml_config(&config, Some(&header))
-        .expect("migrated config holds only TOML-compatible values")
+    fallow_config::render_toml_config(&config, Some(&header)).map_err(|error| error.to_string())
 }
 
 /// TOML integers are signed 64-bit. A migrated count above `i64::MAX`, for

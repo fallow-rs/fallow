@@ -1,3 +1,4 @@
+use super::HumanFlags;
 use crate::report::sink::outln;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -33,17 +34,8 @@ pub(in crate::report) struct PrintHealthHumanInput<'a> {
     pub(in crate::report) report: &'a fallow_output::HealthReport,
     pub(in crate::report) root: &'a Path,
     pub(in crate::report) elapsed: Duration,
-    pub(in crate::report) quiet: bool,
-    pub(in crate::report) show_explain_tip: bool,
-    pub(in crate::report) explain: bool,
-    pub(in crate::report) skip_score_and_trend: bool,
-    /// Whether `--css` was requested. Drives the empty-CSS explanatory note when
-    /// no stylesheet was import-reachable; defaults `false` for non-css callers.
-    pub(in crate::report) css_requested: bool,
+    pub(in crate::report) flags: HumanFlags,
     pub(in crate::report) type_aware: Option<&'a fallow_types::envelope::TypeAwareMeta>,
-    /// Whether a gate of this run fails it. Picks the mark of the final
-    /// status line.
-    pub(in crate::report) run_fails: bool,
     /// The files that did not parse cleanly. The report names them in the body
     /// next to the score, because their functions and imports can be missing
     /// from it.
@@ -54,11 +46,11 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
     let report = input.report;
     let root = input.root;
     let elapsed = input.elapsed;
-    let quiet = input.quiet;
-    let show_explain_tip = input.show_explain_tip;
-    let explain = input.explain;
-    let skip_score_and_trend = input.skip_score_and_trend;
-    let css_requested = input.css_requested;
+    let quiet = input.flags.contains(HumanFlags::QUIET);
+    let show_explain_tip = input.flags.contains(HumanFlags::SHOW_EXPLAIN_TIP);
+    let explain = input.flags.contains(HumanFlags::EXPLAIN);
+    let skip_score_and_trend = input.flags.contains(HumanFlags::SKIP_SCORE_AND_TREND);
+    let css_requested = input.flags.contains(HumanFlags::CSS_REQUESTED);
     let type_coupling = input
         .type_aware
         .and_then(|meta| meta.type_coupling.as_ref());
@@ -80,17 +72,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
         return;
     }
 
-    let has_findings = !report.findings.is_empty()
-        || !report.styling_findings.is_empty()
-        || report.coverage_gaps.as_ref().is_some_and(|gaps| {
-            gaps.summary.untested_files > 0
-                || gaps.summary.untested_exports > 0
-                || !gaps.mocked_seams.is_empty()
-        })
-        || report
-            .runtime_coverage
-            .as_ref()
-            .is_some_and(|coverage| !coverage.findings.is_empty());
+    let has_findings = super::health_status::has_findings(report);
     print_explain_tip_if_tty(show_explain_tip && has_findings, quiet);
 
     let mut lines = build_health_human_lines_with_explain(
@@ -107,11 +89,13 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
     }
 
     if !quiet {
-        if type_coupling.is_some()
-            && !has_findings
-            && report.coverage_gaps.is_none()
-            && report.runtime_coverage.is_none()
-        {
+        let run_fails = input.flags.contains(HumanFlags::RUN_FAILS);
+        if super::health_status::is_clean_type_coupling_only(
+            report,
+            type_coupling.is_some(),
+            has_findings,
+            run_fails,
+        ) {
             eprintln!(
                 "{}",
                 format!(
@@ -122,7 +106,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
                 .bold()
             );
         } else {
-            print_health_final_status(report, elapsed, has_findings, input.run_fails);
+            print_health_final_status(report, elapsed, has_findings, run_fails);
         }
     }
 }
@@ -1015,7 +999,7 @@ fn health_explain_for_header(line: &str) -> Option<String> {
     }
     if line.contains("Health score:") {
         return Some(
-            "The score starts at 100 and subtracts capped penalties for available metrics. N/A means a metric was unavailable and added no deduction; it does not mean the project has no issue in that area. Duplication adds no penalty through 5%, then subtracts one point per percentage point above 5%, up to 10 points."
+            "The score starts at 100 and subtracts capped penalties for available metrics. N/A means a metric was unavailable and added no deduction; it does not mean the project has no finding in that area. Duplication adds no penalty through 5%, then subtracts one point per percentage point above 5%, up to 10 points."
                 .to_string(),
         );
     }
@@ -1035,7 +1019,7 @@ fn health_explain_for_header(line: &str) -> Option<String> {
         return rule_full("fallow/high-cyclomatic-complexity");
     }
     if line.contains("High complexity functions (") {
-        return rule_full("fallow/high-complexity");
+        return rule_full("fallow/high-cyclomatic-complexity");
     }
     if line.contains("Coverage gaps (") {
         return Some(
@@ -1089,7 +1073,7 @@ pub fn render_health_score(lines: &mut Vec<String>, report: &fallow_output::Heal
     if p.duplication.is_some_and(|dp| dp >= 5.0) {
         lines.push(format!(
             "  {}",
-            "Tip: add \"dist\" or \"__generated__\" to duplicates.ignore in your config to exclude from duplication analysis"
+            "Tip: add \"dist\" or \"__generated__\" to duplication.ignore in your config to exclude from duplication analysis"
                 .dimmed()
         ));
     }
@@ -1872,7 +1856,7 @@ fn finding_override_thresholds_line(
 /// max effect deps come from the cached `hook_uses` IR (component-scope hooks
 /// only) and are shown only when a profile was attributed; `react_hook_count`
 /// stays the headline so the documented breakdown-vs-total divergence is a
-/// non-issue.
+/// non-finding.
 fn render_react_context(finding: &fallow_output::ComplexityViolation) -> Option<String> {
     if finding.react_prop_count == 0
         && finding.react_hook_count == 0

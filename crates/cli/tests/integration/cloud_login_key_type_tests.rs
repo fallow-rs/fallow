@@ -17,7 +17,7 @@ use crate::common::parse_json;
 use crate::inspect_cloud_tests::{DEVICE_START, Env, project, run_with, serve};
 
 const LIVE_KEY: &str = "fallow_live_k1_fromlogin";
-pub const LIVE_TOKEN: &str = r#"{"data":{"licenseJwt":"jwt","apiKey":{"id":"key_2","key":"fallow_live_k1_fromlogin","prefix":"fallow_live_k1_fro","type":"live","name":"deploy (fallow cloud login, live)"}}}"#;
+const LIVE_TOKEN: &str = r#"{"data":{"licenseJwt":"jwt","apiKey":{"id":"key_2","key":"fallow_live_k1_fromlogin","prefix":"fallow_live_k1_fro","type":"live","name":"deploy (fallow cloud login, live)"}}}"#;
 
 fn env<'a>(api_url: &'a str, home: &'a Path) -> Env<'a> {
     Env {

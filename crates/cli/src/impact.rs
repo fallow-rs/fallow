@@ -15,9 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::audit::{AuditSummary, AuditVerdict};
 use crate::report::format_display_path;
 
-/// Version 8 scopes pending failures and resolution matches to their worktree
-/// and counts containment events after the history window fills.
-const STORE_SCHEMA_VERSION: u32 = 8;
+/// Fallow 4 stores total_findings in run and containment counts.
+const STORE_SCHEMA_VERSION: u32 = 4000;
 
 const MAX_RECORDS: usize = 200;
 
@@ -43,10 +42,10 @@ const BLANKET_SUPPRESSION: &str = "*";
 
 fn impact_counts_from_summary(summary: &AuditSummary) -> ImpactCounts {
     ImpactCounts {
-        total_issues: summary.dead_code_issues
+        total_findings: summary.dead_code_findings
             + summary.complexity_findings
             + summary.duplication_clone_groups,
-        dead_code: summary.dead_code_issues,
+        dead_code: summary.dead_code_findings,
         complexity: summary.complexity_findings,
         duplication: summary.duplication_clone_groups,
     }
@@ -201,7 +200,7 @@ pub struct ImpactStore {
     recent_resolved: Vec<StoredResolution>,
     #[serde(default)]
     pub onboarding_declined: bool,
-    /// Whether the user ever ran an explicit `impact enable` or `impact
+    /// Whether the user ever ran an explicit `project impact enable` or `impact
     /// disable`. Distinguishes "deliberately declined" from "never asked" so
     /// the agent skill asks for the impact opt-in exactly once per project.
     #[serde(default)]
@@ -212,7 +211,7 @@ pub struct ImpactStore {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_digest_epoch: Option<u64>,
     /// Repo display name (the git-toplevel BASENAME only, never a full path),
-    /// captured at record time so the cross-repo `fallow impact --all` view can
+    /// captured at record time so the cross-repo `fallow project impact --all` view can
     /// label rows legibly without reversing the opaque project-key hash. Absent
     /// on pre-v5 stores (rows fall back to the short key) and on stores written
     /// by older builds. v5.
@@ -384,7 +383,7 @@ fn impact_config_dir() -> Option<PathBuf> {
     }
     #[cfg(not(test))]
     {
-        crate::telemetry::config_dir()
+        crate::state_file::config_dir()
     }
 }
 
@@ -726,7 +725,7 @@ fn apply_combined_record(
         store.first_recorded = Some(timestamp.to_owned());
     }
 
-    let verdict_str = if counts.total_issues == 0 {
+    let verdict_str = if counts.total_findings == 0 {
         "pass"
     } else {
         "warn"
@@ -1408,9 +1407,9 @@ pub fn collect_complexity_findings(report: &fallow_output::HealthReport) -> Vec<
 /// is stable across pure relocation.
 #[must_use]
 pub fn collect_clone_findings(
-    report: &fallow_types::duplicates::DuplicationReport,
+    report: &fallow_types::duplication::DuplicationReport,
 ) -> Vec<CloneInput> {
-    let fingerprints = fallow_engine::duplicates::clone_fingerprints(&report.clone_groups);
+    let fingerprints = fallow_engine::duplication::clone_fingerprints(&report.clone_groups);
     (report.clone_groups.iter().zip(fingerprints))
         .map(|(g, fingerprint)| CloneInput {
             fingerprint,
@@ -1448,8 +1447,8 @@ fn trend_for(records: &[ImpactRecord]) -> Option<TrendSummary> {
     }
     let current = &records[records.len() - 1];
     let previous = &records[records.len() - 2];
-    let current_total = current.counts.total_issues;
-    let previous_total = previous.counts.total_issues;
+    let current_total = current.counts.total_findings;
+    let previous_total = previous.counts.total_findings;
     let total_delta = crate::count_delta::signed_delta(current_total, previous_total);
     Some(TrendSummary {
         direction: direction_for(total_delta),
@@ -1506,7 +1505,7 @@ pub fn build_report(store: &ImpactStore) -> ImpactReport {
 
     let (enabled, enabled_source) = resolve_enabled(store);
     ImpactReport {
-        schema_version: ImpactReportSchemaVersion::V2,
+        schema_version: ImpactReportSchemaVersion::V1,
         enabled,
         enabled_source,
         record_count: store.records.len(),
@@ -1577,7 +1576,7 @@ pub fn build_aggregate_report(
         totals.suppressed_total += report.suppressed_total;
         totals.containment_count += report.containment_count;
         if let Some(ps) = &report.project_surfacing {
-            totals.project_wide_issues += ps.total_issues;
+            totals.project_wide_findings += ps.total_findings;
             totals.projects_with_baseline += 1;
         }
         projects.push(CrossRepoProjectEntry {
@@ -1589,7 +1588,7 @@ pub fn build_aggregate_report(
     }
     sort_cross_repo(&mut projects, sort);
     CrossRepoImpactReport {
-        schema_version: CrossRepoImpactSchemaVersion::V2,
+        schema_version: CrossRepoImpactSchemaVersion::V1,
         project_count,
         tracked_count: projects.len(),
         unreadable_count: unreadable,
@@ -1662,9 +1661,9 @@ fn render_project_section(out: &mut String, report: &ImpactReport) {
         return;
     };
     out.push_str(&format!(
-        "  WHOLE PROJECT (whole-repo context, not a to-do)\n    {} issue{} across the whole project at your last full `fallow` run\n",
-        s.total_issues,
-        plural(s.total_issues),
+        "  WHOLE PROJECT (whole-repo context, not a to-do)\n    {} finding{} across the whole project at your last full `fallow` run\n",
+        s.total_findings,
+        plural(s.total_findings),
     ));
     if let Some(t) = &report.project_trend {
         let arrow = trend_arrow(t.direction);
@@ -1689,7 +1688,7 @@ pub fn render_human(report: &ImpactReport) -> String {
 
     if !report.enabled {
         out.push_str(
-            "Impact tracking is off. Enable it with `fallow impact enable`, then\n\
+            "Impact tracking is off. Enable it with `fallow project impact enable`, then\n\
              let your pre-commit gate run a few times to build history.\n",
         );
         return out;
@@ -1697,8 +1696,8 @@ pub fn render_human(report: &ImpactReport) -> String {
 
     if report.enabled_source == EnabledSource::User {
         out.push_str(
-            "Enabled by your user-global default (`fallow impact default on`). Run\n\
-             `fallow impact disable` to opt this project out.\n\n",
+            "Enabled by your user-global default (`fallow project impact default on`). Run\n\
+             `fallow project impact disable` to opt this project out.\n\n",
         );
     }
 
@@ -1739,9 +1738,9 @@ pub fn render_statusline(report: &ImpactReport) -> String {
     let cleared = statusline_cleared_segment(report);
     if let Some(surfacing) = &report.project_surfacing {
         let mut segments = vec![format!(
-            "{} issue{} in last full scan",
-            surfacing.total_issues,
-            plural(surfacing.total_issues)
+            "{} finding{} in last full scan",
+            surfacing.total_findings,
+            plural(surfacing.total_findings)
         )];
         segments.push(match &report.project_trend {
             Some(trend) => statusline_trend_segment(trend),
@@ -1755,9 +1754,9 @@ pub fn render_statusline(report: &ImpactReport) -> String {
 
     if let Some(surfacing) = &report.surfacing {
         let mut segments = vec![format!(
-            "{} issue{} in last changed-file scan",
-            surfacing.total_issues,
-            plural(surfacing.total_issues)
+            "{} finding{} in last changed-file scan",
+            surfacing.total_findings,
+            plural(surfacing.total_findings)
         )];
         if let Some(cleared) = cleared {
             segments.push(cleared);
@@ -1831,9 +1830,9 @@ fn compact_count(count: usize) -> String {
 fn render_human_changed_section(out: &mut String, report: &ImpactReport) {
     if let Some(s) = &report.surfacing {
         out.push_str(&format!(
-            "  LATEST RUN (changed files, act on these now)\n    {} issue{} flagged in your last `fallow audit` run\n",
-            s.total_issues,
-            plural(s.total_issues),
+            "  LATEST RUN (changed files, act on these now)\n    {} finding{} flagged in your last `fallow audit` run\n",
+            s.total_findings,
+            plural(s.total_findings),
         ));
         out.push_str(&format!(
             "      dead code {}  ·  complexity {}  ·  duplication {}\n\n",
@@ -1844,7 +1843,7 @@ fn render_human_changed_section(out: &mut String, report: &ImpactReport) {
     if let Some(t) = &report.trend {
         let arrow = trend_arrow(t.direction);
         out.push_str(&format!(
-            "  TREND\n    {} -> {} issues ({}) across your last two recorded runs\n      each run is changed-file scope, so consecutive runs may cover different changes\n\n",
+            "  TREND\n    {} -> {} findings ({}) across your last two recorded runs\n      each run is changed-file scope, so consecutive runs may cover different changes\n\n",
             t.previous_total, t.current_total, arrow,
         ));
     }
@@ -1954,7 +1953,7 @@ pub fn render_json_with_style(
     )
     .unwrap_or_else(|_| serde_json::json!({"error":"failed to serialize impact report"}));
     json_style
-        .serialize(&value)
+        .serialize_report(value)
         .unwrap_or_else(|_| "{\"error\":\"failed to serialize impact report\"}".to_owned())
 }
 
@@ -1970,9 +1969,9 @@ fn render_project_markdown(out: &mut String, report: &ImpactReport) {
         return;
     };
     out.push_str(&format!(
-        "- **Whole project (whole-repo context, last full `fallow` run):** {} issue{} (dead code {}, complexity {}, duplication {})\n",
-        s.total_issues,
-        plural(s.total_issues),
+        "- **Whole project (whole-repo context, last full `fallow` run):** {} finding{} (dead code {}, complexity {}, duplication {})\n",
+        s.total_findings,
+        plural(s.total_findings),
         s.dead_code,
         s.complexity,
         s.duplication,
@@ -1996,7 +1995,7 @@ pub fn render_markdown(report: &ImpactReport) -> String {
     out.push_str("## Fallow impact\n\n");
 
     if !report.enabled {
-        out.push_str("Impact tracking is off. Run `fallow impact enable` to start.\n");
+        out.push_str("Impact tracking is off. Run `fallow project impact enable` to start.\n");
         return out;
     }
     if report.record_count == 0 && report.project_surfacing.is_none() {
@@ -2006,9 +2005,9 @@ pub fn render_markdown(report: &ImpactReport) -> String {
 
     if let Some(s) = &report.surfacing {
         out.push_str(&format!(
-            "- **Latest run (changed files):** {} issue{} (dead code {}, complexity {}, duplication {})\n",
-            s.total_issues,
-            plural(s.total_issues),
+            "- **Latest run (changed files):** {} finding{} (dead code {}, complexity {}, duplication {})\n",
+            s.total_findings,
+            plural(s.total_findings),
             s.dead_code,
             s.complexity,
             s.duplication,
@@ -2101,7 +2100,7 @@ pub fn render_cross_repo_json_with_style(
     .unwrap_or_else(
         |_| serde_json::json!({"error":"failed to serialize cross-repo impact report"}),
     );
-    json_style.serialize(&value).unwrap_or_else(|_| {
+    json_style.serialize_report(value).unwrap_or_else(|_| {
         "{\"error\":\"failed to serialize cross-repo impact report\"}".to_owned()
     })
 }
@@ -2113,7 +2112,7 @@ fn row_label(entry: &CrossRepoProjectEntry) -> String {
 }
 
 fn opt_count(c: Option<&ImpactCounts>) -> String {
-    c.map_or_else(|| "-".to_owned(), |c| c.total_issues.to_string())
+    c.map_or_else(|| "-".to_owned(), |c| c.total_findings.to_string())
 }
 
 fn row_trend(report: &ImpactReport) -> &'static str {
@@ -2146,8 +2145,8 @@ pub fn render_cross_repo_human(report: &CrossRepoImpactReport, limit: Option<usi
             ));
         } else {
             out.push_str(
-                "No projects tracked yet. Enable in a repo with `fallow impact enable`, or for \
-                 every project with `fallow impact default on`.\n",
+                "No projects tracked yet. Enable in a repo with `fallow project impact enable`, or for \
+                 every project with `fallow project impact default on`.\n",
             );
         }
         return out;
@@ -2254,9 +2253,9 @@ fn render_cross_repo_totals(out: &mut String, report: &CrossRepoImpactReport) {
     ));
     if t.projects_with_baseline > 0 {
         out.push_str(&format!(
-            "  {} issue{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)\n",
-            t.project_wide_issues,
-            plural(t.project_wide_issues),
+            "  {} finding{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)\n",
+            t.project_wide_findings,
+            plural(t.project_wide_findings),
             t.projects_with_baseline,
             plural(t.projects_with_baseline),
         ));
@@ -2316,9 +2315,9 @@ pub fn render_cross_repo_markdown(report: &CrossRepoImpactReport) -> String {
     ));
     if t.projects_with_baseline > 0 {
         out.push_str(&format!(
-            "; {} issue{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)",
-            t.project_wide_issues,
-            plural(t.project_wide_issues),
+            "; {} finding{} project-wide across {} project{} with a full-run baseline (as of each project's last full run)",
+            t.project_wide_findings,
+            plural(t.project_wide_findings),
             t.projects_with_baseline,
             plural(t.projects_with_baseline),
         ));

@@ -89,26 +89,15 @@ fn hash_span(hasher: &mut Xxh3, span: Span) {
 }
 
 fn hash_import(hasher: &mut Xxh3, import: &ImportInfo) {
-    let ImportInfo {
-        source,
-        imported_name,
-        local_name,
-        is_type_only,
-        is_type_only_star,
-        from_style,
-        span,
-        source_span,
-        statement_span,
-    } = import;
-    source.hash(hasher);
-    imported_name.hash(hasher);
-    local_name.hash(hasher);
-    is_type_only.hash(hasher);
-    is_type_only_star.hash(hasher);
-    from_style.hash(hasher);
-    hash_span(hasher, *span);
-    hash_span(hasher, *source_span);
-    hash_span(hasher, *statement_span);
+    import.source.hash(hasher);
+    import.imported_name().hash(hasher);
+    import.local_name().hash(hasher);
+    import.is_type_only.hash(hasher);
+    import.is_type_only_star.hash(hasher);
+    import.from_style.hash(hasher);
+    hash_span(hasher, import.span);
+    hash_span(hasher, import.source_span);
+    hash_span(hasher, import.statement_span);
 }
 
 fn hash_require_call(hasher: &mut Xxh3, call: &RequireCallInfo) {
@@ -221,17 +210,13 @@ mod tests {
 
     fn module() -> ModuleInfo {
         let mut module = ModuleInfo::empty(FileId(0));
-        module.imports.push(ImportInfo {
-            source: "./util".to_string(),
-            imported_name: ImportedName::Named("alpha".to_string()),
-            local_name: "alpha".to_string(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: false,
-            span: Span::new(0, 30),
-            source_span: Span::new(22, 30),
-            statement_span: oxc_span::Span::default(),
-        });
+        module.imports.push(
+            ImportInfo::named("./util".to_string(), "alpha".to_string()).with_spans(
+                Span::new(0, 30),
+                Span::new(22, 30),
+                oxc_span::Span::default(),
+            ),
+        );
         module.require_calls.push(RequireCallInfo {
             source: "./cjs".to_string(),
             span: Span::new(40, 56),
@@ -335,12 +320,8 @@ mod tests {
             exports: _,
             member_accesses: _,
             whole_object_uses: _,
-            has_cjs_exports: _,
-            has_angular_component_template_url: _,
             content_hash: _,
             parse_error_count: _,
-            parse_panicked: _,
-            parse_nesting_too_deep: _,
             suppressions: _,
             unused_import_bindings: _,
             type_referenced_import_bindings: _,
@@ -401,11 +382,15 @@ mod tests {
     fn each_import_field_changes_the_hash() {
         assert!(changes_hash(|m| m.imports[0].source = "./other".to_string()));
         assert!(changes_hash(|m| {
-            m.imports[0].imported_name = ImportedName::Named("bravo".to_string());
+            m.imports[0] = m.imports[0]
+                .clone()
+                .with_binding(ImportedName::Named("bravo".to_owned()), "alpha".to_owned());
         }));
-        assert!(changes_hash(
-            |m| m.imports[0].local_name = "renamed".to_string()
-        ));
+        assert!(changes_hash(|m| m.imports[0] =
+            m.imports[0].clone().with_binding(
+                ImportedName::Named("alpha".to_owned()),
+                "renamed".to_owned()
+            )));
         assert!(changes_hash(|m| m.imports[0].is_type_only = true));
         assert!(changes_hash(|m| m.imports[0].is_type_only_star = true));
         assert!(changes_hash(|m| m.imports[0].from_style = true));

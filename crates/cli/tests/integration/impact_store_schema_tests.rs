@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::common::{CommandOutput, run_fallow_raw_with_env};
 
-const FUTURE_SCHEMA: u32 = 999;
+const FUTURE_SCHEMA: u32 = u32::MAX;
 
 /// Isolated user config dirs for every platform the store path resolves on.
 fn isolated_env(home: &Path) -> Vec<(&'static str, String)> {
@@ -59,7 +59,7 @@ fn older_binary_leaves_a_newer_schema_store_unchanged() {
 
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "seed enable failed: {}", enable.stderr);
     let store = find_store(home.path());
@@ -71,10 +71,10 @@ fn older_binary_leaves_a_newer_schema_store_unchanged() {
 
     for args in [
         [
-            "impact", "disable", "--root", root, "--format", "json", "--quiet",
+            "project", "impact", "disable", "--root", root, "--format", "json", "--quiet",
         ],
         [
-            "impact", "enable", "--root", root, "--format", "json", "--quiet",
+            "project", "impact", "enable", "--root", root, "--format", "json", "--quiet",
         ],
     ] {
         let output = run_isolated(home.path(), &args);
@@ -104,13 +104,15 @@ fn older_binary_leaves_a_newer_schema_store_unchanged() {
 
     let status = run_isolated(
         home.path(),
-        &["impact", "--root", root, "--format", "json", "--quiet"],
+        &[
+            "project", "impact", "--root", root, "--format", "json", "--quiet",
+        ],
     );
     assert_eq!(status.code, 0, "reads stay available: {}", status.stderr);
     assert_eq!(read(&store), future);
 }
 
-/// After `npx fallow impact enable`, the tip names `npx fallow init --hooks`,
+/// After `npx fallow project impact enable`, the tip names `npx fallow init --hooks`,
 /// because a bare `fallow` is usually not on `PATH`.
 #[test]
 fn impact_enable_tip_uses_npx_under_npm_exec() {
@@ -121,7 +123,7 @@ fn impact_enable_tip_uses_npx_under_npm_exec() {
     env.push(("npm_command", "exec".to_owned()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
 
-    let output = run_fallow_raw_with_env(&["impact", "enable", "--root", root], &env);
+    let output = run_fallow_raw_with_env(&["project", "impact", "enable", "--root", root], &env);
 
     assert_eq!(output.code, 0, "enable failed: {}", output.stderr);
     assert!(
@@ -185,7 +187,10 @@ fn record_counts_after_runs_with_args(
     super::common::commit_all(root, "init");
     let root = root.to_str().expect("utf8 root");
 
-    let enable = run_isolated(home, &["impact", "enable", "--root", root, "--quiet"]);
+    let enable = run_isolated(
+        home,
+        &["project", "impact", "enable", "--root", root, "--quiet"],
+    );
     assert_eq!(enable.code, 0, "enable failed: {}", enable.stderr);
 
     let mut audit = vec![
@@ -265,7 +270,7 @@ fn runs_outside_temp_folder_record_impact() {
     );
 }
 
-/// `duplicates.enabled: false` turns the duplication analysis off in both
+/// `duplication.enabled: false` turns the duplication analysis off in both
 /// commands. That is no narrowing of one run, so both runs still record.
 #[test]
 fn runs_with_duplication_off_in_the_config_record_impact() {
@@ -288,7 +293,7 @@ fn runs_with_duplication_off_in_the_config_record_impact() {
         record_counts_after_runs_with_config(
             home.path(),
             project.path(),
-            Some(r#"{"duplicates": {"enabled": false}}"#),
+            Some(r#"{"duplication": {"enabled": false}}"#),
         ),
         (1, 1)
     );
@@ -313,12 +318,12 @@ fn project_outside_temp_folder(prefix: &str) -> Option<tempfile::TempDir> {
     )
 }
 
-/// `audit.dupes: false` skips duplication in the audit only. The bare run
+/// `audit.duplication: false` skips duplication in the audit only. The bare run
 /// ignores the `audit` keys and runs duplication, so only the bare run has a
 /// full selection.
 #[test]
-fn audit_dupes_false_records_the_bare_run_only() {
-    let Some(project) = project_outside_temp_folder("impact-audit-dupes-off-") else {
+fn audit_duplication_false_records_the_bare_run_only() {
+    let Some(project) = project_outside_temp_folder("impact-audit-duplication-off-") else {
         return;
     };
     let home = tempfile::tempdir().expect("home tempdir");
@@ -327,13 +332,13 @@ fn audit_dupes_false_records_the_bare_run_only() {
         record_counts_after_runs_with_config(
             home.path(),
             project.path(),
-            Some(r#"{"audit": {"dupes": false}}"#),
+            Some(r#"{"audit": {"duplication": false}}"#),
         ),
         (0, 1)
     );
 }
 
-/// `--skip architecture` narrows the dead-code findings, so the audit records
+/// `--skip-analyses architecture` narrows the dead-code findings, so the audit records
 /// nothing.
 #[test]
 fn audit_skip_architecture_records_no_audit_run() {
@@ -347,17 +352,17 @@ fn audit_skip_architecture_records_no_audit_run() {
             home.path(),
             project.path(),
             None,
-            &["--skip", "architecture"],
+            &["--skip-analyses", "architecture"],
         ),
         (0, 1)
     );
 }
 
-/// With `duplicates.enabled: false`, the project has no duplication analysis.
-/// `--skip dupes` then narrows nothing, so the audit still records.
+/// With `duplication.enabled: false`, the project has no duplication analysis.
+/// `--skip-analyses duplication` then narrows nothing, so the audit still records.
 #[test]
-fn audit_skip_dupes_records_when_duplication_is_off_in_the_config() {
-    let Some(project) = project_outside_temp_folder("impact-skip-dupes-off-") else {
+fn audit_skip_duplication_records_when_duplication_is_off_in_the_config() {
+    let Some(project) = project_outside_temp_folder("impact-skip-duplication-off-") else {
         return;
     };
     let home = tempfile::tempdir().expect("home tempdir");
@@ -366,18 +371,18 @@ fn audit_skip_dupes_records_when_duplication_is_off_in_the_config() {
         record_counts_after_runs_with_audit_args(
             home.path(),
             project.path(),
-            Some(r#"{"duplicates": {"enabled": false}}"#),
-            &["--skip", "dupes"],
+            Some(r#"{"duplication": {"enabled": false}}"#),
+            &["--skip-analyses", "duplication"],
         ),
         (1, 1)
     );
 }
 
-/// With `duplicates.enabled: false`, `--skip dupes` narrows nothing in either
+/// With `duplication.enabled: false`, `--skip-analyses duplication` narrows nothing in either
 /// command, so both runs record.
 #[test]
-fn skip_dupes_records_both_runs_when_duplication_is_off_in_the_config() {
-    let Some(project) = project_outside_temp_folder("impact-both-skip-dupes-off-") else {
+fn skip_duplication_records_both_runs_when_duplication_is_off_in_the_config() {
+    let Some(project) = project_outside_temp_folder("impact-both-skip-duplication-off-") else {
         return;
     };
     let home = tempfile::tempdir().expect("home tempdir");
@@ -386,19 +391,19 @@ fn skip_dupes_records_both_runs_when_duplication_is_off_in_the_config() {
         record_counts_after_runs_with_args(
             home.path(),
             project.path(),
-            Some(r#"{"duplicates": {"enabled": false}}"#),
-            &["--skip", "dupes"],
-            &["--skip", "dupes"],
+            Some(r#"{"duplication": {"enabled": false}}"#),
+            &["--skip-analyses", "duplication"],
+            &["--skip-analyses", "duplication"],
         ),
         (1, 1)
     );
 }
 
-/// `--only dead-code,health` selects the same analyses as `--skip dupes`, so
-/// both runs record when `duplicates.enabled` is false.
+/// `--only-analyses dead-code,architecture,health` selects the same analyses as `--skip-analyses duplication`, so
+/// both runs record when `duplication.enabled` is false.
 #[test]
-fn only_dead_code_and_health_records_both_runs_when_duplication_is_off_in_the_config() {
-    let Some(project) = project_outside_temp_folder("impact-both-only-dupes-off-") else {
+fn all_enabled_analyses_record_both_runs_when_duplication_is_off_in_the_config() {
+    let Some(project) = project_outside_temp_folder("impact-both-only-duplication-off-") else {
         return;
     };
     let home = tempfile::tempdir().expect("home tempdir");
@@ -407,19 +412,19 @@ fn only_dead_code_and_health_records_both_runs_when_duplication_is_off_in_the_co
         record_counts_after_runs_with_args(
             home.path(),
             project.path(),
-            Some(r#"{"duplicates": {"enabled": false}}"#),
-            &["--only", "dead-code,health"],
-            &["--only", "dead-code,health"],
+            Some(r#"{"duplication": {"enabled": false}}"#),
+            &["--only-analyses", "dead-code,architecture,health"],
+            &["--only-analyses", "dead-code,architecture,health"],
         ),
         (1, 1)
     );
 }
 
-/// When the project has duplication on, `--skip dupes` narrows the run, so
+/// When the project has duplication on, `--skip-analyses duplication` narrows the run, so
 /// neither run records.
 #[test]
-fn skip_dupes_records_no_run_when_duplication_is_on() {
-    let Some(project) = project_outside_temp_folder("impact-both-skip-dupes-on-") else {
+fn skip_duplication_records_no_run_when_duplication_is_on() {
+    let Some(project) = project_outside_temp_folder("impact-both-skip-duplication-on-") else {
         return;
     };
     let home = tempfile::tempdir().expect("home tempdir");
@@ -429,8 +434,8 @@ fn skip_dupes_records_no_run_when_duplication_is_on() {
             home.path(),
             project.path(),
             None,
-            &["--skip", "dupes"],
-            &["--skip", "dupes"],
+            &["--skip-analyses", "duplication"],
+            &["--skip-analyses", "duplication"],
         ),
         (0, 0)
     );
@@ -450,7 +455,7 @@ fn cloned_function(name: &str) -> String {
     source
 }
 
-const DUPLICATES_OFF: &str = r#"{"duplicates": {"enabled": false}}"#;
+const DUPLICATION_OFF: &str = r#"{"duplication": {"enabled": false}}"#;
 
 /// Write a committed project with one clone group (`src/first.ts` and
 /// `src/second.ts`) to `dir` and turn Impact on in a fresh home.
@@ -477,7 +482,7 @@ fn clone_project(dir: &Path, config: Option<&str>) -> tempfile::TempDir {
     let root = dir.to_str().expect("utf8 root");
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "enable failed: {}", enable.stderr);
     home
@@ -530,41 +535,49 @@ fn assert_clone_frontier_kept(store: &serde_json::Value) {
     assert_eq!(clone_groups(store), 1, "{store:#}");
 }
 
-/// With `duplicates.enabled: false`, a run with `--only dead-code,dupes,health`
-/// still runs duplication and fills the clone frontier. A later `--skip dupes`
+/// With `duplication.enabled: false`, a run with `--only-analyses dead-code,architecture,duplication,health`
+/// still runs duplication and fills the clone frontier. A later `--skip-analyses duplication`
 /// record does not run duplication, so it credits no clone group as resolved
 /// and keeps the stored clone frontier.
 #[test]
-fn skip_dupes_record_keeps_clones_that_an_earlier_run_stored() {
-    let Some(project) = project_outside_temp_folder("impact-skip-dupes-seeded-clones-") else {
+fn skip_duplication_record_keeps_clones_that_an_earlier_run_stored() {
+    let Some(project) = project_outside_temp_folder("impact-skip-duplication-seeded-clones-")
+    else {
         return;
     };
-    let home = clone_project(project.path(), Some(DUPLICATES_OFF));
+    let home = clone_project(project.path(), Some(DUPLICATION_OFF));
     let seeded = bare_run(
         home.path(),
         project.path(),
-        &["--only", "dead-code,dupes,health"],
+        &[
+            "--only-analyses",
+            "dead-code,architecture,duplication,health",
+        ],
     );
     assert_seeded(&seeded);
 
-    let store = bare_run(home.path(), project.path(), &["--skip", "dupes"]);
+    let store = bare_run(
+        home.path(),
+        project.path(),
+        &["--skip-analyses", "duplication"],
+    );
     assert_eq!(record_count(&store, "project_records"), 2, "{store:#}");
     assert_clone_frontier_kept(&store);
 }
 
-/// A bare run stores the clone group. After `duplicates.enabled: false`, an
+/// A bare run stores the clone group. After `duplication.enabled: false`, an
 /// audit record of the clone files does not run duplication, so it credits no
 /// clone group as resolved.
 #[test]
 fn audit_with_duplication_off_keeps_clones_that_a_bare_run_stored() {
-    let Some(project) = project_outside_temp_folder("impact-audit-dupes-off-clones-") else {
+    let Some(project) = project_outside_temp_folder("impact-audit-duplication-off-clones-") else {
         return;
     };
     let home = clone_project(project.path(), None);
     let dir = project.path();
     assert_seeded(&bare_run(home.path(), dir, &[]));
 
-    std::fs::write(dir.join(".fallowrc.json"), DUPLICATES_OFF).expect("write config");
+    std::fs::write(dir.join(".fallowrc.json"), DUPLICATION_OFF).expect("write config");
     for name in ["first", "second"] {
         let path = dir.join(format!("src/{name}.ts"));
         let source = format!("{}export const {name}Edited = 1;\n", cloned_function(name));
@@ -582,18 +595,18 @@ fn audit_with_duplication_off_keeps_clones_that_a_bare_run_stored() {
     assert_clone_frontier_kept(&store);
 }
 
-/// A bare run stores the clone group. After `duplicates.enabled: false`, the
+/// A bare run stores the clone group. After `duplication.enabled: false`, the
 /// next bare run does not run duplication, so it credits no clone group.
 #[test]
 fn bare_run_with_duplication_off_keeps_clones_that_an_earlier_run_stored() {
-    let Some(project) = project_outside_temp_folder("impact-bare-dupes-off-clones-") else {
+    let Some(project) = project_outside_temp_folder("impact-bare-duplication-off-clones-") else {
         return;
     };
     let home = clone_project(project.path(), None);
     let dir = project.path();
     assert_seeded(&bare_run(home.path(), dir, &[]));
 
-    std::fs::write(dir.join(".fallowrc.json"), DUPLICATES_OFF).expect("write config");
+    std::fs::write(dir.join(".fallowrc.json"), DUPLICATION_OFF).expect("write config");
     let store = bare_run(home.path(), dir, &[]);
     assert_eq!(record_count(&store, "project_records"), 2, "{store:#}");
     assert_clone_frontier_kept(&store);
@@ -628,7 +641,7 @@ fn bare_run_credits_a_clone_group_that_the_user_removed() {
 /// nothing.
 #[test]
 fn bare_run_after_duplication_on_again_credits_no_clone_that_is_still_there() {
-    let Some(project) = project_outside_temp_folder("impact-bare-dupes-on-again-") else {
+    let Some(project) = project_outside_temp_folder("impact-bare-duplication-on-again-") else {
         return;
     };
     let home = clone_project(project.path(), None);
@@ -636,10 +649,10 @@ fn bare_run_after_duplication_on_again_credits_no_clone_that_is_still_there() {
     assert_seeded(&bare_run(home.path(), dir, &[]));
 
     let config = dir.join(".fallowrc.json");
-    std::fs::write(&config, DUPLICATES_OFF).expect("write config");
+    std::fs::write(&config, DUPLICATION_OFF).expect("write config");
     assert_clone_frontier_kept(&bare_run(home.path(), dir, &[]));
 
-    std::fs::write(&config, r#"{"duplicates": {"enabled": true}}"#).expect("write config");
+    std::fs::write(&config, r#"{"duplication": {"enabled": true}}"#).expect("write config");
     let store = bare_run(home.path(), dir, &[]);
     assert_eq!(record_count(&store, "project_records"), 3, "{store:#}");
     assert_clone_frontier_kept(&store);
@@ -658,22 +671,22 @@ fn clone_removal_with_duplication_off_is_credited_when_duplication_is_on_again()
     assert_seeded(&bare_run(home.path(), dir, &[]));
 
     let config = dir.join(".fallowrc.json");
-    std::fs::write(&config, DUPLICATES_OFF).expect("write config");
+    std::fs::write(&config, DUPLICATION_OFF).expect("write config");
     std::fs::remove_file(dir.join("src/first.ts")).expect("remove first");
     std::fs::remove_file(dir.join("src/second.ts")).expect("remove second");
     std::fs::write(dir.join("src/index.ts"), "export const used = [1];\n").expect("write index");
     assert_clone_frontier_kept(&bare_run(home.path(), dir, &[]));
 
-    std::fs::write(&config, r#"{"duplicates": {"enabled": true}}"#).expect("write config");
+    std::fs::write(&config, r#"{"duplication": {"enabled": true}}"#).expect("write config");
     let store = bare_run(home.path(), dir, &[]);
     assert_eq!(store["resolved_total"], 1, "{store:#}");
     assert_eq!(resolved_kinds(&store), ["code-duplication"], "{store:#}");
     assert_eq!(clone_groups(&store), 0, "{store:#}");
 }
 
-/// `fallow impact status` prints a short human view: the tracking state, the
+/// `fallow project impact status` prints a short human view: the tracking state, the
 /// record count, the store file and the store key. The full report stays on bare
-/// `fallow impact`.
+/// `fallow project impact`.
 #[test]
 fn impact_status_human_output_is_a_short_view() {
     let home = tempfile::tempdir().expect("home tempdir");
@@ -682,14 +695,20 @@ fn impact_status_human_output_is_a_short_view() {
         .expect("write package.json");
     let root = project.path().to_str().expect("utf8 root");
 
-    let off = run_isolated(home.path(), &["impact", "status", "--root", root]);
+    let off = run_isolated(
+        home.path(),
+        &["project", "impact", "status", "--root", root],
+    );
     assert_eq!(off.code, 0, "status failed: {}", off.stderr);
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "enable failed: {}", enable.stderr);
-    let on = run_isolated(home.path(), &["impact", "status", "--root", root]);
+    let on = run_isolated(
+        home.path(),
+        &["project", "impact", "status", "--root", root],
+    );
     assert_eq!(on.code, 0, "status failed: {}", on.stderr);
 
     let store_line = |stdout: &str| {
@@ -735,11 +754,11 @@ fn impact_changes_exit_2_when_the_store_folder_is_a_file() {
         std::fs::write(base.join("fallow").join("impact"), b"").expect("blocker file");
     }
     for args in [
-        ["impact", "disable", "--root", root],
-        ["impact", "enable", "--root", root],
-        ["init", "--decline", "--root", root],
+        ["project", "impact", "disable", "--root", root].as_slice(),
+        ["project", "impact", "enable", "--root", root].as_slice(),
+        ["init", "--decline", "--root", root].as_slice(),
     ] {
-        let output = run_isolated(home.path(), &args);
+        let output = run_isolated(home.path(), args);
         assert_eq!(
             output.code, 2,
             "{args:?} must fail when the store cannot be saved: {} {}",
@@ -762,7 +781,7 @@ fn impact_default_exits_2_when_the_config_folder_is_a_file() {
         std::fs::create_dir_all(&base).expect("config base");
         std::fs::write(base.join("fallow"), b"").expect("blocker file");
     }
-    let output = run_isolated(home.path(), &["impact", "default", "on"]);
+    let output = run_isolated(home.path(), &["project", "impact", "default", "on"]);
     assert_eq!(
         output.code, 2,
         "impact default must fail when the setting cannot be saved: {} {}",
@@ -782,12 +801,14 @@ fn reset_history_is_not_imported_again() {
     let root = project.path().to_str().expect("utf8 root");
     let legacy_path = project.path().join(".fallow").join("impact.json");
     std::fs::create_dir_all(legacy_path.parent().unwrap()).expect("legacy dir");
-    let legacy = r#"{"schema_version":3,"enabled":true,"explicit_decision":true,"records":[{"timestamp":"t0","version":"2.0.0","verdict":"warn","gate":false,"counts":{"total_issues":1,"dead_code":1,"complexity":0,"duplication":0}}],"containment":[]}"#;
+    let legacy = r#"{"schema_version":3,"enabled":true,"explicit_decision":true,"records":[{"timestamp":"t0","version":"2.0.0","verdict":"warn","gate":false,"counts":{"total_findings":1,"dead_code":1,"complexity":0,"duplication":0}}],"containment":[]}"#;
     std::fs::write(&legacy_path, legacy).expect("legacy store");
     let record_count = || {
         let output = run_isolated(
             home.path(),
-            &["impact", "--root", root, "--format", "json", "--quiet"],
+            &[
+                "project", "impact", "--root", root, "--format", "json", "--quiet",
+            ],
         );
         assert_eq!(output.code, 0, "impact report failed: {}", output.stderr);
         let value: serde_json::Value = serde_json::from_str(&output.stdout).expect("json");
@@ -800,7 +821,10 @@ fn reset_history_is_not_imported_again() {
         &["init", "--decline", "--root", root, "--quiet"],
     );
     assert_eq!(decline.code, 0, "init --decline failed: {}", decline.stderr);
-    let reset = run_isolated(home.path(), &["impact", "reset", "--root", root, "--quiet"]);
+    let reset = run_isolated(
+        home.path(),
+        &["project", "impact", "reset", "--root", root, "--quiet"],
+    );
     assert_eq!(reset.code, 0, "impact reset failed: {}", reset.stderr);
     assert_eq!(record_count(), 0, "a reset stays reset");
     assert_eq!(read(&legacy_path), legacy, "the legacy file is unchanged");
@@ -815,7 +839,7 @@ fn impact_disable_exits_2_when_the_store_folder_is_read_only() {
     let root = project.path().to_str().expect("utf8 root");
     let enable = run_isolated(
         home.path(),
-        &["impact", "enable", "--root", root, "--quiet"],
+        &["project", "impact", "enable", "--root", root, "--quiet"],
     );
     assert_eq!(enable.code, 0, "seed enable failed: {}", enable.stderr);
     let store = find_store(home.path());
@@ -830,7 +854,10 @@ fn impact_disable_exits_2_when_the_store_folder_is_read_only() {
         return;
     }
     let before = read(&store);
-    let output = run_isolated(home.path(), &["impact", "disable", "--root", root]);
+    let output = run_isolated(
+        home.path(),
+        &["project", "impact", "disable", "--root", root],
+    );
     std::fs::set_permissions(&dir, mode(0o755)).expect("restore folder");
     assert_eq!(
         output.code, 2,

@@ -6,7 +6,7 @@ use fallow_types::results::BoundaryCallViolation;
 
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::security::CalleePattern;
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -120,7 +120,7 @@ fn boundary_call_violations_for_module(
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> Vec<BoundaryCallViolation> {
-    if suppressions.is_file_suppressed(node.file_id, IssueKind::BoundaryViolation) {
+    if suppressions.is_file_suppressed(node.file_id, Rule::BoundaryCallViolation) {
         return Vec::new();
     }
 
@@ -137,7 +137,7 @@ fn boundary_call_violations_for_module(
         for &span_start in &callee_use.span_starts {
             let (line, col) =
                 byte_offset_to_line_col(line_offsets_by_file, node.file_id, span_start);
-            if suppressions.is_suppressed(node.file_id, line, IssueKind::BoundaryViolation) {
+            if suppressions.is_suppressed(node.file_id, line, Rule::BoundaryCallViolation) {
                 continue;
             }
             violations.push(BoundaryCallViolation {
@@ -161,7 +161,7 @@ fn warn_empty_boundary_call_zones(
         if *count != 0 {
             continue;
         }
-        if config.production && config.boundaries.production_excluded_zones.contains(zone) {
+        if config.production() && config.boundaries.production_excluded_zones.contains(zone) {
             tracing::debug!(
                 "boundaries.calls.forbidden references zone '{zone}', which matched 0 files \
                  because production mode excludes its files"
@@ -209,7 +209,7 @@ pub(super) fn first_matching_pattern<'p, 'c>(
         && !module
             .imports
             .iter()
-            .any(|import| !import.is_type_only && import.local_name == "globalThis")
+            .any(|import| !import.is_type_only && import.local_name() == "globalThis")
         && let Some(pattern) = patterns.iter().find(|p| p.matches(stripped))
     {
         return Some(pattern);
@@ -250,7 +250,7 @@ pub(super) fn canonical_callee_path<'c>(
     let import = module
         .imports
         .iter()
-        .find(|import| import.local_name == head)?;
+        .find(|import| import.local_name() == head)?;
     if import.is_type_only {
         return None;
     }
@@ -260,7 +260,7 @@ pub(super) fn canonical_callee_path<'c>(
     }
     let source = source.strip_prefix("node:").unwrap_or(source);
 
-    match &import.imported_name {
+    match import.imported_name() {
         ImportedName::Named(imported) => Some(match rest {
             Some(rest) => format!("{source}.{imported}.{rest}"),
             None => format!("{source}.{imported}"),

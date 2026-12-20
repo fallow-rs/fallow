@@ -40,7 +40,7 @@ use crate::graph::{
 };
 use crate::resolve::ResolvedModule;
 use crate::results::UnprovidedInject;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::members::{
     ExportKey, build_local_to_export_keys, export_key_with_origins, public_export_origin_keys,
@@ -292,11 +292,11 @@ fn key_is_ambiguity_affected(scan: &InjectScanContext<'_>, key: &ExportKey) -> b
 fn inject_site_suppressed(scan: &InjectScanContext<'_>, file_id: FileId, line: u32) -> bool {
     scan.input
         .suppressions
-        .is_suppressed(file_id, line, IssueKind::UnprovidedInject)
+        .is_suppressed(file_id, line, Rule::UnprovidedInject)
         || scan
             .input
             .suppressions
-            .is_file_suppressed(file_id, IssueKind::UnprovidedInject)
+            .is_file_suppressed(file_id, Rule::UnprovidedInject)
 }
 
 fn build_unprovided_inject(
@@ -338,7 +338,7 @@ fn resolve_key(
     // Not an internal import nor a local export: either an external package
     // import (abstain) or a purely-local non-exported symbol.
     let imported_external = resolved.all_resolved_imports().any(|import| {
-        import.info.local_name == key_local && import.target.internal_file_id().is_none()
+        import.info.local_name() == key_local && import.target.internal_file_id().is_none()
     });
     if imported_external {
         return KeyResolution::External;

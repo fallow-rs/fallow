@@ -128,7 +128,7 @@ fn a_cache_hit_keeps_the_attribution_of_the_current_config() {
         .unwrap();
         fs::write(
             dir.join(".fallowrc.json"),
-            format!(r#"{{"rules": {{"unused-dependencies": "{severity}"}}}}"#),
+            format!(r#"{{"rules": {{"unused-dependency": "{severity}"}}}}"#),
         )
         .unwrap();
     };

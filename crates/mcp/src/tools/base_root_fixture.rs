@@ -4,7 +4,7 @@
 //! before it, so the auto-detected base has no counterpart for that root.
 //!
 //! This file also gives the MCP tool tests their shared git runner, from
-//! `fallow_api::git_fixture`. The runner removes the ambient repository state
+//! `fallow_engine::git_fixture`. The runner removes the ambient repository state
 //! and ignores the global and system config, so a test that runs inside a git
 //! hook or a `git rebase -x` step cannot write into the enclosing repository.
 
@@ -56,7 +56,7 @@ pub(super) fn new_package_repo() -> tempfile::TempDir {
     project
 }
 
-fn commit_all(root: &Path, message: &str) {
+pub(super) fn commit_all(root: &Path, message: &str) {
     git(root, &["add", "."]);
     git(
         root,
@@ -74,4 +74,6 @@ fn commit_all(root: &Path, message: &str) {
     );
 }
 
-pub(super) use fallow_api::git_fixture::{fixture_git as git, fixture_git_capture as git_capture};
+pub(super) use fallow_engine::git_fixture::{
+    fixture_git as git, fixture_git_capture as git_capture,
+};

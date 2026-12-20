@@ -135,12 +135,12 @@ The `binarySearch`/`searchSorted` helper functions share structural similarity a
 
 ```bash
 # From project root, against a built binary
-npm run check:dupes-accuracy
+npm run check:duplication-accuracy
 
 # Or directly, choosing the binary and keeping the raw JSON
 ./tests/benchmark-corpus/evaluate.sh \
   --fallow-bin ./target/release/fallow \
-  --results-dir /tmp/dupes-eval
+  --results-dir /tmp/duplication-eval
 ```
 
 `evaluate.sh` writes to a scratch directory unless `--results-dir` says

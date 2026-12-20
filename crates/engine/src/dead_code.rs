@@ -112,7 +112,7 @@ impl FindingIdFilter {
 
     /// The requested ids that a finding in `results` carries. Reads only.
     #[must_use]
-    pub fn present(&self, results: &mut AnalysisResults) -> FxHashSet<String> {
+    pub(crate) fn present(&self, results: &mut AnalysisResults) -> FxHashSet<String> {
         fallow_types::identity::present_dead_code_finding_ids(results, &self.set)
     }
 
@@ -122,7 +122,7 @@ impl FindingIdFilter {
     /// of this run removed. `run_reasons` are the options of this run that
     /// can hide a finding without a fix. `rule-off` is added when the rule of
     /// a missing id is `off` in `config`.
-    pub fn apply(
+    pub(crate) fn apply(
         &self,
         results: &mut AnalysisResults,
         config: &ResolvedConfig,
@@ -185,7 +185,7 @@ impl FindingIdTrace {
             .extend(self.before_stage.drain().filter(|id| !after.contains(id)));
     }
 
-    /// Apply the filter and build the answer. See [`FindingIdFilter::apply`].
+    /// Apply the filter and report which requested IDs survived each stage.
     pub fn finish(
         self,
         results: &mut AnalysisResults,
@@ -233,7 +233,7 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 /// every platform. Known exclusions: the global git excludes file and other
 /// machine environment outside the `FALLOW_*` variables.
 #[must_use]
-fn analysis_fingerprint(config: &ResolvedConfig) -> String {
+pub fn analysis_fingerprint(config: &ResolvedConfig) -> String {
     analysis_fingerprint_for_version(config, env!("CARGO_PKG_VERSION"))
 }
 
@@ -261,17 +261,17 @@ fn analysis_fingerprint_for_version(config: &ResolvedConfig, version: &str) -> S
         ANALYSIS_FINGERPRINT_SCHEME,
         version,
         &config.detection_config_digest,
-        if config.production {
+        if config.production() {
             "production"
         } else {
             "all"
         },
-        if config.include_entry_exports {
+        if config.include_entry_exports() {
             "entry-exports"
         } else {
             "no-entry-exports"
         },
-        if config.show_cascade {
+        if config.show_cascade() {
             "cascade-shown"
         } else {
             "cascade-hidden"
@@ -566,7 +566,7 @@ fn finding_id_rule_is_off(id: &str, config: &ResolvedConfig) -> bool {
     let Some(kind) = id
         .split(':')
         .nth(1)
-        .and_then(fallow_types::suppress::IssueKind::parse)
+        .and_then(fallow_types::rules::Rule::from_code)
     else {
         return false;
     };
@@ -755,11 +755,10 @@ fn clear_dependency_findings(results: &mut AnalysisResults) {
 }
 
 /// Scope dead-code results to findings affected by changed files.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashSet across the workspace"
-)]
-pub fn filter_by_changed_files(results: &mut AnalysisResults, changed_files: &FxHashSet<PathBuf>) {
+pub(crate) fn filter_by_changed_files(
+    results: &mut AnalysisResults,
+    changed_files: &FxHashSet<PathBuf>,
+) {
     crate::changed_files::filter_results_by_changed_files(results, changed_files);
 }
 
@@ -791,7 +790,7 @@ pub fn filter_configured_ignored_findings(results: &mut AnalysisResults, config:
 /// appended.
 ///
 /// When overrides are configured, per-file rule resolution is used for
-/// file-scoped issue types. Circular dependencies resolve against every file in
+/// file-scoped rules. Circular dependencies resolve against every file in
 /// the cycle. Non-file-scoped issues (unused deps, unlisted deps, duplicate
 /// exports) use the base rules only.
 pub fn apply_rule_severities(results: &mut AnalysisResults, config: &ResolvedConfig) {
@@ -820,15 +819,15 @@ pub fn apply_rule_severities(results: &mut AnalysisResults, config: &ResolvedCon
 ///
 /// A finding is hidden only when the report lists its file in
 /// `unused_files`, or when an inline `fallow-ignore-file unused-file` comment
-/// suppressed that file. A scope, an issue-type selection without unused
+/// suppressed that file. A scope, a rule selection without unused
 /// files, an `ignoreFindings` pattern or an `off` rule that removes the file
-/// from the report therefore hides nothing in that file. The issue-type
+/// from the report therefore hides nothing in that file. The rule
 /// filters clear the suppressed files too, so they must run before this pass.
 /// The baseline runs after this pass, so a baseline entry for the unused file
 /// does not make its findings visible again. `showCascade` keeps every
 /// finding.
 fn hide_cascade_findings(results: &mut AnalysisResults, config: &ResolvedConfig) {
-    if config.show_cascade {
+    if config.show_cascade() {
         return;
     }
     let reported = results.unused_files.iter().map(|f| &f.file.path);
@@ -886,7 +885,11 @@ fn apply_base_collection_rules(results: &mut AnalysisResults, rules: &RulesConfi
     }
     if rules.boundary_violation == Severity::Off {
         results.boundary_violations.clear();
+    }
+    if rules.boundary_coverage == Severity::Off {
         results.boundary_coverage_violations.clear();
+    }
+    if rules.boundary_call_violation == Severity::Off {
         results.boundary_call_violations.clear();
     }
     if rules.policy_violation == Severity::Off {
@@ -1315,13 +1318,13 @@ fn apply_boundary_override_rules(results: &mut AnalysisResults, config: &Resolve
     results.boundary_coverage_violations.retain(|v| {
         config
             .resolve_rules_for_path(&v.violation.path)
-            .boundary_violation
+            .boundary_coverage
             != Severity::Off
     });
     results.boundary_call_violations.retain(|v| {
         config
             .resolve_rules_for_path(&v.violation.path)
-            .boundary_violation
+            .boundary_call_violation
             != Severity::Off
     });
     results.policy_violations.retain(|v| {

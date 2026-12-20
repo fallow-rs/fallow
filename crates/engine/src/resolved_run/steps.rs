@@ -63,7 +63,7 @@ impl GivenSettings {
     }
 
     /// Write the given settings on a config that the steps resolved.
-    pub fn apply(&self, config: &mut ResolvedConfig) {
+    pub(crate) fn apply(&self, config: &mut ResolvedConfig) {
         if let Some(mb) = self.max_file_size_mb {
             config.max_file_size_bytes = fallow_config::resolve_max_file_size_bytes(Some(mb));
         }
@@ -74,7 +74,11 @@ impl GivenSettings {
         // `--include-entry-exports` flag does.
         match self.include_entry_exports {
             Some(true) => config.force_include_entry_exports(),
-            Some(false) => config.include_entry_exports = false,
+            Some(false) => {
+                config.runtime = config
+                    .runtime
+                    .without(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
+            }
             None => {}
         }
         if self.package_baselines == Some(false) {
@@ -283,18 +287,19 @@ fn with_undeclared_workspace_diagnostics(
             dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone())
         })
         .collect();
-    for diagnostic in fallow_config::find_undeclared_workspaces_with_workspace_ignores(
+    let mut undeclared = fallow_config::find_undeclared_workspaces_with_workspace_ignores(
         &config.root,
         workspaces,
         &config.ignore_patterns,
         &config.ignore_workspaces,
-    ) {
-        let canonical =
-            dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone());
-        if existing.insert(canonical) {
-            diagnostics.push(diagnostic);
-        }
-    }
+    );
+    undeclared.retain(|diagnostic| {
+        existing.insert(
+            dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone()),
+        )
+    });
+    fallow_config::sort_undeclared_workspaces(&mut undeclared);
+    diagnostics.extend(undeclared);
     diagnostics
 }
 
@@ -328,7 +333,7 @@ pub(crate) fn validate_command_config(
 
 /// Validate the globs of the external plugins.
 fn validate_external_plugins(root: &Path, config: &FallowConfig) -> EngineResult<()> {
-    fallow_config::discover_and_validate_external_plugins(root, &config.plugins)
+    fallow_config::discover_and_validate_external_plugins(config.config_base(root), &config.plugins)
         .map(drop)
         .map_err(|errors| joined_config_errors("invalid external plugin definition", &errors))
 }
@@ -359,6 +364,7 @@ fn validate_snapshot_boundaries_and_rule_packs(
     config
         .validate_snapshot_boundaries(root, snapshot)
         .map_err(|errors| joined_config_errors("invalid boundary configuration", &errors))?;
+    let rule_pack_root = config.config_base(rule_pack_root);
     let packs = fallow_config::load_rule_packs(rule_pack_root, &config.rule_packs)
         .map_err(|errors| joined_config_errors("invalid rule pack", &errors))?;
     // The base revision of `audit --base` evaluates the rule packs of the

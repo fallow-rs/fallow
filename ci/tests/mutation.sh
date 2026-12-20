@@ -83,7 +83,7 @@ mut_run_main() {
     rc=0
     fallow_mutation_main || rc=$?
     printf '%s' "$rc"
-  )
+ )
 }
 
 # Prints the status file as "outcome exit_code not_run_reason".
@@ -161,8 +161,9 @@ assert_contains "$(cat "$W/mock.log")" " --all" "mutation: all scope passes --al
 # --- Score gate (exit 1) ---
 
 W="$MUT_TMP/gate"
+jq '.exit_code = 1' "$FIXTURES/mutation-partial.json" > "$MUT_TMP/gate-report.json"
 RC=$(mut_run_main "$W" FALLOW_MUTATION_SCOPE=all FALLOW_MUTATION_MIN_SCORE=90 \
-  MOCK_MUTATION_EXIT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-partial.json")
+  MOCK_MUTATION_EXIT=0 MOCK_MUTATION_REPORT="$MUT_TMP/gate-report.json")
 mut_assert_eq "$RC" "1" "mutation: a failed score gate returns 1"
 assert_contains "$(cat "$W/mock.log")" "--min-score 90" "mutation: minimum score reaches the command"
 mut_assert_eq "$(mut_status "$W")" "gate-failed 1 null" "mutation: a failed score gate is gate-failed"
@@ -264,24 +265,22 @@ mut_render_args() {
     # shellcheck source=../scripts/mutation_common.sh
     source "$MUT_SCRIPTS/mutation_common.sh"
     fallow_mutation_render_args "${MUT_RENDER_DIR:-}" | tr '\n' ' '
-  )
+ )
 }
 
 RW="$MUT_TMP/render"
 mkdir -p "$RW"
 cp "$FIXTURES/mutation-clean.json" "$RW/fallow-mutation.json"
 printf '{"outcome":"ok","exit_code":0,"not_run_reason":null}\n' > "$RW/fallow-mutation-status.json"
-mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args FALLOW_HAS_MUTATION_REPORT=false)" "" \
-  "mutation render args: a CLI without --mutation-report gets no argument"
-mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args FALLOW_HAS_MUTATION_REPORT=true)" \
+mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args)" \
   "--mutation-report $RW/fallow-mutation.json " "mutation render args: a report gives --mutation-report"
 printf '{"outcome":"refused","exit_code":null,"not_run_reason":"fork-refused"}\n' > "$RW/fallow-mutation-status.json"
-mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args FALLOW_HAS_MUTATION_REPORT=true)" \
+mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args)" \
   "--mutation-not-run fork-refused " "mutation render args: a not-run reason gives --mutation-not-run"
 printf '{"outcome":"refused","exit_code":null,"not_run_reason":"--format sarif"}\n' > "$RW/fallow-mutation-status.json"
-mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args FALLOW_HAS_MUTATION_REPORT=true)" \
+mut_assert_eq "$(MUT_RENDER_DIR="$RW" mut_render_args)" \
   "--mutation-report $RW/fallow-mutation.json " "mutation render args: a reason outside the closed set is ignored"
-mut_assert_eq "$(mut_render_args FALLOW_HAS_MUTATION_REPORT=true)" "" \
+mut_assert_eq "$(mut_render_args)" "" \
   "mutation render args: a job with no mutation step gets no argument"
 
 # --- GitLab render arguments (gitlab_common.sh) ---
@@ -298,18 +297,15 @@ mut_gitlab_render_args() {
     source "$MUT_SCRIPTS/gitlab_common.sh"
     prepare_fallow_render_args pr-comment-gitlab
     printf '%s ' "${FALLOW_RENDER_ARGS[@]}"
-  )
+ )
 }
 
 printf '{"outcome":"ok","exit_code":0,"not_run_reason":null}\n' > "$RW/fallow-mutation-status.json"
-GL_ARGS=$(mut_gitlab_render_args FALLOW_HAS_MUTATION_REPORT=true \
+GL_ARGS=$(mut_gitlab_render_args \
   FALLOW_MUTATION_STATUS_FILE="$RW/fallow-mutation-status.json" FALLOW_MUTATION_RESULTS_FILE="$RW/fallow-mutation.json")
 assert_contains "$GL_ARGS" "--format pr-comment-gitlab --mutation-report $RW/fallow-mutation.json" \
   "gitlab render args: the comment and the review get the mutation report"
-GL_ARGS=$(mut_gitlab_render_args FALLOW_HAS_MUTATION_REPORT=false \
-  FALLOW_MUTATION_STATUS_FILE="$RW/fallow-mutation-status.json" FALLOW_MUTATION_RESULTS_FILE="$RW/fallow-mutation.json")
-assert_not_contains "$GL_ARGS" "--mutation" "gitlab render args: a CLI without --mutation-report gets no argument"
-GL_ARGS=$(mut_gitlab_render_args FALLOW_HAS_MUTATION_REPORT=true FALLOW_COMMAND=fix \
+GL_ARGS=$(mut_gitlab_render_args  FALLOW_COMMAND=fix \
   FALLOW_MUTATION_STATUS_FILE="$RW/fallow-mutation-status.json" FALLOW_MUTATION_RESULTS_FILE="$RW/fallow-mutation.json")
 assert_not_contains "$GL_ARGS" "--mutation" "gitlab render args: a fix envelope gets no mutation argument"
 
@@ -338,7 +334,7 @@ mut_run_gitlab() {
     rc=0
     bash "$MUT_SCRIPTS/mutation.sh" > "$work/stdout.log" 2>&1 || rc=$?
     printf '%s' "$rc"
-  )
+ )
 }
 
 W="$MUT_TMP/gl-fork"
@@ -483,15 +479,14 @@ assert_not_contains "$GL_TEMPLATE" "fallow-mutation-section.md" "gitlab template
 assert_not_contains "$GL_TEMPLATE" "fallow-mutation-tasks.json" "gitlab template: no tasks file is an artifact"
 assert_not_contains "$GL_TEMPLATE" "--allow-dirty" "gitlab template: never passes --allow-dirty"
 assert_not_contains "$GL_TEMPLATE" "fallow_mutation_status_message" "gitlab template: no shell text for the mutation status"
-assert_contains "$GL_TEMPLATE" 'mutation-min-score)' "gitlab template: gate_owning_value knows the mutation gate"
 
 mut_line() {
   grep -nF -- "$1" "$GL_FILE" | head -1 | cut -d: -f1
 }
 SCOPE_LINE=$(mut_line 'fallow-scope/mr.diff')
 MUT_LINE=$(mut_line 'bash /tmp/fallow-scripts/mutation.sh')
-COPY_LINE=$(mut_line '" fallow-mr.diff')
-ANALYSIS_LINE=$(mut_line 'fallow "${RUN_ARGS[@]}" > fallow-results.json')
+COPY_LINE=$(mut_line '/fallow-mr.diff"')
+ANALYSIS_LINE=$(mut_line 'fallow "${RUN_ARGS[@]}"')
 if [ -n "$SCOPE_LINE" ] && [ -n "$MUT_LINE" ] && [ -n "$COPY_LINE" ] && [ -n "$ANALYSIS_LINE" ] \
     && [ "$SCOPE_LINE" -lt "$MUT_LINE" ] && [ "$MUT_LINE" -lt "$COPY_LINE" ] && [ "$COPY_LINE" -lt "$ANALYSIS_LINE" ]; then
   pass "gitlab template: the scope block, the mutation run, the diff copy and the analysis run in this order"
@@ -504,7 +499,7 @@ if grep -qE 'git diff .*> fallow-mr\.diff' "$GL_FILE"; then
 else
   pass "gitlab template: the project directory gets a copy of the scope diff, not a second diff"
 fi
-RESULT_LINE=$(mut_line '# ── Mutation result')
+RESULT_LINE=$(mut_line 'case "$MUTATION_OUTCOME" in')
 DOTENV_LINE=$(mut_line '} > fallow-gates.env')
 if [ -n "$RESULT_LINE" ] && [ -n "$DOTENV_LINE" ] && [ "$RESULT_LINE" -lt "$DOTENV_LINE" ]; then
   pass "gitlab template: fallow-gates.env is written after the mutation result block"
@@ -517,10 +512,10 @@ fi
 
 # The generated script reads the scripts of the preparation step from
 # /tmp/fallow-scripts.
-mkdir -p /tmp/fallow-scripts
+mkdir -p "$INSTALL_TMP/fallow-scripts"
 for script in comment.sh review.sh gitlab_common.sh mutation.sh mutation_common.sh; do
-  cp "$MUT_SCRIPTS/$script" "/tmp/fallow-scripts/$script"
-  chmod +x "/tmp/fallow-scripts/$script"
+  cp "$MUT_SCRIPTS/$script" "$INSTALL_TMP/fallow-scripts/$script"
+  chmod +x "$INSTALL_TMP/fallow-scripts/$script"
 done
 
 # A fake `fallow` before the runner stub of run.sh. It answers the capability
@@ -531,11 +526,6 @@ mkdir -p "$MUT_GL_BIN"
 cat > "$MUT_GL_BIN/fallow" <<SH
 #!/usr/bin/env bash
 printf 'fallow %s\n' "\$*" >> "\$MOCK_LOG"
-if [ "\${1:-} \${2:-}" = "report --help" ]; then
-  printf 'Usage: fallow report [OPTIONS] --from <PATH>\n'
-  [ "\${MOCK_HAS_MUTATION_REPORT:-}" = "1" ] && printf '      --mutation-report <PATH>\n'
-  exit 0
-fi
 if [ "\${1:-}" = "mutation" ]; then
   exec "$MUT_BIN/fallow" "\$@"
 fi
@@ -544,9 +534,8 @@ SH
 chmod +x "$MUT_GL_BIN/fallow"
 
 MUT_ENVELOPE="$MUT_TMP/analysis.json"
-printf '%s\n' '{"kind":"dead-code","schema_version":9,"version":"3.42.0","total_issues":0,"summary":{"total_issues":0},"unused_files":[],"unused_exports":[]}' \
-  > "$MUT_ENVELOPE"
-jq '.gate_outcomes = {"mutation-min-score": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 90.0}}' \
+cp "$FIXTURES/duplication.json" "$MUT_ENVELOPE"
+jq '.exit_code = 1 | .gate_outcomes = {"mutation-min-score": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 90.0}}' \
   "$FIXTURES/mutation-partial.json" > "$MUT_TMP/mutation-gate.json"
 
 # Runs the generated script in a new work directory with mutation testing on.
@@ -571,13 +560,13 @@ mut_run_template() {
 
 W="$MUT_TMP/gl-gate"
 mkdir -p "$MUT_TMP/gl-gate-tmp"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_EXIT=1 \
+mut_run_template "$W" MOCK_MUTATION_EXIT=1 \
   MOCK_MUTATION_REPORT="$MUT_TMP/mutation-gate.json" FALLOW_MUTATION_MIN_SCORE=90
 OUT=$(cat "$W/output.log")
 mut_assert_eq "$MUT_GL_STATUS" "1" "gitlab template: a failed mutation score gate exits 1"
-assert_contains "$OUT" "ERROR: Fallow mutation-min-score gate failed: mutation score 50% is below the minimum 90%." \
-  "gitlab template: the job log names the mutation score and the minimum"
-mut_assert_eq "$(grep -c 'mutation-min-score gate failed' "$W/output.log")" "1" \
+assert_contains "$OUT" "Fallow gates with status fail: mutation-min-score" \
+  "gitlab template: the job log names the mutation score gate"
+mut_assert_eq "$(grep -c 'Fallow gates with status fail: mutation-min-score' "$W/output.log")" "1" \
   "gitlab template: the mutation gate failure prints once"
 mut_assert_eq "$(grep '^FALLOW_GATES_FAILED=' "$W/fallow-gates.env")" "FALLOW_GATES_FAILED=mutation-min-score" \
   "gitlab template: fallow-gates.env lists mutation-min-score in FALLOW_GATES_FAILED"
@@ -588,43 +577,29 @@ assert_contains "$(grep -- '--format codeclimate' "$MUT_TMP/gl-gate.log")" "--mu
 
 W="$MUT_TMP/gl-pass"
 mkdir -p "$MUT_TMP/gl-pass-tmp"
-jq '.gate_outcomes["mutation-min-score"].status = "pass" | .gate_outcomes["mutation-min-score"].threshold = 40.0' \
+jq '.exit_code = 0 | .gate_outcomes["mutation-min-score"].status = "pass" | .gate_outcomes["mutation-min-score"].threshold = 40.0' \
   "$MUT_TMP/mutation-gate.json" > "$MUT_TMP/mutation-pass.json"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_REPORT="$MUT_TMP/mutation-pass.json" FALLOW_MUTATION_MIN_SCORE=40
+mut_run_template "$W" MOCK_MUTATION_REPORT="$MUT_TMP/mutation-pass.json" FALLOW_MUTATION_MIN_SCORE=40
 mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a passed mutation score gate exits 0"
 mut_assert_eq "$(grep '^FALLOW_GATES_PASSED=' "$W/fallow-gates.env")" "FALLOW_GATES_PASSED=mutation-min-score" \
   "gitlab template: fallow-gates.env lists a passed mutation gate in FALLOW_GATES_PASSED"
 
 W="$MUT_TMP/gl-coverage-gate"
 mkdir -p "$MUT_TMP/gl-coverage-gate-tmp"
-jq '.gate_outcomes = {"mutation-min-coverage": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
+jq '.exit_code = 1 | .gate_outcomes = {"mutation-min-coverage": {"status": "fail", "enforced": true, "observed": 50.0, "threshold": 80.0}}' \
   "$FIXTURES/mutation-clean.json" > "$MUT_TMP/mutation-coverage-gate.json"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_EXIT=1 \
+mut_run_template "$W" MOCK_MUTATION_EXIT=1 \
   MOCK_MUTATION_REPORT="$MUT_TMP/mutation-coverage-gate.json"
 OUT=$(cat "$W/output.log")
 mut_assert_eq "$MUT_GL_STATUS" "1" "gitlab template: a failed mutation coverage gate exits 1"
-assert_contains "$OUT" "ERROR: Fallow mutation-min-coverage gate failed: mutant coverage 50% is below the minimum 80%." \
-  "gitlab template: the job log names mutant coverage and the minimum"
+assert_contains "$OUT" "Fallow gates with status fail: mutation-min-coverage" \
+  "gitlab template: the job log names mutation coverage gate"
 mut_assert_eq "$(grep '^FALLOW_GATES_FAILED=' "$W/fallow-gates.env")" "FALLOW_GATES_FAILED=mutation-min-coverage" \
   "gitlab template: fallow-gates.env lists mutation-min-coverage in FALLOW_GATES_FAILED"
 
-W="$MUT_TMP/gl-oldcli"
-mkdir -p "$MUT_TMP/gl-oldcli-tmp"
-mut_run_template "$W" MOCK_MUTATION_EXIT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-partial.json" FALLOW_MUTATION_MIN_SCORE=90
-OUT=$(cat "$W/output.log")
-mut_assert_eq "$MUT_GL_STATUS" "1" "gitlab template: with an older CLI, a failed mutation gate still exits 1"
-assert_contains "$OUT" "ERROR: Fallow mutation-min-score gate failed" \
-  "gitlab template: with an older CLI, the job log names the failed mutation gate"
-assert_not_contains "$(cat "$MUT_TMP/gl-oldcli.log")" "--mutation-" \
-  "gitlab template: a CLI without --mutation-report gets no mutation flag"
-assert_contains "$OUT" "cannot render them. Use fallow 3." \
-  "gitlab template: with an older CLI, the job log names the upgrade"
-mut_assert_eq "$(grep '^FALLOW_GATES_FAILED=' "$W/fallow-gates.env")" "FALLOW_GATES_FAILED=" \
-  "gitlab template: a report without gate_outcomes adds no gate name"
-
 W="$MUT_TMP/gl-forkmr"
 mkdir -p "$MUT_TMP/gl-forkmr-tmp"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
+mut_run_template "$W" MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
   CI_MERGE_REQUEST_IID=7 CI_MERGE_REQUEST_SOURCE_PROJECT_ID=200 CI_PROJECT_ID=100
 mut_assert_eq "$MUT_GL_STATUS" "2" "gitlab template: a refused mutation run exits 2"
 assert_contains "$(grep -- '--format codeclimate' "$MUT_TMP/gl-forkmr.log")" "--mutation-not-run fork-refused" \
@@ -634,7 +609,7 @@ assert_contains "$(cat "$W/output.log")" "ERROR: Mutation testing did not run" \
 
 W="$MUT_TMP/gl-toolfail"
 mkdir -p "$MUT_TMP/gl-toolfail-tmp"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_EXIT=2 \
+mut_run_template "$W" MOCK_MUTATION_EXIT=2 \
   MOCK_MUTATION_STDOUT='{"error":true,"message":"vitest 3.2.4 is not supported","exit_code":2,"code":"FALLOW_MUTATION_RUNNER_UNSUPPORTED"}'
 mut_assert_eq "$MUT_GL_STATUS" "2" "gitlab template: a mutation tool failure exits 2"
 assert_contains "$(cat "$W/output.log")" "ERROR: fallow mutation failed (exit code 2, FALLOW_MUTATION_RUNNER_UNSUPPORTED)" \
@@ -663,7 +638,7 @@ run_generated_gitlab_fixture "$W" \
   MOCK_LOG="$MUT_TMP/gl-scope.log" \
   MOCK_GATE_ENVELOPE="$MUT_ENVELOPE" \
   MOCK_MUTATION_DIRTY_CHECK=1 \
-  MOCK_HAS_MUTATION_REPORT=1 \
+ \
   MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
   TMPDIR="$MUT_TMP/gl-scope-tmp" \
   FALLOW_ROOT=. \
@@ -688,7 +663,7 @@ mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a clean mutation run in a m
 
 W="$MUT_TMP/gl-test-command"
 mkdir -p "$MUT_TMP/gl-test-command-tmp"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
+mut_run_template "$W" MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
   FALLOW_MUTATION_TEST_COMMAND='printf "test-command plan=%s\n" "${FALLOW_MUTATION_TEST_RUN:-none}" >> "$MOCK_LOG"'
 GL_LOG=$(cat "$MUT_TMP/gl-test-command.log")
 mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a passing test command and a clean run exit 0"
@@ -699,7 +674,7 @@ mut_assert_eq "$(grep -n -e '^test-command' -e '^fallow mutation --root' "$MUT_T
 
 W="$MUT_TMP/gl-test-command-fail"
 mkdir -p "$MUT_TMP/gl-test-command-fail-tmp"
-mut_run_template "$W" MOCK_HAS_MUTATION_REPORT=1 MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
+mut_run_template "$W" MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json" \
   FALLOW_MUTATION_TEST_COMMAND='exit 5'
 mut_assert_eq "$MUT_GL_STATUS" "5" "gitlab template: a failing test command fails the job with its exit code"
 assert_not_contains "$(cat "$MUT_TMP/gl-test-command-fail.log")" "fallow mutation --root" \
@@ -709,7 +684,7 @@ assert_contains "$(cat "$W/output.log")" "ERROR: The test command (FALLOW_MUTATI
 
 W="$MUT_TMP/gl-off"
 mkdir -p "$MUT_TMP/gl-off-tmp"
-mut_run_template "$W" FALLOW_MUTATION=false MOCK_HAS_MUTATION_REPORT=1
+mut_run_template "$W" FALLOW_MUTATION=false
 mut_assert_eq "$MUT_GL_STATUS" "0" "gitlab template: a job without mutation testing exits 0"
 assert_not_contains "$(cat "$MUT_TMP/gl-off.log")" "--mutation-" \
   "gitlab template: a job without mutation testing passes no mutation flag"
@@ -743,7 +718,7 @@ mut_run_test_command() {
     rc=0
     fallow_mutation_test_command > "$work/stdout.log" 2>&1 || rc=$?
     printf '%s' "$rc"
-  )
+ )
 }
 
 W="$MUT_TMP/test-command"
@@ -761,11 +736,6 @@ assert_contains "$LOG" "test-command cwd=pkg plan=/plan/plan.json token=none" \
   "mutation test command: the command runs in the root, with the plan and with no token"
 mut_assert_eq "$(grep -c '^test-command' "$W/mock.log")" "1" "mutation test command: the command runs one time"
 assert_not_contains "$LOG" "<leaked>" "mutation test command: the wrapper gets no token"
-
-W="$MUT_TMP/test-command-long-help"
-RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_LONG_HELP=1)
-assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=/plan/plan.json" \
-  "mutation test command: a long help text of the wrapper still arms the plan"
 
 W="$MUT_TMP/test-command-fail"
 RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_TEST_EXIT=3)
@@ -785,14 +755,6 @@ assert_not_contains "$(cat "$W/mock.log")" "test-run --root" "mutation test comm
 assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=none token=none" \
   "mutation test command: with no change scope, the command runs plain in the root"
 assert_contains "$(cat "$W/stdout.log")" "no change scope" "mutation test command: the log says why the plan is absent"
-
-W="$MUT_TMP/test-command-oldcli"
-RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE=all MOCK_NO_TEST_RUN=1 MOCK_TEST_EXIT=4)
-mut_assert_eq "$RC" "4" "mutation test command: with an older CLI, the exit code of the command is the return code"
-assert_contains "$(cat "$W/mock.log")" "test-command cwd=pkg plan=none token=none" \
-  "mutation test command: an older CLI runs the command plain"
-assert_contains "$(cat "$W/stdout.log")" "has no mutation test-run command" \
-  "mutation test command: the log names the missing command"
 
 W="$MUT_TMP/test-command-badpath"
 RC=$(mut_run_test_command "$W" FALLOW_MUTATION_SCOPE="-x")
@@ -855,7 +817,7 @@ for shape in parent leaf dangling directory; do
     cd "$W/work" || exit 99
     source "$MUT_SCRIPTS/mutation_common.sh"
     FALLOW_MUTATION_OUT_DIR=out FALLOW_MUTATION_REFUSE_REASON=event-refused fallow_mutation_main
-  ) > "$W/log" 2>&1 || RC=$?
+ ) > "$W/log" 2>&1 || RC=$?
   mut_assert_eq "$RC" 2 "mutation artifacts: rejects $shape before cleanup"
   mut_assert_eq "$(cat "$W/outside/fallow-mutation.json")" 'preserve outside report' \
     "mutation artifacts: $shape preserves the outside report"
@@ -870,7 +832,7 @@ for attempt in event-refused fork-refused; do
     cd "$W" || exit 99
     source "$MUT_SCRIPTS/mutation_common.sh"
     FALLOW_MUTATION_OUT_DIR=reports/nested FALLOW_MUTATION_REFUSE_REASON="$attempt" fallow_mutation_main
-  ) > "$W/log" 2>&1 || RC=$?
+ ) > "$W/log" 2>&1 || RC=$?
   mut_assert_eq "$RC" 2 "mutation artifacts: $attempt run reports the requested refusal"
   mut_assert_eq "$(jq -r .outcome "$W/reports/nested/fallow-mutation-status.json")" refused \
     "mutation artifacts: $attempt run writes its status through regular paths"

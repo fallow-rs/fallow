@@ -13,21 +13,21 @@ use fallow_cli::report::{
     github_summary::{LinkContext, render_summary},
 };
 use fallow_output::{
-    CiIssue, CiProvider, ExplainOutput, InspectEvidence, InspectEvidenceScope,
+    CiFinding, CiProvider, ExplainOutput, InspectEvidence, InspectEvidenceScope,
     InspectEvidenceSection, InspectFileIdentity, InspectIdentity, InspectOutput,
     InspectTargetDescriptor, PrCommentRenderInput, render_pr_comment,
     serialize_explain_json_output, serialize_inspect_json_output, strip_root_prefix,
 };
 use serde_json::json;
 
-const ISSUE_COUNT: usize = 250;
+const FINDING_COUNT: usize = 250;
 const SAVED_REPORT_FINDING_COUNT: usize = 1_000;
 const CLONE_INSTANCE_COUNT: usize = 4_000;
 const BENCH_ROOT: &str = "/home/user/project/";
 
-fn create_ci_issues() -> Vec<CiIssue> {
-    (0..ISSUE_COUNT)
-        .map(|index| CiIssue {
+fn create_ci_findings() -> Vec<CiFinding> {
+    (0..FINDING_COUNT)
+        .map(|index| CiFinding {
             rule_id: if index % 3 == 0 {
                 "fallow/unused-export".to_string()
             } else {
@@ -40,7 +40,6 @@ fn create_ci_issues() -> Vec<CiIssue> {
             end_line: None,
             other_locations: Vec::new(),
             fingerprint: format!("fp-{index:04}"),
-            legacy_fingerprint: None,
             audit: None,
         })
         .collect()
@@ -74,6 +73,7 @@ fn create_inspect_output() -> InspectOutput {
         json!({"imports": 8, "exports": 12, "reachable": true}),
     );
     InspectOutput {
+        gate_outcomes: None,
         target: InspectTargetDescriptor::File {
             file: "src/module.ts".to_string(),
         },
@@ -122,7 +122,7 @@ fn create_saved_dead_code_envelope() -> serde_json::Value {
     json!({
         "kind": "dead-code",
         "elapsed_ms": 125,
-        "total_issues": SAVED_REPORT_FINDING_COUNT,
+        "total_findings": SAVED_REPORT_FINDING_COUNT,
         "unused_exports": unused_exports,
     })
 }
@@ -130,12 +130,12 @@ fn create_saved_dead_code_envelope() -> serde_json::Value {
 fn component_output_pr_comment_render(c: &mut Criterion) {
     c.bench_function("component_output_pr_comment_render", |bencher| {
         bencher.iter_batched_ref(
-            create_ci_issues,
-            |issues| {
+            create_ci_findings,
+            |findings| {
                 render_pr_comment(&PrCommentRenderInput {
                     command: "audit",
                     provider: CiProvider::Github,
-                    issues,
+                    findings,
                     marker_id: "bench".to_string(),
                     max_comments: 50,
                     category_for_rule: &category_for_rule,
@@ -207,7 +207,7 @@ fn create_clone_report_value() -> serde_json::Value {
             })
         })
         .collect();
-    json!({ "dupes": { "clone_groups": [{ "instances": instances }] } })
+    json!({ "duplication": { "clone_groups": [{ "instances": instances }] } })
 }
 
 fn component_output_strip_root_prefix_clone_report(c: &mut Criterion) {

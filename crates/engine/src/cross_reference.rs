@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use rustc_hash::FxHashSet;
 use serde::Serialize;
 
-use crate::duplicates::{CloneInstance, DuplicationReport};
+use crate::duplication::{CloneInstance, DuplicationReport};
 use crate::results::AnalysisResults;
 
 /// A combined finding where a clone instance overlaps with a dead-code issue.
@@ -156,7 +156,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::duplicates::{CloneGroup, DuplicationStats};
+    use crate::duplication::{CloneGroup, DuplicationStats};
     use fallow_types::{
         output_dead_code::{UnusedExportFinding, UnusedFileFinding, UnusedTypeFinding},
         results::{UnusedExport, UnusedFile},
@@ -182,8 +182,9 @@ mod tests {
                 token_count: 50,
                 line_count: 10,
                 similarity: None,
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             }],
+            near_clone_groups: Vec::new(),
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),

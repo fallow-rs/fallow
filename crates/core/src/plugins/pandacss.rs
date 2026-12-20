@@ -9,7 +9,6 @@
 //! plugin packages (e.g. `@pandacss/preset-panda`, `@park-ui/panda-preset`) are
 //! not flagged as unused.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@pandacss/dev"];
@@ -30,12 +29,12 @@ define_plugin! {
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, _root) {
+    resolve_config(ast, _root) {
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
         let preset_strings =
-            config_parser::extract_config_shallow_strings(source, config_path, "presets");
+            ast.shallow_strings("presets");
         for preset in &preset_strings {
             result
                 .referenced_dependencies
@@ -61,7 +60,7 @@ mod tests {
             });
         ";
         let plugin = PandaCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("panda.config.ts"),
             source,
             std::path::Path::new("/project"),
@@ -81,7 +80,7 @@ mod tests {
             });
         ";
         let plugin = PandaCssPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("panda.config.ts"),
             source,
             std::path::Path::new("/project"),

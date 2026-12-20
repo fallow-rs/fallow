@@ -1,3 +1,4 @@
 {
-  "production": { "deadCode": true, "dupes": false, "health": false }
+  "production": { "deadCode": true, "duplication": false, "health": false },
+  "duplication": { "tests": { "ignore": false } }
 }

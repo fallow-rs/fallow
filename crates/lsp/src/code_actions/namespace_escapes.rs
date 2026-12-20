@@ -1,23 +1,40 @@
 //! Line-level suppression of namespace escapes.
 
+use super::line_suppression::{SavedDocument, Suppression};
+use crate::editor::EditorAnalysisResults as AnalysisResults;
 use crate::{
     diagnostics::namespace_escapes::namespace_escape_diagnostic, position::PositionMapper,
 };
-use fallow_api::EditorAnalysisResults as AnalysisResults;
-use ls_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri, WorkspaceEdit,
-};
+use fallow_types::rules::Rule;
+use ls_types::CodeActionOrCommand;
+#[cfg(test)]
+use ls_types::{Position, Range, Uri};
 use std::path::Path;
 
-/// Offer a suppression comment above the import line only for a saved,
-/// current analysed source. The request boundary supplies the source only
-/// when the captured document version still matches.
-#[expect(
-    clippy::disallowed_types,
-    reason = "ls_types WorkspaceEdit.changes uses std HashMap"
-)]
-#[must_use]
-pub fn build_suppress_namespace_escape_actions(
+/// The comment goes above the import line.
+pub(super) fn namespace_escape_actions(
+    results: &AnalysisResults,
+    root: &Path,
+    document: &SavedDocument<'_>,
+) -> Vec<CodeActionOrCommand> {
+    let mut mapper = PositionMapper::default();
+    document.suppress_lines(
+        Rule::NamespaceEscape,
+        &results.namespace_escapes,
+        |finding| (&finding.escape.path, finding.escape.line),
+        |finding, anchor| {
+            let name = finding.escape.local_name.as_str();
+            anchor.content.contains(name).then(|| Suppression {
+                title: format!("Keep namespace '{name}' as a whole object (suppress on this line)"),
+                diagnostic: namespace_escape_diagnostic(finding, root, &mut mapper),
+            })
+        },
+    )
+}
+
+/// Open the saved file and build the actions of this rule only.
+#[cfg(test)]
+fn build_suppress_namespace_escape_actions(
     results: &AnalysisResults,
     root: &Path,
     file_path: &Path,
@@ -25,59 +42,15 @@ pub fn build_suppress_namespace_escape_actions(
     cursor: &Range,
     live_source: &str,
 ) -> Vec<CodeActionOrCommand> {
-    if results.namespace_escapes.is_empty() {
-        return Vec::new();
-    }
-    if crate::position::read_document_text(file_path).is_none_or(|saved| saved != live_source) {
-        return Vec::new();
-    }
-    let file_lines: Vec<_> = live_source.lines().collect();
-    let mut mapper = PositionMapper::default();
-    results
-        .namespace_escapes
-        .iter()
-        .filter_map(|finding| {
-            let escape = &finding.escape;
-            let line = escape.line.saturating_sub(1);
-            if escape.path != file_path || line < cursor.start.line || line > cursor.end.line {
-                return None;
-            }
-            let content = file_lines.get(line as usize)?;
-            if !content.contains(escape.local_name.as_str()) {
-                return None;
-            }
-            let diagnostic = namespace_escape_diagnostic(finding, root, &mut mapper);
-            let indent: String = content.chars().take_while(|c| c.is_whitespace()).collect();
-            let position = Position { line, character: 0 };
-            let edit = TextEdit {
-                range: Range {
-                    start: position,
-                    end: position,
-                },
-                new_text: format!("{indent}// fallow-ignore-next-line namespace-escape\n"),
-            };
-            let changes = std::collections::HashMap::from([(uri.clone(), vec![edit])]);
-            Some(CodeActionOrCommand::CodeAction(CodeAction {
-                title: format!(
-                    "Keep namespace '{}' as a whole object (suppress on this line)",
-                    escape.local_name
-                ),
-                kind: Some(CodeActionKind::QUICKFIX),
-                diagnostics: Some(vec![diagnostic]),
-                edit: Some(WorkspaceEdit {
-                    changes: Some(changes),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }))
-        })
-        .collect()
+    SavedDocument::open(file_path, uri, cursor, live_source).map_or_else(Vec::new, |document| {
+        namespace_escape_actions(results, root, &document)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_api::editor_results::{
+    use crate::editor::editor_results::{
         NamespaceEscape, NamespaceEscapeFinding, NamespaceEscapeReason,
     };
 

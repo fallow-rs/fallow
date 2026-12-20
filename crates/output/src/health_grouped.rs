@@ -78,7 +78,7 @@ pub struct HealthGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_source_consistency: Option<CoverageSourceConsistency>,
     /// Per-group vital signs recomputed from the files in this group. Absent
-    /// when --score-only suppressed top-level vital signs.
+    /// when `fallow health --score` suppressed top-level vital signs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vital_signs: Option<VitalSigns>,
     /// Per-group health score recomputed from the per-group vital signs. Absent
@@ -86,7 +86,7 @@ pub struct HealthGroup {
     /// clone group with two or more instances in total and one or more in
     /// this group, and counts only the lines of the instances in this group.
     /// A clone that spans two groups thus lowers the score of each group.
-    /// `dupes --group-by` assigns each clone group to one owner instead.
+    /// `duplication --group-by` assigns each clone group to one owner instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health_score: Option<HealthScore>,
     /// Trend of this group against the same group in the baseline snapshot.
@@ -104,6 +104,9 @@ pub struct HealthGroup {
     /// payload.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<HealthFinding>,
+    /// Invalid threshold comments in the files of this group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threshold_findings: Vec<crate::InvalidThresholdOverrideFinding>,
     /// File scores restricted to files in this group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_scores: Vec<FileHealthScore>,
@@ -147,7 +150,7 @@ const UNOWNED_GROUP_KEY: &str = "(unowned)";
 pub fn health_groups_in_display_order(groups: &[HealthGroup]) -> Vec<&HealthGroup> {
     let mut ordered: Vec<&HealthGroup> = groups.iter().collect();
     if groups.iter().any(|group| group.health_score.is_some()) {
-        ordered.sort_by(|a, b| {
+        fallow_types::sort_rows(&mut ordered, |a, b| {
             let unowned = (a.key == UNOWNED_GROUP_KEY).cmp(&(b.key == UNOWNED_GROUP_KEY));
             let a_score = a.health_score.as_ref().map_or(f64::INFINITY, |hs| hs.score);
             let b_score = b.health_score.as_ref().map_or(f64::INFINITY, |hs| hs.score);

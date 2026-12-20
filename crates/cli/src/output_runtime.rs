@@ -3,8 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-static TELEMETRY_ANALYSIS_RUN_ID: Mutex<Option<String>> = Mutex::new(None);
-
 /// The baseline this run loaded, recorded for the `recheck-baseline` next step.
 static LOADED_BASELINE: Mutex<Option<LoadedBaselineRecheck>> = Mutex::new(None);
 
@@ -60,7 +58,7 @@ pub fn workspace_patterns() -> Vec<String> {
 /// receives the path the caller wrote, and the path is the only part a
 /// consumer cannot reconstruct from the envelope. One slot per process is
 /// honest because a standalone command loads at most one baseline; `command`
-/// is what keeps a `dupes` render from offering a `dead-code` path when a
+/// is what keeps a `duplication` render from offering a `dead-code` path when a
 /// single process ran both.
 #[derive(Clone, Debug)]
 pub struct LoadedBaselineRecheck {
@@ -109,20 +107,7 @@ pub fn loaded_baseline_for(command: &str) -> Option<LoadedBaselineRecheck> {
         .filter(|loaded| loaded.command == command)
 }
 
-pub fn set_telemetry_analysis_run_id(run_id: Option<String>) {
-    if let Ok(mut current) = TELEMETRY_ANALYSIS_RUN_ID.lock() {
-        *current = run_id;
-    }
-}
-
-#[must_use]
-pub fn telemetry_analysis_run_id() -> Option<String> {
-    TELEMETRY_ANALYSIS_RUN_ID
-        .lock()
-        .ok()
-        .and_then(|id| id.clone())
-}
-
+pub use fallow_output::host::{set_telemetry_analysis_run_id, telemetry_analysis_run_id};
 #[cfg(test)]
 mod tests {
     use super::*;

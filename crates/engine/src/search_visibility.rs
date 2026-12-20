@@ -301,7 +301,8 @@ impl SearchTarget {
             self.exposures
                 .get(&re_export.source_file)
                 .is_some_and(|names| {
-                    re_export.imported_name == "*" || names.contains(&re_export.imported_name)
+                    let imported = re_export.imported_name(graph);
+                    re_export.imports_star() || names.iter().any(|name| name == imported)
                 })
         };
         module
@@ -661,7 +662,7 @@ fn default_declaration_name(source: &str, start: usize) -> Option<&str> {
 
 /// The top-level statement that declares one export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExportDeclaration {
+pub(crate) struct ExportDeclaration {
     /// 1-based first and last line of the statement.
     pub lines: (u32, u32),
     /// True when the export is a variable whose initializer is a literal, or

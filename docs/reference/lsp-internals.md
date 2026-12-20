@@ -7,9 +7,9 @@ lifecycle behavior.
 
 - `crates/lsp/src/main.rs` is a thin binary delegator.
 - `crates/lsp/src/lib.rs` owns the language server and request lifecycle.
-- `crates/lsp/src/analysis.rs` calls the shared editor API and assembles an LSP
+- `crates/lsp/src/analysis.rs` calls the editor session and assembles an LSP
   snapshot.
-- `crates/api/src/editor.rs` is the editor-facing analysis facade.
+- `crates/lsp/src/editor/mod.rs` defines analysis sessions and editor results.
 - `crates/lsp/src/diagnostics/` maps issue families to diagnostics.
 - `crates/lsp/src/code_actions/`, `code_lens.rs`, and `hover.rs` own their
   protocol features.
@@ -17,7 +17,7 @@ lifecycle behavior.
   metadata projection.
 - `crates/lsp/src/server_capabilities.rs` is the source of truth for advertised
   capabilities.
-- `crates/types/src/issue_meta.rs` owns the shared issue catalogue.
+- `crates/types/src/finding_meta.rs` owns the shared issue catalogue.
 
 ## Invariants
 
@@ -25,10 +25,9 @@ lifecycle behavior.
   to protocol objects.
 - Analysis runs in `spawn_blocking` and on the global Rayon pool, not inside
   `ProgrammaticAnalysisContext::install`. `runtime.rs` gives both the analysis
-  worker stack (`fallow_api::WORKER_STACK_SIZE`), because the
-  default 2 MiB stack overflows on deeply nested sources. Cargo pins
-  `RUST_MIN_STACK` for tests, so a stack test must remove it in a child
-  process.
+  worker stack (`fallow_engine::thread_pool::WORKER_STACK_SIZE`), because the
+  default 2 MiB stack overflows on deeply nested sources. The stack probe
+  runs in a child process to isolate a stack overflow.
 - A watched-file event starts a run only when the content of the file
   changed. `disk_fingerprints.rs` keeps the length and a hash of the last
   content that a save or an event reported. An event for the same content
@@ -66,7 +65,7 @@ lifecycle behavior.
   project-relative evidence where appropriate.
 - `initializationOptions.mutedCategories` accepts exact diagnostic codes from
   the shared issue catalogue. Known string codes are unioned with diagnostics
-  disabled through `issueTypes: false`; unknown and non-string entries are
+  disabled through `rules: false`; unknown and non-string entries are
   ignored so older servers remain permissive with newer clients.
 - Initialization options are read once during `initialize`. Clients must
   restart the language server after changing `mutedCategories` or
@@ -74,11 +73,11 @@ lifecycle behavior.
 - `health.inlineComplexity` is opt-in and supplies threshold-exceeding function
   complexity to Code Lens. It is not a project Health report or an editor-owned
   Health view. A lens applies `health.thresholdOverrides`, and the
-  `complexity-cyclomatic` and `complexity-cognitive` rules with
+  `high-cyclomatic-complexity` and `high-cognitive-complexity` rules with
   `overrides[].rules` for the file. A function whose cyclomatic and cognitive
   kinds are all `off` has no lens. A lens covers only these two kinds: it has
   no CRAP score, so a function that the health report flags only through
-  CRAP (or through `complexity-crap` while the other two rules are `off`) has
+  CRAP (or through `high-crap-score` while the other two rules are `off`) has
   a health finding but no lens.
 - `run_inputs.rs` is the one translator of the initialization options to
   `RunInputs`: `configPath`, `allowRemoteExtends`, `production`,
@@ -86,7 +85,7 @@ lifecycle behavior.
   `Surface::Lsp`, `CommandKind::Editor` and the environment snapshot of the
   server process. The snapshot has the project root as its current
   directory, so a relative `configPath` resolves from the root. For each
-  project root, `load_project_session` calls `fallow_api::run::resolve_run`
+  project root, `load_project_session` calls `fallow_engine::resolved_run::resolve_run`
   once and opens the session with `EditorAnalysisSession::open`. The
   duplication options and `changedSince` apply per run and are not run
   inputs.
@@ -103,7 +102,7 @@ lifecycle behavior.
   so the VS Code status bar counted fewer findings than the sidebar (#5321).
   Drift invariant I15 compares the counts of the server with the CLI.
 - The run plans dead code and duplication, never health. Duplication
-  follows `duplicates.enabled`: when the plan skips it, the session does no
+  follows `duplication.enabled`: when the plan skips it, the session does no
   duplication work. Inline complexity reads the config of the dead-code
   session, so it uses the dead-code production mode.
 - The `fallow.production` setting (`initializationOptions.production`) acts
@@ -111,9 +110,9 @@ lifecycle behavior.
   production mode before config resolution, so the rules that production
   mode turns off, such as `unused-dev-dependencies`, are off in the editor
   too. Without the setting, a per-analysis `production` config such as
-  `{"deadCode": true, "dupes": false}` gives the session the dead-code mode.
+  `{"deadCode": true, "duplication": false}` gives the session the dead-code mode.
   The engine session then walks the files of the duplication mode for the
-  duplication pass, so the clone diagnostics match `fallow dupes`.
+  duplication pass, so the clone diagnostics match `fallow duplication`.
 - A discovered config that fails to load, to validate (an external plugin,
   a boundary or a rule pack) or to give workspace metadata gives the default
   config with the editor settings, `fallow.production` included. The run
@@ -124,9 +123,10 @@ lifecycle behavior.
   the root in a subdirectory for the root, so two editor roots do not write
   the same cache files.
 - Security candidate diagnostics remain opt-in through the project config.
-  `security-sink` and `security-client-server-leak` default to `off`, retain
-  those exact diagnostic codes, and publish at information severity because
-  candidates are not verified vulnerabilities.
+  Enable individual codes or set the `security-sinks` and `server-leaks`
+  groups. The LSP publishes each match at information severity using the
+  individual rule code. Only the dedicated command and visualization give
+  unset security rules a default severity of `warn`.
 - Component health rules default to `off`. Prop-drilling, thin-wrapper and
   duplicate-prop-shape diagnostics retain hint severity for editor refactoring
   guidance. This editor policy is separate from CI severity: explicitly
@@ -151,7 +151,7 @@ lifecycle behavior.
   name.
 - Code actions must be safe, scoped, and derived from the current issue.
 - The remove-export quick fix parses the live document text with
-  `fallow_api::source_edits::SourceEditIndex`. It offers the edit only for an
+  `fallow_engine::source_edits::SourceEditIndex`. It offers the edit only for an
   export statement that the parser finds, and only when each name that the
   `export` keyword of the statement exports is an unused finding. A document
   with a syntax error gets no remove-export quick fix.
@@ -313,7 +313,7 @@ content hashes, never document versions: a client starts the version again on
 each open, and a buffer that the user edited and restored has a new version
 and the old content.
 
-`DocumentState::content_hash` is `fallow_api::editor_source_hash` of the
+`DocumentState::content_hash` is `crate::editor::editor_source_hash` of the
 buffer. `RunEvidence::content(key)` is the hash of the content that the
 results of a run belong to, or `None` when the run does not prove one
 content:
@@ -472,7 +472,7 @@ users to a separately installed `fallow` CLI for the complete project reports.
 When documenting CLI invocation from an editor, preserve the process contract:
 run from the project root, treat exit `1` as a successful analysis with
 findings, and treat exit `2` as a configuration, input, or execution error.
-`fallow security` is advisory unless `--fail-on-issues`, an error-severity
+`fallow security` is advisory unless `--fail-on-findings`, an error-severity
 security rule, or an explicit security gate changes its exit behavior.
 
 ## Verification

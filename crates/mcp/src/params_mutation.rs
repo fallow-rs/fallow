@@ -15,6 +15,10 @@ pub struct MutationPlanParams {
     /// and never grants process-global trust.
     pub allow_remote_extends: Option<bool>,
 
+    /// Exclude tests and development files from the JavaScript or TypeScript plan.
+    /// Set false to include them even when the environment or config enables production mode.
+    pub production: Option<bool>,
+
     /// Base ref for the default changed-code scope. Omitted: the base is
     /// detected as for `audit`.
     pub changed_since: Option<String>,
@@ -22,7 +26,7 @@ pub struct MutationPlanParams {
     /// Plan all source files (honors `mutation.include`/`ignore`).
     pub all: Option<bool>,
 
-    /// Plan these root-relative paths (overrides `mutation.include`, honors `ignore`).
+    /// Plan these root-relative files or directories (overrides `mutation.include`, honors `ignore`).
     pub paths: Option<Vec<String>>,
 
     /// Maximum number of mutants to plan; the rest are `pending`. A run fills

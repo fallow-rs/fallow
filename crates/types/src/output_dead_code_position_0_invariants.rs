@@ -4,9 +4,9 @@ use crate::results::{DependencyOverrideSource, DuplicateLocation};
 use std::path::PathBuf;
 
 /// Return the kebab-case `type` discriminant for the test assertions.
-fn action_type(action: &IssueAction) -> &'static str {
+fn action_type(action: &FindingAction) -> &'static str {
     match action {
-        IssueAction::Fix(fix) => match fix.kind {
+        FindingAction::Fix(fix) => match fix.kind {
             FixActionType::RemoveExport => "remove-export",
             FixActionType::DeleteFile => "delete-file",
             FixActionType::RemoveDependency => "remove-dependency",
@@ -55,26 +55,26 @@ fn action_type(action: &IssueAction) -> &'static str {
             FixActionType::AddSuppressionReason => "add-suppression-reason",
             FixActionType::RemoveStaleSuppression => "remove-stale-suppression",
         },
-        IssueAction::SuppressLine(_) => "suppress-line",
-        IssueAction::SuppressFile(_) => "suppress-file",
-        IssueAction::AddToConfig(_) => "add-to-config",
+        FindingAction::SuppressLine(_) => "suppress-line",
+        FindingAction::SuppressFile(_) => "suppress-file",
+        FindingAction::AddToConfig(_) => "add-to-config",
     }
 }
 
 fn assert_manual_fix_then_suppress(
-    actions: &[IssueAction],
+    actions: &[FindingAction],
     primary_type: &str,
     suppress_comment: &str,
 ) {
     assert_eq!(actions.len(), 2);
     assert_eq!(action_type(&actions[0]), primary_type);
-    let IssueAction::Fix(primary) = &actions[0] else {
+    let FindingAction::Fix(primary) = &actions[0] else {
         panic!("position-0 should be a manual fix action");
     };
     assert!(!primary.auto_fixable);
     assert!(primary.note.is_some());
     assert_eq!(action_type(&actions[1]), "suppress-line");
-    let IssueAction::SuppressLine(suppress) = &actions[1] else {
+    let FindingAction::SuppressLine(suppress) = &actions[1] else {
         panic!("position-1 should be a suppress-line action");
     };
     assert_eq!(suppress.comment, suppress_comment);
@@ -90,7 +90,7 @@ fn pnpm_catalog_entry_action_is_auto_fixable() {
         hardcoded_consumers: vec![],
     });
 
-    let IssueAction::Fix(fix) = &finding.actions[0] else {
+    let FindingAction::Fix(fix) = &finding.actions[0] else {
         panic!("position-0 should be a fix action");
     };
     assert!(fix.auto_fixable);
@@ -108,7 +108,7 @@ fn bun_package_json_catalog_entry_action_is_manual_only() {
         hardcoded_consumers: vec![],
     });
 
-    let IssueAction::Fix(fix) = &finding.actions[0] else {
+    let FindingAction::Fix(fix) = &finding.actions[0] else {
         panic!("position-0 should be a fix action");
     };
     assert!(!fix.auto_fixable);
@@ -124,7 +124,7 @@ fn bun_package_json_empty_catalog_group_action_is_manual_only() {
         line: 4,
     });
 
-    let IssueAction::Fix(fix) = &finding.actions[0] else {
+    let FindingAction::Fix(fix) = &finding.actions[0] else {
         panic!("position-0 should be a fix action");
     };
     assert!(!fix.auto_fixable);
@@ -264,7 +264,7 @@ fn unresolved_import_actions_include_ignore_unresolved_imports_config_suppress()
 
     assert_eq!(action_type(&finding.actions[0]), "resolve-import");
     assert_eq!(action_type(&finding.actions[1]), "add-to-config");
-    let IssueAction::AddToConfig(action) = &finding.actions[1] else {
+    let FindingAction::AddToConfig(action) = &finding.actions[1] else {
         panic!("position-1 should be AddToConfig");
     };
     assert!(!action.auto_fixable);
@@ -305,8 +305,8 @@ fn unresolved_catalog_position_0_is_add_when_no_alternatives() {
         "add-catalog-entry",
         "position-0 must be `add-catalog-entry` when no alternative catalog declares the package"
     );
-    let IssueAction::Fix(fix) = &finding.actions[0] else {
-        panic!("position-0 should be an IssueAction::Fix");
+    let FindingAction::Fix(fix) = &finding.actions[0] else {
+        panic!("position-0 should be a FindingAction::Fix");
     };
     assert!(
         fix.available_in_catalogs.is_none(),
@@ -339,8 +339,8 @@ fn unresolved_catalog_position_0_is_update_when_alternatives_exist() {
         "update-catalog-reference",
         "position-0 must be `update-catalog-reference` when at least one alternative catalog declares the package"
     );
-    let IssueAction::Fix(fix) = &finding.actions[0] else {
-        panic!("position-0 should be an IssueAction::Fix");
+    let FindingAction::Fix(fix) = &finding.actions[0] else {
+        panic!("position-0 should be a FindingAction::Fix");
     };
     assert_eq!(
         fix.available_in_catalogs.as_deref(),
@@ -366,8 +366,8 @@ fn unresolved_catalog_position_0_is_update_when_alternatives_exist() {
         action_type(&finding_two.actions[0]),
         "update-catalog-reference"
     );
-    let IssueAction::Fix(fix_two) = &finding_two.actions[0] else {
-        panic!("position-0 should be an IssueAction::Fix");
+    let FindingAction::Fix(fix_two) = &finding_two.actions[0] else {
+        panic!("position-0 should be a FindingAction::Fix");
     };
     assert!(
         fix_two.suggested_target.is_none(),
@@ -423,7 +423,7 @@ fn duplicate_exports_position_0_is_add_to_config_not_remove_duplicate() {
     let mut promoted = finding;
     promoted.set_config_fixable(true);
     assert_eq!(action_type(&promoted.actions[0]), "add-to-config");
-    let IssueAction::AddToConfig(action) = &promoted.actions[0] else {
+    let FindingAction::AddToConfig(action) = &promoted.actions[0] else {
         panic!("position-0 should still be AddToConfig after set_config_fixable");
     };
     assert!(
@@ -432,7 +432,7 @@ fn duplicate_exports_position_0_is_add_to_config_not_remove_duplicate() {
     );
 }
 
-/// Invariant: a duplicate-exports finding with empty `locations`
+/// Invariant: a duplicate-export finding with empty `locations`
 /// degenerate input drops the `add-to-config` action entirely, so
 /// position 0 falls through to `remove-duplicate`. Documents the
 /// degenerate-case contract.

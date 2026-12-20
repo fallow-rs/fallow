@@ -36,6 +36,8 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 
+use crate::collect::{Edit, EditPart};
+use crate::owner::{MemberKind, OwnerPathId, OwnerSegment, Owners};
 use crate::{FunctionRef, is_identifier_byte};
 
 /// Why a changed function has no `reverted-change` mutant.
@@ -100,8 +102,9 @@ pub struct Revert {
     /// True for a statement range, false for the expression of a concise
     /// arrow body.
     pub statement: bool,
-    pub replacement: String,
+    pub edit: Edit,
     pub function: FunctionRef,
+    pub owner: OwnerPathId,
     /// The span of the base function in the base text.
     pub base_span: (u32, u32),
 }
@@ -123,8 +126,9 @@ struct Side<'s> {
 }
 
 impl<'s> Side<'s> {
-    fn new(program: &Program<'_>, source: &'s str) -> Self {
+    fn new(program: &Program<'_>, source: &'s str, owners: &mut Owners) -> Self {
         let mut collector = Collector {
+            owners,
             path: Vec::new(),
             pending: None,
             functions: Vec::new(),
@@ -279,9 +283,10 @@ pub fn reverts(
     head: &str,
     base_program: &Program<'_>,
     base: &str,
+    owners: &mut Owners,
 ) -> Reverts {
-    let head = Side::new(head_program, head);
-    let base = Side::new(base_program, base);
+    let head = Side::new(head_program, head, owners);
+    let base = Side::new(base_program, base, &mut Owners::default());
     let head_keys = unique_keys(&head.functions);
     let base_keys = unique_keys(&base.functions);
     let head_paired: FxHashMap<&str, usize> = head_keys
@@ -317,11 +322,12 @@ pub fn reverts(
             base_paired: &base_paired,
         };
         match pair.candidate() {
-            Ok((region, statement, replacement)) => out.candidates.push(Revert {
+            Ok((region, statement, edit)) => out.candidates.push(Revert {
                 region,
                 statement,
-                replacement,
+                edit,
                 function: reference,
+                owner: new.owner,
                 base_span: old.span,
             }),
             Err(reason) => out.skipped.push((reference, reason)),
@@ -344,7 +350,7 @@ struct Pair<'p, 's> {
 
 impl Pair<'_, '_> {
     /// The replacement of the head body, or why the pair has none.
-    fn candidate(&self) -> Result<((u32, u32), bool, String), RevertSkipReason> {
+    fn candidate(&self) -> Result<((u32, u32), bool, Edit), RevertSkipReason> {
         let (new, old) = (self.new, self.old);
         if new.arrow != old.arrow || new.is_async != old.is_async || new.generator != old.generator
         {
@@ -360,7 +366,7 @@ impl Pair<'_, '_> {
             (BodyFacts::Concise(head_expression), BodyFacts::Concise(base_expression)) => Ok((
                 *head_expression,
                 false,
-                format!("({})", self.base_text(*base_expression)),
+                self.base_edit(*base_expression, "(", ")"),
             )),
             (BodyFacts::Concise(_), BodyFacts::Block { .. }) => {
                 Err(RevertSkipReason::BodyFormChanged)
@@ -385,13 +391,13 @@ impl Pair<'_, '_> {
                         if directives != base_directives {
                             return Err(RevertSkipReason::DirectivesChanged);
                         }
-                        self.base_text(*base_region)
+                        self.base_edit(*base_region, "", "")
                     }
                     BodyFacts::Concise(expression) => {
                         if !directives.is_empty() {
                             return Err(RevertSkipReason::DirectivesChanged);
                         }
-                        format!("return ({});", self.base_text(*expression))
+                        self.base_edit(*expression, "return (", ");")
                     }
                 };
                 Ok((*region, true, replacement))
@@ -402,8 +408,9 @@ impl Pair<'_, '_> {
     /// The base text of `range` with the head text of each paired inner
     /// function, so that the candidate reverts only the own change of the
     /// function.
-    fn base_text(&self, range: (u32, u32)) -> String {
-        let mut text = String::new();
+    fn base_edit(&self, range: (u32, u32), prefix: &'static str, suffix: &'static str) -> Edit {
+        let mut parts = Vec::new();
+        let mut text = prefix.to_owned();
         let mut cursor = range.0;
         for index in self.base.paired_inner(self.old, self.base_paired) {
             let inner = &self.base.functions[index];
@@ -419,11 +426,14 @@ impl Pair<'_, '_> {
                 continue;
             };
             text.push_str(slice(self.base.source, (cursor, inner.span.0)));
-            text.push_str(slice(self.head.source, head_inner.span));
+            parts.push(EditPart::Text(std::mem::take(&mut text).into()));
+            parts.push(EditPart::Source(head_inner.span));
             cursor = inner.span.1;
         }
         text.push_str(slice(self.base.source, (cursor, range.1)));
-        text
+        text.push_str(suffix);
+        parts.push(EditPart::Text(text.into()));
+        Edit(parts)
     }
 }
 
@@ -463,6 +473,7 @@ enum BodyFacts {
 }
 
 struct FunctionFacts {
+    owner: OwnerPathId,
     /// The name path, or `None` when a part of the path has no name.
     key: Option<String>,
     name: Option<String>,
@@ -486,7 +497,10 @@ struct PendingName {
     name: String,
 }
 
-struct Collector<'s> {
+struct Collector<'s, 'o> {
+    /// Reverts also visit subtrees skipped by ordinary operators, such as
+    /// logger arguments. Record their owners during the pairing walk.
+    owners: &'o mut Owners,
     source: &'s str,
     /// The name path of the containers around the current node. `None` is a
     /// container without a name.
@@ -498,7 +512,7 @@ struct Collector<'s> {
     literals: Vec<(u32, u32)>,
 }
 
-impl Collector<'_> {
+impl Collector<'_, '_> {
     /// The pending name when it names the node at `span`.
     fn take_name(&mut self, span: Span) -> Option<PendingName> {
         let pending = self.pending.take()?;
@@ -544,6 +558,7 @@ impl Collector<'_> {
         let part = named.as_ref().map(|(tag, name)| format!("{tag}:{name}"));
         let key = self.key(part.as_deref());
         self.functions.push(FunctionFacts {
+            owner: self.owners.current(),
             key,
             name: named.map(|(_, name)| name),
             span: (span.start, span.end),
@@ -630,7 +645,7 @@ fn key_name(key: &PropertyKey<'_>) -> Option<String> {
     }
 }
 
-impl<'a> Visit<'a> for Collector<'_> {
+impl<'a> Visit<'a> for Collector<'_, '_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         let pending = self.take_name(it.span);
         if it.is_declaration()
@@ -658,9 +673,15 @@ impl<'a> Visit<'a> for Collector<'_> {
             generator: it.generator,
             body: self.block_body(body),
         };
+        self.owners.push(
+            it.id
+                .as_ref()
+                .map(|id| OwnerSegment::Binding(id.name.as_str().into())),
+        );
         self.enter(it.span, named, shape);
         walk::walk_function(self, it, flags);
         self.leave();
+        self.owners.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
@@ -699,7 +720,13 @@ impl<'a> Visit<'a> for Collector<'_> {
             .map(|pending| pending.name)
             .or_else(|| it.id.as_ref().map(|id| id.name.as_str().to_owned()));
         self.path.push(name.map(|name| format!("class:{name}")));
+        self.owners.push(
+            it.id
+                .as_ref()
+                .map(|id| OwnerSegment::Binding(id.name.as_str().into())),
+        );
         walk::walk_class(self, it);
+        self.owners.pop();
         self.path.pop();
     }
 
@@ -718,7 +745,14 @@ impl<'a> Visit<'a> for Collector<'_> {
             tag: method_tag(it.kind, it.r#static),
             name,
         });
+        self.owners.push(OwnerSegment::member(
+            &it.key,
+            it.computed,
+            it.kind.into(),
+            it.r#static,
+        ));
         self.visit_function(&it.value, ScopeFlags::Function);
+        self.owners.pop();
     }
 
     fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
@@ -726,7 +760,14 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Some(value) = &it.value {
             let tag = if it.r#static { "static-field" } else { "field" };
             self.set_pending(value, tag, key_name(&it.key));
+            self.owners.push(OwnerSegment::member(
+                &it.key,
+                it.computed,
+                MemberKind::Field,
+                it.r#static,
+            ));
             self.visit_expression(value);
+            self.owners.pop();
         }
     }
 
@@ -738,7 +779,14 @@ impl<'a> Visit<'a> for Collector<'_> {
             PropertyKind::Set => "set",
         };
         self.set_pending(&it.value, tag, key_name(&it.key));
+        self.owners.push(OwnerSegment::member(
+            &it.key,
+            it.computed,
+            MemberKind::property(it),
+            false,
+        ));
         self.visit_expression(&it.value);
+        self.owners.pop();
     }
 
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
@@ -759,8 +807,11 @@ impl<'a> Visit<'a> for Collector<'_> {
                 .id
                 .get_binding_identifier()
                 .map(|id| id.name.as_str().to_owned());
+            self.owners
+                .push(OwnerSegment::binding(name.as_deref(), init));
             self.set_pending(init, "function", name);
             self.visit_expression(init);
+            self.owners.pop();
         }
     }
 
@@ -775,7 +826,10 @@ impl<'a> Visit<'a> for Collector<'_> {
             tag: "function",
             name: "default".to_owned(),
         });
+        self.owners
+            .push(OwnerSegment::default_export(&it.declaration));
         walk::walk_export_default_declaration(self, it);
+        self.owners.pop();
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {

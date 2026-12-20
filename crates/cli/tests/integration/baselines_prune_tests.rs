@@ -1,4 +1,4 @@
-//! `fallow baselines prune` (issue #3281).
+//! `fallow config baselines prune` (issue #3281).
 //!
 //! A fixed finding leaves its entry in a committed baseline, and a whole-project
 //! `--fail-on-stale-baseline` run then fails. Prune removes exactly the entries
@@ -19,10 +19,10 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 const CONFIG: &str = r#"{
-  "audit": {
-    "deadCodeBaseline": "baselines/dead-code.json",
-    "healthBaseline": "baselines/health.json",
-    "dupesBaseline": "baselines/dupes.json"
+  "baselines": {
+    "dead_code": "baselines/dead-code.json",
+    "health": "baselines/health.json",
+    "duplication": "baselines/duplication.json"
   }
 }
 "#;
@@ -106,7 +106,7 @@ fn root_arg(dir: &TempDir) -> &str {
 }
 
 fn save_all(dir: &TempDir) {
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         let path = dir.path().join(format!("baselines/{kind}.json"));
         let output = run_fallow_raw(&[
             kind,
@@ -127,6 +127,7 @@ fn save_all(dir: &TempDir) {
 
 fn prune(dir: &TempDir, extra: &[&str]) -> (CommandOutput, Value) {
     let mut args = vec![
+        "config",
         "baselines",
         "prune",
         "--root",
@@ -139,6 +140,7 @@ fn prune(dir: &TempDir, extra: &[&str]) -> (CommandOutput, Value) {
     args.extend_from_slice(extra);
     let output = run_fallow_raw(&args);
     let json = parse_json(&output);
+    assert_eq!(json["exit_code"], output.code);
     (output, json)
 }
 
@@ -183,7 +185,7 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
     let dir = project();
     save_all(&dir);
     fix_one_of_each(&dir);
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         assert_eq!(
             stale_gate(&dir, kind).code,
             1,
@@ -193,7 +195,7 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
 
     let (output, json) = prune(&dir, &[]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         let file = file_status(&json, kind);
         assert_eq!(file["status"], "pruned", "{json}");
         assert!(
@@ -203,30 +205,34 @@ fn prune_removes_fixed_entries_so_the_stale_gate_passes() {
     }
     assert_eq!(json["actions"][0]["type"], "stage-baselines");
 
-    for kind in ["dead-code", "health", "dupes"] {
+    for kind in ["dead-code", "health", "duplication"] {
         let gate = stale_gate(&dir, kind);
         assert_eq!(gate.code, 0, "{kind}: {}", gate.stderr);
     }
 }
 
-/// A dupes baseline names the duplication analysis, so prune runs it also when
-/// `duplicates.enabled` is `false` in the config.
+/// A duplication baseline names the duplication analysis, so prune runs it also when
+/// `duplication.enabled` is `false` in the config.
 #[test]
-fn prune_runs_duplication_for_a_dupes_baseline_when_the_config_disables_it() {
+fn prune_runs_duplication_for_a_duplication_baseline_when_the_config_disables_it() {
     let dir = project();
     save_all(&dir);
     write(
         dir.path(),
         ".fallowrc.json",
         r#"{
-  "duplicates": { "enabled": false },
-  "audit": { "dupesBaseline": "baselines/dupes.json" }
+  "duplication": { "enabled": false },
+  "baselines": { "duplication": "baselines/duplication.json" }
 }
 "#,
     );
     let (output, json) = prune(&dir, &["--check"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    assert_eq!(file_status(&json, "dupes")["status"], "unchanged", "{json}");
+    assert_eq!(
+        file_status(&json, "duplication")["status"],
+        "unchanged",
+        "{json}"
+    );
 }
 
 #[test]
@@ -254,6 +260,48 @@ fn check_reports_prunable_entries_and_writes_nothing() {
 }
 
 #[test]
+fn suggested_prune_commands_run_with_the_same_selected_passes() {
+    for only in [
+        "dead-code",
+        "health",
+        "duplication",
+        "health,duplication,dead-code",
+    ] {
+        let dir = project();
+        save_all(&dir);
+        fix_one_of_each(&dir);
+        for explicit in [false, true] {
+            let mut args = vec!["--only-analyses", only, "--check"];
+            if explicit {
+                args.push("--no-type-aware");
+            }
+            let (out, report) = prune(&dir, &args);
+            if explicit && only == "duplication" {
+                assert_eq!(out.code, 2);
+                assert!(
+                    report["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("this prune runs only the duplication analysis")
+                );
+                continue;
+            }
+            assert_eq!(out.code, 1, "{only}: {report}");
+            let command = report["actions"][0]["command"].as_str().unwrap();
+            assert_eq!(command.contains("--no-type-aware"), explicit);
+            let mut replay = command
+                .split_whitespace()
+                .skip(1)
+                .map(|arg| arg.trim_matches(['\'', '"']))
+                .collect::<Vec<_>>();
+            replay.push("--check");
+            let result = run_fallow_raw(&replay);
+            assert_eq!(result.code, 1, "{command}: {}", result.stderr);
+        }
+    }
+}
+
+#[test]
 fn prune_never_adds_a_new_finding() {
     let dir = project();
     save_all(&dir);
@@ -268,27 +316,25 @@ fn prune_skips_a_baseline_with_shared_clone_keys() {
     let dir = project();
     save_all(&dir);
     let legacy =
-        r#"{"kind":"dupes","normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#;
-    write(dir.path(), "baselines/dupes.json", legacy);
+        r#"{"kind":"duplication","normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#;
+    write(dir.path(), "baselines/duplication.json", legacy);
 
     let (output, json) = prune(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stderr);
-    let dupes = file_status(&json, "dupes");
-    assert_eq!(dupes["status"], "refused");
-    assert_eq!(dupes["reason_code"], "shared-clone-keys");
+    let duplication = file_status(&json, "duplication");
+    assert_eq!(duplication["status"], "refused");
+    assert_eq!(duplication["reason_code"], "parse-error");
+    let human = run_fallow_raw(&["config", "baselines", "prune", "--root", root_arg(&dir)]);
+    assert!(
+        human.stderr.contains("`. Save it again with: "),
+        "{}",
+        human.stderr
+    );
     assert_eq!(
-        std::fs::read_to_string(dir.path().join("baselines/dupes.json")).unwrap(),
+        std::fs::read_to_string(dir.path().join("baselines/duplication.json")).unwrap(),
         legacy
     );
-    assert!(
-        json["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|action| action["type"] == "resave-baseline"
-                && action["command"] == "fallow dupes --save-baseline baselines/dupes.json"),
-        "{json}"
-    );
+    assert!(json.to_string().contains("fallow migrate"));
 }
 
 #[test]
@@ -311,7 +357,7 @@ fn prune_without_a_configured_baseline_exits_2() {
     let (output, _) = prune(&dir, &[]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     assert!(
-        output.stdout.contains("baselines.deadCode"),
+        output.stdout.contains("baselines.dead_code"),
         "{}",
         output.stdout
     );
@@ -345,67 +391,6 @@ fn a_missing_file_fails_alone_and_the_others_are_pruned() {
 }
 
 #[test]
-fn prune_notices_and_replay_follow_the_baselines_that_exist() {
-    let dir = project();
-    save_all(&dir);
-    fix_one_of_each(&dir);
-    for args in [
-        &[][..],
-        &["--only", "dupes", "--only", "health"],
-        &["--dupes-baseline", "baselines/dupes.json"],
-    ] {
-        let config = if args.contains(&"--dupes-baseline") {
-            "{}"
-        } else {
-            r#"{"baselines":{"duplication":"baselines/dupes.json"}}"#
-        };
-        write(dir.path(), ".fallowrc.json", config);
-        let mut inputs = vec![
-            "baselines",
-            "prune",
-            "--check",
-            "--root",
-            root_arg(&dir),
-            "--format",
-            "json",
-        ];
-        inputs.extend_from_slice(args);
-        let control = run_fallow_raw(&inputs);
-        assert_eq!(control.code, 1, "{}", control.stdout);
-        let expected = parse_json(&control)["actions"][0]["command"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        inputs.push("--no-type-aware");
-        let output = run_fallow_raw(&inputs);
-        assert_eq!(output.code, 1, "{}", output.stdout);
-        assert_eq!(
-            output
-                .stderr
-                .matches("this prune runs only the duplication analysis")
-                .count(),
-            1,
-            "{}",
-            output.stderr
-        );
-        assert_eq!(parse_json(&output)["actions"][0]["command"], expected);
-    }
-}
-
-#[test]
-fn prune_replay_keeps_type_aware_flags_for_readers() {
-    let dir = project();
-    save_all(&dir);
-    fix_one_of_each(&dir);
-    for kind in ["dead-code", "health"] {
-        let (output, report) = prune(&dir, &["--check", "--only", kind, "--no-type-aware"]);
-        assert_eq!(output.code, 1, "{report}");
-        let command = report["actions"][0]["command"].as_str().unwrap();
-        assert!(command.contains(" --no-type-aware "), "{command}");
-    }
-}
-
-#[test]
 fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     let dir = project();
     save_all(&dir);
@@ -416,7 +401,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         &dir,
         &[
             "--check",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--dead-code-baseline",
             "baselines/dead-code.json",
@@ -428,19 +413,20 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     assert_eq!(files[0]["kind"], "dead-code");
     assert_eq!(files[0]["status"], "would-prune");
     let expected_replay = format!(
-        "fallow baselines prune --root {} --only dead-code --dead-code-baseline baselines/dead-code.json",
+        "fallow config baselines prune --root {} --only-analyses dead-code --dead-code-baseline baselines/dead-code.json",
         fallow_engine::shell_quote::shell_quote(root_arg(&dir))
     );
     assert_eq!(check_json["actions"][0]["command"], expected_replay);
 
     let human = run_fallow_raw(&[
+        "config",
         "baselines",
         "prune",
         "--root",
         root_arg(&dir),
         "--no-cache",
         "--check",
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--dead-code-baseline",
         "baselines/dead-code.json",
@@ -464,7 +450,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         &dir,
         &[
             "--check",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--dead-code-baseline=-prod.json",
         ],
@@ -478,7 +464,8 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         "{hyphen_json}"
     );
 
-    let (multi, multi_json) = prune(&dir, &["--only", "dupes", "--only", "dead-code"]);
+    let selections = ["--only-analyses=duplication", "--only-analyses=dead-code"];
+    let (multi, multi_json) = prune(&dir, &selections);
     assert_eq!(multi.code, 0, "{}", multi.stderr);
     let kinds: Vec<&str> = multi_json["files"]
         .as_array()
@@ -486,17 +473,17 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
         .iter()
         .map(|file| file["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["dead-code", "dupes"]);
+    assert_eq!(kinds, ["dead-code", "duplication"]);
     assert_eq!(
         std::fs::read(dir.path().join("baselines/health.json")).unwrap(),
         health_before,
-        "--only must leave unselected baselines untouched"
+        "--only-analyses must leave unselected baselines untouched"
     );
 
     let (conflict, _) = prune(
         &dir,
         &[
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--health-baseline",
             "baselines/health.json",
@@ -504,7 +491,8 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
     );
     assert_eq!(conflict.code, 2, "{}", conflict.stdout);
     assert!(
-        conflict.stdout.contains("--health-baseline") && conflict.stdout.contains("--only"),
+        conflict.stdout.contains("--health-baseline")
+            && conflict.stdout.contains("--only-analyses"),
         "{}",
         conflict.stdout
     );
@@ -514,7 +502,7 @@ fn only_filters_targets_repeats_flags_and_rejects_conflicting_baseline_flags() {
 fn only_reports_matching_missing_flags_and_misplaced_position() {
     let dir = project();
     std::fs::remove_file(dir.path().join(".fallowrc.json")).unwrap();
-    let (missing, _) = prune(&dir, &["--only", "health"]);
+    let (missing, _) = prune(&dir, &["--only-analyses", "health"]);
     assert_eq!(missing.code, 2, "{}", missing.stdout);
     assert!(
         missing.stdout.contains("baselines.health")
@@ -525,8 +513,9 @@ fn only_reports_matching_missing_flags_and_misplaced_position() {
     );
 
     let misplaced = run_fallow_raw(&[
-        "--only",
+        "--only-analyses",
         "health",
+        "config",
         "baselines",
         "prune",
         "--root",
@@ -534,7 +523,9 @@ fn only_reports_matching_missing_flags_and_misplaced_position() {
     ]);
     assert_eq!(misplaced.code, 2, "{}", misplaced.stderr);
     assert!(
-        misplaced.stderr.contains("fallow baselines prune --only"),
+        misplaced
+            .stderr
+            .contains("fallow config baselines prune --only-analyses"),
         "{}",
         misplaced.stderr
     );
@@ -556,7 +547,7 @@ fn type_aware_mixed_mode_project() -> TempDir {
     write(
         root,
         ".fallowrc.json",
-        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"rules":{"complexity-crap":"off"}}"#,
+        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"rules":{"high-crap-score":"off"}}"#,
     );
     write(
         root,
@@ -568,7 +559,7 @@ fn type_aware_mixed_mode_project() -> TempDir {
 }
 
 /// Regression test for issue #6160: adding `baselines.health` in another mode
-/// must not change dead-code semantic identity, and `--only dead-code` prunes
+/// must not change dead-code semantic identity, and `--only-analyses dead-code` prunes
 /// only the dead-code baseline.
 #[test]
 fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
@@ -604,10 +595,11 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
     write(
         root,
         ".fallowrc.json",
-        r#"{"entry":["src/entry.ts"],"baselines":{"health":"health.json"},"typeAware":{"enabled":true},"rules":{"complexity-crap":"off"}}"#,
+        r#"{"entry":["src/entry.ts"],"baselines":{"health":"health.json"},"typeAware":{"enabled":true},"rules":{"high-crap-score":"off"}}"#,
     );
 
     let without_only = run_sidecar(&[
+        "config",
         "baselines",
         "prune",
         "--check",
@@ -634,16 +626,17 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
         health_outcome["reason"]
             .as_str()
             .unwrap()
-            .contains("--only"),
+            .contains("--only-analyses"),
         "{without_only_json}"
     );
 
     let with_only = run_sidecar(&[
+        "config",
         "baselines",
         "prune",
         "--check",
         "--production",
-        "--only",
+        "--only-analyses",
         "dead-code",
         "--dead-code-baseline",
         "prod.json",
@@ -658,7 +651,7 @@ fn prune_type_aware_dead_code_identity_ignores_configured_health_baseline() {
     assert_eq!(files[0]["status"], "unchanged");
 }
 
-/// The pre-commit hook of `fallow hooks install --target git --prune-baselines`,
+/// The pre-commit hook of `fallow setup hooks install --target git --prune-baselines`,
 /// run through a real `git commit`. The hook is a POSIX shell script.
 #[cfg(unix)]
 mod git_hook {
@@ -677,6 +670,7 @@ mod git_hook {
         commit_all(dir.path(), "baselines");
         git(dir.path(), &["checkout", "-q", "-b", "feature"]);
         let install = run_fallow_raw_with_clean_git(&[
+            "setup",
             "hooks",
             "install",
             "--target",
@@ -791,7 +785,7 @@ fn setup_downgrade_repro_project() -> (TempDir, String) {
     write(
         root,
         ".fallowrc.json",
-        r#"{"entry":["src/work.ts"],"health":{"maxCrap":0},"rules":{"complexity-crap":"off","complexity-cognitive":"error","complexity-cyclomatic":"error"}}"#,
+        r#"{"entry":["src/work.ts"],"health":{"maxCrap":0},"rules":{"high-crap-score":"off","high-cognitive-complexity":"error","high-cyclomatic-complexity":"error"}}"#,
     );
     write(root, "src/work.ts", &nested_ifs_source(9));
     crate::common::git(root, &["init", "-b", "main"]);
@@ -825,7 +819,7 @@ fn assert_downgrade_prune_and_tighten(dir: &TempDir, baseline_str: &str) {
     assert_eq!(
         file["tightened"],
         serde_json::json!([{
-            "key": "src/work.ts",
+            "key": "src/work.ts\0work",
             "from": "complexity_high",
             "to": "complexity_moderate",
             "count": 1
@@ -833,6 +827,7 @@ fn assert_downgrade_prune_and_tighten(dir: &TempDir, baseline_str: &str) {
     );
 
     let human_prune = run_fallow_raw(&[
+        "config",
         "baselines",
         "prune",
         "--root",
@@ -892,7 +887,7 @@ fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growt
         stale_out.stderr
     );
     let stale_json = parse_json(&stale_out);
-    let s = &stale_json["summary"]["baseline_staleness"];
+    let s = &stale_json["baseline_staleness"];
     assert_eq!(s["matched_entries"], 1);
     assert_eq!(s["stale_entries"], 0);
     assert_eq!(s["tightenable_entries"], 1);
@@ -914,14 +909,8 @@ fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growt
     ]);
     assert_eq!(clean_stale.code, 0, "stderr: {}", clean_stale.stderr);
     let clean_json = parse_json(&clean_stale);
-    assert_eq!(
-        clean_json["summary"]["baseline_staleness"]["tightenable_entries"],
-        0
-    );
-    assert_eq!(
-        clean_json["summary"]["baseline_staleness"]["gate_trips"],
-        false
-    );
+    assert_eq!(clean_json["baseline_staleness"]["tightenable_entries"], 0);
+    assert_eq!(clean_json["baseline_staleness"]["gate_trips"], false);
     assert_eq!(
         clean_json["gate_outcomes"]["baseline-growth"]["status"],
         "pass"
@@ -933,116 +922,4 @@ fn health_severity_downgrade_trips_stale_gate_tightens_on_prune_and_passes_growt
         1,
         "ratchet must catch regression back to high"
     );
-}
-
-fn read_json(dir: &TempDir, path: &str) -> Value {
-    serde_json::from_str(&std::fs::read_to_string(dir.path().join(path)).unwrap()).unwrap()
-}
-
-/// `fallow migrate v4 --write` turns the three baselines into version 4 files.
-/// Prune reads them, and a write keeps the version 4 format.
-#[test]
-fn prune_reads_and_keeps_migrated_v4_baselines() {
-    let dir = project();
-    for (kind, extra) in [
-        ("dead-code", &["--production"][..]),
-        ("health", &["--production", "--baseline-mode", "identity"]),
-        ("dupes", &["--production"]),
-    ] {
-        let path = dir.path().join(format!("baselines/{kind}.json"));
-        let mut args = vec![kind, "--root", root_arg(&dir), "--quiet", "--no-cache"];
-        args.extend_from_slice(extra);
-        args.extend(["--save-baseline", path.to_str().unwrap()]);
-        run_fallow_raw(&args);
-        assert!(path.is_file(), "{kind} saved no baseline");
-    }
-    let (output, _) = prune(&dir, &["--check", "--production"]);
-    assert_eq!(output.code, 0, "{}", output.stdout);
-
-    let migrate = run_fallow_raw(&[
-        "migrate",
-        "v4",
-        "--write",
-        "--root",
-        root_arg(&dir),
-        "--quiet",
-    ]);
-    assert_eq!(migrate.code, 0, "{}", migrate.stderr);
-    for (kind, section) in [
-        ("dead-code", "dead_code"),
-        ("health", "health"),
-        ("dupes", "duplication"),
-    ] {
-        let file = read_json(&dir, &format!("baselines/{kind}.json"));
-        assert_eq!(file["version"], 4, "{kind}");
-        assert!(file[section]["settings"].is_object(), "{kind}: {file}");
-    }
-    let (output, json) = prune(&dir, &["--check", "--production"]);
-    assert_eq!(output.code, 0, "{}", output.stdout);
-    for kind in ["dead-code", "health", "dupes"] {
-        assert_eq!(file_status(&json, kind)["status"], "unchanged", "{json}");
-    }
-
-    let migrated: Vec<Value> = ["dead-code", "health", "dupes"]
-        .iter()
-        .map(|kind| read_json(&dir, &format!("baselines/{kind}.json")))
-        .collect();
-    fix_one_of_each(&dir);
-    let (output, json) = prune(&dir, &["--production"]);
-    assert_eq!(output.code, 0, "{}", output.stdout);
-    for ((kind, section), before) in [
-        ("dead-code", "dead_code"),
-        ("health", "health"),
-        ("dupes", "duplication"),
-    ]
-    .into_iter()
-    .zip(&migrated)
-    {
-        assert_eq!(file_status(&json, kind)["status"], "pruned", "{json}");
-        let file = read_json(&dir, &format!("baselines/{kind}.json"));
-        assert_eq!(file["version"], 4, "{kind}: {file}");
-        let keys: Vec<&String> = file.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["version", section], "{kind}");
-        assert_eq!(
-            file[section]["settings"], before[section]["settings"],
-            "{kind}"
-        );
-        assert_eq!(file[section]["settings"]["production"], true, "{kind}");
-        let members = |value: &Value| {
-            let mut names: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
-            names.sort();
-            names
-        };
-        assert_eq!(members(&file[section]), members(&before[section]), "{kind}");
-    }
-    let dead = read_json(&dir, "baselines/dead-code.json");
-    let files = dead["dead_code"]["unused_files"].to_string();
-    assert!(
-        !files.contains("dead.ts") && files.contains("old.ts"),
-        "{files}"
-    );
-    let dupes = read_json(&dir, "baselines/dupes.json");
-    let keys = dupes["duplication"]["normalized_clone_fingerprints"]
-        .as_array()
-        .unwrap();
-    assert_eq!(keys.len(), 1, "{dupes}");
-    assert_eq!(
-        keys[0].as_str().unwrap().split(':').nth(1).unwrap().len(),
-        16,
-        "a pruned file keeps the full clone keys"
-    );
-    let health = read_json(&dir, "baselines/health.json");
-    assert!(health["health"].get("finding_counts").is_none(), "{health}");
-    assert!(
-        !health["health"]["identity_finding_counts"]
-            .to_string()
-            .contains("second"),
-        "{health}"
-    );
-
-    let (output, json) = prune(&dir, &["--check", "--production"]);
-    assert_eq!(output.code, 0, "{}", output.stdout);
-    for kind in ["dead-code", "health", "dupes"] {
-        assert_eq!(file_status(&json, kind)["status"], "unchanged", "{json}");
-    }
 }

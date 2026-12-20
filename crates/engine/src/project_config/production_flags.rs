@@ -7,14 +7,19 @@ use std::path::Path;
 use fallow_config::{EnvSnapshot, FallowConfig, ProductionAnalysis, ResolvedConfig};
 use fallow_types::sourced::{Given, Origin};
 
-use super::{ConfigFile, ProductionModes, ResolveOptions, resolve_with_env_from};
+#[cfg(test)]
+use super::ProductionModes;
+use super::{ConfigFile, ResolveOptions, resolve_with_env_from};
+#[cfg(test)]
 use crate::EngineResult;
-use crate::resolved_run::steps::{flatten_production, validate_config};
+use crate::resolved_run::steps::flatten_production;
+#[cfg(test)]
+use crate::resolved_run::steps::validate_config;
 use crate::resolved_run::{PerAnalysis, ProductionInputs, decide_production};
 
 /// The production flags of a config load without a resolved run: the global
 /// `--production` override and one override per analysis
-/// (`--production-dead-code`, `--production-health`, `--production-dupes`).
+/// (`--production-dead-code`, `--production-health`, `--production-duplication`).
 ///
 /// The precedence is the precedence of the resolver without environment
 /// variables: the flag of the analysis, then the global override, then the
@@ -31,24 +36,25 @@ pub struct ProductionFlags {
     /// Override for the health analysis.
     pub health: Option<bool>,
     /// Override for the duplication analysis.
-    pub dupes: Option<bool>,
+    pub duplication: Option<bool>,
 }
 
 impl ProductionFlags {
     /// The flags of a CLI run, where `--production` can only switch the mode
     /// on.
     #[must_use]
-    pub const fn from_cli(
+    #[cfg(test)]
+    pub(crate) const fn from_cli(
         production: bool,
         dead_code: Option<bool>,
         health: Option<bool>,
-        dupes: Option<bool>,
+        duplication: Option<bool>,
     ) -> Self {
         Self {
             global: if production { Some(true) } else { None },
             dead_code,
             health,
-            dupes,
+            duplication,
         }
     }
 
@@ -58,14 +64,14 @@ impl ProductionFlags {
         match analysis {
             ProductionAnalysis::DeadCode => self.dead_code,
             ProductionAnalysis::Health => self.health,
-            ProductionAnalysis::Dupes => self.dupes,
+            ProductionAnalysis::Duplication => self.duplication,
         }
     }
 
     /// The production override of one analysis: its own flag, else the global
     /// override. `None` means that the config decides.
     #[must_use]
-    pub const fn override_for(self, analysis: ProductionAnalysis) -> Option<bool> {
+    pub(crate) const fn override_for(self, analysis: ProductionAnalysis) -> Option<bool> {
         match self.own(analysis) {
             Some(value) => Some(value),
             None => self.global,
@@ -84,18 +90,19 @@ impl ProductionFlags {
 
     /// The production mode of each analysis as far as the flags decide.
     #[must_use]
-    pub const fn modes(self) -> ProductionModes {
+    #[cfg(test)]
+    pub(crate) const fn modes(self) -> ProductionModes {
         ProductionModes {
             dead_code: self.mode(ProductionAnalysis::DeadCode),
             health: self.mode(ProductionAnalysis::Health),
-            dupes: self.mode(ProductionAnalysis::Dupes),
+            duplication: self.mode(ProductionAnalysis::Duplication),
         }
     }
 
     /// The effective production mode of one analysis: the flags first, then
     /// the `production` setting of the config.
     #[must_use]
-    pub fn effective(
+    pub(crate) fn effective(
         self,
         analysis: ProductionAnalysis,
         config: &fallow_config::ProductionConfig,
@@ -116,7 +123,7 @@ impl ProductionFlags {
         ProductionModes {
             dead_code: decided.dead_code.into_value(),
             health: decided.health.into_value(),
-            dupes: decided.dupes.into_value(),
+            duplication: decided.duplication.into_value(),
         }
     }
 
@@ -135,7 +142,7 @@ impl ProductionFlags {
             own_env: PerAnalysis {
                 dead_code: fallback.dead_code,
                 health: fallback.health,
-                dupes: fallback.dupes,
+                duplication: fallback.duplication,
             },
             ..self.as_inputs()
         };
@@ -147,7 +154,7 @@ impl ProductionFlags {
             global: None,
             dead_code: given(&decided.dead_code),
             health: given(&decided.health),
-            dupes: given(&decided.dupes),
+            duplication: given(&decided.duplication),
         }
     }
 
@@ -165,7 +172,7 @@ impl ProductionFlags {
             own_flag: PerAnalysis {
                 dead_code: given(self.dead_code, "ProductionFlags.dead_code"),
                 health: given(self.health, "ProductionFlags.health"),
-                dupes: given(self.dupes, "ProductionFlags.dupes"),
+                duplication: given(self.duplication, "ProductionFlags.duplication"),
             },
             global_env: None,
             own_env: PerAnalysis::default(),
@@ -196,7 +203,8 @@ impl ConfigFile {
     ///
     /// Returns an error that names the first invalid part and lists each of
     /// its problems.
-    pub fn validate(&self, root: &Path) -> EngineResult<()> {
+    #[cfg(test)]
+    pub(crate) fn validate(&self, root: &Path) -> EngineResult<()> {
         validate_config(root, &self.config)
     }
 

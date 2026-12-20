@@ -36,7 +36,11 @@ const UNKNOWN_TEST_FILE: &str = "unknown";
 /// Returns an invalid-report error for a plan document, a mutant path that
 /// leaves the project root, and a mutated file that is missing or changed
 /// after the run.
-pub fn export(report: &SavedReport, root: &Path) -> Result<Value, fallow_api::ProgrammaticError> {
+pub fn export(
+    report: &SavedReport,
+    root: &Path,
+) -> Result<Value, fallow_output::ProgrammaticError> {
+    fallow_mutation_runner::mutation::id_epoch::require_current(report.id_epoch, "export report")?;
     if report.kind.as_deref() == Some("mutation-plan")
         || report.mutants.iter().any(|mutant| mutant.status.is_none())
     {

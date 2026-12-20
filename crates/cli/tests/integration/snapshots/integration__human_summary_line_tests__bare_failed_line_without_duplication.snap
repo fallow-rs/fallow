@@ -1,0 +1,6 @@
+---
+source: crates/cli/tests/integration/human_summary_line_tests.rs
+assertion_line: 144
+expression: failed_line(&output).to_owned()
+---
+Failed: health (2 above threshold)

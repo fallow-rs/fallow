@@ -4,13 +4,11 @@
 
 use std::path::PathBuf;
 
-use super::extract_config_string_array;
-
 fn page_extensions(source: &str) -> Vec<String> {
-    extract_config_string_array(
+    crate::plugins::config_parser::ParsedConfigAst::with(
         source,
         &PathBuf::from("next.config.js"),
-        &["pageExtensions"],
+        |ast| ast.string_array(&["pageExtensions"]),
     )
 }
 

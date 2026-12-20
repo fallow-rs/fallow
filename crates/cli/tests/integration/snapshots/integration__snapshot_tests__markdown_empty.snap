@@ -2,4 +2,4 @@
 source: crates/cli/tests/integration/snapshot_tests.rs
 expression: output
 ---
-## Fallow: no issues found
+## Fallow: no findings found

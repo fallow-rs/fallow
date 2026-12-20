@@ -387,7 +387,7 @@ mod tests {
             "notifyAddress",
             "sendRecipients",
             "island",
-            "issue",
+            "finding",
             "hash",
             "sender",
             "Type",

@@ -1077,7 +1077,7 @@ mod tests {
     }
 
     #[test]
-    fn gitlab_issue_127_reproduction() {
+    fn gitlab_finding_127_reproduction() {
         let content = "\
 # Default section (no header, rules before first section)
 * @default-owner

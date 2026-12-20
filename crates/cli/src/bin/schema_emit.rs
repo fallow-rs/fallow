@@ -18,6 +18,7 @@
 //! definitions, merges them with the committed schema, and prints draft-07 JSON
 //! Schema to stdout.
 
+use fallow_engine::duplication::EngineCloneMetadata;
 #[cfg(not(test))]
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -25,14 +26,17 @@ use std::process::ExitCode;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value};
 
-use fallow_api::{
-    AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, AuditOutput,
-    BoundariesListLogicalGroup, BoundariesListing, CloneFamilyFinding, CloneGroupFinding,
-    CombinedOutput, DupesReportPayload, DuplicationGroup, FallowOutput, ImpactOutput,
-    ListBoundariesOutput, ReviewBriefWireOutput, SecurityGate, SecurityGateMode, SecurityOutput,
+use fallow_config::{AuthoredRule, LogicalGroup, LogicalGroupStatus};
+use fallow_output::duplication_output::{
+    AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
+    CloneGroupFinding, DuplicationGroup, DuplicationReportPayload,
+};
+use fallow_output::output_contracts::{
+    AuditOutput, BoundariesListLogicalGroup, BoundariesListing, CombinedOutput, FallowOutput,
+    ImpactOutput, ListBoundariesOutput, ReviewBriefWireOutput, SecurityGate, SecurityOutput,
     SecuritySummaryOutput, TraceOutput, WorkspacesOutput,
 };
-use fallow_config::{AuthoredRule, LogicalGroup, LogicalGroupStatus};
+use fallow_output::security_output::SecurityGateMode;
 use fallow_output::{
     AcceptedJudgment, AgentSchema, ArchitectureSchemaVersion, AuditCommand, BoundariesListRule,
     BoundariesListZone, ChangeAnchor, CheckGroupedEntry, CheckGroupedOutput, CheckOutput,
@@ -45,7 +49,7 @@ use fallow_output::{
     Decision, DecisionAction, DecisionActionType, DecisionCategory, DecisionSurface,
     DecisionSurfaceOutput, DecisionSurfaceSchemaVersion, DecisionWithActions, DiffTriage,
     DirectionUnit, DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheckStatus,
-    DoctorOutput, DoctorRemediation, DoctorStatus, DoctorSummary, DupesOutput, EnabledSource,
+    DoctorOutput, DoctorRemediation, DoctorStatus, DoctorSummary, DuplicationOutput, EnabledSource,
     ExceededThreshold, ExplainOutput, FileHealthScore, FindingSeverity, FocusLabel, FocusMap,
     FocusScore, FocusUnit, GateName, GateOutcome, GateStatus, GitHubReviewComment,
     GitHubReviewSide, GitLabReviewComment, GitLabReviewPosition, GitLabReviewPositionType,
@@ -76,10 +80,10 @@ use fallow_output::{
 };
 use fallow_output::{
     CloneFamilyAction, CloneFamilyActionType, CloneGroupAction, CloneGroupActionType,
-    CodeClimateIssue, CodeClimateIssueKind, CodeClimateLines, CodeClimateLocation,
+    CodeClimateFinding, CodeClimateFindingKind, CodeClimateLines, CodeClimateLocation,
     CodeClimateOutput, CodeClimateSeverity, LeanOutput,
 };
-use fallow_types::duplicates::{
+use fallow_types::duplication::{
     CloneFamily, CloneGroup, CloneInstance, DuplicationReport, DuplicationStats, MirroredDirectory,
     RefactoringKind, RefactoringSuggestion,
 };
@@ -93,9 +97,9 @@ use fallow_types::extract::{
     SkippedSecurityCalleeReason,
 };
 use fallow_types::output::{
-    AddToConfigAction, AddToConfigKind, AddToConfigValue, FixAction, FixActionType,
-    IgnoreExportsRule, IssueAction, NextStep, SuppressFileAction, SuppressFileKind,
-    SuppressLineAction, SuppressLineKind, SuppressLineScope,
+    AddToConfigAction, AddToConfigKind, AddToConfigValue, FindingAction, FixAction, FixActionType,
+    IgnoreExportsRule, NextStep, SuppressFileAction, SuppressFileKind, SuppressLineAction,
+    SuppressLineKind, SuppressLineScope,
 };
 use fallow_types::output_dead_code::{
     BoundaryViolationFinding, CircularDependencyFinding, PrivateTypeLeakFinding,
@@ -182,7 +186,7 @@ fn main() -> ExitCode {
 
 /// Argument that prints the similar-code snapshot schema instead of the output
 /// schema. `scripts/generate-all.mjs` writes the result to
-/// `crates/api/similar-code-snapshot-schema.json`.
+/// `crates/mcp/similar-code-snapshot-schema.json`.
 const SIMILAR_CODE_SNAPSHOT_FLAG: &str = "--similar-code-snapshot";
 
 fn run() -> Result<(), String> {
@@ -309,7 +313,8 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "MirroredDirectory",
     "AddToConfigAction",
     "FixAction",
-    "IssueAction",
+    "FixJsonOutput",
+    "FindingAction",
     "NextStep",
     "SuppressFileAction",
     "SuppressLineAction",
@@ -362,7 +367,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CheckSchemaVersion",
     "ArchitectureSchemaVersion",
     "CombinedSchemaVersion",
-    "DupesSchemaVersion",
+    "DuplicationSchemaVersion",
     "FeatureFlagsSchemaVersion",
     "HealthSchemaVersion",
     "DoctorSchemaVersion",
@@ -393,7 +398,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CheckOutput",
     "ArchitectureGroupedOutput",
     "ArchitectureOutput",
-    "CodeClimateIssue",
+    "CodeClimateFinding",
     "CodeClimateOutput",
     "CombinedOutput",
     "LeanOutput",
@@ -430,7 +435,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CoverageSetupMember",
     "CoverageSetupOutput",
     "CoverageSetupSnippet",
-    "DupesOutput",
+    "DuplicationOutput",
     "ExplainOutput",
     "InspectEvidence",
     "InspectEvidenceSection",
@@ -467,6 +472,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "BoundariesListRule",
     "BoundariesListZone",
     "BoundariesListing",
+    "ProjectInfoOutput",
     "ListBoundariesOutput",
     "WorkspaceInfo",
     "WorkspacesOutput",
@@ -483,7 +489,7 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CloneGroupAction",
     "CloneGroupActionType",
     "CloneGroupFinding",
-    "DupesReportPayload",
+    "DuplicationReportPayload",
     "CoverageAnalyzeOutput",
     "CoverageAnalyzeSchemaVersion",
     "ContainmentEvent",
@@ -608,6 +614,8 @@ mod mutation_names;
 mod prune;
 #[path = "schema_emit_parts/root_variants.rs"]
 mod root_variants;
+#[path = "schema_emit_parts/wire.rs"]
+mod wire;
 use root_variants::FALLOW_OUTPUT_VARIANTS;
 #[path = "schema_emit_parts/similar_code.rs"]
 mod similar_code;
@@ -642,10 +650,10 @@ struct FindingAugmentation {
     include_introduced: bool,
 }
 
-/// Augmentation applied to dead-code findings: actions ref `IssueAction`,
+/// Augmentation applied to dead-code findings: actions ref `FindingAction`,
 /// `introduced` flag attached.
 const DEFAULT_FINDING_AUGMENTATION: FindingAugmentation = FindingAugmentation {
-    actions_item_ref: "#/definitions/IssueAction",
+    actions_item_ref: "#/definitions/FindingAction",
     include_introduced: true,
 };
 
@@ -672,7 +680,7 @@ fn derived_definitions() -> Map<String, Value> {
     register_suppression_inventory_definitions(&mut generator);
     similar_code::register_similar_code_definitions(&mut generator);
     mutation_names::register_mutation_definitions(&mut generator);
-    let _ = generator.subschema_for::<FallowOutput>();
+    let _ = generator.subschema_for::<FallowOutput<EngineCloneMetadata>>();
     register_list_boundaries_definitions(&mut generator);
     register_health_action_definitions(&mut generator);
 
@@ -688,13 +696,13 @@ const ARCHITECTURE_ENVELOPE_DEFINITIONS: &[(&str, &str, &str, &str)] = &[
         "ArchitectureOutput",
         "CheckOutput",
         "fallow architecture --format json",
-        "Envelope emitted by `fallow architecture --format json`.\n\nThe body is the `CheckOutput` body of `fallow dead-code`: the same issue arrays, `summary`, `entry_points`, actions and `gate_outcomes`. The architecture arrays (`circular_dependencies`, `re_export_cycles`, `package_cycles`, `boundary_violations`, `boundary_coverage_violations`, `boundary_call_violations`, `policy_violations`) carry the findings. The combined and audit envelopes do not use this envelope; their `check` block stays `CheckOutput`.",
+        "Envelope emitted by `fallow architecture --format json`.\n\nThe `findings` array contains cycles, boundary violations and rule pack violations. Combined and audit reports list these findings in `architecture`.",
     ),
     (
         "ArchitectureGroupedOutput",
         "CheckGroupedOutput",
         "fallow architecture --group-by <owner|directory|package|section> --format json",
-        "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nThe body is the `CheckGroupedOutput` body of `fallow dead-code`: issues are partitioned into resolver buckets (CODEOWNERS team, directory prefix, workspace package, or GitLab CODEOWNERS section), and each bucket carries the same issue-array shape as `ArchitectureOutput`, plus per-group `key` / `owners` / `total_issues`.",
+        "Envelope emitted by `fallow architecture --group-by ... --format json`.\n\nEach group has a `key`, a `total_findings` count and a `findings` array. The grouping can use owners, directories, workspace packages or GitLab CODEOWNERS sections.",
     ),
 ];
 
@@ -803,22 +811,23 @@ fn register_analysis_definitions(generator: &mut schemars::SchemaGenerator) {
 
 fn register_duplication_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<AttributedInstance>();
-    let _ = generator.subschema_for::<AttributedCloneGroup>();
-    let _ = generator.subschema_for::<DuplicationGroup>();
+    let _ = generator.subschema_for::<AttributedCloneGroup<EngineCloneMetadata>>();
+    let _ = generator.subschema_for::<DuplicationGroup<EngineCloneMetadata>>();
     let _ = generator.subschema_for::<DuplicationStats>();
 
-    let _ = generator.subschema_for::<CloneGroupFinding>();
-    let _ = generator.subschema_for::<CloneFamilyFinding>();
-    let _ = generator.subschema_for::<AttributedCloneGroupFinding>();
+    let _ = generator.subschema_for::<CloneGroupFinding<EngineCloneMetadata>>();
+    let _ = generator.subschema_for::<CloneFamilyFinding<EngineCloneMetadata>>();
+    let _ = generator.subschema_for::<AttributedCloneGroupFinding<EngineCloneMetadata>>();
     let _ = generator.subschema_for::<CloneGroupAction>();
     let _ = generator.subschema_for::<CloneGroupActionType>();
     let _ = generator.subschema_for::<CloneFamilyAction>();
     let _ = generator.subschema_for::<CloneFamilyActionType>();
-    let _ = generator.subschema_for::<DupesReportPayload>();
+    let _ = generator.subschema_for::<DuplicationReportPayload<EngineCloneMetadata>>();
 }
 
 fn register_dead_code_action_definitions(generator: &mut schemars::SchemaGenerator) {
-    let _ = generator.subschema_for::<IssueAction>();
+    let _ = generator.subschema_for::<FindingAction>();
+    let _ = generator.subschema_for::<fallow_output::FixJsonOutput>();
     let _ = generator.subschema_for::<FixAction>();
     let _ = generator.subschema_for::<FixActionType>();
     let _ = generator.subschema_for::<SuppressLineAction>();
@@ -931,7 +940,7 @@ fn register_audit_brief_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<FocusUnit>();
     let _ = generator.subschema_for::<FocusMap>();
     let _ = generator.subschema_for::<ReviewBriefOutput>();
-    let _ = generator.subschema_for::<ReviewBriefWireOutput>();
+    let _ = generator.subschema_for::<ReviewBriefWireOutput<EngineCloneMetadata>>();
     let _ = generator.subschema_for::<DecisionCategory>();
     let _ = generator.subschema_for::<Decision>();
     let _ = generator.subschema_for::<DecisionAction>();
@@ -943,7 +952,7 @@ fn register_audit_brief_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<DecisionSurfaceOutput>();
 }
 
-/// Register the `fallow review --walkthrough-guide` /
+/// Register the `fallow audit --walkthrough-guide` /
 /// `--walkthrough-file` envelopes (the agent-contract loop).
 fn register_walkthrough_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<DirectionUnit>();
@@ -1023,7 +1032,7 @@ fn register_security_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<SecurityBlindSpotFile>();
 }
 
-/// Register the `fallow suppressions --format json` envelope.
+/// Register the `fallow project suppressions --format json` envelope.
 fn register_suppression_inventory_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<SuppressionInventorySchemaVersion>();
     let _ = generator.subschema_for::<SuppressionInventoryLevel>();
@@ -1053,7 +1062,7 @@ fn register_health_action_definitions(generator: &mut schemars::SchemaGenerator)
 
 /// Register per-command envelope structs.
 fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGenerator) {
-    let _ = generator.subschema_for::<AuditOutput>();
+    let _ = generator.subschema_for::<AuditOutput<EngineCloneMetadata>>();
     let _ = generator.subschema_for::<AuditCommand>();
     let _ = generator.subschema_for::<CoverageSetupOutput>();
     let _ = generator.subschema_for::<CoverageSetupMember>();
@@ -1065,12 +1074,15 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<CoverageSetupRuntimeTarget>();
     let _ = generator.subschema_for::<CoverageAnalyzeOutput>();
     let _ = generator.subschema_for::<CoverageAnalyzeSchemaVersion>();
-    let _ = generator.subschema_for::<CombinedOutput>();
+    let _ = generator.subschema_for::<CombinedOutput<EngineCloneMetadata>>();
     let _ = generator.subschema_for::<CheckOutput>();
     let _ = generator.subschema_for::<CheckGroupedOutput>();
     let _ = generator.subschema_for::<CheckGroupedEntry>();
     let _ = generator.subschema_for::<ArchitectureSchemaVersion>();
-    let _ = generator.subschema_for::<DupesOutput<DupesReportPayload, DuplicationGroup>>();
+    let _ = generator.subschema_for::<DuplicationOutput<
+        DuplicationReportPayload<EngineCloneMetadata>,
+        DuplicationGroup<EngineCloneMetadata>,
+    >>();
     let _ = generator.subschema_for::<HealthOutput<HealthReport, HealthGroup>>();
     let _ = generator.subschema_for::<HealthGroup>();
     let _ = generator.subschema_for::<HealthReport>();
@@ -1089,7 +1101,7 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<fallow_types::trace_chain::SymbolChainTrace>();
     // Shortest import path (`fallow trace --path`, `FallowOutput::Trace`).
     let _ = generator.subschema_for::<fallow_types::trace::ImportPathTrace>();
-    // Stack-trace frame resolution (`fallow trace-error`,
+    // Stack-trace frame resolution (`fallow trace error`,
     // `FallowOutput::TraceError`).
     let _ = generator.subschema_for::<fallow_types::trace_error::ErrorTrace>();
     let _ = generator.subschema_for::<fallow_types::trace_error::ErrorTraceFrame>();
@@ -1119,8 +1131,8 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<fallow_output::ErrorOutput>();
     let _ = generator.subschema_for::<CodeClimateOutput>();
     let _ = generator.subschema_for::<LeanOutput>();
-    let _ = generator.subschema_for::<CodeClimateIssue>();
-    let _ = generator.subschema_for::<CodeClimateIssueKind>();
+    let _ = generator.subschema_for::<CodeClimateFinding>();
+    let _ = generator.subschema_for::<CodeClimateFindingKind>();
     let _ = generator.subschema_for::<CodeClimateSeverity>();
     let _ = generator.subschema_for::<CodeClimateLocation>();
     let _ = generator.subschema_for::<CodeClimateLines>();
@@ -1140,8 +1152,9 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<ReviewReconcileSchema>();
 }
 
-/// Register the `fallow list --boundaries --format json` envelope.
+/// Register the project listings and their shared sections.
 fn register_list_boundaries_definitions(generator: &mut schemars::SchemaGenerator) {
+    let _ = generator.subschema_for::<fallow_output::output_contracts::ListOutput>();
     let _ = generator.subschema_for::<ListBoundariesOutput>();
     let _ = generator.subschema_for::<WorkspacesOutput>();
     let _ = generator.subschema_for::<WorkspaceInfo>();
@@ -1193,10 +1206,16 @@ fn merge_with_committed(source: &str, derived: &Map<String, Value>) -> Result<Va
         normalize_schema(&mut value);
         definitions.insert(name.clone(), value);
     }
-    prune::prune_and_report(definitions, derived);
 
+    let removed = prune::prune(definitions, derived);
     augment_audit_wire_definitions(definitions)?;
     rewrite_fallow_output_definition(definitions)?;
+    wire::project(definitions)?;
+    for name in removed {
+        if !definitions.contains_key(&name) {
+            eprintln!("fallow-schema-emit: pruned stale definition `{name}`");
+        }
+    }
     rewrite_document_root_one_of(&mut document)?;
 
     Ok(document)
@@ -1336,7 +1355,7 @@ fn augment_finding_definition(
             serde_json::json!({
                 "type": "array",
                 "items": { "$ref": augmentation.actions_item_ref },
-                "description": "Suggested actions to resolve this issue."
+                "description": "Suggested actions to resolve this finding."
             }),
         );
     }

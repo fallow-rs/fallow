@@ -61,7 +61,7 @@ jobs:
         checkCommand: "fixture",
         docs: [],
         publicStability: "stable",
-        newIssueKind: true,
+        newFindingKind: true,
       },
     ],
     { filterName: "rust" },
@@ -92,6 +92,6 @@ test("every mutation companion runtime source has an embedded copy", () => {
   const companion = contractSurfaces.find((surface) => surface.id === "mutation-runner-companion");
   assert.deepEqual(
     companion.generatedPaths,
-    MUTATION_COMPANION_FILES.map((file) => `crates/api/src/mutation/companion/${file}`),
+    MUTATION_COMPANION_FILES.map((file) => `crates/mutation-runner/src/mutation/companion/${file}`),
   );
 });

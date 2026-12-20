@@ -1,8 +1,10 @@
 //! Binary name → npm package name resolution.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use dashmap::DashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::bin_paths::{NodeModulesBinPath, NodeModulesPath};
 
@@ -125,6 +127,154 @@ fn installed_package(
         .or_else(|| mapped.cloned())
 }
 
+#[derive(Clone)]
+enum PackageBinField {
+    Single,
+    Map(Vec<String>),
+    Other,
+}
+
+impl<'de> serde::Deserialize<'de> for PackageBinField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = PackageBinField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string or map for package.json bin")
+            }
+            fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Single)
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut keys = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some((key, _)) = map.next_entry::<String, serde::de::IgnoredAny>()? {
+                    keys.push(key);
+                }
+                Ok(PackageBinField::Map(keys))
+            }
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(PackageBinField::Other)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(PackageBinField::Other)
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+struct PackageJsonBin {
+    bin: Option<PackageBinField>,
+}
+
+impl<'de> serde::Deserialize<'de> for PackageJsonBin {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = PackageJsonBin;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a package.json object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut bin = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key == "bin" {
+                        bin = Some(map.next_value::<PackageBinField>()?);
+                    } else {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(PackageJsonBin { bin })
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+type BinFields = DashMap<PathBuf, Option<PackageBinField>, FxBuildHasher>;
+
+/// Holds installed `bin` fields for the plugin and script stage.
+/// The isolation test uses this guard to keep the first map alive while a second snapshot starts.
+/// The guard exposes no map entries.
+pub struct BinScanGuard {
+    _fields: Option<Arc<BinFields>>,
+}
+
+impl Default for BinScanGuard {
+    fn default() -> Self {
+        Self {
+            _fields: shared_bin_fields(),
+        }
+    }
+}
+
+/// Workspace scans in one immutable CLI snapshot share fields from hoisted packages.
+/// The last scan or stage guard releases the fields.
+fn shared_bin_fields() -> Option<Arc<BinFields>> {
+    static SCANS: Mutex<(u64, Weak<BinFields>)> = Mutex::new((0, Weak::new()));
+
+    if !fallow_config::is_snapshot_manifest_read_pass_active() {
+        return None;
+    }
+    let epoch = crate::discover::project_read::active_listing_epoch()?;
+    let mut scans = SCANS.lock().ok()?;
+    if scans.0 == epoch
+        && let Some(fields) = scans.1.upgrade()
+    {
+        return Some(fields);
+    }
+    let fields = Arc::new(BinFields::with_hasher(FxBuildHasher));
+    *scans = (epoch, Arc::downgrade(&fields));
+    drop(scans);
+    Some(fields)
+}
+
+fn package_bin_field(path: PathBuf, fields: Option<&BinFields>) -> Option<PackageBinField> {
+    let fields = fields.filter(|_| path.is_absolute());
+    if let Some(fields) = fields
+        && let Some(hit) = fields.get(&path)
+    {
+        return hit.clone();
+    }
+
+    let content = fallow_io::read_guard::read_to_string_bounded(
+        &path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    let bin = if content.contains("\"bin\"") {
+        serde_json::from_str::<PackageJsonBin>(&content).ok()?.bin
+    } else {
+        None
+    };
+    if let Some(fields) = fields {
+        fields.insert(path, bin.clone());
+    }
+    bin
+}
+
 /// Build a reverse map from binary names to package names by reading each
 /// dependency's `package.json` from `node_modules/` and extracting `bin`.
 ///
@@ -142,6 +292,31 @@ pub fn build_bin_to_package_map(
     node_modules_roots: &[&Path],
     dep_names: &[String],
 ) -> FxHashMap<String, String> {
+    let fields = shared_bin_fields();
+    let existing_nm_dirs: Vec<(PathBuf, Option<FxHashSet<std::ffi::OsString>>)> =
+        node_modules_roots
+            .iter()
+            .filter_map(|root| {
+                let nm_dir = root.join("node_modules");
+                match std::fs::read_dir(&nm_dir) {
+                    Ok(entries) => {
+                        let names: FxHashSet<std::ffi::OsString> = entries
+                            .filter_map(Result::ok)
+                            .map(|entry| entry.file_name())
+                            .collect();
+                        (!names.is_empty()).then_some((nm_dir, Some(names)))
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                        Some((nm_dir, None))
+                    }
+                    Err(_) => None,
+                }
+            })
+            .collect();
+    if existing_nm_dirs.is_empty() {
+        return FxHashMap::default();
+    }
+
     let mut seen = FxHashSet::default();
     let mut map = FxHashMap::default();
 
@@ -149,26 +324,21 @@ pub fn build_bin_to_package_map(
         .iter()
         .filter(|name| seen.insert(name.as_str()) && is_package_directory_name(name))
     {
-        let bin = node_modules_roots.iter().find_map(|root| {
-            let pkg_path = root
-                .join("node_modules")
-                .join(dep_name)
-                .join("package.json");
-            let content = fallow_io::read_guard::read_to_string_bounded(
-                &pkg_path,
-                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+        let top_segment = std::ffi::OsStr::new(dep_name.split('/').next().unwrap_or(dep_name));
+        let bin = existing_nm_dirs.iter().find_map(|(nm_dir, entries)| {
+            if let Some(names) = entries
+                && !names.contains(top_segment)
+            {
+                return None;
+            }
+            package_bin_field(
+                nm_dir.join(dep_name).join("package.json"),
+                fields.as_deref(),
             )
-            .ok()?;
-            let pkg = serde_json::from_str::<serde_json::Value>(&content).ok()?;
-            pkg.get("bin").cloned()
         });
-        let Some(bin) = bin else {
-            continue;
-        };
-
-        for bin_name in bin_names(dep_name, &bin) {
+        let mut record = |name: String| {
             use std::collections::hash_map::Entry;
-            match map.entry(bin_name.to_string()) {
+            match map.entry(name) {
                 Entry::Vacant(slot) => {
                     slot.insert(dep_name.clone());
                 }
@@ -178,6 +348,19 @@ pub fn build_bin_to_package_map(
                     }
                 }
             }
+        };
+
+        match bin {
+            Some(PackageBinField::Single) => {
+                let bin_name = dep_name.rsplit('/').next().unwrap_or(dep_name);
+                record(bin_name.to_string());
+            }
+            Some(PackageBinField::Map(keys)) => {
+                for bin_name in keys {
+                    record(bin_name);
+                }
+            }
+            Some(PackageBinField::Other) | None => {}
         }
     }
 
@@ -1080,6 +1263,97 @@ mod tests {
         assert_eq!(map.get("linkedtool").map(String::as_str), Some("linked"));
     }
 
+    fn workspace_package(json: &str) -> fallow_config::PackageJson {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn workspace_bin_object_form_maps_each_name() {
+        let pkg = workspace_package(
+            r#"{"name": "@scope/tool", "bin": {"my-tool": "./a.js", "tool-alias": "./b.js"}}"#,
+        );
+        let mut map = empty_map();
+        add_workspace_binaries(&mut map, [&pkg], &declared(&["@scope/tool"]));
+        assert_eq!(map.get("my-tool").map(String::as_str), Some("@scope/tool"));
+        assert_eq!(
+            map.get("tool-alias").map(String::as_str),
+            Some("@scope/tool")
+        );
+    }
+
+    #[test]
+    fn workspace_bin_string_form_uses_unscoped_name() {
+        let pkg = workspace_package(r#"{"name": "@eggjs/scripts", "bin": "./bin/cli.js"}"#);
+        let mut map = empty_map();
+        add_workspace_binaries(&mut map, [&pkg], &declared(&["@eggjs/scripts"]));
+        assert_eq!(
+            map.get("scripts").map(String::as_str),
+            Some("@eggjs/scripts")
+        );
+    }
+
+    #[test]
+    fn undeclared_workspace_package_bins_are_skipped() {
+        let pkg = workspace_package(r#"{"name": "@scope/tool", "bin": {"my-tool": "./a.js"}}"#);
+        let mut map = empty_map();
+        add_workspace_binaries(&mut map, [&pkg], &declared(&["other"]));
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn node_modules_bin_entry_wins_over_workspace_bin() {
+        let pkg = workspace_package(r#"{"name": "@scope/tool", "bin": {"my-tool": "./a.js"}}"#);
+        let mut map = empty_map();
+        map.insert("my-tool".to_string(), "installed-tool".to_string());
+        add_workspace_binaries(&mut map, [&pkg], &declared(&["@scope/tool"]));
+        assert_eq!(
+            map.get("my-tool").map(String::as_str),
+            Some("installed-tool")
+        );
+    }
+
+    #[test]
+    fn bin_fields_distinguish_absent_and_null_within_one_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let fields = BinFields::with_hasher(FxBuildHasher);
+        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+        assert!(fields.is_empty(), "a read error must allow a retry");
+
+        std::fs::write(&path, "{}").unwrap();
+        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+        std::fs::write(&path, r#"{"bin":null}"#).unwrap();
+        assert!(package_bin_field(path.clone(), Some(&fields)).is_none());
+
+        let fresh = BinFields::with_hasher(FxBuildHasher);
+        assert!(matches!(
+            package_bin_field(path, Some(&fresh)),
+            Some(PackageBinField::Other)
+        ));
+    }
+
+    #[test]
+    fn build_bin_map_null_bin_stops_root_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir_all(first.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(second.join("node_modules/pkg")).unwrap();
+        std::fs::write(
+            first.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "bin": null}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            second.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "bin": {"tool": "./cli.js"}}"#,
+        )
+        .unwrap();
+
+        let map = build_bin_to_package_map(&[first.as_path(), second.as_path()], &["pkg".into()]);
+        assert!(!map.contains_key("tool"));
+    }
+
     #[test]
     fn shared_bin_follows_the_installed_command_in_either_dependency_order() {
         let dir = tempfile::tempdir().unwrap();
@@ -1148,52 +1422,41 @@ mod tests {
         }
     }
 
-    fn workspace_package(json: &str) -> fallow_config::PackageJson {
-        serde_json::from_str(json).unwrap()
+    #[test]
+    fn build_bin_map_duplicate_bin_key_keeps_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::write(
+            root.join("node_modules/pkg/package.json"),
+            r#"{"name": "pkg", "bin": {"first": "./a.js"}, "bin": {"second": "./b.js"}}"#,
+        )
+        .unwrap();
+
+        let map = build_bin_to_package_map(&[root], &["pkg".into()]);
+        assert!(!map.contains_key("first"));
+        assert_eq!(map.get("second").map(String::as_str), Some("pkg"));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn workspace_bin_object_form_maps_each_name() {
-        let pkg = workspace_package(
-            r#"{"name": "@scope/tool", "bin": {"my-tool": "./a.js", "tool-alias": "./b.js"}}"#,
-        );
-        let mut map = empty_map();
-        add_workspace_binaries(&mut map, [&pkg], &declared(&["@scope/tool"]));
-        assert_eq!(map.get("my-tool").map(String::as_str), Some("@scope/tool"));
-        assert_eq!(
-            map.get("tool-alias").map(String::as_str),
-            Some("@scope/tool")
-        );
-    }
+    fn build_bin_map_unreadable_node_modules_falls_back_to_direct_probe() {
+        use std::os::unix::fs::PermissionsExt;
 
-    #[test]
-    fn workspace_bin_string_form_uses_unscoped_name() {
-        let pkg = workspace_package(r#"{"name": "@eggjs/scripts", "bin": "./bin/cli.js"}"#);
-        let mut map = empty_map();
-        add_workspace_binaries(&mut map, [&pkg], &declared(&["@eggjs/scripts"]));
-        assert_eq!(
-            map.get("scripts").map(String::as_str),
-            Some("@eggjs/scripts")
-        );
-    }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let nm = root.join("node_modules");
+        std::fs::create_dir_all(nm.join("pkg")).unwrap();
+        std::fs::write(
+            nm.join("pkg/package.json"),
+            r#"{"name": "pkg", "bin": {"exec-only": "./cli.js"}}"#,
+        )
+        .unwrap();
 
-    #[test]
-    fn undeclared_workspace_package_bins_are_skipped() {
-        let pkg = workspace_package(r#"{"name": "@scope/tool", "bin": {"my-tool": "./a.js"}}"#);
-        let mut map = empty_map();
-        add_workspace_binaries(&mut map, [&pkg], &declared(&["other"]));
-        assert!(map.is_empty());
-    }
+        std::fs::set_permissions(&nm, std::fs::Permissions::from_mode(0o111)).unwrap();
+        let map = build_bin_to_package_map(&[root], &["pkg".into()]);
+        std::fs::set_permissions(&nm, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    #[test]
-    fn node_modules_bin_entry_wins_over_workspace_bin() {
-        let pkg = workspace_package(r#"{"name": "@scope/tool", "bin": {"my-tool": "./a.js"}}"#);
-        let mut map = empty_map();
-        map.insert("my-tool".to_string(), "installed-tool".to_string());
-        add_workspace_binaries(&mut map, [&pkg], &declared(&["@scope/tool"]));
-        assert_eq!(
-            map.get("my-tool").map(String::as_str),
-            Some("installed-tool")
-        );
+        assert_eq!(map.get("exec-only").map(String::as_str), Some("pkg"));
     }
 }

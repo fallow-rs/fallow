@@ -13,6 +13,8 @@ use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
 
+pub(super) const DEFAULT_SCOPE_NOTE: &str = "By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.";
+
 /// Remove legacy v3 top-level `"off"` settings for the two security rules.
 ///
 /// In v3, `fallow security` promotes top-level `"off"` to `"warn"`, while v4
@@ -81,7 +83,7 @@ pub(super) fn upgrade_security(
     };
 
     if !preserve && !has_candidates(config, effective) {
-        notes.push("By default v4 reports only source-backed security matches except for client-server-leak, insecure-randomness, postmessage-wildcard-origin and weak-crypto. Use --preserve-v3-defaults to keep the v3 detection scope.".to_owned());
+        notes.push(DEFAULT_SCOPE_NOTE.to_owned());
     }
     if preserve && !has_candidates(config, effective) {
         let candidates = match surviving_included {

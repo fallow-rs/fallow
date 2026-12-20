@@ -284,6 +284,12 @@ pub struct ModuleGraph {
     /// [`ModuleGraph::read_decorator_metadata_options`].
     #[serde(skip, default)]
     decorator_metadata_elision: FxHashMap<FileId, ImportElision>,
+    /// True when source discovery confirmed that no discovered source file was
+    /// a symlink (`!DiscoveredSymlinks::has_symlinks()`). Not persisted; set
+    /// after build or cache load so [`package_entry::PackageEntryResolver`] can
+    /// skip building a full canonical module index.
+    #[serde(skip, default)]
+    no_discovered_symlinks: bool,
 }
 
 impl EdgeRef<'_> {
@@ -1031,6 +1037,26 @@ impl ModuleGraph {
         &mut self.modules
     }
 
+    /// Add a re-export to a test graph after construction.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn add_test_re_export(
+        &mut self,
+        module: usize,
+        source_file: FileId,
+        (imported, exported): (&str, &str),
+        is_type_only: bool,
+        span: oxc_span::Span,
+    ) {
+        let mut index = FxHashMap::default();
+        self.modules[module].re_exports.push(ReExportEdge {
+            source_file,
+            imported_name: self.edges.arena.intern(imported, &mut index),
+            exported_name: self.edges.arena.intern(exported, &mut index),
+            is_type_only,
+            span,
+        });
+    }
+
     /// Total number of edges.
     #[must_use]
     pub const fn edge_count(&self) -> usize {
@@ -1091,6 +1117,19 @@ impl ModuleGraph {
                     .get(&reference.from_file)
                     .is_some_and(|elision| elision.reads_decorator_metadata(emit))
             })
+    }
+
+    /// Record whether source discovery confirmed that no discovered source file
+    /// was a symlink.
+    pub const fn set_no_discovered_symlinks(&mut self, no_symlinks: bool) {
+        self.no_discovered_symlinks = no_symlinks;
+    }
+
+    /// Whether source discovery confirmed that no discovered source file was a
+    /// symlink.
+    #[must_use]
+    const fn no_discovered_symlinks(&self) -> bool {
+        self.no_discovered_symlinks
     }
 
     /// Read the [`ImportElision`] of each module whose decorator metadata
@@ -1297,14 +1336,14 @@ impl ModuleGraph {
             .re_exports
             .iter()
             .find(|re_export| {
-                re_export.exported_name == name
+                re_export.exported_name(self) == name
                     && (namespace == ExportNamespace::Type || !re_export.is_type_only)
-                    && if re_export.imported_name == "*" {
+                    && if re_export.imports_star() {
                         binding.namespace_source() == Some(re_export.source_file)
                     } else {
                         self.resolve_export(
                             re_export.source_file,
-                            &re_export.imported_name,
+                            re_export.imported_name(self),
                             namespace,
                         ) == EffectiveExportResolution::Unique(binding)
                     }
@@ -1451,16 +1490,16 @@ impl ModuleGraph {
             {
                 return false;
             }
-            let exported_name = if re_export.imported_name == "*" {
-                if re_export.exported_name != "*" || name == "default" {
+            let exported_name = if re_export.imports_star() {
+                if !re_export.exports_star() || name == "default" {
                     return false;
                 }
                 name
             } else {
-                if re_export.imported_name != name {
+                if re_export.imported_name(self) != name {
                     return false;
                 }
-                &re_export.exported_name
+                re_export.exported_name(self)
             };
             self.effective_exports.contributes_through(
                 importer,

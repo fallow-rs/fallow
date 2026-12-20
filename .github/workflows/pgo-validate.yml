@@ -268,7 +268,7 @@ jobs:
             --pgo "target/pgo-use/${FALLOW_TARGET}/release/${FALLOW_BINARY}"
             --fixtures benchmarks/fixtures/real-world
             --projects 'query,vite,astro'
-            --commands 'check,dupes,health'
+            --commands 'dead-code,duplication,health'
             --rounds 7
             --title "PGO comparison (${FALLOW_TARGET})"
             --summary "$GITHUB_STEP_SUMMARY"

@@ -146,10 +146,12 @@ fn manifest_location<'p>(
     for component in lexical.components() {
         if matches!(component, Component::Normal(name) if name == "node_modules") {
             let base = scope_base(&prefix);
-            if !dunce::canonicalize(&prefix).is_ok_and(|holder| holder.starts_with(&base)) {
+            if !fallow_io::canonical_cache::canonicalize_dir(&prefix)
+                .is_ok_and(|holder| holder.starts_with(&base))
+            {
                 return None;
             }
-            let target = dunce::canonicalize(path).ok()?;
+            let target = fallow_io::canonical_cache::canonicalize(path).ok()?;
             if target.starts_with(&base) {
                 return Some(Cow::Borrowed(path));
             }
@@ -182,8 +184,8 @@ fn manifest_location<'p>(
     if !has_parent_dir && is_plain(&lexical, false) && is_plain(dir, true) {
         return Some(Cow::Borrowed(path));
     }
-    let target = dunce::canonicalize(path).ok()?;
-    let canonical_dir = dunce::canonicalize(dir).ok()?;
+    let target = fallow_io::canonical_cache::canonicalize(path).ok()?;
+    let canonical_dir = fallow_io::canonical_cache::canonicalize_dir(dir).ok()?;
     if target.parent() != Some(canonical_dir.as_path()) {
         return None;
     }
@@ -193,7 +195,8 @@ fn manifest_location<'p>(
     let inside = !dir_is_link
         || dir.parent().is_some_and(|holder| {
             target.starts_with(scope_base(holder))
-                || dunce::canonicalize(holder).is_ok_and(|holder| target.starts_with(holder))
+                || fallow_io::canonical_cache::canonicalize_dir(holder)
+                    .is_ok_and(|holder| target.starts_with(holder))
         });
     inside.then_some(Cow::Borrowed(path))
 }
@@ -355,7 +358,7 @@ pub struct PackageJson {
     /// for unused/unlisted-dependency accounting.
     #[serde(default)]
     pub dependencies: Option<StdHashMap<String, String>>,
-    /// The `devDependencies` map, checked by `unused-dev-dependencies` and
+    /// The `devDependencies` map, checked by `unused-dev-dependency` and
     /// `dev-dependency-in-production`.
     #[serde(default, rename = "devDependencies")]
     pub dev_dependencies: Option<StdHashMap<String, String>>,
@@ -367,7 +370,7 @@ pub struct PackageJson {
     #[serde(default, rename = "peerDependenciesMeta")]
     pub peer_dependencies_meta: Option<StdHashMap<String, PeerDependencyMeta>>,
     /// The `optionalDependencies` map, checked by
-    /// `unused-optional-dependencies`.
+    /// `unused-optional-dependency`.
     #[serde(default, rename = "optionalDependencies")]
     pub optional_dependencies: Option<StdHashMap<String, String>>,
     /// The `scripts` map, scanned so packages invoked from scripts count as

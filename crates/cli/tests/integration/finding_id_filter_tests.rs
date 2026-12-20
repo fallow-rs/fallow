@@ -12,7 +12,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{copy_fixture, git, parse_json, run_fallow_raw};
+use crate::common::{copy_fixture, git, parse_analysis, run_fallow_raw};
 
 const BASIC: &str = "finding-ids-basic";
 const UNKNOWN_ID: &str = "dc1:unused-export:0000000000000000";
@@ -53,7 +53,7 @@ fn dead_code(root: &Path, extra: &[&str]) -> Run {
     );
     Run {
         code: output.code,
-        json: parse_json(&output),
+        json: parse_analysis(&output),
     }
 }
 
@@ -124,7 +124,7 @@ fn the_filter_reports_exactly_the_requested_ids() {
 
     let expected: BTreeSet<String> = [export.clone(), tie.clone()].into_iter().collect();
     assert_eq!(reported_ids(&run.json), expected);
-    assert_eq!(run.json["total_issues"], 2);
+    assert_eq!(run.json["total_findings"], 2);
     let query = query(&run.json);
     assert_eq!(
         strings(&query["requested"]),
@@ -164,7 +164,7 @@ fn an_unknown_id_is_missing_and_conclusive_on_a_full_run() {
     let run = dead_code(dir.path(), &["--finding-id", UNKNOWN_ID]);
 
     assert!(reported_ids(&run.json).is_empty());
-    assert_eq!(run.json["total_issues"], 0);
+    assert_eq!(run.json["total_findings"], 0);
     let query = query(&run.json);
     assert!(strings(&query["found"]).is_empty());
     assert_eq!(strings(&query["missing"]), vec![UNKNOWN_ID.to_owned()]);
@@ -242,7 +242,7 @@ fn a_rule_set_to_off_is_not_conclusive() {
     let helper = id_of(&full, "unused_exports", "export_name", "helper");
     std::fs::write(
         dir.path().join(".fallowrc.json"),
-        r#"{ "rules": { "unused-exports": "off" } }"#,
+        r#"{ "rules": { "unused-export": "off" } }"#,
     )
     .expect("write config");
 
@@ -400,7 +400,7 @@ fn the_global_git_excludes_file_does_not_prune_the_fingerprint_walk() {
             ],
             &env,
         );
-        parse_json(&output)["finding_id_query"]["analysis_fingerprint"]
+        parse_analysis(&output)["finding_id_query"]["analysis_fingerprint"]
             .as_str()
             .expect("fingerprint")
             .to_owned()

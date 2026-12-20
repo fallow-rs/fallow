@@ -6,7 +6,7 @@ use super::EslintPlugin;
 
 fn deps_for(file: &str, source: &str) -> Vec<String> {
     EslintPlugin
-        .resolve_config(Path::new(file), source, Path::new("/project"))
+        .resolve_fixture(Path::new(file), source, Path::new("/project"))
         .referenced_dependencies
 }
 

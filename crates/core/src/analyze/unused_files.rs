@@ -1,7 +1,7 @@
 use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 use crate::results::UnusedFile;
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 
 use super::predicates::{is_config_file, is_html_file};
 
@@ -45,9 +45,20 @@ pub struct UnusedFileScan {
 ///
 /// The scan also keeps the files that an inline suppression removed from the
 /// report, for the cascade filter.
-pub fn find_unused_file_scan(
+#[cfg(test)]
+fn find_unused_file_scan(
     graph: &ModuleGraph,
     suppressions: &SuppressionContext<'_>,
+) -> UnusedFileScan {
+    find_unused_file_scan_with_exists_check(graph, suppressions, true)
+}
+
+/// Find unused files, optionally skipping the per-file `exists()` check when
+/// the graph comes from a fresh one-shot discovery walk.
+pub(super) fn find_unused_file_scan_with_exists_check(
+    graph: &ModuleGraph,
+    suppressions: &SuppressionContext<'_>,
+    verify_exists: bool,
 ) -> UnusedFileScan {
     let (suppressed, reported): (Vec<_>, Vec<_>) = graph
         .modules()
@@ -57,8 +68,8 @@ pub fn find_unused_file_scan(
         .filter(|m| !is_html_file(&m.path))
         .filter(|m| !has_reachable_importer(m.file_id, graph))
         .filter(|m| !has_reachable_export_reference(m.file_id, graph))
-        .filter(|m| m.path.exists())
-        .partition(|m| suppressions.is_file_suppressed(m.file_id, IssueKind::UnusedFile));
+        .filter(|m| !verify_exists || m.path.exists())
+        .partition(|m| suppressions.is_file_suppressed(m.file_id, Rule::UnusedFile));
     UnusedFileScan {
         files: reported
             .into_iter()
@@ -96,7 +107,7 @@ fn has_reachable_export_reference(file_id: FileId, graph: &ModuleGraph) -> bool 
 mod tests {
     use super::*;
     use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
-    use crate::extract::{ExportInfo, ExportName, ImportInfo, ImportedName, VisibilityTag};
+    use crate::extract::{ExportInfo, ExportName, ImportInfo};
     use crate::graph::ModuleGraph;
     use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
     use crate::suppress::Suppression;
@@ -189,34 +200,20 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        resolved_modules[1].exports = vec![ExportInfo {
-            name: ExportName::Named("helper".to_string()),
-            local_name: None,
-            is_type_only: false,
-            is_side_effect_used: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: Span::new(0, 10),
-            members: vec![],
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        resolved_modules[1].exports = vec![ExportInfo::new(
+            ExportName::Named("helper".to_string()),
+            false,
+            Span::new(0, 10),
+        )]
         .into();
         resolved_modules[from as usize]
             .resolved_imports
             .push(ResolvedImport {
-                info: ImportInfo {
-                    source: "./helper".to_string(),
-                    imported_name: ImportedName::Named("helper".to_string()),
-                    local_name: "helper".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: Span::new(0, 10),
-                    source_span: Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./helper".to_string(), "helper".to_string()).with_spans(
+                    Span::new(0, 10),
+                    Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             });
 
@@ -362,7 +359,7 @@ mod tests {
             .collect();
         let graph = ModuleGraph::build(&resolved_modules, &entry_points, &files);
 
-        let supps = vec![Suppression::issue(0, 1, IssueKind::UnusedFile)];
+        let supps = vec![Suppression::finding(0, 1, Rule::UnusedFile)];
         let supps_slice: &[Suppression] = &supps;
         let mut supp_map: FxHashMap<FileId, &[Suppression]> = FxHashMap::default();
         supp_map.insert(FileId(1), supps_slice);

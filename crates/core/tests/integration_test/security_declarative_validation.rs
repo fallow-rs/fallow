@@ -1,6 +1,5 @@
 //! Integration tests for declarative validation controls (#1094).
 
-use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFindingKind};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -8,7 +7,7 @@ use super::common::{create_config_with_rules, fixture_path};
 fn analyze_fixture(name: &str) -> AnalysisResults {
     let root = fixture_path(name);
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }
@@ -63,7 +62,7 @@ fn origin_observations_preserve_candidates_taint_and_severity() {
     let target = project.path().join("src/index.ts");
     std::fs::write(&target, without_guards).expect("baseline source");
     let config = create_config_with_rules(project.path().to_path_buf(), |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     let before = crate::run(&config).expect("baseline analysis");
     std::fs::write(&target, &source).expect("guarded source");

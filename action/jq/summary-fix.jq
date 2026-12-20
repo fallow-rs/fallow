@@ -1,5 +1,4 @@
-# This file serves every fallow version, because the fix command has no native
-# report kind.
+# Render a fix preview directly from its JSON records.
 
 # A withheld entry keeps its `type`, so the skip flag is the only thing that
 # separates a removal that landed from one this run declined. Counting a
@@ -17,8 +16,8 @@
 ((.skipped_low_confidence_exports // 0) | tonumber) as $low_confidence |
 # Every withholding counter has to be read here. A run that withheld only a
 # dependency or an enum member has `fixes` entries the gate counts, so leaving
-# a counter out makes this summary say "No fixable issues found" under a job
-# that reports the same run as having fixable issues.
+# a counter out makes this summary say "No fixable findings found" under a job
+# that reports the same run as having fixable findings.
 ((.skipped_low_confidence_dependencies // 0) | tonumber) as $low_confidence_deps |
 ((.skipped_low_confidence_members // 0) | tonumber) as $low_confidence_members |
 ((.skipped_kept_re_exports // 0) | tonumber) as $kept_re_exports |
@@ -33,7 +32,7 @@ if $fix_attempts == 0 and $content_changed == 0 and $mixed_eol == 0 and $low_con
   and $low_confidence_deps == 0 and $low_confidence_members == 0
   and $kept_re_exports == 0 and $shared_declarations == 0 and $test_importers == 0
   and $kept_imports == 0 and $other_skips == 0 then
-  "## Fallow - Auto-fix\n\nNo fixable issues found."
+  "## Fallow - Auto-fix\n\nNo fixable findings found."
 else
   "## Fallow - Auto-fix\n\n" +
   (if .dry_run then "**Dry run**: would apply" else "Applied" end) +

@@ -61,8 +61,8 @@ fn dead_code_writes_the_json_report_beside_the_human_report() {
 }
 
 #[test]
-fn dupes_writes_the_json_report() {
-    assert_sidecar_matches(|args| run_fallow("dupes", FIXTURE, args));
+fn duplication_writes_the_json_report() {
+    assert_sidecar_matches(|args| run_fallow("duplication", FIXTURE, args));
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn security_writes_the_json_report() {
 }
 
 /// A bare run fails on findings with human output, also without
-/// `--fail-on-issues`. The file states the gates that this process enforced,
+/// `--fail-on-findings`. The file states the gates that this process enforced,
 /// so a reader of `gate_outcomes` gets the same verdict as the exit code.
 #[test]
 fn bare_run_file_states_the_gates_that_the_human_run_enforces() {
@@ -102,8 +102,30 @@ fn format_json_and_json_file_write_the_same_document() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("report.json");
     let result = run_fallow_combined(FIXTURE, &["--format", "json", "--json-file", arg(&file)]);
-    assert_eq!(result.code, 0, "stderr: {}", result.stderr);
+    assert_eq!(result.code, 1, "stderr: {}", result.stderr);
     assert_eq!(read(&file), result.stdout);
+}
+
+/// Only `fallow health` has a badge. The other commands fail with exit code
+/// 2, so the file must not hold a report with another exit code.
+#[test]
+fn a_command_without_a_badge_writes_no_report() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("report.json");
+    for command in ["dead-code", "architecture", "duplication", "audit"] {
+        let result = run_fallow(
+            command,
+            FIXTURE,
+            &["--format", "badge", "--json-file", arg(&file)],
+        );
+        assert_eq!(result.code, 2, "{command}: {}", result.stderr);
+        assert!(
+            result.stderr.contains("badge format is"),
+            "{command}: {}",
+            result.stderr
+        );
+        assert!(!file.exists(), "{command} created the file");
+    }
 }
 
 /// `fallow report --from` refuses a lean document, so the file is always
@@ -184,7 +206,14 @@ fn rejected_on_a_command_without_a_json_report() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("report.json");
     let root = fixture_path(FIXTURE);
-    let result = run_fallow_raw(&["list", "--root", arg(&root), "--json-file", arg(&file)]);
+    let result = run_fallow_raw(&[
+        "project",
+        "info",
+        "--root",
+        arg(&root),
+        "--json-file",
+        arg(&file),
+    ]);
     assert_eq!(result.code, 2, "stderr: {}", result.stderr);
     assert!(result.stderr.contains("--json-file"), "{}", result.stderr);
     assert!(!file.exists());
@@ -225,7 +254,7 @@ fn a_trace_option_is_refused_before_the_file_is_touched() {
     fs::write(&file, "{\"old\": true}\n").unwrap();
     for (command, trace) in [
         ("dead-code", ["--trace-file", "src/utils.ts"]),
-        ("dupes", ["--trace", "src/utils.ts:1"]),
+        ("duplication", ["--trace", "src/utils.ts:1"]),
     ] {
         let mut args = trace.to_vec();
         args.extend(["--json-file", arg(&file)]);

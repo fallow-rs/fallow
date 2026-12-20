@@ -1,5 +1,6 @@
 //! Health analysis data preparation.
 
+use crate::health::file_scores::FileScoresAndChurnInputFlags;
 use fallow_config::ResolvedConfig;
 
 use crate::results::DeadCodeAnalysisArtifacts;
@@ -7,7 +8,8 @@ use crate::results::DeadCodeAnalysisArtifacts;
 use super::framework_health::FrameworkHealthFacts;
 use super::test_reach::SharedTestReach;
 use super::{
-    FileScoresAndChurnInput, HealthError, HealthOptions, HealthSeams, RuntimeCoverageSeamInput,
+    FileScoresAndChurnInput, HealthError, HealthOptions, HealthSeams,
+    runtime_inventory::{RuntimeInventoryInput, build_runtime_request},
 };
 use super::{compute_file_scores_and_churn, hotspots, print_slow_churn_note, scoring};
 
@@ -24,6 +26,17 @@ pub(super) struct HealthAnalysisData {
     pub(super) churn_fetch: Option<hotspots::ChurnFetchResult>,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`HealthAnalysisDataInput`].
+    pub(super) struct HealthAnalysisDataInputFlags {
+        NEEDS_FILE_SCORES,
+        ENFORCE_CRAP,
+        CHANGED_CRAP_ONLY,
+        /// Compute the mocked seams: the run reports coverage gaps.
+        MOCKED_SEAMS,
+    }
+}
+
 pub(super) struct HealthAnalysisDataInput<'a> {
     pub(super) opts: &'a HealthOptions<'a>,
     pub(super) config: &'a ResolvedConfig,
@@ -35,20 +48,19 @@ pub(super) struct HealthAnalysisDataInput<'a> {
     pub(super) ws_roots: Option<&'a crate::workspace_scope::WorkspaceScope>,
     pub(super) istanbul_coverage: Option<&'a scoring::IstanbulCoverage>,
     pub(super) pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pub(super) needs_file_scores: bool,
+    pub(super) flags: HealthAnalysisDataInputFlags,
     pub(super) seams: &'a HealthSeams<'a>,
     pub(super) threshold_resolver: &'a super::threshold_overrides::ThresholdOverrideResolver,
-    pub(super) enforce_crap: bool,
-    pub(super) changed_crap_only: bool,
-    /// Compute the mocked seams: the run reports coverage gaps.
-    pub(super) mocked_seams: bool,
 }
 
 pub(super) fn prepare_health_analysis_data(
     input: HealthAnalysisDataInput<'_>,
 ) -> Result<HealthAnalysisData, HealthError> {
     let mut input = input;
-    let needs_analysis_output = input.needs_file_scores || input.opts.runtime_coverage.is_some();
+    let needs_analysis_output = input
+        .flags
+        .contains(HealthAnalysisDataInputFlags::NEEDS_FILE_SCORES)
+        || input.opts.runtime_coverage.is_some();
     let seams = input.seams;
     let mut shared_analysis =
         prepare_shared_health_analysis(&mut input, needs_analysis_output, seams)?;
@@ -68,7 +80,9 @@ pub(super) fn prepare_health_analysis_data(
         ws_roots: input.ws_roots,
         test_reach: &test_reach,
     };
-    let needs_file_scores = input.needs_file_scores;
+    let needs_file_scores = input
+        .flags
+        .contains(HealthAnalysisDataInputFlags::NEEDS_FILE_SCORES);
 
     let ((file_score_result, file_scores_ms, churn_fetch), runtime_coverage) =
         compute_file_scores_and_churn(
@@ -81,12 +95,22 @@ pub(super) fn prepare_health_analysis_data(
                 ws_roots: input.ws_roots,
                 ignore_set: input.ignore_set,
                 istanbul_coverage: input.istanbul_coverage,
-                needs_file_scores: input.needs_file_scores,
+                flags: fallow_types::flag_set!(FileScoresAndChurnInputFlags {
+                    NEEDS_FILE_SCORES: input
+                        .flags
+                        .contains(HealthAnalysisDataInputFlags::NEEDS_FILE_SCORES),
+                    ENFORCE_CRAP: input
+                        .flags
+                        .contains(HealthAnalysisDataInputFlags::ENFORCE_CRAP),
+                    CHANGED_CRAP_ONLY: input
+                        .flags
+                        .contains(HealthAnalysisDataInputFlags::CHANGED_CRAP_ONLY),
+                    MOCKED_SEAMS: input
+                        .flags
+                        .contains(HealthAnalysisDataInputFlags::MOCKED_SEAMS),
+                }),
                 threshold_resolver: input.threshold_resolver,
-                enforce_crap: input.enforce_crap,
                 test_reach: &test_reach,
-                changed_crap_only: input.changed_crap_only,
-                mocked_seams: input.mocked_seams,
             },
             || {
                 let runtime_coverage = analyze_runtime_coverage(
@@ -169,9 +193,12 @@ fn analyze_runtime_coverage(
             2,
         ));
     };
-    (seams.runtime_coverage_analyzer)(
+    let provider = seams
+        .runtime_coverage_provider
+        .ok_or_else(|| HealthError::message("runtime coverage provider is unavailable", 2))?;
+    let request = build_runtime_request(
         production_options,
-        RuntimeCoverageSeamInput {
+        &RuntimeInventoryInput {
             root: &input.config.root,
             modules: input.modules,
             analysis_output,
@@ -182,13 +209,18 @@ fn analyze_runtime_coverage(
             ws_roots: input.ws_roots,
             top: input.opts.top,
             codeowners_path: input.config.codeowners.as_deref(),
-            quiet: input.opts.quiet,
-            output: input.opts.output,
+            quiet: input
+                .opts
+                .flags
+                .contains(crate::health::HealthExecutionFlags::QUIET),
             test_reach: input.test_reach.get(),
         },
     )
-    .map(Some)
-    .map_err(HealthError::Printed)
+    .map_err(|message| HealthError::message(message, 2))?;
+    provider
+        .analyze(&request)
+        .map(Some)
+        .map_err(|err| HealthError::message(err.message, err.exit_code))
 }
 
 struct PreparedSharedHealthAnalysis {

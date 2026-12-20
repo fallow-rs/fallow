@@ -66,7 +66,7 @@ impl NearCloneGroup {
             token_count: self.token_count,
             line_count: self.line_count,
             similarity: Some(self.similarity),
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         }
     }
 }
@@ -344,7 +344,7 @@ fn build_candidates<'a>(input: &'a NearDetectionInput<'a>) -> Vec<FunctionCandid
     });
     let build_config = CandidateBuildConfig {
         semantic: ResolvedNormalization::resolve(
-            DetectionMode::Semantic,
+            DetectionMode::Loose,
             &NormalizationConfig::default(),
         ),
         min_tokens: input.min_tokens,
@@ -731,7 +731,7 @@ pub(super) fn refresh_near_group_metrics(group: &mut CloneGroup) {
     }
 
     let semantic =
-        ResolvedNormalization::resolve(DetectionMode::Semantic, &NormalizationConfig::default());
+        ResolvedNormalization::resolve(DetectionMode::Loose, &NormalizationConfig::default());
     let token_sequences = group
         .instances
         .iter()
@@ -905,15 +905,15 @@ fn location_ends_after(left: &CloneInstance, right: &CloneInstance) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::duplicates::normalize::normalize_and_hash_resolved;
-    use crate::duplicates::tokenize::tokenize_file;
+    use crate::duplication::normalize::normalize_and_hash_resolved;
+    use crate::duplication::tokenize::tokenize_file;
 
     fn tokenized(path: &str, source: &str, exact_semantic: bool) -> TokenizedFile {
         let file_tokens = tokenize_file(Path::new(path), source, false);
         let mode = if exact_semantic {
-            DetectionMode::Semantic
+            DetectionMode::Loose
         } else {
-            DetectionMode::Mild
+            DetectionMode::Exact
         };
         let normalization = ResolvedNormalization::resolve(mode, &NormalizationConfig::default());
         let hashed_tokens = normalize_and_hash_resolved(&file_tokens.tokens, normalization);
@@ -927,6 +927,7 @@ mod tests {
             range_problems: Vec::new(),
             file_suppressed: false,
             detail: super::super::TokenDetail::Full,
+            source_digest: None,
         }
     }
 
@@ -1116,7 +1117,7 @@ mod tests {
             token_count: 0,
             line_count: 0,
             similarity: Some(MIN_SIMILARITY),
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
 
         refresh_near_group_metrics(&mut group);
@@ -1147,7 +1148,7 @@ mod tests {
                 token_count: 0,
                 line_count: 0,
                 similarity: Some(MIN_SIMILARITY),
-                location: fallow_types::duplicates::CloneLocation::Source,
+                ..Default::default()
             };
 
             refresh_near_group_metrics(&mut group);
@@ -1180,14 +1181,14 @@ mod tests {
             token_count: 20,
             line_count: 6,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
         let covering = CloneGroup {
             instances: vec![instance("a.ts", 1, 9), instance("b.ts", 11, 19)],
             token_count: 40,
             line_count: 9,
             similarity: None,
-            location: fallow_types::duplicates::CloneLocation::Source,
+            ..Default::default()
         };
 
         let mut groups = vec![near];
@@ -1216,7 +1217,7 @@ mod tests {
 
     #[test]
     fn token_span_index_matches_linear_scan_across_span_orders() {
-        use crate::duplicates::tokenize::{PunctuationType, TokenKindRef};
+        use crate::duplication::tokenize::{PunctuationType, TokenKindRef};
 
         let cases: &[(&str, Vec<Span>)] = &[
             (

@@ -22,13 +22,13 @@ This installs the `fallow` CLI plus the `fallow-lsp` and `fallow-mcp` launchers,
 npx fallow                       # Full pipeline: dead code + duplication + health
 npx fallow audit                 # Gate only what a PR changed: verdict pass/warn/fail
 npx fallow health --score        # 0 to 100 health score with a letter grade
-npx fallow dupes                 # Duplication; modes strict, mild (default), weak, semantic
+npx fallow duplication                 # Duplication; modes strict, mild (default), weak, semantic
 npx fallow fix --dry-run         # Preview automatic cleanup
 ```
 
 ## Output and exit codes
 
-Add `--format json --quiet` to any command for one typed JSON document on stdout. Exit code 1 means findings, not failure; 0 means no enforced gate failed (or an audit pass or warn verdict). Bare `fallow` in a machine format exits 0 on findings unless you pass `--fail-on-issues`; 2 is a validation or runtime error, reported as a JSON error envelope rather than a stack trace. License, coverage setup, network, and security-gate workflows use additional documented codes; read `fallow schema.exit_codes` instead of suppressing the process status.
+Add `--format json --quiet` to any command for one typed JSON document on stdout. Exit code 1 means findings, not failure; 0 means no enforced gate failed (or an audit pass or warn verdict). Bare `fallow` in a machine format exits 0 on findings unless you pass `--fail-on-findings`; 2 is a validation or runtime error, reported as a JSON error envelope rather than a stack trace. License, coverage setup, network, and security-gate workflows use additional documented codes; read `fallow schema.exit_codes` instead of suppressing the process status.
 
 Parsing the output in TypeScript? Import the typed shapes, version-pinned to the CLI you install:
 
@@ -59,7 +59,7 @@ the same version as `fallow`, which brings TypeScript 7:
 
 ```bash
 npm install --save-dev fallow-type-aware@<fallow version>
-npx fallow dead-code --unused-class-members --type-aware --format json --quiet
+npx fallow dead-code --only-rules unused-class-member --type-aware --format json --quiet
 npx fallow fix --type-aware --dry-run --format json --quiet
 npx fallow dead-code --type-aware --symbol-impact src/api.ts:Client --format json --quiet
 npx fallow health --type-aware --type-coupling --format json --quiet
@@ -91,7 +91,7 @@ The bundled `fallow-mcp` server lives in `node_modules/.bin/` when installed as 
 
 `--package fallow` selects the npm package that provides the `fallow-mcp` launcher. For a project-local install, use `"command": "pnpm"` with `"args": ["exec", "fallow-mcp"]`, or `"command": "yarn"` with `"args": ["fallow-mcp"]`. A globally installed `fallow-mcp` works as `"command": "fallow-mcp"` directly. See the [MCP integration guide](https://fallow.tools/docs/integrations/mcp/).
 
-For a verified project-local install, `npx fallow agent install` registers the MCP server with `npx --no fallow-mcp`. It also writes the skill, an `AGENTS.md` guide, and the commit/push gate for every harness it detects (Claude Code, Codex, Grok Build (formerly Cursor)); `--dry-run` shows the plan first.
+For a verified project-local install, `npx fallow setup agent install` registers the MCP server with `npx --no fallow-mcp`. It also writes the skill, an `AGENTS.md` guide, and the commit/push gate for every harness it detects (Claude Code, Codex, Grok Build (formerly Cursor)); `--dry-run` shows the plan first.
 
 The package also ships two version-matched agent skills: `skills/fallow` for analysis and `skills/fallow-setup` for setting up code-quality tooling. `fallow/capabilities.json` mirrors `fallow schema` for tools that need CLI and issue-surface metadata without spawning the binary. TanStack Intent discovers the skills and the metadata from `node_modules`:
 
@@ -107,9 +107,9 @@ Over 150 built-in framework plugins covering Next.js, Nuxt, Remix, Qwik, SvelteK
 
 ## Configuration
 
-Fallow starts without a config file. To customize the analysis, let [`fallow recommend`](https://fallow.tools/docs/cli/recommend/) propose a config from the detected stack, run `fallow init`, or create a config file in your project root.
+Fallow starts without a config file. To customize the analysis, let [`fallow setup recommend`](https://fallow.tools/docs/cli/recommend/) propose a config from the detected stack, run `fallow init`, or create a config file in your project root.
 
-`fallow recommend` is read-only. With `--format json`, it returns the full decision set for agents. It points TypeScript projects to the optional `--type-aware` pass without enabling it.
+`fallow setup recommend` is read-only. With `--format json`, it returns the full decision set for agents. It points TypeScript projects to the optional `--type-aware` pass without enabling it.
 
 To create a config manually, use a file like this in your project root:
 
@@ -120,9 +120,9 @@ To create a config manually, use a file like this in your project root:
   "entry": ["src/workers/*.ts", "scripts/*.ts"],
   "ignorePatterns": ["**/*.generated.ts"],
   "rules": {
-    "unused-files": "error",
-    "unused-exports": "warn",
-    "unused-types": "off"
+    "unused-file": "error",
+    "unused-export": "warn",
+    "unused-type": "off"
   }
 }
 ```

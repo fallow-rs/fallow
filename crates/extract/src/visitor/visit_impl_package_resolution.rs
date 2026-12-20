@@ -175,17 +175,15 @@ impl ModuleInfoExtractor {
     pub(super) fn record_triple_slash_references(&mut self, program: &Program<'_>) {
         self.triple_slash_reference_paths = triple_slash_reference_paths(program);
         for directive in triple_slash_type_references(program) {
-            self.imports.push(ImportInfo {
-                source: directive.package,
-                imported_name: ImportedName::SideEffect,
-                local_name: String::new(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: directive.span,
-                source_span: directive.value_span,
-                statement_span: oxc_span::Span::default(),
-            });
+            self.push_import(
+                ImportInfo::new(directive.package, ImportedName::SideEffect, String::new())
+                    .with_spans(
+                        directive.span,
+                        directive.value_span,
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
+            );
         }
     }
 }
@@ -707,7 +705,12 @@ impl ModuleInfoExtractor {
     /// declares an ambient module, which uses nothing. A wildcard pattern such
     /// as `'*.svg'` and a relative path name no package.
     pub(super) fn record_module_augmentation(&mut self, decl: &TSExternalModuleDeclaration<'_>) {
-        if !self.is_module_file || self.ambient_module_depth > 0 || decl.body.is_none() {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::IS_MODULE_FILE)
+            || self.ambient_module_depth > 0
+            || decl.body.is_none()
+        {
             return;
         }
         let specifier = &*decl.id.value.text();

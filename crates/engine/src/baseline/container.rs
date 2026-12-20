@@ -1,0 +1,514 @@
+//! A save replaces one analysis and preserves the other analyses in the file.
+
+use std::path::Path;
+
+use fallow_types::MIGRATE_V4_HINT as MIGRATE;
+use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticAnalysisMode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    BASELINE_KEY_SCHEME, BaselineData, BaselineKind, DuplicationBaselineData, HealthBaselineData,
+};
+
+const VERSION: u32 = 4;
+
+/// Effective options that determine which identities a run can compare.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaselineSettings {
+    mode: String,
+    production: bool,
+    type_aware: bool,
+    thresholds: Value,
+}
+
+// Nested settings use the config spelling when serialized on their own.
+fn baseline_keys(value: Value) -> Value {
+    match value {
+        Value::Array(values) => Value::Array(values.into_iter().map(baseline_keys).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| {
+                    let mut name = String::new();
+                    for c in key.chars() {
+                        if c.is_ascii_uppercase() {
+                            name.push('_');
+                        }
+                        name.push(c.to_ascii_lowercase());
+                    }
+                    (name, baseline_keys(value))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+impl BaselineSettings {
+    /// Record the mode of the shared dead-code and architecture pass.
+    #[must_use]
+    pub fn dead_code(
+        identity: &SemanticAnalysisIdentity,
+        mode: fallow_output::BaselineMode,
+    ) -> Self {
+        Self {
+            mode: "dead-code".into(),
+            production: mode.production,
+            type_aware: identity.mode == SemanticAnalysisMode::TypeAware,
+            thresholds: json!({"include_entry_exports":mode.include_entry_exports}),
+        }
+    }
+
+    /// Use the detector options after command line overrides.
+    #[must_use]
+    pub fn duplication(config: &fallow_config::DuplicationConfig, production: bool) -> Self {
+        Self {
+            mode: match config.mode {
+                fallow_config::DetectionMode::Weak => "exact".to_owned(),
+                mode => mode.to_string(),
+            },
+            production,
+            type_aware: false,
+            thresholds: baseline_keys(json!({
+                "min_tokens":config.min_tokens, "min_lines":config.min_lines,
+                "min_occurrences":config.min_occurrences, "threshold":config.threshold,
+                "tests":config.tests,
+                "normalization":fallow_config::ResolvedNormalization::resolve(
+                    config.mode, &config.normalization
+                ),
+                "ignore_imports":config.ignore_imports, "cross_language":config.cross_language,
+                "skip_local":config.skip_local, "ignore_symlinks":config.ignore_symlinks,
+                "ignore_defaults":config.ignore_defaults, "ignore":config.ignore,
+                "ignored_clones":config.ignored_clones,
+            })),
+        }
+    }
+
+    /// Use the effective ceilings, including per-file overrides.
+    #[must_use]
+    pub fn health(
+        config: &fallow_config::HealthConfig,
+        thresholds: crate::health::HealthThresholdOverrides,
+        production: bool,
+        identity: &SemanticAnalysisIdentity,
+    ) -> Self {
+        let mut overrides = config.threshold_overrides.clone();
+        for entry in &mut overrides {
+            entry.reason = None;
+        }
+        Self {
+            mode: "identity".into(),
+            production,
+            type_aware: identity.mode == SemanticAnalysisMode::TypeAware,
+            thresholds: baseline_keys(json!({
+                "max_cyclomatic":thresholds.max_cyclomatic.unwrap_or(config.max_cyclomatic),
+                "max_cognitive":thresholds.max_cognitive.unwrap_or(config.max_cognitive),
+                "max_crap":thresholds.max_crap.unwrap_or(config.max_crap),
+                "max_file_lines":thresholds.max_file_lines.unwrap_or(config.max_file_lines),
+                "max_unit_size":config.max_unit_size, "cyclomatic_policy":config.cyclomatic_policy,
+                "threshold_overrides":overrides, "ignore":config.ignore,
+                "crap_coverage":config.crap_coverage,
+                "inline_threshold_overrides": config.inline_threshold_overrides,
+            })),
+        }
+    }
+
+    pub(crate) fn check(&self, run: &Self) -> Result<(), String> {
+        let mut fields = Vec::new();
+        if self.mode != run.mode {
+            fields.push("mode");
+        }
+        if self.production != run.production {
+            fields.push("production");
+        }
+        if self.type_aware != run.type_aware {
+            fields.push("type_aware");
+        }
+        if self.thresholds != run.thresholds {
+            fields.push("thresholds");
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings. {MIGRATE}",
+            fields.join(", ")
+        ))
+    }
+
+    pub(crate) fn production(&self) -> bool {
+        self.production
+    }
+}
+
+/// The versioned baseline. Architecture uses the same dc1 rule keys as dead code.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaselineFile {
+    version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Dead-code and architecture identities.
+    pub dead_code: Option<BaselineData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Clone fingerprints and instance counts.
+    pub duplication: Option<DuplicationBaselineData>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Function identities and severity counts.
+    pub health: Option<HealthBaselineData>,
+}
+
+impl Default for BaselineFile {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            dead_code: None,
+            duplication: None,
+            health: None,
+        }
+    }
+}
+
+impl BaselineFile {
+    /// Upgrade the target of a dc1 suppression key in a dead-code section.
+    /// Match from the end so a colon in a path cannot change the target.
+    pub fn migrate_suppression_targets(section: &mut Value) -> bool {
+        let Some(keys) = section
+            .get_mut("stale_suppressions")
+            .and_then(Value::as_array_mut)
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for entry in keys {
+            let Some(key) = entry.as_str() else { continue };
+            if !key.starts_with("stale-suppression:")
+                && !key.starts_with("missing-suppression-reason:")
+            {
+                continue;
+            }
+            let Some((origin, tail)) = key.rsplit_once(":comment:") else {
+                continue;
+            };
+            let Some((target, scope @ ("file" | "line"))) = tail.split_once(':') else {
+                continue;
+            };
+            let code = match target {
+                "coverage-gap" => "coverage-gaps",
+                "security-sink" => "security-sinks",
+                "security-client-server-leak" => "server-leaks",
+                "weakened-tests" => "weakened-test",
+                _ => continue,
+            };
+            *entry = Value::String(format!("{origin}:comment:{code}:{scope}"));
+            changed = true;
+        }
+        changed
+    }
+
+    /// Upgrade section names, settings and suppression targets in a v4 container.
+    pub fn migrate_keys(mut source: Value) -> Result<Option<String>, String> {
+        let root = source.as_object_mut().ok_or("Expected a baseline object")?;
+        let mut changed = false;
+        for (old, new) in [("deadCode", "dead_code"), ("dupes", "duplication")] {
+            if let Some(section) = root.remove(old) {
+                if root.insert(new.into(), section).is_some() {
+                    return Err(format!("Conflicting {old} and {new} sections"));
+                }
+                changed = true;
+            }
+        }
+        if let Some(section) = root.get_mut("dead_code") {
+            changed |= Self::migrate_suppression_targets(section);
+        }
+        for name in ["dead_code", "duplication", "health"] {
+            if let Some(settings) = root
+                .get_mut(name)
+                .and_then(|section| section.get_mut("settings"))
+            {
+                let normalized = baseline_keys(settings.clone());
+                if *settings != normalized {
+                    *settings = normalized;
+                    changed = true;
+                }
+            }
+        }
+        // Early v4 containers omitted the identity for syntactic analysis.
+        // A type-aware identity needs the original analysis metadata.
+        if let Some(section) = root.get_mut("dead_code")
+            && section.get("analysis_identity").is_none()
+            && section.pointer("/settings/type_aware") == Some(&Value::Bool(false))
+        {
+            section["analysis_identity"] = json!(SemanticAnalysisIdentity::syntactic());
+            changed = true;
+        }
+        if changed {
+            serde_json::to_string_pretty(&source)
+                .map(Some)
+                .map_err(|error| error.to_string())
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Validate every section before a comparison or a rewrite.
+    pub fn parse(content: &str) -> Result<Self, String> {
+        let file: Self = serde_json::from_str(content).map_err(|error| {
+            if error.to_string().starts_with("unknown field `dupes`") {
+                return format!("The baseline section `dupes` is now `duplication`. {MIGRATE}");
+            }
+            format!(
+                "invalid v4 baseline at {}. {MIGRATE}",
+                crate::saved_file::json_error_position(&error)
+            )
+        })?;
+        if file.version != VERSION
+            || (file.dead_code.is_none() && file.health.is_none() && file.duplication.is_none())
+        {
+            return Err(format!(
+                "expected a version {VERSION} baseline with at least one analysis. {MIGRATE}"
+            ));
+        }
+        if let Some(data) = &file.dead_code {
+            if data.identity != BASELINE_KEY_SCHEME {
+                return Err(format!(
+                    "unknown baseline identity. Expected {BASELINE_KEY_SCHEME}. {MIGRATE}"
+                ));
+            }
+            data.settings.check(&BaselineSettings::dead_code(
+                data.analysis_identity(),
+                fallow_output::BaselineMode::from_saved_names(&data.scope_reasons),
+            ))?;
+        }
+        if let Some(data) = &file.health {
+            if data.settings.mode != "identity"
+                || data
+                    .identity_finding_counts
+                    .keys()
+                    .any(|key| !key.contains('\0'))
+            {
+                return Err(format!(
+                    "health baseline requires function identities. {MIGRATE}"
+                ));
+            }
+            for (key, anchor) in &data.anchors {
+                if !data.identity_finding_counts.contains_key(key) {
+                    return Err(format!(
+                        "health anchor {key:?} has no matching function identity"
+                    ));
+                }
+                if anchor.crap.is_some() != anchor.coverage.is_some()
+                    || anchor
+                        .coverage
+                        .is_some_and(|pct| !(0.0..=100.0).contains(&pct))
+                {
+                    return Err(format!(
+                        "health anchor {key:?} needs both a measured CRAP score and coverage from 0 to 100, or neither"
+                    ));
+                }
+            }
+        }
+        if let Some(data) = &file.duplication {
+            if data.has_unparsed_collision_keys() {
+                return Err(format!("unsupported shared clone keys. {MIGRATE}"));
+            }
+            if data
+                .normalized_clone_fingerprints
+                .iter()
+                .any(|key| !fallow_config::is_valid_ignored_clone_key(key))
+            {
+                return Err("clone keys need 16 hex digits and an instance count. For shortened keys, run `npx fallow@3 migrate v4 --write` on the original revision. To create a new baseline, run `fallow duplication --save-baseline <path>`.".into());
+            }
+        }
+        Ok(file)
+    }
+
+    /// Read the destination before a save. Missing files and output streams start empty.
+    /// A legacy v3 health or duplication baseline of the matching kind starts empty so
+    /// `--save-baseline` can replace an un-upgradable file after migration.
+    pub fn for_update(root: &Path, path: &Path, kind: BaselineKind) -> Result<Self, String> {
+        // A pipe or device has no saved sections. A read can block the writer.
+        if crate::write_guard::is_null_device(path) || crate::write_guard::is_stream_target(path) {
+            return Ok(Self::default());
+        }
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("cannot read baseline {}: {error}", path.display())),
+            Ok(_) => {
+                let content = crate::saved_file::read_saved_file(root, path)
+                    .map_err(|error| format!("cannot read baseline {}: {error}", path.display()))?;
+                Self::parse(&content).or_else(|error| {
+                    if serde_json::from_str::<Value>(&content)
+                        .is_ok_and(|value| Self::is_legacy_single_analysis_baseline(&value, kind))
+                    {
+                        Ok(Self::default())
+                    } else {
+                        Err(error)
+                    }
+                })
+            }
+        }
+    }
+
+    pub(crate) fn missing(kind: BaselineKind) -> String {
+        format!(
+            "no {} section in the baseline. Save it with `fallow {} --save-baseline <path>`. {MIGRATE}",
+            kind.as_str(),
+            kind.as_str()
+        )
+    }
+
+    pub(crate) fn section(&self, kind: BaselineKind) -> Result<Value, String> {
+        let value = match kind {
+            BaselineKind::DeadCode => serde_json::to_value(&self.dead_code),
+            BaselineKind::Duplication => serde_json::to_value(&self.duplication),
+            BaselineKind::Health => serde_json::to_value(&self.health),
+        }
+        .map_err(|error| error.to_string())?;
+        if value.is_null() {
+            return Err(Self::missing(kind));
+        }
+        Ok(value)
+    }
+
+    /// True when `value` matches the strict v3 single-analysis baseline schema for `kind`.
+    /// Legacy v3 files contain only one analysis, so replacing them on save cannot drop
+    /// another analysis section. Unrelated JSON and cross-kind or mixed payloads return `false`.
+    #[must_use]
+    pub fn is_legacy_single_analysis_baseline(value: &Value, kind: BaselineKind) -> bool {
+        if !value.is_object() || value.get("version").is_some() {
+            return false;
+        }
+        match kind {
+            BaselineKind::Duplication => {
+                let Ok(parsed) = serde_json::from_value::<LegacyDuplicationBaseline>(value.clone())
+                else {
+                    return false;
+                };
+                if parsed
+                    .kind
+                    .as_deref()
+                    .is_some_and(|k| !matches!(k, "dupes" | "duplication"))
+                {
+                    return false;
+                }
+                parsed.kind.is_some()
+                    || parsed.clone_groups.is_some()
+                    || parsed.clone_fingerprints.is_some()
+                    || parsed.normalized_clone_fingerprints.is_some()
+            }
+            BaselineKind::Health => {
+                let Ok(parsed) = serde_json::from_value::<LegacyHealthBaseline>(value.clone())
+                else {
+                    return false;
+                };
+                if parsed.kind.as_deref().is_some_and(|k| k != "health") {
+                    return false;
+                }
+                parsed.kind.is_some()
+                    || parsed.findings.is_some()
+                    || parsed.finding_counts.is_some()
+                    || parsed.identity_finding_counts.is_some()
+                    || parsed.runtime_coverage_findings.is_some()
+                    || parsed.runtime_coverage_source_hashes.is_some()
+                    || parsed.target_keys.is_some()
+                    || parsed.file_lines_categories.is_some()
+            }
+            BaselineKind::DeadCode => false,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyDuplicationBaseline {
+    kind: Option<String>,
+    #[expect(dead_code, reason = "Validates the field type in legacy v3 baselines")]
+    scope_reasons: Option<Vec<String>>,
+    clone_groups: Option<Vec<String>>,
+    clone_fingerprints: Option<Vec<String>>,
+    normalized_clone_fingerprints: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyHealthCount {
+    #[expect(
+        dead_code,
+        reason = "Validates the count field type in legacy v3 baselines"
+    )]
+    count: usize,
+}
+
+type LegacyHealthCountMap =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, LegacyHealthCount>>;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyHealthBaseline {
+    kind: Option<String>,
+    #[expect(dead_code, reason = "Validates the field type in legacy v3 baselines")]
+    scope_reasons: Option<Vec<String>>,
+    findings: Option<Vec<String>>,
+    finding_counts: Option<LegacyHealthCountMap>,
+    identity_finding_counts: Option<LegacyHealthCountMap>,
+    runtime_coverage_findings: Option<Vec<String>>,
+    runtime_coverage_source_hashes: Option<Vec<String>>,
+    target_keys: Option<Vec<String>>,
+    file_lines_categories: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn for_update_allows_overwriting_matching_legacy_health_and_duplication_baselines() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let health = root.join("health.json");
+        std::fs::write(
+            &health,
+            r#"{"finding_counts":{"a.ts":{"complexity_high":{"count":1}}},"target_keys":[]}"#,
+        )
+        .unwrap();
+        assert!(BaselineFile::for_update(root, &health, BaselineKind::Health).is_ok());
+        assert!(BaselineFile::for_update(root, &health, BaselineKind::Duplication).is_err());
+
+        let dupes = root.join("dupes.json");
+        std::fs::write(&dupes, r#"{"clone_groups":["a.ts:1-9|b.ts:1-9"]}"#).unwrap();
+        assert!(BaselineFile::for_update(root, &dupes, BaselineKind::Duplication).is_ok());
+        assert!(BaselineFile::for_update(root, &dupes, BaselineKind::Health).is_err());
+
+        let dead = root.join("dead.json");
+        std::fs::write(&dead, r#"{"unused_files":["a.ts"]}"#).unwrap();
+        assert!(BaselineFile::for_update(root, &dead, BaselineKind::DeadCode).is_err());
+
+        for (name, payload) in [
+            ("package.json", r#"{"name":"app","findings":[]}"#),
+            ("report.json", r#"{"kind":"report","clone_groups":false}"#),
+            (
+                "mixed.json",
+                r#"{"kind":"health","finding_counts":{},"clone_groups":["stale"]}"#,
+            ),
+            ("empty.json", r"{}"),
+            (
+                "bad-count.json",
+                r#"{"finding_counts":{"a.ts":{"k":{"count":1,"extra":true}}}}"#,
+            ),
+        ] {
+            let file = root.join(name);
+            std::fs::write(&file, payload).unwrap();
+            assert!(
+                BaselineFile::for_update(root, &file, BaselineKind::Health).is_err(),
+                "{name} must not pass Health for_update"
+            );
+            assert!(
+                BaselineFile::for_update(root, &file, BaselineKind::Duplication).is_err(),
+                "{name} must not pass Duplication for_update"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), payload);
+        }
+    }
+}

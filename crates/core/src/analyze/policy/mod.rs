@@ -13,7 +13,7 @@ use fallow_config::{EffectKind, ResolvedConfig, RulePackRule, RulePackRuleKind, 
 use fallow_types::extract::{
     CalleeUse, ImportLoadKind, ImportedName, ModuleInfo, SemanticFact, SinkShape,
 };
-use fallow_types::output::IssueAction;
+use fallow_types::output::FindingAction;
 use fallow_types::output_dead_code::PolicyViolationFinding;
 use fallow_types::results::{PolicyRuleKind, PolicyViolation, PolicyViolationSeverity};
 use fallow_types::security_sinks::node_binding_module;
@@ -222,7 +222,7 @@ fn visit_production_excluded_policy_files(
     config: &ResolvedConfig,
     mut visit: impl FnMut(&std::path::Path, &str, Option<&str>),
 ) {
-    if !config.production {
+    if !config.production() {
         return;
     }
     config.production_excluded_files.for_each(|path| {
@@ -658,7 +658,7 @@ fn collect_banned_imports(input: &mut PolicyCollectionInput<'_>) {
             .map(|import| {
                 (
                     import.source.as_str(),
-                    import_binding(&import.imported_name),
+                    import_binding(import.imported_name()),
                     import.is_type_only,
                     import.span.start,
                 )
@@ -788,9 +788,9 @@ enum ImportBinding<'a> {
     SideEffect,
 }
 
-const fn import_binding(imported_name: &ImportedName) -> ImportBinding<'_> {
+const fn import_binding(imported_name: ImportedName<&str>) -> ImportBinding<'_> {
     match imported_name {
-        ImportedName::Named(name) => ImportBinding::Name(name.as_str()),
+        ImportedName::Named(name) => ImportBinding::Name(name),
         ImportedName::Default => ImportBinding::Name("default"),
         ImportedName::Namespace => ImportBinding::Star,
         ImportedName::SideEffect => ImportBinding::SideEffect,
@@ -851,7 +851,7 @@ pub(super) fn policy_finding(
     });
     let mut finding = PolicyViolationFinding::with_actions(violation);
     if let Some(note) = note
-        && let Some(IssueAction::Fix(fix)) = finding.actions.first_mut()
+        && let Some(FindingAction::Fix(fix)) = finding.actions.first_mut()
     {
         fix.note = Some(note);
     }
@@ -920,7 +920,7 @@ fn collect_banned_exports(input: &mut PolicyCollectionInput<'_>) {
             continue;
         };
         for export in input.module.exports.iter() {
-            if rule.rule.ignore_type_only && export.is_type_only {
+            if rule.rule.ignore_type_only && export.is_type_only() {
                 continue;
             }
             if !rule
@@ -1130,13 +1130,13 @@ fn node_binding_callee_path(
     if let Some(import) = module
         .imports
         .iter()
-        .find(|import| import.local_name == head && !import.is_type_only)
+        .find(|import| import.local_name() == head && !import.is_type_only)
     {
         if callee.root_local() {
             return None;
         }
         let root = node_binding_module(&import.source)?;
-        return match &import.imported_name {
+        return match import.imported_name() {
             ImportedName::Named(imported) => join(root, Some(imported)),
             ImportedName::Namespace | ImportedName::Default => join(root, None),
             ImportedName::SideEffect => None,

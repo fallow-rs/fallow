@@ -70,10 +70,10 @@ fn tsx_static_imports_still_extracted() {
         info.imports
             .iter()
             .any(|import| import.source == "./real.css"
-                && matches!(import.imported_name, ImportedName::SideEffect))
+                && matches!(import.imported_name(), ImportedName::SideEffect))
     );
     assert!(info.imports.iter().any(|import| import.source == "./real"
-        && matches!(&import.imported_name, ImportedName::Named(name) if name == "helper")));
+        && matches!(import.imported_name(), ImportedName::Named(name) if name == "helper")));
     assert!(
         info.imports
             .iter()

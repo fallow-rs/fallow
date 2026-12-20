@@ -7,6 +7,7 @@
 //! coverage sidecar, ownership-resolver construction, and error rendering) are
 //! threaded in through the [`HealthSeams`] carrier and the typed result.
 
+use crate::health::core_pipeline::HealthPreparedCoreFlags;
 use std::time::Instant;
 
 use super::{HealthError, HealthExecutionOptions, HealthSeams};
@@ -30,50 +31,12 @@ pub type HealthOptions<'a> = HealthExecutionOptions<'a>;
 /// Typed health analysis result generic over the CLI-owned grouping resolver.
 pub type HealthResultGeneric<R> = super::HealthAnalysisResult<R>;
 
-/// Run the command-neutral health analysis pipeline.
-///
-/// Config loading, discovery, and parsing are the CLI's responsibility (they
-/// touch the parser cache and config telemetry); the caller passes the resolved
-/// [`HealthPipelineInputs`] plus the pre-resolved [`HealthScopeInputs`] and the
-/// [`HealthSeams`] callbacks. The returned result carries the typed health
-/// report plus the caller's grouping resolver for downstream rendering.
-///
-/// # Errors
-///
-/// Returns a typed [`HealthError`] for a failing analysis or invalid input. The
-/// CLI boundary renders `HealthError::Message` and honors the exit code of an
-/// already-printed `HealthError::Printed`.
-pub fn execute_health_inner<'a, R: super::HealthGroupResolver>(
-    opts: &HealthOptions<'a>,
-    input: HealthPipelineInputs,
-    scope_inputs: HealthScopeInputs<'a, R>,
-    seams: &HealthSeams<'_>,
-) -> Result<HealthResultGeneric<R>, HealthError> {
-    execute_health_inner_with_baseline(opts, input, scope_inputs, seams)
-        .map(|(analysis, _)| analysis)
-}
-
-/// Run health analysis and return the mode read from the loaded baseline.
-/// The mode is empty when the run had no baseline.
-///
-/// # Errors
-///
-/// Returns the same analysis errors as [`execute_health_inner`].
-pub fn execute_health_inner_with_baseline<'a, R: super::HealthGroupResolver>(
-    opts: &HealthOptions<'a>,
-    input: HealthPipelineInputs,
-    scope_inputs: HealthScopeInputs<'a, R>,
-    seams: &HealthSeams<'_>,
-) -> Result<(HealthResultGeneric<R>, fallow_output::BaselineMode), HealthError> {
-    execute_health_inner_impl(opts, input.into(), scope_inputs, seams, None)
-}
-
 /// Run the command-neutral health pipeline with an optional in-memory delta
 /// capture or replay mode for `fallow audit`.
 ///
 /// # Errors
 ///
-/// Returns the same analysis errors as [`execute_health_inner`].
+/// Returns a [`HealthError`] if the input is invalid or analysis fails.
 pub fn execute_health_inner_with_delta<'a, R: super::HealthGroupResolver>(
     opts: &HealthOptions<'a>,
     input: HealthPipelineInputs,
@@ -110,7 +73,7 @@ where
 {
     let start = Instant::now();
     let HealthPipelineRunInputs {
-        config,
+        mut config,
         files,
         modules,
         config_ms,
@@ -123,8 +86,14 @@ where
         styling_artifacts,
         pre_computed_duplication,
         workspaces,
-        workspace_diagnostics,
+        mut workspace_diagnostics,
     } = input;
+    workspace_diagnostics.extend(crate::requested_rule_off::requested_rule_off_diagnostics(
+        &config,
+        opts.selection.explicit(),
+        true,
+    ));
+    apply_selection(opts, &mut config);
     let modules = modules.as_ref();
     let timings = HealthPipelineTimings {
         config: config_ms,
@@ -147,14 +116,12 @@ where
     let scope = prepare_health_scope(opts, &config, &files, scope_inputs);
 
     let HealthPreparedCore {
-        findings_data,
+        measured,
+        mut findings_data,
         analysis_data,
         derived_sections,
         vital_data,
-        report_coverage_gaps,
-        enforce_coverage_gaps,
-        has_istanbul_coverage,
-        needs_file_scores,
+        flags,
     } = prepare_health_core_sections(HealthCoreSectionsInput {
         opts,
         config: &config,
@@ -166,11 +133,16 @@ where
         seams,
         source_overrides: delta_mode.as_ref().and_then(HealthDeltaMode::base_sources),
     })?;
+    let report_coverage_gaps = flags.contains(HealthPreparedCoreFlags::REPORT_COVERAGE_GAPS);
+    let enforce_coverage_gaps = flags.contains(HealthPreparedCoreFlags::ENFORCE_COVERAGE_GAPS);
+    let has_istanbul_coverage = flags.contains(HealthPreparedCoreFlags::HAS_ISTANBUL_COVERAGE);
+    let needs_file_scores = flags.contains(HealthPreparedCoreFlags::NEEDS_FILE_SCORES);
 
     let saved_baseline_mode = findings_data.loaded_baseline.as_ref().map_or_else(
         fallow_output::BaselineMode::default,
         crate::baseline::HealthBaselineData::saved_mode,
     );
+    let baseline = findings_data.loaded_baseline.take();
     let HealthOutputContext { build, sections } =
         prepare_health_output_context(HealthOutputContextInput {
             config: &config,
@@ -188,7 +160,9 @@ where
             start: &start,
         });
 
-    let output = build_health_output_parts(opts, &build, sections)?;
+    let mut output = build_health_output_parts(opts, &build, sections)?;
+    let rows = &mut output.report.findings;
+    measured.annotate(rows, baseline.as_ref(), &config, opts.flags);
 
     let analysis = finalize_health_result(HealthFinalizeInput {
         opts,
@@ -211,3 +185,44 @@ where
 #[cfg(test)]
 #[path = "execute_tests.rs"]
 mod execute_tests;
+
+fn apply_selection(options: &HealthOptions<'_>, config: &mut fallow_config::ResolvedConfig) {
+    use fallow_config::Severity;
+    use fallow_types::rules::Rule;
+    let selected = options.selection.selected();
+    let flag = options
+        .flags
+        .contains(super::HealthExecutionFlags::COVERAGE_GAPS);
+    for (rule, level) in [
+        (Rule::UntestedFile, config.rules.untested_file),
+        (Rule::UntestedExport, config.rules.untested_export),
+    ] {
+        let requested = flag || options.selection.explicit().contains(rule);
+        config.rules.explicitly_disabled.insert_if(
+            rule,
+            !selected.contains(rule) || (level == Severity::Off && !requested),
+        );
+    }
+    macro_rules! select {
+        ($($rule:ident => $field:ident,)*) => {$(
+            if !selected.contains(Rule::$rule) {
+                config.rules.$field=Severity::Off;
+                for entry in &mut config.overrides {entry.rules.$field=Some(Severity::Off);}
+            }
+        )*};
+    }
+    select! {
+        HighCyclomaticComplexity=>complexity_cyclomatic,
+        HighCognitiveComplexity=>complexity_cognitive,
+        HighCrapScore=>complexity_crap,
+        LongFile=>complexity_file_lines,
+        InvalidThresholdOverride=>invalid_threshold_override,
+        UntestedFile=>untested_file,
+        UntestedExport=>untested_export,
+        CssTokenDrift=>css_token_drift,
+        CssSelectorComplexity=>css_selector_complexity,
+        CssDuplicateBlock=>css_duplicate_block,
+        CssBrokenReference=>css_broken_reference,
+        CssDeadSurface=>css_dead_surface,
+    }
+}

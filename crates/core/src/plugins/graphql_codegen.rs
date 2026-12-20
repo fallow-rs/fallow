@@ -49,10 +49,10 @@ define_plugin! {
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
         let mut result = PluginResult::default();
-        crate::plugins::add_import_referenced_dependencies(&mut result, source, config_path);
-        for scope in read_scopes(source, config_path) {
+        crate::plugins::add_import_referenced_dependencies(&mut result, ast);
+        for scope in read_scopes(ast) {
             push_rules(&mut result, &scope.documents, root, |_| true);
             push_rules(&mut result, &scope.schema, root, names_graphql_files);
         }
@@ -72,8 +72,8 @@ struct Scope {
 ///
 /// Codegen adds the top-level pointers to the pointers of each output, so a
 /// top-level negated glob also applies to the globs of each output.
-fn read_scopes(source: &str, config_path: &Path) -> Vec<Scope> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn read_scopes(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<Scope> {
+    ast.read(|program| {
         let mut scopes = Vec::new();
         for config in config_parser::find_config_objects(program) {
             let top = read_scope(config);
@@ -241,7 +241,7 @@ mod tests {
               generates: {},
             };
         ";
-        let result = GraphqlCodegenPlugin.resolve_config(
+        let result = GraphqlCodegenPlugin.resolve_fixture(
             std::path::Path::new("codegen.cjs"),
             source,
             std::path::Path::new("/project"),
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn single_documents_string_is_an_entry_pattern() {
         let source = "module.exports = { documents: 'src/**/*.graphql' };";
-        let result = GraphqlCodegenPlugin.resolve_config(
+        let result = GraphqlCodegenPlugin.resolve_fixture(
             std::path::Path::new("codegen.cjs"),
             source,
             std::path::Path::new("/project"),
@@ -268,7 +268,7 @@ mod tests {
 
     fn rules(config_path: &str, root: &str, source: &str) -> Vec<(String, Vec<String>, bool)> {
         let mut rules: Vec<_> = GraphqlCodegenPlugin
-            .resolve_config(
+            .resolve_fixture(
                 std::path::Path::new(config_path),
                 source,
                 std::path::Path::new(root),

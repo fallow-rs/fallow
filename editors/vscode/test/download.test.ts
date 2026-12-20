@@ -186,6 +186,13 @@ describe("getBinaryVersion", () => {
     expect(await getBinaryVersion("/bin/fallow-lsp")).toBe("2.25.0");
   });
 
+  it("retains prerelease and build identifiers and rejects malformed versions", async () => {
+    mockExecOutput = "fallow v4.0.0-alpha.1+local.42\n";
+    expect(await getBinaryVersion("/bin/fallow")).toBe("4.0.0-alpha.1+local.42");
+    mockExecOutput = "fallow 4.0.0oops\n";
+    expect(await getBinaryVersion("/bin/fallow")).toBeNull();
+  });
+
   it("ignores the npm shim's appended verified line", async () => {
     mockExecOutput = "fallow-lsp 2.88.1\nverified: yes (sentinel /Users/me/.cache/2.0.0/x)\n";
     expect(await getBinaryVersion("/bin/fallow-lsp")).toBe("2.88.1");
@@ -202,7 +209,6 @@ describe("getBinaryVersion", () => {
     mockExecError = true;
     expect(await getBinaryVersion("/bin/fallow-lsp")).toBeNull();
   });
-
 });
 
 describe("platformTargetFor", () => {
@@ -242,13 +248,17 @@ describe("getInstalledBinaryPath", () => {
     expect(await getInstalledBinaryPath(fakeContext)).toBeNull();
   });
 
-  it("returns path when version marker matches", async () => {
+  it("leaves a failed probe uncached for activation to retry when the shared marker matches", async () => {
     mockFiles[lspPath] = binaryBytes;
     mockFiles[lspSigPath] = signatureBytes;
     mockFiles[lspMldsaSigPath] = signatureBytes;
     mockFiles[versionPath] = "2.26.0";
 
-    expect(await getInstalledBinaryPath(fakeContext)).toBe(lspPath);
+    const versions = new Map<string, string>();
+    expect(
+      await getInstalledBinaryPath(fakeContext, undefined, { autoDownload: true, versions }),
+    ).toBe(lspPath);
+    expect(versions.has(lspPath)).toBe(false);
   });
 
   it("returns null for a stale LSP binary but leaves it and its siblings on disk", async () => {
@@ -341,7 +351,6 @@ describe("getInstalledBinaryPath", () => {
     expect(mockFiles[lspSigPath]).toBeUndefined();
     expect(mockFiles[lspDigestPath]).toBeUndefined();
   });
-
 });
 
 describe("getInstalledCliPath", () => {
@@ -481,5 +490,4 @@ describe("sweepOrphanTempFiles", () => {
 
     expect(pidZero in mockFiles).toBe(false);
   });
-
 });

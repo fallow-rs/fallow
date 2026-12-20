@@ -3,7 +3,8 @@
 /// This is command-line and integration metadata, not stored in config files.
 /// Keeping it in `fallow-types` lets config, output, CLI, MCP, and API layers
 /// agree on the same contract without creating a config-to-output dependency.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum OutputFormat {
     /// Human-readable terminal output with source context.
     #[default]
@@ -12,13 +13,14 @@ pub enum OutputFormat {
     Json,
     /// SARIF format for GitHub Code Scanning.
     Sarif,
-    /// One issue per line (grep-friendly).
+    /// One finding per line (grep-friendly).
     Compact,
     /// Markdown for PR comments.
     Markdown,
     /// `CodeClimate` JSON for GitLab Code Quality.
     ///
     /// CLI aliases: `codeclimate`, `gitlab-codequality`, `gitlab-code-quality`.
+    #[serde(rename = "codeclimate")]
     CodeClimate,
     /// GitHub-flavored sticky PR comment markdown.
     PrCommentGithub,

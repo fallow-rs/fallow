@@ -1,13 +1,4 @@
-//! The production rule of the commands that read a config and are not an
-//! analysis command. The project config sets `production: true` and each
-//! run sets `FALLOW_PRODUCTION=false`, so a command that reads the variable
-//! analyzes the test file and a command that reads the config only does not.
-//!
-//! - `trace --path`, `trace FILE:SYMBOL` and `trace-error` read the config
-//!   only.
-//! - `trace --dependency`, `baselines prune` and the child processes of
-//!   `inspect` read the flags, then the variables, then the config.
-//! - `security` and `doctor` reject a production flag.
+//! Production precedence on commands that use the dead-code analysis scope.
 
 #![allow(
     clippy::unwrap_used,
@@ -28,24 +19,24 @@ fn project(config: &str) -> tempfile::TempDir {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("package.json"),
-        r#"{"name":"production-rule","main":"src/index.ts","dependencies":{"lodash":"1"}}"#,
+        r#"{"name":"production-rule","main":"src/index.ts","dependencies":{"lodash":"1"},"devDependencies":{"vitest":"4.1.0"}}"#,
     )
     .unwrap();
     std::fs::write(
         root.join("src/index.ts"),
-        "import { used } from './util';\nconsole.log(used);\n",
+        "import { used } from './util';\nconsole.log(used());\n",
     )
     .unwrap();
     std::fs::write(
         root.join("src/util.ts"),
-        "export const used = 1;\nexport const testOnly = 2;\n",
+        "export function used() { return 1; }\nexport function testOnly() { return 2; }\n",
     )
     .unwrap();
     std::fs::write(
         root.join(TEST_FILE),
         "import { testOnly } from './util';\n\
          import { map } from 'lodash';\n\
-         export function fixture(x: string) { return map([testOnly, x]); }\n",
+         export function fixture(x: string) { return map([testOnly(), x]); }\n",
     )
     .unwrap();
     std::fs::write(root.join(".fallowrc.json"), config).unwrap();
@@ -53,25 +44,27 @@ fn project(config: &str) -> tempfile::TempDir {
     dir
 }
 
-fn run(root: &Path, args: &[&str]) -> CommandOutput {
-    let mut cmd = Command::new(fallow_bin());
-    cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
-    scrub_analysis_env(&mut cmd);
+fn command(root: &Path) -> Command {
+    let mut cmd = crate::common::fallow_command();
+    cmd.current_dir(root).arg("--root").arg(root);
+    cmd.env_remove("FALLOW_PRODUCTION");
     for name in [
         "FALLOW_PRODUCTION_DEAD_CODE",
         "FALLOW_PRODUCTION_HEALTH",
-        "FALLOW_PRODUCTION_DUPES",
+        "FALLOW_PRODUCTION_DUPLICATION",
         "FALLOW_FORMAT",
         "FALLOW_QUIET",
     ] {
         cmd.env_remove(name);
     }
-    let output = cmd
+    cmd
+}
+
+fn run(root: &Path, args: &[&str]) -> CommandOutput {
+    let output = command(root)
         .env("FALLOW_PRODUCTION", "false")
-        .current_dir(root)
         .args(args)
-        .args(["--format", "json", "--quiet", "--root"])
-        .arg(root)
+        .args(["--format", "json", "--quiet"])
         .output()
         .expect("run fallow");
     CommandOutput::from_process(output)
@@ -86,42 +79,148 @@ fn production_project() -> tempfile::TempDir {
     project(r#"{"production": true}"#)
 }
 
-#[test]
-fn trace_path_production_rule_is_unchanged() {
-    let dir = production_project();
-    let output = run(dir.path(), &["trace", "--path", TEST_FILE, "src/util.ts"]);
-    assert_eq!(output.code, 2, "{}\n{}", output.stdout, output.stderr);
-    assert!(
-        output.stdout.contains("not found in module graph"),
-        "{}",
-        output.stdout
-    );
+/// Exercise both values of each input, including an omitted flag or variable.
+/// Keep the rest of the fixture config intact, including runner selection.
+pub fn production_cases(root: &Path, mut check: impl FnMut(Command, bool)) {
+    let path = root.join(".fallowrc.json");
+    let mut config: serde_json::Value = if path.exists() {
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+    } else {
+        serde_json::json!({})
+    };
+    for configured in [false, true] {
+        config["production"] = configured.into();
+        std::fs::write(&path, config.to_string()).unwrap();
+        for variable in [None, Some(false), Some(true)] {
+            for option in [None, Some(false), Some(true)] {
+                let cmd = production_command(root, variable, option);
+                check(cmd, option.or(variable).unwrap_or(configured));
+            }
+        }
+    }
+}
+
+fn production_command(root: &Path, variable: Option<bool>, option: Option<bool>) -> Command {
+    let mut cmd = command(root);
+    if let Some(on) = variable {
+        cmd.env("FALLOW_PRODUCTION", if on { "1" } else { "0" });
+    }
+    if let Some(on) = option {
+        cmd.arg(if on {
+            "--production"
+        } else {
+            "--no-production"
+        });
+    }
+    cmd
+}
+
+fn report(mut cmd: Command, args: &[&str]) -> serde_json::Value {
+    cmd.args(args).args(["--format", "json", "--quiet"]);
+    let output = crate::common::execute_command(cmd);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    json(&output)
 }
 
 #[test]
-fn trace_chain_production_rule_is_unchanged() {
-    let dir = production_project();
-    let target = format!("{TEST_FILE}:fixture");
-    let output = run(dir.path(), &["trace", &target]);
-    assert_eq!(output.code, 2, "{}\n{}", output.stdout, output.stderr);
-    assert!(
-        output.stdout.contains("not found in module graph"),
-        "{}",
-        output.stdout
-    );
-}
-
-#[test]
-fn trace_error_production_rule_is_unchanged() {
-    let dir = production_project();
+fn trace_production_precedence() {
+    let dir = project("{}");
+    let root = dir.path();
+    // Both endpoints survive production mode. Only the intermediate test disappears.
+    std::fs::write(root.join("src/bridge.ts"), "import './util.test';\n").unwrap();
     std::fs::write(
-        dir.path().join("stack.txt"),
+        root.join("stack.txt"),
         format!("Error: x\n    at fixture ({TEST_FILE}:3:40)\n"),
     )
     .unwrap();
-    let output = run(dir.path(), &["trace-error", "stack.txt"]);
-    assert_eq!(output.code, 0, "{}\n{}", output.stdout, output.stderr);
-    assert_eq!(json(&output)["frames"][0]["origin"], "out_of_corpus");
+    production_cases(root, |cmd, production| {
+        let trace = report(cmd, &["trace", "--path", "src/bridge.ts", "src/util.ts"]);
+        assert_eq!(trace["reachable"], !production, "{trace}");
+    });
+    production_cases(root, |cmd, production| {
+        let trace = report(cmd, &["trace", "src/util.ts:testOnly", "--callers"]);
+        let callers = trace["callers"].as_array().expect("callers");
+        assert_eq!(
+            callers.iter().any(|caller| caller["file"] == TEST_FILE),
+            !production,
+            "{trace}"
+        );
+    });
+    production_cases(root, |cmd, production| {
+        let trace = report(cmd, &["trace", "error", "stack.txt"]);
+        let origin = if production {
+            "out_of_corpus"
+        } else {
+            "in_project"
+        };
+        assert_eq!(trace["frames"][0]["origin"], origin, "{trace}");
+    });
+}
+
+#[test]
+fn rule_pack_test_production_precedence() {
+    let dir = project("{}");
+    std::fs::write(dir.path().join("pack.json"), r#"{"version":1,"name":"team","rules":[{"id":"no-import","kind":"banned-import","specifiers":["lodash"]}]}"#).unwrap();
+    production_cases(dir.path(), |cmd, production| {
+        let result = report(cmd, &["config", "rule-pack", "test", "pack.json"]);
+        assert_eq!(
+            result["rules"][0]["findings"],
+            usize::from(!production),
+            "{result}"
+        );
+    });
+}
+
+#[test]
+fn mutation_plan_production_precedence() {
+    let dir = project("{}");
+    std::fs::write(
+        dir.path().join("src/util.ts"),
+        "export const used = () => 1;\nexport const testOnly = (x: number) => x + 1;\n",
+    )
+    .unwrap();
+    production_cases(dir.path(), |cmd, production| {
+        let plan = report(cmd, &["mutation", "--plan", "--all"]);
+        let mutants = plan["mutants"].as_array().expect("mutants");
+        assert_eq!(
+            mutants
+                .iter()
+                .any(|m| m["function"] == "testOnly" && m["disposition"] == "planned"),
+            !production,
+            "{plan}"
+        );
+    });
+}
+
+#[cfg(feature = "coverage")]
+#[test]
+fn coverage_upload_production_precedence() {
+    let dir = project("{}");
+    for (upload, entry, included_in_production) in [
+        ("upload-inventory", "fixture", false),
+        ("upload-static-findings", "testOnly", true),
+    ] {
+        production_cases(dir.path(), |mut cmd, production| {
+            cmd.args([
+                "coverage",
+                upload,
+                "--dry-run",
+                "--allow-dirty",
+                "--project-id",
+                "acme/app",
+                "--git-sha",
+                "0123456789abcdef0123456789abcdef01234567",
+            ]);
+            let output = crate::common::execute_command(cmd);
+            assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+            assert_eq!(
+                output.stdout.split_whitespace().any(|word| word == entry),
+                production == included_in_production,
+                "{upload}: {}",
+                output.stdout
+            );
+        });
+    }
 }
 
 #[test]
@@ -154,7 +253,7 @@ fn baselines_prune_production_rule_is_unchanged() {
     let root = dir.path();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production": true, "audit": {"deadCodeBaseline": "baseline.json"}}"#,
+        r#"{"production": true, "baselines": {"dead_code": "baseline.json"}}"#,
     )
     .unwrap();
     // The save runs without the variable, so the baseline has the production
@@ -170,7 +269,7 @@ fn baselines_prune_production_rule_is_unchanged() {
         .output()
         .expect("save the baseline");
     assert!(root.join("baseline.json").exists(), "{status:?}");
-    let output = run(root, &["baselines", "prune", "--check"]);
+    let output = run(root, &["config", "baselines", "prune", "--check"]);
     let files = json(&output)["files"].clone();
     assert_eq!(
         files[0]["reason_code"], "scope-mismatch",
@@ -197,7 +296,7 @@ fn doctor_relative_config_joins_root() {
     let sub = dir.path().join("sub");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(sub.join("package.json"), "{}").unwrap();
-    std::fs::write(sub.join("x.json"), r#"{"rules":{"unused-files":"off"}}"#).unwrap();
+    std::fs::write(sub.join("x.json"), r#"{"rules":{"unused-file":"off"}}"#).unwrap();
     let mut cmd = Command::new(fallow_bin());
     scrub_analysis_env(&mut cmd);
     let output = cmd

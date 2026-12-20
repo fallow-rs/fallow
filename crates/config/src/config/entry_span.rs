@@ -7,7 +7,6 @@
 use std::path::{Path, PathBuf};
 
 use super::FallowConfig;
-use super::override_effect::key_sets_rule;
 use super::parsing::{ConfigFormat, parse_config_to_value};
 
 /// The place where a config file declares one entry of a list setting.
@@ -43,8 +42,7 @@ impl FallowConfig {
     }
 
     /// Find the key that sets `rule` in the `overrides` entry with exactly
-    /// these `files` globs. `rule` is the canonical name, and the key can be
-    /// an alias. The rules of [`Self::locate_list_entry`] apply, because a
+    /// these `files` globs. The rules of [`Self::locate_list_entry`] apply, because a
     /// config file replaces the whole `overrides` list of what it extends.
     #[must_use]
     pub fn locate_override_rule(
@@ -226,7 +224,7 @@ fn json_override_rule_range(content: &str, rule: &str, files: &[String]) -> Opti
                     }
                     jsonc_parser::ast::ObjectPropName::Word(word) => (word.value, word.range),
                 };
-                key_sets_rule(name, rule).then_some((range.start, range.end))
+                (name == rule).then_some((range.start, range.end))
             })
     })
 }
@@ -247,7 +245,7 @@ fn toml_override_rule_range(content: &str, rule: &str, files: &[String]) -> Opti
         .find_map(|entry| {
             let rules = entry.get("rules")?.as_table_like()?;
             rules.iter().find_map(|(name, _)| {
-                if !key_sets_rule(name, rule) {
+                if name != rule {
                     return None;
                 }
                 let span = rules.key(name)?.span()?;
@@ -354,15 +352,15 @@ mod tests {
     }
 
     #[test]
-    fn finds_an_override_rule_by_its_alias_in_jsonc() {
+    fn finds_an_override_rule_by_code_in_jsonc() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(".fallowrc.jsonc");
         std::fs::write(
             &path,
             r#"{
   "overrides": [
-    { "files": ["src/**"], "rules": { "unused-files": "off" } },
-    { "files": ["tools/**"], "rules": { "unused-files": "off", "dev-dependency-in-production": "off" } },
+    { "files": ["src/**"], "rules": { "unused-file": "off" } },
+    { "files": ["tools/**"], "rules": { "unused-file": "off", "dev-dependency-in-production": "off" } },
   ],
 }"#,
         )
@@ -370,12 +368,12 @@ mod tests {
         let files = ["tools/**".to_owned()];
 
         let span =
-            FallowConfig::locate_override_rule(&path, "dev-dependencies-in-production", &files)
+            FallowConfig::locate_override_rule(&path, "dev-dependency-in-production", &files)
                 .expect("rule is found");
         assert_eq!(located_text(&span), "\"dev-dependency-in-production\"");
 
         let other = ["other/**".to_owned()];
-        assert!(FallowConfig::locate_override_rule(&path, "unused-files", &other).is_none());
+        assert!(FallowConfig::locate_override_rule(&path, "unused-file", &other).is_none());
     }
 
     #[test]
@@ -384,13 +382,13 @@ mod tests {
         let path = dir.path().join("fallow.toml");
         std::fs::write(
             &path,
-            "[[overrides]]\nfiles = [\"tools/**\"]\n\n[overrides.rules]\nduplicate-exports = \"off\"\n",
+            "[[overrides]]\nfiles = [\"tools/**\"]\n\n[overrides.rules]\nduplicate-export = \"off\"\n",
         )
         .expect("write config");
         let files = ["tools/**".to_owned()];
-        let span = FallowConfig::locate_override_rule(&path, "duplicate-exports", &files)
+        let span = FallowConfig::locate_override_rule(&path, "duplicate-export", &files)
             .expect("rule is found");
-        assert_eq!(located_text(&span), "duplicate-exports");
+        assert_eq!(located_text(&span), "duplicate-export");
 
         std::fs::write(
             &path,
@@ -409,22 +407,22 @@ mod tests {
         let json = dir.path().join(".fallowrc.json");
         std::fs::write(
             &json,
-            "{\"overrides\": [{\"files\": [\"src/**\"], \"rules\": {\"unused-exports\": \"off\"}}, {\"files\": [\"src/**\"], \"rules\": {\"unused-dependencies\": \"off\"}}]}\n",
+            "{\"overrides\": [{\"files\": [\"src/**\"], \"rules\": {\"unused-export\": \"off\"}}, {\"files\": [\"src/**\"], \"rules\": {\"unused-dependency\": \"off\"}}]}\n",
         )
         .expect("write config");
-        let span = FallowConfig::locate_override_rule(&json, "unused-dependencies", &files)
+        let span = FallowConfig::locate_override_rule(&json, "unused-dependency", &files)
             .expect("rule of the second entry is found");
-        assert_eq!(located_text(&span), "\"unused-dependencies\"");
+        assert_eq!(located_text(&span), "\"unused-dependency\"");
 
         let toml = dir.path().join("fallow.toml");
         std::fs::write(
             &toml,
-            "[[overrides]]\nfiles = [\"src/**\"]\n[overrides.rules]\nunused-exports = \"off\"\n\n[[overrides]]\nfiles = [\"src/**\"]\n[overrides.rules]\nunused-dependencies = \"off\"\n",
+            "[[overrides]]\nfiles = [\"src/**\"]\n[overrides.rules]\nunused-export = \"off\"\n\n[[overrides]]\nfiles = [\"src/**\"]\n[overrides.rules]\nunused-dependency = \"off\"\n",
         )
         .expect("write config");
-        let span = FallowConfig::locate_override_rule(&toml, "unused-dependencies", &files)
+        let span = FallowConfig::locate_override_rule(&toml, "unused-dependency", &files)
             .expect("rule of the second entry is found");
-        assert_eq!(located_text(&span), "unused-dependencies");
+        assert_eq!(located_text(&span), "unused-dependency");
     }
 
     #[test]
@@ -462,18 +460,18 @@ mod tests {
         let base = dir.path().join("base.json");
         std::fs::write(
             &base,
-            r#"{"overrides": [{"files": ["src/**"], "rules": {"duplicate-exports": "off"}}]}"#,
+            r#"{"overrides": [{"files": ["src/**"], "rules": {"duplicate-export": "off"}}]}"#,
         )
         .expect("write base");
         let path = dir.path().join(".fallowrc.json");
         std::fs::write(&path, r#"{"extends": ["./base.json"]}"#).expect("write config");
         let files = ["src/**".to_owned()];
 
-        let span = FallowConfig::locate_override_rule(&path, "duplicate-exports", &files)
+        let span = FallowConfig::locate_override_rule(&path, "duplicate-export", &files)
             .expect("rule is found");
 
         assert_eq!(span.path, canonical(&base));
-        assert_eq!(located_text(&span), "\"duplicate-exports\"");
+        assert_eq!(located_text(&span), "\"duplicate-export\"");
     }
 
     #[test]
@@ -632,7 +630,7 @@ mod tests {
     fn toml_override_rule_range_rejects_nesting_that_evades_the_parser_limit() {
         let source = toml_that_evades_the_parser_depth_limit();
         assert_eq!(
-            toml_override_rule_range(&source, "unused-files", &["a".to_string()]),
+            toml_override_rule_range(&source, "unused-file", &["a".to_string()]),
             None
         );
     }

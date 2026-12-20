@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/rule-pack-schema.json",
   "version": 1,
   "name": "__PACK_NAME__",
-  "description": "Team policy rules. Edit freely and iterate with: fallow rule-pack test",
+  "description": "Team policy rules. Edit freely and iterate with: fallow config rule-pack test",
   "rules": [
     {
       "id": "no-moment",

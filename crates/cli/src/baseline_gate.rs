@@ -15,7 +15,7 @@
 //! returning silently.
 //!
 //! The verdict is the exit code plus one stderr line, in every output format.
-//! A machine consumer reads it from the envelope instead: `dead-code`, `dupes`
+//! A machine consumer reads it from the envelope instead: `dead-code`, `duplication`
 //! and `health` publish `baseline_staleness`, whose `gate_trips` is this gate's
 //! rule computed by [`fallow_engine::baseline::stale_baseline_gate_trips`] and
 //! [`health_stale_baseline_gate_trips`], so a CI integration that
@@ -44,7 +44,7 @@ pub struct LoadedBaselineStaleness {
     pub scope_reasons: fallow_output::BaselineScopeReasons,
     /// The mode the file records, for the note and the prune command.
     pub saved_mode: BaselineMode,
-    /// The categories of a dead-code file that an issue-type filter of this run
+    /// The categories of a dead-code file that a rule filter of this run
     /// does not report. Empty when no filter stops the comparison.
     pub uncovered_categories: Vec<String>,
     /// True when the file carried no key this command's baseline format
@@ -61,12 +61,12 @@ pub struct LoadedBaselineStaleness {
     /// value. Two reads of the same path can give two answers.
     pub saved_by: Option<BaselineKind>,
     /// True when the baseline uses a legacy key form: a dead-code baseline
-    /// without `identity`, or a `dupes` baseline with keys from the shared
+    /// without `identity`, or a `duplication` baseline with keys from the shared
     /// empty-sequence bucket of issue #3290. Always false for `health`.
     pub legacy_keys: bool,
     /// The `baseline-install-state-mismatch` diagnostic, when the dead-code
     /// baseline was saved in another install state than this run. Always
-    /// `None` for `dupes` and `health`.
+    /// `None` for `duplication` and `health`.
     pub install_state: Option<fallow_types::workspace::WorkspaceDiagnostic>,
     /// Where the path of the file came from, for `baseline_staleness.source`.
     pub source: Option<fallow_output::BaselineSource>,
@@ -89,8 +89,45 @@ impl LoadedBaselineStaleness {
     }
 }
 
+/// Record an armed gate that cannot judge its baseline. The report and the
+/// process then both carry exit code 2. Call this before the report renders:
+/// the notes of [`gate_failed`] print after it. Returns the report form of the
+/// baseline, without moved entries.
+pub fn record_unjudged(
+    loaded: Option<&LoadedBaselineStaleness>,
+    enabled: bool,
+) -> Option<fallow_output::BaselineStaleness> {
+    let loaded = loaded?;
+    let envelope = loaded.to_envelope(0);
+    record_unjudged_envelope(Some(&envelope), loaded.staleness.less_complete, enabled);
+    Some(envelope)
+}
+
+/// [`record_unjudged`] for a health result, which holds only the envelope form.
+pub fn record_unjudged_health(result: &crate::health::HealthResult, enabled: bool) {
+    record_unjudged_envelope(
+        result.report.summary.baseline_staleness.as_ref(),
+        false,
+        enabled,
+    );
+}
+
+fn record_unjudged_envelope(
+    baseline: Option<&fallow_output::BaselineStaleness>,
+    less_complete: bool,
+    enabled: bool,
+) {
+    if enabled
+        && baseline.is_some_and(|baseline| {
+            fallow_engine::programmatic::gates::baseline_unjudged(baseline, less_complete)
+        })
+    {
+        crate::requests::incomplete_comparison();
+    }
+}
+
 /// Evaluate the gate for a loaded baseline, print what it decided, and report
-/// whether it fired.
+/// whether it fired. [`record_unjudged`] sets the exit code of a stand-down.
 pub fn gate_failed(
     loaded: Option<&LoadedBaselineStaleness>,
     enabled: bool,
@@ -157,20 +194,16 @@ pub fn health_gate_failed(
     })
 }
 
-/// Refuse a `--save-baseline` aimed at a baseline another command wrote, before
-/// the analysis runs.
-///
-/// The command knows the destination at argument time, so the refusal costs no
-/// analysis. The save site keeps the same check, because it owns the file and the
-/// destination can change during the run. This check only decides when the user
-/// reads the refusal.
+/// Reject invalid save targets before analysis starts.
 #[must_use]
 pub fn refuse_save_before_analysis(
+    root: &Path,
     save_path: Option<&Path>,
-    saving: BaselineKind,
+    kind: BaselineKind,
     output: fallow_config::OutputFormat,
 ) -> Option<std::process::ExitCode> {
-    let refusal = fallow_engine::baseline::refuse_baseline_kind_overwrite(save_path?, saving)?;
+    let refusal =
+        fallow_engine::baseline::BaselineFile::for_update(root, save_path?, kind).err()?;
     Some(crate::error::emit_input_error(&refusal, output))
 }
 
@@ -193,99 +226,6 @@ pub fn note_stood_down(path: Option<&Path>, enabled: bool, reason: &str) {
         "Note: --fail-on-stale-baseline did not run: {reason}, so the baseline {} was not judged.",
         path.display(),
     );
-}
-
-/// Say that a loaded baseline is not written in this command's format.
-///
-/// Such a file suppresses nothing, so the run names the mistake instead of
-/// gating on a file it never read: the advisory has nothing to judge and the
-/// counts are all zero, which without this line reads exactly like a project
-/// that had nothing to record.
-///
-/// Every baseline from this version onward names the command that wrote it.
-/// `saved_by` carries that name from the load site, the only place that holds the
-/// file's bytes. A file that names no command predates the member, and it gets the
-/// hedged wording. An empty file of no command's gets the same wording, because
-/// from here the two files are the same.
-///
-/// `flag` is the argument that carried the path. `fallow audit` loads up to three
-/// baselines through per-command flags, so a fixed `--baseline` would name an
-/// argument that run does not accept.
-///
-/// Prints regardless of `--quiet`, for the reason [`report_gate`] documents:
-/// the fact appears in no human report, and `--ci` implies `--quiet`, which is
-/// exactly the configuration where a silently green gate matters.
-pub fn note_unrecognised_baseline(
-    path: Option<&Path>,
-    unrecognised_format: bool,
-    saved_by: Option<BaselineKind>,
-    expected: BaselineKind,
-    flag: &str,
-) {
-    if !unrecognised_format {
-        return;
-    }
-    let Some(path) = path else {
-        return;
-    };
-    if let Some(found) = saved_by.map(BaselineKind::as_str) {
-        eprintln!(
-            "Note: `fallow {found}` saved the baseline at {}. This run reads it as a \
-             `fallow {}` baseline, so it suppresses nothing. Point {flag} at this command's own \
-             baseline.",
-            path.display(),
-            expected.as_str(),
-        );
-        return;
-    }
-    eprintln!(
-        "Note: the baseline at {} has no entries this command recognises. It may be a baseline \
-         saved by another command, or an empty file. Either way it suppresses nothing. If another \
-         command saved it, point {flag} at this command's own baseline.",
-        path.display(),
-    );
-}
-
-/// The bare-run flag that loads a baseline of `kind`, when that flag is not
-/// `--baseline`. On the bare run, `--baseline` holds the dead-code baseline
-/// only, and health and duplication read their baselines through their own
-/// flags.
-const fn bare_run_flag(kind: BaselineKind) -> Option<&'static str> {
-    match kind {
-        BaselineKind::DeadCode => None,
-        BaselineKind::Dupes => Some("--dupes-baseline"),
-        BaselineKind::Health => Some("--health-baseline"),
-    }
-}
-
-/// [`note_unrecognised_baseline`] for the dead-code sub-pass of bare `fallow`.
-///
-/// A `fallow health` or `fallow dupes` baseline passed to bare `--baseline`
-/// has a correct home on the same run, so the note names that flag. The
-/// generic remedy, to point `--baseline` at the command's own baseline, would
-/// send the reader to save a dead-code baseline that they did not want. Every
-/// other case prints the generic note.
-pub fn note_unrecognised_bare_run_baseline(
-    path: Option<&Path>,
-    unrecognised_format: bool,
-    saved_by: Option<BaselineKind>,
-) {
-    match (path, saved_by, saved_by.and_then(bare_run_flag)) {
-        (Some(path), Some(found), Some(flag)) if unrecognised_format => eprintln!(
-            "Note: `fallow {}` saved the baseline at {}. On bare `fallow`, --baseline holds the \
-             `fallow dead-code` baseline only, so this file suppresses nothing. Pass it with \
-             {flag} instead.",
-            found.as_str(),
-            path.display(),
-        ),
-        _ => note_unrecognised_baseline(
-            path,
-            unrecognised_format,
-            saved_by,
-            BaselineKind::DeadCode,
-            "--baseline",
-        ),
-    }
 }
 
 /// One loaded baseline as the gate reads it: the counts it compares, the
@@ -346,9 +286,9 @@ fn stand_down_note(report: &GateReport<'_>) -> String {
              Save it again with --include-entry-exports, or run without \
              --include-entry-exports, to gate on it."
         ),
-        Some(ScopeReason::IssueTypeFilter) if !report.uncovered_categories.is_empty() => format!(
+        Some(ScopeReason::RuleFilter) if !report.uncovered_categories.is_empty() => format!(
             "the baseline {path} holds {}, which this run does not report. Re-run without the \
-             issue-type filter to gate on it.",
+             rule filter to gate on it.",
             report.uncovered_categories.join(", "),
         ),
         _ => format!(

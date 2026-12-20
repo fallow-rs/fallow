@@ -64,8 +64,11 @@ const markdownSection = (document, heading) => {
   return nextHeading === -1 ? remaining : remaining.slice(0, nextHeading);
 };
 
-const exportedNodeFunctions = (declarations) =>
-  [...declarations.matchAll(/^export function ([A-Za-z_$][\w$]*)\(/gmu)].map((match) => match[1]);
+const exportedNodeFunctions = (declarations) => [
+  ...new Set(
+    [...declarations.matchAll(/^export function ([A-Za-z_$][\w$]*)\(/gmu)].map((match) => match[1]),
+  ),
+];
 
 const missingDocumentedNodeFunctions = (declarations, readme) => {
   const section = markdownSection(readme, "Editors and integrations");
@@ -317,9 +320,9 @@ test("Fallow skills preserve similar-code agent safety rules", () => {
   const releasedSkill = readFileSync("npm/fallow/skills/fallow/SKILL.md", "utf8");
   for (const required of [
     "compare semantically similar functions",
-    "find_similar_code",
-    "inspect_similar_code",
-    "paths:",
+    "similar_code",
+    'kind: "inspect"',
+    "files:",
     "fallow similar-code review",
     'completion.status: "complete"',
     "needs-human-review",
@@ -340,18 +343,14 @@ test("Fallow skills preserve similar-code agent safety rules", () => {
     const line = readFileSync(path, "utf8")
       .split("\n")
       .find(
-        (candidate) =>
-          candidate.includes("find_similar_code") &&
-          (candidate.includes("Scope") ||
-            candidate.includes("Supports") ||
-            candidate.includes("paths:")),
+        (candidate) => candidate.includes("similar_code") && candidate.includes('kind: "find"'),
       );
-    assert.ok(line, `${path} must document find_similar_code`);
-    assert.match(line, /(?:`paths`|paths:)/u, `${path} must use the live MCP paths parameter`);
+    assert.ok(line, `${path} must document similar_code`);
+    assert.match(line, /(?:`files`|files:)/u, `${path} must use the live MCP files parameter`);
     assert.doesNotMatch(
       line,
-      /find_similar_code[^.\n]*(?:`files`|files:)/u,
-      `${path} must not advertise the unknown MCP files parameter`,
+      /(?:`paths`|paths:)/u,
+      `${path} must not advertise the retired MCP paths parameter`,
     );
   }
 });
@@ -370,19 +369,15 @@ test("released Node reference follows the published declarations", () => {
 test("NAPI similar-code declarations and compile fixture stay precise", () => {
   const declarations = readFileSync("crates/napi/types/index.d.ts", "utf8");
   const fixture = readFileSync("crates/napi/tests/types/similar-code.compile.ts", "utf8");
-  const similarCodeSection = declarations.slice(
-    declarations.indexOf("export type SimilarCodeProvider"),
-    declarations.indexOf("export interface HealthFinding"),
-  );
-
-  assert.doesNotMatch(similarCodeSection, /Record<string, unknown>/u);
-  assert.match(similarCodeSection, /embedding_semantics_version: number/u);
-  assert.match(similarCodeSection, /completion: SimilarCodeCompletion/u);
+  assert.match(declarations, /SimilarCodeReport = Report<"similar-code">/u);
+  const contract = readFileSync("npm/fallow/types/output-contract.d.ts", "utf8");
+  assert.match(contract, /embedding_semantics_version: number/u);
+  assert.match(contract, /completion: SimilarCodeCompletion/u);
   assert.match(fixture, /generation\.embedding_semantics_version/u);
 });
 
 test("similar-code sidecar docs follow the canonical protocol versions", () => {
-  const manifest = readJson("crates/api/similar-code-protocol.json");
+  const manifest = readJson("crates/similar/similar-code-protocol.json");
   const readme = readFileSync("tools/similar-code-sidecar/README.md", "utf8");
 
   assert.match(readme, new RegExp(`Wire protocol v${manifest.wire_protocol_version}\\b`, "u"));
@@ -444,7 +439,7 @@ test("NAPI declarations have one canonical public source", () => {
   assert.ok(packageJson.files.includes("types"));
   assert.equal(entry, 'export * from "./types/index";\n');
   assert.match(declarations, /export interface AnalysisOptions/u);
-  assert.match(declarations, /export function detectDeadCode/u);
+  assert.match(declarations, /export function analyze/u);
 });
 
 test("NAPI package publishes its ES module entry", () => {
@@ -505,7 +500,7 @@ test("type-aware manifest keeps every runtime and package surface in parity", ()
   const workspaceVersion = cargo.match(/^\[workspace\.package\]\nversion = "([^"]+)"/mu)?.[1];
   assert.ok(workspaceVersion, "Cargo.toml must declare workspace.package.version");
 
-  const manifest = readJson("crates/api/type-aware-protocol.json");
+  const manifest = readJson("crates/engine/type-aware-protocol.json");
   const sidecarPackage = readJson("tools/type-aware-sidecar/package.json");
   const sidecarLock = readJson("tools/type-aware-sidecar/package-lock.json");
   const generated = readFileSync("tools/type-aware-sidecar/src/generated-protocol.mjs", "utf8");
@@ -537,7 +532,7 @@ test("type-aware manifest keeps every runtime and package surface in parity", ()
     Number.isInteger(manifest.wire_protocol_version) && manifest.wire_protocol_version >= 8,
   );
   assert.equal(
-    JSON.parse(readFileSync("crates/api/type-aware-protocol-contract.json", "utf8"))
+    JSON.parse(readFileSync("crates/type-aware/type-aware-protocol-contract.json", "utf8"))
       .wire_protocol_version,
     manifest.wire_protocol_version,
   );
@@ -582,7 +577,7 @@ test("type-aware manifest keeps every runtime and package surface in parity", ()
   assert.deepEqual(sidecarLock.packages[""].bin, sidecarPackage.bin);
   assert.ok(sidecarPackage.files.includes("fallow-type-aware.mjs"));
   assert.ok(sidecarPackage.files.includes("src"));
-  assert.match(generated, /Generated from crates\/api\/type-aware-protocol\.json/u);
+  assert.match(generated, /Generated from crates\/engine\/type-aware-protocol\.json/u);
   assert.match(vscodePackager, /cpSync\(join\(sourceRoot, "src"\)/u);
   for (const packageName of bundledBackends) {
     assert.match(vscodeTargets, new RegExp(packageName.replace("/", "\\/"), "u"));
@@ -737,7 +732,7 @@ test("FALLOW_FORMAT docs include every GitHub-native format", () => {
 
 test("the analysis clock env var is documented where users look for it", () => {
   const clock = readFileSync("crates/engine/src/clock.rs", "utf8");
-  const name = clock.match(/pub const CLOCK_EPOCH_ENV: &str = "([^"]+)";/u);
+  const name = clock.match(/pub\(crate\) const CLOCK_EPOCH_ENV: &str = "([^"]+)";/u);
   assert.ok(name, "clock.rs must declare the reference-epoch environment variable");
 
   const docs = readFileSync("docs/environment-variables.md", "utf8");
@@ -760,6 +755,37 @@ test("comment quality guard runs for commits, Claude edits, and CI", () => {
   assert.match(claudeSettings, /"matcher": "Edit\|Write\|MultiEdit"/u);
   assert.match(claudeSettings, /check-comment-quality\.mjs\\" --claude-pre-tool/u);
   assert.match(ci, /node scripts\/check-comment-quality\.mjs --all/u);
+});
+
+test("the API facade boundary also covers scripts, manifests and documentation", () => {
+  // cargo-fallow checks Rust sources. Apply the same rule to all tracked text.
+  const rule = readFileSync("Cargo.toml", "utf8")
+    .split("[[workspace.metadata.fallow.boundaries.sources]]")
+    .find((section) => section.trimStart().startsWith('rule = "no-api-facade"'));
+  assert.ok(rule, "missing no-api-facade rule");
+  const paths = JSON.parse(rule.match(/^paths = (.+)$/mu)[1]);
+  const deny = JSON.parse(rule.match(/^deny = (.+)$/mu)[1]);
+  // Match bare names as well as imports and paths. A longer identifier is a different name.
+  const names = deny.map((name) => name.replace(/(?:::|\/)$/u, ""));
+  const patterns = names.flatMap((name) => ["-e", name]);
+  const matches = spawnSync("git", ["grep", "-I", "-F", "-w", "-o", ...patterns, "--", ...paths], {
+    encoding: "utf8",
+  });
+  assert.equal(matches.status, 0, matches.stderr);
+  const [moduleName, packageName, sourceRoot] = names;
+  const allowed = [
+    // Four dated entries record the Rust imports that shipped in those releases.
+    ...Array(4).fill(`docs/backwards-compatibility.md:${moduleName}`),
+    // The oracles need all three names to run tests in historical checkouts.
+    ...[moduleName, packageName, sourceRoot].map(
+      (name) => `scripts/oracle-proof/legacy-api.mjs:${name}`,
+    ),
+    // The version check reads a moved constant at its old place on `main`.
+    `scripts/check-version-bumps.mjs:${sourceRoot}`,
+    // Hash method 2 includes the original source root in the protocol pin.
+    `scripts/type-aware-protocol-contract.mjs:${sourceRoot}`,
+  ];
+  assert.deepEqual(matches.stdout.trim().split(/\r?\n/u).toSorted(), allowed.toSorted());
 });
 
 test("Miri cfg guard runs for commits and on every pull request", () => {
@@ -1048,11 +1074,11 @@ const releasedSkillFiles = (name) => {
   return walk("").toSorted();
 };
 
-test("released skills agree across the npm package, the fallow-api embed, and agent install", () => {
+test("released skills agree across the npm package, the fallow-output embed, and agent install", () => {
   const released = releasedSkillNames(".");
   assert.deepEqual(released, ["fallow", "fallow-setup"]);
 
-  const buildScript = readFileSync("crates/api/build/embed_skills.rs", "utf8");
+  const buildScript = readFileSync("crates/output/build/embed_skills.rs", "utf8");
   const embedded = [
     ...buildScript.matchAll(
       /^ {8}"([a-z-]+)",\n {8}&\[\n([\s\S]*?)^ {8}\],\n(?: {8}\/\/.*\n)* {8}&\[([^\]]*)\],/gmu,
@@ -1061,7 +1087,7 @@ test("released skills agree across the npm package, the fallow-api embed, and ag
   assert.deepEqual(
     embedded.map(([, name]) => name),
     released,
-    "crates/api/build/embed_skills.rs must embed every released skill in the same order",
+    "crates/output/build/embed_skills.rs must embed every released skill in the same order",
   );
   for (const [, name, list, dirs] of embedded) {
     const listed = [...list.matchAll(/"([^"]+)"/gu)].map(([, path]) => path);
@@ -1090,8 +1116,8 @@ test("fallow-setup skill keeps its trigger and the responsibility split", () => 
   assert.ok(description.length <= 1536, `description has ${description.length} characters`);
   assert.ok(skill.split("\n").length < 500, "SKILL.md must stay short; detail goes to references");
   for (const required of [
-    "fallow recommend --format json --quiet",
-    "fallow agent install --dry-run",
+    "fallow setup recommend --format json --quiet",
+    "fallow setup agent install --dry-run",
     "Oxfmt",
     "Oxlint",
     "tsc --noEmit",
@@ -1195,10 +1221,10 @@ test("fallow skill includes pre-edit graph orientation and anti-split-gaming rul
   }
 });
 
-const INTEGRATION_HUB_CRATES = ["cli", "api", "mcp", "engine", "multicall"];
+const INTEGRATION_HUB_CRATES = ["cli", "type-aware", "mcp", "engine", "multicall"];
 const STANDALONE_INTEGRATION_ALLOWLIST = new Set([
-  "crates/api/tests/finding_id_filter.rs",
-  "crates/api/tests/mutation_corpus.rs",
+  "crates/engine/tests/finding_id_filter.rs",
+  "crates/type-aware/tests/mutation_corpus.rs",
   "crates/cli/tests/drift/main.rs",
 ]);
 
@@ -1315,4 +1341,28 @@ test("integration-hub crates keep new suites inside tests/integration/main.rs", 
     ),
     [],
   );
+});
+
+test("Grok Build uses the current product name across the workspace", () => {
+  const legacy = "Cursor";
+  const result = spawnSync(
+    "git",
+    ["grep", "-Inw", legacy, "--", ".", ":!CHANGELOG.md", ":!**/CHANGELOG.md", ":!changelog.d/**"],
+    {
+      encoding: "utf8",
+    },
+  );
+  assert.ok(result.status === 0 || result.status === 1, result.stderr);
+  const violations = result.stdout.split("\n").filter((line) => {
+    if (line.startsWith("scripts/repository-policy.test.mjs:")) return false;
+    const text = line
+      .replaceAll(`formerly ${legacy}`, "")
+      .replaceAll(`${legacy} is now Grok Build. Use 'grok'.`, "")
+      .replaceAll(`Fallow: Inspect Symbol at ${legacy}`, "")
+      .replaceAll(`${legacy} past the last fully-consumed root template body`, "")
+      .replaceAll(/\b(?:std::io::|syn::buffer::)Cursor\b|\bCursor(?=::new\(|<'| \{)/gu, "")
+      .replaceAll(/use std::io::\{(?:BufReader, Cursor|Cursor, Write)\}/gu, "");
+    return new RegExp(`\\b${legacy}\\b`, "u").test(text);
+  });
+  assert.deepEqual(violations, []);
 });

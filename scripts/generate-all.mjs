@@ -26,10 +26,10 @@ import { runGenerationTransaction } from "./generation-transaction.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CAPABILITY_SCHEMA_PATH = "npm/fallow/capabilities.json";
-const ISSUE_REGISTRY_PATH = "npm/fallow/issue-registry.json";
+const RULE_REGISTRY_PATH = "npm/fallow/rule-registry.json";
 const OUTPUT_SCHEMA_PATH = "docs/output-schema.json";
 const CLI_REFERENCE_PATH = "docs/cli-reference.json";
-const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/api/similar-code-snapshot-schema.json";
+const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/mcp/similar-code-snapshot-schema.json";
 /**
  * The maintainer copy in `.agents/skills/fallow` is not a target here. The
  * adapter generator mirrors it from the released tree, so the released tree
@@ -37,9 +37,9 @@ const SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH = "crates/api/similar-code-snapshot-sche
  */
 const AGENT_DOCS_TARGETS = ["npm/fallow/skills/fallow"];
 const AGENT_DOCS_SEED_RECORD_PATH = "scripts/agent-doc-curated-seeds.json";
-const TYPE_AWARE_MANIFEST_PATH = "crates/api/type-aware-protocol.json";
+const TYPE_AWARE_MANIFEST_PATH = "crates/engine/type-aware-protocol.json";
 const TYPE_AWARE_MODULE_PATH = "tools/type-aware-sidecar/src/generated-protocol.mjs";
-const MUTATION_RUNNER_MANIFEST_PATH = "crates/api/mutation-runner-protocol.json";
+const MUTATION_RUNNER_MANIFEST_PATH = "crates/mutation-runner/mutation-runner-protocol.json";
 const MUTATION_RUNNER_PROTOCOL_FILE = "generated-protocol.mjs";
 const EXTENSION_CODEGEN_PATH = "editors/vscode/scripts/codegen-contracts.mjs";
 
@@ -98,49 +98,25 @@ const writeStaged = (stagingRoot, path, content) => {
 
 export const ensureTrailingNewline = (text) => (text.endsWith("\n") ? text : `${text}\n`);
 
-export const issueRegistry = (capabilitySchema) => {
-  const parsed = JSON.parse(capabilitySchema);
-  const issueTypes = (parsed.issue_types ?? []).toSorted((a, b) => {
-    const leftIndex = Number.isInteger(a.registry_index)
-      ? a.registry_index
-      : Number.MAX_SAFE_INTEGER;
-    const rightIndex = Number.isInteger(b.registry_index)
-      ? b.registry_index
-      : Number.MAX_SAFE_INTEGER;
-    return leftIndex - rightIndex || String(a.id).localeCompare(String(b.id));
-  });
-  return ensureTrailingNewline(
-    JSON.stringify(
-      {
-        schema_version: 1,
-        source: "fallow schema issue_types",
-        issue_types: issueTypes,
-      },
-      null,
-      2,
-    ),
-  );
-};
-
 const generateSchemaFiles = (stagingRoot) => {
   // Generate both copies from the Rust types, even when the packaged files are stale.
   for (const [command, file] of [
-    ["config-schema", "schema.json"],
-    ["plugin-schema", "plugin-schema.json"],
-    ["rule-pack-schema", "rule-pack-schema.json"],
+    ["config", "schema.json"],
+    ["plugin", "plugin-schema.json"],
+    ["rule-pack", "rule-pack-schema.json"],
   ]) {
-    const schema = ensureTrailingNewline(cargoFallow(command, "--pretty"));
+    const schema = ensureTrailingNewline(cargoFallow("schema", command, "--pretty"));
     writeStaged(stagingRoot, file, schema);
     writeStaged(stagingRoot, `crates/config/schemas/${file}`, schema);
   }
   const capabilitySchema = ensureTrailingNewline(cargoFallow("schema", "--pretty"));
   const cliReference = ensureTrailingNewline(cargoFallow("schema", "--cli-reference", "--pretty"));
-  const registry = issueRegistry(capabilitySchema);
+  const registry = ensureTrailingNewline(cargoFallow("schema", "rules", "--pretty"));
   const output = ensureTrailingNewline(outputSchema());
   const similarCodeSnapshotSchema = ensureTrailingNewline(outputSchema("--similar-code-snapshot"));
 
   writeStaged(stagingRoot, CAPABILITY_SCHEMA_PATH, capabilitySchema);
-  writeStaged(stagingRoot, ISSUE_REGISTRY_PATH, registry);
+  writeStaged(stagingRoot, RULE_REGISTRY_PATH, registry);
   writeStaged(stagingRoot, CLI_REFERENCE_PATH, cliReference);
   writeStaged(stagingRoot, OUTPUT_SCHEMA_PATH, output);
   writeStaged(stagingRoot, SIMILAR_CODE_SNAPSHOT_SCHEMA_PATH, similarCodeSnapshotSchema);
@@ -230,7 +206,7 @@ export const generateTypeAwareProtocol = (stagingRoot) => {
   writeStaged(
     stagingRoot,
     TYPE_AWARE_MODULE_PATH,
-    `// Generated from crates/api/type-aware-protocol.json. Do not edit.\n\
+    `// Generated from crates/engine/type-aware-protocol.json. Do not edit.\n\
 export const TYPE_AWARE_PROTOCOL = Object.freeze({\n\
   schema_version: ${manifest.schema_version},\n\
   wire_protocol_version: ${manifest.wire_protocol_version},\n\
@@ -444,7 +420,7 @@ export const RUNNERS = MUTATION_RUNNER_PROTOCOL.runners;\n`,
 };
 
 /**
- * Copies the companion runtime files into `fallow-api`. The copy of the
+ * Copies the companion runtime files into `fallow-mutation-runner`. The copy of the
  * constants module comes from the staging root, so one generation run gives
  * the same text in both places.
  */

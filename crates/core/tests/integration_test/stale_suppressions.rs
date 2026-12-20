@@ -176,7 +176,7 @@ fn stale_next_line_suppression_on_used_export() {
         stale_comments
             .iter()
             .any(|s| s.path.ends_with("utils.ts")
-                && matches!(&s.origin, SuppressionOrigin::Comment { issue_kind: Some(k), .. } if k == "unused-export")
+                && matches!(&s.origin, SuppressionOrigin::Comment { finding_kind: Some(k), .. } if k == "unused-export")
                 && s.line == 2),
         "Expected stale suppression for usedHelper at utils.ts:2, found: {stale_comments:?}"
     );
@@ -226,7 +226,7 @@ fn stale_blanket_suppression() {
             && matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: None,
+                    finding_kind: None,
                     ..
                 }
             )
@@ -234,7 +234,7 @@ fn stale_blanket_suppression() {
 
     assert!(
         stale_blanket,
-        "Blanket suppression on anotherUsedExport should be stale (no issues on next line)"
+        "Blanket suppression on anotherUsedExport should be stale (no findings on next line)"
     );
 }
 
@@ -250,7 +250,7 @@ fn stale_file_level_suppression() {
                 &s.origin,
                 SuppressionOrigin::Comment {
                     is_file_level: true,
-                    issue_kind: Some(k),
+                    finding_kind: Some(k),
                     ..
                 } if k == "unused-file"
             )
@@ -367,7 +367,7 @@ fn require_suppression_reason_reports_reasonless_directive() {
         matches!(
             &finding.origin,
             SuppressionOrigin::Comment {
-                issue_kind: Some(kind),
+                finding_kind: Some(kind),
                 reason: None,
                 ..
             } if kind == "unused-export"
@@ -433,7 +433,9 @@ fn issue_449_known_kind_suppresses_alongside_unknown_token() {
 #[test]
 fn issue_449_unknown_token_surfaces_as_stale_with_kind_known_false() {
     let root = fixture_path("issue-449-unknown-kind");
-    let config = create_config(root);
+    let config = create_config_with_rules(root, |rules| {
+        rules.require_suppression_reason = Severity::Warn;
+    });
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unknown_findings: Vec<_> = results
@@ -450,11 +452,31 @@ fn issue_449_unknown_token_surfaces_as_stale_with_kind_known_false() {
         })
         .collect();
 
+    assert_eq!(unknown_findings.len(), 4);
+    assert!(
+        unknown_findings
+            .iter()
+            .all(|finding| !finding.missing_reason)
+    );
+    let retired: Vec<_> = unknown_findings.iter().filter(|finding| {
+        matches!(&finding.origin, SuppressionOrigin::Comment { finding_kind: Some(code), .. } if code == "circular-dependencies")
+    }).collect();
+    assert_eq!(retired.len(), 1);
+    let hint = retired[0].explanation();
+    assert!(
+        hint.contains("Did you mean 'circular-dependency'?"),
+        "{hint}"
+    );
+    assert!(
+        serde_json::to_string(&retired[0].actions)
+            .unwrap()
+            .contains(&hint)
+    );
     let tokens: Vec<String> = unknown_findings
         .iter()
         .filter_map(|s| match &s.origin {
             SuppressionOrigin::Comment {
-                issue_kind: Some(k),
+                finding_kind: Some(k),
                 ..
             } => Some(k.clone()),
             _ => None,
@@ -483,7 +505,7 @@ fn issue_449_unknown_token_explanation_carries_next_step_copy() {
             matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: Some(k),
+                    finding_kind: Some(k),
                     kind_known: false,
                     ..
                 } if k == "complexity-typo"
@@ -493,7 +515,7 @@ fn issue_449_unknown_token_explanation_carries_next_step_copy() {
 
     let explanation = complexity_typo.explanation();
     assert!(
-        explanation.contains("not a recognized fallow issue kind"),
+        explanation.contains("Unknown suppression rule"),
         "unknown-kind explanation must say so explicitly. Got: {explanation}"
     );
     assert!(
@@ -515,7 +537,7 @@ fn issue_449_close_typo_explanation_includes_levenshtein_hint() {
             matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: Some(k),
+                    finding_kind: Some(k),
                     kind_known: false,
                     ..
                 } if k == "unsed-export"
@@ -534,7 +556,7 @@ fn issue_449_close_typo_explanation_includes_levenshtein_hint() {
 /// `// fallow-ignore-next-line unused-export` on the USED export `usedHelper`.
 /// Today (rule ON) this surfaces as stale because the detector runs, the
 /// export is referenced, the suppression never matches, and find_stale flags
-/// it. With `rules.unused-exports = "off"` the detector skips emission
+/// it. With `rules.unused-export = "off"` the detector skips emission
 /// entirely; the suppression documents intentional dormancy and must NOT
 /// surface as stale. See issue #482.
 #[test]
@@ -550,7 +572,7 @@ fn stale_skipped_when_kind_severity_off() {
             && matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: Some(k),
+                    finding_kind: Some(k),
                     ..
                 } if k == "unused-export"
             )
@@ -559,7 +581,7 @@ fn stale_skipped_when_kind_severity_off() {
     assert!(
         !stale_for_used_helper,
         "expected no stale-suppression for `// fallow-ignore-next-line unused-export` \
-         when rules.unused-exports is OFF. Got: {:?}",
+         when rules.unused-export is OFF. Got: {:?}",
         results.stale_suppressions
     );
 }
@@ -580,7 +602,7 @@ fn blanket_marker_still_stale_when_other_kinds_off() {
             && matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: None,
+                    finding_kind: None,
                     ..
                 }
             )
@@ -616,7 +638,7 @@ fn stale_respects_per_file_override_off() {
             && matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: Some(k),
+                    finding_kind: Some(k),
                     ..
                 } if k == "unused-export"
             )
@@ -635,7 +657,7 @@ fn stale_respects_per_file_override_off() {
             && matches!(
                 &s.origin,
                 SuppressionOrigin::Comment {
-                    issue_kind: Some(k),
+                    finding_kind: Some(k),
                     ..
                 } if k == "unused-file"
             )
@@ -698,7 +720,7 @@ fn analyze_with_suppression_using(
     assert!(
         !after.stale_suppressions.iter().any(|s| matches!(
             &s.origin,
-            SuppressionOrigin::Comment { issue_kind: Some(k), .. } if k == token
+            SuppressionOrigin::Comment { finding_kind: Some(k), .. } if k == token
         )),
         "{fixture}: the consumed {directive} {token} suppression must not be stale: {:?}",
         after.stale_suppressions
@@ -849,7 +871,7 @@ fn stale_next_line_marker_explains_the_next_line() {
 
     assert_eq!(
         explanation(9),
-        "no unused-type issue found on the next line",
+        "no unused-type finding found on the next line",
         "a marker with no other finding on the next line keeps the plain message"
     );
 }
@@ -885,7 +907,7 @@ fn stale_in_b(results: &fallow_core::results::AnalysisResults) -> Vec<(u32, Opti
         .iter()
         .filter(|s| s.path.ends_with("b.ts"))
         .map(|s| match &s.origin {
-            SuppressionOrigin::Comment { issue_kind, .. } => (s.line, issue_kind.clone()),
+            SuppressionOrigin::Comment { finding_kind, .. } => (s.line, finding_kind.clone()),
             SuppressionOrigin::JsdocTag { .. } => (s.line, None),
         })
         .collect::<Vec<_>>();

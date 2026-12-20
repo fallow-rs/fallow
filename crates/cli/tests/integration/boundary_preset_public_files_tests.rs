@@ -5,8 +5,7 @@
 use std::path::Path;
 
 use crate::common::{
-    commit_all, fallow_bin, git, parse_json, run_fallow_in_root, run_fallow_raw_in_dir,
-    scrub_analysis_env,
+    commit_all, fallow_bin, git, run_fallow_in_root, run_fallow_raw_in_dir, scrub_analysis_env,
 };
 
 fn write(root: &Path, rel: &str, body: &str) {
@@ -20,10 +19,10 @@ fn violation_pairs(root: &Path) -> Vec<String> {
     let output = run_fallow_in_root(
         "architecture",
         root,
-        &["--boundaries", "--format", "json", "--quiet"],
+        &["--only-rules=boundaries", "--format", "json", "--quiet"],
     );
     assert_ne!(output.code, 2, "run failed: {}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut pairs: Vec<String> = json["boundary_violations"]
         .as_array()
         .expect("boundary_violations array")
@@ -182,7 +181,7 @@ fn deep_modules_without_a_module_folder_exits_2() {
     write_config(root, r#"{ "preset": "deep-modules" }"#);
     write(root, "src/main.ts", "export const a = 1;\n");
 
-    let output = run_fallow_in_root("check", root, &["--quiet"]);
+    let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     assert!(
         output.stderr.contains("src/modules") && output.stderr.contains("src/features"),
@@ -194,7 +193,7 @@ fn deep_modules_without_a_module_folder_exits_2() {
 #[test]
 fn deep_modules_lists_the_public_files() {
     let dir = deep_modules_project("modules");
-    let output = run_fallow_in_root("list", dir.path(), &["--boundaries"]);
+    let output = run_fallow_in_root("project boundaries", dir.path(), &[]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     let text = format!("{}{}", output.stdout, output.stderr);
     assert!(
@@ -324,7 +323,7 @@ fn preset_public_files_without_a_supporting_preset_exits_2() {
         write(root, "package.json", r#"{ "name": "skew" }"#);
         write_config(root, boundaries);
         write(root, "src/main.ts", "export const a = 1;\n");
-        let output = run_fallow_in_root("check", root, &["--quiet"]);
+        let output = run_fallow_in_root("dead-code", root, &["--quiet"]);
         assert_eq!(output.code, 2, "{boundaries}: {}", output.stderr);
         assert!(
             output.stderr.contains("presetPublicFiles"),
@@ -357,8 +356,13 @@ fn deep_modules_does_not_warn_for_its_empty_optional_zones() {
     let mut cmd = std::process::Command::new(fallow_bin());
     cmd.env_remove("RUST_LOG").env("NO_COLOR", "1");
     scrub_analysis_env(&mut cmd);
-    cmd.args(["architecture", "--boundaries", "--no-cache", "--root"])
-        .arg(root);
+    cmd.args([
+        "architecture",
+        "--only-rules=boundaries",
+        "--no-cache",
+        "--root",
+    ])
+    .arg(root);
     let stderr = String::from_utf8_lossy(&cmd.output().expect("run fallow").stderr).to_string();
     for zone in ["modules", "app", "tests"] {
         assert!(
@@ -461,7 +465,7 @@ fn deep_modules_audit_accepts_a_base_without_the_module_folder() {
         output.stdout,
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let violations = json["dead_code"]["boundary_violations"]
         .as_array()
         .expect("boundary_violations array");

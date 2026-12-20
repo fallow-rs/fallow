@@ -32,7 +32,7 @@ impl ExportCredits {
     pub(crate) fn for_run(retain_graph: bool, config: &fallow_config::ResolvedConfig) -> Self {
         if retain_graph {
             Self::Collect {
-                include_entry_exports: config.include_entry_exports
+                include_entry_exports: config.include_entry_exports()
                     || config.workspace_settings.any_include_entry_exports(),
             }
         } else {
@@ -265,7 +265,7 @@ fn push_config_export_provenance(
             .iter()
             .filter_map(|export| match &export.name {
                 ExportName::Named(name)
-                    if !export.is_type_only
+                    if !export.is_type_only()
                         && CONFIG_ONLY_EXPORT_NAMES.contains(&name.as_str()) =>
                 {
                     Some(name.clone())

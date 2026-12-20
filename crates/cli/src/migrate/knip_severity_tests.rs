@@ -4,12 +4,17 @@ use super::knip::migrate_knip;
 use super::knip_fields::error_rules_with_warn_default;
 
 /// The fallow rules that a knip issue type maps to and that default to `warn`.
-const WARN_DEFAULT_RULES: [&str; 5] = [
-    "unused-dev-dependencies",
-    "unused-namespace-members",
-    "unlisted-binaries",
-    "duplicate-export-aliases",
-    "unused-catalog-entries",
+const WARN_DEFAULT_RULES: [&str; 10] = [
+    "unused-dev-dependency",
+    "unused-enum-member",
+    "unused-class-member",
+    "unused-namespace-member",
+    "unlisted-binary",
+    "unresolved-import",
+    "duplicate-export",
+    "duplicate-export-alias",
+    "unused-catalog-entry",
+    "unresolved-catalog-reference",
 ];
 
 fn migrated_rules(knip: &str) -> Map<String, Value> {
@@ -29,31 +34,35 @@ fn migrated_rules(knip: &str) -> Map<String, Value> {
 fn include_dependencies_keeps_dev_dependencies_on() {
     let rules = migrated_rules(r#"{"include": ["files", "dependencies"]}"#);
 
-    assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "error");
-    assert!(!rules.contains_key("unused-dependencies"));
-    assert_eq!(rules.get("unused-exports").unwrap(), "off");
+    assert_eq!(rules.get("unused-dev-dependency").unwrap(), "error");
+    assert!(!rules.contains_key("unused-dependency"));
+    assert_eq!(rules.get("unused-export").unwrap(), "off");
 }
 
 #[test]
 fn include_without_dependencies_turns_dev_dependencies_off() {
     let rules = migrated_rules(r#"{"include": ["files"]}"#);
 
-    assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "off");
-    assert_eq!(rules.get("unused-dependencies").unwrap(), "off");
+    assert_eq!(rules.get("unused-dev-dependency").unwrap(), "off");
+    assert_eq!(rules.get("unused-dependency").unwrap(), "off");
 }
 
 #[test]
 fn exclude_dependencies_turns_dev_dependencies_off() {
     let rules = migrated_rules(r#"{"exclude": ["dependencies"]}"#);
 
-    assert_eq!(rules.get("unused-dependencies").unwrap(), "off");
-    assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "off");
+    assert_eq!(rules.get("unused-dependency").unwrap(), "off");
+    assert_eq!(rules.get("unused-dev-dependency").unwrap(), "off");
 }
 
 #[test]
 fn config_without_rules_keeps_error_severity() {
     let rules = migrated_rules(r#"{"entry": ["index.ts"]}"#);
 
+    assert_default_severities(&rules);
+}
+
+pub(super) fn assert_default_severities(rules: &Map<String, Value>) {
     for rule in WARN_DEFAULT_RULES {
         assert_eq!(rules.get(rule).unwrap(), "error", "{rule}");
     }
@@ -66,20 +75,20 @@ fn explicit_severity_of_the_source_config_wins() {
         r#"{"rules": {"devDependencies": "warn", "binaries": "off", "files": "warn"}}"#,
     );
 
-    assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "warn");
-    assert_eq!(rules.get("unlisted-binaries").unwrap(), "off");
-    assert_eq!(rules.get("unused-files").unwrap(), "warn");
-    assert_eq!(rules.get("unused-namespace-members").unwrap(), "error");
-    assert_eq!(rules.get("duplicate-export-aliases").unwrap(), "error");
+    assert_eq!(rules.get("unused-dev-dependency").unwrap(), "warn");
+    assert_eq!(rules.get("unlisted-binary").unwrap(), "off");
+    assert_eq!(rules.get("unused-file").unwrap(), "warn");
+    assert_eq!(rules.get("unused-namespace-member").unwrap(), "error");
+    assert_eq!(rules.get("duplicate-export-alias").unwrap(), "error");
 }
 
 #[test]
 fn excluded_issue_types_stay_off() {
     let rules = migrated_rules(r#"{"exclude": ["devDependencies", "duplicates"]}"#);
 
-    assert_eq!(rules.get("unused-dev-dependencies").unwrap(), "off");
-    assert_eq!(rules.get("duplicate-export-aliases").unwrap(), "off");
-    assert_eq!(rules.get("unlisted-binaries").unwrap(), "error");
+    assert_eq!(rules.get("unused-dev-dependency").unwrap(), "off");
+    assert_eq!(rules.get("duplicate-export-alias").unwrap(), "off");
+    assert_eq!(rules.get("unlisted-binary").unwrap(), "error");
 }
 
 #[test]
@@ -94,15 +103,15 @@ fn non_object_config_gets_no_rules() {
 #[test]
 fn note_lists_the_error_rules_that_default_to_warn() {
     let config = serde_json::json!({"rules": {
-        "unused-files": "error",
-        "unused-dev-dependencies": "error",
-        "unlisted-binaries": "warn",
-        "duplicate-export-aliases": "error",
+        "unused-file": "error",
+        "unused-dev-dependency": "error",
+        "unlisted-binary": "warn",
+        "duplicate-export-alias": "error",
     }});
 
     assert_eq!(
         error_rules_with_warn_default(&config),
-        ["unused-dev-dependencies", "duplicate-export-aliases"]
+        ["unused-dev-dependency", "duplicate-export-alias"]
     );
     assert!(error_rules_with_warn_default(&serde_json::json!({})).is_empty());
 }

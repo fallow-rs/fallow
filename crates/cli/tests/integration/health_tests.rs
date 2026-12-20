@@ -6,7 +6,7 @@
 
 use crate::common::{
     canonical_report_without_gate_outcomes, fixture_path, git, parse_json, redact_all, run_fallow,
-    run_fallow_combined, run_fallow_in_root, run_fallow_raw, run_fallow_raw_with_env,
+    run_fallow_in_root, run_fallow_raw, run_fallow_raw_with_env,
 };
 use std::fmt::Write as _;
 use std::path::Path;
@@ -39,7 +39,7 @@ fn module_scope_cyclomatic_population_explains_aggregate_without_function_findin
         vec!["--format", "json", "--quiet"],
     ] {
         let output = run_fallow_in_root("health", dir.path(), &args);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         assert_eq!(json["summary"]["functions_analyzed"], 1);
         assert_eq!(json["vital_signs"]["avg_cyclomatic"], 16.0);
         assert_eq!(json["vital_signs"]["p90_cyclomatic"], 31);
@@ -93,7 +93,7 @@ fn module_scope_cyclomatic_population_explains_aggregate_without_function_findin
             .contains("Module-scope max cyclomatic (aggregate only) | 31")
     );
     let explained = run_fallow_in_root("health", dir.path(), &["--format", "json", "--explain"]);
-    let explained = parse_json(&explained);
+    let explained = crate::common::parse_analysis(&explained);
     assert!(
         explained["_meta"]["metrics"]["cyclomatic_population.count"]["description"]
             .as_str()
@@ -175,7 +175,7 @@ fn module_only_and_grouped_cyclomatic_populations_keep_separate_denominators() {
 }
 
 #[test]
-fn health_min_score_zero_exits_zero_with_findings() {
+fn health_min_score_zero_still_fails_with_findings() {
     let plain = run_fallow("health", "complexity-project", &["--quiet"]);
     assert_eq!(plain.code, 1, "plain health should still fail on findings");
 
@@ -185,8 +185,8 @@ fn health_min_score_zero_exits_zero_with_findings() {
         &["--min-score", "0", "--quiet"],
     );
     assert_eq!(
-        gated.code, 0,
-        "--min-score 0 must exit 0. stderr: {}",
+        gated.code, 1,
+        "--min-score 0 must still fail on blocking findings. stderr: {}",
         gated.stderr
     );
 }
@@ -206,18 +206,16 @@ fn health_min_score_below_threshold_fails() {
 }
 
 #[test]
-fn health_min_score_demotes_rendered_findings_with_informational_note() {
+fn health_min_score_does_not_demote_rendered_findings() {
     let output = run_fallow(
         "health",
         "complexity-project",
         &["--complexity", "--min-score", "0"],
     );
-    assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+    assert_eq!(output.code, 1, "stderr: {}", output.stderr);
     assert!(
-        output
-            .stderr
-            .contains("Findings above are informational: --min-score gates on the score"),
-        "expected informational note in stderr, got: {}",
+        !output.stderr.contains("Findings above are informational"),
+        "unexpected informational note in stderr: {}",
         output.stderr
     );
 }
@@ -237,7 +235,7 @@ fn health_report_only_never_fails() {
 }
 
 #[test]
-fn health_report_only_rejects_gate_flags() {
+fn health_report_only_keeps_the_score_verdict() {
     let output = run_fallow(
         "health",
         "complexity-project",
@@ -250,18 +248,9 @@ fn health_report_only_rejects_gate_flags() {
             "--quiet",
         ],
     );
-    assert_eq!(
-        output.code, 2,
-        "--report-only with --min-score should be rejected. stderr: {}",
-        output.stderr
-    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
     let json = parse_json(&output);
-    assert_eq!(json["error"], serde_json::json!(true));
-    let message = json["message"].as_str().expect("message should be present");
-    assert!(
-        message.contains("--report-only cannot be combined with"),
-        "unexpected error message: {message}"
-    );
+    assert_eq!(json["gate_outcomes"]["health-min-score"]["enforced"], false);
 }
 
 #[test]
@@ -517,7 +506,7 @@ fn crap_suppression_report(root: &Path, measured: bool) -> serde_json::Value {
     }
     let output = run_fallow_in_root("health", root, &args);
     assert!(matches!(output.code, 0 | 1), "{}", output.stderr);
-    parse_json(&output)
+    crate::common::parse_analysis(&output)
 }
 
 #[test]
@@ -870,7 +859,7 @@ fn health_summary_exposes_max_unit_size_threshold() {
 #[test]
 fn health_complexity_breakdown_gates_and_reconstructs_contributions() {
     // Without the flag, no `contributions` key is emitted on any finding.
-    let without = parse_json(&run_fallow(
+    let without = crate::common::parse_analysis(&run_fallow(
         "health",
         "complexity-project",
         &[
@@ -896,7 +885,7 @@ fn health_complexity_breakdown_gates_and_reconstructs_contributions() {
 
     // With the flag, each finding carries a breakdown that reconstructs the
     // aggregate metrics exactly (sum of weights, +1 for cyclomatic).
-    let with = parse_json(&run_fallow(
+    let with = crate::common::parse_analysis(&run_fallow(
         "health",
         "complexity-project",
         &[
@@ -974,7 +963,7 @@ fn health_svelte_await_then_shorthand_counts_both_states() {
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let template = json["findings"]
         .as_array()
         .and_then(|findings| {
@@ -1004,7 +993,7 @@ fn health_svelte_await_then_shorthand_counts_both_states() {
         .expect("standalone Svelte template suppress action");
     assert_eq!(
         suppress["comment"],
-        "<!-- fallow-ignore-next-line complexity -->"
+        "<!-- fallow-ignore-next-line high-cyclomatic-complexity -->"
     );
     assert_eq!(suppress["placement"], "above-template-anchor-line");
 
@@ -1028,7 +1017,7 @@ fn health_svelte_await_then_shorthand_counts_both_states() {
         ],
     );
     assert_eq!(suppressed.code, 0, "stderr: {}", suppressed.stderr);
-    let suppressed_json = parse_json(&suppressed);
+    let suppressed_json = crate::common::parse_analysis(&suppressed);
     assert!(
         suppressed_json["findings"]
             .as_array()
@@ -1057,7 +1046,7 @@ fn health_reports_angular_template_complexity() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let template = findings
         .iter()
@@ -1084,7 +1073,7 @@ fn health_reports_angular_template_complexity() {
         .unwrap_or_else(|| panic!("expected HTML suppress action, got: {actions:#?}"));
     assert_eq!(
         suppress["comment"],
-        "<!-- fallow-ignore-file complexity -->"
+        "<!-- fallow-ignore-file high-cyclomatic-complexity -->"
     );
 }
 
@@ -1106,7 +1095,7 @@ fn health_emits_component_rollup_for_angular_component() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
 
     let class_fn = findings
@@ -1266,7 +1255,7 @@ fn health_angular_template_carries_no_crap_dimension() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let template = findings
         .iter()
@@ -1344,7 +1333,7 @@ fn health_reports_angular_inline_template_complexity() {
             "--quiet",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let template = findings
         .iter()
@@ -1434,7 +1423,7 @@ fn health_inline_template_complexity_can_be_suppressed() {
         output.code, 0,
         "suppressed inline template should not fail health"
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array();
     assert!(
         findings.is_none_or(|arr| arr.iter().all(|f| f["name"] != "<template>")),
@@ -1473,7 +1462,7 @@ fn health_html_template_complexity_can_be_suppressed() {
         ],
     );
     assert_eq!(output.code, 0, "suppressed template should not fail health");
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json["findings"].as_array().is_none_or(Vec::is_empty),
         "suppressed template should not emit findings: {json:#?}"
@@ -1596,7 +1585,7 @@ fn rotted_health_baseline_project(count: usize, remaining: usize) -> tempfile::T
         ],
     );
     assert_eq!(
-        parse_json(&saved)["findings"]
+        crate::common::parse_analysis(&saved)["findings"]
             .as_array()
             .map_or(0, Vec::len),
         count,
@@ -1737,7 +1726,7 @@ fn production_narrowed_health_baseline_project() -> tempfile::TempDir {
         ],
     );
     assert_eq!(
-        parse_json(&saved)["findings"]
+        crate::common::parse_analysis(&saved)["findings"]
             .as_array()
             .map_or(0, Vec::len),
         4,
@@ -1747,13 +1736,8 @@ fn production_narrowed_health_baseline_project() -> tempfile::TempDir {
     dir
 }
 
-/// Production mode drops test, story and dev files before analysis, so a
-/// whole-project baseline matches less of the run for a reason that is not
-/// rot. `dead-code` and `dupes` already stand down there; health must too, or
-/// the flag fails an unchanged project and advises a re-save that would delete
-/// every entry production mode never looked at.
 #[test]
-fn health_stale_baseline_gate_says_why_it_stood_down_in_production_mode() {
+fn health_rejects_a_whole_project_baseline_in_production_mode() {
     let project = production_narrowed_health_baseline_project();
     let full = run_health_baseline_human(project.path(), &["--fail-on-stale-baseline"]);
     assert_eq!(
@@ -1767,23 +1751,13 @@ fn health_stale_baseline_gate_says_why_it_stood_down_in_production_mode() {
         project.path(),
         &["--production", "--fail-on-stale-baseline"],
     );
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "a production run cannot judge a whole-project baseline: {}",
-        redact_all(&output.stderr, project.path())
-    );
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output
             .stderr
-            .contains("--fail-on-stale-baseline did not run"),
-        "the run must name the reason the gate stood down: {}",
-        redact_all(&output.stderr, project.path())
-    );
-    assert_eq!(
-        output.code,
-        0,
-        "an unchanged project must not fail its own gate: {}",
-        redact_all(&output.stderr, project.path())
+            .contains("incompatible baseline settings (production)"),
+        "{}",
+        output.stderr
     );
 }
 
@@ -1825,17 +1799,15 @@ fn health_stale_baseline_gate_leaves_json_output_unchanged() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the health envelope but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     assert_eq!(
-        parse_json(&without)["summary"]["baseline_staleness"],
-        parse_json(&with)["summary"]["baseline_staleness"],
+        parse_json(&without)["baseline_staleness"],
+        parse_json(&with)["baseline_staleness"],
         "the staleness object stays flag-independent"
     );
 }
 
-/// A hotspot that replaces another hotspot in the same file and category is
-/// invisible to the count baseline but reported in identity mode (#2010).
 #[test]
 fn health_identity_baseline_reports_replacement_hotspot() {
     let dir = hotspot_project("firstHotspot");
@@ -1860,32 +1832,15 @@ fn health_identity_baseline_reports_replacement_hotspot() {
         &hotspot_source("replacementHotspot"),
     );
 
-    let count_mode = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--baseline",
-            baseline_path.to_str().unwrap(),
-            "--fail-on-issues",
-        ],
-    );
-    assert_eq!(
-        count_mode.code,
-        0,
-        "count mode keeps the per-file allowance: {}",
-        redact_all(&count_mode.stdout, dir.path())
-    );
-
     let identity_mode = run_health_with_baseline(
         dir.path(),
         &[
             "--baseline",
             baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
-    let json = parse_json(&identity_mode);
+    let json = crate::common::parse_analysis(&identity_mode);
     let findings = json["findings"].as_array().expect("findings array");
     assert_eq!(
         findings.len(),
@@ -1896,240 +1851,44 @@ fn health_identity_baseline_reports_replacement_hotspot() {
     assert_eq!(identity_mode.code, 1, "identity mode should fail the gate");
 }
 
-/// The mode chosen at save time decides which buckets land on disk: an identity
-/// save writes count and identity buckets, a count save writes count buckets
-/// only (#2010).
 #[test]
-fn health_baseline_save_mode_controls_written_buckets() {
+fn health_requires_identity_buckets_and_refuses_a_count_downgrade() {
     let dir = hotspot_project("firstHotspot");
-    let count_path = dir.path().join("count-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &["--save-baseline", count_path.to_str().unwrap()],
-    );
-    let count_baseline: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&count_path).unwrap()).unwrap();
+    let path = dir.path().join("health.json");
+    let name = path.to_str().unwrap();
+    run_health_with_baseline(dir.path(), &["--save-baseline", name]);
+    let saved = std::fs::read(&path).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let health = &file["health"];
+    assert!(health.get("finding_counts").is_none());
     assert!(
-        !count_baseline["finding_counts"]
+        !health["identity_finding_counts"]
             .as_object()
-            .expect("count baseline should carry count buckets")
-            .is_empty(),
-        "count save should record count buckets: {count_baseline:#?}"
+            .unwrap()
+            .is_empty()
     );
+    for flag in ["--save-baseline", "--baseline"] {
+        let output =
+            run_health_with_baseline(dir.path(), &[flag, name, "--baseline-mode", "count"]);
+        assert_eq!(output.code, 2, "{}", output.stdout);
+        assert!(
+            output.stdout.contains("fallow migrate"),
+            "{}",
+            output.stdout
+        );
+        assert_eq!(saved, std::fs::read(&path).unwrap());
+    }
+    std::fs::write(
+        &path,
+        r#"{"finding_counts":{"src/index.ts":{"complexity_high":{"count":1}}}}"#,
+    )
+    .unwrap();
+    let output = run_health_with_baseline(dir.path(), &["--baseline", name]);
+    assert_eq!(output.code, 2);
     assert!(
-        count_baseline.get("identity_finding_counts").is_none(),
-        "count save must not record identity buckets: {count_baseline:#?}"
-    );
-
-    let identity_path = dir.path().join("identity-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            identity_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let identity_baseline: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&identity_path).unwrap()).unwrap();
-    assert!(
-        !identity_baseline["finding_counts"]
-            .as_object()
-            .expect("identity baseline should also carry count buckets")
-            .is_empty(),
-        "identity save should stay readable in count mode: {identity_baseline:#?}"
-    );
-    assert!(
-        !identity_baseline["identity_finding_counts"]
-            .as_object()
-            .expect("identity baseline should carry identity buckets")
-            .is_empty(),
-        "identity save should record identity buckets: {identity_baseline:#?}"
-    );
-}
-
-/// A file another command saved carries no identity buckets either. Without the
-/// recognition check, `--baseline-mode identity` rejects it and asks for a re-save
-/// in identity mode, which is the wrong remedy. Its own baseline without those
-/// buckets still exits 2, because there the remedy is right.
-#[test]
-fn identity_mode_names_another_commands_baseline_instead_of_the_missing_buckets() {
-    let dir = hotspot_project("firstHotspot");
-    // A real count-mode health baseline with a rewritten `kind`, which is the
-    // shape the exception exists for. The file carries count buckets, so the
-    // missing-identities rule holds on it, and `kind` names another command. A
-    // baseline from a later release arrives the same way.
-    let own_count_mode = dir.path().join("own-count-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &["--save-baseline", own_count_mode.to_str().unwrap()],
-    );
-    let foreign = dir.path().join("foreign-kind-baseline.json");
-    let mut body: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&own_count_mode).unwrap()).unwrap();
-    assert!(
-        !body["finding_counts"]
-            .as_object()
-            .expect("a count-mode save records count buckets")
-            .is_empty(),
-        "the fixture has to carry count buckets, or the identity rule never applies: {body}"
-    );
-    body["kind"] = serde_json::Value::String("dupes".to_owned());
-    write_file(&foreign, &serde_json::to_string(&body).unwrap());
-
-    let output = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--baseline",
-            foreign.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let rendered = redact_all(&format!("{}\n{}", output.stdout, output.stderr), dir.path());
-    // Exit 1 is the default findings gate on a baseline that suppressed nothing.
-    // Exit 2 would be the identity rejection, which is what must not happen.
-    assert_ne!(
-        output.code, 2,
-        "a file this command never wrote is reported, not fatal: {rendered}"
-    );
-    let envelope = parse_json(&output);
-    assert_eq!(
-        envelope["summary"]["baseline_staleness"]["unrecognised_format"],
-        serde_json::Value::Bool(true),
-        "{envelope}"
-    );
-    assert!(
-        !rendered.contains("carries no finding identities"),
-        "the identity advice is the wrong remedy for another command's file: {rendered}"
-    );
-    assert!(
-        output
-            .stderr
-            .contains("`fallow dupes` saved the baseline at"),
-        "the note names the command that wrote it: {}",
-        output.stderr
-    );
-
-    let rejected = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--baseline",
-            own_count_mode.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let rejected_text = redact_all(
-        &format!("{}\n{}", rejected.stdout, rejected.stderr),
-        dir.path(),
-    );
-    assert_eq!(
-        rejected.code, 2,
-        "its own baseline without identities still cannot be compared: {rejected_text}"
-    );
-    assert!(
-        rejected_text.contains("carries no finding identities"),
-        "and there the re-save advice is the right remedy: {rejected_text}"
-    );
-}
-
-/// A defaulted count save must not clobber a baseline that carries identity
-/// buckets: forgetting `--baseline-mode identity` on a re-save would silently
-/// drop them and only fail later, in CI, on the next identity comparison
-/// (#2062).
-#[test]
-fn health_count_save_refuses_to_overwrite_identity_baseline() {
-    let dir = hotspot_project("firstHotspot");
-    let baseline_path = dir.path().join("health-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    let saved_bytes = std::fs::read_to_string(&baseline_path).unwrap();
-
-    let refused = run_health_with_baseline(
-        dir.path(),
-        &["--save-baseline", baseline_path.to_str().unwrap()],
-    );
-    let rendered = redact_all(
-        &format!("{}\n{}", refused.stdout, refused.stderr),
-        dir.path(),
-    );
-    assert_eq!(refused.code, 2, "defaulted count save should refuse");
-    assert!(
-        rendered.contains("refusing to overwrite health baseline"),
-        "error should name the refusal: {rendered}"
-    );
-    assert!(
-        rendered.contains("--baseline-mode count"),
-        "error should document the explicit downgrade override: {rendered}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&baseline_path).unwrap(),
-        saved_bytes,
-        "a refused save must leave the identity baseline untouched"
-    );
-
-    let identity_resave = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-    assert_ne!(
-        identity_resave.code,
-        2,
-        "an identity re-save over an identity baseline stays allowed: {}",
-        redact_all(&identity_resave.stderr, dir.path())
-    );
-}
-
-/// Passing `--baseline-mode count` explicitly expresses intent to downgrade,
-/// so the overwrite guard steps aside (#2062).
-#[test]
-fn health_explicit_count_save_downgrades_identity_baseline() {
-    let dir = hotspot_project("firstHotspot");
-    let baseline_path = dir.path().join("health-baseline.json");
-    run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "identity",
-        ],
-    );
-
-    let downgraded = run_health_with_baseline(
-        dir.path(),
-        &[
-            "--save-baseline",
-            baseline_path.to_str().unwrap(),
-            "--baseline-mode",
-            "count",
-        ],
-    );
-    assert_ne!(
-        downgraded.code,
-        2,
-        "explicit count mode should overwrite: {}",
-        redact_all(&downgraded.stderr, dir.path())
-    );
-    let baseline: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&baseline_path).unwrap()).unwrap();
-    assert!(
-        baseline.get("identity_finding_counts").is_none(),
-        "explicit count save should drop identity buckets: {baseline:#?}"
+        output.stdout.contains("fallow migrate"),
+        "{}",
+        output.stdout
     );
 }
 
@@ -2163,7 +1922,7 @@ fn health_identity_baseline_survives_line_shifts() {
             baseline_path.to_str().unwrap(),
             "--baseline-mode",
             "identity",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(
@@ -2183,7 +1942,7 @@ fn health_exits_1_when_threshold_exceeded() {
             "--max-cyclomatic",
             "3",
             "--complexity",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -2240,7 +1999,7 @@ fn health_exits_1_when_crap_threshold_exceeded() {
             "--max-crap",
             "1",
             "--complexity",
-            "--fail-on-issues",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -2250,7 +2009,7 @@ fn health_exits_1_when_crap_threshold_exceeded() {
         output.code, 1,
         "health should exit 1 when any function has CRAP >= 1"
     );
-    let json: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     assert!(
         !findings.is_empty(),
@@ -2611,12 +2370,12 @@ export function beta(items: number[]): string {
     );
     let combined = redact_all(&format!("{}\n{}", load.stdout, load.stderr), dir.path());
     assert_eq!(
-        load.code, 1,
+        load.code, 0,
         "baseline load should still report the overflowing findings: {combined}"
     );
     assert!(
-        combined.contains("alpha") && combined.contains("beta"),
-        "expected overflow run to still report both functions: {combined}"
+        !combined.contains("alpha") && combined.contains("beta"),
+        "only the new function must be reported: {combined}"
     );
     assert!(
         !combined.contains("Warning: health baseline has"),
@@ -2702,11 +2461,11 @@ fn health_complexity_reports_vue_sfc_functions() {
         ],
     );
     assert_eq!(
-        output.code, 1,
+        output.code, 0,
         "health should report Vue SFC complexity findings"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"]
         .as_array()
         .expect("health --complexity should include findings");
@@ -2732,7 +2491,7 @@ fn health_coverage_gaps_flag_reports_runtime_gaps() {
         "health --coverage-gaps defaults to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json
         .get("coverage_gaps")
         .expect("health --coverage-gaps should include coverage_gaps");
@@ -2800,7 +2559,7 @@ fn health_coverage_gaps_exclude_vitest_replacement_targets() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -2906,7 +2665,7 @@ fn health_coverage_gaps_keep_top_level_runtime_statements_on_cold_and_warm_runs(
     ] {
         let output = run_fallow_in_root("health", dir.path(), &args);
         assert_eq!(output.code, 0, "{}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         let coverage = &json["coverage_gaps"];
         let mut files: Vec<_> = coverage["files"]
             .as_array()
@@ -2989,7 +2748,7 @@ fn health_coverage_gaps_type_only_re_exports_are_stable_on_a_warm_cache() {
             "coverage gaps default to warn: {}",
             output.stderr
         );
-        assert_type_only_re_export_gaps(&parse_json(output)["coverage_gaps"]);
+        assert_type_only_re_export_gaps(&crate::common::parse_analysis(output)["coverage_gaps"]);
     }
 }
 
@@ -3084,7 +2843,7 @@ fn health_coverage_gaps_type_only_test_reach_is_stable_on_a_warm_cache() {
             "coverage gaps default to warn: {}",
             output.stderr
         );
-        assert_type_only_test_reach_gaps(&parse_json(output)["coverage_gaps"]);
+        assert_type_only_test_reach_gaps(&crate::common::parse_analysis(output)["coverage_gaps"]);
     }
 }
 
@@ -3103,12 +2862,12 @@ fn health_crap_estimation_ignores_type_only_test_references() {
         ],
     );
     assert_eq!(
-        output.code, 1,
+        output.code, 0,
         "the low CRAP threshold should surface findings: {}",
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let crap_for = |path: &str, name: &str| {
         findings
@@ -3168,7 +2927,7 @@ fn health_coverage_gaps_keep_do_mock_targets_covered() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -3222,7 +2981,7 @@ fn health_vitest_unmock_restores_coverage_and_crap_credit() {
         coverage_output.stderr
     );
 
-    let coverage_json = parse_json(&coverage_output);
+    let coverage_json = crate::common::parse_analysis(&coverage_output);
     let coverage = coverage_json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -3258,11 +3017,11 @@ fn health_vitest_unmock_restores_coverage_and_crap_credit() {
         ],
     );
     assert_eq!(
-        crap_output.code, 1,
+        crap_output.code, 0,
         "the low CRAP threshold should surface covered findings: {}",
         crap_output.stderr
     );
-    let crap_json = parse_json(&crap_output);
+    let crap_json = crate::common::parse_analysis(&crap_output);
     let findings = crap_json["findings"].as_array().expect("findings array");
     for (path, name) in [
         ("src/dependency.ts", "renderDependency"),
@@ -3305,7 +3064,7 @@ fn health_coverage_gaps_keep_targets_reached_by_an_unmasked_test_root() {
         output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("coverage_gaps should be an object");
@@ -3401,7 +3160,7 @@ fn health_coverage_gaps_production_excludes_dead_test_helpers() {
         "runtime coverage gaps default to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("runtime coverage_gaps should be an object");
@@ -3452,7 +3211,7 @@ export function viaSetup(): string {
         &["--coverage-gaps", "--format", "json", "--quiet"],
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json
         .get("coverage_gaps")
         .expect("coverage_gaps should be present");
@@ -3581,7 +3340,7 @@ export const shared = sharedGap();
         "workspace-scoped health --coverage-gaps defaults to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("workspace-scoped coverage_gaps should be an object");
@@ -3626,7 +3385,7 @@ fn health_workspace_scopes_vital_signs_and_health_score() {
     );
     write_file(
         &root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":10,"minLines":3}}"#,
+        r#"{"duplication":{"minTokens":10,"minLines":3}}"#,
     );
     write_file(
         &root.join("packages/app/package.json"),
@@ -3783,7 +3542,7 @@ fn health_group_by_package_emits_per_workspace_envelope() {
     );
     write_file(
         &root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":10,"minLines":3}}"#,
+        r#"{"duplication":{"minTokens":10,"minLines":3}}"#,
     );
     write_file(
         &root.join("packages/alpha/package.json"),
@@ -4120,7 +3879,7 @@ fn health_coverage_gaps_changed_since_scopes_results() {
         "changed-since coverage gaps defaults to warn severity (exit 0)"
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let coverage = json["coverage_gaps"]
         .as_object()
         .expect("changed-since coverage_gaps should be an object");
@@ -4208,33 +3967,6 @@ fn count_occurrences(haystack: &str, needle: &str) -> usize {
     count
 }
 
-/// Regression test for issue #557: `fallow --score` (bare combined mode) must
-/// render the health score in human output, and must render it EXACTLY ONCE.
-/// The "exactly once" assertion matters because the Complexity section's own
-/// `print_health_human` call also renders the score, so an extra render in
-/// the orientation header would show the line twice.
-#[test]
-fn combined_score_renders_health_score_exactly_once() {
-    let output = run_fallow_combined("complexity-project", &["--score"]);
-    assert!(
-        output.code == 0 || output.code == 1,
-        "combined --score should not crash: stdout={}\nstderr={}",
-        output.stdout,
-        output.stderr
-    );
-    let count = count_occurrences(&output.stderr, "Health score:");
-    assert_eq!(
-        count, 1,
-        "combined --score must render the Health score line exactly once \
-         (no duplicate from the downstream Complexity section), got {count}:\n{}",
-        output.stderr
-    );
-}
-
-/// Standalone `fallow health --score` must keep rendering the score inline:
-/// it has no upstream orientation header to absorb the responsibility. Pins
-/// the second half of the `skip_score_and_trend` contract (combined skips,
-/// standalone does not).
 #[test]
 fn standalone_health_score_still_renders_inline() {
     let output = run_fallow("health", "complexity-project", &["--score"]);
@@ -4635,7 +4367,7 @@ fn health_css_flag_surfaces_css_analytics() {
         root,
         &["--max-crap", "10000", "--format", "json", "--quiet"],
     );
-    let plain_json = parse_json(&plain);
+    let plain_json = crate::common::parse_analysis(&plain);
     assert!(
         plain_json.get("css_analytics").is_none(),
         "css_analytics must be absent without --css: {}",
@@ -4655,7 +4387,7 @@ fn health_css_flag_surfaces_css_analytics() {
             "--quiet",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let css = json
         .get("css_analytics")
         .expect("css_analytics present with --css");
@@ -5713,7 +5445,7 @@ fn health_css_important_reset_findings_are_verify_first() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let findings = json["styling_findings"]
         .as_array()
         .expect("styling findings");
@@ -5764,7 +5496,7 @@ fn health_css_third_party_important_overrides_are_verify_first() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let findings = json["styling_findings"]
         .as_array()
         .expect("styling findings");
@@ -5811,7 +5543,7 @@ fn health_css_keeps_tokenless_raw_values_out_of_styling_findings() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     assert!(
         json["css_analytics"]["raw_style_values"]
             .as_array()
@@ -6379,7 +6111,7 @@ w-[13px] hover:bg-[#abc] w-[13px]">x</div>;"#,
             root,
             &["--css", "--format", "json", "--quiet", "--no-cache"],
         );
-        let json = parse_json(&out);
+        let json = crate::common::parse_analysis(&out);
         let css = &json["css_analytics"];
         let mut values: Vec<_> = css["tailwind_arbitrary_values"]
             .as_array()
@@ -6444,7 +6176,7 @@ fn health_css_emits_selector_and_dead_surface_styling_findings() {
             "--quiet",
         ],
     );
-    let json = parse_json(&out);
+    let json = crate::common::parse_analysis(&out);
     let findings = json["styling_findings"]
         .as_array()
         .expect("styling findings array");
@@ -6532,12 +6264,12 @@ fn health_css_flags_unused_at_rules() {
         .expect("layer entry");
     assert_eq!(layer["name"], "utilities");
 
-    let unused_layer_findings: Vec<&str> = json["styling_findings"]
+    let unused_layer_findings: Vec<&str> = json["findings"]
         .as_array()
-        .expect("styling_findings array")
+        .expect("findings array")
         .iter()
-        .filter(|f| f["code"] == "css-dead-surface" && f["sub_kind"] == "unused-layer")
-        .filter_map(|f| f["value"].as_str())
+        .filter(|f| f["rule"] == "css-dead-surface" && f["details"]["sub_kind"] == "unused-layer")
+        .filter_map(|f| f["details"]["value"].as_str())
         .collect();
     assert_eq!(unused_layer_findings, vec!["utilities"]);
 }
@@ -6837,12 +6569,12 @@ const SFC_COMPLEXITY_ARGS: [&str; 10] = [
 ];
 
 fn run_sfc_health(root: &Path) -> serde_json::Value {
-    parse_json(&run_fallow_in_root("health", root, &SFC_COMPLEXITY_ARGS))
+    crate::common::parse_analysis(&run_fallow_in_root("health", root, &SFC_COMPLEXITY_ARGS))
 }
 
 #[test]
 fn health_sfc_template_findings_recommend_a_markup_suppression_comment() {
-    let json = parse_json(&run_fallow(
+    let json = crate::common::parse_analysis(&run_fallow(
         "health",
         "issue-2163-sfc-template-complexity",
         &SFC_COMPLEXITY_ARGS,
@@ -6856,7 +6588,7 @@ fn health_sfc_template_findings_recommend_a_markup_suppression_comment() {
             .unwrap_or_else(|| panic!("suppress-line action for {file}: {actions:#?}"));
         assert_eq!(
             suppress["comment"].as_str(),
-            Some("<!-- fallow-ignore-next-line complexity -->"),
+            Some("<!-- fallow-ignore-next-line high-cyclomatic-complexity -->"),
             "{file} must get a markup comment, not the `//` form: {actions:#?}"
         );
         assert_eq!(
@@ -6920,7 +6652,7 @@ fn issue_2163_override_config(max_crap: Option<&str>) -> String {
     )
 }
 
-fn write_issue_2163_fixture(root: &Path, config: &str) {
+fn write_finding_2163_fixture(root: &Path, config: &str) {
     super::common::copy_fixture_tree(&fixture_path("issue-2163-sfc-template-complexity"), root);
     std::fs::remove_file(root.join("src/Panel.vue")).expect("drop vue sibling");
     std::fs::remove_file(root.join("src/Board.astro")).expect("drop astro sibling");
@@ -6939,9 +6671,9 @@ fn write_issue_2163_fixture(root: &Path, config: &str) {
 #[test]
 fn health_override_raising_complexity_ceilings_clears_a_template_finding() {
     let dir = tempdir().expect("create temp dir");
-    write_issue_2163_fixture(dir.path(), &issue_2163_override_config(None));
+    write_finding_2163_fixture(dir.path(), &issue_2163_override_config(None));
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--format", "json", "--quiet"],
@@ -7000,9 +6732,9 @@ fn health_override_raising_complexity_ceilings_clears_a_template_finding() {
 #[test]
 fn health_max_crap_on_a_template_reports_a_removable_row() {
     let dir = tempdir().expect("create temp dir");
-    write_issue_2163_fixture(dir.path(), &issue_2163_override_config(Some("40")));
+    write_finding_2163_fixture(dir.path(), &issue_2163_override_config(Some("40")));
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--format", "json", "--quiet"],
@@ -7100,10 +6832,11 @@ fn health_override_outstanding_survives_a_diff_filter() {
     );
 
     let args = ["--complexity", "--format", "json", "--quiet"];
-    let full = parse_json(&run_fallow_in_root("health", dir.path(), &args));
+    let full = crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &args));
     let mut diff_args = args.to_vec();
     diff_args.extend_from_slice(&["--diff-file", diff_path.to_str().expect("utf8 path")]);
-    let scoped = parse_json(&run_fallow_in_root("health", dir.path(), &diff_args));
+    let scoped =
+        crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &diff_args));
 
     let scoped_paths: Vec<&str> = scoped["findings"]
         .as_array()
@@ -7164,7 +6897,7 @@ fn health_no_match_row_names_the_dimension_the_entry_configures() {
         complex_threshold_override_source(),
     );
 
-    let json = parse_json(&run_fallow_in_root(
+    let json = crate::common::parse_analysis(&run_fallow_in_root(
         "health",
         dir.path(),
         &["--complexity", "--format", "json", "--quiet"],
@@ -7194,7 +6927,7 @@ fn health_no_match_row_names_the_dimension_the_entry_configures() {
 #[test]
 fn health_compact_output_names_the_breaching_dimension() {
     let dir = tempdir().expect("create temp dir");
-    write_issue_2163_fixture(
+    write_finding_2163_fixture(
         dir.path(),
         r#"{
   "health": {
@@ -7214,8 +6947,8 @@ fn health_compact_output_names_the_breaching_dimension() {
     let row = output
         .stdout
         .lines()
-        .find(|line| line.starts_with("high-complexity:"))
-        .unwrap_or_else(|| panic!("a high-complexity compact row: {}", output.stdout));
+        .find(|line| line.starts_with("high-cognitive-complexity:"))
+        .unwrap_or_else(|| panic!("a high-cognitive-complexity compact row: {}", output.stdout));
     assert!(
         row.contains(",exceeded=cognitive"),
         "compact must carry the dimension: {row}"
@@ -7384,12 +7117,12 @@ fn finding_for<'a>(
     })
 }
 
-/// The issue's three-variant shape, with a byte-identical row body: the
+/// The finding's three-variant shape, with a byte-identical row body: the
 /// snippet variant's units equal the file split's units, and the monolithic
 /// variant pays the nesting surcharge the snippet extraction removes.
 #[test]
 fn health_svelte_snippet_units_match_the_file_split() {
-    let json = parse_json(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
+    let json = crate::common::parse_analysis(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
 
     let snippet = finding_for(&json, "Snip.svelte", "<snippet:rowBody>")
         .unwrap_or_else(|| panic!("a <snippet:rowBody> finding: {json:#?}"));
@@ -7445,7 +7178,8 @@ fn health_svelte_snippet_suppression_hits_only_the_snippet() {
     let dir = tempdir().expect("create temp dir");
     super::common::copy_fixture_tree(&fixture_path(SNIPPET_FIXTURE), dir.path());
 
-    let before = parse_json(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
+    let before =
+        crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
     let snippet = finding_for(&before, "Snip.svelte", "<snippet:rowBody>")
         .unwrap_or_else(|| panic!("a snippet finding: {before:#?}"));
     let suppress = snippet["actions"]
@@ -7456,7 +7190,7 @@ fn health_svelte_snippet_suppression_hits_only_the_snippet() {
         .unwrap_or_else(|| panic!("a suppress-line action: {snippet:#?}"));
     assert_eq!(
         suppress["comment"].as_str(),
-        Some("<!-- fallow-ignore-next-line complexity -->"),
+        Some("<!-- fallow-ignore-next-line high-cyclomatic-complexity -->"),
         "a // comment is rendered text in Svelte markup: {suppress:#?}"
     );
     assert_eq!(
@@ -7471,7 +7205,8 @@ fn health_svelte_snippet_suppression_hits_only_the_snippet() {
         anchor,
         "<!-- fallow-ignore-next-line complexity -->",
     );
-    let after = parse_json(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
+    let after =
+        crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &SNIPPET_ARGS));
     assert!(
         finding_for(&after, "Snip.svelte", "<snippet:rowBody>").is_none(),
         "the recommended comment must suppress the snippet unit: {after:#?}"
@@ -7527,7 +7262,7 @@ fn health_svelte_snippet_human_output_names_the_unit() {
         human.stdout
     );
 
-    let json = parse_json(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
+    let json = crate::common::parse_analysis(&run_fallow("health", SNIPPET_FIXTURE, &SNIPPET_ARGS));
     let mono = finding_for(&json, "Mono.svelte", "<template>")
         .unwrap_or_else(|| panic!("the monolithic template finding: {json:#?}"));
     let refactor = mono["actions"]
@@ -7566,7 +7301,7 @@ fn health_owned_sections_survive_file_score_selection_and_top() {
         args.extend_from_slice(sections);
         let output = run_fallow_in_root("health", &root, &args);
         assert_eq!(output.code, 0, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let full = run(&["--coverage-gaps", "--file-scores"]);
     assert!(
@@ -7612,7 +7347,12 @@ fn health_owned_sections_survive_file_score_selection_and_top() {
     let score_only = run(&["--score"]);
     assert!(score_only.get("file_scores").is_none());
     assert!(score_only.get("coverage_gaps").is_none());
-    assert!(score_only.get("prop_drilling_chains").is_none());
+    assert!(
+        score_only["prop_drilling_chains"]
+            .as_array()
+            .expect("chains")
+            .is_empty()
+    );
 }
 
 /// Base `off` with an override that enables `prop-drilling` for one source
@@ -7638,7 +7378,7 @@ fn health_prop_drilling_respects_source_override_with_base_off() {
             &["--format", "json", "--quiet", "--no-cache"],
         );
         assert_eq!(output.code, 0, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let sources = |report: &serde_json::Value| -> Vec<String> {
         report["prop_drilling_chains"]
@@ -7678,7 +7418,7 @@ fn health_prop_drilling_respects_source_override_with_base_off() {
     assert_eq!(detector["status"], "active", "{detector:#?}");
 }
 
-// --- `summary.baseline_staleness` gains the gate verdict (issue #2673) ----
+// --- `baseline_staleness` gains the gate verdict (issue #2673) ----
 //
 // Health has published the counts since 3.12.0 but never the verdict, so a
 // CI integration still could not tell a rotting baseline from a healthy one
@@ -7697,7 +7437,7 @@ fn health_baseline_staleness_carries_the_gate_verdict() {
             "identity",
         ],
     );
-    let staleness = parse_json(&output)["summary"]["baseline_staleness"].clone();
+    let staleness = parse_json(&output)["baseline_staleness"].clone();
     assert_eq!(staleness["baseline_entries"], 5);
     assert_eq!(staleness["matched_entries"], 4);
     assert_eq!(staleness["stale_entries"], 1);
@@ -7741,7 +7481,7 @@ fn the_grouped_health_envelope_carries_baseline_staleness() {
             "directory",
         ],
     );
-    let staleness = parse_json(&output)["summary"]["baseline_staleness"].clone();
+    let staleness = parse_json(&output)["baseline_staleness"].clone();
     assert_eq!(staleness["baseline_entries"], 5);
     assert_eq!(staleness["gate_trips"], true);
     assert!(staleness["moved_entries"].is_number());
@@ -7840,7 +7580,7 @@ fn health_reads_raw_v8_coverage_and_sums_dumps() {
                 "--quiet",
             ],
         );
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let pct = |json: &serde_json::Value, name: &str| {
         json["findings"]
@@ -7988,7 +7728,7 @@ fn test_runner_directories_and_default_patterns_credit_imported_code() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["findings"].as_array().expect("findings array");
     let tier_of = |name: &str| -> String {
         findings
@@ -8018,14 +7758,14 @@ fn test_runner_directories_do_not_make_non_test_files_entry_points() {
         "dead-code",
         "test-runner-directory-entries",
         &[
-            "--unused-files",
+            "--only-rules=unused-file",
             "--format",
             "json",
             "--quiet",
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut unused: Vec<&str> = json["unused_files"]
         .as_array()
         .expect("unused_files array")
@@ -8069,7 +7809,7 @@ fn health_coverage_gaps_skip_type_only_namespace_exports() {
             "--no-cache",
         ],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let export_names: Vec<&str> = json["coverage_gaps"]["exports"]
         .as_array()
         .expect("coverage_gaps.exports should be an array")

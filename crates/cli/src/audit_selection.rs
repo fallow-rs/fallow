@@ -2,28 +2,36 @@
 
 use crate::check::ArchitectureSelection;
 
-/// The sub-analyses one audit runs, resolved from `--only`, `--skip` and the
-/// `audit.deadCode` / `audit.health` / `audit.dupes` config keys.
+fallow_types::flag_set! {
+    /// Flags for [`AuditAnalysisSelection`].
+    pub struct AuditAnalysisSelectionFlags {
+        DEAD_CODE,
+        HEALTH,
+        DUPLICATION,
+        /// `duplication.enabled` is false, whatever the flags select.
+        DUPLICATION_OFF_IN_CONFIG,
+    }
+}
+
+/// The sub-analyses one audit runs, resolved from `--only-analyses`, `--skip-analyses` and the
+/// `audit.deadCode` / `audit.health` / `audit.duplication` config keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuditAnalysisSelection {
-    pub dead_code: bool,
-    pub health: bool,
-    pub dupes: bool,
-    /// Which dead-code findings stay in the report (`--only architecture`,
-    /// `--skip architecture`).
+    pub(crate) flags: AuditAnalysisSelectionFlags,
+    /// Which dead-code findings stay in the report (`--only-analyses architecture`,
+    /// `--skip-analyses architecture`).
     pub architecture: ArchitectureSelection,
-    /// `duplicates.enabled` is false, whatever the flags select.
-    pub duplicates_off_in_config: bool,
 }
 
 impl AuditAnalysisSelection {
     /// Every sub-analysis with every dead-code finding: the default.
     pub const ALL: Self = Self {
-        dead_code: true,
-        health: true,
-        dupes: true,
+        flags: fallow_types::flag_set!(AuditAnalysisSelectionFlags {
+            DEAD_CODE: true,
+            HEALTH: true,
+            DUPLICATION: true,
+        }),
         architecture: ArchitectureSelection::All,
-        duplicates_off_in_config: false,
     };
 
     /// The cache-key label of the architecture selection.
@@ -37,8 +45,10 @@ impl AuditAnalysisSelection {
 
     /// Whether the dead-code and health sub-analyses run with every dead-code
     /// finding. The duplication sub-analysis can run or not.
-    pub const fn is_full_without_dupes(self) -> bool {
-        self.dead_code && self.health && matches!(self.architecture, ArchitectureSelection::All)
+    pub const fn is_full_without_duplication(self) -> bool {
+        self.flags.contains(AuditAnalysisSelectionFlags::DEAD_CODE)
+            && self.flags.contains(AuditAnalysisSelectionFlags::HEALTH)
+            && matches!(self.architecture, ArchitectureSelection::All)
     }
 
     /// Whether a run with this selection writes an Impact record. The audit
@@ -46,11 +56,17 @@ impl AuditAnalysisSelection {
     ///
     /// A skipped analysis reports no findings, which Impact would credit as
     /// resolved. So only a full selection writes a record. Duplication that
-    /// `duplicates.enabled: false` turned off for the project is no skip of
+    /// `duplication.enabled: false` turned off for the project is no skip of
     /// one run: the other findings still need a history. A record whose run
     /// did not execute duplication credits no clone group as resolved and
     /// keeps the clone groups that an earlier run stored.
     pub const fn records_impact(self) -> bool {
-        self.is_full_without_dupes() && (self.dupes || self.duplicates_off_in_config)
+        self.is_full_without_duplication()
+            && (self
+                .flags
+                .contains(AuditAnalysisSelectionFlags::DUPLICATION)
+                || self
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::DUPLICATION_OFF_IN_CONFIG))
     }
 }

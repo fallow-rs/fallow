@@ -90,16 +90,19 @@ impl Plugin for DumiPlugin {
         result
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
         let mut result = PluginResult::default();
-        for import in config_parser::extract_imports(source, config_path) {
+        for import in ast.imports() {
             if let Some(package) = config_parser::config_string_package_name(&import) {
                 result.referenced_dependencies.push(package);
             }
         }
-        for (find, replacement) in
-            config_parser::extract_config_path_aliases(source, config_path, &["alias"])
-        {
+        for (find, replacement) in ast.path_aliases(&["alias"]) {
             if let Some(normalized) =
                 config_parser::normalize_config_path(&replacement, config_path, root)
             {
@@ -107,7 +110,7 @@ impl Plugin for DumiPlugin {
             }
         }
         for key in ["plugins", "presets"] {
-            for value in config_parser::extract_config_shallow_strings(source, config_path, key) {
+            for value in ast.shallow_strings(key) {
                 if let Some(package) = config_parser::config_string_package_name(&value) {
                     result.referenced_dependencies.push(package);
                 } else if let Some(path) =
@@ -286,7 +289,7 @@ mod tests {
                 presets: ["@org/dumi-preset/sub"],
             });
         "#;
-        let result = DumiPlugin.resolve_config(
+        let result = DumiPlugin.resolve_fixture(
             Path::new("/project/.dumirc.ts"),
             source,
             Path::new("/project"),

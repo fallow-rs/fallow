@@ -12,7 +12,7 @@ const GIVE_UP: Duration = Duration::from_secs(60);
 const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
 
 /// The fake CLI writes this JSON and exits.
-const FAKE_OUTPUT: &str = r#"{"kind":"fake","ok":true}"#;
+const FAKE_OUTPUT: &str = r#"{"protocol_version":1,"kind":"fake","ok":true}"#;
 
 struct Client {
     read: BufReader<ReadHalf<tokio::io::DuplexStream>>,
@@ -24,12 +24,13 @@ impl Client {
     fn start(binary: &std::path::Path) -> Self {
         let server = FallowMcp {
             binary: binary.to_string_lossy().into_owned(),
-            cargo_fallow: "cargo-fallow".to_string(),
-            tool_router: FallowMcp::tool_router(),
+            cargo_fallow: binary.to_string_lossy().into_owned(),
+            tool_router: FallowMcp::public_router(),
             confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
             tasks: crate::tasks::TaskStore::new(),
             code_mode_worker: None,
             roots: crate::root_scope::RootGuard::with_allow_any(true),
+            scope: crate::scope::ServerScope::all(),
         };
         let (client, server_io) = tokio::io::duplex(64 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);
@@ -137,12 +138,18 @@ fn request_meta(tasks: bool) -> serde_json::Value {
 
 fn write_script(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
     let binary = dir.join("fake-fallow");
-    fallow_api::stub_executable::write_stub_executable(&binary, &format!("#!/bin/sh\n{body}\n"));
+    fallow_engine::stub_executable::write_stub_executable(&binary, &format!("#!/bin/sh\n{body}\n"));
     binary
 }
 
-fn call_params() -> serde_json::Value {
-    serde_json::json!({ "name": "find_similar_code", "arguments": {} })
+fn call_params(root: &std::path::Path) -> serde_json::Value {
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"example","main":"index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("index.ts"), "export const a = 1;").unwrap();
+    serde_json::json!({ "name": "analyze", "arguments": {"kind":"dead-code","type_aware":true,"root":root} })
 }
 
 #[tokio::test]
@@ -151,7 +158,9 @@ async fn a_task_tool_returns_a_task_and_tasks_get_returns_the_result() {
     let binary = write_script(temp.path(), &format!("echo '{FAKE_OUTPUT}'"));
     let mut client = Client::start(&binary);
 
-    let created = client.request(1, "tools/call", call_params(), true).await;
+    let created = client
+        .request(1, "tools/call", call_params(temp.path()), true)
+        .await;
     let task = &created["result"];
     assert_eq!(task["resultType"], "task", "{created}");
     assert_eq!(task["status"], "working", "{created}");
@@ -178,7 +187,7 @@ async fn a_task_tool_returns_a_task_and_tasks_get_returns_the_result() {
     let text = result["result"]["content"][0]["text"]
         .as_str()
         .expect("the task result has the tool text");
-    assert!(text.contains(r#""kind":"fake""#), "{settled}");
+    assert!(text.contains(r#""kind":"dead-code""#), "{settled}");
 }
 
 #[tokio::test]
@@ -187,14 +196,16 @@ async fn a_request_without_the_extension_keeps_the_synchronous_result() {
     let binary = write_script(temp.path(), &format!("echo '{FAKE_OUTPUT}'"));
     let mut client = Client::start(&binary);
 
-    let response = client.request(1, "tools/call", call_params(), false).await;
+    let response = client
+        .request(1, "tools/call", call_params(temp.path()), false)
+        .await;
     let result = &response["result"];
     assert_ne!(result["resultType"], "task", "{response}");
     assert!(result.get("taskId").is_none(), "{response}");
     let text = result["content"][0]["text"]
         .as_str()
         .expect("a synchronous tool result");
-    assert!(text.contains(r#""kind":"fake""#), "{response}");
+    assert!(text.contains(r#""kind":"dead-code""#), "{response}");
 }
 
 #[tokio::test]
@@ -229,7 +240,7 @@ async fn the_capabilities_of_initialize_alone_keep_the_synchronous_result() {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": call_params()
+            "params": call_params(temp.path())
         }))
         .await;
     let response = loop {
@@ -285,7 +296,7 @@ async fn a_tool_that_is_not_a_task_tool_answers_synchronously_for_a_task_client(
         .request(
             1,
             "tools/call",
-            serde_json::json!({ "name": "list_suppressions", "arguments": {} }),
+            serde_json::json!({ "name": "project", "arguments": {"kind":"suppressions"} }),
             true,
         )
         .await;
@@ -303,7 +314,8 @@ async fn tasks_cancel_kills_the_subprocess_and_the_task_settles_as_cancelled() {
     );
     let mut client = Client::start(&binary);
 
-    let created = client.request(1, "tools/call", call_params(), true).await;
+    std::fs::write(temp.path().join("Cargo.toml"), "[workspace]").unwrap();
+    let created = client.request(1, "tools/call",serde_json::json!({"name":"mutation","arguments":{"kind":"plan","all":true,"root":temp.path()}}), true).await;
     let task_id = created["result"]["taskId"]
         .as_str()
         .expect("a task id")

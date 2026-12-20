@@ -158,7 +158,7 @@ run_single_project() {
     # Run fallow
     echo "    Running fallow..." >&2
     local fallow_exit=0
-    timeout_cmd "${TIMEOUT}" "${FALLOW_BIN}" check --format json --root "${dir}" \
+    timeout_cmd "${TIMEOUT}" "${FALLOW_BIN}" dead-code --format json --root "${dir}" \
         > "${fallow_out}" 2>/dev/null || fallow_exit=$?
 
     if [[ ${fallow_exit} -eq 124 ]]; then

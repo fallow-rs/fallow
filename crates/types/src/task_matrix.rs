@@ -1,7 +1,7 @@
 //! Single source of truth for the agent-discoverability task-to-command matrix
 //! (R2/R3). One const slice drives every render surface: the `fallow schema`
 //! manifest (`task_matrix`), the `init --agents` AGENTS.md template, the
-//! `hooks install --target agent` managed block, the root `--help` cheat
+//! `setup hooks install --target agent` managed block, the root `--help` cheat
 //! sheet, and the `fallow://task-matrix` MCP resource. The
 //! `scripts/generate-agent-docs.mjs` generator renders the same table into
 //! SKILL.md from the schema-serialized form, so the Markdown surfaces stay
@@ -89,11 +89,11 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "read a diff before approving it",
-        command: "fallow review --base <ref> --brief",
+        command: "fallow audit --base <ref> --brief",
         note: Some(
             "orientation, never gates: deterministic and always exit 0, unlike the audit row",
         ),
-        probe: &["review", "--base", "main", "--brief"],
+        probe: &["audit", "--base", "main", "--brief"],
     },
     TaskRow {
         task: "prioritize refactoring",
@@ -115,11 +115,11 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "run only the tests a change affects",
-        command: "fallow list --affected-tests --base <ref>",
+        command: "fallow project info --affected-tests --base <ref>",
         note: Some(
             "Advisory: stdout lists every test file when the diff needs a full run. Keep the full suite in CI.",
         ),
-        probe: &["list", "--affected-tests", "--base", "main"],
+        probe: &["project", "info", "--affected-tests", "--base", "main"],
     },
     TaskRow {
         task: "improve or check the tests of a change",
@@ -131,9 +131,9 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "consolidate duplication",
-        command: "fallow dupes --trace dup:<fingerprint>",
+        command: "fallow duplication --trace dup:<fingerprint>",
         note: None,
-        probe: &["dupes", "--trace", "dup:abc123"],
+        probe: &["duplication", "--trace", "dup:abc123"],
     },
     TaskRow {
         task: "find feature flags",
@@ -161,7 +161,7 @@ pub const TASK_MATRIX: &[TaskRow] = &[
     },
     TaskRow {
         task: "understand a finding",
-        command: "fallow explain <issue-type>",
+        command: "fallow explain <rule>",
         note: None,
         probe: &["explain", "unused-export"],
     },
@@ -191,15 +191,8 @@ impl TaskRow {
 
 /// Mutating command tokens the matrix must never reference (R1 read-only
 /// principle). Shared with the CLI schema exclusion test.
-pub const MUTATING_COMMANDS: &[&str] = &[
-    "agent",
-    "fix",
-    "init",
-    "hooks",
-    "migrate",
-    "setup-hooks",
-    "watch",
-];
+pub const MUTATING_COMMANDS: &[&str] =
+    &["agent", "fix", "init", "hooks", "migrate", "cache", "watch"];
 
 #[cfg(test)]
 mod tests {

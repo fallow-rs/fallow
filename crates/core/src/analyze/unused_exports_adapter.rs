@@ -111,8 +111,8 @@ fn star_re_exports(graph: &ModuleGraph, module_idx: usize, target: FileId) -> bo
     graph.modules().get(module_idx).is_some_and(|module| {
         module.re_exports.iter().any(|edge| {
             edge.source_file == target
-                && edge.imported_name == "*"
-                && edge.exported_name == "*"
+                && edge.imports_star()
+                && edge.exports_star()
                 && !edge.span.is_empty()
         })
     })

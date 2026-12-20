@@ -16,8 +16,40 @@ exact (Clopper-Pearson) interval of each project at the Bonferroni level
 describes the rule on code in general, so even a rule whose findings were all
 reviewed keeps a range. When a project has findings but no real or noise
 verdict, the summary shows `n/a` and names the project. A high precision means that a user can act on a finding
-without a second look. The ledger does not measure recall: a rule that reports
-nothing has no row.
+without a second look. The ledger does not measure recall. If a rule reports
+no findings, its precision is unknown.
+
+## Default security categories
+
+To report a category by default without source evidence, `fallow security`
+requires a weighted precision estimate of at least 90%. The test in
+[`scripts/rule-precision.test.mjs`](../scripts/rule-precision.test.mjs)
+checks the estimate for the command without flags. Each project with
+findings needs at least one `real` or `noise` verdict.
+
+For [#6673](https://github.com/fallow-rs/fallow/issues/6673), the v4 run
+used `security --candidates` so the default filter could not hide
+`server-only-import`. All eight pinned projects reported zero matches.
+The same run reproduced the 242 `client-server-leak` findings on Dub.
+The ledger records the eight counts and one review of the empty sample.
+There were no verdicts, so the summary shows `n/a`. Without an estimate,
+`server-only-import` stays opt-in. Use `--candidates` or list
+`server-only-import` in `security.candidates`.
+
+## Default errors
+
+A rule can default to `error` only if its weighted precision is at least 80%
+before rounding and its sample has at least 30 real or noise verdicts.
+Each project with findings must have at least one such verdict. The test
+`default_errors_meet_the_precision_floor` checks the default command without
+flags. It checks the conditional error for unused class members against the
+separate `dead-code --type-aware` row. A high score alone does not make a
+team convention an error.
+
+An explicit `unused-class-members` setting takes precedence over the
+type-aware default. To retain automatic promotion, omit the key. A serialized
+`RulesConfig` includes all default severities. Loading it as a project config
+makes the class member warning explicit.
 
 ## Corpus
 
@@ -57,7 +89,7 @@ takes the same default projects.
    samples only the enabled rules.
 
    The rule of a finding comes from its finding ID (`dc1:<rule>:...`).
-   `health` and `dupes` findings have no finding ID, so the script gives each
+   `health` and `duplication` findings have no finding ID, so the script gives each
    one an ID from its identifying fields: the fingerprint of a clone group,
    the path of an untested file, or the code, path, line and value of a
    styling finding. For each rule and project, the script takes up to 30
@@ -162,19 +194,19 @@ These `health` outputs have no row:
 - hotspots and refactoring targets: they rank files, and a rank is not true
   or false.
 
-`fallow dupes` clone groups and mirrored directories have rows, and so do the
+`fallow duplication` clone groups and mirrored directories have rows, and so do the
 `health` coverage gaps, shallow directories and styling findings. Each
 `fallow security` category has its own row, with `--command security`.
 
-These rules have no row, and the summary does not list them:
+The sampler skips rules with no findings. For example, `boundary-violation`,
+`boundary-call-violation`, `boundary-coverage` and `policy-violation` need a
+`boundaries` or `rulePacks` config. No corpus project has one. Most framework
+rules also report nothing on the framework projects.
 
-- `boundary-violation`, `boundary-call-violation`, `boundary-coverage` and
-  `policy-violation` report only against the `boundaries` or `rulePacks`
-  config of the project. No corpus project has one. With a preset, a
-  reference app that follows the preset gives no finding.
-- a rule that reports no finding on the corpus projects. The framework
-  projects (`"default": false`) give findings for some framework rules, but
-  most framework rules report nothing on them.
+The `server-only-import` row records an explicit check for default visibility.
+To repeat it, run `fallow security --candidates --format json --quiet --no-cache`
+with the local binary in each pinned checkout and count findings with
+`rule` equal to `server-only-import`.
 
 ## Freshness
 

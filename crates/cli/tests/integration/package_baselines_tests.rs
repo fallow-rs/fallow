@@ -19,10 +19,10 @@ fn package_baselines_keep_complete_cycles_touching_an_eligible_import() {
 
     let report = || {
         let output = run_fallow_in_root(
-            "dead-code",
+            "architecture",
             root,
             &[
-                "--package-cycles",
+                "--only-rules=cycles",
                 "--format",
                 "json",
                 "--quiet",
@@ -30,7 +30,7 @@ fn package_baselines_keep_complete_cycles_touching_an_eligible_import() {
             ],
         );
         assert_eq!(output.code, 0, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     assert_eq!(report()["package_cycles"], serde_json::json!([]));
 
@@ -68,7 +68,7 @@ fn write_config(root: &Path, web_ref: &str) {
 }
 
 fn unused_export_paths(root: &Path, args: &[&str]) -> Vec<String> {
-    let mut command = vec!["check", "--root", root.to_str().expect("root path")];
+    let mut command = vec!["dead-code", "--root", root.to_str().expect("root path")];
     command.extend_from_slice(args);
     command.extend_from_slice(&["--format", "json", "--quiet"]);
     let output = run_fallow_raw(&command);
@@ -77,7 +77,11 @@ fn unused_export_paths(root: &Path, args: &[&str]) -> Vec<String> {
         "check failed: {}",
         output.stderr
     );
-    parse_json(&output)["unused_exports"]
+    export_paths(&output)
+}
+
+fn export_paths(output: &CommandOutput) -> Vec<String> {
+    crate::common::parse_analysis(output)["unused_exports"]
         .as_array()
         .expect("unused exports")
         .iter()
@@ -159,7 +163,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
 
     let paths = unused_export_paths(root, &[]);
     let report = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().unwrap(),
         "--format",
@@ -194,7 +198,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     );
 
     let query_report = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().unwrap(),
         "--finding-id",
@@ -220,7 +224,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     write_config(root, "missing-ref");
     let global_paths = unused_export_paths(root, &["--changed-since", "HEAD"]);
     let global_report = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().unwrap(),
         "--changed-since",
@@ -249,14 +253,14 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     // unresolved `--changed-since` does: full scope, a warning, and a
     // `not-applied` request outcome.
     let stood_down = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().expect("root path"),
         "--format",
         "json",
         "--quiet",
     ]);
-    assert_eq!(stood_down.code, 1, "{}", stood_down.stderr);
+    assert_eq!(stood_down.code, 2, "{}", stood_down.stderr);
     assert!(
         stood_down
             .stderr
@@ -265,13 +269,14 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
         stood_down.stderr
     );
     let stood_down_json = parse_json(&stood_down);
+    assert_eq!(stood_down_json["exit_code"], stood_down.code);
     assert!(stood_down_json.get("package_baselines").is_none());
     let outcome = &stood_down_json["request_outcomes"]["package-baselines"];
     assert_eq!(outcome["status"], "not-applied");
     assert_eq!(outcome["affects"], "scope");
     assert_eq!(outcome["requested"], "workspaces.changedSince");
     assert_eq!(outcome["reason"], "git-failed");
-    let full_scope_paths = unused_export_paths(root, &[]);
+    let full_scope_paths = export_paths(&stood_down);
     for package in ["web", "legacy"] {
         assert!(
             full_scope_paths
@@ -284,7 +289,7 @@ fn package_baselines_scope_each_workspace_and_global_ref_overrides() {
     // A malformed ref is invalid input, as it is for `--changed-since`.
     write_config(root, "-malformed");
     let failed = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         root.to_str().expect("root path"),
         "--format",
@@ -361,7 +366,7 @@ fn audit_ignores_package_baselines_on_head_and_base() {
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["verdict"], "pass", "{json}");
     let exports = json["dead_code"]["unused_exports"]
         .as_array()
@@ -405,7 +410,7 @@ fn package_baselines_mark_the_report_change_scoped_for_the_stale_baseline_gate()
             "json",
         ],
     );
-    assert_eq!(global.code, 0, "control: {}", global.stderr);
+    assert_eq!(global.code, 2, "control: {}", global.stderr);
 
     let mapped = run_in(
         root,
@@ -419,11 +424,11 @@ fn package_baselines_mark_the_report_change_scoped_for_the_stale_baseline_gate()
         ],
     );
     assert_eq!(
-        mapped.code, 0,
+        mapped.code, 2,
         "stdout: {}\nstderr: {}",
         mapped.stdout, mapped.stderr
     );
-    let json = parse_json(&mapped);
+    let json = crate::common::parse_analysis(&mapped);
     assert_eq!(
         json["package_baselines"],
         serde_json::json!([
@@ -451,7 +456,7 @@ fn type_aware_leaks_follow_the_package_scope() {
         ),
         (
             ".fallowrc.json",
-            r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
+            r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
         ),
         (
             "packages/a/package.json",
@@ -477,7 +482,7 @@ fn type_aware_leaks_follow_the_package_scope() {
             "--root",
             root.to_str().expect("root path"),
             "--type-aware",
-            "--private-type-leaks",
+            "--only-rules=private-type-leak",
             "--format",
             "json",
             "--quiet",
@@ -486,18 +491,18 @@ fn type_aware_leaks_follow_the_package_scope() {
         args.extend_from_slice(extra);
         let output = run_fallow_raw_with_type_aware_sidecar(&args);
         assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
-        parse_json(&output)
+        crate::common::parse_analysis(&output)
     };
     let control = {
         fs::write(
             root.join(".fallowrc.json"),
-            r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"}}"#,
+            r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"}}"#,
         )
         .expect("config without map");
         let json = run(&[]);
         fs::write(
             root.join(".fallowrc.json"),
-            r#"{"publicPackages":["a"],"rules":{"private-type-leaks":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
+            r#"{"publicPackages":["a"],"rules":{"private-type-leak":"warn"},"workspaces":{"changedSince":{"packages/a":"HEAD"}}}"#,
         )
         .expect("restore package map");
         json
@@ -530,7 +535,7 @@ fn a_run_from_a_package_directory_stands_the_map_down() {
     let package = temp.path().join("packages/b");
     let output = run_in(&package, &["dead-code", "--format", "json"]);
     assert_eq!(
-        output.code, 1,
+        output.code, 2,
         "stdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
@@ -541,7 +546,7 @@ fn a_run_from_a_package_directory_stands_the_map_down() {
         "{}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["request_outcomes"]["package-baselines"]["reason"],
         "unknown-workspace"
@@ -591,7 +596,7 @@ fn a_baseline_saved_under_the_map_records_its_scope() {
         serde_json::from_str(&fs::read_to_string(baseline).expect("saved baseline"))
             .expect("baseline JSON");
     assert_eq!(
-        saved["scope_reasons"],
+        saved["dead_code"]["scope_reasons"],
         serde_json::json!(["package-baselines"])
     );
     let wider = run_in(
@@ -668,7 +673,7 @@ fn no_package_baselines_saves_and_gates_a_whole_project_baseline() {
         serde_json::from_str(&fs::read_to_string(baseline).expect("saved baseline"))
             .expect("baseline JSON");
     assert!(full_saved.get("scope_reasons").is_none(), "{full_saved}");
-    let full_json = parse_json(&full);
+    let full_json = crate::common::parse_analysis(&full);
     assert!(full_json.get("package_baselines").is_none());
     assert!(full_json.get("request_outcomes").is_none());
     let exports = full_json["unused_exports"]
@@ -726,11 +731,11 @@ fn package_baselines_env_false_turns_the_map_off() {
     );
     let root = temp.path().to_str().expect("root path");
     let args = ["dead-code", "--root", root, "--format", "json", "--quiet"];
-    let mapped = parse_json(&run_fallow_raw(&args));
+    let mapped = crate::common::parse_analysis(&run_fallow_raw(&args));
     assert_eq!(mapped["unused_exports"], serde_json::json!([]));
 
     let output = run_fallow_raw_with_env(&args, &[("FALLOW_PACKAGE_BASELINES", "false")]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(json.get("package_baselines").is_none(), "{json}");
     assert_eq!(
         json["unused_exports"].as_array().map(Vec::len),

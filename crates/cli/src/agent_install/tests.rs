@@ -1,16 +1,13 @@
+use crate::agent_install::CtxFlags;
 use std::path::Path;
 
 use super::*;
 
-fn ctx(root: &Path, mode: Mode) -> Ctx {
+pub(super) fn ctx(root: &Path, mode: Mode) -> Ctx {
     Ctx {
         root: root.to_path_buf(),
         home: None,
-        user: false,
-        dry_run: false,
-        force: false,
-        approve: false,
-        gitignore_claude: false,
+        flags: CtxFlags::empty(),
         strict: None,
         mode,
     }
@@ -27,18 +24,17 @@ fn nothing_detected_selects_no_harness() {
 fn detection_reads_project_home_and_session_signals() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".grok")).unwrap();
+    let detected = hosts::detect_with(dir.path(), None, |_| false);
+    assert_eq!(detected[0].harness, Harness::Grok);
     std::fs::create_dir_all(dir.path().join(".cursor")).unwrap();
     std::fs::create_dir_all(home.path().join(".codex")).unwrap();
-    std::fs::create_dir_all(home.path().join(".grok")).unwrap();
     let found = hosts::detect_with(dir.path(), Some(home.path()), |key| key == "CLAUDECODE");
     let names: Vec<Harness> = found.iter().map(|d| d.harness).collect();
-    assert_eq!(
-        names,
-        vec![Harness::Claude, Harness::Codex, Harness::Cursor]
-    );
+    assert_eq!(names, vec![Harness::Claude, Harness::Codex, Harness::Grok]);
     assert_eq!(found[0].evidence, vec!["$CLAUDECODE".to_string()]);
     assert_eq!(found[1].evidence, vec!["~/.codex".to_string()]);
-    assert_eq!(found[2].evidence, [".cursor", "~/.grok"]);
+    assert_eq!(found[2].evidence, vec![".cursor", ".grok"]);
 }
 
 #[test]
@@ -105,14 +101,11 @@ fn managed_agents_block_states_the_gate_and_points_to_the_skill() {
 
 /// The managed block states the runtime-error behavior of the gates that the
 /// same install writes, and names the config file of the project (issue
-/// #6234). Grok Build (formerly Cursor) gets no gate, so `--strict` does not change its block.
+/// #6234). Harnesses without a gate do not change their block under `--strict`.
 #[test]
 fn managed_agents_block_follows_strict_mode_and_config_format() {
-    for (harness, gate) in [
-        (Harness::Claude, true),
-        (Harness::Codex, true),
-        (Harness::Cursor, false),
-    ] {
+    for harness in Harness::ALL {
+        let gate = matches!(harness, Harness::Claude | Harness::Codex | Harness::Grok);
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".fallowrc.json"), "{}\n").unwrap();
         let mut install = ctx(dir.path(), Mode::Install);
@@ -146,8 +139,7 @@ fn managed_agents_block_follows_strict_mode_and_config_format() {
 }
 
 /// Without `--strict` or `--no-strict`, the block keeps the strict mode of an
-/// installed gate, as the gate script does. A Grok Build install with `--strict`
-/// keeps a non-strict gate of another harness non-strict in the block.
+/// installed gate, as the gate script does.
 #[test]
 fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
     for strict in [true, false] {
@@ -162,15 +154,6 @@ fn managed_agents_block_keeps_strict_mode_of_installed_gate() {
         guide::install(&ctx(dir.path(), Mode::Install), &[Harness::Claude]);
         let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(agents.contains("runs in strict mode"), strict, "{agents}");
-
-        let mut cursor = ctx(dir.path(), Mode::Install);
-        cursor.strict = Some(true);
-        guide::install(&cursor, &[Harness::Cursor]);
-        let after = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
-        assert_eq!(
-            after, agents,
-            "a Grok Build install must not change the gate facts"
-        );
     }
 }
 
@@ -285,19 +268,282 @@ fn ship_skill(root: &Path, name: &str) {
 }
 
 #[test]
+fn grok_project_skills_round_trip_without_touching_other_skills() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut install = ctx(root, Mode::Install);
+    let grok = &[Harness::Grok];
+    install.flags.insert(CtxFlags::DRY_RUN);
+    let preview = skill::install(&install, grok);
+    assert_eq!(preview.len(), 2 * skill::RELEASED_SKILLS.len());
+    assert!(root.read_dir().unwrap().next().is_none());
+    install.flags = CtxFlags::empty();
+    let written = skill::install(&install, grok);
+    let again = skill::install(&install, grok);
+    for base in [".agents", ".grok"] {
+        for skill in skill::RELEASED_SKILLS {
+            let path = format!("{base}/skills/{}", skill.name);
+            assert_eq!(step_status(&preview, &path).status, StepStatus::Written);
+            assert_eq!(step_status(&written, &path).status, StepStatus::Written);
+            assert_eq!(step_status(&again, &path).status, StepStatus::Unchanged);
+            assert!(root.join(path).join("SKILL.md").is_file());
+        }
+        let other = root.join(base).join("skills/other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("SKILL.md"), "mine").unwrap();
+    }
+    skill::uninstall(&ctx(root, Mode::Uninstall), grok);
+    for base in [".agents", ".grok"] {
+        let skills = root.join(base).join("skills");
+        assert_eq!(skills.read_dir().unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(skills.join("other/SKILL.md")).unwrap(),
+            "mine"
+        );
+    }
+}
+
+#[test]
+fn grok_user_skills_only_use_agents() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut install = ctx(root.path(), Mode::Install);
+    install.flags.insert(CtxFlags::USER);
+    install.home = Some(home.path().to_owned());
+    let steps = skill::install(&install, &[Harness::Grok]);
+    assert_eq!(steps.len(), skill::RELEASED_SKILLS.len());
+    assert!(home.path().join(".agents/skills/fallow/SKILL.md").is_file());
+    assert!(!home.path().join(".grok").exists());
+    assert!(!root.path().join(".grok").exists());
+}
+
+#[test]
+fn shared_project_skills_survive_until_the_last_harness_leaves() {
+    for (first, last) in [
+        (Harness::Grok, Harness::Codex),
+        (Harness::Codex, Harness::Grok),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let install = ctx(root, Mode::Install);
+        skill::install(&install, &[last]);
+        skill::install(&install, &[first]);
+        let mut remove = ctx(root, Mode::Uninstall);
+        let shared = root.join(".agents/skills/fallow/SKILL.md");
+        let before = std::fs::read(&shared).unwrap();
+        remove.flags.insert(CtxFlags::DRY_RUN);
+        skill::uninstall(&remove, &[first]);
+        assert_eq!(std::fs::read(&shared).unwrap(), before);
+        assert!(root.join(".grok/skills/fallow/SKILL.md").is_file());
+        remove.flags = CtxFlags::empty();
+        skill::uninstall(&remove, &[first]);
+        assert_eq!(root.join(".grok/skills").exists(), last == Harness::Grok);
+        for skill in skill::RELEASED_SKILLS {
+            assert!(
+                root.join(".agents/skills")
+                    .join(skill.name)
+                    .join("SKILL.md")
+                    .is_file()
+            );
+        }
+        skill::uninstall(&remove, &[last]);
+        assert!(!root.join(".agents/skills").exists());
+        assert!(!root.join(".grok/skills").exists());
+    }
+}
+
+#[test]
+fn edited_skills_require_force_to_replace_or_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut install = ctx(root, Mode::Install);
+    let grok = &[Harness::Grok];
+    skill::install(&install, grok);
+    let path = ".grok/skills/fallow";
+    let file = root.join(path).join("SKILL.md");
+    let original = std::fs::read_to_string(&file).unwrap();
+    let edited = format!("{original}\nlocal edits");
+    std::fs::write(&file, &edited).unwrap();
+    for steps in [
+        skill::install(&install, grok),
+        skill::uninstall(&ctx(root, Mode::Uninstall), grok),
+    ] {
+        let row = step_status(&steps, path);
+        assert_eq!(row.status, StepStatus::Refused);
+        assert_eq!(row.reason, Some(Reason::UserEdited));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+    }
+    install.flags.insert(CtxFlags::FORCE);
+    skill::install(&install, grok);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+}
+
+#[test]
+fn skill_drift_ignores_crlf_and_detects_edits_in_every_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    skill::install(&ctx(root, Mode::Install), &[Harness::Claude, Harness::Grok]);
+    for host in [".agents", ".claude", ".grok"] {
+        let skill = root.join(host).join("skills/fallow");
+        let path = skill.join("SKILL.md");
+        let crlf = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace('\n', "\r\n");
+        std::fs::write(&path, &crlf).unwrap();
+        assert!(
+            matches!(
+                skill::inspect(&skill),
+                skill::SkillState::Managed {
+                    modified: false,
+                    ..
+                }
+            ),
+            "{host}"
+        );
+        std::fs::write(&path, format!("{crlf}edit")).unwrap();
+        assert!(
+            matches!(
+                skill::inspect(&skill),
+                skill::SkillState::Managed { modified: true, .. }
+            ),
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn user_skill_keeps_codex_and_unknown_owners() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut user = ctx(root.path(), Mode::Install);
+    user.home = Some(home.path().to_owned());
+    user.flags.insert(CtxFlags::USER);
+    skill::install(&user, &[Harness::Codex, Harness::Grok]);
+    let file = home.path().join(".agents/skills/fallow/SKILL.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("owners=codex,grok ", "owners=codex,grok,other "),
+    )
+    .unwrap();
+    user.mode = Mode::Uninstall;
+    skill::uninstall(&user, &[Harness::Grok]);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("owners=codex,other ")
+    );
+    assert!(
+        home.path()
+            .join(".agents/skills/fallow-setup/SKILL.md")
+            .is_file()
+    );
+    skill::uninstall(&user, &[Harness::Codex]);
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("owners=other ")
+    );
+    assert!(!home.path().join(".agents/skills/fallow-setup").exists());
+}
+
+#[test]
+fn uninstall_without_detected_harness_removes_shared_skills() {
+    let dir = tempfile::tempdir().unwrap();
+    skill::install(&ctx(dir.path(), Mode::Install), &[Harness::Codex]);
+    skill::uninstall(&ctx(dir.path(), Mode::Uninstall), &[]);
+    assert!(!dir.path().join(".agents/skills").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn claude_link_to_shared_skills_keeps_the_codex_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".agents/skills")).unwrap();
+    std::fs::create_dir(root.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", root.join(".claude/skills")).unwrap();
+    let install = ctx(root, Mode::Install);
+    let harnesses = &[Harness::Codex, Harness::Claude];
+    skill::install(&install, harnesses);
+    assert!(
+        skill::install(&install, harnesses)
+            .iter()
+            .all(|s| s.status == StepStatus::Unchanged)
+    );
+    skill::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Claude]);
+    assert!(root.join(".agents/skills/fallow/SKILL.md").is_file());
+    skill::install(&install, &[Harness::Claude]);
+    skill::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Codex]);
+    assert!(root.join(".claude/skills/fallow/SKILL.md").is_file());
+    skill::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Claude]);
+    assert!(!root.join(".agents/skills/fallow").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn grok_link_to_shared_skills_preserves_codex_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let install = ctx(root, Mode::Install);
+    skill::install(&install, &[Harness::Codex]);
+    std::fs::create_dir(root.join(".grok")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", root.join(".grok/skills")).unwrap();
+    skill::install(&install, &[Harness::Grok]);
+    skill::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Grok]);
+    assert!(root.join(".agents/skills/fallow/SKILL.md").is_file());
+}
+
+#[test]
+fn grok_preserves_codex_skills_with_a_legacy_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let install = ctx(root, Mode::Install);
+    mcp::install(
+        &install,
+        &[Harness::Codex],
+        Some(&npx_fallow_command()),
+        true,
+    );
+    let skill_dir = write_stale_agents_skill(root, "fallow");
+    skill::install(&install, &[Harness::Grok]);
+    skill::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Grok]);
+    assert!(skill_dir.join("SKILL.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn grok_skips_external_skills_link_on_install_and_uninstall() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".grok")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join(".grok/skills")).unwrap();
+    for steps in [
+        skill::install(&ctx(root.path(), Mode::Install), &[Harness::Grok]),
+        skill::uninstall(&ctx(root.path(), Mode::Uninstall), &[Harness::Grok]),
+    ] {
+        assert_eq!(
+            step_status(&steps, ".grok/skills/fallow").reason,
+            Some(Reason::SymlinkedPath)
+        );
+    }
+    assert!(outside.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn skill_writes_stub_when_node_modules_ships_the_skill() {
     let dir = tempfile::tempdir().unwrap();
     for released in skill::RELEASED_SKILLS {
         ship_skill(dir.path(), released.name);
     }
     let ctx = ctx(dir.path(), Mode::Install);
-    let steps = skill::install(&ctx, &[Harness::Claude, Harness::Cursor]);
-    assert_eq!(steps.len(), 2 * skill::RELEASED_SKILLS.len(), "{steps:?}");
+    let steps = skill::install(&ctx, &[Harness::Claude, Harness::Grok]);
+    assert_eq!(steps.len(), 3 * skill::RELEASED_SKILLS.len(), "{steps:?}");
     assert!(
         steps.iter().all(|s| s.status == StepStatus::Written),
         "{steps:?}"
     );
-    for base in [".agents", ".claude"] {
+    for base in [".agents", ".claude", ".grok"] {
         for name in ["fallow", "fallow-setup"] {
             let skill_dir = dir.path().join(base).join("skills").join(name);
             let text = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
@@ -315,7 +561,7 @@ fn skill_writes_stub_when_node_modules_ships_the_skill() {
         }
     }
 
-    let again = skill::install(&ctx, &[Harness::Claude, Harness::Cursor]);
+    let again = skill::install(&ctx, &[Harness::Claude, Harness::Grok]);
     assert!(
         again.iter().all(|s| s.status == StepStatus::Unchanged),
         "{again:?}"
@@ -325,7 +571,7 @@ fn skill_writes_stub_when_node_modules_ships_the_skill() {
         mode: Mode::Uninstall,
         ..ctx
     };
-    let removed = skill::uninstall(&uninstall, &[Harness::Claude, Harness::Cursor]);
+    let removed = skill::uninstall(&uninstall, &[Harness::Claude, Harness::Grok]);
     assert!(
         removed.iter().all(|s| s.status == StepStatus::Removed),
         "{removed:?}"
@@ -360,7 +606,9 @@ fn skill_embedded_copy_round_trips_when_available() {
             skill::inspect(&skill_dir),
             skill::SkillState::Managed {
                 flavor: skill::Flavor::Embedded,
-                version: env!("CARGO_PKG_VERSION").to_string()
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                owners: vec!["codex".to_owned()],
+                modified: false
             }
         );
     }
@@ -554,25 +802,21 @@ fn user_mcp_entries_use_an_absolute_launcher_outside_the_project() {
     let ctx = Ctx {
         root: project,
         home: Some(home.clone()),
-        user: true,
-        dry_run: false,
-        force: false,
-        approve: false,
-        gitignore_claude: false,
+        flags: CtxFlags::USER,
         strict: None,
         mode: Mode::Install,
     };
     let steps = mcp::install(
         &ctx,
-        &[Harness::Cursor, Harness::Claude],
+        &[Harness::Grok, Harness::Claude],
         Some(&command),
         false,
     );
 
-    let cursor: serde_json::Value =
+    let grok: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(home.join(".cursor/mcp.json")).unwrap())
             .unwrap();
-    assert_eq!(cursor["mcpServers"]["fallow"]["command"], launcher.as_str());
+    assert_eq!(grok["mcpServers"]["fallow"]["command"], launcher.as_str());
     let claude = steps
         .iter()
         .find(|step| step.harness == Some(Harness::Claude))
@@ -681,18 +925,18 @@ fn mcp_foreign_entry_is_refused_unless_forced_and_never_removed_silently() {
 #[test]
 fn mcp_uninstall_deletes_a_file_it_emptied_and_keeps_others() {
     let dir = tempfile::tempdir().unwrap();
-    let cursor = dir.path().join(".cursor").join("mcp.json");
+    let grok = dir.path().join(".cursor").join("mcp.json");
     let entry = serde_json::json!({"command": "fallow-mcp", "args": []});
     assert_eq!(
-        mcp::merge_json_server(&cursor, "mcpServers", Some(&entry), false, false).unwrap(),
+        mcp::merge_json_server(&grok, "mcpServers", Some(&entry), false, false).unwrap(),
         mcp::FileOutcome::Changed
     );
     assert_eq!(
-        mcp::merge_json_server(&cursor, "mcpServers", None, false, false).unwrap(),
+        mcp::merge_json_server(&grok, "mcpServers", None, false, false).unwrap(),
         mcp::FileOutcome::Deleted
     );
     assert!(!dir.path().join(".cursor").exists());
-    assert!(!mcp::mcp_json_has_non_fallow_servers(&cursor));
+    assert!(!mcp::mcp_json_has_non_fallow_servers(&grok));
 }
 
 #[test]
@@ -831,7 +1075,7 @@ fn codex_toml_merge_keeps_comments_and_other_tables() {
     assert!(text.contains("[mcp_servers.other]"));
 }
 
-fn npx_fallow_command() -> mcp::McpCommand {
+pub(super) fn npx_fallow_command() -> mcp::McpCommand {
     mcp::McpCommand {
         command: "npx".to_string(),
         args: vec!["--no".to_string(), "fallow-mcp".to_string()],
@@ -938,9 +1182,12 @@ fn json_merge_refuses_a_servers_value_that_is_not_an_object() {
 fn dry_run_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
-    let ctx = Ctx {
-        dry_run: true,
-        ..ctx(dir.path(), Mode::Install)
+    let ctx = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::DRY_RUN),
+            ..base
+        }
     };
     let mut steps = guide::install(&ctx, &[Harness::Claude]);
     steps.extend(skill::install(&ctx, &[Harness::Claude]));
@@ -993,7 +1240,7 @@ fn approval_is_opt_in_and_lands_in_local_settings() {
     assert!(!dir.path().join(".claude/settings.local.json").exists());
 
     let with = Ctx {
-        approve: true,
+        flags: without.flags.with(CtxFlags::APPROVE),
         ..without
     };
     let steps = mcp::install(&with, &[Harness::Claude], Some(&command), false);
@@ -1044,9 +1291,12 @@ fn approval_is_skipped_when_the_project_entry_is_not_fallow_managed() {
         args: Vec::new(),
         source: mcp::McpSource::Path,
     };
-    let approve = Ctx {
-        approve: true,
-        ..ctx(dir.path(), Mode::Install)
+    let approve = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::APPROVE),
+            ..base
+        }
     };
     let steps = mcp::install(&approve, &[Harness::Claude], Some(&command), false);
     assert_eq!(step_status(&steps, ".mcp.json").status, StepStatus::Refused);
@@ -1064,13 +1314,92 @@ fn approval_is_skipped_when_the_project_entry_is_not_fallow_managed() {
 }
 
 #[test]
-fn cursor_hooks_are_reported_unsupported() {
+fn grok_hooks_preserve_other_tools() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = ctx(dir.path(), Mode::Install);
-    let steps = hooks::install(&ctx, &[Harness::Cursor]);
-    assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].status, StepStatus::Skipped);
-    assert_eq!(steps[0].reason, Some(Reason::UnsupportedHarness));
+    let root = dir.path();
+    let path = root.join(".cursor/hooks.json");
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let original = serde_json::json!({
+        "version": 1,
+        "extra": 42,
+        "hooks": {
+            "stop": [{"command": "stop"}],
+            "beforeShellExecution": [{"command": "other/fallow-gate.sh"}]
+        }
+    });
+    std::fs::write(&path, original.to_string()).unwrap();
+    let install = ctx(root, Mode::Install);
+    for expected in [StepStatus::Written, StepStatus::Unchanged] {
+        let steps = hooks::install(&install, &[Harness::Grok]);
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.status == expected));
+    }
+    let read =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        read()["hooks"]["beforeShellExecution"][1]["command"],
+        ".cursor/hooks/fallow-gate.sh"
+    );
+    let status = || serde_json::to_value(crate::setup_hooks::build_hooks_status(root)).unwrap();
+    assert_eq!(status()["grok"]["installed"], true);
+    hooks::uninstall(&ctx(root, Mode::Uninstall), &[Harness::Grok]);
+    assert_eq!(read(), original);
+    assert_eq!(status()["grok"]["installed"], false);
+    assert!(!root.join(".cursor/hooks/fallow-gate.sh").exists());
+}
+
+#[test]
+fn grok_hooks_run_from_the_user_config_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // User installs follow dotfiles linked outside the home directory.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path(), home.path().join(".cursor")).unwrap();
+    let mut user = ctx(dir.path(), Mode::Install);
+    user.flags = user.flags.with(CtxFlags::USER);
+    user.home = Some(home.path().to_path_buf());
+    let steps = hooks::install(&user, &[Harness::Grok]);
+    assert_eq!(
+        step_status(&steps, "~/.cursor/hooks.json").status,
+        StepStatus::Written
+    );
+    let path = home.path().join(".cursor/hooks.json");
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(config["version"], 1);
+    assert_eq!(
+        config["hooks"]["beforeShellExecution"][0]["command"],
+        "./hooks/fallow-gate.sh"
+    );
+    assert!(crate::setup_hooks::grok_status(home.path(), true).installed);
+    assert!(!dir.path().join(".cursor").exists());
+    user.mode = Mode::Uninstall;
+    let removed = hooks::uninstall(&user, &[Harness::Grok]);
+    assert!(removed.iter().all(|row| row.status == StepStatus::Removed));
+    assert!(!crate::setup_hooks::grok_status(home.path(), true).installed);
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn grok_hooks_refuse_symlinked_targets() {
+    for target in ["hooks.json", "hooks/fallow-gate.sh"] {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let path = dir.path().join(".cursor").join(target);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &path).unwrap();
+        for mode in [Mode::Install, Mode::Uninstall] {
+            let context = ctx(dir.path(), mode);
+            let steps = match mode {
+                Mode::Install => hooks::install(&context, &[Harness::Grok]),
+                Mode::Uninstall => hooks::uninstall(&context, &[Harness::Grok]),
+            };
+            assert_eq!(steps[0].status, StepStatus::Skipped);
+            assert_eq!(steps[0].reason, Some(Reason::SymlinkedPath));
+            assert!(path.is_symlink());
+            assert_eq!(outside.as_file().metadata().unwrap().len(), 0);
+        }
+    }
 }
 
 fn step_status<'a>(steps: &'a [StepReport], path: &str) -> &'a StepReport {
@@ -1117,9 +1446,12 @@ fn codex_hooks_install_the_native_gate_next_to_the_routing_block() {
 #[test]
 fn codex_hooks_dry_run_reports_the_plan_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let dry = Ctx {
-        dry_run: true,
-        ..ctx(dir.path(), Mode::Install)
+    let dry = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::DRY_RUN),
+            ..base
+        }
     };
     let steps = hooks::install(&dry, &[Harness::Codex]);
     let json = serde_json::to_value(&steps).unwrap();
@@ -1144,10 +1476,13 @@ fn codex_hooks_dry_run_reports_the_plan_and_writes_nothing() {
 fn codex_hooks_under_user_scope_write_to_home_only() {
     let dir = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let user = Ctx {
-        home: Some(home.path().to_path_buf()),
-        user: true,
-        ..ctx(dir.path(), Mode::Install)
+    let user = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            home: Some(home.path().to_path_buf()),
+            flags: base.flags.with(CtxFlags::USER),
+            ..base
+        }
     };
     let steps = hooks::install(&user, &[Harness::Codex]);
     assert_eq!(
@@ -1203,7 +1538,7 @@ fn human_report_groups_scopes_and_summarizes_refusals() {
         root: "/work/app".to_string(),
         mode: Mode::Install,
         dry_run: true,
-        harnesses: vec![Harness::Claude],
+        harnesses: vec![Harness::Claude, Harness::Grok],
         detected: true,
         evidence: Vec::new(),
         steps: vec![
@@ -1230,16 +1565,16 @@ fn human_report_groups_scopes_and_summarizes_refusals() {
         ],
         next_actions: vec![NextAction {
             id: "recommend-config",
-            command: "fallow recommend --format json".to_string(),
+            command: "fallow setup recommend --format json".to_string(),
             reason: "No fallow config was found.".to_string(),
             mutating: false,
         }],
     };
     let text = render_human(&report);
     let expected = "\
-fallow agent install (dry run)
+fallow setup agent install (dry run)
   root: /work/app
-  harnesses: claude (detected)
+  harnesses: claude, grok (Grok Build, formerly Cursor) (detected)
 
 Shared with your team (commit these):
   AGENTS.md                                 would write    guide             scaffold with the fallow task map
@@ -1251,7 +1586,7 @@ Local to you:
 1 step refused (existing content is not fallow-managed; pass --force to replace it); every other step still ran. Exit code 2.
 
 Next:
-  fallow recommend --format json
+  fallow setup recommend --format json
     No fallow config was found.
 ";
     assert_eq!(text, expected);
@@ -1298,6 +1633,8 @@ fn assert_refreshed(skill_dir: &Path) {
         skill::SkillState::Managed {
             flavor: skill::Flavor::Stub,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            owners: vec![],
+            modified: false
         }
     );
 }
@@ -1325,11 +1662,16 @@ fn claude_install_refreshes_stale_managed_agents_skill_in_user_scope() {
     let home = tempfile::tempdir().unwrap();
     ship_skill(dir.path(), "fallow");
     let stale = write_stale_agents_skill(home.path(), "fallow");
-    let user = |dry_run: bool| Ctx {
-        home: Some(home.path().to_path_buf()),
-        user: true,
-        dry_run,
-        ..ctx(dir.path(), Mode::Install)
+    let user = |dry_run: bool| {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            home: Some(home.path().to_path_buf()),
+            flags: base
+                .flags
+                .with(CtxFlags::USER)
+                .with_value(CtxFlags::DRY_RUN, dry_run),
+            ..base
+        }
     };
     let planned = skill::install(&user(true), &[Harness::Claude]);
     assert_eq!(
@@ -1359,9 +1701,12 @@ fn claude_install_leaves_unmarked_agents_skill_alone() {
     std::fs::create_dir_all(&skill_dir).unwrap();
     let own = "---\nname: fallow\n---\nmaintainer skill\n";
     std::fs::write(skill_dir.join("SKILL.md"), own).unwrap();
-    let forced = Ctx {
-        force: true,
-        ..ctx(dir.path(), Mode::Install)
+    let forced = {
+        let base = ctx(dir.path(), Mode::Install);
+        Ctx {
+            flags: base.flags.with(CtxFlags::FORCE),
+            ..base
+        }
     };
     let steps = skill::install(&forced, &[Harness::Claude]);
     assert!(
@@ -1384,7 +1729,7 @@ fn mcp_entry_turns_server_skills_off_when_skills_are_on_disk() {
 
     mcp::install(
         &ctx,
-        &[Harness::Claude, Harness::Cursor],
+        &[Harness::Claude, Harness::Grok],
         Some(&command),
         true,
     );
@@ -1451,6 +1796,33 @@ fn codex_entry_turns_server_skills_off_and_stays_managed() {
         "the entry with the switch is fallow-managed"
     );
     assert!(!std::fs::read_to_string(&path).unwrap().contains("env"));
+}
+#[test]
+fn doctor_reports_an_old_managed_command_until_install_replaces_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("AGENTS.md");
+    let original = "# Local notes\n\n<!-- fallow:setup-hooks:start -->\nRun `fallow agent install`.\n<!-- fallow:setup-hooks:end -->\n";
+    std::fs::write(&path, original).unwrap();
+    let report = crate::doctor::collect_report(dir.path(), None, false);
+    let stale = report
+        .checks
+        .iter()
+        .find(|check| check.id == fallow_output::DoctorCheckId::CommandPath)
+        .unwrap();
+    assert!(stale.message.contains("fallow setup agent install"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    guide::install(&ctx(dir.path(), Mode::Install), &[Harness::Codex]);
+    let updated = std::fs::read_to_string(&path).unwrap();
+    assert!(updated.starts_with("# Local notes"));
+    assert!(updated.contains("`fallow setup agent install`"));
+    assert!(!updated.contains("`fallow agent install`"));
+    let report = crate::doctor::collect_report(dir.path(), None, false);
+    assert!(
+        !report
+            .checks
+            .iter()
+            .any(|check| check.id == fallow_output::DoctorCheckId::CommandPath)
+    );
 }
 
 #[test]
@@ -1625,7 +1997,7 @@ fn opencode_mcp_handles_v2_v1_migration_mixed_refusal_and_jsonc() {
     std::fs::remove_file(&path).unwrap();
     std::fs::write(dir.path().join("opencode.jsonc"), "// keep me\n{}\n").unwrap();
     let mut forced = ctx(dir.path(), Mode::Install);
-    forced.force = true;
+    forced.flags.insert(CtxFlags::FORCE);
     let steps = mcp::install(&forced, &[Harness::Opencode], Some(&command), true);
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].status, StepStatus::Skipped);
@@ -1665,7 +2037,7 @@ fn claude_and_copilot_deduplicate_shared_mcp_json_on_dry_run_and_install() {
     let dir = tempfile::tempdir().unwrap();
     let command = npx_fallow_command();
     let mut dry = ctx(dir.path(), Mode::Install);
-    dry.dry_run = true;
+    dry.flags.insert(CtxFlags::DRY_RUN);
     let dry_steps = mcp::install(
         &dry,
         &[Harness::Claude, Harness::Copilot],

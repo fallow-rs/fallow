@@ -4,15 +4,15 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `get_cloud_runtime_context` end to end, against a stubbed cloud.
+//! `coverage cloud-context` end to end, against a stubbed cloud.
 //!
 //! The tool is the only one in the runtime-coverage family whose evidence
 //! comes over the network, so the parts worth pinning are the ones a unit test
 //! on the argument builder cannot reach: that a `tools/call` with a key
 //! actually reaches the runtime-context endpoint and comes back as the same
 //! `runtime_coverage` block the local tools return, and that a server started
-//! without a key refuses the call with a typed body. Both run the built `fallow-mcp` binary over stdio with a
-//! throwaway HTTP server standing in for Fallow Cloud.
+//! without a key refuses the call with a typed body. Both use the stdio server with a signed coverage extension
+//! and a local HTTP server for Fallow Cloud.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -77,8 +77,8 @@ fn tools_list_advertises_the_cloud_tool_and_its_inputs() {
         .as_array()
         .expect("tools array")
         .iter()
-        .find(|tool| tool["name"] == "get_cloud_runtime_context")
-        .expect("get_cloud_runtime_context must be registered");
+        .find(|tool| tool["name"] == "coverage")
+        .expect("coverage must be registered");
 
     let properties = tool["inputSchema"]["properties"]
         .as_object()
@@ -102,6 +102,69 @@ fn tools_list_advertises_the_cloud_tool_and_its_inputs() {
         !properties.contains_key("api_key"),
         "the key is server environment, never a call argument: {properties:?}"
     );
+}
+
+#[test]
+fn cloud_context_production_precedence() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"web","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/covered.ts"),
+        include_str!("../../../../tests/fixtures/coverage-gaps/src/covered.ts"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { covered } from './covered'; covered();",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/caller.test.ts"),
+        "import { indirectlyCovered } from './covered'; indirectlyCovered();",
+    )
+    .unwrap();
+    for config in [false, true] {
+        std::fs::write(
+            root.join(".fallowrc.json"),
+            format!(r#"{{"production":{config}}}"#),
+        )
+        .unwrap();
+        for (production, variable) in [
+            (None, None),
+            (Some(true), None),
+            (Some(false), None),
+            (None, Some(!config)),
+            (Some(config), Some(!config)),
+        ] {
+            let (endpoint, _, handle) = serve_once(RUNTIME_CONTEXT_BODY);
+            let mut server = McpServer::start_with_production(Some(&endpoint), variable);
+            let mut args = serde_json::json!({"kind":"cloud-context","repo":"acme/web","root":root,"no_cache":true});
+            if let Some(value) = production {
+                args["production"] = value.into();
+            }
+            let result = server.call_tool("coverage", &args);
+            assert_ne!(result["isError"], true, "{result}");
+            handle.join().expect("stub server joins");
+            let payload = tool_payload(&result);
+            let finding = payload["runtime_coverage"]["findings"]
+                .as_array()
+                .expect("findings")
+                .iter()
+                .find(|f| f["function"] == "indirectlyCovered")
+                .expect("test-only function");
+            assert_eq!(
+                finding["evidence"]["test_only_reference"],
+                serde_json::json!(production.or(variable).unwrap_or(config).then_some(true)),
+                "{args} {payload}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -192,7 +255,7 @@ fn a_call_without_a_key_is_refused_with_a_typed_body() {
     let payload = tool_payload(&result);
     assert_eq!(payload["error"], true);
     assert_eq!(payload["exit_code"], 2);
-    assert_eq!(payload["code"], "cloud_api_key_missing");
+    assert_eq!(payload["code"], "cloud_api_key_missing", "{payload}");
     assert_eq!(payload["context"], "get_cloud_runtime_context.api_key");
     assert_eq!(
         payload["message"],
@@ -212,7 +275,7 @@ fn the_cloud_pull_names_the_agent_that_runs_the_server() {
     assert_ne!(result["isError"], true, "call must succeed: {result}");
     let request = request.lock().expect("request lock").to_lowercase();
     assert!(
-        request.contains("x-fallow-agent-source: cursor"),
+        request.contains("x-fallow-agent-source: grok_build"),
         "the read must carry the allowlisted agent source: {request}"
     );
 }
@@ -223,8 +286,8 @@ fn get_cloud_review_packet_posts_the_scope_and_returns_the_packet() {
     let (endpoint, request, handle) = serve_once(body);
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
-        "get_cloud_review_packet",
-        &serde_json::json!({
+        "coverage",
+        &serde_json::json!({"kind":"cloud-review-packet",
             "repo": "acme/web",
             "files": ["src/a.ts"],
             "functions": [{ "file": "src/b.ts", "name": "handler", "line": 3 }],
@@ -257,8 +320,8 @@ fn get_cloud_deployment_changes_reads_the_change_report() {
     let (endpoint, request, handle) = serve_once(body);
     let mut server = McpServer::start(Some(&endpoint));
     let result = server.call_tool(
-        "get_cloud_deployment_changes",
-        &serde_json::json!({ "repo": "acme/web", "sha": "abc1234", "base": "def5678" }),
+        "coverage",
+        &serde_json::json!({"kind":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234", "base": "def5678" }),
     );
     handle.join().expect("stub server joins");
     assert_ne!(result["isError"], true, "call must succeed: {result}");
@@ -302,19 +365,25 @@ fn the_scoped_cloud_tools_refuse_without_a_key() {
     let mut server = McpServer::start(None);
     for (tool, arguments) in [
         (
-            "get_cloud_review_packet",
-            serde_json::json!({ "repo": "acme/web", "files": ["src/a.ts"] }),
+            "coverage",
+            serde_json::json!({"kind":"cloud-review-packet",  "repo": "acme/web", "files": ["src/a.ts"] }),
         ),
         (
-            "get_cloud_deployment_changes",
-            serde_json::json!({ "repo": "acme/web", "sha": "abc1234" }),
+            "coverage",
+            serde_json::json!({"kind":"cloud-deployment-changes",  "repo": "acme/web", "sha": "abc1234" }),
         ),
     ] {
         let result = server.call_tool(tool, &arguments);
         assert_eq!(result["isError"], true, "{tool} must refuse: {result}");
         let payload = tool_payload(&result);
         assert_eq!(payload["code"], "cloud_api_key_missing");
-        assert_eq!(payload["context"], format!("{tool}.api_key"));
+        assert_eq!(
+            payload["context"],
+            format!(
+                "get_{}.api_key",
+                arguments["kind"].as_str().unwrap().replace('-', "_")
+            )
+        );
     }
 }
 
@@ -334,7 +403,22 @@ pub fn serve_once(body: &'static str) -> (String, Arc<Mutex<String>>, thread::Jo
     let request = Arc::new(Mutex::new(String::new()));
     let captured = Arc::clone(&request);
     let handle = thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept request");
+        listener.set_nonblocking(true).unwrap();
+        let start = std::time::Instant::now();
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && start.elapsed() < RESPONSE_TIMEOUT =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("No cloud request arrived: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(RESPONSE_TIMEOUT)).unwrap();
         *captured.lock().expect("capture lock") = read_request(&mut stream);
         let response = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
@@ -388,9 +472,10 @@ fn workspace_root() -> PathBuf {
     path
 }
 
-/// The built `fallow-mcp` binary as a child process, spoken to over the stdio
+/// The MCP server as a child process, spoken to over the stdio
 /// transport's newline-delimited JSON-RPC.
 pub struct McpServer {
+    _installation: tempfile::TempDir,
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -402,7 +487,14 @@ impl McpServer {
     /// API key, or, with `None`, one with neither, which is the shape the
     /// refusal path needs.
     pub fn start(api_endpoint: Option<&str>) -> Self {
-        let mut command = Self::command();
+        Self::start_with_production(api_endpoint, None)
+    }
+
+    fn start_with_production(api_endpoint: Option<&str>, production: Option<bool>) -> Self {
+        let (mut command, installation) = Self::command();
+        if let Some(on) = production {
+            command.env("FALLOW_PRODUCTION", if on { "1" } else { "0" });
+        }
         match api_endpoint {
             Some(endpoint) => {
                 command
@@ -417,35 +509,42 @@ impl McpServer {
                     .env("FALLOW_CREDENTIAL_STORE", "none");
             }
         }
-        Self::spawn(command)
+        Self::spawn(command, installation)
     }
 
     /// Start a server without `FALLOW_API_KEY` whose only key is the one
     /// `fallow cloud login` wrote to the credentials file under `config_home`.
     fn start_with_stored_key(api_endpoint: &str, config_home: &std::path::Path) -> Self {
-        let mut command = Self::command();
+        let (mut command, installation) = Self::command();
         command
             .env("FALLOW_API_URL", api_endpoint)
             .env_remove("FALLOW_API_KEY")
             .env("FALLOW_CREDENTIAL_STORE", "file")
             .env("XDG_CONFIG_HOME", config_home);
-        Self::spawn(command)
+        Self::spawn(command, installation)
     }
 
-    fn command() -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
+    fn command() -> (Command, tempfile::TempDir) {
+        let (mut command, installation) = crate::signed_extensions::server(
+            crate::signed_extensions::binary("fallow-coverage").as_path(),
+            "fallow-coverage",
+            &["coverage"],
+        );
         command
-            .env("FALLOW_BIN", crate::fallow_binary())
             .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .env("FALLOW_TELEMETRY_DISABLED", "1")
             .env("NO_COLOR", "1")
             .env("RUST_LOG", "")
+            .env_remove("FALLOW_PRODUCTION")
+            .env_remove("FALLOW_PRODUCTION_DEAD_CODE")
             .env_remove("FALLOW_REPO")
+            .env_remove("FALLOW_COV_BIN")
+            .env_remove("FALLOW_COV_BINARY_PATH")
             .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE");
-        command
+        (command, installation)
     }
 
-    fn spawn(mut command: Command) -> Self {
+    fn spawn(mut command: Command, installation: tempfile::TempDir) -> Self {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -465,6 +564,7 @@ impl McpServer {
         });
 
         let mut server = Self {
+            _installation: installation,
             child,
             stdin,
             lines,
@@ -509,16 +609,16 @@ impl McpServer {
     fn call_cloud_runtime_context(&mut self) -> serde_json::Value {
         let root = workspace_root().join("tests/fixtures/coverage-gaps");
         let id = self.request(&serde_json::json!({
-            "method": "tools/call",
-            "params": {
-                "name": "get_cloud_runtime_context",
-                "arguments": {
-                    "repo": "acme/web",
-                    "root": root.display().to_string(),
-                    "no_cache": true
-                }
-            }
-        }));
+                   "method": "tools/call",
+                   "params": {
+                       "name":"coverage",
+        "arguments":{"kind":"cloud-context",
+                           "repo": "acme/web",
+                           "root": root.display().to_string(),
+                           "no_cache": true
+                       }
+                   }
+               }));
         self.response(id)["result"].clone()
     }
 

@@ -6,7 +6,7 @@ check whose condition does not apply.
 ## Glob matching on user patterns
 
 Use when: the diff calls `GlobSet::is_match()` or `GlobMatcher::is_match()`
-with a user pattern (`ignorePatterns`, `health.ignore`, `duplicates.ignore`,
+with a user pattern (`ignorePatterns`, `health.ignore`, `duplication.ignore`,
 `overrides.files`, or boundary zone patterns).
 
 User patterns are relative, for example `src/generated/**`. Walker entries and
@@ -79,9 +79,9 @@ Make the path absolute at the outer public entry point, before the recursion.
 Otherwise the inner run resolves the path against the wrong root. Test with a
 working directory, a `--root`, and a base worktree that all differ.
 
-## Attribution surfaces of a new issue type
+## Attribution surfaces of a new rule
 
-Use when: the diff adds an issue type whose finding has a path.
+Use when: the diff adds a rule whose finding has a path.
 
 The new array must appear in each of these places:
 
@@ -92,7 +92,7 @@ The new array must appear in each of these places:
 3. A `RuleSeverity` implementation in `crates/engine/src/effective_severity.rs`.
    The exit code, the CI format severities, and the audit ledger read it.
 4. `dead_code_keys`, `retain_introduced_dead_code`, and
-   `annotate_dead_code_json` in `crates/api/src/audit_keys.rs`.
+   `annotate_dead_code_json` in `crates/engine/src/audit/audit_keys.rs`.
 
 A missing place is a `BLOCK`. The audit count comes from `dead_code_keys`
 alone, so it can look correct while the findings array is empty and the
@@ -101,7 +101,7 @@ field name:
 
 ```bash
 for file in crates/engine/src/result_scope.rs crates/engine/src/dead_code.rs \
-  crates/engine/src/effective_severity.rs crates/api/src/audit_keys.rs; do
+  crates/engine/src/effective_severity.rs crates/engine/src/audit/audit_keys.rs; do
   grep -nE "<new_field_name>" "$file" || echo "missing in $file"
 done
 ```

@@ -40,7 +40,7 @@ fn outstanding_list(state: &InlineThresholdOverrideState, separator: &str) -> St
 
 /// One compact line per comment row and per comment with a problem:
 /// `threshold-override-comment:<dimension>:<status>:<target>:comment_line=<n>`
-/// and `threshold-override-comment-problem:<path>:<line>:<problem>`.
+/// and `invalid-threshold-override:<path>:<line>:<problem>`.
 pub fn push_inline_threshold_compact(
     lines: &mut Vec<String>,
     report: &HealthReport,
@@ -69,13 +69,13 @@ pub fn push_inline_threshold_compact(
             state.comment_line,
         ));
     }
-    for problem in &report.inline_threshold_override_problems {
+    for problem in &report.threshold_findings {
         let problem_name = serde_json::to_value(problem.problem)
             .ok()
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_default();
         lines.push(format!(
-            "threshold-override-comment-problem:{}:{}:{problem_name}",
+            "invalid-threshold-override:{}:{}:{problem_name}",
             display_path(&problem.path),
             problem.line,
         ));
@@ -89,9 +89,7 @@ pub fn write_inline_threshold_markdown(
     report: &HealthReport,
     display_path: impl Fn(&Path) -> String,
 ) {
-    if report.inline_threshold_overrides.is_empty()
-        && report.inline_threshold_override_problems.is_empty()
-    {
+    if report.inline_threshold_overrides.is_empty() && report.threshold_findings.is_empty() {
         return;
     }
     if !out.is_empty() && !out.ends_with("\n\n") {
@@ -131,10 +129,10 @@ pub fn write_inline_threshold_markdown(
         }
         out.push('\n');
     }
-    if !report.inline_threshold_override_problems.is_empty() {
+    if !report.threshold_findings.is_empty() {
         out.push_str("| Comment | Problem |\n");
         out.push_str("|:--------|:--------|\n");
-        for problem in &report.inline_threshold_override_problems {
+        for problem in &report.threshold_findings {
             let _ = writeln!(
                 out,
                 "| {} | {} |",
@@ -256,8 +254,8 @@ fn threshold_override_crap_not_applicable(entry: &crate::ThresholdOverrideState)
 mod tests {
     use super::*;
     use crate::{
-        HealthConfiguredThresholds, HealthEffectiveThresholds, InlineThresholdOverrideProblem,
-        InlineThresholdProblemKind,
+        HealthConfiguredThresholds, HealthEffectiveThresholds, InlineThresholdProblemKind,
+        InvalidThresholdOverrideFinding,
     };
 
     fn report() -> HealthReport {
@@ -287,9 +285,11 @@ mod tests {
                 metrics: None,
                 reason: "cap".to_string(),
             }],
-            inline_threshold_override_problems: vec![InlineThresholdOverrideProblem {
+            threshold_findings: vec![InvalidThresholdOverrideFinding {
+                introduced: None,
                 path: "/root/src/a.ts".into(),
                 line: 9,
+                effective_severity: fallow_types::output_dead_code::EffectiveSeverity::Warn,
                 problem: InlineThresholdProblemKind::MissingReason,
                 token: None,
             }],
@@ -314,7 +314,7 @@ mod tests {
             lines,
             vec![
                 "threshold-override-comment:complexity:insufficient:src/a.ts:5:parse:comment_line=4,outstanding=complexity",
-                "threshold-override-comment-problem:src/a.ts:9:missing_reason",
+                "invalid-threshold-override:src/a.ts:9:missing_reason",
             ]
         );
     }
@@ -340,7 +340,7 @@ mod tests {
     fn markdown_cells_escape_a_backtick_and_a_pipe_in_the_path() {
         let mut report = report();
         report.inline_threshold_overrides[0].path = "/root/src/a`b|c.ts".into();
-        report.inline_threshold_override_problems[0].path = "/root/src/a`b|c.ts".into();
+        report.threshold_findings[0].path = "/root/src/a`b|c.ts".into();
         let mut out = String::new();
         write_inline_threshold_markdown(&mut out, &report, display);
         for line in out.lines().filter(|line| line.contains("a`b")) {

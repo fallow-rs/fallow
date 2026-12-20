@@ -88,7 +88,7 @@ impl Run {
     }
 }
 
-/// The CLI, MCP, `fallow_api`, the LSP and the Node bindings report the same
+/// The CLI, MCP, `fallow_engine`, the LSP and the Node bindings report the same
 /// dead-code findings, with the same paths, positions and ids.
 fn dead_code_agrees(seed: u64) {
     let mut run = Run::new(seed);
@@ -99,35 +99,39 @@ fn dead_code_agrees(seed: u64) {
         "the CLI reports no finding".into()
     });
 
-    let mcp = facts::dead_code(&run.mcp.call("analyze", &root, &json!({ "no_cache": true })));
-    failures.same("MCP `analyze` findings", &reference, &mcp);
+    let mcp = facts::dead_code(&run.mcp.call(
+        "analyze",
+        &root,
+        &json!({"kind":"dead-code",  "no_cache": true }),
+    ));
+    failures.same("MCP `analyze dead-code` findings", &reference, &mcp);
     let scratch = tempfile::tempdir().expect("scratch dir");
     let baseline = empty_baseline(scratch.path(), "dead-code");
     let mcp_cli_route = facts::dead_code(&run.mcp.call(
         "analyze",
         &root,
-        &json!({ "no_cache": true, "baseline": baseline }),
+        &json!({"kind":"dead-code",  "no_cache": true, "baseline": baseline }),
     ));
     failures.same(
-        "MCP `analyze` with `baseline` (CLI route) findings",
+        "MCP `analyze dead-code` with `baseline` (CLI route) findings",
         &reference,
         &mcp_cli_route,
     );
     failures.same(
-        "fallow_api dead-code findings (the Node binding path)",
+        "fallow_engine dead-code findings (the Node binding path)",
         &reference,
         &facts::dead_code(&api::dead_code(&root)),
     );
     if let Some(addon) = surfaces::node_addon() {
         let node = surfaces::node(
             &addon,
-            "detectDeadCode",
-            &json!({ "root": root, "noCache": true }),
+            "analyze",
+            &json!({ "kind": "dead-code", "root": root, "noCache": true }),
             &std::env::temp_dir(),
             &[],
         );
         failures.same(
-            "Node `detectDeadCode` findings",
+            "Node `analyze dead-code` findings",
             &reference,
             &facts::dead_code(&node),
         );
@@ -159,6 +163,40 @@ fn empty_baseline(dir: &Path, command: &str) -> String {
     baseline_arg
 }
 
+fn duplication_gate_agrees(mcp: &mut Mcp, root: &Path) {
+    let gated = surfaces::cli(
+        root,
+        &["duplication", "--no-cache", "--threshold", "0"],
+        &[],
+    );
+    let typed = mcp.call(
+        "analyze",
+        root,
+        &json!({"kind": "duplication","threshold":0,"no_cache":true}),
+    );
+    assert_eq!(gated["exit_code"], 1);
+    assert_eq!(typed["exit_code"], gated["exit_code"]);
+    assert_eq!(typed["gate_outcomes"], gated["gate_outcomes"]);
+    let report = mcp.call(
+        "analyze",
+        root,
+        &json!({"kind": "duplication","threshold":0,"report_only":true,"no_cache":true}),
+    );
+    assert_eq!(report["exit_code"], 0);
+    let cli_report = surfaces::cli(
+        root,
+        &[
+            "duplication",
+            "--no-cache",
+            "--threshold",
+            "0",
+            "--report-only",
+        ],
+        &[],
+    );
+    assert_eq!(report["gate_outcomes"], cli_report["gate_outcomes"]);
+}
+
 /// The clone groups and families, in report order, agree on every surface
 /// and on every scope that covers each file: no scope, `--changed-since`
 /// the base commit, an empty baseline, and `audit` against the base commit.
@@ -167,28 +205,29 @@ fn duplication_agrees(seed: u64) {
     let root = run.root().to_path_buf();
     let base = run.checkout.base.clone();
     let scratch = tempfile::tempdir().expect("scratch dir");
-    let baseline = empty_baseline(scratch.path(), "dupes");
+    let baseline = empty_baseline(scratch.path(), "duplication");
     let mut failures = Failures::default();
 
-    let reference = facts::duplication(&surfaces::cli(&root, &["dupes", "--no-cache"], &[]));
+    duplication_gate_agrees(&mut run.mcp, &root);
+    let reference = facts::duplication(&surfaces::cli(&root, &["duplication", "--no-cache"], &[]));
     failures.check(reference.families.len() >= 2, || {
         format!("the CLI reports fewer than two clone families: {reference:?}")
     });
 
     let mut candidates: Vec<(&str, Value)> = vec![
         (
-            "CLI `dupes --changed-since <base>`",
+            "CLI `duplication --changed-since <base>`",
             surfaces::cli(
                 &root,
-                &["dupes", "--no-cache", "--changed-since", &base],
+                &["duplication", "--no-cache", "--changed-since", &base],
                 &[],
             ),
         ),
         (
-            "CLI `dupes --baseline <empty>`",
+            "CLI `duplication --baseline <empty>`",
             surfaces::cli(
                 &root,
-                &["dupes", "--no-cache", "--baseline", &baseline],
+                &["duplication", "--no-cache", "--baseline", &baseline],
                 &[],
             ),
         ),
@@ -198,24 +237,27 @@ fn duplication_agrees(seed: u64) {
                 .clone(),
         ),
         (
-            "MCP `find_dupes`",
-            run.mcp
-                .call("find_dupes", &root, &json!({ "no_cache": true })),
-        ),
-        (
-            "MCP `find_dupes` with `changed_since`",
+            "MCP `analyze duplication`",
             run.mcp.call(
-                "find_dupes",
+                "analyze",
                 &root,
-                &json!({ "no_cache": true, "changed_since": base }),
+                &json!({"kind": "duplication",  "no_cache": true }),
             ),
         ),
         (
-            "MCP `find_dupes` with `baseline` (CLI route)",
+            "MCP `analyze duplication` with `changed_since`",
             run.mcp.call(
-                "find_dupes",
+                "analyze",
                 &root,
-                &json!({ "no_cache": true, "baseline": baseline }),
+                &json!({"kind": "duplication",  "no_cache": true, "changed_since": base }),
+            ),
+        ),
+        (
+            "MCP `analyze duplication` with `baseline` (CLI route)",
+            run.mcp.call(
+                "analyze",
+                &root,
+                &json!({"kind": "duplication",  "no_cache": true, "baseline": baseline }),
             ),
         ),
         (
@@ -225,34 +267,24 @@ fn duplication_agrees(seed: u64) {
                 .clone(),
         ),
         (
-            "fallow_api duplication (the Node binding path)",
+            "fallow_engine duplication (the Node binding path)",
             api::duplication(&root, None),
         ),
         (
-            "fallow_api duplication with `changed_since`",
+            "fallow_engine duplication with `changed_since`",
             api::duplication(&root, Some(&base)),
         ),
     ];
     if let Some(addon) = surfaces::node_addon() {
+        let mut options = json!({"kind":"duplication","root":root,"noCache":true});
+        let analyze = |options: &Value| {
+            surfaces::node(&addon, "analyze", options, &std::env::temp_dir(), &[])
+        };
+        candidates.push(("Node `analyze duplication`", analyze(&options)));
+        options["changedSince"] = json!(base);
         candidates.push((
-            "Node `detectDuplication`",
-            surfaces::node(
-                &addon,
-                "detectDuplication",
-                &json!({ "root": root, "noCache": true }),
-                &std::env::temp_dir(),
-                &[],
-            ),
-        ));
-        candidates.push((
-            "Node `detectDuplication` with `changedSince`",
-            surfaces::node(
-                &addon,
-                "detectDuplication",
-                &json!({ "root": root, "noCache": true, "changedSince": base }),
-                &std::env::temp_dir(),
-                &[],
-            ),
+            "Node `analyze duplication` with `changedSince`",
+            analyze(&options),
         ));
     }
     for (surface, report) in &candidates {
@@ -266,7 +298,7 @@ fn duplication_agrees(seed: u64) {
 }
 
 /// `trace` agrees with the report, and the trace answers agree on the CLI,
-/// MCP and `fallow_api`.
+/// MCP and `fallow_engine`.
 fn traces_agree(seed: u64) {
     let mut run = Run::new(seed);
     let root = run.root().to_path_buf();
@@ -291,9 +323,9 @@ fn traces_agree(seed: u64) {
             &[],
         );
         let mcp = run.mcp.call(
-            "trace_dependency",
+            "trace",
             &root,
-            &json!({ "package_name": package }),
+            &json!({"kind":"dependency",  "package_name": package }),
         );
         let api = api::trace_dependency(&root, &package);
         let what = format!("`{package}` dependency trace");
@@ -303,7 +335,7 @@ fn traces_agree(seed: u64) {
             &facts::trace(&mcp),
         );
         failures.same(
-            &format!("{what} on fallow_api"),
+            &format!("{what} on fallow_engine"),
             &facts::trace(&cli),
             &facts::trace(&api),
         );
@@ -360,9 +392,9 @@ fn trace_export_everywhere(
     let target = format!("{file}:{name}");
     let cli = surfaces::cli(root, &["dead-code", "--no-cache", "--trace", &target], &[]);
     let from_mcp = mcp.call(
-        "trace_export",
+        "inspect",
         root,
-        &json!({ "file": file, "export_name": name }),
+        &json!({"kind":"export",  "file": file, "export_name": name }),
     );
     failures.same(
         &format!("`{target}` trace on MCP"),
@@ -370,7 +402,7 @@ fn trace_export_everywhere(
         &facts::trace(&from_mcp),
     );
     failures.same(
-        &format!("`{target}` trace on fallow_api"),
+        &format!("`{target}` trace on fallow_engine"),
         &facts::trace(&cli),
         &facts::trace(&api::trace_export(root, file, name)),
     );
@@ -402,7 +434,10 @@ fn check_dependency_trace(
             .filter(|(key, value)| {
                 !DEPENDENCY_VERDICT_FIELDS.contains(&key.as_str())
                     && !key.starts_with('_')
-                    && key.as_str() != "kind"
+                    && !matches!(
+                        key.as_str(),
+                        "kind" | "protocol_version" | "schema_version" | "type_aware"
+                    )
                     && !empty(value)
             })
             .collect();

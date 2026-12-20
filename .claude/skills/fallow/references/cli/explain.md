@@ -1,6 +1,6 @@
 # `explain`: Rule Explanation
 
-Print rule rationale, examples, fix guidance, and docs URL for one issue type without running analysis.
+Print rule rationale, examples, fix guidance, and docs URL for one rule without running analysis.
 
 ## Usage
 
@@ -13,7 +13,7 @@ fallow explain fallow/code-duplication --format json --quiet
 
 | Argument | Description |
 |----------|-------------|
-| `<issue-type>` | Issue type token or rule id, for example `unused-export`, `unused-exports`, `fallow/unused-dependency`, `high-complexity`, or `code-duplication`. |
+| `<rule>` | Report code or SARIF ID, for example `unused-export`, `fallow/unused-dependency`, `high-cyclomatic-complexity`, or `code-duplication`. |
 
 ## JSON Output Structure
 
@@ -38,4 +38,4 @@ fallow explain fallow/code-duplication --format json --quiet
 
 `example_files` holds the files of a small project that makes the rule report a finding (the sample shows one of two files). `example_base_files` holds the files before the change, for a rule of `fallow audit`. Both are empty for a rule with no example project.
 
-MCP equivalent: `fallow_explain` with required `issue_type`.
+In MCP, call `explain` with the rule code in `rule`.

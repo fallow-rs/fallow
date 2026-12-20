@@ -678,17 +678,14 @@ mod tests {
             },
         ];
         let mut module = ModuleInfo::empty(FileId(0));
-        module.imports.push(fallow_types::extract::ImportInfo {
-            source: "./vendor.css".to_string(),
-            imported_name: fallow_types::extract::ImportedName::SideEffect,
-            local_name: String::new(),
-            is_type_only: false,
-            is_type_only_star: false,
-            from_style: true,
-            span: oxc_span::Span::default(),
-            source_span: oxc_span::Span::default(),
-            statement_span: oxc_span::Span::default(),
-        });
+        module.imports.push(
+            fallow_types::extract::ImportInfo::new(
+                "./vendor.css".to_string(),
+                fallow_types::extract::ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_style(true),
+        );
         let config = fallow_config::FallowConfig::default().resolve(
             root,
             fallow_config::OutputFormat::Human,

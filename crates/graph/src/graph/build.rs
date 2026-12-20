@@ -14,6 +14,7 @@ use fallow_types::extract::{
 use super::entry_marks::untracked_load_targets;
 use super::import_elision::{BindingUse, BindingUses};
 use super::narrowing::{AttachContext, ReferenceDedup, attach_symbol_reference};
+use super::symbols::{SymId, SymbolArena};
 use super::types::{ExportSymbol, ReExportEdge};
 use super::types::{ModuleNode, ReferencePathInterner};
 use super::{EagerPackageImport, EdgeTable, ImportedNameRef, ImportedSymbolRef, ModuleGraph};
@@ -261,8 +262,8 @@ fn collect_import_edge_with_kind<'a>(
             (ImportedNameRef::Namespace, "")
         } else {
             (
-                ImportedNameRef::from(&import.info.imported_name),
-                import.info.local_name.as_str(),
+                ImportedNameRef::from(import.info.imported_name()),
+                import.info.local_name(),
             )
         };
         if matches!(imported_name, ImportedNameRef::Namespace) {
@@ -445,7 +446,7 @@ fn collect_module_symbols<'a>(
         let Some(target_id) = augmentation.target.internal_file_id() else {
             continue;
         };
-        let imported_name = ImportedNameRef::from(&augmentation.info.imported_name);
+        let imported_name = ImportedNameRef::from(augmentation.info.imported_name());
         if matches!(imported_name, ImportedNameRef::Named(name) if name.contains('.')) {
             continue;
         }
@@ -539,22 +540,22 @@ fn symbol_count(module: &ResolvedModule) -> usize {
 }
 
 /// Build a `ModuleNode` for a file, including exports, re-export edges, and metadata.
-fn build_module_node(
-    files: &[DiscoveredFile],
+fn build_module_node<'a>(
+    input: &PopulateEdgesInput<'_>,
     file: &DiscoveredFile,
-    module_by_id: &FxHashMap<FileId, &ResolvedModule>,
-    entry_point_ids: &FxHashSet<FileId>,
+    resolved: Option<&'a ResolvedModule>,
     edge_range: std::ops::Range<u32>,
+    arena: &mut SymbolArena,
+    names: &mut FxHashMap<&'a str, SymId>,
 ) -> (ModuleNode, NamespaceFeatures) {
-    let resolved = module_by_id.get(&file.id).copied();
-
     let mut exports = build_export_symbols(resolved);
     if let Some(resolved) = resolved {
         append_named_re_export_stubs(&mut exports, resolved);
     }
 
     let has_cjs_exports = resolved.is_some_and(|m| m.has_cjs_exports);
-    let (re_export_edges, has_namespace_re_exports) = build_re_export_edges(files, resolved);
+    let (re_export_edges, has_namespace_re_exports) =
+        build_re_export_edges(input.files, resolved, arena, names);
     let has_namespace_aliases = resolved.is_some_and(|m| !m.namespace_object_aliases.is_empty());
 
     let mut node = ModuleNode {
@@ -564,7 +565,11 @@ fn build_module_node(
         edge_end: edge_range.end,
         exports,
         re_exports: re_export_edges,
-        flags: ModuleNode::flags_from(entry_point_ids.contains(&file.id), false, has_cjs_exports),
+        flags: ModuleNode::flags_from(
+            input.entry_point_ids.contains(&file.id),
+            false,
+            has_cjs_exports,
+        ),
     };
     if resolved.is_some_and(|m| {
         m.semantic_facts
@@ -674,9 +679,11 @@ fn push_re_export_stub(
 /// A re-export through a webpack inline loader is dropped too. The loader
 /// replaces the exports of its resource, so the re-exported names do not name
 /// resource exports. The module edge credits the whole resource instead.
-fn build_re_export_edges(
+fn build_re_export_edges<'a>(
     files: &[DiscoveredFile],
-    resolved: Option<&ResolvedModule>,
+    resolved: Option<&'a ResolvedModule>,
+    arena: &mut SymbolArena,
+    names: &mut FxHashMap<&'a str, SymId>,
 ) -> (Vec<ReExportEdge>, bool) {
     let Some(resolved) = resolved else {
         return (Vec::new(), false);
@@ -695,12 +702,20 @@ fn build_re_export_edges(
                 || target_id
                     .and_then(|id| file_path(files, id))
                     .is_some_and(|target| re_exports_class_map(&re.info.imported_name, target));
-            target_id.map(|target_id| ReExportEdge {
-                source_file: target_id,
-                imported_name: re.info.imported_name.clone(),
-                exported_name: re.info.exported_name.clone(),
-                is_type_only: re.info.is_type_only,
-                span: re.info.span,
+            target_id.map(|target_id| {
+                let imported_name = arena.intern(&re.info.imported_name, names);
+                let exported_name = if re.info.exported_name == re.info.imported_name {
+                    imported_name
+                } else {
+                    arena.intern(&re.info.exported_name, names)
+                };
+                ReExportEdge {
+                    source_file: target_id,
+                    imported_name,
+                    exported_name,
+                    is_type_only: re.info.is_type_only,
+                    span: re.info.span,
+                }
             })
         })
         .collect();
@@ -745,7 +760,8 @@ impl ModuleGraph {
         for file in files {
             let edge_start = edge_end;
 
-            if let Some(resolved) = module_by_id.get(&file.id) {
+            let resolved = module_by_id.get(&file.id).copied();
+            if let Some(resolved) = resolved {
                 statement_spans.extend(resolved.multiline_statement_spans.iter().map(|&span| {
                     super::StatementSpan {
                         file: file.id,
@@ -762,11 +778,12 @@ impl ModuleGraph {
             edge_end = end;
 
             let (module, features) = build_module_node(
-                files,
+                input,
                 file,
-                module_by_id,
-                entry_point_ids,
+                resolved,
                 edge_start..edge_end,
+                &mut all_edges.arena,
+                &mut names,
             );
             namespace_features.has_aliases |= features.has_aliases;
             namespace_features.has_re_exports |= features.has_re_exports;
@@ -802,6 +819,7 @@ impl ModuleGraph {
                 namespace_escapes: Vec::new(),
                 effective_exports: super::effective_exports::EffectiveExportIndex::default(),
                 decorator_metadata_elision: FxHashMap::default(),
+                no_discovered_symlinks: false,
             },
             namespace_features,
         )
@@ -899,7 +917,7 @@ pub(super) fn is_css_module_path(path: &std::path::Path) -> bool {
 /// The default of a CSS Module is the class map object, so the namespace
 /// re-export pass credits the classes that consumers of the re-exported name
 /// read, as it does for `export * as ui` (issue #5162).
-pub(super) fn re_exports_class_map(imported_name: &str, source: &std::path::Path) -> bool {
+fn re_exports_class_map(imported_name: &str, source: &std::path::Path) -> bool {
     imported_name == DEFAULT_EXPORT_NAME && is_css_module_stylesheet(source)
 }
 
@@ -909,7 +927,7 @@ pub(super) fn re_exports_class_map(imported_name: &str, source: &std::path::Path
 /// which decides where the class-name export list comes from, so it answers
 /// "are this module's exports a class map?".
 ///
-fn is_css_module_stylesheet(path: &std::path::Path) -> bool {
+pub(super) fn is_css_module_stylesheet(path: &std::path::Path) -> bool {
     is_css_module_path(path)
 }
 
@@ -1274,17 +1292,16 @@ mod tests {
 
     fn make_import(imported_name: ImportedName, target: ResolveResult) -> ResolvedImport {
         ResolvedImport {
-            info: fallow_types::extract::ImportInfo {
-                source: "./target".to_string(),
+            info: fallow_types::extract::ImportInfo::new(
+                "./target".to_string(),
                 imported_name,
-                local_name: "localVar".to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+                "localVar".to_string(),
+            )
+            .with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target,
         }
     }
@@ -1391,17 +1408,13 @@ mod tests {
         let mut acc = make_acc(4);
         let mut edges = Vec::new();
         let import = ResolvedImport {
-            info: fallow_types::extract::ImportInfo {
-                source: "react".to_string(),
-                imported_name: ImportedName::Named("FC".to_string()),
-                local_name: "FC".to_string(),
-                is_type_only: true,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: fallow_types::extract::ImportInfo::named("react".to_string(), "FC".to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(true),
             target: ResolveResult::NpmPackage("react".to_string()),
         };
         collect_import_edge(&import, FileId(0), &mut edges, &mut acc);
@@ -1477,17 +1490,15 @@ mod tests {
             resolved_imports: [("c", 0, 3), ("a", 10, 1), ("b", 20, 3), ("c", 30, 3)]
                 .into_iter()
                 .map(|(name, start, target)| ResolvedImport {
-                    info: fallow_types::extract::ImportInfo {
-                        source: format!("./{name}"),
-                        imported_name: ImportedName::Named(name.to_string()),
-                        local_name: name.to_string(),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(start, start + 5),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: fallow_types::extract::ImportInfo::named(
+                        format!("./{name}"),
+                        name.to_string(),
+                    )
+                    .with_spans(
+                        oxc_span::Span::new(start, start + 5),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                     target: ResolveResult::InternalModule(FileId(target)),
                 })
                 .collect(),
@@ -1869,19 +1880,11 @@ mod tests {
             ResolvedModule {
                 file_id: FileId(1),
                 path: std::path::PathBuf::from("/project/source.ts"),
-                exports: vec![fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("helper".to_string()),
-                    local_name: Some("helper".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                }]
+                exports: vec![fallow_types::extract::ExportInfo::named(
+                    "helper".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                )]
                 .into(),
                 ..Default::default()
             },
@@ -1909,19 +1912,11 @@ mod tests {
         let resolved_modules = vec![ResolvedModule {
             file_id: FileId(0),
             path: std::path::PathBuf::from("/project/barrel.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("foo".to_string()),
-                local_name: Some("foo".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "foo".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             re_exports: vec![crate::resolve::ResolvedReExport {
                 info: fallow_types::extract::ReExportInfo {

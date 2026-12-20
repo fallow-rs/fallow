@@ -115,14 +115,21 @@ const forkUrl = (pr, owner, repository) => {
 };
 
 const PULL_REQUEST_FIELDS =
-  "headRefName,isCrossRepository,maintainerCanModify,headRepository,headRepositoryOwner";
+  "headRefName,baseRefName,isCrossRepository,maintainerCanModify,headRepository,headRepositoryOwner";
 
-/** Read the head of pull request `pr` with `gh` in `cwd`. */
-const readPullRequestHead = (cwd, pr) =>
-  pullRequestHead(
-    pr,
-    JSON.parse(run("gh", ["pr", "view", pr, "--json", PULL_REQUEST_FIELDS], { cwd }).stdout),
+/**
+ * Read pull request `pr` with `gh` in `cwd`. Returns the fields of
+ * `pullRequestHead` and `baseBranch`, the name of the base branch.
+ */
+const readPullRequest = (cwd, pr) => {
+  const view = JSON.parse(
+    run("gh", ["pr", "view", pr, "--json", PULL_REQUEST_FIELDS], { cwd }).stdout,
   );
+  if (typeof view.baseRefName !== "string" || view.baseRefName === "") {
+    throw new Error(`gh did not name the base branch of pull request ${pr}.`);
+  }
+  return { ...pullRequestHead(pr, view), baseBranch: view.baseRefName };
+};
 
 /**
  * Fetch `remote` in `cwd` and resolve the refs that the rebase and its
@@ -742,7 +749,7 @@ export const shipBranch = (
   options,
   { resolveConflicts, afterRebase, check, waitChecks = DEFAULT_WAIT_CHECKS },
 ) => {
-  const { branch, remote } = branchHead(cwd, options);
+  const { branch, remote } = branchHead(options);
   const refs = fetchBranch(cwd, { ...options, headRemote: remote, branch });
   const hooks = hookConfig(cwd);
   const worktree = addWorktree(cwd, refs.oldTip, { branch, hooks });
@@ -783,25 +790,42 @@ export const shipBranch = (
  * remote that holds it and the refs of `fetchBranch`.
  */
 export const fetchShipRefs = (cwd, options) => {
-  const { branch, remote } = branchHead(cwd, options);
+  const { branch, remote } = branchHead(options);
   return { branch, remote, ...fetchBranch(cwd, { ...options, headRemote: remote, branch }) };
 };
 
 /**
  * The branch to rebase and the remote that holds it. The base comes from
  * `options.remote`. The branch and its push go to the remote that holds it,
- * which is a fork for some pull requests.
+ * which is a fork for some pull requests. `resolvePullRequest` fills in the
+ * branch and the head remote of `--pr`.
  */
-const branchHead = (cwd, options) => {
-  const head =
-    options.branch === null
-      ? readPullRequestHead(cwd, options.pr)
-      : { branch: options.branch, headRemote: null };
-  return { branch: head.branch, remote: options.headRemote ?? head.headRemote ?? options.remote };
-};
+const branchHead = (options) => ({
+  branch: options.branch,
+  remote: options.headRemote ?? options.remote,
+});
 
 const DEFAULT_REMOTE = "origin";
 const DEFAULT_BASE_BRANCH = "main";
+
+/**
+ * Fill in the branch, the head remote and the base of `--pr` from one `gh`
+ * read. The base is `<remote>/<base branch of the pull request>`, unless
+ * the caller gave `--base`. `--branch` without `--base` uses
+ * `<remote>/main`.
+ */
+const resolvePullRequest = (cwd, options) => {
+  if (options.pr === null) {
+    return { ...options, base: options.base ?? `${options.remote}/${DEFAULT_BASE_BRANCH}` };
+  }
+  const pull = readPullRequest(cwd, options.pr);
+  return {
+    ...options,
+    branch: pull.branch,
+    headRemote: options.headRemote ?? pull.headRemote ?? undefined,
+    base: options.base ?? `${options.remote}/${pull.baseBranch}`,
+  };
+};
 
 /**
  * Parse the options that both rebase helpers share. Returns `{ help: true }`
@@ -839,7 +863,7 @@ const parseShipOptions = (argv) => {
     remote: values.remote,
     headRemote: values["head-remote"],
     upstream: values.upstream ?? null,
-    base: values.base ?? `${values.remote}/${DEFAULT_BASE_BRANCH}`,
+    base: values.base ?? null,
     push: values.push,
     ifNeeded: values["if-needed"],
   };
@@ -862,7 +886,8 @@ export const shipMain = (usage, ship) => () => {
     return 0;
   }
   try {
-    return ship(git(process.cwd(), ["rev-parse", "--show-toplevel"]), options);
+    const top = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
+    return ship(top, resolvePullRequest(top, options));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     return 2;

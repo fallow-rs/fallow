@@ -1,38 +1,38 @@
 //! The `location` of clone groups (`source`, `test` or `mixed`) and the size
-//! minimum of `test` groups (`duplicates.tests`).
+//! minimum of `test` groups (`duplication.tests`).
 
 use std::path::{Path, PathBuf};
 
-use fallow_config::DuplicatesConfig;
-use fallow_types::duplicates::CloneLocation;
+use fallow_config::DuplicationConfig;
+use fallow_types::duplication::CloneLocation;
 use globset::{GlobSet, GlobSetBuilder};
 use rustc_hash::FxHashMap;
 
-use crate::duplicates::DuplicationReport;
+use crate::duplication::DuplicationReport;
+
+pub(super) fn add_test_patterns(builder: &mut GlobSetBuilder, config: &DuplicationConfig) {
+    let mut add = |pattern: &str| {
+        if let Ok(glob) = fallow_config::compile_path_glob(pattern) {
+            builder.add(glob);
+        }
+    };
+    crate::core_backend::test_file_patterns().for_each(&mut add);
+    for pattern in &config.tests.patterns {
+        add(pattern);
+    }
+}
 
 /// Decides which files are test files: the built-in test patterns and the
-/// `duplicates.tests.patterns` globs.
+/// `duplication.tests.patterns` globs.
 struct TestFileMatcher<'a> {
     root: &'a Path,
     globs: GlobSet,
 }
 
 impl<'a> TestFileMatcher<'a> {
-    fn new(root: &'a Path, config: &DuplicatesConfig) -> Self {
+    fn new(root: &'a Path, config: &DuplicationConfig) -> Self {
         let mut builder = GlobSetBuilder::new();
-        // Config load validates the user patterns, and a unit test of
-        // fallow-core compiles each built-in pattern.
-        let mut add = |pattern: &str| {
-            if let Ok(glob) = fallow_config::compile_path_glob(pattern) {
-                builder.add(glob);
-            }
-        };
-        crate::core_backend::test_file_patterns().for_each(&mut add);
-        config
-            .tests
-            .patterns
-            .iter()
-            .for_each(|pattern| add(pattern));
+        add_test_patterns(&mut builder, config);
         Self {
             root,
             globs: builder.build().unwrap_or_else(|_| GlobSet::empty()),
@@ -51,7 +51,7 @@ impl<'a> TestFileMatcher<'a> {
 pub(super) fn tag_locations(
     report: &mut DuplicationReport,
     root: &Path,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) {
     if report.clone_groups.is_empty() {
         return;
@@ -71,12 +71,12 @@ pub(super) fn tag_locations(
     }
 }
 
-/// Drop each `test` clone group below the `duplicates.tests` minimums, and
+/// Drop each `test` clone group below the `duplication.tests` minimums, and
 /// count the dropped groups in `stats.clone_groups_below_test_minimum`.
 /// Returns whether a group was dropped.
 pub(super) fn apply_test_minimums(
     report: &mut DuplicationReport,
-    config: &DuplicatesConfig,
+    config: &DuplicationConfig,
 ) -> bool {
     let min_tokens = config.tests.min_tokens.unwrap_or(0);
     let min_lines = config.tests.min_lines.unwrap_or(0);
@@ -95,7 +95,7 @@ pub(super) fn apply_test_minimums(
 
 #[cfg(test)]
 mod tests {
-    use fallow_types::duplicates::{CloneGroup, CloneInstance};
+    use fallow_types::duplication::{CloneGroup, CloneInstance};
 
     use super::*;
 
@@ -113,7 +113,7 @@ mod tests {
             token_count,
             line_count,
             similarity: None,
-            location: CloneLocation::Source,
+            ..Default::default()
         }
     }
 
@@ -126,12 +126,12 @@ mod tests {
 
     #[test]
     fn tags_source_test_and_mixed_groups() {
-        let config = DuplicatesConfig {
-            tests: fallow_config::DuplicatesTestsConfig {
+        let config = DuplicationConfig {
+            tests: fallow_config::DuplicationTestsConfig {
                 patterns: vec!["src/**/*.test-prop.ts".to_owned()],
-                ..fallow_config::DuplicatesTestsConfig::default()
+                ..fallow_config::DuplicationTestsConfig::default()
             },
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut report = report(vec![
             group(&["src/a.ts", "src/b.ts"], 60, 6),
@@ -160,7 +160,7 @@ mod tests {
         tag_locations(
             &mut report,
             Path::new("/project/src"),
-            &DuplicatesConfig::default(),
+            &DuplicationConfig::default(),
         );
         assert_eq!(report.clone_groups[0].location, CloneLocation::Source);
     }
@@ -171,14 +171,14 @@ mod tests {
         tag_locations(
             &mut report,
             Path::new("/elsewhere"),
-            &DuplicatesConfig::default(),
+            &DuplicationConfig::default(),
         );
         assert_eq!(report.clone_groups[0].location, CloneLocation::Source);
         let mut report = report_in_test_dir();
         tag_locations(
             &mut report,
             Path::new("/tests/project"),
-            &DuplicatesConfig::default(),
+            &DuplicationConfig::default(),
         );
         assert_eq!(report.clone_groups[0].location, CloneLocation::Source);
     }
@@ -194,13 +194,13 @@ mod tests {
 
     #[test]
     fn test_minimums_drop_only_small_test_groups() {
-        let config = DuplicatesConfig {
-            tests: fallow_config::DuplicatesTestsConfig {
+        let config = DuplicationConfig {
+            tests: fallow_config::DuplicationTestsConfig {
                 min_tokens: Some(100),
                 min_lines: Some(10),
-                ..fallow_config::DuplicatesTestsConfig::default()
+                ..fallow_config::DuplicationTestsConfig::default()
             },
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut report = report(vec![
             group(&["src/a.ts", "src/b.ts"], 60, 6),
@@ -229,13 +229,13 @@ mod tests {
 
     #[test]
     fn test_minimums_at_or_below_the_global_minimums_drop_nothing() {
-        let config = DuplicatesConfig {
-            tests: fallow_config::DuplicatesTestsConfig {
+        let config = DuplicationConfig {
+            tests: fallow_config::DuplicationTestsConfig {
                 min_tokens: Some(10),
                 min_lines: Some(5),
-                ..fallow_config::DuplicatesTestsConfig::default()
+                ..fallow_config::DuplicationTestsConfig::default()
             },
-            ..DuplicatesConfig::default()
+            ..DuplicationConfig::default()
         };
         let mut report = report(vec![group(&["test/a.ts", "test/b.ts"], 20, 2)]);
         tag_locations(&mut report, Path::new("/project"), &config);

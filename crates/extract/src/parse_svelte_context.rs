@@ -13,10 +13,10 @@ pub(super) fn collect(semantic: &Semantic<'_>, imports: &[ImportInfo]) -> Vec<Sv
         if import.source != "svelte" {
             continue;
         }
-        let ImportedName::Named(api) = &import.imported_name else {
+        let ImportedName::Named(api) = import.imported_name() else {
             continue;
         };
-        if !matches!(api.as_str(), "getContext" | "setContext") {
+        if !matches!(api, "getContext" | "setContext") {
             continue;
         }
         let Some(symbol) = crate::binding_references::admitted_import_symbol(semantic, import)

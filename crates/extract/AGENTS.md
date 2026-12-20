@@ -27,5 +27,5 @@ Use this file when editing `crates/extract/**`.
 ## Validation
 
 - Add focused parser or visitor tests for the exact syntax boundary.
-- Add integration coverage when extracted symbols affect reachability or issue detection.
+- Add integration coverage when extracted symbols affect reachability or finding detection.
 - Include malformed-input coverage when the bug came from invalid or incomplete code.

@@ -273,7 +273,7 @@ test("the skill examples carry the schema_version the output schema gives", () =
     result.unidentified.map((site) => `${site.file}:${site.line} ${site.expected.reason}`),
     [],
   );
-  for (const kind of ["dead-code", "dupes", "combined", "audit", "health", "security"]) {
+  for (const kind of ["dead-code", "duplication", "combined", "audit", "health", "security"]) {
     assert.ok(
       result.sites.some((site) => site.kind === kind && site.path.length === 0),
       `the gate must cover the ${kind} example`,
@@ -286,10 +286,10 @@ test("a stale nested section is checked against the definition of its parent pro
     "```json",
     "{",
     '  "kind": "audit",',
-    '  "schema_version": 15,',
+    '  "schema_version": 1,',
     '  "dead_code": {',
     '    "schema_version": 3,',
-    '    "unused_exports": [{ "path": "src/a.ts" }]',
+    '    "findings": []',
     "  },",
     "  ...",
     "```",
@@ -299,7 +299,7 @@ test("a stale nested section is checked against the definition of its parent pro
   assert.deepEqual(
     sites.map((site) => ({ kind: site.kind, path: site.path, raw: site.raw })),
     [
-      { kind: "audit", path: [], raw: "15" },
+      { kind: "audit", path: [], raw: "1" },
       { kind: "audit", path: ["dead_code"], raw: "3" },
     ],
   );
@@ -312,12 +312,11 @@ test("a stale nested section is checked against the definition of its parent pro
   );
 });
 
-test("a string schema_version keeps its JSON type when it is rewritten", () => {
+test("the security report replaces a string schema version with an integer", () => {
   const source = '```json\n{ "kind": "security", "schema_version": "4" }\n```\n';
   const rewritten = rewriteSchemaVersions(source, resolve);
 
-  assert.match(rewritten, /"schema_version": "\d+"/u);
-  assert.notEqual(rewritten, source);
+  assert.equal(rewritten, source.replace('"4"', "1"));
 });
 
 test("an envelope the gate cannot identify fails instead of passing unchecked", () => {

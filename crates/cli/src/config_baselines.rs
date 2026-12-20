@@ -1,6 +1,6 @@
 //! Picks the baseline files of a CLI command and records where each path
 //! came from. The precedence rules live in `fallow_engine::baseline`, which
-//! the typed runners of `fallow_api` share.
+//! the typed runners of `fallow_engine::programmatic` share.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -8,8 +8,7 @@ use std::sync::Mutex;
 use fallow_config::BaselinesConfig;
 use fallow_engine::baseline::BaselineKind;
 pub use fallow_engine::baseline::{
-    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline,
-    conflicting_audit_keys, effective_baseline,
+    BaselineConfigKeys, BaselineRequest, EffectiveBaseline, configured_baseline, effective_baseline,
 };
 
 pub use fallow_output::BaselineSource;
@@ -26,7 +25,7 @@ const fn source_slot(kind: BaselineKind) -> usize {
     match kind {
         BaselineKind::DeadCode => 0,
         BaselineKind::Health => 1,
-        BaselineKind::Dupes => 2,
+        BaselineKind::Duplication => 2,
     }
 }
 
@@ -48,10 +47,11 @@ pub fn recorded_source(kind: BaselineKind) -> Option<BaselineSource> {
 /// The baseline files of a bare run. A section that does not run reads no
 /// config key, so a missing file of a skipped analysis is no error. Its flag
 /// passes through for the notes of the combined run.
+#[derive(Default)]
 pub struct BareRunBaselines {
     pub dead_code: Option<PathBuf>,
     pub health: Option<PathBuf>,
-    pub dupes: Option<PathBuf>,
+    pub duplication: Option<PathBuf>,
 }
 
 impl BareRunBaselines {
@@ -67,8 +67,10 @@ impl BareRunBaselines {
                 BaselineKind::DeadCode,
             ),
             (
-                self.dupes.as_deref().filter(|_| analyses.run_dupes),
-                BaselineKind::Dupes,
+                self.duplication
+                    .as_deref()
+                    .filter(|_| analyses.run_duplication),
+                BaselineKind::Duplication,
             ),
             (
                 self.health.as_deref().filter(|_| analyses.run_health),
@@ -79,32 +81,66 @@ impl BareRunBaselines {
 }
 
 impl crate::DispatchContext<'_> {
+    /// A CI job supplies one file. Use only its sections that the run selected.
+    pub(crate) fn ci_baselines(
+        &self,
+        analyses: crate::combined::BareAnalyses,
+    ) -> Result<BareRunBaselines, std::process::ExitCode> {
+        let Some(path) = std::env::var_os("FALLOW_CI_BASELINE")
+            .filter(|value| !value.is_empty() && crate::exit_codes::ci_gates_active())
+            .map(PathBuf::from)
+        else {
+            return Ok(BareRunBaselines::default());
+        };
+        let invalid = |message: String| crate::error::emit_input_error(&message, self.output);
+        let text =
+            fallow_engine::saved_file::read_saved_file(self.root, &path).map_err(|error| {
+                invalid(format!("cannot read baseline {}: {error}", path.display()))
+            })?;
+        let file = fallow_engine::baseline::BaselineFile::parse(&text).map_err(invalid)?;
+        let selected = BareRunBaselines {
+            dead_code: (analyses.run_check && file.dead_code.is_some()).then(|| path.clone()),
+            health: (analyses.run_health && file.health.is_some()).then(|| path.clone()),
+            duplication: (analyses.run_duplication && file.duplication.is_some()).then_some(path),
+        };
+        if selected.dead_code.is_none()
+            && selected.health.is_none()
+            && selected.duplication.is_none()
+        {
+            return Err(invalid(
+                "The baseline has no section for the selected analyses.".into(),
+            ));
+        }
+        Ok(selected)
+    }
+
     pub(crate) fn bare_run_baselines(
         &self,
         pending: &crate::cli_production::PendingRun,
         analyses: crate::combined::BareAnalyses,
     ) -> Result<BareRunBaselines, std::process::ExitCode> {
         let cli = self.cli;
-        let [dead_code, health, dupes] = self.effective_baselines(
+        let ci = self.ci_baselines(analyses)?;
+        let [dead_code, health, duplication] = self.effective_baselines(
             pending,
             [
                 BaselineRequest {
                     kind: BaselineKind::DeadCode,
                     flag_name: "--baseline",
-                    flag: cli.baseline.as_deref(),
+                    flag: cli.baseline.as_deref().or(ci.dead_code.as_deref()),
                     skip_config: cli.save_baseline.is_some() || !analyses.run_check,
                 },
                 BaselineRequest {
                     kind: BaselineKind::Health,
                     flag_name: "--health-baseline",
-                    flag: cli.health_baseline.as_deref(),
+                    flag: ci.health.as_deref(),
                     skip_config: !analyses.run_health,
                 },
                 BaselineRequest {
-                    kind: BaselineKind::Dupes,
-                    flag_name: "--dupes-baseline",
-                    flag: cli.dupes_baseline.as_deref(),
-                    skip_config: !analyses.run_dupes,
+                    kind: BaselineKind::Duplication,
+                    flag_name: "--duplication-baseline",
+                    flag: ci.duplication.as_deref(),
+                    skip_config: !analyses.run_duplication,
                 },
             ],
         )?;
@@ -112,7 +148,7 @@ impl crate::DispatchContext<'_> {
         Ok(BareRunBaselines {
             dead_code: path(dead_code),
             health: path(health),
-            dupes: path(dupes),
+            duplication: path(duplication),
         })
     }
 }
@@ -171,7 +207,6 @@ impl crate::DispatchContext<'_> {
             baselines: pending
                 .config()
                 .map_or(&no_keys, |config| &config.baselines),
-            audit: None,
         };
         let mut resolved: [Option<EffectiveBaseline>; N] = std::array::from_fn(|_| None);
         for (slot, request) in resolved.iter_mut().zip(requests) {

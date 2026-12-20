@@ -12,6 +12,8 @@
 //! function does not count. A missed change can only hide an unused file, but
 //! a change that is not real reports a used file as unused.
 
+use std::rc::Rc;
+
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use oxc_syntax::scope::ScopeFlags;
@@ -69,22 +71,6 @@ enum Change {
     Mutation(Chain),
 }
 
-impl Change {
-    /// The same change with the first `keep` keys of its chain.
-    fn cut(self, keep: usize) -> Self {
-        match self {
-            Change::Write(mut chain) => {
-                chain.truncate(keep);
-                Change::Write(chain)
-            }
-            Change::Mutation(mut chain) => {
-                chain.truncate(keep);
-                Change::Mutation(chain)
-            }
-        }
-    }
-}
-
 /// One step of the way that an object or array literal holds a value.
 #[derive(Clone)]
 enum Hold {
@@ -112,56 +98,6 @@ struct Edge {
     part: Chain,
 }
 
-impl Edge {
-    /// The change of `root` that a change of `name` makes, if any. The
-    /// result keeps the first `keep` keys of its chain.
-    fn translate(&self, change: &Change, keep: usize) -> Option<Change> {
-        let (chain, is_write) = match change {
-            Change::Write(chain) => (chain, true),
-            Change::Mutation(chain) => (chain, false),
-        };
-        let full: Chain = self.prefix.iter().chain(chain).cloned().collect();
-        let mut index = 0;
-        let mut shallow = 0;
-        for hold in &self.holds {
-            match hold {
-                Hold::Key(key) => {
-                    let found = full.get(index)?;
-                    if found.as_ref().is_some_and(|found| found != key) {
-                        return None;
-                    }
-                    index += 1;
-                }
-                Hold::Any => {
-                    full.get(index)?;
-                    index += 1;
-                }
-                Hold::Spread(overridden) => {
-                    let first = full.get(index)?;
-                    if first
-                        .as_ref()
-                        .is_some_and(|key| overridden.iter().any(|own| own == key))
-                    {
-                        return None;
-                    }
-                    shallow = 1;
-                }
-            }
-        }
-        let rest = &full[index..];
-        let needed = if is_write { 1 + shallow } else { shallow };
-        if rest.len() < needed {
-            return None;
-        }
-        let chain: Chain = self.part.iter().chain(rest).take(keep).cloned().collect();
-        Some(if is_write {
-            Change::Write(chain)
-        } else {
-            Change::Mutation(chain)
-        })
-    }
-}
-
 /// The names that the program changes, directly, through an alias or through
 /// a call to a local function. A name of the program that no change reaches
 /// is not in the set.
@@ -175,7 +111,7 @@ pub(super) fn changed_names(program: &Program<'_>) -> FxHashSet<String> {
         return FxHashSet::default();
     };
     let keep = chain_keep(&edges);
-    propagate(&edges, changes, keep).unwrap_or_default()
+    propagate(&edges, &changes, keep).unwrap_or_default()
 }
 
 /// The aliases and the direct changes of the program. Returns `None` when
@@ -205,7 +141,7 @@ fn collect(program: &Program<'_>) -> Option<(Vec<Edge>, Vec<NamedChange>)> {
 #[cfg(test)]
 fn changed_names_uncut(program: &Program<'_>) -> Option<FxHashSet<String>> {
     let (edges, changes) = collect(program)?;
-    propagate(&edges, changes, usize::MAX)
+    propagate(&edges, &changes, usize::MAX)
 }
 
 /// The number of chain keys that the analysis keeps: the longest
@@ -230,49 +166,202 @@ fn chain_keep(edges: &[Edge]) -> usize {
         + 2
 }
 
+/// Sentinel key ID representing a computed (`None`) member key.
+const COMPUTED_KEY: u32 = u32::MAX;
+
+/// Local string interner for one [`propagate`] pass.
+///
+/// A large config file can hit `MAX_STEPS` (200,000) propagation states, so
+/// replacing heap-allocated `String` and `Vec<Option<String>>` chains with
+/// 4-byte `u32` IDs cuts peak memory by an order of magnitude.
+#[derive(Default)]
+struct Interner<'a> {
+    ids: FxHashMap<&'a str, u32>,
+    strings: Vec<&'a str>,
+}
+
+impl<'a> Interner<'a> {
+    fn intern(&mut self, value: &'a str) -> u32 {
+        if let Some(&id) = self.ids.get(value) {
+            return id;
+        }
+        let id = u32::try_from(self.strings.len()).unwrap_or(COMPUTED_KEY - 1);
+        self.strings.push(value);
+        self.ids.insert(value, id);
+        id
+    }
+
+    fn intern_key(&mut self, key: Option<&'a str>) -> u32 {
+        key.map_or(COMPUTED_KEY, |s| self.intern(s))
+    }
+
+    fn resolve(&self, id: u32) -> &'a str {
+        self.strings[id as usize]
+    }
+}
+
+enum CompactHold {
+    Key(u32),
+    Any,
+    Spread(Box<[u32]>),
+}
+
+struct CompactEdge {
+    root: u32,
+    prefix: Box<[u32]>,
+    holds: Box<[CompactHold]>,
+    part: Box<[u32]>,
+}
+
+impl CompactEdge {
+    fn translate(&self, chain: &[u32], is_write: bool, keep: usize) -> Option<Rc<[u32]>> {
+        let prefix_len = self.prefix.len();
+        let full_len = prefix_len + chain.len();
+        let get_full = |i: usize| -> Option<u32> {
+            if i < prefix_len {
+                Some(self.prefix[i])
+            } else {
+                chain.get(i - prefix_len).copied()
+            }
+        };
+
+        let mut index = 0;
+        let mut shallow = 0;
+        for hold in &self.holds {
+            match hold {
+                CompactHold::Key(key) => {
+                    let found = get_full(index)?;
+                    if found != COMPUTED_KEY && found != *key {
+                        return None;
+                    }
+                    index += 1;
+                }
+                CompactHold::Any => {
+                    get_full(index)?;
+                    index += 1;
+                }
+                CompactHold::Spread(overridden) => {
+                    let first = get_full(index)?;
+                    if first != COMPUTED_KEY && overridden.contains(&first) {
+                        return None;
+                    }
+                    shallow = 1;
+                }
+            }
+        }
+        let rest_len = full_len.saturating_sub(index);
+        let needed = if is_write { 1 + shallow } else { shallow };
+        if rest_len < needed {
+            return None;
+        }
+        let out_len = (self.part.len() + rest_len).min(keep);
+        let mut out = Vec::with_capacity(out_len);
+        for &item in self.part.iter().take(out_len) {
+            out.push(item);
+        }
+        let rem = out_len - out.len();
+        for offset in 0..rem {
+            if let Some(item) = get_full(index + offset) {
+                out.push(item);
+            }
+        }
+        Some(Rc::from(out))
+    }
+}
+
 /// Follow each change along the aliases to the roots, with each chain cut to
 /// `keep` keys. Returns `None` when the analysis stops at [`MAX_STEPS`].
 fn propagate(
     edges: &[Edge],
-    changes: Vec<(String, Change)>,
+    changes: &[(String, Change)],
     keep: usize,
 ) -> Option<FxHashSet<String>> {
-    let mut edges_by_name: FxHashMap<&str, Vec<&Edge>> = FxHashMap::default();
-    for edge in edges {
-        edges_by_name
-            .entry(edge.name.as_str())
-            .or_default()
-            .push(edge);
-    }
     let mut steps = changes.len();
     if steps > MAX_STEPS {
         count_steps(steps);
         return None;
     }
-    let changes: Vec<(String, Change)> = changes
-        .into_iter()
-        .map(|(name, change)| (name, change.cut(keep)))
-        .collect();
-    let mut seen: FxHashSet<(String, Change)> = changes.iter().cloned().collect();
-    let mut pending = changes;
-    while let Some((name, change)) = pending.pop() {
-        for edge in edges_by_name.get(name.as_str()).into_iter().flatten() {
+
+    let mut interner = Interner::default();
+    let mut edges_by_name: FxHashMap<u32, Vec<CompactEdge>> = FxHashMap::default();
+    for edge in edges {
+        let name = interner.intern(&edge.name);
+        let root = interner.intern(&edge.root);
+        let prefix: Box<[u32]> = edge
+            .prefix
+            .iter()
+            .map(|k| interner.intern_key(k.as_deref()))
+            .collect();
+        let holds: Box<[CompactHold]> = edge
+            .holds
+            .iter()
+            .map(|h| match h {
+                Hold::Key(k) => CompactHold::Key(interner.intern(k)),
+                Hold::Any => CompactHold::Any,
+                Hold::Spread(keys) => {
+                    CompactHold::Spread(keys.iter().map(|s| interner.intern(s)).collect())
+                }
+            })
+            .collect();
+        let part: Box<[u32]> = edge
+            .part
+            .iter()
+            .map(|k| interner.intern_key(k.as_deref()))
+            .collect();
+        edges_by_name.entry(name).or_default().push(CompactEdge {
+            root,
+            prefix,
+            holds,
+            part,
+        });
+    }
+
+    type CompactState = (u32, bool, Rc<[u32]>);
+    let mut seen: FxHashSet<CompactState> = FxHashSet::default();
+    let mut pending: Vec<CompactState> = Vec::with_capacity(changes.len());
+    for (name, change) in changes {
+        let name_id = interner.intern(name);
+        let (is_write, chain) = match change {
+            Change::Write(chain) => (true, chain),
+            Change::Mutation(chain) => (false, chain),
+        };
+        let compact_chain: Rc<[u32]> = chain
+            .iter()
+            .take(keep)
+            .map(|k| interner.intern_key(k.as_deref()))
+            .collect();
+        let state = (name_id, is_write, compact_chain);
+        seen.insert(state.clone());
+        pending.push(state);
+    }
+
+    while let Some((name, is_write, chain)) = pending.pop() {
+        for edge in edges_by_name.get(&name).into_iter().flatten() {
             steps += 1;
             if steps > MAX_STEPS {
                 count_steps(steps);
                 return None;
             }
-            let Some(next) = edge.translate(&change, keep) else {
+            let Some(next_chain) = edge.translate(&chain, is_write, keep) else {
                 continue;
             };
-            let next = (edge.root.clone(), next);
+            let next = (edge.root, is_write, next_chain);
             if seen.insert(next.clone()) {
                 pending.push(next);
             }
         }
     }
     count_steps(steps);
-    Some(seen.into_iter().map(|(name, _)| name).collect())
+    let mut changed_ids: FxHashSet<u32> = FxHashSet::default();
+    for (name, _, _) in seen {
+        changed_ids.insert(name);
+    }
+    Some(
+        changed_ids
+            .into_iter()
+            .map(|id| interner.resolve(id).to_owned())
+            .collect(),
+    )
 }
 
 /// The functions of the program that a name binds, with the argument index
@@ -854,10 +943,6 @@ fn member_key(member: &MemberExpression<'_>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use oxc_allocator::Allocator;
-    use oxc_parser::Parser;
-    use oxc_span::SourceType;
-
     use super::{changed_names, changed_names_uncut};
 
     /// Configs from the alias tests, each without recursion, so the analysis
@@ -880,10 +965,15 @@ mod tests {
     #[test]
     fn chain_cut_gives_the_same_changed_names() {
         for source in SOURCES {
-            let allocator = Allocator::default();
-            let parsed = Parser::new(&allocator, source, SourceType::cjs()).parse();
-            let uncut = changed_names_uncut(&parsed.program).expect("no limit applies");
-            assert_eq!(changed_names(&parsed.program), uncut, "{source}");
+            crate::plugins::config_parser::ParsedConfigAst::with(
+                source,
+                std::path::Path::new("config.cjs"),
+                |ast| {
+                    let program = ast.literal().unwrap();
+                    let uncut = changed_names_uncut(program).expect("no limit applies");
+                    assert_eq!(changed_names(program), uncut, "{source}");
+                },
+            );
         }
     }
 }

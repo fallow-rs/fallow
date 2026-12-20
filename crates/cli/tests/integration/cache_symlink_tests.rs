@@ -28,7 +28,7 @@ fn project() -> Project {
     .expect("package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minCorpusSizeForTokenCache":1}}"#,
+        r#"{"duplication":{"minCorpusSizeForTokenCache":1}}"#,
     )
     .expect("config");
     let body = "export function f(a: number) {\n  const b = a * 2;\n  return b + 1;\n}\n";
@@ -65,8 +65,8 @@ fn project() -> Project {
 fn run_cache_writers(root: &Path) -> bool {
     let mut snapshot_refused = false;
     for (command, args) in [
-        ("check", &["--format", "json", "--quiet"][..]),
-        ("dupes", &["--format", "json", "--quiet"][..]),
+        ("dead-code", &["--format", "json", "--quiet"][..]),
+        ("duplication", &["--format", "json", "--quiet"][..]),
         ("health", &["--format", "json", "--quiet", "--hotspots"][..]),
         (
             "health",
@@ -154,13 +154,13 @@ fn a_committed_cache_dir_outside_the_project_is_ignored() {
     std::fs::write(
         p.root.join(".fallowrc.json"),
         format!(
-            r#"{{"cache":{{"dir":"{outside}"}},"duplicates":{{"minCorpusSizeForTokenCache":1}}}}"#
+            r#"{{"cache":{{"dir":"{outside}"}},"duplication":{{"minCorpusSizeForTokenCache":1}}}}"#
         ),
     )
     .expect("config");
     let root = p.root.display().to_string();
     let args = [
-        "check",
+        "dead-code",
         "--root",
         root.as_str(),
         "--format",

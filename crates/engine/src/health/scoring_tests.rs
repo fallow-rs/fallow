@@ -610,10 +610,10 @@ fn inherited_crap_suppression_keeps_raw_function_measurements() {
     };
     for (suppressed, expected_above) in [(false, 2), (true, 1)] {
         module.suppressions = if suppressed {
-            vec![crate::suppress::Suppression::issue(
+            vec![crate::suppress::Suppression::finding(
                 1,
                 1,
-                crate::suppress::IssueKind::Complexity,
+                crate::suppress::Rule::HighCrapScore,
             )]
         } else {
             Vec::new()
@@ -887,19 +887,11 @@ fn compute_file_scores_single_file_with_function() {
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
         file_id: crate::discover::FileId(0),
         path: path_a.clone(),
-        exports: vec![fallow_types::extract::ExportInfo {
-            name: crate::source::ExportName::Named("foo".into()),
-            local_name: None,
-            is_type_only: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![fallow_types::extract::ExportInfo::new(
+            crate::source::ExportName::Named("foo".into()),
+            false,
+            oxc_span::Span::empty(0),
+        )]
         .into(),
         ..Default::default()
     }];
@@ -1240,19 +1232,11 @@ fn compute_file_scores_with_unused_file_populates_evidence() {
     let resolved_modules = vec![fallow_graph::resolve::ResolvedModule {
         file_id: crate::discover::FileId(0),
         path: path_a.clone(),
-        exports: vec![fallow_types::extract::ExportInfo {
-            name: crate::source::ExportName::Named("orphan".into()),
-            local_name: None,
-            is_type_only: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }]
+        exports: vec![fallow_types::extract::ExportInfo::new(
+            crate::source::ExportName::Named("orphan".into()),
+            false,
+            oxc_span::Span::empty(0),
+        )]
         .into(),
         ..Default::default()
     }];
@@ -1599,32 +1583,16 @@ fn compute_file_scores_analysis_counts_unused_exports_and_types() {
         file_id: crate::discover::FileId(0),
         path: path_a.clone(),
         exports: vec![
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("foo".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("bar".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("foo".into()),
+                false,
+                oxc_span::Span::empty(0),
+            ),
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("bar".into()),
+                false,
+                oxc_span::Span::empty(0),
+            ),
         ]
         .into(),
         ..Default::default()
@@ -1654,32 +1622,16 @@ fn compute_file_scores_analysis_counts_unused_exports_and_types() {
         }],
     );
     module.exports = vec![
-        fallow_types::extract::ExportInfo {
-            name: crate::source::ExportName::Named("foo".into()),
-            local_name: None,
-            is_type_only: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        fallow_types::extract::ExportInfo {
-            name: crate::source::ExportName::Named("bar".into()),
-            local_name: None,
-            is_type_only: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        },
+        fallow_types::extract::ExportInfo::new(
+            crate::source::ExportName::Named("foo".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
+        fallow_types::extract::ExportInfo::new(
+            crate::source::ExportName::Named("bar".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
     ]
     .into();
     let modules = vec![module];
@@ -1775,45 +1727,21 @@ fn total_exports_counts_graph_modules_not_extraction_modules() {
         file_id: crate::discover::FileId(0),
         path: path_a.clone(),
         exports: vec![
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("foo".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("bar".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("baz".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("foo".into()),
+                false,
+                oxc_span::Span::empty(0),
+            ),
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("bar".into()),
+                false,
+                oxc_span::Span::empty(0),
+            ),
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("baz".into()),
+                false,
+                oxc_span::Span::new(0, 0),
+            ),
         ]
         .into(),
         ..Default::default()
@@ -1843,32 +1771,16 @@ fn total_exports_counts_graph_modules_not_extraction_modules() {
         }],
     );
     module.exports = vec![
-        fallow_types::extract::ExportInfo {
-            name: crate::source::ExportName::Named("foo".into()),
-            local_name: None,
-            is_type_only: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        },
-        fallow_types::extract::ExportInfo {
-            name: crate::source::ExportName::Named("bar".into()),
-            local_name: None,
-            is_type_only: false,
-            visibility: crate::source::VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::empty(0),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        },
+        fallow_types::extract::ExportInfo::new(
+            crate::source::ExportName::Named("foo".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
+        fallow_types::extract::ExportInfo::new(
+            crate::source::ExportName::Named("bar".into()),
+            false,
+            oxc_span::Span::empty(0),
+        ),
     ]
     .into();
     let modules = vec![module];
@@ -1998,45 +1910,21 @@ fn compute_file_scores_value_export_counts_tracked() {
         file_id: crate::discover::FileId(0),
         path: path_a.clone(),
         exports: vec![
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("a".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("b".into()),
-                local_name: None,
-                is_type_only: false,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
-            fallow_types::extract::ExportInfo {
-                name: crate::source::ExportName::Named("T".into()),
-                local_name: None,
-                is_type_only: true,
-                visibility: crate::source::VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::empty(0),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            },
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("a".into()),
+                false,
+                oxc_span::Span::empty(0),
+            ),
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("b".into()),
+                false,
+                oxc_span::Span::empty(0),
+            ),
+            fallow_types::extract::ExportInfo::new(
+                crate::source::ExportName::Named("T".into()),
+                true,
+                oxc_span::Span::empty(0),
+            ),
         ]
         .into(),
         ..Default::default()

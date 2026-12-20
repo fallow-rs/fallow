@@ -1,9 +1,7 @@
 //! The engine options that `fallow health` builds from its parsed arguments.
 
-use std::process::ExitCode;
-
-use crate::error::emit_input_error;
-
+use crate::dispatch::HealthDispatchArgsFlags;
+use fallow_engine::health::HealthGateFlags;
 pub(super) fn health_threshold_overrides(
     args: &super::HealthDispatchArgs<'_>,
 ) -> fallow_engine::health::HealthThresholdOverrides {
@@ -21,12 +19,19 @@ pub(super) fn health_gate_options(
     fallow_engine::health::HealthGateOptions {
         min_score: args.min_score,
         min_severity: args.min_severity,
-        report_only: args.report_only,
-        fail_on_stale_baseline: args.fail_on_stale_baseline,
-        fail_on_parse_error: args.fail_on_parse_error,
+        flags: fallow_types::flag_set!(HealthGateFlags {
+            REPORT_ONLY: args.flags.contains(HealthDispatchArgsFlags::REPORT_ONLY),
+            FAIL_ON_STALE_BASELINE: args
+                .flags
+                .contains(HealthDispatchArgsFlags::FAIL_ON_STALE_BASELINE),
+            FAIL_ON_PARSE_ERROR: args
+                .flags
+                .contains(HealthDispatchArgsFlags::FAIL_ON_PARSE_ERROR),
+            FAIL_ON_UNMATCHED_COVERAGE: args
+                .flags
+                .contains(HealthDispatchArgsFlags::FAIL_ON_UNMATCHED_COVERAGE),
+        }),
         stale_threshold_override: args.stale_threshold_override,
-        fail_on_issues: false,
-        fail_on_unmatched_coverage: args.fail_on_unmatched_coverage,
     }
 }
 
@@ -52,22 +57,4 @@ pub(super) fn health_coverage_inputs<'a>(
         coverage_relocated: false,
         crap_coverage: args.crap_coverage,
     }
-}
-
-pub(super) fn validate_health_report_only_gate(
-    report_only: bool,
-    min_score: Option<f64>,
-    min_severity: Option<fallow_output::FindingSeverity>,
-    output: fallow_config::OutputFormat,
-) -> Result<(), ExitCode> {
-    if report_only && (min_score.is_some() || min_severity.is_some()) {
-        return Err(emit_input_error(
-            "--report-only cannot be combined with --min-score or --min-severity. \
-             --report-only always exits 0; drop it to gate on score/severity, or \
-             drop the gate flags to stay advisory.",
-            output,
-        ));
-    }
-
-    Ok(())
 }

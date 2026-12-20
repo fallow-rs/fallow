@@ -130,7 +130,7 @@ pub fn normalize_uri(path: &str) -> String {
 /// [`normalize_uri`] does not escape `%`, so a file name that holds a
 /// literal `%5B` or `%5D` does not round-trip. Such names are rare.
 ///
-/// A diff and a review comment name the file as git does, so a CI issue
+/// A diff and a review comment name the file as git does, so a CI finding
 /// carries this form.
 #[must_use]
 pub fn uri_to_path(uri: &str) -> String {

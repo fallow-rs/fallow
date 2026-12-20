@@ -131,21 +131,27 @@ impl Plugin for AstroPlugin {
         result
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let config_path = ast.path;
+        let source = ast.source;
         let mut result = PluginResult::default();
-        crate::plugins::add_import_referenced_dependencies(&mut result, source, config_path);
+        crate::plugins::add_import_referenced_dependencies(&mut result, ast);
         if !source.contains(PASSTHROUGH_IMAGE_SERVICE) {
             result
                 .referenced_dependencies
                 .push(DEFAULT_IMAGE_SERVICE_PACKAGE.to_string());
         }
-        for value in starlight_file_values(source, config_path) {
+        for value in starlight_file_values(ast) {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
         result.set_config_production_output_bundling(
             config_path,
             root,
-            super::production_output::astro_config_bundling(source, config_path),
+            super::production_output::astro_config_bundling(ast),
         );
         result
     }
@@ -155,8 +161,8 @@ const STARLIGHT_PACKAGE: &str = "@astrojs/starlight";
 
 /// Read the `components` override values and the `customCss` items of each
 /// Starlight integration call in the `integrations` array.
-fn starlight_file_values(source: &str, config_path: &Path) -> Vec<String> {
-    config_parser::extract_from_source(source, config_path, |program| {
+fn starlight_file_values(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+    ast.read(|program| {
         let callees = starlight_import_names(program);
         if callees.is_empty() {
             return None;
@@ -268,7 +274,7 @@ mod tests {
 
     fn resolve(source: &str) -> PluginResult {
         let root = Path::new("/project");
-        AstroPlugin.resolve_config(&root.join("astro.config.mjs"), source, root)
+        AstroPlugin.resolve_fixture(&root.join("astro.config.mjs"), source, root)
     }
 
     #[test]

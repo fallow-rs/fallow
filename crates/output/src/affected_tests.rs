@@ -1,4 +1,4 @@
-//! Advisory test selection carried by `fallow list --affected-tests`.
+//! Advisory test selection carried by `fallow project info --affected-tests`.
 //!
 //! The selection comes from static import reachability. It is a fast local
 //! subset of the test suite, not a replacement for the full suite in CI. A
@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-/// `affected_tests` block of `fallow list --affected-tests --base <REF> --format json`.
+/// `affected_tests` block of `fallow project info --affected-tests --base <REF> --format json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AffectedTestsListing {
@@ -68,7 +68,7 @@ pub struct AffectedTestOutput {
     /// the file, for example in a project without workspaces.
     pub workspace: Option<String>,
     /// The source that declared the test entry point, as
-    /// `fallow list --entry-points` reports it, for example `vitest`
+    /// `fallow project info --entry-points` reports it, for example `vitest`
     /// or `test file`.
     pub source: String,
     /// Every changed file that this test reaches, sorted by path.

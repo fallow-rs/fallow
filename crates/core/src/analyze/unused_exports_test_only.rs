@@ -37,7 +37,7 @@ pub struct TestOnlyCandidate {
 /// use. Empty in a production run, because its graph has no test-side file.
 pub fn find_test_only_export_candidates(input: UnusedExportInput<'_>) -> Vec<TestOnlyCandidate> {
     let config = input.config;
-    if config.production {
+    if config.production() {
         return Vec::new();
     }
     let graph = input.graph;
@@ -173,10 +173,10 @@ fn drop_forwarding_barrels(
             return false;
         }
         !module.re_exports.iter().any(|edge| {
-            edge.exported_name == name
+            edge.exported_name(graph) == name
                 && reported.contains(&(
                     edge.source_file,
-                    edge.imported_name.as_str(),
+                    edge.imported_name(graph),
                     export.is_type_only,
                 ))
         })

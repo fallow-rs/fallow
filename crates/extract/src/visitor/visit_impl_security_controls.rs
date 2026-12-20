@@ -1,5 +1,6 @@
 //! Security control classifier and declarative validation capture helpers.
 
+use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_span::Span;
 
@@ -109,7 +110,7 @@ impl ModuleInfoExtractor {
     /// Record comparison syntax for verification, without claiming URL provenance
     /// or that this branch protects a particular input or sink.
     pub(super) fn capture_origin_guard_observation(&mut self, statement: &IfStatement<'_>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         let Expression::BinaryExpression(comparison) = unwrap_static_expr(&statement.test) else {
@@ -152,16 +153,18 @@ impl ModuleInfoExtractor {
     }
 
     fn has_package_evidence(&self, package: &str) -> bool {
-        self.imports.iter().any(|import| {
-            !import.is_type_only && import_source_matches_package(&import.source, package)
-        }) || self
-            .require_calls
-            .iter()
-            .any(|require| import_source_matches_package(&require.source, package))
+        (self.has_import_flag(crate::visitor::ImportPresenceFlags::HAS_SECURITY_VALIDATION_PKG)
+            && self.imports.iter().any(|import| {
+                !import.is_type_only && import_source_matches_package(&import.source, package)
+            }))
+            || self
+                .require_calls
+                .iter()
+                .any(|require| import_source_matches_package(&require.source, package))
     }
 
     pub(super) fn capture_declarative_validation_control(&mut self, expr: &CallExpression<'_>) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         let Some(callee_path) = self
@@ -206,7 +209,7 @@ impl ModuleInfoExtractor {
         &mut self,
         expr: &NewExpression<'_>,
     ) {
-        if self.skip_security {
+        if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         let Some(call) =

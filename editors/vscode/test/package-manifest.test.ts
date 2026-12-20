@@ -112,14 +112,14 @@ describe("package.json activation events", () => {
 describe("package.json view title menus", () => {
   it("shows run analysis before results are loaded", () => {
     expect(viewTitleCommand("fallow.analyze")).toMatchObject({
-      when: "(view == fallow.deadCode || view == fallow.duplicates) && !fallow.hasAnalyzed",
+      when: "(view == fallow.deadCode || view == fallow.duplication) && !fallow.hasAnalyzed",
       group: "navigation",
     });
   });
 
   it("shows reload analysis after results are loaded", () => {
     expect(viewTitleCommand("fallow.reloadAnalysis")).toMatchObject({
-      when: "(view == fallow.deadCode || view == fallow.duplicates) && fallow.hasAnalyzed",
+      when: "(view == fallow.deadCode || view == fallow.duplication) && fallow.hasAnalyzed",
       group: "navigation",
     });
   });
@@ -137,7 +137,7 @@ describe("package.json view title menus", () => {
     expect(setting?.default).toEqual([]);
     expect(setting?.scope).toBe("resource");
     expect(setting?.markdownDescription).toContain(".vscode/settings.json");
-    expect(setting?.markdownDescription).toContain("CI and `fallow check` still report");
+    expect(setting?.markdownDescription).toContain("CI and `fallow dead-code` still report");
   });
 });
 

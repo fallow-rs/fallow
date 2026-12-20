@@ -16,10 +16,11 @@ readme = "../../README.md"
 doctest = false
 
 [features]
-extension = ["dep:serde", "dep:serde_json", "dep:sha2"]
+extension = ["dep:ed25519-dalek", "dep:serde", "dep:serde_json", "dep:sha2"]
 tokio = ["dep:tokio"]
 
 [dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use crate::common::{CommandOutput, commit_all, git, parse_json, run_fallow_in_root};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, run_fallow_in_root};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -54,14 +54,14 @@ fn allow(names: &str) -> String {
 
 fn run_policy(root: &Path, extra: &[&str]) -> CommandOutput {
     let mut args = vec![
-        "--policy-violations",
+        "--only-rules=policy-violation",
         "--format",
         "json",
         "--quiet",
         "--no-cache",
     ];
     args.extend_from_slice(extra);
-    run_fallow_in_root("dead-code", root, &args)
+    run_fallow_in_root("architecture", root, &args)
 }
 
 /// `(line, matched)` of each policy finding, in report order.
@@ -83,7 +83,7 @@ fn check(source: &str, names: &str) -> Vec<(u64, String)> {
     let dir = project(source, &allow(names));
     let output = run_policy(dir.path(), &[]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    findings(&parse_json(&output))
+    findings(&parse_analysis(&output))
 }
 
 fn expected(rows: &[(u64, &str)]) -> Vec<(u64, String)> {
@@ -93,7 +93,7 @@ fn expected(rows: &[(u64, &str)]) -> Vec<(u64, String)> {
 }
 
 #[test]
-fn issue_repro_reports_only_the_unlisted_name() {
+fn finding_repro_reports_only_the_unlisted_name() {
     let source = "import { Vector3 } from 'three';\nimport { Mesh } from 'three';\n\nexport const up = new Vector3(0, 1, 0);\nexport const body = Mesh;\n";
     assert_eq!(check(source, MATHS_ONLY), expected(&[(2, "three: Mesh")]));
 }
@@ -186,7 +186,7 @@ fn type_only_binding_is_a_separate_site_and_ignore_type_only_skips_it() {
     );
     let output = run_policy(dir.path(), &[]);
     assert_eq!(
-        findings(&parse_json(&output)),
+        findings(&parse_analysis(&output)),
         expected(&[(1, "three: Group")])
     );
 }
@@ -198,7 +198,7 @@ fn absent_or_empty_list_keeps_the_raw_specifier_and_the_note() {
         let dir = project(source, fields);
         let output = run_policy(dir.path(), &[]);
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-        let json = parse_json(&output);
+        let json = parse_analysis(&output);
         assert_eq!(
             findings(&json),
             expected(&[(1, "three"), (1, "three")]),
@@ -259,7 +259,7 @@ fn banned_import_catches_literal_dynamic_import_and_require_without_allow_names(
     let output = run_policy(dir.path(), &[]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert_eq!(
-        findings(&parse_json(&output)),
+        findings(&parse_analysis(&output)),
         expected(&[
             (1, "three/addons/OrbitControls.js"),
             (3, "three/addons/GLTFLoader.js"),
@@ -292,7 +292,7 @@ fn banned_import_skips_new_url_and_deduplicates_local_loader_calls() {
     let output = run_policy(dir.path(), &[]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert_eq!(
-        findings(&parse_json(&output)),
+        findings(&parse_analysis(&output)),
         expected(&[(2, "three"), (6, "./entry.ts")])
     );
 }
@@ -350,7 +350,7 @@ fn baseline_keys(root: &Path) -> Value {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join(BASELINE)).expect("read baseline"))
             .expect("baseline is JSON");
-    saved["policy_violations"].clone()
+    saved["dead_code"]["policy_violations"].clone()
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn a_baselined_name_does_not_hide_a_new_name_in_the_same_file() {
     .expect("edit source");
     let output = run_policy(root, &["--baseline", &baseline_arg(root)]);
     assert_eq!(
-        findings(&parse_json(&output)),
+        findings(&parse_analysis(&output)),
         expected(&[(1, "three: Group")])
     );
 }
@@ -392,7 +392,7 @@ fn adding_the_list_changes_baseline_keys_and_the_growth_gate_reports_them() {
     write_pack(root, &allow(MATHS_ONLY));
     let stale = run_policy(root, &["--baseline", &baseline_arg(root)]);
     assert_eq!(
-        findings(&parse_json(&stale)),
+        findings(&parse_analysis(&stale)),
         expected(&[(1, "three: Mesh")])
     );
 
@@ -475,7 +475,7 @@ fn guard_states_the_allowed_names() {
         &["src/tick.ts", "--format", "json", "--quiet"],
     );
     assert_eq!(json_output.code, 0, "stderr: {}", json_output.stderr);
-    let rule = &parse_json(&json_output)["files"][0]["policy_rules"][0];
+    let rule = &parse_analysis(&json_output)["files"][0]["policy_rules"][0];
     assert_eq!(rule["patterns"], json!(["three"]));
     assert_eq!(rule["allowed_names"], json!(["Vector3", "Quaternion"]));
 
@@ -497,7 +497,7 @@ fn guard_omits_the_field_without_a_list() {
         dir.path(),
         &["src/tick.ts", "--format", "json", "--quiet"],
     );
-    let rule = &parse_json(&output)["files"][0]["policy_rules"][0];
+    let rule = &parse_analysis(&output)["files"][0]["policy_rules"][0];
     assert_eq!(rule["patterns"], json!(["three"]));
     assert!(rule.get("allowed_names").is_none(), "rule: {rule}");
 }
@@ -505,13 +505,17 @@ fn guard_omits_the_field_without_a_list() {
 #[test]
 fn rule_pack_list_states_the_allowed_names() {
     let dir = project("export const a = 1;\n", &allow(MATHS_ONLY));
-    let json_output = run_fallow_in_root("rule-pack", dir.path(), &["list", "--format", "json"]);
+    let json_output = run_fallow_in_root(
+        "config rule-pack",
+        dir.path(),
+        &["list", "--format", "json"],
+    );
     assert_eq!(json_output.code, 0, "stderr: {}", json_output.stderr);
-    let rule = &parse_json(&json_output)["packs"][0]["rules"][0];
+    let rule = &parse_analysis(&json_output)["packs"][0]["rules"][0];
     assert_eq!(rule["patterns"], json!(["three"]));
     assert_eq!(rule["allowNames"], json!(["Vector3", "Quaternion"]));
 
-    let human = run_fallow_in_root("rule-pack", dir.path(), &["list"]);
+    let human = run_fallow_in_root("config rule-pack", dir.path(), &["list"]);
     assert!(
         human
             .stdout
@@ -524,7 +528,11 @@ fn rule_pack_list_states_the_allowed_names() {
 #[test]
 fn rule_pack_list_omits_the_field_without_a_list() {
     let dir = project("export const a = 1;\n", "");
-    let output = run_fallow_in_root("rule-pack", dir.path(), &["list", "--format", "json"]);
-    let rule = &parse_json(&output)["packs"][0]["rules"][0];
+    let output = run_fallow_in_root(
+        "config rule-pack",
+        dir.path(),
+        &["list", "--format", "json"],
+    );
+    let rule = &parse_analysis(&output)["packs"][0]["rules"][0];
     assert!(rule.get("allowNames").is_none(), "rule: {rule}");
 }

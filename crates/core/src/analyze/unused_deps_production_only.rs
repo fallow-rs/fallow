@@ -106,7 +106,7 @@ pub fn credit_production_ignores(
     let ignore_deps = &config.ignore_dependencies;
     let unused_on = config.rules.unused_dependencies != fallow_config::Severity::Off;
     let type_only_on = config.rules.type_only_dependencies != fallow_config::Severity::Off;
-    if config.production || ignore_deps.is_empty() || !(unused_on || type_only_on) {
+    if !(unused_on || type_only_on) || config.production() || ignore_deps.is_empty() {
         return;
     }
     let Some(excluded_globs) = production_exclude_globset() else {
@@ -144,7 +144,11 @@ pub fn credit_production_ignores(
     }
     // The type-only rule reads only the root manifest, and the unused rule reads
     // only the workspaces that the source walk reaches.
-    let walked = fallow_config::source_walked_workspaces(&config.root, workspaces);
+    let walked = super::super::workspace_index::source_walked_workspaces_for_graph(
+        &config.root,
+        workspaces,
+        graph,
+    );
     for (index, manifest) in root_importers.manifests.iter().enumerate() {
         if !walked
             .iter()

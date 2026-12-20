@@ -182,7 +182,7 @@ fn run_analyze(endpoint: &str, agent_source: Option<&str>) -> CommandOutput {
 }
 
 fn first_finding_function(output: &CommandOutput) -> Option<String> {
-    parse_json(output)
+    crate::common::parse_analysis(output)
         .pointer("/runtime_coverage/findings/0/function")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
@@ -301,7 +301,7 @@ fn analyze_cloud_without_repo_path_keeps_the_suffix_fallback() {
     assert_eq!(first_finding_function(&output).as_deref(), Some("covered"));
 }
 
-pub const REVIEW_PACKET_BODY: &str = r#"{"data":{"schema_version":"fallow-review-packet-v1","repo":"acme/web","actionable":true,"functions":[{"file_path":"/app/src/a.ts","repo_path":"src/a.ts","function_name":"a","hit_count":12}]}}"#;
+const REVIEW_PACKET_BODY: &str = r#"{"data":{"schema_version":"fallow-review-packet-v1","repo":"acme/web","actionable":true,"functions":[{"file_path":"/app/src/a.ts","repo_path":"src/a.ts","function_name":"a","hit_count":12}]}}"#;
 
 #[test]
 fn review_packet_posts_explicit_files_and_functions() {
@@ -583,7 +583,7 @@ fn partial_cloud_capture_preserves_calls_and_withholds_cold_claims() {
         first_finding_function(&baseline).as_deref(),
         Some("covered")
     );
-    let baseline_report = parse_json(&baseline)["runtime_coverage"].clone();
+    let baseline_report = crate::common::parse_analysis(&baseline)["runtime_coverage"].clone();
     assert!(runtime_markdown(baseline_report).contains("- Coverage: 0.0%"));
 
     for marker in ["capturePolicy", "capture_policy"] {
@@ -610,7 +610,7 @@ fn partial_cloud_capture_preserves_calls_and_withholds_cold_claims() {
         let output = run_analyze(&endpoint, None);
         handle.join().unwrap();
         assert_eq!(output.code, 0, "{}", output.stderr);
-        let report = &parse_json(&output)["runtime_coverage"];
+        let report = &crate::common::parse_analysis(&output)["runtime_coverage"];
         assert_eq!(report["actionable"], false);
         assert_eq!(report["verdict"], "unknown");
         // The cloud totals count unhit functions, which a positive-only
@@ -672,5 +672,5 @@ fn runtime_markdown(value: serde_json::Value) -> String {
         runtime_coverage: Some(production),
         ..fallow_output::HealthReport::default()
     };
-    fallow_api::build_health_markdown(&health, &fixture_path("coverage-gaps"))
+    fallow_output::build_health_markdown(&health, &fixture_path("coverage-gaps"))
 }

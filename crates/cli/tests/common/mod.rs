@@ -323,7 +323,9 @@ pub fn output_bounded_with_timeout(
 
 /// Run a prepared command and convert its output to [`CommandOutput`].
 pub fn execute_command(mut cmd: Command) -> CommandOutput {
-    CommandOutput::from_process(output_bounded(&mut cmd))
+    let output = CommandOutput::from_process(output_bounded(&mut cmd));
+    assert_json_file_exit_code(&cmd, &output);
+    output
 }
 
 /// Run a prepared command and convert its output to [`CommandOutput`].
@@ -342,8 +344,36 @@ pub fn run_fallow(subcommand: &str, fixture: &str, args: &[&str]) -> CommandOutp
 /// Run an arbitrary fallow command against an explicit project root.
 pub fn run_fallow_in_root(subcommand: &str, root: &Path, args: &[&str]) -> CommandOutput {
     let mut cmd = fallow_command();
-    cmd.arg(subcommand).arg("--root").arg(root).args(args);
+    cmd.args(subcommand.split_ascii_whitespace())
+        .arg("--root")
+        .arg(root)
+        .args(args);
     execute(cmd)
+}
+
+/// Bind a fixture write to the preview of the same project and options.
+pub fn apply_fix_plan(root: &Path, args: &[&str]) -> CommandOutput {
+    let run = |options: &[&str]| {
+        let mut cmd = fallow_command();
+        if args.contains(&"--type-aware") {
+            configure_type_aware_sidecar(&mut cmd);
+        }
+        cmd.arg("fix")
+            .arg("--root")
+            .arg(root)
+            .args(args)
+            .args(options);
+        execute(cmd)
+    };
+    let mut flags = vec!["--dry-run", "--no-cache"];
+    if !args.contains(&"--format") {
+        flags.extend(["--format", "json"]);
+    }
+    let preview = run(&flags);
+    assert_eq!(preview.code, 0, "{} {}", preview.stdout, preview.stderr);
+    let plan = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(plan.path(), preview.stdout).unwrap();
+    run(&["--plan", plan.path().to_str().unwrap()])
 }
 
 /// Run fallow with no subcommand (combined mode) against a fixture.
@@ -438,13 +468,137 @@ pub fn run_fallow_raw_with_type_aware_sidecar(args: &[&str]) -> CommandOutput {
 }
 
 /// Parse stdout as JSON, panicking with the raw output on failure.
+///
+/// Checks the exit code of a report with [`report_exit_code_error`].
 pub fn parse_json(output: &CommandOutput) -> serde_json::Value {
-    serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
+    let value: serde_json::Value = serde_json::from_str(&output.stdout).unwrap_or_else(|e| {
         panic!(
             "failed to parse JSON: {e}\nstdout was:\n{}\nstderr was:\n{}",
             output.stdout, output.stderr
         )
+    });
+    if let Some(error) = report_exit_code_error(&value, output.code) {
+        panic!("stdout: {error}. stderr: {}", output.stderr);
+    }
+    value
+}
+
+/// Why `document` breaks the `exit_code` contract, or `None`.
+///
+/// CI integrations fail a job from the report alone, so a fallow report
+/// must carry the exit code of its process as an integer. A review envelope
+/// always carries 0: `fallow report --from` renders the same bytes from a
+/// saved report and exits 0. A document in a foreign format, such as SARIF,
+/// has no `kind` and no exit code.
+fn report_exit_code_error(document: &serde_json::Value, process_code: i32) -> Option<String> {
+    let is_report = document
+        .get("kind")
+        .is_some_and(serde_json::Value::is_string)
+        || document["error"] == true
+        || document.get("exit_code").is_some();
+    if !is_report {
+        return None;
+    }
+    let Some(reported) = document["exit_code"].as_i64() else {
+        return Some(format!(
+            "the report has no integer exit_code: {}",
+            document["exit_code"]
+        ));
+    };
+    let expected = if document["kind"] == "review-envelope" {
+        0
+    } else {
+        i64::from(process_code)
+    };
+    (reported != expected).then(|| {
+        format!(
+            "the report has exit_code {reported}, expected {expected}, and the process exited with {process_code}"
+        )
     })
+}
+
+/// The path that `cmd` gives to `--json-file`.
+fn json_file_path(cmd: &Command) -> Option<std::path::PathBuf> {
+    let args: Vec<_> = cmd
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let path = args.iter().enumerate().find_map(|(index, arg)| {
+        if arg == "--json-file" {
+            args.get(index + 1).map(String::as_str)
+        } else {
+            arg.strip_prefix("--json-file=")
+        }
+    })?;
+    Some(
+        cmd.get_current_dir()
+            .map_or_else(|| path.into(), |dir| dir.join(path)),
+    )
+}
+
+/// The `--json-file` document follows the same contract as stdout. An empty
+/// file means that the run printed no report, so the process must exit with 2
+/// and stdout must not hold a report.
+fn assert_json_file_exit_code(cmd: &Command, output: &CommandOutput) {
+    let Some(text) = json_file_path(cmd).and_then(|path| std::fs::read_to_string(path).ok()) else {
+        return;
+    };
+    if text.is_empty() {
+        let printed_report = serde_json::from_str::<serde_json::Value>(&output.stdout)
+            .is_ok_and(|document| document["error"] != true && document.get("kind").is_some());
+        assert!(
+            output.code == 2 && !printed_report,
+            "--json-file is empty, the process exited with {} and stdout holds a report: {printed_report}. stderr: {}",
+            output.code,
+            output.stderr
+        );
+        return;
+    }
+    let document = serde_json::from_str(&text).expect("--json-file holds one JSON document");
+    if let Some(error) = report_exit_code_error(&document, output.code) {
+        panic!("--json-file: {error}. stderr: {}", output.stderr);
+    }
+}
+
+#[test]
+fn the_exit_code_guard_rejects_a_report_that_disagrees_with_the_process() {
+    use serde_json::json;
+    for (document, process_code, accepted) in [
+        (json!({"kind": "audit", "exit_code": 2}), 2, true),
+        (json!({"kind": "audit", "exit_code": 0}), 2, false),
+        (json!({"kind": "audit"}), 0, false),
+        (json!({"kind": "audit", "exit_code": "0"}), 0, false),
+        (json!({"error": true}), 2, false),
+        (json!({"kind": "review-envelope", "exit_code": 0}), 2, true),
+        (json!({"kind": "review-envelope", "exit_code": 2}), 2, false),
+        (json!({"version": "2.1.0", "runs": []}), 1, true),
+    ] {
+        assert_eq!(
+            report_exit_code_error(&document, process_code).is_none(),
+            accepted,
+            "{document} with process exit code {process_code}"
+        );
+    }
+}
+
+/// Decode a report for assertions about analysis results and saved rendering.
+/// Wire contract tests use `parse_json` to inspect the serialized document.
+pub fn parse_analysis(output: &CommandOutput) -> serde_json::Value {
+    analysis(parse_json(output))
+}
+
+pub fn analysis(mut report: serde_json::Value) -> serde_json::Value {
+    if report.get("protocol_version").is_some() && report.get("findings").is_some()
+        || matches!(
+            report["kind"].as_str(),
+            Some(
+                "combined" | "audit" | "audit-brief" | "dead-code-grouped" | "architecture-grouped"
+            )
+        )
+    {
+        fallow_output::wire::read_report(&mut report).expect("valid saved analysis report");
+    }
+    report
 }
 
 /// The array at the JSON pointer `pointer` (RFC 6901, for example
@@ -512,12 +666,13 @@ pub fn canonical_report(output: &CommandOutput) -> String {
 /// [`canonical_report`] with `gate_outcomes` removed, at the root and inside
 /// each combined section.
 ///
-/// For the comparisons that ask whether an opt-in gate flag changed the report.
-/// `gate_outcomes[g].enforced` records whether a verdict is armed, so it is the
-/// one member such a flag is meant to move; everything else must stay put.
+/// Check the process status separately. An opt-in gate can change the
+/// enforcement flag and the exit code while the findings stay the same.
 pub fn canonical_report_without_gate_outcomes(output: &CommandOutput) -> String {
     let mut value = parse_json(output);
     strip_volatile_fields(&mut value);
+    assert_eq!(value["exit_code"], output.code);
+    value.as_object_mut().expect("report").remove("exit_code");
     strip_gate_outcomes(&mut value);
     serde_json::to_string(&value).expect("re-serialize canonical report")
 }

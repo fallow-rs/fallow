@@ -15,7 +15,7 @@ const VERIFY_RUNNER = join(ACTION_DIR, "scripts", "verify-installed.mjs");
 const HANG_VERIFY_TIMEOUT_MS = 50;
 const NORMAL_VERIFY_TIMEOUT_MS = 5_000;
 const HARD_WATCHDOG_MS = 8_000;
-const MOCK_VERSION = "9.9.9";
+const MOCK_VERSION = "4.9.9";
 
 const writeExecutable = async (path, contents) => {
   await writeFile(path, contents, { mode: 0o755 });
@@ -201,7 +201,7 @@ module.exports = { SKIP_ENV, verifyInstalled };
   assertWatchdogDidNotFire(result);
   assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /Verified Ed25519 signatures and SHA-256 digests on fallow binaries/);
-  assert.match(result.stdout, /Installed fallow fallow 9\.9\.9/);
+  assert.match(result.stdout, /Installed fallow 4\.9\.9/);
 });
 
 test("install.sh names both signatures when the verifier checked ML-DSA-65", async (context) => {
@@ -225,66 +225,6 @@ module.exports = { SKIP_ENV, verifyInstalled };
     /Verified Ed25519 and ML-DSA-65 signatures and SHA-256 digests on fallow binaries/,
   );
   assert.doesNotMatch(result.stdout, /::warning::/);
-});
-
-test("install.sh allows a missing ML-DSA-65 signature only for an explicit version input of 3.53.0 or older", async (context) => {
-  const harness = await createHarness(`
-const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
-const verifyInstalled = async (opts) => {
-  console.log("ALLOW_MISSING_MLDSA=" + String(Boolean(opts && opts.allowMissingMldsa)));
-  return {
-    ok: true,
-    package: "fallow-test-binary",
-    version: "${MOCK_VERSION}",
-    mldsa65: opts && opts.allowMissingMldsa ? "not-present" : "verified",
-  };
-};
-module.exports = { SKIP_ENV, verifyInstalled };
-`);
-  context.after(() => rm(harness.root, { force: true, recursive: true }));
-
-  for (const version of ["3.53.0", "3.52.9", "2.77.0"]) {
-    const allowed = await runInstall(harness, undefined, { FALLOW_VERSION: version });
-    assertWatchdogDidNotFire(allowed);
-    assert.equal(allowed.code, 0, `${version}: ${allowed.stdout}\n${allowed.stderr}`);
-    assert.match(allowed.stdout, /ALLOW_MISSING_MLDSA=true/, version);
-  }
-
-  for (const version of ["", "latest", "3.53.1", "3.54.0", "^3.53.0", "3.53.0-rc.1"]) {
-    const required = await runInstall(harness, undefined, { FALLOW_VERSION: version });
-    assertWatchdogDidNotFire(required);
-    assert.equal(required.code, 0, `${version}: ${required.stdout}\n${required.stderr}`);
-    assert.match(required.stdout, /ALLOW_MISSING_MLDSA=false/, version);
-  }
-});
-
-test("install.sh allows a missing ML-DSA-65 signature for an exact pin of 3.53.0 or older in package.json", async (context) => {
-  const harness = await createHarness(`
-const SKIP_ENV = "FALLOW_SKIP_BINARY_VERIFY";
-const verifyInstalled = async (opts) => {
-  console.log("ALLOW_MISSING_MLDSA=" + String(Boolean(opts && opts.allowMissingMldsa)));
-  return { ok: true, package: "fallow-test-binary", version: "${MOCK_VERSION}", mldsa65: "verified" };
-};
-module.exports = { SKIP_ENV, verifyInstalled };
-`);
-  context.after(() => rm(harness.root, { force: true, recursive: true }));
-
-  const cases = [
-    ["3.53.0", true],
-    ["3.40.2", true],
-    ["^3.53.0", false],
-    ["3.54.0", false],
-  ];
-  for (const [spec, allowed] of cases) {
-    await writeFile(
-      join(harness.projectRoot, "package.json"),
-      `${JSON.stringify({ devDependencies: { fallow: spec } })}\n`,
-    );
-    const result = await runInstall(harness, undefined, { FALLOW_VERSION: "" });
-    assertWatchdogDidNotFire(result);
-    assert.equal(result.code, 0, `${spec}: ${result.stdout}\n${result.stderr}`);
-    assert.match(result.stdout, new RegExp(`ALLOW_MISSING_MLDSA=${allowed}`), spec);
-  }
 });
 
 test("install.sh keeps the skipped verification path at status zero", async (context) => {
@@ -321,7 +261,7 @@ module.exports = { SKIP_ENV, verifyInstalled };
     `${result.stdout}\n${result.stderr}`,
     /::error::fallow binary verification failed \/tmp\/fallow \(sig-invalid\): test signature mismatch/,
   );
-  assert.match(result.stdout, /Verification ran against fallow 9\.9\.9/);
+  assert.match(result.stdout, /Verification ran against fallow 4\.9\.9/);
 });
 
 test("install.sh escapes the verification failure context", async (context) => {
@@ -366,7 +306,7 @@ test("install.sh puts the npm global bin folder on PATH when fallow is not on it
   const result = await runInstall(harness, NORMAL_VERIFY_TIMEOUT_MS, { GITHUB_PATH: githubPath });
   assertWatchdogDidNotFire(result);
   assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /Installed fallow fallow 9\.9\.9/);
+  assert.match(result.stdout, /Installed fallow 4\.9\.9/);
   assert.equal(await readFile(githubPath, "utf8"), `${harness.globalBin}\n`);
 });
 
@@ -391,7 +331,7 @@ test("install.sh puts the npm global bin folder first when another fallow is on 
   const result = await runInstall(harness, NORMAL_VERIFY_TIMEOUT_MS, { GITHUB_PATH: githubPath });
   assertWatchdogDidNotFire(result);
   assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /Installed fallow fallow 9\.9\.9/);
+  assert.match(result.stdout, /Installed fallow 4\.9\.9/);
   assert.equal(await readFile(githubPath, "utf8"), `${harness.globalBin}\n`);
 });
 
@@ -405,7 +345,18 @@ test("install.sh fails at install time when npm installed no fallow command", as
   assert.equal(result.code, 1, `${result.stdout}\n${result.stderr}`);
   assert.match(
     result.stdout,
-    /::error::npm installed fallow 9\.9\.9, but the npm global bin folder .* does not contain a fallow command/,
+    /::error::npm installed fallow 4\.9\.9, but the npm global bin folder .* does not contain a fallow command/,
   );
   assert.doesNotMatch(result.stdout, /unknown version/);
 });
+
+for (const major of [3, 5]) {
+  test(`install.sh rejects major ${major} before analysis`, async (context) => {
+    const harness = await createHarness(PASSING_VERIFIER);
+    context.after(() => rm(harness.root, { force: true, recursive: true }));
+    await writeExecutable(join(harness.globalBin, "fallow"), `#!/bin/sh\necho fallow ${major}.0.0\n`);
+    const result = await runInstall(harness, NORMAL_VERIFY_TIMEOUT_MS);
+    assert.equal(result.code, 2, result.stdout + result.stderr);
+    assert.ok(result.stdout.includes(`Use fallow-rs/fallow@v${major}`));
+  });
+}

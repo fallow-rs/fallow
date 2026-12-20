@@ -1,5 +1,6 @@
 //! Health result assembly helpers.
 
+use crate::health::HealthExecutionFlags;
 use std::time::Duration;
 
 use fallow_config::{PartialRulesConfig, ResolvedConfig, Severity};
@@ -102,7 +103,7 @@ pub(super) fn finalize_health_result<R>(
         coverage_gaps_has_findings,
         coverage_gaps_has_error_findings,
         judged_threshold_overrides,
-        findings_gate,
+        mut findings_gate,
     } = output;
 
     // The caller captured `workspace_diagnostics` before the analysis started,
@@ -146,6 +147,17 @@ pub(super) fn finalize_health_result<R>(
         delta_mode,
     });
 
+    findings_gate.invalid_threshold_overrides = report
+        .threshold_findings
+        .iter()
+        .filter(|row| row.blocks())
+        .count();
+    if !opts.flags.contains(HealthExecutionFlags::COMPLEXITY) {
+        report.threshold_findings.clear();
+    } else if let Some(top) = opts.top {
+        report.threshold_findings.truncate(top);
+    }
+
     let split_facts_by_file =
         super::split_facts_by_file(files, modules, scope.changed_files.as_ref(), &report);
     build_health_result(HealthResultInput {
@@ -167,13 +179,18 @@ pub(super) fn finalize_health_result<R>(
 }
 
 fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<'_>) {
-    if input.opts.css {
-        let scan_changed_files = if input.opts.css_deep {
+    if input.opts.flags.contains(HealthExecutionFlags::CSS) {
+        let scan_changed_files = if input.opts.flags.contains(HealthExecutionFlags::CSS_DEEP) {
             None
         } else {
             input.changed_files
         };
-        let output_changed_files = input.opts.css_deep.then_some(input.changed_files).flatten();
+        let output_changed_files = input
+            .opts
+            .flags
+            .contains(HealthExecutionFlags::CSS_DEEP)
+            .then_some(input.changed_files)
+            .flatten();
         let delta_mode = input.delta_mode.take();
         let source_overrides = delta_mode.as_ref().and_then(HealthDeltaMode::base_sources);
         let computation = compute_css_analytics_report_with_delta(
@@ -205,7 +222,10 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
             modules: input.modules,
             files: input.files,
             config: input.config,
-            include_cross_file_reachability: input.opts.css_deep,
+            include_cross_file_reachability: input
+                .opts
+                .flags
+                .contains(HealthExecutionFlags::CSS_DEEP),
             dead_code_results: input.dead_code_results,
             source_overrides,
         });
@@ -332,7 +352,7 @@ impl<'a> StylingSuppressionIndex<'a> {
         Self { by_rel_path }
     }
 
-    fn contains(&self, path: &str, line: u32, kind: fallow_types::suppress::IssueKind) -> bool {
+    fn contains(&self, path: &str, line: u32, kind: fallow_types::suppress::Rule) -> bool {
         self.by_rel_path.get(path).is_some_and(|supps| {
             fallow_types::suppress::is_file_suppressed(supps, kind)
                 || fallow_types::suppress::is_suppressed(supps, line, kind)
@@ -349,12 +369,7 @@ struct StylingFindingContext<'a, 's> {
 }
 
 impl StylingFindingContext<'_, '_> {
-    fn is_suppressed(
-        &self,
-        path: &str,
-        line: u32,
-        kind: fallow_types::suppress::IssueKind,
-    ) -> bool {
+    fn is_suppressed(&self, path: &str, line: u32, kind: fallow_types::suppress::Rule) -> bool {
         self.suppressions.contains(path, line, kind)
     }
 }
@@ -382,7 +397,7 @@ fn append_tailwind_arbitrary_value_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssTokenDrift,
+            fallow_types::suppress::Rule::CssTokenDrift,
         ) {
             continue;
         }
@@ -418,7 +433,7 @@ fn append_cva_variant_token_drift_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssTokenDrift,
+            fallow_types::suppress::Rule::CssTokenDrift,
         ) {
             continue;
         }
@@ -457,7 +472,7 @@ fn append_raw_style_value_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssTokenDrift,
+            fallow_types::suppress::Rule::CssTokenDrift,
         ) {
             continue;
         }
@@ -496,7 +511,7 @@ fn append_near_duplicate_theme_token_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssTokenDrift,
+            fallow_types::suppress::Rule::CssTokenDrift,
         ) {
             continue;
         }
@@ -544,7 +559,7 @@ fn append_near_duplicate_css_in_js_token_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssTokenDrift,
+            fallow_types::suppress::Rule::CssTokenDrift,
         ) {
             continue;
         }
@@ -608,7 +623,7 @@ fn append_duplicate_declaration_block_findings(
         if ctx.is_suppressed(
             &first.path,
             first.line,
-            fallow_types::suppress::IssueKind::CssDuplicateBlock,
+            fallow_types::suppress::Rule::CssDuplicateBlock,
         ) {
             continue;
         }
@@ -647,7 +662,7 @@ fn append_cva_duplicate_variant_block_findings(
         if ctx.is_suppressed(
             &first.path,
             first.line,
-            fallow_types::suppress::IssueKind::CssDuplicateBlock,
+            fallow_types::suppress::Rule::CssDuplicateBlock,
         ) {
             continue;
         }
@@ -699,7 +714,7 @@ fn append_selector_complexity_finding(
     if ctx.is_suppressed(
         &file.path,
         rule.line,
-        fallow_types::suppress::IssueKind::CssSelectorComplexity,
+        fallow_types::suppress::Rule::CssSelectorComplexity,
     ) {
         return;
     }
@@ -762,7 +777,7 @@ fn append_scoped_unused_findings(
         if ctx.is_suppressed(
             &candidate.path,
             line,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }
@@ -819,7 +834,7 @@ fn append_unused_theme_token_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }
@@ -852,7 +867,7 @@ fn append_unreferenced_css_class_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }
@@ -885,7 +900,7 @@ fn append_unreferenced_keyframe_findings(
         if ctx.is_suppressed(
             &candidate.path,
             1,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }
@@ -918,7 +933,7 @@ fn append_unused_font_face_findings(
         if ctx.is_suppressed(
             &candidate.path,
             1,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }
@@ -951,7 +966,7 @@ fn append_unused_at_rule_findings(
         if ctx.is_suppressed(
             &candidate.path,
             1,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }
@@ -1004,7 +1019,7 @@ fn append_unresolved_class_reference_findings(
         if ctx.is_suppressed(
             &candidate.path,
             candidate.line,
-            fallow_types::suppress::IssueKind::CssBrokenReference,
+            fallow_types::suppress::Rule::CssBrokenReference,
         ) {
             continue;
         }
@@ -1038,7 +1053,7 @@ fn append_undefined_keyframe_findings(
         if ctx.is_suppressed(
             &candidate.path,
             line,
-            fallow_types::suppress::IssueKind::CssBrokenReference,
+            fallow_types::suppress::Rule::CssBrokenReference,
         ) {
             continue;
         }
@@ -1083,7 +1098,7 @@ fn append_dead_style_export_findings(
         if ctx.is_suppressed(
             &path,
             export.line,
-            fallow_types::suppress::IssueKind::CssDeadSurface,
+            fallow_types::suppress::Rule::CssDeadSurface,
         ) {
             continue;
         }

@@ -45,16 +45,18 @@ fn save(store: &ImpactStore, root: &Path) {
     write_store(store, &path).expect("seed store");
 }
 
-fn summary(dead: usize, complexity: usize, dupes: usize) -> AuditSummary {
+fn summary(dead: usize, complexity: usize, duplication: usize) -> AuditSummary {
     AuditSummary {
-        dead_code_issues: dead,
+        dead_code_findings: dead,
         dead_code_has_errors: dead > 0,
         dead_code_skipped: false,
         complexity_skipped: false,
         duplication_skipped: false,
         complexity_findings: complexity,
         max_cyclomatic: None,
-        duplication_clone_groups: dupes,
+        duplication_clone_groups: duplication,
+        invalid_suppression_marker_findings: 0,
+        invalid_threshold_override_findings: 0,
     }
 }
 
@@ -239,7 +241,7 @@ fn enable_then_record_accrues_history() {
     );
     let store = load(root);
     assert_eq!(store.records.len(), 1);
-    assert_eq!(store.records[0].counts.total_issues, 3);
+    assert_eq!(store.records[0].counts.total_findings, 3);
     assert_eq!(
         store.first_recorded.as_deref(),
         Some("2026-05-29T10:00:00Z")
@@ -291,7 +293,7 @@ fn enabled_empty_store_shows_check_back() {
     let report = build_report(&store);
     let human = render_human(&report);
     assert!(human.contains("No history yet"));
-    assert!(!human.contains("0 issues"));
+    assert!(!human.contains("0 findings"));
 }
 
 #[test]
@@ -332,7 +334,7 @@ fn statusline_uses_only_comparable_whole_project_trend() {
 
     assert_eq!(
         render_statusline(&report),
-        "fallow impact  7 issues in last full scan · 5 more than prior · 4.9k cleared while tracking"
+        "fallow impact  7 findings in last full scan · 5 more than prior · 4.9k cleared while tracking"
     );
 }
 
@@ -350,7 +352,7 @@ fn statusline_labels_legacy_changed_file_scope_and_omits_trend() {
 
     assert_eq!(
         render_statusline(&report),
-        "fallow impact  62 issues in last changed-file scan"
+        "fallow impact  62 findings in last changed-file scan"
     );
 }
 
@@ -359,7 +361,7 @@ fn statusline_renders_baseline_improvement_stability_and_zero_cleared() {
     let baseline = rreport(0, None, None, None, Some(rcounts(1, 1, 0, 0)), None, false);
     assert_eq!(
         render_statusline(&baseline),
-        "fallow impact  1 issue in last full scan · compare after next full scan"
+        "fallow impact  1 finding in last full scan · compare after next full scan"
     );
 
     let improving = rreport(
@@ -373,7 +375,7 @@ fn statusline_renders_baseline_improvement_stability_and_zero_cleared() {
     );
     assert_eq!(
         render_statusline(&improving),
-        "fallow impact  3 issues in last full scan · 5 fewer than prior"
+        "fallow impact  3 findings in last full scan · 5 fewer than prior"
     );
 
     let stable = rreport(
@@ -387,7 +389,7 @@ fn statusline_renders_baseline_improvement_stability_and_zero_cleared() {
     );
     assert_eq!(
         render_statusline(&stable),
-        "fallow impact  3 issues in last full scan · unchanged from prior · 0 cleared while tracking"
+        "fallow impact  3 findings in last full scan · unchanged from prior · 0 cleared while tracking"
     );
 }
 
@@ -407,7 +409,7 @@ fn compact_statusline_counts_are_readable() {
 }
 
 #[test]
-fn trend_improving_when_issues_drop() {
+fn trend_improving_when_findings_drop() {
     let mut store = ImpactStore {
         enabled: true,
         ..Default::default()
@@ -420,7 +422,7 @@ fn trend_improving_when_issues_drop() {
             verdict: "warn".into(),
             gate_source: None,
             counts: ImpactCounts {
-                total_issues: total,
+                total_findings: total,
                 dead_code: total,
                 complexity: 0,
                 duplication: 0,
@@ -584,11 +586,11 @@ fn records_are_bounded() {
 #[test]
 fn report_always_carries_schema_version() {
     let empty = build_report(&ImpactStore::default());
-    assert_eq!(empty.schema_version, ImpactReportSchemaVersion::V2);
+    assert_eq!(empty.schema_version, ImpactReportSchemaVersion::V1);
     let json = render_json(&empty);
     let value: serde_json::Value = serde_json::from_str(&json).expect("impact JSON must parse");
     assert_eq!(
-        value["schema_version"], "2",
+        value["schema_version"], 1,
         "schema_version must be present even when disabled: {json}"
     );
 
@@ -606,7 +608,7 @@ fn report_always_carries_schema_version() {
     });
     assert_eq!(
         build_report(&store).schema_version,
-        ImpactReportSchemaVersion::V2
+        ImpactReportSchemaVersion::V1
     );
 }
 
@@ -614,7 +616,7 @@ fn report_always_carries_schema_version() {
 /// this build does not know.
 fn future_store_json() -> String {
     format!(
-        r#"{{"schema_version":{},"enabled":true,"explicit_decision":false,"records":[{{"timestamp":"2026-10-01T00:00:00Z","version":"99.1.0","verdict":"pass","counts":{{"total_issues":0,"dead_code":0,"complexity":0,"duplication":0}},"future_record_field":1}}],"project_records":[{{"timestamp":"2026-09-01T00:00:00Z","version":"99.0.0","verdict":"pass","counts":{{"total_issues":0,"dead_code":0,"complexity":0,"duplication":0}}}}],"containment":[],"future_field":{{"sentinel":"preserve"}}}}"#,
+        r#"{{"schema_version":{},"enabled":true,"explicit_decision":false,"records":[{{"timestamp":"2026-10-01T00:00:00Z","version":"99.1.0","verdict":"pass","counts":{{"total_findings":0,"dead_code":0,"complexity":0,"duplication":0}},"future_record_field":1}}],"project_records":[{{"timestamp":"2026-09-01T00:00:00Z","version":"99.0.0","verdict":"pass","counts":{{"total_findings":0,"dead_code":0,"complexity":0,"duplication":0}}}}],"containment":[],"future_field":{{"sentinel":"preserve"}}}}"#,
         STORE_SCHEMA_VERSION + 1
     )
 }
@@ -1161,29 +1163,8 @@ fn human_report_names_where_gate_runs_come_from() {
     );
 }
 
-#[test]
-fn v1_store_loads_and_upgrades_to_v2() {
-    let (_config, dir) = test_env();
-    let root = dir.path();
-    let v1 = r#"{"schema_version":1,"enabled":true,"first_recorded":"t0","records":[{"timestamp":"t0","version":"2.0.0","verdict":"warn","gate":false,"counts":{"total_issues":1,"dead_code":1,"complexity":0,"duplication":0}}],"containment":[]}"#;
-    seed_store_raw(root, v1.as_bytes());
-    let store = load(root);
-    assert_eq!(store.schema_version, 1);
-    assert!(store.frontier.is_empty());
-    assert_eq!(store.resolved_total, 0);
-    let a = touch(root, "src/a.ts");
-    run(
-        root,
-        &[&a],
-        vec![fi(&a, "unused-export", "foo")],
-        vec![],
-        &[],
-        "t1",
-    );
-    let store = load(root);
-    assert_eq!(store.schema_version, STORE_SCHEMA_VERSION);
-    assert!(frontier_paths(&store).contains("src/a.ts"));
-}
+#[path = "impact_store_upgrade_tests.rs"]
+mod store_upgrade;
 
 #[test]
 fn recent_resolved_is_bounded() {
@@ -1247,7 +1228,7 @@ fn honest_empty_state_before_attribution_baseline() {
     assert!(!report.attribution_active);
     let human = render_human(&report);
     assert!(human.contains("resolution tracking starts from your next gate run"));
-    assert!(!human.contains("0 finding"));
+    assert!(!human.contains("0 findings you cleared"));
 }
 
 #[test]
@@ -1423,7 +1404,7 @@ fn clone_reshape_three_to_two_not_credited_as_resolved() {
 
 fn rcounts(total: usize, dead: usize, complexity: usize, dup: usize) -> ImpactCounts {
     ImpactCounts {
-        total_issues: total,
+        total_findings: total,
         dead_code: dead,
         complexity,
         duplication: dup,
@@ -1493,7 +1474,7 @@ fn render_human_project_only_store_shows_whole_project_not_empty_state() {
         human.contains("WHOLE PROJECT (whole-repo context, not a to-do)"),
         "project-only must render the labeled section"
     );
-    assert!(human.contains("1 issue across the whole project"));
+    assert!(human.contains("1 finding across the whole project"));
     assert!(
         human.contains("project trend starts after your next full `fallow` run"),
         "single project record => no trend line, shows the next-run hint"
@@ -1552,7 +1533,7 @@ fn render_markdown_project_only_store_shows_whole_project_not_empty_state() {
     );
     let md = render_markdown(&r);
     assert!(
-        md.contains("- **Whole project (whole-repo context, last full `fallow` run):** 1 issue"),
+        md.contains("- **Whole project (whole-repo context, last full `fallow` run):** 1 finding"),
         "project-only md must render the labeled whole-project line"
     );
     assert!(
@@ -1724,7 +1705,7 @@ fn store_with(
     resolved: usize,
     contained: usize,
     latest_ts: &str,
-    latest_issues: usize,
+    latest_findings: usize,
 ) -> ImpactStore {
     let mut s = ImpactStore {
         enabled: true,
@@ -1739,7 +1720,7 @@ fn store_with(
         git_sha: None,
         verdict: "warn".to_owned(),
         gate_source: None,
-        counts: ImpactCounts::from_combined(latest_issues, 0, 0),
+        counts: ImpactCounts::from_combined(latest_findings, 0, 0),
     });
     for _ in 0..contained {
         s.containment.push(ContainmentEvent {
@@ -2047,7 +2028,7 @@ fn build_report_project_trend_populated_from_project_records() {
             verdict: "warn".into(),
             gate_source: None,
             counts: ImpactCounts {
-                total_issues: total,
+                total_findings: total,
                 dead_code: total,
                 complexity: 0,
                 duplication: 0,
@@ -2260,7 +2241,7 @@ fn record_combined_run_rejects_incompatible_analysis_history() {
     .expect_err("mixed semantic history must be rejected");
 
     assert!(error.contains("mode"), "{error}");
-    assert!(error.contains("fallow impact reset"), "{error}");
+    assert!(error.contains("fallow project impact reset"), "{error}");
 }
 
 #[test]
@@ -2465,7 +2446,7 @@ fn render_cross_repo_human_grand_totals_shows_project_wide_when_present() {
     let report = aggregate(CrossRepoSort::Recent);
     let human = render_cross_repo_human(&report, None);
     assert!(
-        human.contains("42 issue") && human.contains("project-wide"),
+        human.contains("42 finding") && human.contains("project-wide"),
         "grand totals must include the project-wide line: {human}"
     );
 }
@@ -2542,7 +2523,7 @@ fn render_markdown_disabled_shows_enable_hint() {
         md.contains("Impact tracking is off"),
         "disabled markdown must show enable hint: {md}"
     );
-    assert!(md.contains("fallow impact enable"));
+    assert!(md.contains("fallow project impact enable"));
 }
 
 #[test]
@@ -2706,7 +2687,7 @@ fn render_cross_repo_markdown_includes_project_wide_totals_when_present() {
     let report = aggregate(CrossRepoSort::Recent);
     let md = render_cross_repo_markdown(&report);
     assert!(
-        md.contains("99 issue") && md.contains("project-wide"),
+        md.contains("99 finding") && md.contains("project-wide"),
         "cross-repo markdown must show project-wide totals: {md}"
     );
 }
@@ -3256,7 +3237,7 @@ fn unparsable_store_stops_disable_decline_and_digest() {
         err,
         StoreWriteError::Read(StoreReadError::Invalid { .. })
     ));
-    assert!(err.message().contains("fallow impact reset"));
+    assert!(err.message().contains("fallow project impact reset"));
 }
 
 #[test]

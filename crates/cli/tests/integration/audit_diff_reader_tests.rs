@@ -48,7 +48,7 @@ fn a_moved_manifest_adds_no_dependency_to_the_brief() {
     );
 
     let output = Command::new(fallow_bin())
-        .args(["review", "--brief", "--base", "main", "--format", "json"])
+        .args(["audit", "--brief", "--base", "main", "--format", "json"])
         .current_dir(dir)
         .output()
         .expect("review runs");
@@ -95,14 +95,16 @@ fn a_moved_manifest_adds_no_dependency_on_the_typed_decision_route() {
     git(dir, &["mv", "packages/a", "packages/b"]);
     commit_all(dir, "move package");
 
-    let output = fallow_api::run_decision_surface(&fallow_api::DecisionSurfaceOptions {
-        analysis: fallow_api::AnalysisOptions {
-            root: Some(dir.to_path_buf()),
-            ..Default::default()
+    let output = fallow_engine::programmatic::run_decision_surface(
+        &fallow_engine::programmatic::DecisionSurfaceOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(dir.to_path_buf()),
+                ..Default::default()
+            },
+            base: Some("main".to_string()),
+            max_decisions: None,
         },
-        base: Some("main".to_string()),
-        max_decisions: None,
-    })
+    )
     .expect("typed decision surface runs");
 
     let keys: Vec<&str> = output
@@ -300,8 +302,8 @@ fn workspace_changes_survive_domain_selection_and_the_all_gate() {
     let dir = tmp.path();
     workspace_change_fixture(dir);
     for extra in [
-        &["--skip", "dead-code"][..],
-        &["--only", "dupes"][..],
+        &["--skip-analyses", "dead-code"][..],
+        &["--only-analyses", "duplication"][..],
         &["--gate", "all"][..],
     ] {
         let audit = audit_json(dir, extra);
@@ -320,16 +322,18 @@ fn typed_audit_reports_the_cli_workspace_changes() {
     let tmp = TempDir::new().expect("temp dir");
     let dir = tmp.path();
     workspace_change_fixture(dir);
-    let output = fallow_api::run_audit(&fallow_api::AuditOptions {
-        analysis: fallow_api::AnalysisOptions {
-            root: Some(dir.to_path_buf()),
+    let output =
+        fallow_engine::programmatic::run_audit(&fallow_engine::programmatic::AuditOptions {
+            analysis: fallow_engine::programmatic::AnalysisOptions {
+                root: Some(dir.to_path_buf()),
+                ..Default::default()
+            },
+            base: Some("main".to_string()),
             ..Default::default()
-        },
-        base: Some("main".to_string()),
-        ..Default::default()
-    })
-    .expect("typed audit runs");
-    let typed = fallow_api::serialize_audit_programmatic_json(output).expect("typed audit JSON");
+        })
+        .expect("typed audit runs");
+    let typed = fallow_engine::programmatic::serialize_audit_programmatic_json(output)
+        .expect("typed audit JSON");
     assert_eq!(typed["workspace_changes"], expected_workspace_changes());
     assert_eq!(
         typed["workspace_changes"],
@@ -702,7 +706,7 @@ fn a_package_moved_onto_a_retired_path_keeps_its_own_base() {
     );
 
     // Only the advisory is under test; the fixture has unused dependencies.
-    let audit = audit_json(dir, &["--only", "dupes"]);
+    let audit = audit_json(dir, &["--only-analyses", "duplication"]);
     assert_eq!(
         audit["workspace_changes"],
         serde_json::json!({

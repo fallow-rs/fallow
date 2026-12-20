@@ -1,11 +1,6 @@
-//! Tests for the audit root of the generated gate script.
-//!
-//! The hook process can start in a directory that is not the session
-//! directory. The gate reads the session directory from the `cwd` field of
-//! the hook input and runs the audit from the audit root of that directory.
-//! Each test runs the rendered script in bash with a stub `fallow` on `PATH`.
-//! The stub adds the directory of each `audit` call to a log file. It returns
-//! a fail verdict in a directory that holds `STUB_FAIL_MARKER`.
+//! The hook process can start outside the session. The gate uses the
+//! payload's `cwd` to select the audit root. A stub `fallow` records each
+//! audit directory and returns a fail verdict for `STUB_FAIL_MARKER`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -23,7 +18,7 @@ if [ -n \"$FALLOW_STUB_VERSION_TAIL\" ]; then echo \"$FALLOW_STUB_VERSION_TAIL\"
 pwd -P >> \"$FALLOW_STUB_LOG\"\n\
 if [ -f .stub-error ]; then echo '{\"error\":true,\"message\":\"stub\"}'; exit 2; fi\n\
 if [ -f .stub-pass-report ]; then cat .stub-pass-report; exit 0; fi\n\
-if [ -f .stub-report ]; then cat .stub-report; exit 1; fi\n\
+if [ -f .stub-report ]; then cat .stub-report; exit \"${FALLOW_STUB_STATUS:-1}\"; fi\n\
 if [ -f .stub-fail ]; then echo '{\"verdict\":\"fail\"}'; else echo '{\"verdict\":\"pass\"}'; fi\n";
 
 /// A file that makes the stub return a fail verdict in its directory.
@@ -311,7 +306,7 @@ fn gate_audits_the_install_root_from_a_session_subdirectory() {
     }
 }
 
-/// `fallow hooks install --root packages/app` puts the install root below the
+/// `fallow setup hooks install --root packages/app` puts the install root below the
 /// git root. The walk finds the gate there before it reaches the git root.
 #[test]
 fn gate_audits_an_install_root_below_the_git_root() {
@@ -2580,3 +2575,6 @@ fn gate_names_a_skipped_audit_after_a_failed_cwd_read() {
     assert!(stderr.contains("invalid tool input"), "{stderr}");
     assert!(run.audit_dirs.is_empty(), "{stderr}");
 }
+
+#[path = "setup_hooks_grok_tests.rs"]
+mod grok;

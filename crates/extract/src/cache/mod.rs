@@ -5,6 +5,8 @@
 //! hashing to detect changes.
 
 mod conversion;
+#[cfg(all(test, not(miri)))]
+mod model;
 mod store;
 mod types;
 
@@ -27,5 +29,5 @@ pub use store::CacheStore;
 pub use types::{
     CachedDynamicImport, CachedDynamicImportPattern, CachedExport, CachedImport, CachedMember,
     CachedModule, CachedReExport, CachedRequireCall, CachedSuppression, DEFAULT_CACHE_MAX_SIZE,
-    DUPES_CACHE_VERSION,
+    DUPLICATION_CACHE_VERSION,
 };

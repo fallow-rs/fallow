@@ -227,17 +227,20 @@ const validateFallowReport = (report, testCase, fileNames, fileLineCounts, basel
   if (report === null || typeof report !== "object" || Array.isArray(report)) {
     fail(`${testCase.id}: fallow report must be an object`);
   }
-  if (report.kind !== "dupes") {
-    fail(`${testCase.id}: fallow report kind must be dupes`);
+  if (report.kind !== "duplication") {
+    fail(`${testCase.id}: fallow report kind must be duplication`);
   }
   if (report.schema_version !== baseline.schema_version) {
     fail(
       `${testCase.id}: fallow schema ${report.schema_version} differs from locked schema ${baseline.schema_version}`,
     );
   }
-  if (!Array.isArray(report.clone_groups)) {
-    fail(`${testCase.id}: fallow report must contain clone_groups`);
+  if (report.protocol_version !== 1 || !Array.isArray(report.findings)) {
+    fail(`${testCase.id}: fallow report must contain protocol 1 findings`);
   }
+  const groups = report.findings
+    .filter((row) => row.rule === "code-duplication")
+    .map((row) => row.details);
   if (report.stats === null || typeof report.stats !== "object" || Array.isArray(report.stats)) {
     fail(`${testCase.id}: fallow report must contain stats`);
   }
@@ -251,7 +254,7 @@ const validateFallowReport = (report, testCase, fileNames, fileLineCounts, basel
   }
 
   const allowedFiles = new Set(fileNames);
-  for (const [groupIndex, group] of report.clone_groups.entries()) {
+  for (const [groupIndex, group] of groups.entries()) {
     if (!Array.isArray(group?.instances) || group.instances.length < 2) {
       fail(`${testCase.id}: clone_groups[${groupIndex}] must contain at least two instances`);
     }
@@ -278,7 +281,7 @@ const validateFallowReport = (report, testCase, fileNames, fileLineCounts, basel
   }
 
   return {
-    cloneGroups: report.clone_groups,
+    cloneGroups: groups,
     nearCandidatesSkipped,
   };
 };
@@ -328,7 +331,7 @@ const summarizeCandidateEvidence = (evidenceRecords, cases) =>
 const invokeFallow = (binary, testCase, corpusRoot, baseline) => {
   const caseRoot = resolve(corpusRoot, dirname(testCase.files[0].fixture));
   const arguments_ = [
-    "dupes",
+    "duplication",
     "--root",
     caseRoot,
     "--mode",

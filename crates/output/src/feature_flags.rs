@@ -18,7 +18,7 @@ use crate::root_envelopes::{attach_telemetry_meta, serialize_named_json_output};
 /// bytes as before. This is the rule `docs/backwards-compatibility.md` states
 /// for additive optional fields, and the precedent the bare combined envelope
 /// set when it gained the same array.
-pub const FEATURE_FLAGS_SCHEMA_VERSION: u32 = 8;
+pub const FEATURE_FLAGS_SCHEMA_VERSION: u32 = 1;
 
 /// Schema projection for the feature-flags envelope's exact version.
 #[cfg(feature = "schema")]

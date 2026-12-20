@@ -87,7 +87,7 @@ const main = () => {
     readFileSync(join(repoRoot, "npm", "fallow", "package.json"), "utf8"),
   ).version;
   const backendVersion = JSON.parse(
-    readFileSync(join(repoRoot, "crates", "api", "type-aware-protocol.json"), "utf8"),
+    readFileSync(join(repoRoot, "crates", "engine", "type-aware-protocol.json"), "utf8"),
   ).backend.version;
 
   assertSmokePreconditions({ platform: process.platform, candidateBinary, platformPackage });
@@ -153,9 +153,13 @@ const main = () => {
     const wrapper = join(installedFallow, "bin", "fallow");
     const environment = { ...process.env, FALLOW_SKIP_BINARY_VERIFY: "1" };
     const status = JSON.parse(
-      run(process.execPath, [wrapper, "type-aware", "status", "--format", "json", "--quiet"], {
-        env: environment,
-      }),
+      run(
+        process.execPath,
+        [wrapper, "setup", "type-aware", "status", "--format", "json", "--quiet"],
+        {
+          env: environment,
+        },
+      ),
     );
     assertStatusReport(status, backendVersion);
 
@@ -179,8 +183,8 @@ const main = () => {
           "dead-code",
           "--root",
           preactRoot,
-          "--unused-exports",
-          "--unused-types",
+          "--only-rules",
+          "unused-export,unused-type",
           "--type-aware",
           "--format",
           "json",

@@ -1,6 +1,7 @@
 //! Merge of template-scanned facts into a finished module record, and the
 //! script binding context and script-only facts of a markup snippet merge.
 
+use crate::visitor::VisitorFlags;
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
@@ -94,7 +95,7 @@ impl ModuleInfoExtractor {
             {
                 context
                     .factory_bindings
-                    .insert(local.to_string(), import.local_name.clone());
+                    .insert(local.to_string(), import.local_name().to_owned());
             }
         }
     }
@@ -137,8 +138,10 @@ impl ModuleInfoExtractor {
     ) {
         if static_imports {
             self.imports.retain(|import| keep(&import.source));
+            self.import_index.rebuild(&self.imports);
         } else {
             self.imports.clear();
+            self.import_index.clear();
         }
         self.dynamic_imports.retain(|import| keep(&import.source));
         self.dynamic_import_patterns
@@ -164,8 +167,10 @@ impl ModuleInfoExtractor {
     ///   `module.exports` exports nothing.
     pub(crate) fn clear_script_only_facts(&mut self) {
         self.require_calls.clear();
-        self.has_cjs_exports = false;
-        self.cjs_single_static_object_map = false;
+        self.flags = self.flags.without(VisitorFlags::HAS_CJS_EXPORTS);
+        self.flags = self
+            .flags
+            .without(VisitorFlags::CJS_SINGLE_STATIC_OBJECT_MAP);
         self.semantic_facts
             .retain(|fact| !matches!(fact, SemanticFact::TopLevelRuntimeStatement));
         self.exports.clear();
@@ -181,7 +186,7 @@ impl ModuleInfoExtractor {
         self.misplaced_directives.clear();
         self.inline_server_action_exports.clear();
         self.load_return_keys.clear();
-        self.has_unharvestable_load = false;
+        self.flags = self.flags.without(VisitorFlags::HAS_UNHARVESTABLE_LOAD);
         self.proof_facts = fallow_types::extract::ProofFacts::default();
         self.proof_scan = super::proof_sites::ProofScan::default();
     }

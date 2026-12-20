@@ -5,12 +5,12 @@ import * as path from "node:path";
 // fallow-ignore-next-line unlisted-dependency
 import * as vscode from "vscode";
 import { openFileCommand } from "../../../src/openFileCommand.js";
-import type { FallowCheckResult, FallowDupesResult, FallowFixResult } from "../../../src/types.js";
+import type { FallowCheckResult, FallowDuplicationResult, FallowFixResult } from "../../../src/types.js";
 
 interface ExtensionApi {
   readonly runAnalysis: (context: vscode.ExtensionContext) => Promise<{
     check: FallowCheckResult | null;
-    dupes: FallowDupesResult | null;
+    duplication: FallowDuplicationResult | null;
   }>;
   readonly runFix: (
     context: vscode.ExtensionContext,
@@ -18,20 +18,20 @@ interface ExtensionApi {
   ) => Promise<FallowFixResult | null>;
 }
 
-const defaultIssueTypes = {
-  "unused-files": true,
-  "unused-exports": true,
-  "unused-types": true,
-  "unused-dependencies": true,
-  "unused-dev-dependencies": true,
-  "unused-optional-dependencies": true,
-  "unused-enum-members": true,
-  "unused-class-members": true,
-  "unresolved-imports": true,
-  "unlisted-dependencies": true,
-  "duplicate-exports": true,
-  "type-only-dependencies": true,
-  "circular-dependencies": true,
+const defaultRules = {
+  "unused-file": true,
+  "unused-export": true,
+  "unused-type": true,
+  "unused-dependency": true,
+  "unused-dev-dependency": true,
+  "unused-optional-dependency": true,
+  "unused-enum-member": true,
+  "unused-class-member": true,
+  "unresolved-import": true,
+  "unlisted-dependency": true,
+  "duplicate-export": true,
+  "type-only-dependency": true,
+  "circular-dependency": true,
 };
 
 const workspaceFolder = (): vscode.WorkspaceFolder => {
@@ -94,7 +94,7 @@ const readFixCommands = (): Array<{ command: string; args: string[] }> =>
  * itself.
  */
 const NON_ANALYSIS_COMMANDS = new Set([
-  "workspaces",
+  "project",
   "health",
   "audit",
   "security",
@@ -108,7 +108,7 @@ const runAnalysisAndReadCliLog = async (
   const result = await api.runAnalysis(testContext());
 
   assert.ok(result.check, "check result should be available");
-  assert.ok(result.dupes, "duplication result should be available");
+  assert.ok(result.duplication, "duplication result should be available");
 
   return readCliLog();
 };
@@ -118,6 +118,7 @@ describe("Fallow VS Code extension", () => {
   const windowApi = vscode.window as any;
   const originalShowQuickPick = vscode.window.showQuickPick;
   const originalShowTextDocument = vscode.window.showTextDocument;
+  const originalShowErrorMessage = vscode.window.showErrorMessage;
   const originalShowWarningMessage = vscode.window.showWarningMessage;
   const originalShowInformationMessage = vscode.window.showInformationMessage;
 
@@ -138,7 +139,7 @@ describe("Fallow VS Code extension", () => {
 
     await vscode.workspace
       .getConfiguration("fallow")
-      .update("issueTypes", defaultIssueTypes, vscode.ConfigurationTarget.Workspace);
+      .update("rules", defaultRules, vscode.ConfigurationTarget.Workspace);
     await vscode.workspace
       .getConfiguration("fallow")
       .update("changedSince", "", vscode.ConfigurationTarget.Workspace);
@@ -161,6 +162,7 @@ describe("Fallow VS Code extension", () => {
 
     windowApi.showQuickPick = originalShowQuickPick;
     windowApi.showTextDocument = originalShowTextDocument;
+    windowApi.showErrorMessage = originalShowErrorMessage;
     windowApi.showWarningMessage = originalShowWarningMessage;
     windowApi.showInformationMessage = originalShowInformationMessage;
   });
@@ -283,12 +285,12 @@ describe("Fallow VS Code extension", () => {
     }
   });
 
-  it("runs analysis against the configured CLI and filters disabled issue types", async () => {
+  it("runs analysis against the configured CLI and filters disabled rules", async () => {
     await vscode.workspace.getConfiguration("fallow").update(
-      "issueTypes",
+      "rules",
       {
-        ...defaultIssueTypes,
-        "unused-exports": false,
+        ...defaultRules,
+        "unused-export": false,
       },
       vscode.ConfigurationTarget.Workspace,
     );
@@ -296,15 +298,21 @@ describe("Fallow VS Code extension", () => {
     const result = await api.runAnalysis(testContext());
 
     assert.ok(result.check, "check result should be available");
-    assert.ok(result.dupes, "duplication result should be available");
+    assert.ok(result.duplication, "duplication result should be available");
     assert.equal(result.check.unused_files.length, 1);
     assert.equal(result.check.unused_exports.length, 0);
     assert.equal(result.check.unused_optional_dependencies?.length, 1);
-    assert.equal(result.dupes.clone_groups.length, 1);
+    assert.equal(result.check.unused_files[0].finding_id, "unused-file:orphan");
+    assert.deepEqual(result.check.summary.by_rule, {
+      "unused-file": 1,
+      "unused-optional-dependency": 1,
+    });
+    assert.equal(result.duplication.clone_groups.length, 1);
+    assert.equal(result.duplication.clone_groups[0].fingerprint, "duplicateName");
 
     // The sidebar's dead-code + duplication analysis must be ONE combined call,
-    // never split into per-issue-type calls. Calls that are not the sidebar
-    // analysis are excluded: `fallow workspaces` (monorepo discovery for the
+    // never split into per-rule calls. Calls that are not the sidebar
+    // analysis are excluded: `fallow project workspaces` (monorepo discovery for the
     // workspace picker, #906) and the lazily-spawned health / audit / security /
     // coverage surfaces are orthogonal commands, not the dead-code analysis.
     const sidebarAnalysisCalls = readCliLog().filter(
@@ -313,20 +321,20 @@ describe("Fallow VS Code extension", () => {
     assert.ok(sidebarAnalysisCalls.length >= 1, "expected at least one CLI analysis call");
     assert.ok(
       sidebarAnalysisCalls.every((entry) => entry.command === "combined"),
-      "sidebar analysis should use combined mode only (not split per issue type)",
+      "sidebar analysis should use combined mode only (not split per rule)",
     );
     // `.some`, not `.every`: a config change in a prior test's afterEach fires a
     // background `triggerCliAnalysis()` whose log entry can race into this test's
     // log. The awaited direct call is what we assert produced the expected argv.
     assert.ok(
       sidebarAnalysisCalls.some(
-        (entry) => entry.args.join(" ") === "--format json --quiet --skip health",
+        (entry) => entry.args.join(" ") === "--format json --quiet --skip-analyses health",
       ),
       "combined analysis should not pass package default duplication settings as overrides",
     );
   });
 
-  it("forwards duplication settings to the CLI analysis path", async () => {
+  it("leaves duplication settings in the project config for v4", async () => {
     const config = vscode.workspace.getConfiguration("fallow");
     await config.update("duplication.mode", "mild", vscode.ConfigurationTarget.Workspace);
     await config.update("duplication.near", true, vscode.ConfigurationTarget.Workspace);
@@ -339,13 +347,10 @@ describe("Fallow VS Code extension", () => {
     await config.update("duplication.ignoreImports", true, vscode.ConfigurationTarget.Workspace);
 
     const analysisCalls = await runAnalysisAndReadCliLog(api);
+    assert.ok(analysisCalls.some((entry) => entry.command === "combined"));
     assert.ok(
-      analysisCalls.some(
-        (entry) =>
-          entry.args.join(" ") ===
-          "--format json --quiet --skip health --dupes-mode mild --dupes-near --dupes-threshold 0 --dupes-min-tokens 80 --dupes-min-lines 8 --dupes-min-occurrences 3 --dupes-skip-local --dupes-cross-language --dupes-ignore-imports",
-      ),
-      "combined analysis should include configured duplication settings",
+      analysisCalls.every((entry) => !entry.args.some((arg) => arg.startsWith("--dupes-"))),
+      "v4 combined analysis should omit legacy duplication flags",
     );
   });
 
@@ -363,7 +368,7 @@ describe("Fallow VS Code extension", () => {
       analysisCalls.some(
         (entry) =>
           entry.args.join(" ") ===
-          "--format json --quiet --skip health --changed-since origin/main",
+          "--format json --quiet --skip-analyses health --changed-since origin/main",
       ),
       "combined analysis should include --changed-since without package default duplication overrides",
     );
@@ -386,7 +391,7 @@ describe("Fallow VS Code extension", () => {
       analysisCalls.some(
         (entry) =>
           entry.command === "combined" &&
-          entry.args.join(" ") === "--format json --quiet --skip health --workspace pkg-a",
+          entry.args.join(" ") === "--format json --quiet --skip-analyses health --workspace pkg-a",
       ),
       "combined analysis should forward --workspace <name> for the selected workspace",
     );
@@ -420,34 +425,77 @@ describe("Fallow VS Code extension", () => {
     ]);
   });
 
-  it("cancels apply mode before invoking the CLI", async () => {
-    windowApi.showWarningMessage = async () => "No";
+  const selectApply = (items: readonly { action: string }[]) =>
+    items.find((item) => item.action === "apply-all");
 
-    const result = await api.runFix(testContext(), false);
-
-    assert.equal(result, null);
-    assert.deepEqual(readFixCommands(), []);
+  it("cancels a preview without running apply", async () => {
+    windowApi.showQuickPick = async () => undefined;
+    windowApi.showWarningMessage = async () => "Yes";
+    assert.equal(await api.runFix(testContext(), false), null);
+    assert.deepEqual(readFixCommands().map(({ args }) => args), [
+      ["fix", "--dry-run", "--format", "json", "--quiet"],
+    ]);
   });
 
-  it("applies fixes after confirmation and reports the result", async () => {
-    let infoMessage = "";
+  it("opens the original JSON for review and cancels without writing", async () => {
+    windowApi.showQuickPick = async (items: { action: string }[]) => selectApply(items);
+    windowApi.showWarningMessage = async () => "No";
+    assert.equal(await api.runFix(testContext(), false), null);
+    const document = vscode.window.activeTextEditor?.document;
+    assert.ok(document && document.uri.scheme.startsWith("fallow-fix-"));
+    const preview = fs.readFileSync(path.join(workspaceFolder().uri.fsPath, ".preview.json"), "utf8");
+    assert.equal(document.getText(), preview);
+    assert.equal(readFixCommands().length, 1);
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  });
 
+  it("reports a stale file without replacing the approved preview", async () => {
+    const file = path.join(workspaceFolder().uri.fsPath, "src/first.ts");
+    const original = fs.readFileSync(file, "utf8");
+    let error = "";
+    windowApi.showQuickPick = async (items: { action: string }[]) => {
+      fs.appendFileSync(file, "// user edit");
+      return selectApply(items);
+    };
     windowApi.showWarningMessage = async () => "Yes";
+    windowApi.showErrorMessage = async (message: string) => {
+      error = message;
+    };
+    try {
+      assert.equal(await api.runFix(testContext(), true), null);
+      assert.match(error, /src\/first.ts changed. Preview again/);
+      assert.equal(fs.readFileSync(file, "utf8"), original + "// user edit");
+      assert.deepEqual(readFixCommands().map(({ args }) => args[1]), ["--dry-run", "--plan"]);
+    } finally {
+      fs.writeFileSync(file, original);
+    }
+  });
+
+  it("pipes the exact preview to apply with the reviewed scope", async () => {
+    const context = testContext();
+    await context.workspaceState.update("fallow.workspaceScope", "pkg-a");
+    windowApi.showQuickPick = async (items: { action: string }[]) => {
+      await context.workspaceState.update("fallow.workspaceScope", "pkg-b");
+      return selectApply(items);
+    };
+    let reviewed = "";
+    windowApi.showWarningMessage = async () => {
+      reviewed = vscode.window.activeTextEditor?.document.getText() ?? "";
+      return "Yes";
+    };
+    let infoMessage = "";
     windowApi.showInformationMessage = async (message: string) => {
       infoMessage = message;
-      return undefined;
     };
-
-    const result = await api.runFix(testContext(), false);
-
-    assert.ok(result, "apply result should be returned");
-    assert.equal(result.fixes.length, 1);
-    assert.equal(infoMessage, "Fallow: applied 1 fix.");
+    const result = await api.runFix(context, false);
+    assert.equal(result?.total_fixed, 2);
+    assert.equal(infoMessage, "Fallow: applied 2 fixes.");
+    const policy = ["--format", "json", "--quiet", "--workspace", "pkg-a"];
+    const preview = fs.readFileSync(path.join(workspaceFolder().uri.fsPath, ".preview.json"), "utf8");
+    assert.equal(reviewed, preview);
     assert.deepEqual(readFixCommands(), [
-      {
-        command: "fix",
-        args: ["fix", "--yes", "--format", "json", "--quiet"],
-      },
+      { command: "fix", args: ["fix", "--dry-run", ...policy] },
+      { command: "fix", args: ["fix", "--plan", "-", ...policy], stdin: preview },
     ]);
   });
 });

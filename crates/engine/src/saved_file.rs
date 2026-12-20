@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_io::path_guard::lexically_normalized;
 use fallow_io::read_guard::{
-    DEFAULT_MAX_READ_BYTES, ReadRefusal, is_inside_root, read_to_string_bounded,
-    read_to_string_inside,
+    DEFAULT_MAX_READ_BYTES, ReadRefusal, read_to_string_bounded, read_to_string_inside,
 };
 
 /// Read the saved file at `path`, with `root` and the working directory as
@@ -117,9 +116,10 @@ fn read_saved_file_from(
 ///
 /// Returns a `PermissionDenied` error when `dir` resolves outside `root`, and
 /// the error of `read_dir` otherwise.
+#[cfg(feature = "analysis")]
 pub(crate) fn read_saved_dir(root: &Path, dir: &Path) -> std::io::Result<std::fs::ReadDir> {
     let entries = std::fs::read_dir(dir)?;
-    if is_inside_root(root, dir) {
+    if fallow_io::read_guard::is_inside_root(root, dir) {
         Ok(entries)
     } else {
         Err(std::io::Error::new(

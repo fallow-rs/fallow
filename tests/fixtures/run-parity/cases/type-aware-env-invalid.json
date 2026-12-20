@@ -9,7 +9,9 @@
   "inputs": {
     "mcp": {
       "tool": "analyze",
-      "params": {}
+      "params": {
+        "kind": "dead-code"
+      }
     },
     "cli": {
       "argv": [
@@ -21,7 +23,10 @@
       "entry": "dead-code"
     },
     "node": {
-      "function": "detectDeadCode"
+      "function": "analyze",
+      "options": {
+        "kind": "dead-code"
+      }
     },
     "lsp": {
       "initializationOptions": {}

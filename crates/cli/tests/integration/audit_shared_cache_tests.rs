@@ -259,7 +259,7 @@ fn audit_staged_keeps_binary_assets_full_and_passes() {
     );
 }
 
-/// `fallow audit-cache prune` reclaims aged pre-upgrade `<toplevel16>-root-<root16>`
+/// `fallow config cache prune` reclaims aged pre-upgrade `<toplevel16>-root-<root16>`
 /// entries belonging to sibling linked worktrees of the same repository instead
 /// of stranding them under `owner-live`.
 #[test]
@@ -307,7 +307,7 @@ fn audit_cache_prune_reclaims_pre_upgrade_root_entries_of_sibling_worktrees() {
         .unwrap();
 
     let (code, json, stderr) =
-        run_fallow_in_tmp(&main_wt, scan_tmp.path(), &["audit-cache", "prune"]);
+        run_fallow_in_tmp(&main_wt, scan_tmp.path(), &["config", "cache", "prune"]);
     assert_eq!(code, 0, "prune failed: {json}\n{stderr}");
     assert!(
         !legacy_entry.exists(),

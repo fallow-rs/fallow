@@ -4,7 +4,6 @@
 //! Parses babel config to extract presets, plugins, and imports as referenced dependencies.
 //! Supports Babel short name resolution for presets/plugins and JSON config files.
 
-use super::config_parser;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@babel/core"];
@@ -30,22 +29,8 @@ define_plugin! {
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "babel",
-    resolve_config(config_path, source, _root) {
-        let is_json = config_path.extension().is_some_and(|ext| ext == "json")
-            || config_path
-                .file_name()
-                .is_some_and(|name| name == ".babelrc");
-        let (parse_source, parse_path_buf) = if is_json {
-            (
-                config_parser::wrap_json_as_expression(source),
-                config_path.with_extension("js"),
-            )
-        } else {
-            (source.to_string(), config_path.to_path_buf())
-        };
-        let parse_path: &std::path::Path = &parse_path_buf;
-
-        config_parser::with_config_ast(&parse_source, parse_path, |ast| {
+    resolve_config(ast, _root) {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             let imports = ast.imports();
@@ -84,7 +69,7 @@ mod tests {
             };
         "#;
         let plugin = BabelPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("babel.config.js"),
             source,
             std::path::Path::new("/project"),
@@ -100,7 +85,7 @@ mod tests {
     fn resolve_config_json_babelrc() {
         let source = r#"{"presets": ["@babel/env"], "plugins": ["@babel/transform-runtime"]}"#;
         let plugin = BabelPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new(".babelrc"),
             source,
             std::path::Path::new("/project"),
@@ -115,7 +100,7 @@ mod tests {
     fn resolve_config_extends() {
         let source = r#"module.exports = { extends: "./base.config.js" };"#;
         let plugin = BabelPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("babel.config.js"),
             source,
             std::path::Path::new("/project"),

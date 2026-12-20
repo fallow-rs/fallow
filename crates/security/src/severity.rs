@@ -64,7 +64,7 @@ mod tests {
     use std::path::PathBuf;
 
     use fallow_types::{
-        output::IssueAction,
+        output::FindingAction,
         results::{
             SecurityCandidate, SecurityCandidateBoundary, SecurityCandidateSink, SecurityFinding,
             SecurityFindingKind, SecurityReachability, SecurityRuntimeContext,
@@ -92,7 +92,7 @@ mod tests {
             source_read: None,
             severity: SecuritySeverity::Low,
             trace: vec![TraceHop::new(path.clone(), 1, 0, TraceHopRole::Sink)],
-            actions: Vec::<IssueAction>::new(),
+            actions: Vec::<FindingAction>::new(),
             dead_code: None,
             reachability: None,
             candidate: SecurityCandidate {

@@ -14,13 +14,20 @@ struct CacheNoticeCandidate {
     existed_before: bool,
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`CacheNoticeContext`].
+    struct CacheNoticeContextFlags {
+        QUIET,
+        STDOUT_TTY,
+        STDERR_TTY,
+        ENV_DISABLED,
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct CacheNoticeContext {
     output: OutputFormat,
-    quiet: bool,
-    stdout_tty: bool,
-    stderr_tty: bool,
-    env_disabled: bool,
+    flags: CacheNoticeContextFlags,
 }
 
 pub fn record_candidate(
@@ -35,14 +42,13 @@ pub fn record_candidate(
     }
     let context = CacheNoticeContext {
         output,
-        quiet,
-        stdout_tty: std::io::stdout().is_terminal(),
-        stderr_tty: std::io::stderr().is_terminal(),
-        #[cfg(feature = "network")]
-        env_disabled: crate::update_check::env_disabled(),
-        #[cfg(not(feature = "network"))]
-        env_disabled: fallow_types::telemetry_opt_out::telemetry_opted_out()
-            || fallow_engine::ci_env::is_ci(),
+        flags: fallow_types::flag_set!(CacheNoticeContextFlags {
+            QUIET: quiet,
+            STDOUT_TTY: std::io::stdout().is_terminal(),
+            STDERR_TTY: std::io::stderr().is_terminal(),
+            ENV_DISABLED: fallow_types::telemetry_opt_out::telemetry_opted_out()
+                || fallow_engine::ci_env::is_ci(),
+        }),
     };
     if !should_consider_notice(context) {
         return;
@@ -77,10 +83,12 @@ pub fn maybe_print_created_notice() -> bool {
 
 fn should_consider_notice(context: CacheNoticeContext) -> bool {
     matches!(context.output, OutputFormat::Human)
-        && !context.quiet
-        && context.stdout_tty
-        && context.stderr_tty
-        && !context.env_disabled
+        && !context.flags.contains(CacheNoticeContextFlags::QUIET)
+        && context.flags.contains(CacheNoticeContextFlags::STDOUT_TTY)
+        && context.flags.contains(CacheNoticeContextFlags::STDERR_TTY)
+        && !context
+            .flags
+            .contains(CacheNoticeContextFlags::ENV_DISABLED)
 }
 
 fn display_cache_dir(root: &Path, cache_dir: &Path) -> String {
@@ -110,15 +118,12 @@ mod tests {
     fn notice_requires_human_non_quiet_tty_and_enabled_env() {
         let active = CacheNoticeContext {
             output: OutputFormat::Human,
-            quiet: false,
-            stdout_tty: true,
-            stderr_tty: true,
-            env_disabled: false,
+            flags: CacheNoticeContextFlags::STDOUT_TTY.with(CacheNoticeContextFlags::STDERR_TTY),
         };
         assert!(should_consider_notice(active));
 
         assert!(!should_consider_notice(CacheNoticeContext {
-            quiet: true,
+            flags: active.flags.with(CacheNoticeContextFlags::QUIET),
             ..active
         }));
         assert!(!should_consider_notice(CacheNoticeContext {
@@ -126,15 +131,15 @@ mod tests {
             ..active
         }));
         assert!(!should_consider_notice(CacheNoticeContext {
-            stdout_tty: false,
+            flags: active.flags.without(CacheNoticeContextFlags::STDOUT_TTY),
             ..active
         }));
         assert!(!should_consider_notice(CacheNoticeContext {
-            stderr_tty: false,
+            flags: active.flags.without(CacheNoticeContextFlags::STDERR_TTY),
             ..active
         }));
         assert!(!should_consider_notice(CacheNoticeContext {
-            env_disabled: true,
+            flags: active.flags.with(CacheNoticeContextFlags::ENV_DISABLED),
             ..active
         }));
     }

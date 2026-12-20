@@ -116,7 +116,9 @@ fn issue_1911_nested_paths_alias_activates_in_production_without_typescript_depe
     create_project(dir.path(), "apps/web");
 
     let mut config = create_config(dir.path().to_path_buf());
-    config.production = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::PRODUCTION);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert_alias_resolution(&results);

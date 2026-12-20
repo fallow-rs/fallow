@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fallow_config::{OutputFormat, ResolvedConfig};
+use fallow_config::{OutputFormat, ResolvedConfig, ResolvedConfigFlags};
 use fallow_engine::flag_age::PickaxeProgress;
 use fallow_engine::flag_report::{RetirementRequest, build_retirement_report as build_retirement};
 use fallow_engine::flag_retirement::{
@@ -166,11 +166,10 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
-    let (run, mut config) = match load_flags_config(opts) {
+    let (run, config) = match load_flags_config(opts) {
         Ok(loaded) => loaded,
         Err(code) => return code,
     };
-    config.feature_flags_requested = true;
     if let Err(code) = check_vendor_key_prefix(vendor_export.as_ref(), &config, opts) {
         return code;
     }
@@ -197,11 +196,10 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
     // The retirement report counts the reads outside the scope too.
-    let all_flags = if opts.retirement.is_some() {
-        analysis.flags.clone()
-    } else {
-        Vec::new()
-    };
+    let all_flags = opts
+        .retirement
+        .as_ref()
+        .map_or_else(Vec::new, |_| analysis.flags.clone());
     let mut flags = analysis.flags;
     flags.retain(|flag| scope.contains(&flag.path));
     crate::requests::measure_changed_since_scope(session.files());
@@ -210,7 +208,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
     // as combined `fallow`), so without this its findings_present serialized as
     // null. Count the scope-filtered flags BEFORE `--top` truncation so the
     // bucket reflects the full set, not the displayed head.
-    crate::telemetry::note_result_count(flags.len());
+    crate::run_facts::observe(|facts| facts.note_result_count(flags.len()));
     if let Err(code) = validate_flags_output(opts.output) {
         return code;
     }
@@ -230,13 +228,12 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         )
     });
     let mut retirement = retirement;
-    let gate_failed = match &mut retirement {
+    let failed = match &mut retirement {
         Some((report, _)) => {
-            match run_regression_gate(report, flags.len(), &scope, opts) {
-                Ok(()) => {}
-                Err(code) => return code,
+            if let Err(code) = run_regression_gate(report, flags.len(), &scope, opts) {
+                return code;
             }
-            gate_failed(report)
+            gate_failed(report) && !crate::gates::report_only()
         }
         None => {
             warn_on_ignored_regression_flag(opts);
@@ -251,12 +248,15 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
     // session captured its walk, and both are reasons a flag is missing
     // from the array this envelope reports.
     let mut workspace_diagnostics = session.current_workspace_diagnostics();
-    workspace_diagnostics.retain(|diagnostic| !is_unconfigured_detector_kind(&diagnostic.kind));
+    workspace_diagnostics.retain(|diagnostic| {
+        !fallow_engine::programmatic::runtime::is_unconfigured_detector_kind(&diagnostic.kind)
+    });
     if let Some((_, age_diagnostics)) = &retirement {
         workspace_diagnostics.extend(age_diagnostics.iter().cloned());
     }
 
     print_flags_result(FlagsRenderInput {
+        failed,
         flags: &flags,
         config: session.config(),
         opts,
@@ -269,7 +269,7 @@ pub fn run_flags(opts: &FlagsOptions<'_>) -> ExitCode {
         print_gate_verdicts(report, opts.quiet);
     }
 
-    if gate_failed {
+    if failed {
         exit_gate_failed()
     } else {
         ExitCode::SUCCESS
@@ -302,11 +302,6 @@ fn run_regression_gate(
     report.regression = compare_flags_regression(&regression, &counts, &reasons)?;
     match regression.save_target {
         SaveRegressionTarget::None => Ok(()),
-        SaveRegressionTarget::Config => Err(emit_input_error(
-            "fallow flags --save-regression-baseline needs a PATH: \
-             the config file holds no flags baseline",
-            opts.output,
-        )),
         SaveRegressionTarget::File(_) if regression.scoped => {
             if !opts.quiet {
                 eprintln!(
@@ -460,7 +455,7 @@ fn emit_flag_state_error(
     error: fallow_engine::flag_vendor::FlagStateError,
     opts: &FlagsOptions<'_>,
 ) -> ExitCode {
-    let error = fallow_api::ProgrammaticError::new(error.message, 2)
+    let error = fallow_output::ProgrammaticError::new(error.message, 2)
         .with_code(FLAG_STATE_ERROR_CODE)
         .with_help(error.help);
     crate::error::emit_programmatic_error(&error, opts.output, opts.json_style)
@@ -481,7 +476,7 @@ struct RetirementInput<'a> {
 /// Build the retirement report and the diagnostics of its age measurement.
 fn build_retirement_report(
     input: RetirementInput<'_>,
-    session: &fallow_engine::session::AnalysisSession,
+    session: &fallow_engine::programmatic::AnalysisSession,
     args: &RetirementArgs,
     opts: &FlagsOptions<'_>,
 ) -> (
@@ -555,7 +550,11 @@ fn warn_on_stale_export(state: &RetirementVendorState) {
 fn load_flags_config<'a>(
     opts: &FlagsOptions<'a>,
 ) -> Result<(fallow_engine::resolved_run::Runnable<'a>, ResolvedConfig), ExitCode> {
-    crate::cli_production::dead_code_config(opts.run)
+    let (run, mut config) = crate::cli_production::dead_code_config(opts.run)?;
+    config
+        .runtime
+        .insert(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED);
+    Ok((run, config))
 }
 
 /// The files a flags run reports on, from `--changed-since`, `--workspace`
@@ -679,6 +678,7 @@ fn validate_flags_output(output: OutputFormat) -> Result<(), ExitCode> {
 /// Everything the flags renderers need, kept in one struct so the run-owned
 /// diagnostics travel with the findings instead of adding a seventh parameter.
 struct FlagsRenderInput<'a> {
+    failed: bool,
     flags: &'a [FeatureFlag],
     config: &'a ResolvedConfig,
     opts: &'a FlagsOptions<'a>,
@@ -688,21 +688,10 @@ struct FlagsRenderInput<'a> {
     retirement: Option<&'a FlagRetirementReport>,
 }
 
-/// Whether a diagnostic reports a detector that the project did not
-/// configure. The flag scan runs the dead-code pass to match flags with
-/// unused exports, and that pass records these kinds. `fallow flags` runs no
-/// boundary or policy check, so they do not describe this command.
-const fn is_unconfigured_detector_kind(kind: &fallow_config::WorkspaceDiagnosticKind) -> bool {
-    matches!(
-        kind,
-        fallow_config::WorkspaceDiagnosticKind::BoundariesNotConfigured
-            | fallow_config::WorkspaceDiagnosticKind::RulePacksNotConfigured
-    )
-}
-
 /// Print feature flag results in the requested format.
 fn print_flags_result(input: FlagsRenderInput<'_>) {
     let FlagsRenderInput {
+        failed,
         flags,
         config,
         opts,
@@ -712,6 +701,17 @@ fn print_flags_result(input: FlagsRenderInput<'_>) {
         retirement,
     } = input;
     match opts.output {
+        OutputFormat::Human
+            if matches!(
+                opts.json_style,
+                crate::json_style::JsonStyle::Summary { .. }
+            ) =>
+        {
+            outln!("Feature flags: {}", flags.len());
+            if let Some(report) = retirement {
+                outln!("Retirement candidates: {}", report.summary.candidates);
+            }
+        }
         OutputFormat::Human => {
             print_flags_human(flags, config, elapsed, opts.quiet, files_scanned);
             if let (Some(report), Some(args)) = (retirement, &opts.retirement) {
@@ -721,6 +721,7 @@ fn print_flags_result(input: FlagsRenderInput<'_>) {
         OutputFormat::Json => {
             print_flags_json(
                 FlagsJsonInput {
+                    failed,
                     flags,
                     config,
                     elapsed,
@@ -1369,7 +1370,9 @@ fn print_flags_codeclimate(
         })
         .collect();
     if let Some(report) = retirement {
-        issues.extend(crate::flags_retirement_formats::codeclimate_issues(report));
+        issues.extend(crate::flags_retirement_formats::codeclimate_findings(
+            report,
+        ));
     }
 
     outln!(
@@ -1380,6 +1383,7 @@ fn print_flags_codeclimate(
 
 /// Everything the JSON renderer needs.
 struct FlagsJsonInput<'a> {
+    failed: bool,
     flags: &'a [FeatureFlag],
     config: &'a ResolvedConfig,
     elapsed: std::time::Duration,
@@ -1395,6 +1399,7 @@ struct FlagsJsonInput<'a> {
 )]
 fn print_flags_json(input: FlagsJsonInput<'_>, json_style: crate::json_style::JsonStyle) {
     let FlagsJsonInput {
+        failed,
         flags,
         config,
         elapsed,
@@ -1417,16 +1422,19 @@ fn print_flags_json(input: FlagsJsonInput<'_>, json_style: crate::json_style::Js
             meta: explain.then(fallow_output::feature_flags_meta),
             retirement,
         });
-    let output = fallow_output::serialize_feature_flags_json_output(
+    let mut output = fallow_output::serialize_feature_flags_json_output(
         output,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
     .expect("JSON serialization should not fail");
+    if failed {
+        output["exit_code"] = fallow_output::exit_code::EXIT_GATE_FAILED.into();
+    }
 
     outln!(
         "{}",
         json_style
-            .serialize(&output)
+            .serialize_report(output)
             .expect("JSON serialization should not fail")
     );
 }

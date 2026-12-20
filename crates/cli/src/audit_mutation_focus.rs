@@ -33,6 +33,7 @@ struct SavedRun {
 /// later version reads as "not a survivor" instead of a parse error.
 #[derive(Debug, Deserialize)]
 struct SavedMutant {
+    mutant_id: Option<String>,
     file: String,
     line: u32,
     #[serde(default)]
@@ -63,13 +64,13 @@ pub struct AuditMutationReport {
 /// large, does not parse, or is not a `mutation` report.
 pub fn read_audit_mutation_report(
     path: &Path,
-) -> Result<AuditMutationReport, fallow_api::ProgrammaticError> {
+) -> Result<AuditMutationReport, fallow_output::ProgrammaticError> {
     parse_audit_mutation_report(&read_report_bytes(path)?)
 }
 
 fn parse_audit_mutation_report(
     bytes: &[u8],
-) -> Result<AuditMutationReport, fallow_api::ProgrammaticError> {
+) -> Result<AuditMutationReport, fallow_output::ProgrammaticError> {
     let run: SavedRun = serde_json::from_slice(bytes).map_err(|error| {
         report_input_error(format!(
             "the file is not a `fallow mutation --format json` report: {error}"
@@ -82,6 +83,11 @@ fn parse_audit_mutation_report(
             "the file is a `{kind}` document, not a `fallow mutation` run report"
         )));
     }
+    crate::mutation_inspect::require_unique_ids(
+        run.mutants
+            .iter()
+            .filter_map(|row| row.mutant_id.as_deref()),
+    )?;
     Ok(AuditMutationReport {
         survivors: run
             .mutants
@@ -252,6 +258,19 @@ mod tests {
         assert!(parsed.matches_root(dir.path()));
         let other = tempfile::tempdir().unwrap();
         assert!(!parsed.matches_root(other.path()));
+    }
+
+    #[test]
+    fn refuses_a_duplicate_id_before_counting_survivors() {
+        let row =
+            serde_json::json!({"mutant_id": "m1", "file": "a.ts", "line": 2, "status": "survived"});
+        let report = serde_json::json!({"id_epoch": 99, "mutants": [row, row]});
+        assert_eq!(
+            parse_audit_mutation_report(report.to_string().as_bytes())
+                .unwrap_err()
+                .exit_code,
+            2
+        );
     }
 
     #[test]

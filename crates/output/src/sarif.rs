@@ -1,10 +1,13 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use fallow_types::identity::IdentifiedFinding;
 use rustc_hash::FxHashMap;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::codeclimate::codeclimate_fingerprint_hash;
+use crate::sarif_document::{SarifDocument, SarifResultSink};
 
 /// Fingerprint key used in SARIF partialFingerprints and other CI formats.
 pub const SARIF_FINGERPRINT_KEY: &str = "tools.fallow.fingerprint/v1";
@@ -42,8 +45,6 @@ pub struct SarifResultInput<'a> {
 /// Normalized finding input for output-owned SARIF result assembly.
 #[derive(Debug, Clone)]
 pub struct SarifFindingInput<'a> {
-    /// Fallow issue code the finding originated from, e.g. `unused-file`.
-    pub issue_code: &'a str,
     /// SARIF rule id the result references.
     pub rule_id: &'a str,
     /// SARIF level: `error`, `warning`, or `note`.
@@ -60,14 +61,75 @@ pub struct SarifFindingInput<'a> {
     /// Full source text of the region line. It feeds the stable fingerprint
     /// and converts the byte column to UTF-16 code units.
     pub snippet: Option<&'a str>,
+    /// Omit `startColumn` when `snippet` does not confirm the byte column.
+    /// `false` writes the 1-based byte column instead.
+    pub omit_unconfirmed_column: bool,
+    /// The fingerprint of the result, when the location does not identify it.
+    pub fingerprint: Option<String>,
     /// Extra `properties` bag copied onto the SARIF result verbatim.
     pub properties: Option<Value>,
     /// Stable dead-code `finding_id`, written under [`SARIF_FINDING_ID_KEY`].
     /// `None` omits the key.
     pub finding_id: Option<&'a str>,
+    /// The `relatedLocations` of the result. `None` omits the key.
+    pub related_locations: Option<Vec<SarifRelatedLocation<'a>>>,
 }
 
-/// Intermediate fields extracted from one issue for SARIF result construction.
+impl<'a> SarifFindingInput<'a> {
+    /// A result with a location and no optional fields.
+    #[must_use]
+    pub const fn new(
+        rule_id: &'a str,
+        level: &'a str,
+        message: &'a str,
+        uri: &'a str,
+        region: Option<(u32, u32)>,
+        snippet: Option<&'a str>,
+    ) -> Self {
+        Self {
+            rule_id,
+            level,
+            message,
+            uri,
+            region,
+            snippet,
+            omit_unconfirmed_column: false,
+            fingerprint: None,
+            properties: None,
+            finding_id: None,
+            related_locations: None,
+        }
+    }
+
+    /// Set one key of the `properties` bag. A new key goes last, and an
+    /// existing key keeps its position.
+    pub(crate) fn set_property(&mut self, key: &str, value: impl Into<Value>) {
+        if let Some(properties) = self
+            .properties
+            .get_or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+        {
+            properties.insert(key.to_owned(), value.into());
+        }
+    }
+}
+
+/// One entry of the `relatedLocations` of a SARIF result.
+#[derive(Debug, Clone)]
+pub struct SarifRelatedLocation<'a> {
+    /// The `id` of the entry.
+    pub id: usize,
+    /// The message text of the entry.
+    pub message: Cow<'a, str>,
+    /// Artifact URI relative to the analysed root.
+    pub uri: String,
+    /// 1-based start line.
+    pub start_line: u32,
+    /// 1-based start column. `None` omits the key.
+    pub start_column: Option<u32>,
+}
+
+/// Intermediate fields extracted from one finding for SARIF result construction.
 #[derive(Debug, Clone)]
 pub struct SarifFindingFields {
     /// SARIF rule id the result references.
@@ -102,25 +164,28 @@ pub struct SarifRuleInput<'a> {
 }
 
 /// Fields needed to build a SARIF document envelope.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SarifDocumentInput<'a> {
-    /// Pre-built SARIF result objects for the single run.
-    pub results: &'a [Value],
     /// Pre-built tool-driver rule objects for the single run.
-    pub rules: &'a [Value],
+    pub rules: Vec<Value>,
     /// Fallow version reported as the SARIF tool driver version.
     pub tool_version: &'a str,
 }
 
 /// Normalize a source snippet before it contributes to stable SARIF identity.
 #[must_use]
-pub fn normalize_sarif_snippet(snippet: &str) -> String {
-    snippet
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+pub fn normalize_sarif_snippet(snippet: &str) -> Cow<'_, str> {
+    if !snippet.contains('\n') {
+        return Cow::Borrowed(snippet.trim());
+    }
+    Cow::Owned(
+        snippet
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// Stable SARIF fingerprint for a finding with source snippet evidence.
@@ -167,7 +232,40 @@ fn sarif_column(line: u32, line_text: Option<&str>, byte_col: u32) -> u32 {
 #[derive(Debug, Default)]
 pub struct SarifSourceSnippetCache {
     root: Option<PathBuf>,
-    files: FxHashMap<PathBuf, Vec<String>>,
+    files: FxHashMap<PathBuf, SourceLines>,
+}
+
+/// The text of one source file and the byte offset of each line start.
+#[derive(Debug, Default)]
+struct SourceLines {
+    text: String,
+    starts: Vec<usize>,
+}
+
+impl SourceLines {
+    fn new(text: String) -> Self {
+        let starts = text
+            .split_inclusive('\n')
+            .scan(0, |next, line| {
+                let start = *next;
+                *next += line.len();
+                Some(start)
+            })
+            .collect();
+        Self { text, starts }
+    }
+
+    /// The 0-based line `index` without its line ending, as [`str::lines`]
+    /// gives it.
+    fn get(&self, index: usize) -> Option<&str> {
+        let start = *self.starts.get(index)?;
+        let end = self
+            .starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(self.text.len());
+        self.text.get(start..end)?.lines().next()
+    }
 }
 
 impl SarifSourceSnippetCache {
@@ -186,34 +284,27 @@ impl SarifSourceSnippetCache {
         self.line_text(path, line).map(str::to_owned)
     }
 
-    fn line_text(&mut self, path: &Path, line: u32) -> Option<&str> {
+    pub(crate) fn line_text(&mut self, path: &Path, line: u32) -> Option<&str> {
         if line == 0 {
             return None;
         }
-        let resolved = if path.is_relative() {
-            self.root
-                .as_deref()
-                .map_or_else(|| path.to_path_buf(), |root| root.join(path))
-        } else {
-            path.to_path_buf()
+        let resolved = match self.root.as_deref() {
+            Some(root) if path.is_relative() => Cow::Owned(root.join(path)),
+            _ => Cow::Borrowed(path),
         };
-        if !self.files.contains_key(&resolved) {
+        if !self.files.contains_key(resolved.as_ref()) {
             let max = fallow_io::read_guard::DEFAULT_MAX_READ_BYTES;
             // With a root, a file that resolves outside it gives no snippet.
             let source = match self.root.as_deref() {
                 Some(root) => fallow_io::read_guard::read_to_string_inside(root, &resolved, max),
                 None => fallow_io::read_guard::read_to_string_bounded(&resolved, max),
             };
-            let lines = source
-                .ok()
-                .map(|source| source.lines().map(str::to_owned).collect())
-                .unwrap_or_default();
-            self.files.insert(resolved.clone(), lines);
+            let lines = source.map(SourceLines::new).unwrap_or_default();
+            self.files.insert(resolved.clone().into_owned(), lines);
         }
         self.files
-            .get(&resolved)
-            .and_then(|lines| lines.get(line.saturating_sub(1) as usize))
-            .map(String::as_str)
+            .get(resolved.as_ref())?
+            .get(line.saturating_sub(1) as usize)
     }
 
     /// Return the 1-based SARIF `startColumn`, in UTF-16 code units, of a
@@ -227,22 +318,76 @@ impl SarifSourceSnippetCache {
     }
 }
 
-/// Build a single SARIF result object.
-///
-/// When `region` is `Some((line, byte_col))`, a `region` block with 1-based
-/// `startLine` and `startColumn` is included in the physical location. The
-/// `startColumn` counts UTF-16 code units of the `snippet` line.
-#[must_use]
-pub fn build_sarif_result(input: SarifResultInput<'_>) -> Value {
-    let mut physical_location = serde_json::json!({
-        "artifactLocation": { "uri": input.uri }
-    });
-    if let Some((line, byte_col)) = input.region {
-        physical_location["region"] = serde_json::json!({
-            "startLine": line,
-            "startColumn": sarif_column(line, input.snippet, byte_col.saturating_sub(1))
-        });
-    }
+/// A SARIF result in its wire shape. The field order is the key order of the
+/// document.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifResultRow<'a> {
+    rule_id: &'a str,
+    level: &'a str,
+    message: SarifText<'a>,
+    locations: &'a [SarifLocation<'a>],
+    partial_fingerprints: SarifPartialFingerprints<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    properties: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    related_locations: Option<Vec<SarifRelatedLocationRow<'a>>>,
+}
+
+#[derive(Serialize)]
+struct SarifText<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifLocation<'a> {
+    physical_location: SarifPhysicalLocation<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifPhysicalLocation<'a> {
+    artifact_location: SarifArtifactLocation<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<SarifRegion>,
+}
+
+#[derive(Serialize)]
+struct SarifArtifactLocation<'a> {
+    uri: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRegion {
+    start_line: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_column: Option<u32>,
+}
+
+/// The keys are [`SARIF_FINGERPRINT_KEY`], [`GHAS_SARIF_FINGERPRINT_KEY`] and
+/// [`SARIF_FINDING_ID_KEY`].
+#[derive(Serialize)]
+struct SarifPartialFingerprints<'a> {
+    #[serde(rename = "tools.fallow.fingerprint/v1")]
+    fallow: &'a str,
+    #[serde(rename = "primaryLocationLineHash/v1")]
+    code_scanning: &'a str,
+    #[serde(rename = "fallowFinding/v1", skip_serializing_if = "Option::is_none")]
+    finding_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRelatedLocationRow<'a> {
+    id: usize,
+    message: SarifText<'a>,
+    physical_location: SarifPhysicalLocation<'a>,
+}
+
+/// The fingerprint of one result before the uniqueness pass.
+fn finding_fingerprint(input: &SarifFindingInput<'_>) -> String {
     let line = input
         .region
         .map_or_else(String::new, |(line, _)| line.to_string());
@@ -264,97 +409,166 @@ pub fn build_sarif_result(input: SarifResultInput<'_>) -> Value {
     // here collapsed every re-export in a one-line barrel, every member of a
     // one-line enum, and every dependency in a compact `package.json` into a
     // single alert.
-    let partial_fingerprint = normalized_snippet.as_ref().map_or_else(
+    normalized_snippet.as_deref().map_or_else(
         || codeclimate_fingerprint_hash(&[input.rule_id, input.uri, &line, &col]),
         |snippet| codeclimate_fingerprint_hash(&[input.rule_id, input.uri, snippet, &col]),
-    );
-    let partial_fingerprint_ghas = partial_fingerprint.clone();
-    let locations = if input.uri.is_empty() {
-        Vec::new()
+    )
+}
+
+/// The `region` of one result. `startColumn` counts UTF-16 code units of the
+/// snippet line.
+fn finding_region(input: &SarifFindingInput<'_>) -> Option<SarifRegion> {
+    let (start_line, byte_col) = input.region?;
+    let byte_col = byte_col.saturating_sub(1);
+    let start_column = if input.omit_unconfirmed_column {
+        input
+            .snippet
+            .and_then(|text| sarif_utf16_column(start_line, text, byte_col))
     } else {
-        vec![serde_json::json!({ "physicalLocation": physical_location })]
+        Some(sarif_column(start_line, input.snippet, byte_col))
     };
-    serde_json::json!({
-        "ruleId": input.rule_id,
-        "level": input.level,
-        "message": { "text": input.message },
-        "locations": locations,
-        "partialFingerprints": {
-            SARIF_FINGERPRINT_KEY: partial_fingerprint,
-            GHAS_SARIF_FINGERPRINT_KEY: partial_fingerprint_ghas
-        }
+    Some(SarifRegion {
+        start_line,
+        start_column,
     })
+}
+
+/// One result with its final fingerprint.
+pub struct FingerprintedFinding<'a> {
+    input: &'a SarifFindingInput<'a>,
+    fingerprint: String,
+}
+
+impl<'a> FingerprintedFinding<'a> {
+    pub(crate) fn new(input: &'a SarifFindingInput<'a>) -> Self {
+        let fingerprint = input
+            .fingerprint
+            .clone()
+            .unwrap_or_else(|| finding_fingerprint(input));
+        Self { input, fingerprint }
+    }
+
+    /// Give a repeated fingerprint of the run its own value.
+    pub(crate) fn unique_in(mut self, occurrences: &mut FingerprintOccurrences) -> Self {
+        if let Some(unique) = occurrences.unique(&self.fingerprint) {
+            self.fingerprint = unique;
+        }
+        self
+    }
+}
+
+impl Serialize for FingerprintedFinding<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let input = self.input;
+        let location = SarifLocation {
+            physical_location: SarifPhysicalLocation {
+                artifact_location: SarifArtifactLocation { uri: input.uri },
+                region: finding_region(input),
+            },
+        };
+        let related_locations = input.related_locations.as_ref().map(|related| {
+            related
+                .iter()
+                .map(|entry| SarifRelatedLocationRow {
+                    id: entry.id,
+                    message: SarifText {
+                        text: &entry.message,
+                    },
+                    physical_location: SarifPhysicalLocation {
+                        artifact_location: SarifArtifactLocation { uri: &entry.uri },
+                        region: Some(SarifRegion {
+                            start_line: entry.start_line,
+                            start_column: entry.start_column,
+                        }),
+                    },
+                })
+                .collect()
+        });
+        SarifResultRow {
+            rule_id: input.rule_id,
+            level: input.level,
+            message: SarifText {
+                text: input.message,
+            },
+            locations: if input.uri.is_empty() {
+                &[]
+            } else {
+                std::slice::from_ref(&location)
+            },
+            partial_fingerprints: SarifPartialFingerprints {
+                fallow: &self.fingerprint,
+                code_scanning: &self.fingerprint,
+                finding_id: input.finding_id,
+            },
+            properties: input.properties.as_ref(),
+            related_locations,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// Build a single SARIF result object.
+///
+/// When `region` is `Some((line, byte_col))`, a `region` block with 1-based
+/// `startLine` and `startColumn` is included in the physical location. The
+/// `startColumn` counts UTF-16 code units of the `snippet` line.
+#[must_use]
+pub fn build_sarif_result(input: SarifResultInput<'_>) -> Value {
+    build_sarif_finding(&SarifFindingInput::new(
+        input.rule_id,
+        input.level,
+        input.message,
+        input.uri,
+        input.region,
+        input.snippet,
+    ))
 }
 
 /// Build a SARIF result from a normalized finding.
+///
+/// # Panics
+///
+/// Does not panic in practice: a result holds only strings, integers, arrays
+/// and JSON values.
 #[must_use]
-pub fn build_sarif_finding(input: SarifFindingInput<'_>) -> Value {
-    let mut result = build_sarif_result(SarifResultInput {
-        rule_id: input.rule_id,
-        level: input.level,
-        message: input.message,
-        uri: input.uri,
-        region: input.region,
-        snippet: input.snippet,
-    });
-    if let Some(finding_id) = input.finding_id {
-        result["partialFingerprints"][SARIF_FINDING_ID_KEY] = Value::from(finding_id);
-    }
-    if let Some(properties) = input.properties {
-        result["properties"] = properties;
-    }
-    result
+#[expect(
+    clippy::expect_used,
+    reason = "a SARIF result contains only infallibly serializable fields"
+)]
+fn build_sarif_finding(input: &SarifFindingInput<'_>) -> Value {
+    serde_json::to_value(FingerprintedFinding::new(input))
+        .expect("a SARIF result serializes infallibly")
 }
 
-/// Build a single SARIF result object with optional source snippet evidence.
-#[must_use]
-pub fn build_sarif_result_with_snippet(
-    rule_id: &str,
-    level: &str,
-    message: &str,
-    uri: &str,
-    region: Option<(u32, u32)>,
-    snippet: Option<&str>,
-) -> Value {
-    build_sarif_result(SarifResultInput {
-        rule_id,
-        level,
-        message,
-        uri,
-        region,
-        snippet,
-    })
-}
-
-/// Append SARIF findings by extracting normalized fields from typed issues.
+/// Append SARIF findings by extracting normalized fields from typed findings.
 ///
 /// Each item gives exactly one result, so the `finding_id` of the item becomes
 /// the [`SARIF_FINDING_ID_KEY`] of its result.
 pub fn append_sarif_findings<T: IdentifiedFinding>(
-    sarif_results: &mut Vec<Value>,
+    sarif_results: &mut SarifResultSink<'_>,
     items: &[T],
     snippets: &mut SarifSourceSnippetCache,
     mut extract: impl FnMut(&T) -> SarifFindingFields,
 ) {
     for item in items {
         let fields = extract(item);
-        let source_snippet = fields
+        let snippet = fields
             .source_path
             .as_deref()
             .zip(fields.region)
-            .and_then(|(path, (line, _))| snippets.line(path, line));
-        let result = build_sarif_finding(SarifFindingInput {
-            issue_code: issue_code_from_rule_id(fields.rule_id),
-            rule_id: fields.rule_id,
-            level: fields.level,
-            message: &fields.message,
-            uri: &fields.uri,
-            region: fields.region,
-            snippet: source_snippet.as_deref(),
+            .and_then(|(path, (line, _))| snippets.line_text(path, line));
+        sarif_results.push(SarifFindingInput {
             properties: fields.properties,
             finding_id: item.finding_id(),
+            ..SarifFindingInput::new(
+                fields.rule_id,
+                fields.level,
+                &fields.message,
+                &fields.uri,
+                fields.region,
+                snippet,
+            )
         });
-        sarif_results.push(result);
     }
 }
 
@@ -368,25 +582,39 @@ pub fn append_sarif_findings<T: IdentifiedFinding>(
 /// first occurrence keeps the value it computed, so an alert that already exists
 /// is never disturbed, and each repeat mixes in its occurrence index.
 pub fn ensure_unique_result_fingerprints(results: &mut [Value]) {
-    let mut occurrences: FxHashMap<String, u32> = FxHashMap::default();
+    let mut occurrences = FingerprintOccurrences::default();
     for result in results {
-        let Some(fingerprint) = result
+        let Some(unique) = result
             .get("partialFingerprints")
             .and_then(|prints| prints.get(SARIF_FINGERPRINT_KEY))
             .and_then(Value::as_str)
-            .map(str::to_owned)
+            .and_then(|fingerprint| occurrences.unique(fingerprint))
         else {
             continue;
         };
-        let occurrence = occurrences.entry(fingerprint.clone()).or_insert(0);
-        let index = *occurrence;
-        *occurrence += 1;
-        if index == 0 {
-            continue;
-        }
-        let unique = codeclimate_fingerprint_hash(&[&fingerprint, &index.to_string()]);
         result["partialFingerprints"][SARIF_FINGERPRINT_KEY] = Value::from(unique.clone());
         result["partialFingerprints"][GHAS_SARIF_FINGERPRINT_KEY] = Value::from(unique);
+    }
+}
+
+/// The number of results per fingerprint in one run, for the rule of
+/// [`ensure_unique_result_fingerprints`].
+#[derive(Default)]
+pub struct FingerprintOccurrences(FxHashMap<String, u32>);
+
+impl FingerprintOccurrences {
+    /// Count `fingerprint`. A repeat gives the value that replaces it.
+    fn unique(&mut self, fingerprint: &str) -> Option<String> {
+        let Some(count) = self.0.get_mut(fingerprint) else {
+            self.0.insert(fingerprint.to_owned(), 1);
+            return None;
+        };
+        let index = *count;
+        *count += 1;
+        Some(codeclimate_fingerprint_hash(&[
+            fingerprint,
+            &index.to_string(),
+        ]))
     }
 }
 
@@ -415,34 +643,31 @@ pub fn build_sarif_rule(input: SarifRuleInput<'_>) -> Value {
     Value::Object(rule)
 }
 
-fn issue_code_from_rule_id(rule_id: &str) -> &str {
-    rule_id.strip_prefix("fallow/").unwrap_or(rule_id)
-}
-
-/// Build a SARIF 2.1.0 document envelope.
+/// Build a SARIF 2.1.0 document with one run.
 ///
-/// Applies [`ensure_unique_result_fingerprints`], so every run this builds
-/// satisfies the one-alert-per-finding property. A caller that replaces
-/// `/runs/0/results` afterwards has to apply it again.
+/// `results` gives the results of the run to the sink, in document order. It
+/// runs each time the document is serialized, so no list of results exists.
+/// The document gives each result of the run its own fingerprint, as
+/// [`ensure_unique_result_fingerprints`] does.
 #[must_use]
-pub fn build_sarif_document(input: SarifDocumentInput<'_>) -> Value {
-    let mut results = input.results.to_vec();
-    ensure_unique_result_fingerprints(&mut results);
-    serde_json::json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [{
+pub fn build_sarif_document<'a>(
+    input: SarifDocumentInput<'_>,
+    results: impl Fn(&mut SarifResultSink<'_>) + 'a,
+) -> SarifDocument<'a> {
+    SarifDocument::single_run(
+        serde_json::json!({
             "tool": {
                 "driver": {
                     "name": "fallow",
                     "version": input.tool_version,
                     "informationUri": "https://github.com/fallow-rs/fallow",
-                    "rules": input.rules
+                    "rules": Value::Array(input.rules)
                 }
             },
-            "results": results
-        }]
-    })
+            "results": []
+        }),
+        results,
+    )
 }
 
 // GitHub code scanning reads `automationDetails.id` as `category/run-id`: the
@@ -452,13 +677,13 @@ pub fn build_sarif_document(input: SarifDocumentInput<'_>) -> Value {
 /// SARIF category of the dead-code run in the bare `fallow` document.
 pub const SARIF_CATEGORY_DEAD_CODE: &str = "fallow/dead-code/";
 /// SARIF category of the duplication run in the bare `fallow` document.
-pub const SARIF_CATEGORY_DUPES: &str = "fallow/dupes/";
+pub const SARIF_CATEGORY_DUPLICATION: &str = "fallow/duplication/";
 /// SARIF category of the health run in the bare `fallow` document.
 pub const SARIF_CATEGORY_HEALTH: &str = "fallow/health/";
 /// SARIF category of the dead-code run in the `fallow audit` document.
 pub const SARIF_CATEGORY_AUDIT_DEAD_CODE: &str = "fallow/audit/dead-code/";
 /// SARIF category of the duplication run in the `fallow audit` document.
-pub const SARIF_CATEGORY_AUDIT_DUPES: &str = "fallow/audit/dupes/";
+pub const SARIF_CATEGORY_AUDIT_DUPLICATION: &str = "fallow/audit/duplication/";
 /// SARIF category of the health run in the `fallow audit` document.
 pub const SARIF_CATEGORY_AUDIT_HEALTH: &str = "fallow/audit/health/";
 /// SARIF category of the diff-risk run in the `fallow audit` document.
@@ -473,28 +698,50 @@ pub const SARIF_CATEGORY_AUDIT_DIFF_RISK: &str = "fallow/audit/diff-risk/";
 /// constants: each ends with `/`, because GitHub takes the category from the
 /// text before the last `/`. A run that already has an id keeps it.
 pub fn extend_sarif_runs_with_category(runs: &mut Vec<Value>, sarif: &Value, category: &str) {
-    let Some(source_runs) = sarif.get("runs").and_then(Value::as_array) else {
-        return;
-    };
-    runs.extend(source_runs.iter().cloned().map(|mut run| {
-        if let Some(object) = run.as_object_mut()
-            && object
-                .get("automationDetails")
-                .and_then(|details| details.get("id"))
-                .is_none()
-        {
-            object.insert(
-                "automationDetails".to_string(),
-                serde_json::json!({ "id": category }),
-            );
-        }
+    if let Some(source_runs) = sarif.get("runs").and_then(Value::as_array) {
+        extend_with_category(runs, source_runs.iter().cloned(), category);
+    }
+}
+
+/// [`extend_sarif_runs_with_category`] that moves the runs of `sarif`.
+pub fn append_sarif_runs_with_category(runs: &mut Vec<Value>, mut sarif: Value, category: &str) {
+    if let Some(source_runs) = sarif.get_mut("runs").and_then(Value::as_array_mut) {
+        extend_with_category(runs, source_runs.drain(..), category);
+    }
+}
+
+fn extend_with_category(
+    runs: &mut Vec<Value>,
+    source_runs: impl Iterator<Item = Value>,
+    category: &str,
+) {
+    runs.extend(source_runs.map(|mut run| {
+        set_default_sarif_category(&mut run, category);
         run
     }));
+}
+
+/// Give `run` the SARIF category `category` when it has no id.
+pub fn set_default_sarif_category(run: &mut Value, category: &str) {
+    if let Some(object) = run.as_object_mut()
+        && object
+            .get("automationDetails")
+            .and_then(|details| details.get("id"))
+            .is_none()
+    {
+        object.insert(
+            "automationDetails".to_string(),
+            serde_json::json!({ "id": category }),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const UNLOCATED: SarifFindingInput<'static> =
+        SarifFindingInput::new("", "", "", "", None, None);
 
     #[test]
     #[cfg(unix)]
@@ -537,10 +784,10 @@ mod tests {
     fn sarif_categories_differ_before_the_last_slash() {
         let ids = [
             SARIF_CATEGORY_DEAD_CODE,
-            SARIF_CATEGORY_DUPES,
+            SARIF_CATEGORY_DUPLICATION,
             SARIF_CATEGORY_HEALTH,
             SARIF_CATEGORY_AUDIT_DEAD_CODE,
-            SARIF_CATEGORY_AUDIT_DUPES,
+            SARIF_CATEGORY_AUDIT_DUPLICATION,
             SARIF_CATEGORY_AUDIT_HEALTH,
             SARIF_CATEGORY_AUDIT_DIFF_RISK,
         ];
@@ -662,16 +909,15 @@ mod tests {
     #[test]
     fn the_uniqueness_pass_keeps_the_finding_id_key() {
         let result = |finding_id: &str| {
-            build_sarif_finding(SarifFindingInput {
-                issue_code: "unused-class-member",
+            build_sarif_finding(&SarifFindingInput {
                 rule_id: "fallow/unused-class-member",
                 level: "warning",
                 message: "Class member 'run' is never used",
                 uri: "src/service.ts",
                 region: Some((4, 3)),
                 snippet: Some("run() {}"),
-                properties: None,
                 finding_id: Some(finding_id),
+                ..UNLOCATED
             })
         };
         let ids = [
@@ -697,16 +943,15 @@ mod tests {
     #[test]
     fn a_finding_id_adds_one_key_and_keeps_the_rest() {
         let result = |finding_id: Option<&str>| {
-            build_sarif_finding(SarifFindingInput {
-                issue_code: "unused-export",
+            build_sarif_finding(&SarifFindingInput {
                 rule_id: "fallow/unused-export",
                 level: "warning",
                 message: "Export 'helper' is never imported by other modules",
                 uri: "src/utils.ts",
                 region: Some((3, 14)),
                 snippet: Some("export const helper = 1;"),
-                properties: None,
                 finding_id,
+                ..UNLOCATED
             })
         };
         let without = result(None);
@@ -758,16 +1003,15 @@ mod tests {
 
     #[test]
     fn sarif_finding_omits_empty_properties() {
-        let finding = build_sarif_finding(SarifFindingInput {
-            issue_code: "unused-file",
+        let finding = build_sarif_finding(&SarifFindingInput {
             rule_id: "fallow/unused-file",
             level: "error",
             message: "File is unreachable",
             uri: "src/unused.ts",
             region: None,
             snippet: None,
-            properties: None,
             finding_id: None,
+            ..UNLOCATED
         });
 
         assert!(finding.get("properties").is_none());
@@ -780,13 +1024,15 @@ mod tests {
         std::fs::write(&source, "\nexport const unused = 1;\n").expect("write source");
         let mut snippets = SarifSourceSnippetCache::default();
         let mut results = Vec::new();
+        let mut collect =
+            |finding: SarifFindingInput<'_>| results.push(build_sarif_finding(&finding));
         let mut finding = fallow_types::output_dead_code::UnusedFileFinding::with_actions(
             fallow_types::results::UnusedFile { path: source },
         );
         finding.finding_id = Some("dc1:unused-file:0123456789abcdef".to_owned());
 
         append_sarif_findings(
-            &mut results,
+            &mut SarifResultSink::new(&mut collect),
             std::slice::from_ref(&finding),
             &mut snippets,
             |finding| SarifFindingFields {
@@ -826,11 +1072,14 @@ mod tests {
 
     #[test]
     fn sarif_document_uses_supplied_version() {
-        let document = build_sarif_document(SarifDocumentInput {
-            results: &[],
-            rules: &[],
-            tool_version: "1.2.3",
-        });
+        let document = build_sarif_document(
+            SarifDocumentInput {
+                rules: Vec::new(),
+                tool_version: "1.2.3",
+            },
+            |_| {},
+        )
+        .to_value();
 
         assert_eq!(document["version"], "2.1.0");
         assert_eq!(document["runs"][0]["tool"]["driver"]["version"], "1.2.3");

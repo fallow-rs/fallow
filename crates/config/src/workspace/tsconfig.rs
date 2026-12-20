@@ -7,7 +7,7 @@ mod merged;
 
 use merged::ExtendsWalk;
 pub use merged::{
-    MergedTsconfig, SourceLoader, TsconfigExtendsIssue, TsconfigFileSet, TsconfigPaths,
+    MergedTsconfig, SourceLoader, TsconfigExtendsFinding, TsconfigFileSet, TsconfigPaths,
     TsconfigPattern, TsconfigValue,
 };
 #[cfg(any(test, feature = "testing"))]
@@ -82,7 +82,7 @@ impl TsconfigOutputMap {
     #[must_use]
     pub fn from_project(root: &Path) -> Self {
         let display_root = root.to_path_buf();
-        let Some(canonical_root) = dunce::canonicalize(root).ok() else {
+        let Some(canonical_root) = fallow_io::canonical_cache::canonicalize_dir(root).ok() else {
             return Self::default();
         };
         let Some(config_paths) = tsconfig_paths(&canonical_root) else {
@@ -317,8 +317,17 @@ fn existing_source(
     extension: &str,
 ) -> Option<PathBuf> {
     let candidate = root_dir.join(append_extension(source_stem, extension)?);
-    let candidate = dunce::canonicalize(candidate).ok()?;
-    (candidate.starts_with(root) && candidate.is_file()).then_some(candidate)
+    let meta = std::fs::symlink_metadata(&candidate).ok()?;
+    let canonical = fallow_io::canonical_cache::canonicalize_with_meta(&candidate, &meta).ok()?;
+    if !canonical.starts_with(root) {
+        return None;
+    }
+    let is_file = if meta.file_type().is_symlink() {
+        canonical.is_file()
+    } else {
+        meta.is_file()
+    };
+    is_file.then_some(canonical)
 }
 
 fn is_tsconfig_file_name(name: &str) -> bool {

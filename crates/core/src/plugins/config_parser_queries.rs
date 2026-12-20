@@ -4,7 +4,7 @@ use super::*;
 
 impl ParsedConfigAst<'_, '_> {
     pub(crate) fn read<T>(&self, read: impl FnOnce(&Program<'_>) -> Option<T>) -> Option<T> {
-        self.program.and_then(read)
+        self.program().and_then(read)
     }
 
     pub(crate) fn imports(&self) -> Vec<String> {
@@ -775,7 +775,7 @@ mod tests {
                     fallow_extract::register_thread_stack(STACK);
                     let count = PARSE_COUNT.with(std::sync::Arc::clone);
                     count.store(0, Ordering::Relaxed);
-                    let result = plugin.resolve_config(&root.join(name), source, root);
+                    let result = plugin.resolve_fixture(&root.join(name), source, root);
                     assert_eq!(count.load(Ordering::Relaxed), expected, "{name}");
                     result
                 })
@@ -1131,6 +1131,57 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn registry_shares_one_parse_between_vite_and_vitest() {
+        use crate::plugins::PluginRegistry;
+
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let manifest = root.join("package.json");
+        std::fs::write(
+            &manifest,
+            r#"{"devDependencies":{"vite":"1","vitest":"1"}}"#,
+        )
+        .unwrap();
+        let config = root.join("vite.config.ts");
+        std::fs::write(
+            &config,
+            r"
+                const entry = './src/main.ts';
+                export default {
+                    build: { lib: { entry } },
+                    test: { environment: 'happy-dom' }
+                };
+            ",
+        )
+        .unwrap();
+        let pkg = fallow_config::PackageJson::load(&manifest).unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let count = PARSE_COUNT.with(std::sync::Arc::clone);
+            let result = PluginRegistry::default()
+                .try_run(&pkg, root, &[config])
+                .unwrap();
+            assert_eq!(count.load(Ordering::Relaxed), 1);
+            assert!(
+                result
+                    .entry_patterns
+                    .iter()
+                    .any(|(rule, plugin)| plugin == "vite" && rule.pattern == "src/main.ts")
+            );
+            assert!(
+                result
+                    .referenced_dependencies
+                    .iter()
+                    .any(|dep| dep == "happy-dom")
+            );
+        });
+    }
+
+    #[test]
     fn nested_alias_targets_repeated_self_spreads_finish_in_bounded_time() {
         let spreads = vec!["...shared"; 14].join(", ");
         let source = format!(
@@ -1138,11 +1189,11 @@ mod tests {
              export default {{ turbopack: {{ resolveAlias: {{ mocha: {{ browser: './a.ts' }}, ...shared }} }} }};"
         );
         let started = std::time::Instant::now();
-        let targets =
-            super::super::with_config_ast(&source, std::path::Path::new("next.config.ts"), |ast| {
-                ast.object_nested_alias_targets(&["turbopack", "resolveAlias"])
-            })
-            .unwrap_or_default();
+        let targets = super::super::ParsedConfigAst::with(
+            &source,
+            std::path::Path::new("next.config.ts"),
+            |ast| ast.object_nested_alias_targets(&["turbopack", "resolveAlias"]),
+        );
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "took {:?}",

@@ -42,7 +42,7 @@ pub mod discover;
 /// Display forms of project strings for text output and shell commands.
 pub mod display_text;
 /// Shared duplicate-code output contracts.
-pub mod duplicates;
+pub mod duplication;
 /// JSON-output envelope and utility types: `SchemaVersion`, `ToolVersion`,
 /// `ElapsedMs`, `AuditIntroduced`, plus the shared `Meta`, `BaselineDeltas`,
 /// `BaselineMatch`, `RegressionResult`, `EntryPoints`, and `CheckSummary`
@@ -56,7 +56,12 @@ pub mod envelope_sites;
 /// Module extraction types: exports, imports, re-exports, and member info.
 pub mod extract;
 mod extract_namespace_member_uses;
+pub mod finding_filter_set;
+/// Shared rule contract metadata used by CLI, LSP, MCP, and suppression
+/// helpers.
+pub mod finding_meta;
 pub mod flag_retirement;
+mod flag_set;
 /// Guard output contracts for pre-edit architecture-rule lookup.
 pub mod guard;
 pub mod host_capabilities;
@@ -65,17 +70,13 @@ pub mod host_capabilities;
 pub mod identity;
 /// Inline health threshold override comments.
 pub mod inline_threshold;
-pub mod issue_filter_set;
-/// Shared issue-type contract metadata used by CLI, LSP, MCP, and suppression
-/// helpers.
-pub mod issue_meta;
 /// Levenshtein distance and closest-match policy for typo suggestions.
 pub mod levenshtein;
 /// Machine-readable manifest of the fallow MCP server's tools, shared by
 /// `fallow schema` and the telemetry tool-name allowlist; kept in sync with
 /// the live tool router by a drift test in `crates/mcp`.
 pub mod mcp_manifest;
-/// JSON-output augmentation types: `IssueAction` enum + variants.
+/// JSON-output augmentation types: `FindingAction` enum + variants.
 /// Schema-side counterpart of the augmentations the JSON layer adds to each
 /// dead-code finding. The structs are always compiled (typed dead-code
 /// wrappers in [`output_dead_code`] consume them at runtime); the
@@ -93,7 +94,7 @@ pub mod output_dead_code;
 pub mod output_format;
 /// Per-action types attached to health findings, hotspots, refactoring
 /// targets, and coverage-gap entries. Separated from the generic
-/// `IssueAction` tree in the `output` module so the health-specific
+/// `FindingAction` tree in the `output` module so the health-specific
 /// variants live in a dedicated module. The structs are always compiled
 /// (the JSON emission layer constructs them through typed wrappers such as
 /// [`output_health::UntestedFileAction`]); the `schemars::JsonSchema`
@@ -103,18 +104,18 @@ pub mod output_health;
 pub mod path_util;
 /// The `--performance` span tree and the process-level clock.
 pub mod pipeline_spans;
+mod report_sort;
+pub use report_sort::sort_rows;
 /// Analysis result types: unused files, exports, dependencies, and members.
 pub mod results;
-pub mod rule_id;
+pub mod rules;
 /// The `Next:` step of a `client-server-leak` candidate, shared by the CLI
 /// and the LSP hover.
 pub mod security_next_step;
-/// Canonical security rule codes and groups shared across config, analysis,
-/// suppressions, and migration.
+/// The line-free input of the stable id of a security finding.
 pub mod security_rules;
 /// Security sink names shared by the extractor and the sink catalogue.
 pub mod security_sinks;
-/// The line-free input of the stable id of a security finding.
 pub mod security_stable_id;
 /// Shared TypeScript semantic identity, provenance, API surface, impact, and
 /// public-signature coupling contracts.
@@ -128,7 +129,7 @@ pub mod source_fingerprint;
 /// Values with the cause of their value: the input layer, the scope, and the
 /// flag, variable, config key or default that gave the value.
 pub mod sourced;
-/// Inline suppression comment types and issue kind definitions.
+/// Inline suppression comment types and rule definitions.
 pub mod suppress;
 /// Agent task-to-command matrix rows shared by `fallow schema`, the
 /// `init --agents` template, the agent hook block, root `--help`, and the
@@ -140,7 +141,7 @@ pub mod telemetry_opt_out;
 pub mod trace;
 /// Symbol-level trace-chain output contracts.
 pub mod trace_chain;
-/// Stack-trace frame resolution output contracts (`fallow trace-error`).
+/// Stack-trace frame resolution output contracts (`fallow trace error`).
 pub mod trace_error;
 /// Per-specifier dependency usage contracts (`fallow trace --dependency`).
 pub mod trace_usage;
@@ -155,9 +156,13 @@ pub mod workspace;
 /// carries, or that describes the quality of the analysis inputs.
 ///
 /// `--quiet`, `--ci` and `FALLOW_QUIET` hide this target on stderr. An explicit
-/// `RUST_LOG` shows it again. Config-load warnings, such as an unknown rule
-/// key, do not use this target, so they stay visible in a quiet run.
+/// `RUST_LOG` shows it again. Config-load warnings, such as an unknown
+/// key under `workspaces`, do not use this target, so they stay visible in a quiet run.
 pub const ANALYSIS_DIAGNOSTIC_LOG_TARGET: &str = "fallow::analysis_diagnostic";
 
 /// Optional architecture shared-state facts and inventory.
 pub mod shared_state;
+
+/// The v4 config and baseline upgrade is available before config validation.
+pub const MIGRATE_V4_HINT: &str =
+    "Run `fallow migrate v4` to preview, then `fallow migrate v4 --write`.";

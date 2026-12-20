@@ -1,7 +1,23 @@
+fallow_types::flag_set! {
+    /// Display settings for human reports.
+    pub(in crate::report) struct HumanFlags {
+        QUIET,
+        SHOW_EXPLAIN_TIP,
+        EXPLAIN,
+        SKIP_SCORE_AND_TREND,
+        /// Whether `--css` was requested. Drives the empty-CSS explanatory note when
+        /// no stylesheet was import-reachable; defaults `false` for non-css callers.
+        CSS_REQUESTED,
+        /// Whether a gate of this run fails it. Picks the mark of the final
+        /// status line.
+        RUN_FAILS,
+    }
+}
+
 pub(super) mod check;
 mod cross_ref;
-pub(super) mod dupes;
-mod dupes_range_markers;
+pub(super) mod duplication;
+mod duplication_range_markers;
 pub(super) mod health;
 mod health_crap_notes;
 mod health_hotspots;
@@ -19,7 +35,7 @@ pub(super) mod walkthrough;
 
 pub(super) use check::*;
 pub(super) use cross_ref::*;
-pub(super) use dupes::*;
+pub(super) use duplication::*;
 pub(super) use health::*;
 pub(super) use perf::*;
 pub(super) use traces::*;
@@ -30,8 +46,8 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use crate::report::colorize::Colorize;
-use fallow_types::issue_meta::{issue_meta_by_kind, issue_meta_for_contract_token};
-use fallow_types::suppress::{IssueKind, issue_kind_to_kebab};
+use fallow_types::finding_meta::finding_meta_by_code;
+use fallow_types::suppress::{Rule, finding_kind_to_kebab};
 use rustc_hash::FxHashSet;
 
 use super::{Level, format_display_path, plural, relative_path, split_dir_filename};
@@ -66,7 +82,7 @@ fn print_explain_tip_if_tty(has_findings: bool, quiet: bool) {
     {
         println!(
             "{}",
-            "Tip: run `fallow explain <issue label>`; spaces and hyphens both work, e.g. `fallow explain unused files`."
+            "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
         println!();
@@ -89,13 +105,10 @@ pub fn findings_status_line(text: &str, run_fails: bool) -> String {
 /// The hint under the final status line of a dead-code report that has
 /// findings and does not fail on them.
 const WARN_ONLY_HINT: &str =
-    "Warnings do not change the exit code. Set a rule to `error` to fail on it.";
+    "By default, warnings do not change the exit code. Set a rule to `error` to fail on it.";
 
-/// Print [`WARN_ONLY_HINT`] when the dead-code gate passes. A report with
-/// findings passes that gate only when each finding has rule severity `warn`,
-/// and the status line alone does not say that a `warn` rule cannot fail a
-/// run. Another gate of the same run can still fail it, so the hint names the
-/// exit code and not the run.
+/// A dead-code section can pass while the audit fails on counted warnings.
+/// Describe the default behavior so the hint also applies inside an audit.
 pub fn print_warn_only_hint(run_fails: bool) {
     if !run_fails {
         eprintln!("  {}", WARN_ONLY_HINT.dimmed());
@@ -228,7 +241,7 @@ fn section_dependency_footer_text(title: &str) -> Option<(&'static str, &'static
             "https://fallow.tools/docs/rules/boundary-violation/",
         )),
         "Stale suppressions" => Some((
-            "Suppression comments or JSDoc tags that no longer match any issue",
+            "Suppression comments or JSDoc tags that no longer match any finding",
             "https://fallow.tools/docs/rules/stale-suppression/",
         )),
         "Unused catalog entries" => Some((
@@ -355,66 +368,64 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
     }
 }
 
-/// Map a human-output section title to the issue kind it reports.
+/// Map a human-output section title to the finding kind it reports.
 ///
 /// This title-to-kind map is the only hand-maintained association; every
 /// suppression token and file-level flag is then derived from the registry in
-/// [`fallow_types::issue_meta::ISSUE_KIND_META`], so the printed hint can never
+/// [`fallow_types::rules::RULES`], so the printed hint can never
 /// drift from what [`fallow_types::suppress::parse_suppression_target`] accepts.
-fn section_issue_kind(title: &str) -> Option<IssueKind> {
+fn section_finding_kind(title: &str) -> Option<Rule> {
     Some(match title {
-        "Unused files" => IssueKind::UnusedFile,
-        "Unused exports" => IssueKind::UnusedExport,
-        "Unused type exports" => IssueKind::UnusedType,
-        "Private type leaks" => IssueKind::PrivateTypeLeak,
-        "Deprecated exports in use" => IssueKind::DeprecatedExportInUse,
-        "Unused dependencies" => IssueKind::UnusedDependency,
-        "Unused devDependencies" => IssueKind::UnusedDevDependency,
-        // "Unused optionalDependencies" has no backing IssueKind and its findings
-        // live in package.json (no inline comment surface), so it maps to nothing
-        // and emits no suppress hint.
-        "Unused enum members" => IssueKind::UnusedEnumMember,
-        "Unused class members" => IssueKind::UnusedClassMember,
-        "Unused namespace members" => IssueKind::UnusedNamespaceMember,
-        "Unused protected class members" => IssueKind::UnusedProtectedClassMember,
-        "Namespace escapes" => IssueKind::NamespaceEscape,
-        "Test-only exports" => IssueKind::TestOnlyExport,
-        "Low-signal tests" => IssueKind::LowSignalTest,
-        "Unused store members" => IssueKind::UnusedStoreMember,
-        "Unresolved imports" => IssueKind::UnresolvedImport,
-        "Unlisted dependencies" => IssueKind::UnlistedDependency,
-        "Duplicate exports" => IssueKind::DuplicateExport,
-        "Circular dependencies" => IssueKind::CircularDependency,
-        "Package cycles" => IssueKind::PackageCycle,
-        "Boundary violations" => IssueKind::BoundaryViolation,
-        "Unused catalog entries" => IssueKind::PnpmCatalogEntry,
-        "Unresolved catalog references" => IssueKind::UnresolvedCatalogReference,
-        "Unused dependency overrides" => IssueKind::UnusedDependencyOverride,
-        "Misconfigured dependency overrides" => IssueKind::MisconfiguredDependencyOverride,
-        "Invalid client exports" => IssueKind::InvalidClientExport,
-        "Mixed client/server barrels" => IssueKind::MixedClientServerBarrel,
-        "Misplaced directives" => IssueKind::MisplacedDirective,
-        "Unprovided injects" => IssueKind::UnprovidedInject,
-        "Unrendered components" => IssueKind::UnrenderedComponent,
-        "Unused component props" => IssueKind::UnusedComponentProp,
-        "Prop drilling" => IssueKind::PropDrilling,
-        "Thin wrappers" => IssueKind::ThinWrapper,
-        "Duplicate prop shapes" => IssueKind::DuplicatePropShape,
-        "Unused component emits" => IssueKind::UnusedComponentEmit,
-        "Unused component inputs" => IssueKind::UnusedComponentInput,
-        "Unused component outputs" => IssueKind::UnusedComponentOutput,
-        "Unused Svelte events" => IssueKind::UnusedSvelteEvent,
-        "Unused Effect layers" => IssueKind::UnusedEffectLayer,
-        "Unused tagged errors" => IssueKind::UnusedTaggedError,
-        "Unproduced catch tags" => IssueKind::UnproducedCatchTag,
-        "Unused server actions" => IssueKind::UnusedServerAction,
-        "Unused load data keys" => IssueKind::UnusedLoadDataKey,
+        "Unused files" => Rule::UnusedFile,
+        "Unused exports" => Rule::UnusedExport,
+        "Unused type exports" => Rule::UnusedType,
+        "Private type leaks" => Rule::PrivateTypeLeak,
+        "Deprecated exports in use" => Rule::DeprecatedExportInUse,
+        "Unused dependencies" => Rule::UnusedDependency,
+        "Unused devDependencies" => Rule::UnusedDevDependency,
+        // Optional dependencies live in package.json, which has no inline suppression.
+        "Unused enum members" => Rule::UnusedEnumMember,
+        "Unused class members" => Rule::UnusedClassMember,
+        "Unused namespace members" => Rule::UnusedNamespaceMember,
+        "Unused protected class members" => Rule::UnusedProtectedClassMember,
+        "Namespace escapes" => Rule::NamespaceEscape,
+        "Test-only exports" => Rule::TestOnlyExport,
+        "Low-signal tests" => Rule::LowSignalTest,
+        "Unused store members" => Rule::UnusedStoreMember,
+        "Unresolved imports" => Rule::UnresolvedImport,
+        "Unlisted dependencies" => Rule::UnlistedDependency,
+        "Duplicate exports" => Rule::DuplicateExport,
+        "Circular dependencies" => Rule::CircularDependency,
+        "Package cycles" => Rule::PackageCycle,
+        "Boundary violations" => Rule::BoundaryViolation,
+        "Unused catalog entries" => Rule::UnusedCatalogEntry,
+        "Unresolved catalog references" => Rule::UnresolvedCatalogReference,
+        "Unused dependency overrides" => Rule::UnusedDependencyOverride,
+        "Misconfigured dependency overrides" => Rule::MisconfiguredDependencyOverride,
+        "Invalid client exports" => Rule::InvalidClientExport,
+        "Mixed client/server barrels" => Rule::MixedClientServerBarrel,
+        "Misplaced directives" => Rule::MisplacedDirective,
+        "Unprovided injects" => Rule::UnprovidedInject,
+        "Unrendered components" => Rule::UnrenderedComponent,
+        "Unused component props" => Rule::UnusedComponentProp,
+        "Prop drilling" => Rule::PropDrilling,
+        "Thin wrappers" => Rule::ThinWrapper,
+        "Duplicate prop shapes" => Rule::DuplicatePropShape,
+        "Unused component emits" => Rule::UnusedComponentEmit,
+        "Unused component inputs" => Rule::UnusedComponentInput,
+        "Unused component outputs" => Rule::UnusedComponentOutput,
+        "Unused Svelte events" => Rule::UnusedSvelteEvent,
+        "Unused Effect layers" => Rule::UnusedEffectLayer,
+        "Unused tagged errors" => Rule::UnusedTaggedError,
+        "Unproduced catch tags" => Rule::UnproducedCatchTag,
+        "Unused server actions" => Rule::UnusedServerAction,
+        "Unused load data keys" => Rule::UnusedLoadDataKey,
         _ => return None,
     })
 }
 
 /// Map a section title to the fallow-ignore suppression token to print, derived
-/// from the issue registry so it always parses back to the same kind.
+/// from the finding registry so it always parses back to the same kind.
 ///
 /// Returns `None` when the section's findings have no inline suppression surface:
 /// a kind with no dedicated `suppress_token` whose findings live in package.json
@@ -424,10 +435,10 @@ fn section_issue_kind(title: &str) -> Option<IssueKind> {
 /// [`is_config_only_suppression`]. Catalog entries have their own token and
 /// print a YAML comment, see [`is_yaml_comment_only`].
 fn section_suppress_rule(title: &str) -> Option<&'static str> {
-    let kind = section_issue_kind(title)?;
-    let meta = issue_meta_by_kind(kind)?;
-    let token = issue_kind_to_kebab(kind);
-    if meta.suppress_token.is_none()
+    let kind = section_finding_kind(title)?;
+    let meta = kind.descriptor();
+    let token = finding_kind_to_kebab(kind);
+    if meta.suppress_token().is_none()
         && !is_yaml_comment_only(token)
         && !is_config_only_suppression(token)
     {
@@ -437,10 +448,10 @@ fn section_suppress_rule(title: &str) -> Option<&'static str> {
 }
 
 /// Rules that only support file-level suppression (not next-line), derived from
-/// the issue registry's `suppress_file_level` flag so the printed hint form
+/// the finding registry's `suppress_file_level` flag so the printed hint form
 /// matches how each kind's detector actually consumes suppressions.
 fn is_file_level_only(rule: &str) -> bool {
-    issue_meta_for_contract_token(rule).is_some_and(|meta| meta.suppress_file_level)
+    finding_meta_by_code(rule).is_some_and(|meta| meta.suppress_file_level())
 }
 
 /// Rules whose findings live in YAML files (so the suppression comment must
@@ -633,7 +644,6 @@ fn push_section_footer_impl(
 struct GroupedByFileInput<'out, 'items, T, P, F>
 where
     P: Fn(&'items T) -> &'items Path,
-    F: Fn(&T) -> String,
 {
     lines: &'out mut Vec<String>,
     items: &'items [T],
@@ -644,10 +654,11 @@ where
     max_items_per_file: usize,
 }
 
-fn build_grouped_by_file<'out, 'items, T, P, F>(input: GroupedByFileInput<'out, 'items, T, P, F>)
+fn build_grouped_by_file<'out, 'items, T, P, F, D>(input: GroupedByFileInput<'out, 'items, T, P, F>)
 where
     P: Fn(&'items T) -> &'items Path,
-    F: Fn(&T) -> String,
+    F: Fn(&T) -> D,
+    D: Into<DetailLines>,
 {
     let GroupedByFileInput {
         lines,
@@ -660,7 +671,9 @@ where
     } = input;
 
     let mut file_groups = group_item_indices_by_file(items, root, get_path);
-    file_groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    fallow_types::sort_rows(&mut file_groups, |a, b| {
+        b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0))
+    });
 
     let total_files = file_groups.len();
     let shown_files = total_files.min(max_files);
@@ -719,8 +732,18 @@ where
     file_groups
 }
 
+/// The report lines of one grouped item. Each line is a report entry of its
+/// own, because [`report_line`] escapes a line break inside an entry.
+struct DetailLines(Vec<String>);
+
+impl From<String> for DetailLines {
+    fn from(line: String) -> Self {
+        Self(vec![line])
+    }
+}
+
 /// Render one file's header and its (truncated) per-item detail lines.
-fn push_grouped_file_lines<T, F>(
+fn push_grouped_file_lines<T, F, D>(
     lines: &mut Vec<String>,
     file_str: &str,
     indices: &[usize],
@@ -728,7 +751,8 @@ fn push_grouped_file_lines<T, F>(
     format_detail: &F,
     max_items_per_file: usize,
 ) where
-    F: Fn(&T) -> String,
+    F: Fn(&T) -> D,
+    D: Into<DetailLines>,
 {
     let count_tag = if indices.len() > 1 {
         format!(" ({})", indices.len()).dimmed().to_string()
@@ -739,7 +763,8 @@ fn push_grouped_file_lines<T, F>(
 
     let shown_items = indices.len().min(max_items_per_file);
     for &i in &indices[..shown_items] {
-        lines.push(format!("    {}", format_detail(&items[i])));
+        let DetailLines(detail) = format_detail(&items[i]).into();
+        lines.extend(detail.into_iter().map(|line| format!("    {line}")));
     }
     if indices.len() > max_items_per_file {
         lines.push(format!(
@@ -973,11 +998,9 @@ mod tests {
                 "{title:?} prints suppress token {rule:?}, which parse_suppression_target rejects",
             );
 
-            let kind = section_issue_kind(title)
-                .expect("a section with a suppress rule has a mapped issue kind");
-            let registry_file_level = issue_meta_by_kind(kind)
-                .expect("mapped issue kind has a registry row")
-                .suppress_file_level;
+            let kind = section_finding_kind(title)
+                .expect("a section with a suppress rule has a mapped finding kind");
+            let registry_file_level = kind.descriptor().suppress_file_level();
             assert_eq!(
                 is_file_level_only(rule),
                 registry_file_level,

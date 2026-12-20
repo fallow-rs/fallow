@@ -4,12 +4,12 @@ import * as path from "node:path";
 // VS Code injects this module into the extension host at runtime.
 // fallow-ignore-next-line unlisted-dependency
 import * as vscode from "vscode";
-import type { FallowCheckResult, FallowDupesResult } from "../../../../src/types.js";
+import type { FallowCheckResult, FallowDuplicationResult } from "../../../../src/types.js";
 
 interface ExtensionApi {
   readonly runAnalysis: (context: vscode.ExtensionContext) => Promise<{
     check: FallowCheckResult | null;
-    dupes: FallowDupesResult | null;
+    duplication: FallowDuplicationResult | null;
   }>;
 }
 
@@ -73,7 +73,7 @@ describe("Fallow VS Code real-process contracts", () => {
 
     const result = await api.runAnalysis(testContext());
     assert.ok(result.check, "current CLI check envelope should parse");
-    assert.ok(result.dupes, "current CLI duplication envelope should parse");
+    assert.ok(result.duplication, "current CLI duplication envelope should parse");
     assert.ok(
       result.check.unused_files.some((finding) => finding.path === "src/orphan.ts"),
       "current CLI should report the real fixture's unused file",

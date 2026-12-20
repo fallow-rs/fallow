@@ -55,8 +55,9 @@ define_plugin!(
         "@nx/express",
         "@nx/nest",
     ],
-    resolve_config(config_path, source, _root) {
-        config_parser::with_config_ast(source, config_path, |ast| {
+    resolve_config(ast, _root) {
+        let config_path = ast.path;
+        ast.query(|ast| {
             let file_name = config_path.file_name().and_then(|name| name.to_str());
             match file_name {
                 Some("nx.json") => return resolve_nx_json(ast, _root),
@@ -315,8 +316,10 @@ impl<'p, 'a> LocalCollections<'p, 'a> {
         if path == root.join(self.config.path) && source == self.config.source {
             resolve_collection(self.config, root, result);
         } else {
-            config_parser::with_config_ast(&source, &path, |ast| {
-                resolve_collection(ast, root, result);
+            config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+                ast.query(|ast| {
+                    resolve_collection(ast, root, result);
+                })
             });
         }
         self.ranges.insert(
@@ -411,7 +414,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(
             result
                 .referenced_dependencies
@@ -438,7 +441,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(&result, "apps/client/src/main.ts"));
     }
 
@@ -456,7 +459,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(&result, "apps/client/src/main.ts"));
     }
 
@@ -477,7 +480,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(&result, "src/styles.scss"));
         assert!(
             has_entry_pattern(&result, "src/theme.scss"),
@@ -499,7 +502,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(has_entry_pattern(&result, "src/analytics.ts"));
     }
 
@@ -515,7 +518,7 @@ mod tests {
             }
         }"#;
         let plugin = NxPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/repo/apps/client/project.json"),
             source,
             Path::new("/repo"),
@@ -537,7 +540,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(
             result
                 .always_used_files
@@ -564,7 +567,7 @@ mod tests {
             }
         }"#;
         let plugin = NxPlugin;
-        let result = plugin.resolve_config(Path::new("project.json"), source, root);
+        let result = plugin.resolve_fixture(Path::new("project.json"), source, root);
         assert_eq!(result.scss_include_paths.len(), 1);
         assert_eq!(result.scss_include_paths[0], root.join("libs/shared/scss"));
     }
@@ -574,7 +577,7 @@ mod tests {
         let source = r#"{ "targets": {} }"#;
         let plugin = NxPlugin;
         let result =
-            plugin.resolve_config(Path::new("project.json"), source, Path::new("/project"));
+            plugin.resolve_fixture(Path::new("project.json"), source, Path::new("/project"));
         assert!(result.referenced_dependencies.is_empty());
         assert!(result.entry_patterns.is_empty());
     }
@@ -592,7 +595,7 @@ mod tests {
             }
         }"#;
         let plugin = NxPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/workspace/apps/myapp/project.json"),
             source,
             Path::new("/workspace"),
@@ -613,7 +616,7 @@ mod tests {
             }
         }"#;
         let plugin = NxPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/workspace/apps/myapp/project.json"),
             source,
             Path::new("/workspace"),
@@ -644,7 +647,7 @@ mod tests {
             }
         }"#;
         let plugin = NxPlugin;
-        let result = plugin.resolve_config(root.join("project.json").as_path(), source, root);
+        let result = plugin.resolve_fixture(root.join("project.json").as_path(), source, root);
         assert_eq!(result.scss_include_paths.len(), 1);
         assert_eq!(result.scss_include_paths[0], root.join("src/style-paths"));
     }
@@ -669,7 +672,7 @@ mod tests {
         }"#;
         let plugin = NxPlugin;
         let config_path = root.join("apps/myapp/project.json");
-        let result = plugin.resolve_config(config_path.as_path(), source, root);
+        let result = plugin.resolve_fixture(config_path.as_path(), source, root);
         assert_eq!(result.scss_include_paths.len(), 1);
         assert_eq!(
             result.scss_include_paths[0],
@@ -696,7 +699,7 @@ mod tests {
             }
         }"#;
         let plugin = NxPlugin;
-        let result = plugin.resolve_config(root.join("project.json").as_path(), source, root);
+        let result = plugin.resolve_fixture(root.join("project.json").as_path(), source, root);
         assert_eq!(result.scss_include_paths.len(), 1);
         assert_eq!(result.scss_include_paths[0], root.join("shared/styles"));
     }
@@ -717,7 +720,7 @@ mod tests {
                 "default": { "runner": "nx-cloud" }
             }
         }"#;
-        let result = NxPlugin.resolve_config(Path::new("nx.json"), source, Path::new("/project"));
+        let result = NxPlugin.resolve_fixture(Path::new("nx.json"), source, Path::new("/project"));
         let deps = &result.referenced_dependencies;
         assert!(deps.contains(&"nx-stylelint".to_string()), "{deps:?}");
         assert!(
@@ -738,7 +741,7 @@ mod tests {
                 "e2e": { "executor": "./tools/executors/e2e:run" }
             }
         }"#;
-        let result = NxPlugin.resolve_config(Path::new("nx.json"), source, Path::new("/project"));
+        let result = NxPlugin.resolve_fixture(Path::new("nx.json"), source, Path::new("/project"));
         assert!(
             result.referenced_dependencies.is_empty(),
             "workspace-local paths and plain target names are not packages: {:?}",
@@ -753,7 +756,7 @@ mod tests {
             "tasksRunnerOptions": { "default": { "runner": "nx-cloud" } },
             "targets": { "build": { "executor": "@nx/vite:build" } }
         }"#;
-        let result = NxPlugin.resolve_config(
+        let result = NxPlugin.resolve_fixture(
             Path::new("apps/app/project.json"),
             source,
             Path::new("/project"),
@@ -788,7 +791,7 @@ mod tests {
             r#"{"builders":{"e2e":{"implementation":"./impl/e2e.ts#runE2e","schema":"./impl/schema.json"}}}"#,
         );
         let source = r#"{"targets":{"e2e":{"executor":"./tools/local-executors:e2e"}}}"#;
-        let result = NxPlugin.resolve_config(&root.join("apps/web/project.json"), source, root);
+        let result = NxPlugin.resolve_fixture(&root.join("apps/web/project.json"), source, root);
         assert!(
             has_entry_pattern(&result, "tools/local-executors/impl/e2e.ts"),
             "{:?}",
@@ -827,7 +830,7 @@ mod tests {
                 "old": { "factory": "./src/schematics/old/index", "schema": "./old.json" }
             }
         }"#;
-        let result = NxPlugin.resolve_config(
+        let result = NxPlugin.resolve_fixture(
             Path::new("/repo/tools/plugin/generators.json"),
             source,
             Path::new("/repo"),
@@ -857,7 +860,7 @@ mod tests {
     #[test]
     fn collection_drops_paths_outside_the_root() {
         let source = r#"{"executors":{"x":{"implementation":"../../../outside/impl","schema":"../../../outside/schema.json"}}}"#;
-        let result = NxPlugin.resolve_config(
+        let result = NxPlugin.resolve_fixture(
             Path::new("/repo/tools/plugin/executors.json"),
             source,
             Path::new("/repo"),
@@ -884,7 +887,7 @@ mod tests {
             ]
         }"#;
         let result =
-            NxPlugin.resolve_config(Path::new("/repo/nx.json"), source, Path::new("/repo"));
+            NxPlugin.resolve_fixture(Path::new("/repo/nx.json"), source, Path::new("/repo"));
         assert!(
             has_entry_pattern(&result, "tools/file-plugin.ts"),
             "{:?}",
@@ -908,7 +911,7 @@ mod tests {
             "dynamic": {"implementation": "./src/[id]/executor"},
             "empty": {"implementation": "./src/empty/executor#"}
         }}"#;
-        let result = NxPlugin.resolve_config(
+        let result = NxPlugin.resolve_fixture(
             Path::new("/repo/tools/plugin/executors.json"),
             source,
             Path::new("/repo"),

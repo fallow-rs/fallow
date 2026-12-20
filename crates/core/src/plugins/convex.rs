@@ -3,9 +3,10 @@
 //! Detects Convex projects and marks all files in the convex/ directory as
 //! entry points, since Convex deploys every exported function.
 
+use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
-use super::config_parser::{extract_config_string, normalize_config_path};
+use super::config_parser::normalize_config_path;
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["convex"];
@@ -50,8 +51,10 @@ impl Plugin for ConvexPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        let Some(functions_dir) = extract_config_string(source, config_path, &["functions"])
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let config_path = ast.path;
+        let Some(functions_dir) = ast
+            .string(&["functions"])
             .as_deref()
             .and_then(|raw| normalize_config_path(raw, config_path, root))
         else {
@@ -95,7 +98,7 @@ mod tests {
     #[test]
     fn custom_functions_directory_replaces_default_entry_root() {
         let plugin = ConvexPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             std::path::Path::new("/project/convex.json"),
             r#"{ "functions": "src/convex/", }"#,
             std::path::Path::new("/project"),
@@ -118,7 +121,7 @@ mod tests {
 
     #[test]
     fn custom_functions_directory_is_relative_to_nested_config() {
-        let result = ConvexPlugin.resolve_config(
+        let result = ConvexPlugin.resolve_fixture(
             std::path::Path::new("/repo/apps/web/convex.json"),
             r#"{ "functions": "src/convex" }"#,
             std::path::Path::new("/repo"),
@@ -143,7 +146,7 @@ mod tests {
             r#"{ "functions": 42 }"#,
             "{",
         ] {
-            let result = ConvexPlugin.resolve_config(
+            let result = ConvexPlugin.resolve_fixture(
                 std::path::Path::new("/project/convex.json"),
                 source,
                 std::path::Path::new("/project"),
@@ -157,7 +160,7 @@ mod tests {
 
     #[test]
     fn custom_functions_directory_with_brackets_is_literal() {
-        let result = ConvexPlugin.resolve_config(
+        let result = ConvexPlugin.resolve_fixture(
             std::path::Path::new("/project/convex.json"),
             r#"{ "functions": "app[v2]" }"#,
             std::path::Path::new("/project"),

@@ -7,23 +7,23 @@ pub type AuditOutput<M> = crate::AuditOutput<
     crate::AuditSummary,
     crate::AuditAttribution,
     crate::CheckOutput,
-    crate::CombinedDupesSection<M>,
+    crate::CombinedDuplicationSection<M>,
     crate::HealthReportSection,
 >;
 
-/// Concrete combined check + dupes + health envelope for full analyses.
+/// Concrete combined check + duplication + health envelope for full analyses.
 pub type CombinedOutput<M> = crate::CombinedOutput<
     crate::CheckOutput,
-    crate::CombinedDupesSection<M>,
+    crate::CombinedDuplicationSection<M>,
     crate::HealthReportSection,
 >;
 
-/// Concrete `fallow list boundaries` envelope with config-crate group and
+/// Concrete `fallow project boundaries` envelope with config-crate group and
 /// rule payloads.
 pub type ListBoundariesOutput =
     crate::ListBoundariesOutput<fallow_config::LogicalGroupStatus, fallow_config::AuthoredRule>;
 
-/// Concrete `fallow list workspaces` envelope with config-crate diagnostics.
+/// Concrete `fallow project workspaces` envelope with config-crate diagnostics.
 pub type WorkspacesOutput = crate::WorkspacesOutput<fallow_config::WorkspaceDiagnostic>;
 
 /// Concrete boundaries listing body used inside list envelopes.
@@ -42,7 +42,7 @@ pub type BoundariesListLogicalGroup = crate::BoundariesListLogicalGroup<
     fallow_config::AuthoredRule,
 >;
 
-/// Concrete `fallow list` body combining plugins, files, entry points,
+/// Concrete `fallow project info` body combining plugins, files, entry points,
 /// boundaries, and workspaces sections.
 pub type ListOutput = crate::ListOutput<BoundariesListing, fallow_config::WorkspaceDiagnostic>;
 
@@ -92,7 +92,7 @@ pub enum TraceOutput {
     SemanticSymbol(Box<fallow_types::semantic::SemanticSymbolTrace>),
 }
 
-/// Union of `fallow impact` payload shapes, serialized untagged like
+/// Union of `fallow project impact` payload shapes, serialized untagged like
 /// [`TraceOutput`].
 #[derive(Debug, Clone, serde::Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -114,7 +114,7 @@ pub type ReviewBriefWireOutput<M> = crate::ReviewBriefWireOutput<
     crate::AuditSummary,
     crate::AuditAttribution,
     crate::CheckOutput,
-    crate::DupesReportPayload<M>,
+    crate::DuplicationReportPayload<M>,
     crate::HealthReport,
 >;
 
@@ -141,7 +141,8 @@ pub type SimilarCodeVerdictInput = crate::SimilarCodeVerdictInput;
 
 /// Concrete root output union covering every fallow command payload; this is
 /// the top-level shape the published JSON schema is generated from.
-pub type FallowOutput<M> = crate::FallowOutput<
+pub type FallowOutput<'a, M> = crate::FallowOutput<
+    crate::FixJsonOutput<'a>,
     AuditOutput<M>,
     crate::ExplainOutput,
     crate::InspectOutput,
@@ -151,10 +152,11 @@ pub type FallowOutput<M> = crate::FallowOutput<
     crate::ReviewReconcileOutput,
     crate::CoverageSetupOutput,
     crate::CoverageAnalyzeOutput,
+    ListOutput,
     ListBoundariesOutput,
     WorkspacesOutput,
     crate::HealthOutput<crate::HealthReport, crate::HealthGroup>,
-    crate::DupesOutput<crate::DupesReportPayload<M>, crate::DuplicationGroup<M>>,
+    crate::DuplicationOutput<crate::DuplicationReportPayload<M>, crate::DuplicationGroup<M>>,
     crate::CheckGroupedOutput,
     crate::CheckGroupedOutput,
     ImpactOutput,

@@ -16,7 +16,7 @@ pub(super) fn build_policy_violations_section(
     lines: &mut Vec<String>,
     items: &[fallow_types::output_dead_code::PolicyViolationFinding],
     root: &Path,
-    total_issues: usize,
+    total_findings: usize,
 ) {
     if items.is_empty() {
         return;
@@ -45,7 +45,7 @@ pub(super) fn build_policy_violations_section(
         let remaining = items.len() - MAX_FLAT_ITEMS;
         lines.push(format!(
             "  {}",
-            truncation_hint(remaining, total_issues).dimmed()
+            truncation_hint(remaining, total_findings).dimmed()
         ));
     }
     let has_manifest = items.iter().any(|entry| {

@@ -80,7 +80,7 @@ impl Selector {
 }
 
 /// Use `/` as the separator and drop a leading `./` and a trailing `/`, so a
-/// key compares with a root as `fallow list --workspaces` prints it.
+/// key compares with a root as `fallow project workspaces` prints it.
 fn normalize_root(path: &str) -> String {
     let path = path.trim().replace('\\', "/");
     let path = path.trim_start_matches("./").trim_end_matches('/');
@@ -230,7 +230,7 @@ impl ResolvedWorkspaceSettings {
             } else if !was_selected {
                 warn_once(&format!(
                     "workspaces.settings key '{}' selects no workspace; its settings have no \
-                     effect. Use a root as `fallow list --workspaces` prints it.",
+                     effect. Use a root as `fallow project workspaces` prints it.",
                     key.key
                 ));
             }
@@ -656,11 +656,11 @@ mod tests {
     }
 
     #[test]
-    fn workspaces_keeps_the_packages_alias_and_parses_settings_from_toml() {
+    fn workspaces_parses_patterns_and_settings_from_toml() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("fallow.toml"),
-            "supportEntry = [\"scripts/*.ts\"]\n\n[workspaces]\npackages = [\"libs/*\"]\n\n\
+            "supportEntry = [\"scripts/*.ts\"]\n\n[workspaces]\npatterns = [\"libs/*\"]\n\n\
              [workspaces.settings.\"packages/*\"]\nincludeEntryExports = true\n\
              ignoreDependencies = [\"lodash\"]\n",
         )

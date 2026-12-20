@@ -9,9 +9,9 @@ use super::*;
 pub enum SuppressionOrigin {
     /// A `// fallow-ignore-next-line` or `// fallow-ignore-file` comment.
     Comment {
-        /// The issue kind token from the comment (e.g., "unused-exports"), or None for blanket.
+        /// The rule token from the comment (e.g., "unused-export"), or None for blanket.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        issue_kind: Option<String>,
+        finding_kind: Option<String>,
         /// Human-authored reason after `--`, when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
@@ -21,7 +21,7 @@ pub enum SuppressionOrigin {
         /// `is_file_level` is `false`). Omitted from the wire when `false`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_range: bool,
-        /// Whether `issue_kind` parses to a known `IssueKind`. False when the
+        /// Whether `finding_kind` parses to a known `Rule`. False when the
         /// token is a typo or refers to a kind that was renamed or removed in
         /// a newer fallow release. JSON consumers (CI annotations, MCP agents,
         /// VS Code) branch on this to choose the right next-step text.
@@ -70,7 +70,7 @@ pub enum StaleSuppressionEvidence {
     TypeAware,
 }
 
-/// A suppression comment or JSDoc tag that no longer matches any issue.
+/// A suppression comment or JSDoc tag that no longer matches any finding.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StaleSuppression {
@@ -83,11 +83,11 @@ pub struct StaleSuppression {
     pub col: u32,
     /// The origin and details of the stale suppression.
     pub origin: SuppressionOrigin,
-    /// True when `rules.require-suppression-reason` reported a suppression
+    /// True when `rules.missing-suppression-reason` reported a suppression
     /// comment or tag that has no reason.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing_reason: bool,
-    /// Issue kinds that fallow found on the target line of a stale
+    /// rules that fallow found on the target line of a stale
     /// `fallow-ignore-next-line` marker. The marker names another kind, so it
     /// does not suppress these findings. Absent when the list is empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -109,7 +109,7 @@ pub struct StaleSuppression {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding_id: Option<String>,
     /// Suggested next steps. Always emitted.
-    pub actions: Vec<IssueAction>,
+    pub actions: Vec<FindingAction>,
     /// Gate severity of this finding after `rules` and `overrides[].rules`
     /// resolve for its path. CI formats read it for the annotation, SARIF
     /// and CodeClimate level. Absent in output from older versions. Not
@@ -125,14 +125,22 @@ pub struct StaleSuppression {
 impl StaleSuppression {
     /// Build the typed action list for this suppression finding.
     #[must_use]
-    pub fn actions_for(missing_reason: bool) -> Vec<IssueAction> {
+    pub fn actions_for(missing_reason: bool) -> Vec<FindingAction> {
         Self::actions_with_note(missing_reason, None)
+    }
+
+    /// Show the same correction in structured output and text reports.
+    pub fn actions_for_unknown(token: &str) -> Vec<FindingAction> {
+        Self::actions_with_note(
+            false,
+            Some(crate::suppress::unknown_suppression_message(token)),
+        )
     }
 
     /// Build the non-auto-fixable action list for a type-aware stale
     /// suppression finding.
     #[must_use]
-    pub fn actions_for_type_aware() -> Vec<IssueAction> {
+    pub fn actions_for_type_aware() -> Vec<FindingAction> {
         Self::actions_with_note(
             false,
             Some(
@@ -149,7 +157,7 @@ impl StaleSuppression {
         self.actions = Self::actions_for_type_aware();
     }
 
-    fn actions_with_note(missing_reason: bool, note: Option<String>) -> Vec<IssueAction> {
+    fn actions_with_note(missing_reason: bool, note: Option<String>) -> Vec<FindingAction> {
         let (kind, description) = if missing_reason {
             (
                 FixActionType::AddSuppressionReason,
@@ -161,7 +169,7 @@ impl StaleSuppression {
                 "Remove or update the stale suppression",
             )
         };
-        let mut actions = vec![IssueAction::Fix(FixAction {
+        let mut actions = vec![FindingAction::Fix(FixAction {
             kind,
             auto_fixable: false,
             description: description.to_string(),
@@ -170,7 +178,7 @@ impl StaleSuppression {
             suggested_target: None,
         })];
         if !missing_reason {
-            actions.push(IssueAction::SuppressLine(SuppressLineAction {
+            actions.push(FindingAction::SuppressLine(SuppressLineAction {
                 kind: SuppressLineKind::SuppressLine,
                 auto_fixable: false,
                 description:
@@ -223,9 +231,9 @@ pub enum SuppressedSemanticCandidate {
 }
 
 impl SuppressedSemanticCandidate {
-    /// The kebab-case issue kind token of this candidate.
+    /// The kebab-case rule token of this candidate.
     #[must_use]
-    pub const fn issue_kind_kebab(&self) -> &'static str {
+    pub const fn finding_kind_kebab(&self) -> &'static str {
         match self {
             Self::ClassMember(_) => "unused-class-member",
             Self::UnusedExport(_) => "unused-export",
@@ -242,7 +250,7 @@ impl SuppressedSemanticCandidate {
                 m.path.as_path(),
                 m.line,
                 m.col,
-                self.issue_kind_kebab(),
+                self.finding_kind_kebab(),
                 m.parent_name.as_str(),
                 m.member_name.as_str(),
             ),
@@ -250,7 +258,7 @@ impl SuppressedSemanticCandidate {
                 e.path.as_path(),
                 e.line,
                 e.col,
-                self.issue_kind_kebab(),
+                self.finding_kind_kebab(),
                 "",
                 e.export_name.as_str(),
             ),
@@ -264,7 +272,7 @@ impl SuppressedSemanticCandidate {
                 path.as_path(),
                 *line,
                 *col,
-                self.issue_kind_kebab(),
+                self.finding_kind_kebab(),
                 "",
                 export_name.as_str(),
             ),

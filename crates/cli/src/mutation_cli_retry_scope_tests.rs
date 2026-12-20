@@ -2,8 +2,8 @@
 //! confirms a survivor (issue #5488).
 
 use clap::Parser;
-use fallow_api::mutation::RetryScope;
 use fallow_config::MutationRetryScope;
+use fallow_mutation_runner::mutation::RetryScope;
 use fallow_output::MutationRetryScopeOutput;
 
 use super::*;

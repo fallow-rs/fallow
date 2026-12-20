@@ -33,7 +33,11 @@ fn write_project(root: &Path) {
 /// The `(type, line, name)` of each fix record, sorted, and whether each
 /// record has `applied: true`.
 fn fix_records(root: &Path, args: &[&str]) -> (Vec<(String, u64, String)>, bool) {
-    let output = run_fallow_in_root("fix", root, args);
+    let output = if args.contains(&"--dry-run") {
+        run_fallow_in_root("fix", root, args)
+    } else {
+        crate::common::apply_fix_plan(root, args)
+    };
     assert_eq!(output.code, 0, "{}", output.stderr);
     let envelope = parse_json(&output);
     let fixes = envelope["fixes"].as_array().unwrap();
@@ -70,7 +74,7 @@ fn fix_applies_the_enum_member_edit_below_a_removed_export_list() {
         LIB_SOURCE
     );
 
-    let (applied, all_applied) = fix_records(root, &["--yes", "--format", "json", "--quiet"]);
+    let (applied, all_applied) = fix_records(root, &["--format", "json", "--quiet"]);
     assert_eq!(applied, expected);
     assert!(
         all_applied,

@@ -26,6 +26,7 @@ pub use deno_json::{
     load_root_deno_workspace_patterns, probe_dir_manifest,
 };
 pub use diagnostics::*;
+use fallow_io::canonical_cache::canonicalize_dir;
 #[cfg(test)]
 use ignore_filter::mark_internal_dependencies;
 use ignore_filter::mark_internal_dependencies_only;
@@ -34,16 +35,15 @@ pub use ignore_filter::{
     refresh_ignore_workspaces_snapshot,
 };
 use link_dependencies::collect_link_dependency_workspaces;
-use manifest_cache::{ManifestCache, load_member_package_manifest_cached};
+use manifest_cache::{ManifestCache, MemberManifest, load_member_package_manifest_cached};
 use missing_pattern_dirs::missing_dir_patterns;
 pub use missing_pattern_dirs::{has_missing_workspace_pattern_dirs, nested_member_dirs_missing};
-use negation::NegatedPatterns;
+use nested_project::collect_nested_project_workspaces;
 pub use nested_project::{ManifestPatternMatcher, is_independent_pnpm_project, is_nested_project};
-use nested_project::{NestedProjectScan, collect_nested_project_workspaces};
 pub use npm_overrides::{parse_bun_package_json_resolutions, parse_npm_package_json_overrides};
 pub use package_json::{INLINE_TOOL_CONFIG_KEYS, NapiConfig, PackageEntryField, PackageJson};
 pub use parsers::parse_tsconfig_root_dir;
-use parsers::{expand_workspace_glob_with_diagnostics, parse_tsconfig_references_with_diagnostics};
+use parsers::{expand_patterns_to_workspaces, parse_tsconfig_references_with_diagnostics};
 pub use pnpm_catalog::{
     PnpmCatalog, PnpmCatalogData, PnpmCatalogEntry, PnpmCatalogGroup,
     parse_package_json_catalog_data, parse_pnpm_catalog_data,
@@ -57,7 +57,7 @@ pub use pnpm_workspace::*;
 pub use tsconfig::*;
 pub use undeclared::{
     find_undeclared_workspaces, find_undeclared_workspaces_with_ignores,
-    find_undeclared_workspaces_with_workspace_ignores,
+    find_undeclared_workspaces_with_workspace_ignores, sort_undeclared_workspaces,
 };
 pub use workspace_config::{WorkspaceConfig, WorkspaceSettings};
 
@@ -111,6 +111,34 @@ pub fn workspace_is_public(name: &str, public_packages: &[String]) -> bool {
 #[must_use]
 pub fn discover_workspaces(root: &Path) -> Vec<WorkspaceInfo> {
     discover_workspaces_with_patterns(root, &[])
+}
+
+struct WorkspaceScan<'a> {
+    root: &'a Path,
+    canonical_root: &'a Path,
+    ignore_patterns: &'a crate::IgnorePatternSet,
+    io: WorkspaceIo,
+}
+
+#[derive(Clone, Copy)]
+enum WorkspaceIo {
+    Parallel,
+    Serial,
+}
+
+/// Discover workspaces on the calling thread. Use this when a parser runs
+/// on a separate stack and the Rayon workers can be waiting for it.
+#[must_use]
+pub fn discover_workspaces_serial(root: &Path) -> Vec<WorkspaceInfo> {
+    collect_workspaces_and_diagnostics(
+        root,
+        &crate::IgnorePatternSet::empty(),
+        &[],
+        &crate::IgnoreWorkspacesMatcher::default(),
+        WorkspaceIo::Serial,
+    )
+    .map(|(workspaces, _)| workspaces)
+    .unwrap_or_default()
 }
 
 /// Like [`discover_workspaces`], with the `workspaces.patterns` of the fallow
@@ -198,7 +226,7 @@ pub fn discover_workspaces_with_diagnostics_and_patterns(
 /// `pnpm-workspace.yaml` `packages` walks it twice and reports every
 /// package-less directory under it twice. Folding here rather than only in the
 /// run registry is what keeps the returned list, the `workspaces` and
-/// `list --workspaces` envelopes, the MCP `project_info` tool and the
+/// `project workspaces` envelopes, the MCP `project_info` tool and the
 /// aggregated stderr warning (whose per-pattern grouping counts the entries it
 /// is handed) agreeing on one entry per distinct matching pattern (issue
 /// #2366). Two overlapping globs (`["packages/*", "packages/*/*"]`) still
@@ -209,7 +237,9 @@ fn collect_workspaces_and_diagnostics(
     ignore_patterns: &crate::IgnorePatternSet,
     extra_patterns: &[String],
     ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
+    io: WorkspaceIo,
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
+    let _canonical_dir_pass = crate::manifest_pass::begin_analysis_canonical_dirs();
     let mut diagnostics = Vec::new();
     let manifest_declares_workspaces = !collect_declared_patterns(root, &[])?.is_empty();
     let declared = collect_declared_patterns(root, extra_patterns)?;
@@ -223,17 +253,16 @@ fn collect_workspaces_and_diagnostics(
         )
     }));
     let patterns = split_outside_root_patterns(root, declared, &mut diagnostics);
-    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_root = canonicalize_dir(root).unwrap_or_else(|_| root.to_path_buf());
     let mut manifest_cache = ManifestCache::new(root);
-
-    let mut workspaces = collect_declared_workspaces(
+    let scan = WorkspaceScan {
         root,
-        &patterns,
-        &canonical_root,
+        canonical_root: &canonical_root,
         ignore_patterns,
-        &mut diagnostics,
-        &mut manifest_cache,
-    );
+        io,
+    };
+    let mut workspaces =
+        collect_declared_workspaces(&scan, &patterns, &mut diagnostics, &mut manifest_cache);
     let member_dirs: Vec<PathBuf> = workspaces.iter().map(|(ws, _)| ws.root.clone()).collect();
     workspaces.extend(collect_link_dependency_workspaces(
         root,
@@ -245,11 +274,7 @@ fn collect_workspaces_and_diagnostics(
     ));
     if manifest_declares_workspaces {
         collect_nested_project_workspaces(
-            &NestedProjectScan {
-                root,
-                canonical_root: &canonical_root,
-                ignore_patterns,
-            },
+            &scan,
             &mut workspaces,
             &mut diagnostics,
             &mut manifest_cache,
@@ -282,25 +307,16 @@ fn collect_workspaces_and_diagnostics(
 /// Workspaces that a workspace glob (`package.json`, `pnpm-workspace.yaml`,
 /// Deno) or a `tsconfig.json` reference declares.
 fn collect_declared_workspaces(
-    root: &Path,
+    scan: &WorkspaceScan<'_>,
     patterns: &[String],
-    canonical_root: &Path,
-    ignore_patterns: &crate::IgnorePatternSet,
     diagnostics: &mut Vec<WorkspaceDiagnostic>,
     manifest_cache: &mut ManifestCache,
 ) -> Vec<(WorkspaceInfo, Vec<String>)> {
-    let mut workspaces = expand_patterns_to_workspaces(
-        root,
-        patterns,
-        canonical_root,
-        ignore_patterns,
-        diagnostics,
-        manifest_cache,
-    );
+    let mut workspaces = expand_patterns_to_workspaces(scan, patterns, diagnostics, manifest_cache);
     workspaces.extend(collect_tsconfig_workspaces(
-        root,
-        canonical_root,
-        ignore_patterns,
+        scan.root,
+        scan.canonical_root,
+        scan.ignore_patterns,
         diagnostics,
         manifest_cache,
     ));
@@ -330,7 +346,7 @@ pub fn link_only_workspace_dependencies(
     if links.is_empty() || workspaces.is_empty() {
         return rustc_hash::FxHashSet::default();
     }
-    let canonical = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = |path: &Path| canonicalize_dir(path).unwrap_or_else(|_| path.to_path_buf());
     let workspace_roots: rustc_hash::FxHashSet<PathBuf> =
         workspaces.iter().map(|ws| canonical(&ws.root)).collect();
     let linked: Vec<(String, PathBuf)> = links
@@ -344,10 +360,13 @@ pub fn link_only_workspace_dependencies(
 
     let patterns = collect_workspace_patterns(root, extra_patterns).unwrap_or_default();
     let declared: rustc_hash::FxHashSet<PathBuf> = collect_declared_workspaces(
-        root,
+        &WorkspaceScan {
+            root,
+            canonical_root: &canonical(root),
+            ignore_patterns,
+            io: WorkspaceIo::Parallel,
+        },
         &patterns,
-        &canonical(root),
-        ignore_patterns,
         &mut Vec::new(),
         &mut ManifestCache::new(root),
     )
@@ -480,65 +499,6 @@ fn split_outside_root_patterns(
     patterns
 }
 
-/// Expand workspace glob patterns to discover workspace directories.
-///
-/// Handles positive/negated pattern splitting, glob matching, and package.json
-/// loading for each matched directory.
-fn expand_patterns_to_workspaces(
-    root: &Path,
-    patterns: &[String],
-    canonical_root: &Path,
-    ignore_patterns: &crate::IgnorePatternSet,
-    diagnostics: &mut Vec<WorkspaceDiagnostic>,
-    manifest_cache: &mut ManifestCache,
-) -> Vec<(WorkspaceInfo, Vec<String>)> {
-    if patterns.is_empty() {
-        return Vec::new();
-    }
-
-    let mut workspaces = Vec::new();
-
-    let negated = NegatedPatterns::new(patterns.iter().map(String::as_str));
-
-    for pattern in patterns.iter().filter(|p| !p.starts_with('!')) {
-        let glob_pattern = if pattern.ends_with('/') {
-            format!("{pattern}*")
-        } else {
-            (*pattern).clone()
-        };
-
-        let first_new = diagnostics.len();
-        let matched_dirs = expand_workspace_glob_with_diagnostics(
-            root,
-            pattern,
-            &glob_pattern,
-            canonical_root,
-            ignore_patterns,
-            diagnostics,
-        );
-        // A folder that a `!` pattern excludes is excluded on purpose.
-        let new_diagnostics = diagnostics.split_off(first_new);
-        diagnostics.extend(
-            new_diagnostics
-                .into_iter()
-                .filter(|d| !negated.excludes(root, &d.path)),
-        );
-        let members: Vec<PathBuf> = matched_dirs
-            .into_iter()
-            .filter(|(dir, canonical_dir)| {
-                canonical_dir != canonical_root && !negated.excludes(root, dir)
-            })
-            .map(|(dir, _)| dir)
-            .collect();
-        manifest_cache.prefetch(members.iter().map(PathBuf::as_path));
-        for dir in members {
-            register_matched_workspace(root, dir, &mut workspaces, diagnostics, manifest_cache);
-        }
-    }
-
-    workspaces
-}
-
 /// Load a matched directory's package manifest (`package.json` or `deno.json`)
 /// and push a workspace, or a malformed-package diagnostic on parse failure.
 /// A manifest removed after glob expansion is treated as a stale match.
@@ -550,24 +510,21 @@ fn register_matched_workspace(
     manifest_cache: &mut ManifestCache,
 ) {
     match load_member_package_manifest_cached(&dir, manifest_cache) {
-        Ok(Some((name, _pkg, dep_names))) => {
+        Ok(Some(manifest)) => {
             workspaces.push((
                 WorkspaceInfo {
                     root: dir,
-                    name,
+                    name: manifest.name.clone(),
                     is_internal_dependency: false,
                 },
-                dep_names,
+                manifest.dep_names.clone(),
             ));
         }
         Ok(None) => {}
         Err(error) => {
-            let diag = WorkspaceDiagnostic::new(
-                root,
-                dir,
-                WorkspaceDiagnosticKind::MalformedPackageJson { error },
-            );
-            diagnostics.push(diag);
+            let error = error.clone();
+            let kind = WorkspaceDiagnosticKind::MalformedPackageJson { error };
+            diagnostics.push(WorkspaceDiagnostic::new(root, dir, kind));
         }
     }
 }
@@ -603,11 +560,10 @@ fn tsconfig_workspace_from_dir(
     diagnostics: &mut Vec<WorkspaceDiagnostic>,
     manifest_cache: &mut ManifestCache,
 ) -> Option<(WorkspaceInfo, Vec<String>)> {
-    let canonical_dir = dunce::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+    let canonical_dir = canonicalize_dir(&dir).unwrap_or_else(|_| dir.clone());
     if canonical_dir == *canonical_root || !canonical_dir.starts_with(canonical_root) {
         return None;
     }
-
     let (name, dep_names) =
         load_tsconfig_workspace_package(root, &dir, diagnostics, manifest_cache);
     Some((
@@ -627,15 +583,14 @@ fn load_tsconfig_workspace_package(
     manifest_cache: &mut ManifestCache,
 ) -> (String, Vec<String>) {
     match load_member_package_manifest_cached(dir, manifest_cache) {
-        Ok(Some((name, _pkg, deps))) => (name, deps),
+        Ok(Some(MemberManifest {
+            name, dep_names, ..
+        })) => (name.clone(), dep_names.clone()),
         Ok(None) => (dir_name(dir), Vec::new()),
         Err(error) => {
-            let diag = WorkspaceDiagnostic::new(
-                root,
-                dir.to_path_buf(),
-                WorkspaceDiagnosticKind::MalformedPackageJson { error },
-            );
-            diagnostics.push(diag);
+            let error = error.clone();
+            let kind = WorkspaceDiagnosticKind::MalformedPackageJson { error };
+            diagnostics.push(WorkspaceDiagnostic::new(root, dir.to_path_buf(), kind));
             (dir_name(dir), Vec::new())
         }
     }
@@ -700,24 +655,22 @@ fn collect_shallow_workspace_candidate(
     workspaces: &mut Vec<(WorkspaceInfo, Vec<String>)>,
     manifest_cache: &mut ManifestCache,
 ) {
-    let canonical_dir = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canonical_dir = canonicalize_dir(dir).unwrap_or_else(|_| dir.to_path_buf());
     if canonical_dir == *canonical_root || !canonical_dir.starts_with(canonical_root) {
         return;
     }
 
-    let Ok(Some((name, _pkg, dep_names))) =
-        load_member_package_manifest_cached(dir, manifest_cache)
-    else {
+    let Ok(Some(manifest)) = load_member_package_manifest_cached(dir, manifest_cache) else {
         return;
     };
 
     workspaces.push((
         WorkspaceInfo {
             root: dir.to_path_buf(),
-            name,
+            name: manifest.name.clone(),
             is_internal_dependency: false,
         },
-        dep_names,
+        manifest.dep_names.clone(),
     ));
 }
 

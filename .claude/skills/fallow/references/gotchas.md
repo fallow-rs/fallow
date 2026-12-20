@@ -4,26 +4,23 @@ Common pitfalls and their correct solutions when working with fallow.
 
 ---
 
-## `fix` Requires `--yes` in Non-TTY Environments
+## Use an approved plan for unattended fixes
 
-The `fix` command prompts for confirmation in interactive terminals. In agent subprocesses, CI pipelines, or piped input (non-TTY), the `--yes` flag is mandatory. Without it, `fix` exits with code 2 and an error.
+Save the complete preview. Review the edits and obtain approval before application.
 
 ```bash
-# WRONG: fix exits with code 2 in non-TTY
-fallow fix --format json --quiet
-
-# CORRECT: always use --dry-run first, then --yes
-fallow fix --dry-run --format json --quiet   # preview
-fallow fix --yes --format json --quiet       # apply
+fallow fix --dry-run --format json --quiet > plan.json
+# After approval
+fallow fix --plan plan.json --format json --quiet
 ```
 
-Always preview with `--dry-run` before applying. This is a destructive operation that modifies source files.
+A stale plan exits with code 2. Get a new preview and approval. Both `--yes` and `--force` require `--plan <FILE>` or `--plan -`, even in a pseudo-terminal.
 
 ---
 
 ## Don't Create Config Unless Needed
 
-Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read `fallow schema.plugins` for the current registry. Creating an unnecessary config file can mask issues or override detection behavior.
+Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read `fallow schema.plugins` for the current registry. Creating an unnecessary config file can mask findings or override detection behavior.
 
 ```bash
 # WRONG: creating config for a standard Next.js project
@@ -59,20 +56,20 @@ The `--quiet` flag suppresses progress bars on stderr. Keep stderr separate from
 
 ---
 
-<a id="--changed-since-shows-only-new-issues"></a>
+<a id="--changed-since-shows-only-new-findings"></a>
 
 ## `--changed-since` Scopes Findings to Changed Files
 
-The `--changed-since` flag scopes findings to files modified since a git ref. It works with both `dead-code` and `dupes`. Existing findings in those files can remain; dead-code dependency findings remain project-wide. Use `fallow audit --gate new-only` to distinguish introduced findings from inherited ones.
+The `--changed-since` flag scopes findings to files modified since a git ref. It works with both `dead-code` and `duplication`. Existing findings in those files can remain; dead-code dependency findings remain project-wide. Use `fallow audit --gate new-only` to distinguish introduced findings from inherited ones.
 
 ```bash
 # File-scoped findings are limited to files changed since main
 fallow dead-code --format json --quiet --changed-since main
 
 # Same for duplication, only clone groups involving changed files
-fallow dupes --format json --quiet --changed-since main
+fallow duplication --format json --quiet --changed-since main
 
-# This shows ALL issues in the project
+# This shows ALL findings in the project
 fallow dead-code --format json --quiet
 ```
 
@@ -85,25 +82,25 @@ Don't use `--changed-since` when auditing the full project. Use it for PR checks
 `unused-svelte-event` reports a Svelte `createEventDispatcher` event that has no reachable listener in the project. This is different from `unused-component-emit`, which checks whether a Vue component ever emits its declared event.
 
 ```bash
-fallow dead-code --format json --quiet --unused-svelte-events
+fallow dead-code --format json --quiet --only-rules unused-svelte-event
 ```
 
 Dynamic event names, dispatcher values that escape the component, and projects without a declared Svelte dependency are abstained to avoid false positives.
 
 ---
 
-## Filter Flags Are Additive
+## Combining rules
 
-Issue type filter flags (`--unused-exports`, `--unused-files`, etc.) are inclusive. They select which issue types to show. Using multiple flags shows the union.
+Use `--only-rules` to include the rules in a list. Use `--skip-rules` to exclude them. Repeat the option or separate names with commas.
 
 ```bash
 # Shows only unused exports
-fallow dead-code --format json --quiet --unused-exports
+fallow dead-code --format json --quiet --only-rules unused-export
 
 # Shows unused exports AND unused files
-fallow dead-code --format json --quiet --unused-exports --unused-files
+fallow dead-code --format json --quiet --only-rules unused-export,unused-file
 
-# Shows ALL issue types (default when no filter is specified)
+# Shows ALL rules (default when no filter is specified)
 fallow dead-code --format json --quiet
 ```
 
@@ -161,9 +158,9 @@ A re-export alone does not prove that an export is used. If Fallow reports an ex
 
 | Code | Meaning | Action |
 |------|---------|--------|
-| 0 | No error-severity issues | Success |
-| 1 | Error-severity issues found | Review findings |
-| 2 | Runtime error (`fix` without `--yes` in non-TTY, invalid config) | Fix config or add `--yes` |
+| 0 | No enforced gate failed | Check advisory findings |
+| 1 | An enforced gate failed | Read `gate_outcomes` |
+| 2 | Invalid input, stale fix plan, execution error or incomplete comparison | Check diagnostics and scope. Review a new plan if needed. |
 
 Error-severity findings can trigger exit code 1. Default severity varies by rule: some rules default to `"warn"` or `"off"`. Use the rules system to control which findings fail CI:
 
@@ -171,51 +168,51 @@ Error-severity findings can trigger exit code 1. Default severity varies by rule
 // Warn on unused exports and types; other rules keep their defaults
 {
   "rules": {
-    "unused-files": "error",
-    "unused-dependencies": "error",
-    "unused-exports": "warn",
-    "unused-types": "warn"
+    "unused-file": "error",
+    "unused-dependency": "error",
+    "unused-export": "warn",
+    "unused-type": "warn"
   }
 }
 ```
 
-Exit code 1 always means that an enforced gate failed. A load warning or a workspace diagnostic (for example `node-modules-missing` or a tsconfig `extends` that does not resolve) never changes the exit code. The only exceptions are `source-parse-degraded` and `source-nesting-too-deep` with `--fail-on-parse-error`. To find the gate, read `gate_outcomes` in the JSON output and look for an entry with `status: "fail"` and `enforced: true`. Under `--quiet` and in every machine format, fallow also prints one stderr line that names the failed gates, for example `[X] Exit code 1: gate health-findings (3 at or above error) failed.` On `health`, the `complexity-*` rules default to `error`, so each complexity finding fails the run. Set them to `warn` or pass `--report-only` to report without a failure.
+Exit code 1 always means that an enforced gate failed. A load warning or a workspace diagnostic (for example `node-modules-missing` or a tsconfig `extends` that does not resolve) never changes the exit code. The only exceptions are `source-parse-degraded` and `source-nesting-too-deep` with `--fail-on-parse-error`. To find the gate, read `gate_outcomes` in the JSON output and look for an entry with `status: "fail"` and `enforced: true`. Under `--quiet` and in every machine format, fallow also prints one stderr line that names the failed gates, for example `[X] Exit code 1: gate health-findings (3 at or above error) failed.` On `health`, the `complexity` rules default to `warn`. Set a rule to `error` to fail the run on its findings.
 
-Bare `fallow` in a machine format (`json`, `sarif`, `codeclimate`, the GitHub formats, and the comment and review formats) exits 0 on findings. `fallow dead-code --format json` exits 1 on the same findings. The bare machine run reports only, because the GitHub Action and the GitLab template read its JSON output and not its exit code. Its `gate_outcomes` entries then have `status: "fail"` and `enforced: false`, and stderr has one line, also under `--quiet`, for example `[W] Exit code 0: gate error-severity-findings (2 at or above error) failed, but bare fallow does not enforce it in --format json. To exit 1 on it, pass --fail-on-issues.` To gate on a bare machine run, pass `--fail-on-issues` or `--ci`.
+Bare `fallow` enforces the same gates in every output format. For a job that only uploads a report, use `fallow --format sarif --report-only`. A failed gate keeps `status: "fail"` with `enforced: false`. An incomplete required comparison returns 2 even with this flag. Fetch the base ref and its history, or run the comparison at the scope of the saved baseline.
 
 ---
 
-## `--fail-on-issues` Promotes Warn to Error
+## `--fail-on-findings` Promotes Warn to Error
 
-The `--fail-on-issues` flag promotes all `warn`-severity rules to `error` for that run. This means exit code 1 for ANY reported issue.
+The `--fail-on-findings` flag promotes all `warn`-severity rules to `error` for that run. This means exit code 1 for ANY reported finding.
 
 ```bash
-# With rules: { "unused-exports": "warn" }
+# With rules: { "unused-export": "warn" }
 
 # This exits 0 even with warn-level findings
 fallow dead-code --format json --quiet
 
-# This exits 1 if ANY issue is found (warn promoted to error)
-fallow dead-code --format json --quiet --fail-on-issues
+# This exits 1 if ANY finding is found (warn promoted to error)
+fallow dead-code --format json --quiet --fail-on-findings
 ```
 
-Use `--fail-on-issues` for strict CI gates. Use the rules system for gradual adoption.
+Use `--fail-on-findings` for strict CI gates. Use the rules system for gradual adoption.
 
 ---
 
 ## Baseline Comparison Tracks Issue Identity
 
-Baselines track issues by identity (file + issue type + name), not by count. Adding a new unused export while fixing an old one doesn't cancel out.
+Baselines track findings by identity (file + rule + name), not by count. Adding a new unused export while fixing an old one doesn't cancel out.
 
 ```bash
 # Save current state as baseline
 fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
 
-# Later: only fail on NEW issues not in the baseline
-fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-issues
+# Later: only fail on NEW findings not in the baseline
+fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-findings
 ```
 
-Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.deadCode`, `baselines.health` and `baselines.dupes`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only <dead-code|health|dupes>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
+Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow config baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|duplication>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
 
 ---
 
@@ -224,28 +221,21 @@ Commit the baseline file to your repo. When a fix removes a finding or lowers a 
 Each detection mode normalizes different syntax. Choose the mode that fits the comparison:
 
 ```bash
-# strict: exact token match only
-fallow dupes --format json --quiet --mode strict
-# Catches: identical duplicated code with zero changes
+# Match AST tokens (default)
+fallow duplication --format json --quiet --mode exact
 
-# mild (default): syntax normalized
-fallow dupes --format json --quiet --mode mild
-# Catches: whitespace and semicolon differences
+# Match consistent local renames
+fallow duplication --format json --quiet --mode structural
 
-# weak: literal values normalized
-fallow dupes --format json --quiet --mode weak
-# Catches: same structure with different strings/numbers
-
-# semantic: identifier names normalized
-fallow dupes --format json --quiet --mode semantic
-# Catches: same logic with renamed variables
+# Normalize all identifiers and literals
+fallow duplication --format json --quiet --mode loose
 ```
 
-`semantic` mode produces the most findings but may include false positives where similar structure is coincidental.
+`loose` mode produces the most findings but may include false positives where similar structure is coincidental.
 
 Use `--near` separately when you want function-level clones with small inserted,
 removed, or changed regions. Exact detection still follows `--mode`; near
-detection uses semantic shingles and reports a `similarity` value.
+detection reports `similarity` in `near_clone_groups`. Near matches do not change the duplication percentage.
 
 ---
 
@@ -255,10 +245,10 @@ The `--workspace` flag scopes **output** to a single package, but the full cross
 
 - Imports from other workspace packages are still resolved
 - Re-export chains crossing package boundaries are still tracked
-- Only issues IN the specified package are reported
+- Only findings IN the specified package are reported
 
 ```bash
-# Analyze everything, show only issues in "my-package"
+# Analyze everything, show only findings in "my-package"
 fallow dead-code --format json --quiet --workspace my-package
 ```
 
@@ -276,10 +266,10 @@ fallow dead-code --format json --quiet --workspace my-package
 ```bash
 # WRONG: using --production for a full audit
 fallow dead-code --format json --quiet --production
-# Misses test-file dead code and devDependency issues
+# Misses test-file dead code and devDependency findings
 
 # CORRECT: use --production only for production-focused CI
-fallow dead-code --format json --quiet --production --fail-on-issues
+fallow dead-code --format json --quiet --production --fail-on-findings
 ```
 
 ---
@@ -322,7 +312,7 @@ export const en = { title: "", body: "", footer: "" };
 
 A next-line marker removes each clone instance that touches the next line. A clone of the code above often ends on that line, so the marker can hide a neighbor clone too. A range removes only the clones inside it, and cuts a neighbor clone at the range border. A cut part below `minTokens` or `minLines` is not reported.
 
-Wrap the whole block or function in the range, not the line range that `fallow dupes` reports. The reported ranges of neighbor clones share border lines. Put each range marker on its own line: a marker after code on the same line has no effect and shows as `not_own_line`. Ranges support only `code-duplication`: `fallow dupes` reports a range marker with another kind, with no kind, an end with no start, a nested start, and a start with no end in `range_marker_problems`, and such a marker has no effect. A cut neighbor clone has new lines and content, so it can show as a new clone in a baseline gate and needs a new `ignoredClones` key. Save the baseline again after you add a range.
+Wrap the whole block or function in the range, not the line range that `fallow duplication` reports. The reported ranges of neighbor clones share border lines. Put each range marker on its own line: a marker after code on the same line has no effect and shows as `not_own_line`. Ranges support only `code-duplication`: `fallow duplication` reports a range marker with another kind, with no kind, an end with no start, a nested start, and a start with no end as an `invalid-suppression-marker` finding with the cause in `details.problem`, and such a marker has no effect. A cut neighbor clone has new lines and content, so it can show as a new clone in a baseline gate and needs a new `ignoredClones` key. Save the baseline again after you add a range.
 
 This is separate from the dead code suppression tokens. See the full list of valid tokens in the [inline suppression reference](cli/inline-suppression.md).
 
@@ -406,7 +396,7 @@ The `keepExportTags` config key selects the tags that keep an export. The defaul
 
 ## `@expected-unused` JSDoc Tag for Intentional Dead Code
 
-Exports annotated with `/** @expected-unused */` are treated as intentionally unused. They are excluded from unused export detection AND tracked for staleness. If the export later becomes used (imported by another module), fallow reports the `@expected-unused` tag as stale via the `stale-suppressions` rule.
+Exports annotated with `/** @expected-unused */` are treated as intentionally unused. They are excluded from unused export detection AND tracked for staleness. If the export later becomes used (imported by another module), fallow reports the `@expected-unused` tag as stale via the `stale-suppression` rule.
 
 ```typescript
 // NOT flagged as unused: @expected-unused annotation
@@ -417,7 +407,7 @@ export const deprecatedHelper = () => {};
 // fallow reports the @expected-unused tag as stale
 ```
 
-Use `@expected-unused` instead of `// fallow-ignore-next-line` when you want fallow to notify you if the export becomes referenced again. The `stale-suppressions` rule (default: `warn`) controls severity.
+Use `@expected-unused` instead of `// fallow-ignore-next-line` when you want fallow to notify you if the export becomes referenced again. The `stale-suppression` rule (default: `warn`) controls severity.
 
 Only `/** */` JSDoc block comments are recognized. The tag works on all export types.
 
@@ -425,7 +415,7 @@ Only `/** */` JSDoc block comments are recognized. The tag works on all export t
 
 ## Stale Suppression Detection
 
-Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags that no longer match any issue. This prevents suppression comments from silently hiding issues that have been resolved or moved.
+Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags that no longer match any finding. This prevents suppression comments from silently hiding findings that have been resolved or moved.
 
 ```typescript
 // STALE: the export below is actually used now
@@ -433,12 +423,12 @@ Fallow detects `// fallow-ignore` comments and `@expected-unused` JSDoc tags tha
 export const helper = () => {};  // imported in app.ts
 ```
 
-Use `--stale-suppressions` to filter for only stale suppression findings. The `stale-suppressions` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
+Use `--only-rules stale-suppression` to filter for only stale suppression findings. The `stale-suppression` rule defaults to `warn`. Set to `error` in CI to enforce suppression hygiene:
 
 ```jsonc
 {
   "rules": {
-    "stale-suppressions": "error"
+    "stale-suppression": "error"
   }
 }
 ```
@@ -625,7 +615,7 @@ fallow dead-code --format json --quiet --production
 # fallow-ignore-next-line type-only-dependency
 ```
 
-The `type-only-dependencies` rule defaults to `warn`. Suppress with `"type-only-dependencies": "off"` in your rules config if you intentionally keep type-only packages in production dependencies.
+The `type-only-dependency` rule defaults to `warn`. Suppress with `"type-only-dependency": "off"` in your rules config if you intentionally keep type-only packages in production dependencies.
 
 ---
 
@@ -651,7 +641,7 @@ fallow dead-code --format json --quiet
 # fallow-ignore-next-line test-only-dependency
 ```
 
-The `test-only-dependencies` rule defaults to `warn`. Suppress with `"test-only-dependencies": "off"` in your rules config if you intentionally keep test-only packages in production dependencies.
+The `test-only-dependency` rule defaults to `warn`. Suppress with `"test-only-dependency": "off"` in your rules config if you intentionally keep test-only packages in production dependencies.
 
 ---
 
@@ -659,8 +649,8 @@ The `test-only-dependencies` rule defaults to `warn`. Suppress with `"test-only-
 
 These are separate features and can be used independently or together:
 
-- **`FALLOW_COMMENT: "true"`**: posts a single summary comment on the MR with issue counts and a findings table
-- **`FALLOW_REVIEW: "true"`**: posts inline code review comments on the exact MR diff lines where issues were found
+- **`FALLOW_COMMENT: "true"`**: posts a single summary comment on the MR with finding counts and a findings table
+- **`FALLOW_REVIEW: "true"`**: posts inline code review comments on the exact MR diff lines where findings were found
 
 ```yaml
 # WRONG: expecting inline review comments from FALLOW_COMMENT

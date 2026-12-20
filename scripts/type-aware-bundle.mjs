@@ -1,6 +1,6 @@
 // Build the signed-release bundles of the type-aware companion.
 //
-// `fallow type-aware setup` downloads one bundle per Node platform from the
+// `fallow setup type-aware setup` downloads one bundle per Node platform from the
 // GitHub release. A bundle holds the companion, the pinned `typescript`
 // package and the TypeScript platform package of that Node platform. The
 // release workflow signs each bundle in a separate job.
@@ -21,12 +21,12 @@ import { gunzipSync, gzipSync } from "node:zlib";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SIDECAR_DIR = join(ROOT, "tools", "type-aware-sidecar");
-const PROTOCOL_PATH = join(ROOT, "crates", "api", "type-aware-protocol.json");
+const PROTOCOL_PATH = join(ROOT, "crates", "engine", "type-aware-protocol.json");
 const BLOCK = 512;
 const MANIFEST_SCHEMA_VERSION = 1;
 
 /** Node platforms that get a bundle. Keep in sync with `BUNDLE_PLATFORMS` in
- * `crates/api/src/type_aware/setup_store.rs`. */
+ * `crates/engine/src/type_aware_setup.rs`. */
 export const BUNDLE_PLATFORMS = [
   { platform: "darwin", arch: "arm64" },
   { platform: "darwin", arch: "x64" },
@@ -56,7 +56,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const stop = (message) => {
-  process.stderr.write(\`fallow-type-aware: \${message} Run \\\`fallow type-aware setup\\\` again.\\n\`);
+  process.stderr.write(\`fallow-type-aware: \${message} Run \\\`fallow setup type-aware setup\\\` again.\\n\`);
   process.exit(2);
 };
 

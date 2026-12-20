@@ -2,13 +2,14 @@
 
 use super::*;
 
-fn warn_rules() -> RulesConfig {
+pub(super) fn all_warning_rules() -> RulesConfig {
     RulesConfig {
         unused_files: Severity::Warn,
         unused_exports: Severity::Warn,
         unused_types: Severity::Warn,
         private_type_leaks: Severity::Warn,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Warn,
         unused_dependencies: Severity::Warn,
         unused_dev_dependencies: Severity::Warn,
@@ -56,20 +57,26 @@ fn warn_rules() -> RulesConfig {
         test_only_dependencies: Severity::Warn,
         dev_dependencies_in_production: Severity::Warn,
         boundary_violation: Severity::Error,
+        boundary_coverage: Severity::Error,
+        boundary_call_violation: Severity::Error,
         circular_dependencies: Severity::Warn,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
-        coverage_gaps: Severity::Warn,
+        explicitly_disabled: fallow_types::rules::RuleSet::empty(),
+        untested_file: Severity::Warn,
+        untested_export: Severity::Warn,
         feature_flags: Severity::Warn,
         stale_suppressions: Severity::Warn,
+        code_duplication: Severity::Warn,
+        invalid_suppression_marker: Severity::Warn,
+        invalid_threshold_override: Severity::Warn,
         require_suppression_reason: Severity::Warn,
         unused_catalog_entries: Severity::Warn,
         empty_catalog_groups: Severity::Warn,
         unresolved_catalog_references: Severity::Error,
         unused_dependency_overrides: Severity::Warn,
         misconfigured_dependency_overrides: Severity::Error,
-        security_client_server_leak: Severity::Off,
-        security_sink: Severity::Off,
+        security: fallow_config::SecurityLevels::default(),
         policy_violation: Severity::Warn,
         invalid_client_export: Severity::Warn,
         mixed_client_server_barrel: Severity::Warn,
@@ -82,39 +89,33 @@ fn warn_rules() -> RulesConfig {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
-        security_codes: std::collections::BTreeMap::new(),
-        security_v4: false,
     }
 }
 
 #[test]
 fn promote_warns_to_errors_promotes_all_warns() {
-    let mut rules = warn_rules();
+    let mut rules = all_warning_rules();
     promote_warns_to_errors(&mut rules);
 
-    for severity in [
-        rules.unused_files,
-        rules.unused_exports,
-        rules.unused_types,
-        rules.private_type_leaks,
-        rules.deprecated_exports_in_use,
-        rules.unused_dependencies,
-        rules.unused_dev_dependencies,
-        rules.unused_optional_dependencies,
-        rules.unused_enum_members,
-        rules.unused_class_members,
-        rules.unused_store_members,
-        rules.unresolved_imports,
-        rules.unlisted_dependencies,
-        rules.duplicate_exports,
-        rules.type_only_dependencies,
-        rules.test_only_dependencies,
-        rules.circular_dependencies,
-        rules.coverage_gaps,
-        rules.unused_catalog_entries,
-    ] {
-        assert_eq!(severity, Severity::Error);
-    }
+    assert_eq!(rules.unused_files, Severity::Error);
+    assert_eq!(rules.unused_exports, Severity::Error);
+    assert_eq!(rules.unused_types, Severity::Error);
+    assert_eq!(rules.private_type_leaks, Severity::Error);
+    assert_eq!(rules.deprecated_exports_in_use, Severity::Error);
+    assert_eq!(rules.unused_dependencies, Severity::Error);
+    assert_eq!(rules.unused_dev_dependencies, Severity::Error);
+    assert_eq!(rules.unused_optional_dependencies, Severity::Error);
+    assert_eq!(rules.unused_enum_members, Severity::Error);
+    assert_eq!(rules.unused_class_members, Severity::Error);
+    assert_eq!(rules.unused_store_members, Severity::Error);
+    assert_eq!(rules.unresolved_imports, Severity::Error);
+    assert_eq!(rules.unlisted_dependencies, Severity::Error);
+    assert_eq!(rules.duplicate_exports, Severity::Error);
+    assert_eq!(rules.type_only_dependencies, Severity::Error);
+    assert_eq!(rules.test_only_dependencies, Severity::Error);
+    assert_eq!(rules.circular_dependencies, Severity::Error);
+    assert_eq!(rules.untested_file, Severity::Error);
+    assert_eq!(rules.unused_catalog_entries, Severity::Error);
 }
 
 #[test]
@@ -125,6 +126,7 @@ fn promote_warns_to_errors_preserves_off() {
         unused_types: Severity::Off,
         private_type_leaks: Severity::Off,
         private_type_leaks_configured: false,
+        unused_class_members_configured: false,
         deprecated_exports_in_use: Severity::Off,
         unused_dependencies: Severity::Off,
         unused_dev_dependencies: Severity::Off,
@@ -172,20 +174,26 @@ fn promote_warns_to_errors_preserves_off() {
         test_only_dependencies: Severity::Off,
         dev_dependencies_in_production: Severity::Off,
         boundary_violation: Severity::Error,
+        boundary_coverage: Severity::Error,
+        boundary_call_violation: Severity::Error,
         circular_dependencies: Severity::Off,
         re_export_cycle: Severity::Warn,
         package_cycle: Severity::Warn,
-        coverage_gaps: Severity::Off,
+        explicitly_disabled: fallow_types::rules::RuleSet::empty(),
+        untested_file: Severity::Off,
+        untested_export: Severity::Off,
         feature_flags: Severity::Off,
         stale_suppressions: Severity::Off,
+        code_duplication: Severity::Off,
+        invalid_suppression_marker: Severity::Off,
+        invalid_threshold_override: Severity::Off,
         require_suppression_reason: Severity::Off,
         unused_catalog_entries: Severity::Off,
         empty_catalog_groups: Severity::Off,
         unresolved_catalog_references: Severity::Off,
         unused_dependency_overrides: Severity::Off,
         misconfigured_dependency_overrides: Severity::Off,
-        security_client_server_leak: Severity::Off,
-        security_sink: Severity::Off,
+        security: fallow_config::SecurityLevels::default(),
         policy_violation: Severity::Warn,
         invalid_client_export: Severity::Warn,
         mixed_client_server_barrel: Severity::Warn,
@@ -198,8 +206,6 @@ fn promote_warns_to_errors_preserves_off() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
-        security_codes: std::collections::BTreeMap::new(),
-        security_v4: false,
     };
     promote_warns_to_errors(&mut rules);
 
@@ -208,5 +214,5 @@ fn promote_warns_to_errors_preserves_off() {
     assert_eq!(rules.unused_types, Severity::Off);
     assert_eq!(rules.private_type_leaks, Severity::Off);
     assert_eq!(rules.circular_dependencies, Severity::Off);
-    assert_eq!(rules.coverage_gaps, Severity::Off);
+    assert_eq!(rules.untested_file, Severity::Off);
 }

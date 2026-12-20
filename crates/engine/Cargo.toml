@@ -18,12 +18,14 @@ doctest = false
 [dependencies]
 fallow-config = { workspace = true }
 # fallow-ignore-next-line only-engine-depends-on-core -- fallow-engine is the one backend adapter of fallow-core
-fallow-core = { workspace = true }
+fallow-core = { workspace = true, optional = true }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
+ml-dsa = { workspace = true, optional = true }
 fallow-extract = { workspace = true }
 fallow-graph = { workspace = true }
 fallow-io = { workspace = true }
-fallow-mutation = { workspace = true }
-fallow-process = { workspace = true }
+fallow-mutation = { workspace = true, optional = true }
+fallow-process = { workspace = true, features = ["extension"] }
 fallow-output = { workspace = true }
 fallow-security = { workspace = true }
 fallow-types = { workspace = true }
@@ -47,6 +49,7 @@ rustc-hash = { workspace = true }
 rustls = { workspace = true, optional = true }
 sha2 = { workspace = true }
 srcmap-sourcemap = { version = "0.6.0", optional = true }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
@@ -64,16 +67,25 @@ rustix = { workspace = true }
 windows-sys = { workspace = true }
 
 [features]
-default = ["remote-extends", "coverage"]
+analysis = ["dep:fallow-core", "fallow-output/text-diff"]
+release-signatures = ["dep:ed25519-dalek", "dep:ml-dsa"]
+default = ["analysis", "remote-extends", "coverage", "mutation"]
+mutation = ["analysis", "dep:fallow-mutation"]
 coverage = ["dep:oxc_coverage_instrument", "dep:srcmap-sourcemap"]
 remote-extends = ["dep:ureq", "dep:rustls"]
 codspeed = []
 # Test constructors of the resolved run for the tests of this crate and of
 # other crates. Release builds leave it off.
-testing = ["fallow-config/testing"]
-schema = ["fallow-output/schema", "fallow-types/schema"]
+testing = ["analysis", "fallow-config/testing"]
+schema = ["dep:schemars", "fallow-output/schema", "fallow-types/schema"]
+
+[build-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+ml-dsa = { workspace = true }
 # The integration tests build their Git fixtures with `git_fixture`, which
 # only the `testing` feature exports. The entry has no version, so
 # `cargo publish` drops it from the published manifest.
@@ -82,6 +94,7 @@ fallow-config = { workspace = true, features = ["schema", "testing"] }
 fallow-graph = { workspace = true, features = ["read-trace", "testing"] }
 criterion = { workspace = true }
 insta = { workspace = true }
+jsonschema = { workspace = true }
 proptest = { workspace = true }
 tracing-subscriber = { workspace = true }
 
@@ -89,11 +102,11 @@ tracing-subscriber = { workspace = true }
 workspace = true
 
 [[bench]]
-name = "dupes_detect"
+name = "duplication_detect"
 harness = false
 
 [[bench]]
-name = "dupes_pipeline"
+name = "duplication_pipeline"
 harness = false
 
 [[bench]]

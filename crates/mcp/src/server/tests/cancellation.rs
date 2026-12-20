@@ -75,7 +75,7 @@ async fn wait_for_exit(pid: u32) -> bool {
 /// deadline of the test.
 fn fake_cli(dir: &std::path::Path, pid_path: &std::path::Path) -> std::path::PathBuf {
     let binary = dir.join("fake-fallow");
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &binary,
         &format!(
             "#!/bin/sh\necho $$ > '{}'\nexec sleep 600\n",
@@ -107,11 +107,12 @@ async fn cancel_tool_call(name: &str, arguments: serde_json::Value) -> (u32, boo
     let server = FallowMcp {
         binary: binary.to_string_lossy().into_owned(),
         cargo_fallow: "cargo-fallow".to_string(),
-        tool_router: FallowMcp::tool_router(),
+        tool_router: FallowMcp::public_router(),
         confirm_timeout: crate::tools::CONFIRM_TIMEOUT,
         tasks: crate::tasks::TaskStore::new(),
         code_mode_worker: Some(code_mode_worker()),
         roots: crate::root_scope::RootGuard::with_allow_any(true),
+        scope: crate::scope::ServerScope::all(),
     };
     let (client, server_io) = tokio::io::duplex(64 * 1024);
     let (server_read, server_write) = tokio::io::split(server_io);
@@ -178,7 +179,11 @@ async fn cancel_tool_call(name: &str, arguments: serde_json::Value) -> (u32, boo
 
 #[tokio::test]
 async fn a_client_cancel_kills_the_subprocess_of_a_direct_tool_call() {
-    let (pid, exited) = cancel_tool_call("list_suppressions", serde_json::json!({})).await;
+    let (pid, exited) = cancel_tool_call(
+        "coverage",
+        serde_json::json!({"kind":"cloud-context","repo":"owner/project"}),
+    )
+    .await;
     assert!(
         exited,
         "the cancelled call left its subprocess {pid} running"
@@ -197,7 +202,7 @@ async fn a_client_cancel_kills_the_subprocess_of_a_code_mode_host_call() {
     let (pid, exited) = cancel_tool_call(
         "code_execute",
         serde_json::json!({
-            "code": "return fallow.analyze({});",
+            "code": "return fallow.coverage({kind:'cloud-context',repo:'owner/project'});",
             "root": project.path().to_string_lossy(),
             "timeout_ms": 30_000
         }),

@@ -1,12 +1,15 @@
 //! Source parsing contracts owned by the engine boundary.
 
+#[cfg(feature = "analysis")]
 use std::sync::atomic::AtomicBool;
 
+#[cfg(feature = "analysis")]
 use fallow_types::discover::DiscoveredFile;
 #[cfg(test)]
 pub use fallow_types::extract::{ExportName, MemberKind, VisibilityTag};
 pub use fallow_types::extract::{ModuleInfo, ParseResult, SourceReadFailure};
 
+#[cfg(feature = "analysis")]
 type CacheStore = fallow_extract::cache::CacheStore;
 
 pub use fallow_extract::source_content_hash;
@@ -16,7 +19,7 @@ pub use fallow_extract::source_content_hash;
 /// marker inside a string or template literal of the file's scripts has no
 /// effect.
 #[must_use]
-pub fn suppressions_from_text(
+pub(crate) fn suppressions_from_text(
     path: &std::path::Path,
     source: &str,
 ) -> Vec<fallow_types::suppress::Suppression> {
@@ -35,6 +38,7 @@ pub fn suppression_markers(path: &std::path::Path, source: &str) -> Vec<Suppress
 }
 
 /// The files that an analysis of `config` reads suppression comments from.
+#[cfg(feature = "analysis")]
 pub struct SuppressionFiles {
     /// The analyzed source files.
     pub sources: Vec<std::path::PathBuf>,
@@ -44,6 +48,7 @@ pub struct SuppressionFiles {
 
 /// The files that an analysis of `config` reads suppression comments from.
 #[must_use]
+#[cfg(feature = "analysis")]
 pub fn suppression_files(config: &fallow_config::ResolvedConfig) -> SuppressionFiles {
     let discovery = crate::discover::prepare_analysis_discovery(config);
     let pnpm_workspaces = crate::core_backend::pnpm_catalog_files(config, discovery.workspaces());
@@ -83,7 +88,8 @@ pub mod similar_code {
 /// Whether the file at `path` with the text `source` is generated code: a
 /// generator writes it again on its next run, so an edit of it does not last.
 #[must_use]
-pub fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
+#[cfg(feature = "analysis")]
+pub(crate) fn is_generated_file(path: &std::path::Path, source: &str) -> bool {
     fallow_extract::is_generated_file(path, source)
 }
 
@@ -193,6 +199,7 @@ pub mod inventory {
 /// [`fallow_extract::parse_all_files_cancellable`]. `flag_patterns` are the
 /// user flag patterns of the config the cache is keyed on.
 #[must_use]
+#[cfg(feature = "analysis")]
 pub(crate) fn parse_all_files(
     files: &[DiscoveredFile],
     cache: Option<&CacheStore>,

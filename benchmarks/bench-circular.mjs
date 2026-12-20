@@ -73,7 +73,7 @@ const rustVersion = spawnSync("rustc", ["--version"], { stdio: "pipe" }).stdout?
 console.log(`\n=== Fallow vs madge/dpdm: Circular Dependency Detection ===\n`);
 printEnvironment();
 console.log(`Tools:`);
-console.log(`  fallow dead-code --circular-deps  ${fallowVersion}`);
+console.log(`  fallow architecture --only-rules cycles  ${fallowVersion}`);
 if (hasMadge) console.log(`  madge --circular              ${madgeVersion}`);
 if (hasDpdm) console.log(`  dpdm                          ${dpdmVersion}`);
 console.log(`Config: ${RUNS} runs, ${WARMUP} warmup\n`);
@@ -121,9 +121,9 @@ const timeRunWithMemory = (cmd, cmdArgs, cwd) =>
 
 const UNEXPECTED_SHAPE = { ok: false, error: "unexpected JSON shape" };
 
-const objectReport = (stdout) => {
+const cycleReport = (stdout) => {
   const report = parseJsonReport(stdout);
-  return report.ok && Array.isArray(report.value) ? UNEXPECTED_SHAPE : report;
+  return report.ok && !Array.isArray(report.value.findings) ? UNEXPECTED_SHAPE : report;
 };
 
 const arrayReport = (stdout) => {
@@ -200,8 +200,15 @@ function benchmarkProject(name, dir) {
   const hasTsConfig = existsSync(join(dir, "tsconfig.json"));
   console.log(`### ${name} (${files} source files)\n`);
 
-  // fallow: JSON output, only circular deps, no cache
-  const fallowArgs = ["dead-code", "--format", "json", "--quiet", "--no-cache", "--circular-deps"];
+  const fallowArgs = [
+    "architecture",
+    "--format",
+    "json",
+    "--quiet",
+    "--no-cache",
+    "--only-rules",
+    "cycles",
+  ];
 
   // madge: circular detection with JSON output
   const madgeArgs = [
@@ -239,13 +246,15 @@ function benchmarkProject(name, dir) {
 
   for (let i = 0; i < RUNS; i++) {
     const fr = timeRunWithMemory(fallowBin, fallowArgs, dir);
-    const fallowReport = objectReport(fr.stdout);
+    const fallowReport = cycleReport(fr.stdout);
     const fallowOutcome = sampleOutcome(fr, fallowReport);
     if (!fallowOutcome.valid)
       throw new Error(`[${name}] fallow run failed: ${fallowOutcome.reason}`);
     fallowTimes.push(fr.elapsed);
     if (i === 0) {
-      fallowCycles = fallowReport.value.circular_dependencies?.length ?? 0;
+      fallowCycles = fallowReport.value.findings.filter(
+        (row) => row.rule === "circular-dependency",
+      ).length;
       fallowRss = fr.peakRssBytes;
     }
 

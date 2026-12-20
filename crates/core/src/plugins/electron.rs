@@ -249,12 +249,12 @@ fn is_forge_config(config_path: &std::path::Path) -> bool {
 /// used. The plugin loads the default export of each Vite config, and it
 /// needs `vite` installed.
 fn resolve_forge_config(
-    config_path: &std::path::Path,
-    source: &str,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &std::path::Path,
 ) -> PluginResult {
+    let config_path = ast.path;
     let mut result = PluginResult::default();
-    let forge = forge::read_forge_vite(source, config_path);
+    let forge = forge::read_forge_vite(ast);
     for entry in forge.entries {
         if let Some(normalized) = config_parser::normalize_config_path(&entry, config_path, root) {
             result.push_entry_pattern(globset::escape(&normalized));
@@ -283,11 +283,13 @@ define_plugin! {
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         if is_forge_config(config_path) {
-            return resolve_forge_config(config_path, source, root);
+            return resolve_forge_config(ast, root);
         }
-        config_parser::with_config_ast(source, config_path, |ast| {
+        ast.query(|ast| {
             let mut result = PluginResult::default();
 
             // A config with a main or preload section names the Node entries that
@@ -378,7 +380,7 @@ mod tests {
                 },
             });
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         let entries = entry_strings(&result);
         assert!(entries.contains(&"src/renderer/index.html".to_string()));
         assert!(entries.contains(&"src/renderer/settings/index.html".to_string()));
@@ -404,7 +406,7 @@ mod tests {
                 },
             };
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         let entries = entry_strings(&result);
         assert!(entries.contains(&"src/main/index.ts".to_string()));
         assert!(entries.contains(&"src/preload/index.ts".to_string()));
@@ -425,7 +427,7 @@ mod tests {
                 },
             };
         "#;
-        let result = ElectronPlugin.resolve_config(
+        let result = ElectronPlugin.resolve_fixture(
             Path::new("/project/apps/desktop/electron.vite.config.ts"),
             source,
             Path::new("/project"),
@@ -452,7 +454,7 @@ mod tests {
                 },
             });
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(result.replace_entry_patterns);
         assert_eq!(
             entry_strings(&result),
@@ -467,7 +469,7 @@ mod tests {
     #[test]
     fn resolve_config_renderer_default_entry_keeps_monorepo_prefix() {
         let source = "export default { renderer: {} };";
-        let result = ElectronPlugin.resolve_config(
+        let result = ElectronPlugin.resolve_fixture(
             Path::new("/project/apps/desktop/electron.vite.config.ts"),
             source,
             Path::new("/project"),
@@ -485,7 +487,7 @@ mod tests {
             "import shared from './shared';\nexport default { renderer: { ...shared } };",
         ] {
             let result =
-                ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+                ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
             assert!(result.entry_patterns.is_empty(), "source: {source}");
         }
     }
@@ -504,7 +506,7 @@ mod tests {
                 },
             })
         ";
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(
             result
                 .referenced_dependencies
@@ -528,7 +530,7 @@ mod tests {
                 renderer: { plugins: [babel({ presets: [reactCompilerPreset()] })] },
             })
         ";
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(
             !result
                 .referenced_dependencies
@@ -543,7 +545,7 @@ mod tests {
     #[test]
     fn resolve_config_empty_node_sections_use_electron_vite_default_entries() {
         let source = "export default { main: {}, preload: {} };";
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(result.replace_entry_patterns);
         assert_eq!(
             entry_strings(&result),
@@ -560,7 +562,7 @@ mod tests {
                 preload: { build: { rollupOptions: { input: ["src/preload/bridge.ts"] } } },
             };
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(result.replace_entry_patterns);
         assert_eq!(
             entry_strings(&result),
@@ -574,7 +576,7 @@ mod tests {
     #[test]
     fn resolve_config_default_entries_keep_monorepo_prefix() {
         let source = "export default { main: { build: {} } };";
-        let result = ElectronPlugin.resolve_config(
+        let result = ElectronPlugin.resolve_fixture(
             Path::new("/project/apps/desktop/electron.vite.config.ts"),
             source,
             Path::new("/project"),
@@ -593,7 +595,7 @@ mod tests {
             "export default { main: { build: { rollupOptions: { input: inputs } } } };",
         ] {
             let result =
-                ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+                ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
             assert_eq!(
                 entry_strings(&result),
                 vec![MAIN_BROAD.to_string()],
@@ -609,7 +611,7 @@ mod tests {
             const shared = { build: {} };
             export default { ...base, preload: { ...shared } };
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(result.replace_entry_patterns);
         assert_eq!(
             entry_strings(&result),
@@ -620,7 +622,7 @@ mod tests {
     #[test]
     fn resolve_config_without_node_sections_keeps_static_entries() {
         let source = r#"export default { renderer: { build: { rollupOptions: { input: "src/renderer/index.html" } } } };"#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(!result.replace_entry_patterns);
         assert_eq!(
             entry_strings(&result),
@@ -646,7 +648,7 @@ mod tests {
             };
         "#;
         let result =
-            ElectronPlugin.resolve_config(&forge_config_path(), source, Path::new("/project"));
+            ElectronPlugin.resolve_fixture(&forge_config_path(), source, Path::new("/project"));
         assert!(!result.replace_entry_patterns);
         assert_eq!(
             entry_strings(&result),
@@ -699,7 +701,7 @@ mod tests {
             "#,
         ] {
             let result =
-                ElectronPlugin.resolve_config(&forge_config_path(), source, Path::new("/project"));
+                ElectronPlugin.resolve_fixture(&forge_config_path(), source, Path::new("/project"));
             assert_eq!(
                 entry_strings(&result),
                 vec!["src/main.ts".to_string(), "vite.main.config.ts".to_string()],
@@ -720,7 +722,7 @@ mod tests {
             export default { plugins: [new VitePlugin({ build: [{ entry: "src/main.ts", config: "vite.main.config.ts" }] })] };
         "#;
         let result =
-            ElectronPlugin.resolve_config(&forge_config_path(), source, Path::new("/project"));
+            ElectronPlugin.resolve_fixture(&forge_config_path(), source, Path::new("/project"));
         assert!(result.entry_patterns.is_empty());
         assert!(result.referenced_dependencies.is_empty());
     }
@@ -731,7 +733,7 @@ mod tests {
             import { VitePlugin } from "@electron-forge/plugin-vite";
             export default { plugins: [new VitePlugin({ renderer: [{ name: "w", config: "./vite.renderer.config.mts" }] })] };
         "#;
-        let result = ElectronPlugin.resolve_config(
+        let result = ElectronPlugin.resolve_fixture(
             Path::new("/project/apps/desktop/forge.config.ts"),
             source,
             Path::new("/project"),
@@ -745,7 +747,7 @@ mod tests {
     #[test]
     fn resolve_config_without_config_object_keeps_static_entries() {
         let source = "export default makeConfig();";
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert!(result.entry_patterns.is_empty());
     }
 
@@ -766,7 +768,7 @@ mod tests {
                 },
             };
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         let mut entries = entry_strings(&result);
         entries.sort();
         assert_eq!(
@@ -784,7 +786,7 @@ mod tests {
                 main: { build: { rolldownOptions: { output: { format: "es" } } } },
             };
         "#;
-        let result = ElectronPlugin.resolve_config(&config_path(), source, Path::new("/project"));
+        let result = ElectronPlugin.resolve_fixture(&config_path(), source, Path::new("/project"));
         assert_eq!(
             entry_strings(&result),
             ["src/main/{index,main}.{js,ts,mjs,cjs}"],

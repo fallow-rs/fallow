@@ -1,3 +1,4 @@
+use crate::audit::AuditFlags;
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
@@ -52,12 +53,12 @@ fn options<'a>(
     cache_dir: &'a Path,
 ) -> AuditOptions<'a> {
     let mut opts = audit_review_benchmark_options(root, config_path, cache_dir, 1);
-    opts.no_cache = false;
-    opts.brief = false;
+    opts.flags = opts.flags.without(AuditFlags::NO_CACHE);
+    opts.flags = opts.flags.without(AuditFlags::BRIEF);
     opts.changed_since = Some("HEAD");
     opts.production_dead_code = None;
     opts.production_health = None;
-    opts.production_dupes = None;
+    opts.production_duplication = None;
     opts
 }
 
@@ -71,7 +72,7 @@ fn head_run(root: &Path, env: &[(&str, &str)]) -> ResolvedRun {
         SelectionInput::Lists {
             only: Vec::new(),
             skip: Vec::new(),
-            origin: Origin::Flag("--only"),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(Given {
@@ -209,9 +210,9 @@ fn a_saved_baseline_path_does_not_change_the_base_key() {
         dead_code.dead_code_baseline = Some(path);
         let mut health = options(root, &config_path, &cache_dir);
         health.health_baseline = Some(path);
-        let mut dupes = options(root, &config_path, &cache_dir);
-        dupes.dupes_baseline = Some(path);
-        for with in [&dead_code, &health, &dupes] {
+        let mut duplication = options(root, &config_path, &cache_dir);
+        duplication.duplication_baseline = Some(path);
+        for with in [&dead_code, &health, &duplication] {
             assert_eq!(
                 key_hash(with),
                 without,
@@ -262,7 +263,7 @@ fn a_flag_that_keeps_the_selection_keeps_the_base_key() {
 
 #[test]
 fn the_type_aware_environment_changes_the_base_key() {
-    let tmp = repo(&[]);
+    let tmp = repo(&[("tsconfig.app.json", "{}")]);
     let root = tmp.path();
     let config_path = None;
     let cache_dir = root.join(".fallow/cache");

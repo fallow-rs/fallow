@@ -5,17 +5,17 @@ When the agent is about to...
   delete an "unused" dependency            fallow dead-code --trace-dependency <name>
   migrate a dependency                     fallow trace --dependency <name> --sites
   commit or open a PR                      fallow audit --base <ref>
-  read a diff before approving it          fallow review --base <ref> --brief
+  read a diff before approving it          fallow audit --base <ref> --brief
   prioritize refactoring                   fallow health --hotspots --targets
   ask who owns code                        fallow health --ownership
   check untested-but-reachable code        fallow health --coverage-gaps
-  run only the tests a change affects      fallow list --affected-tests --base <ref>
+  run only the tests a change affects      fallow project info --affected-tests --base <ref>
   improve or check the tests of a change   fallow mutation --plan --base <ref>
-  consolidate duplication                  fallow dupes --trace dup:<fingerprint>
+  consolidate duplication                  fallow duplication --trace dup:<fingerprint>
   find feature flags                       fallow flags
   check architecture rules before editing  fallow guard <files>
   check cycles and boundaries after edits  fallow architecture
   surface security candidates              fallow security
   inspect a target before editing          fallow inspect --file <path>
-  understand a finding                     fallow explain <issue-type>
+  understand a finding                     fallow explain <rule>
   scope a monorepo                         --workspace <glob> / --changed-workspaces <ref>

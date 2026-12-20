@@ -15,11 +15,11 @@ struct ProductionRow {
 /// The rows of the production variables. A command that is in no row reads
 /// no production variable. The Rust API, the Node bindings and the language
 /// server read no production variable for any command.
-const PRODUCTION_ROWS: [ProductionRow; 9] = [
+const PRODUCTION_ROWS: [ProductionRow; 7] = [
     // Flags, then variables, then config: `crates/cli/src/lib.rs:1059`,
     // `crates/cli/src/dispatch_audit_inputs.rs:32`,
     // `crates/cli/src/dispatch.rs:1652`, `:1762`, `:2284`. MCP: the `analyze`,
-    // `check_changed`, `check_architecture`, `audit`, `find_dupes`,
+    // `check_changed`, `check_architecture`, `audit`, `find_duplication`,
     // `trace_clone`, `check_health` and Code Mode `combined` tools
     // (`crates/mcp/src/tools/run_inputs.rs`).
     ProductionRow {
@@ -27,7 +27,7 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
             CommandKind::Combined,
             CommandKind::Audit,
             CommandKind::DeadCode,
-            CommandKind::Dupes,
+            CommandKind::Duplication,
             CommandKind::Health,
         ],
         cli: true,
@@ -50,36 +50,32 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
         cli: true,
         mcp: true,
     },
-    // `crates/cli/src/dispatch.rs:495`. MCP: `trace_dependency`.
+    // MCP resolves trace and mutation plans in process. Cloud context
+    // delegates to the CLI coverage analysis.
     ProductionRow {
-        commands: &[CommandKind::TraceDependency],
+        commands: &[
+            CommandKind::TraceDependency,
+            CommandKind::TracePath,
+            CommandKind::TraceError,
+            CommandKind::TraceChain,
+            CommandKind::CoverageAnalyze,
+            CommandKind::Mutation,
+        ],
         cli: true,
         mcp: true,
     },
-    // `crates/cli/src/dispatch_baselines.rs:62`.
     ProductionRow {
-        commands: &[CommandKind::BaselinesPrune],
+        commands: &[
+            CommandKind::BaselinesPrune,
+            CommandKind::CoverageUpload,
+            CommandKind::RulePack,
+            CommandKind::PluginCheck,
+        ],
         cli: true,
         mcp: false,
     },
-    // Config only: `crates/cli/src/trace_path.rs`, `docs/environment-variables.md:69`.
-    // MCP: `trace_import_path` and `trace_error` take the parameter only.
-    ProductionRow {
-        commands: &[CommandKind::TracePath, CommandKind::TraceError],
-        cli: false,
-        mcp: false,
-    },
-    // The export and file traces. The CLI runs them as `fallow dead-code
-    // --trace` and `--trace-file`, a dead-code command. The MCP tools
-    // `trace_export` and `trace_file` read the variables on both routes.
-    ProductionRow {
-        commands: &[CommandKind::TraceChain],
-        cli: false,
-        mcp: true,
-    },
-    // Config only, a production flag is an error: `crates/cli/src/lib.rs:216`
-    // (security), `crates/cli/src/lib.rs:980` with `crates/api/src/doctor.rs:90`
-    // (doctor).
+    // Security and doctor read the production setting from the config.
+    // The CLI rejects the production flag for both commands.
     ProductionRow {
         commands: &[CommandKind::Security, CommandKind::Doctor],
         cli: false,
@@ -94,23 +90,10 @@ const PRODUCTION_ROWS: [ProductionRow; 9] = [
         cli: true,
         mcp: false,
     },
-    // Config only or a local flag: `crates/cli/src/coverage/analyze.rs:502`,
-    // `crates/cli/src/coverage/upload_common.rs:362`,
-    // `crates/cli/src/guard.rs:28`, `crates/cli/src/rule_pack/list.rs:11`,
-    // `crates/api/src/runtime/mutation.rs:233`,
-    // `crates/api/src/runtime/similar_code.rs:1562`,
-    // `crates/cli/src/plugin_check.rs:74`,
-    // `crates/mcp/src/tools/decision_surface.rs:36`. The editor uses the
-    // `fallow.production` setting.
     ProductionRow {
         commands: &[
-            CommandKind::CoverageAnalyze,
-            CommandKind::CoverageUpload,
             CommandKind::Guard,
-            CommandKind::RulePack,
-            CommandKind::Mutation,
             CommandKind::SimilarCode,
-            CommandKind::PluginCheck,
             CommandKind::DecisionSurface,
             CommandKind::Editor,
         ],
@@ -125,7 +108,8 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         EnvVar::Production
         | EnvVar::ProductionDeadCode
         | EnvVar::ProductionHealth
-        | EnvVar::ProductionDupes => production_applies(surface, command),
+        | EnvVar::RemovedProductionDuplication
+        | EnvVar::ProductionDuplication => production_applies(surface, command),
         // Every host applies them after resolution:
         // `crates/engine/src/project_config/mod.rs`, `apply_env_overrides_from`.
         // Each config load passes the timeout of the snapshot to the fetcher
@@ -149,18 +133,10 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         // (`resolve_typed_coverage_inputs` in
         // `crates/mcp/src/tools/api_runtime.rs`).
         EnvVar::Coverage | EnvVar::CoverageRoot => coverage_applies(surface, command),
-        // Only the audit base of `crates/api/src/audit_run/base_ref.rs:64`
-        // reads it.
+        // Only the audit base resolver in `programmatic::audit_base` reads it.
         EnvVar::AuditBase => command == CommandKind::Audit,
-        // `crates/api/src/runtime/type_aware_config.rs:24`: every surface
-        // except the language server.
-        EnvVar::TypeAware => surface != Surface::Lsp,
-        // `crates/cli/src/check/mod.rs:906`, `crates/cli/src/health/mod.rs:541`.
-        EnvVar::TypeAwareProjects => surface == Surface::Cli,
-        // `crates/cli/src/check/mod.rs:914`, `crates/cli/src/health/mod.rs:553`,
-        // and the doctor of the API (`crates/api/src/doctor.rs:713`).
-        EnvVar::TypeAwareRequire => {
-            surface == Surface::Cli || (surface == Surface::Api && command == CommandKind::Doctor)
+        EnvVar::TypeAware | EnvVar::TypeAwareProjects | EnvVar::TypeAwareRequire => {
+            surface != Surface::Lsp
         }
     }
 }

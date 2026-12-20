@@ -1,12 +1,14 @@
 //! The language server row of the run parity matrix. The translator is the
 //! path of the server: [`parse_initialization_options`] on the
 //! `initializationOptions` of a case, then [`run_inputs`] for the case root,
-//! then [`fallow_api::run::resolve_run`].
+//! then [`fallow_engine::programmatic::run::resolve_run`].
 
 use std::path::Path;
 
-use fallow_api::run::parity::{Case, RowFailure, RowResult, assert_rows, load_cases};
 use fallow_config::EnvSnapshot;
+use fallow_engine::programmatic::run::parity::{
+    Case, RowFailure, RowResult, assert_rows, load_cases,
+};
 
 use super::run_inputs;
 use crate::initialization::{LspInitializationOptions, parse_initialization_options};
@@ -33,7 +35,7 @@ fn translate_with(
     change(&mut parsed);
     let workspace_root = workspace_root(root, &env);
     let inputs = run_inputs(&parsed, &workspace_root, env);
-    match fallow_api::run::resolve_run(&inputs) {
+    match fallow_engine::programmatic::run::resolve_run(&inputs) {
         Ok(run) => RowResult::Run(Box::new(run)),
         Err(err) => RowResult::Failed(err.message()),
     }

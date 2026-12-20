@@ -11,7 +11,7 @@
 //! Findings are CANDIDATES for downstream agent verification, NOT verified
 //! vulnerabilities.
 
-use fallow_config::{SecurityCategories, SecurityConfig, Severity};
+use fallow_config::Severity;
 use fallow_core::results::{AnalysisResults, SecurityFinding};
 
 use super::common::{create_config_with_rules, fixture_path};
@@ -23,16 +23,9 @@ const FIXTURE: &str = "security-secret-to-network";
 fn analyze_included() -> AnalysisResults {
     let root = fixture_path(FIXTURE);
     let mut config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
-    config.security = SecurityConfig {
-        categories: Some(SecurityCategories {
-            include: Some(vec!["secret-to-network".to_string()]),
-            exclude: None,
-        }),
-        request_receivers: Vec::new(),
-        candidates: None,
-    };
+    config.rules.security.secret_to_network = Some(Severity::Warn);
     crate::run(&config).expect("analysis should succeed")
 }
 
@@ -41,7 +34,7 @@ fn analyze_included() -> AnalysisResults {
 fn analyze_without_include() -> AnalysisResults {
     let root = fixture_path(FIXTURE);
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
     });
     crate::run(&config).expect("analysis should succeed")
 }

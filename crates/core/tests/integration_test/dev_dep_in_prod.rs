@@ -200,7 +200,9 @@ fn css_plugin_directive_dev_dependencies_are_build_time() {
     let index_source = write_css_plugin_dev_dep_fixture(root);
 
     let mut config = create_config(root.to_path_buf());
-    config.no_cache = false;
+    config.runtime = config
+        .runtime
+        .with_value(fallow_config::ResolvedConfigFlags::NO_CACHE, false);
 
     for pass in ["cold", "warm", "resolver-cache-hit"] {
         if pass == "resolver-cache-hit" {
@@ -1239,7 +1241,9 @@ fn warm_cache_tracks_index_html_and_dockerfile_changes() {
 
     let run_with_cache = |no_cache: bool| -> Vec<String> {
         let mut config = create_config(root.clone());
-        config.no_cache = no_cache;
+        config.runtime = config
+            .runtime
+            .with_value(fallow_config::ResolvedConfigFlags::NO_CACHE, no_cache);
         crate::run(&config)
             .expect("analysis should succeed")
             .dev_dependencies_in_production

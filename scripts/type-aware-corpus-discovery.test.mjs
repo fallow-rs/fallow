@@ -63,6 +63,16 @@ const metadata = (confirmed, promoted) => ({
     ...(promoted ? [decision("unused", "confirmed-no-static-references")] : []),
   ],
 });
+const report = (members, typeAware) => ({
+  kind: "dead-code",
+  protocol_version: 1,
+  summary: {
+    total_findings: members.length,
+    by_rule: members.length > 0 ? { "unused-class-member": members.length } : {},
+  },
+  findings: members.map((member) => ({ rule: "unused-class-member", details: source(member) })),
+  ...(typeAware && { _meta: { type_aware: typeAware } }),
+});
 const run = (binary, args, cwd, env = process.env) =>
   spawnSync(binary, args, { cwd, encoding: "utf8", env, timeout: 30_000 });
 const requireSuccess = (result) =>
@@ -80,6 +90,7 @@ const sandbox = (t) => {
     "scripts/type-aware-corpus.mjs",
     "scripts/type-aware-corpus",
     "scripts/cargo-target.mjs",
+    "scripts/lib/fallow-report.mjs",
     "tools/type-aware-sidecar/src/generated-protocol.mjs",
     "benchmarks/type-aware-corpus-dependencies",
   ]) {
@@ -148,23 +159,14 @@ const sandbox = (t) => {
   return { root, binary, sidecar, manifestPath, stageHome, homeBase, env };
 };
 
-const discover = (context, project, name, confirmed, promoted) => {
+const discoverPayload = (context, project, name, payload) => {
   const { root, binary, sidecar, manifestPath } = context;
   const out = resolve(root, name);
   context.stageHome(out);
   const shared = ["--manifest", manifestPath, "--out-dir", out, "--project", project];
   const script = resolve(root, "scripts/type-aware-corpus.mjs");
   requireSuccess(run(process.execPath, [script, "prepare", ...shared], root, context.env));
-  writeFileSync(
-    resolve(root, "payload.json"),
-    JSON.stringify({
-      baseline: { unused_class_members: confirmed ? [source("used")] : [] },
-      refined: {
-        unused_class_members: promoted ? [source("unused")] : [],
-        _meta: { type_aware: metadata(confirmed, promoted) },
-      },
-    }),
-  );
+  writeFileSync(resolve(root, "payload.json"), JSON.stringify(payload));
   const result = run(
     process.execPath,
     [script, "discover", ...shared, "--fallow-bin", binary, "--sidecar-bin", sidecar],
@@ -173,6 +175,12 @@ const discover = (context, project, name, confirmed, promoted) => {
   );
   return { result, artifact: resolve(out, "discovery.json") };
 };
+
+const discover = (context, project, name, confirmed, promoted) =>
+  discoverPayload(context, project, name, {
+    baseline: report(confirmed ? ["used"] : []),
+    refined: report(promoted ? ["unused"] : [], metadata(confirmed, promoted)),
+  });
 
 test(
   "prepared fixtures do not resolve packages from the repository node_modules",
@@ -242,6 +250,37 @@ test(
   },
 );
 
+test(
+  "discovery rejects a report that does not have the v4 shape",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const context = sandbox(t);
+    const v4 = report([]);
+    for (const [name, baseline, refined, message] of [
+      ["v3", { kind: "dead-code", unused_class_members: [] }, v4, /protocol_version/],
+      [
+        "rule",
+        {
+          ...v4,
+          summary: { total_findings: 1, by_rule: { "unused-file": 1 } },
+          findings: [{ rule: "unused-file", details: {} }],
+        },
+        v4,
+        /unused-file finding, expected only unused-class-member/,
+      ],
+      ["metadata", v4, v4, /no _meta\.type_aware section/],
+    ]) {
+      const { result, artifact } = discoverPayload(context, "vue-core", name, {
+        baseline,
+        refined,
+      });
+      assert.notEqual(result.status, 0, name);
+      assert.match(result.stderr, message);
+      assert.equal(existsSync(artifact), false);
+    }
+  },
+);
+
 const measure = (context, project, name) => {
   const { root, binary, sidecar, manifestPath } = context;
   context.stageHome(resolve(root, name));
@@ -283,11 +322,8 @@ test(
     writeFileSync(
       resolve(context.root, "payload.json"),
       JSON.stringify({
-        baseline: { unused_class_members: [] },
-        refined: {
-          unused_class_members: [source("unused")],
-          _meta: { type_aware: metadata(false, true) },
-        },
+        baseline: report([]),
+        refined: report(["unused"], metadata(false, true)),
       }),
     );
     const promoted = measure(context, "vue-core", "late-promotion");

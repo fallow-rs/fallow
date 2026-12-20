@@ -12,7 +12,7 @@ fn watched_file_globs_cover_every_discovered_source_extension() {
             fallow_config::extglob::ExtglobMatcher::new(glob, &[]).expect("valid watcher glob")
         })
         .collect();
-    for extension in fallow_api::SOURCE_EXTENSIONS {
+    for extension in fallow_engine::discover::SOURCE_EXTENSIONS {
         let path = format!("src/example.{extension}");
         assert!(
             patterns.iter().any(|glob| glob.is_match(Path::new(&path))),

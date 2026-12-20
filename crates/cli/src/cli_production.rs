@@ -1,14 +1,16 @@
+use fallow_config::ResolvedConfigFlags;
+use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::process::ExitCode;
 
 use fallow_config::{
     AnalysisSelection, CommandKind, OutputFormat, PlannedAnalysis, ResolvedConfig, RunPlan,
 };
+use fallow_engine::programmatic::AnalysisSession;
 use fallow_engine::project_config::ConfigLoadError;
 pub use fallow_engine::project_config::ProductionModes;
 use fallow_engine::resolved_run::{
     AnalysisSlot, EmptyCause, ResolveError, ResolvedRun, Runnable, SessionAdjustments,
 };
-use fallow_engine::session::AnalysisSession;
 
 impl crate::DispatchContext<'_> {
     /// Resolve the run of the command line once, and apply the side effects
@@ -63,7 +65,10 @@ impl crate::DispatchContext<'_> {
                         self.output,
                         self.quiet,
                     );
-                    self.note_inert_production(run);
+                    crate::runtime_support::warn_ignored_plugins(run.notices());
+                    if self.cli.explain {
+                        crate::runtime_support::explain_config_paths(run.config());
+                    }
                 }
                 Ok(run)
             }
@@ -112,45 +117,9 @@ impl crate::DispatchContext<'_> {
         crate::dispatch::resolve_coverage_inputs(coverage, coverage_root, self.output, health)
     }
 
-    /// `--production` on a trace of a path, a re-export chain or an error
-    /// has no effect: these commands read the production mode from the
-    /// config only.
-    fn note_inert_production(&self, run: &ResolvedRun) {
-        let command = match run.command() {
-            CommandKind::TracePath => "trace --path",
-            CommandKind::TraceChain => "trace",
-            CommandKind::TraceError => "trace error",
-            _ => return,
-        };
-        crate::cli_startup::warn_production_env(self.run_inputs, run, self.quiet, command);
-        if self.cli.production {
-            crate::report::notices::record_inert_flag(
-                run,
-                "--production",
-                PlannedAnalysis::DeadCode,
-                crate::report::notices::InertReason::NotReadByCommand,
-                self.output,
-                self.quiet,
-            );
-        }
-    }
-
     fn emit_resolve_error(&self, err: &ResolveError) -> ExitCode {
         let message = match err {
             ResolveError::NothingSelected { command, cause } => {
-                if *command == CommandKind::Combined
-                    && *cause == EmptyCause::Config
-                    && self.cli.dupes_baseline.is_some()
-                {
-                    crate::report::notices::print_inert_flag(
-                        self.root,
-                        "--dupes-baseline",
-                        PlannedAnalysis::Duplication,
-                        crate::report::notices::InertReason::OffByConfig("duplicates.enabled"),
-                        self.output,
-                        self.quiet,
-                    );
-                }
                 nothing_selected_message(*command, *cause)
                     .map_or_else(|| err.message(), str::to_owned)
             }
@@ -262,6 +231,14 @@ impl<'a> DeadCodeRun<'a> {
         Self(DeadCodeRunSource::Resolved(run))
     }
 
+    /// Resolve the command again when a fix has changed a config file.
+    pub(crate) fn reload(self) -> Result<ResolvedRun, ExitCode> {
+        match self.0 {
+            DeadCodeRunSource::Pending { dispatch, .. } => dispatch.resolve_run(),
+            DeadCodeRunSource::Resolved(_) => unreachable!("benchmark runs only preview fixes"),
+        }
+    }
+
     /// The dead-code analysis of the run, after the side effects of the
     /// config load. An error prints on the error channel of the output
     /// format and gives exit code 2.
@@ -332,7 +309,7 @@ pub fn crate_dir() -> std::path::PathBuf {
 /// of a single-analysis command, else dead code.
 const fn benchmark_analysis(command: CommandKind) -> PlannedAnalysis {
     match command {
-        CommandKind::Dupes => PlannedAnalysis::Duplication,
+        CommandKind::Duplication => PlannedAnalysis::Duplication,
         CommandKind::Health => PlannedAnalysis::Health,
         _ => PlannedAnalysis::DeadCode,
     }
@@ -412,10 +389,14 @@ impl SessionOptions for &ResolvedConfig {
         Ok(run.open_session_adjusted(SessionAdjustments {
             rules: Some(self.rules.clone()),
             type_aware: Some(self.type_aware.clone()),
-            show_cascade: self.show_cascade,
-            quiet: self.quiet,
-            feature_flags_requested: self.feature_flags_requested,
-            human_output: matches!(self.output, OutputFormat::Human),
+            flags: fallow_types::flag_set!(SessionAdjustmentsFlags {
+                SHOW_CASCADE: self.show_cascade(),
+                QUIET: self.quiet(),
+                FEATURE_FLAGS_REQUESTED: self
+                    .runtime
+                    .contains(ResolvedConfigFlags::FEATURE_FLAGS_REQUESTED),
+                HUMAN_OUTPUT: matches!(self.output, OutputFormat::Human),
+            }),
             ..Default::default()
         }))
     }
@@ -459,13 +440,13 @@ pub fn run_plan(run: &ResolvedRun) -> RunPlan {
 const fn nothing_selected_message(command: CommandKind, cause: EmptyCause) -> Option<&'static str> {
     match (command, cause) {
         (CommandKind::Combined, EmptyCause::Request) => Some(
-            "--skip leaves no analysis to run: pass at most two of dead-code, dupes and health",
+            "--skip-analyses leaves no analysis to run: keep at least one of dead-code, architecture, duplication and health",
         ),
         (CommandKind::Combined, EmptyCause::Config) => Some(
-            "--skip leaves no analysis to run: duplicates.enabled is false in the config, so dupes does not run. Keep dead-code or health, or pass --only dupes",
+            "--skip-analyses leaves no analysis to run: duplication.enabled is false in the config, so duplication does not run. Keep dead-code, architecture or health, or pass --only-analyses duplication",
         ),
         (CommandKind::Audit, _) => Some(
-            "this audit selects no sub-analysis: --skip, the audit.deadCode, audit.health and audit.dupes config keys, and duplicates.enabled leave nothing to run",
+            "this audit selects no sub-analysis: --skip-analyses, the audit.deadCode, audit.health and audit.duplication config keys, and duplication.enabled leave nothing to run",
         ),
         _ => None,
     }

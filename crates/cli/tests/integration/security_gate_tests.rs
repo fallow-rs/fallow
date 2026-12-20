@@ -1,5 +1,5 @@
 //! End-to-end exit-code contract for the `fallow security --gate new` regression
-//! gate (issue #886): a new security-sink candidate on a changed LINE exits 8; a
+//! gate (issue #886): a new security-sinks candidate on a changed LINE exits 8; a
 //! diff that touches the file but not the sink line exits 0; a gate with no diff
 //! source hard-errors (exit 2), never a green gate.
 
@@ -44,6 +44,11 @@ fn run_security_gate(
             .unwrap();
     }
     let out = child.wait_with_output().unwrap();
+    let code = crate::common::exit_code(&out);
+    if matches!(code, 0 | 8) {
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["exit_code"], code);
+    }
     (
         crate::common::exit_code(&out),
         String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -130,9 +135,20 @@ const NON_SINK_DIFF: &str = "diff --git a/src/component.tsx b/src/component.tsx\
 +// a fresh comment line\n";
 
 #[test]
-fn gate_exits_8_when_diff_adds_a_new_sink() {
+fn gate_requires_a_choice_when_the_default_would_hide_a_failure() {
     let root = fixture_path("security-dangerous-html");
     let (code, stdout) = run_security_gate_new(&root, &["--diff-stdin"], Some(SINK_DIFF));
+    assert_eq!(code, 2, "{stdout}");
+    assert!(parse_gate(&stdout).to_string().contains("--candidates"));
+    let (code, stdout) = run_security_gate_new(&root, &["--diff-stdin"], Some(NON_SINK_DIFF));
+    assert_eq!(code, 0, "{stdout}");
+}
+
+#[test]
+fn gate_exits_8_when_diff_adds_a_new_sink() {
+    let root = fixture_path("security-dangerous-html");
+    let (code, stdout) =
+        run_security_gate_new(&root, &["--candidates", "--diff-stdin"], Some(SINK_DIFF));
     assert_eq!(
         code, 8,
         "a new sink in changed lines must exit 8; stdout: {stdout}"
@@ -145,7 +161,11 @@ fn gate_exits_8_when_diff_adds_a_new_sink() {
 #[test]
 fn gate_exits_0_when_diff_touches_file_but_not_sink_line() {
     let root = fixture_path("security-dangerous-html");
-    let (code, stdout) = run_security_gate_new(&root, &["--diff-stdin"], Some(NON_SINK_DIFF));
+    let (code, stdout) = run_security_gate_new(
+        &root,
+        &["--candidates", "--diff-stdin"],
+        Some(NON_SINK_DIFF),
+    );
     assert_eq!(
         code, 0,
         "a pre-existing sink in a touched file (anchor not added) must exit 0; stdout: {stdout}"
@@ -166,19 +186,19 @@ fn gate_exits_2_without_a_diff_source() {
 }
 
 #[test]
-fn gate_supersedes_fail_on_issues_when_no_new_sink() {
-    // `--fail-on-issues` alone would exit 1 (the fixture has pre-existing
+fn gate_supersedes_fail_on_findings_when_no_new_sink() {
+    // `--fail-on-findings` alone would exit 1 (the fixture has pre-existing
     // candidates). In gate mode the gate is authoritative: no NEW sink in the
     // changed lines exits 0, NOT 1 (the gate must not re-gate the backlog).
     let root = fixture_path("security-dangerous-html");
     let (code, stdout) = run_security_gate_new(
         &root,
-        &["--diff-stdin", "--fail-on-issues"],
+        &["--candidates", "--diff-stdin", "--fail-on-findings"],
         Some(NON_SINK_DIFF),
     );
     assert_eq!(
         code, 0,
-        "gate must supersede --fail-on-issues when no new sink; stdout: {stdout}"
+        "gate must supersede --fail-on-findings when no new sink; stdout: {stdout}"
     );
 }
 
@@ -188,7 +208,7 @@ fn newly_reachable_gate_exits_8_when_existing_sink_becomes_entry_reachable() {
     let (code, stdout) = run_security_gate(
         repo.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(
@@ -206,7 +226,7 @@ fn newly_reachable_gate_exits_0_when_sink_was_already_reachable_in_base() {
     let (code, stdout) = run_security_gate(
         repo.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(
@@ -223,7 +243,7 @@ fn newly_reachable_gate_exits_0_when_sink_remains_unreachable_in_head() {
     let (code, stdout) = run_security_gate(
         repo.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(
@@ -269,7 +289,7 @@ fn newly_reachable_gate_reads_the_base_config_on_the_base_side() {
     let (code, stdout) = run_security_gate(
         dir.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(code, 8, "stdout: {stdout}");
@@ -296,7 +316,7 @@ fn newly_reachable_gate_reads_the_head_config_when_the_base_config_does_not_load
     let (code, stdout) = run_security_gate(
         dir.path(),
         "newly-reachable",
-        &["--changed-since", "HEAD~1", "--no-cache"],
+        &["--candidates", "--changed-since", "HEAD~1", "--no-cache"],
         None,
     );
     assert_eq!(code, 0, "stdout: {stdout}");
@@ -341,6 +361,29 @@ fn newly_reachable_gate_drops_a_cached_base_when_an_installed_preset_changes() {
         r#"{"compilerOptions": {"jsx": "react-jsx", "paths": {"@app/*": ["${configDir}/src/*"]}}}"#,
     );
     let (code, stdout) = gate();
+
+    assert_eq!(code, 0, "reachable on both sides; stdout: {stdout}");
+}
+
+/// An override can turn on a rule that is off for the project. The base of a
+/// run that skips this rule has no finding for it, so a later run that selects
+/// the rule must not use that base.
+#[test]
+fn newly_reachable_gate_does_not_share_a_cached_base_between_rule_selections() {
+    let repo = newly_reachable_repo(true, true);
+    let root = repo.path();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules": {"dangerous-html": "off"}, "overrides": [{"files": ["src/component.tsx"], "rules": {"dangerous-html": "warn"}}]}"#,
+    )
+    .expect("head config");
+    let gate = |args: &[&str]| {
+        let args = [&["--candidates", "--changed-since", "HEAD~1"], args].concat();
+        run_security_gate(root, "newly-reachable", &args, None)
+    };
+
+    gate(&["--skip-rules", "dangerous-html"]);
+    let (code, stdout) = gate(&[]);
 
     assert_eq!(code, 0, "reachable on both sides; stdout: {stdout}");
 }

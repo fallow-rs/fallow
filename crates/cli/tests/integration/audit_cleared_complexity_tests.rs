@@ -16,7 +16,7 @@ use std::path::Path;
 
 use tempfile::TempDir;
 
-use crate::common::{commit_all, git, parse_json, run_fallow_raw};
+use crate::common::{commit_all, git, parse_analysis, run_fallow_raw};
 
 const CONFIG: &str = r#"{"entry": ["src/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#;
 
@@ -174,9 +174,11 @@ fn audit_args<'a>(dir: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
         "--base",
         "main",
         "--no-css",
-        "--skip",
-        "dupes",
     ];
+    // The review brief runs every analysis and rejects a selector.
+    if !extra.contains(&"--brief") {
+        args.extend(["--skip-analyses", "duplication"]);
+    }
     args.extend_from_slice(extra);
     args
 }
@@ -191,7 +193,7 @@ fn audit_json(dir: &Path, extra: &[&str]) -> serde_json::Value {
         output.stdout,
         output.stderr
     );
-    parse_json(&output)
+    parse_analysis(&output)
 }
 
 /// The one cleared function of a run.
@@ -363,6 +365,6 @@ fn a_change_that_clears_no_finding_has_no_block() {
         tmp.path(),
         &["--no-cache", "--quiet", "--format", "json", "--gate", "all"],
     ));
-    let json = parse_json(&output);
+    let json = parse_analysis(&output);
     assert!(json.get("cleared_complexity").is_none(), "{json:#}");
 }

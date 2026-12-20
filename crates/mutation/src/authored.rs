@@ -66,6 +66,10 @@ pub struct Host {
 /// key, the region, the original text of the region and the replacement, so
 /// an edit with other text never reuses the cached result of an earlier one.
 pub fn authored_mutant_id(path: &str, key: &str, original: &str, edit: &AuthoredEdit) -> MutantId {
+    MutantId(format!("{:016x}", authored_hash(path, key, original, edit)))
+}
+
+pub fn authored_hash(path: &str, key: &str, original: &str, edit: &AuthoredEdit) -> u64 {
     let mut buffer =
         Vec::with_capacity(64 + path.len() + key.len() + original.len() + edit.replacement.len());
     for text in ["authored", path, key, original, edit.replacement.as_str()] {
@@ -74,7 +78,7 @@ pub fn authored_mutant_id(path: &str, key: &str, original: &str, edit: &Authored
     }
     buffer.extend_from_slice(&edit.region.0.to_le_bytes());
     buffer.extend_from_slice(&edit.region.1.to_le_bytes());
-    MutantId(format!("{:016x}", xxh3_64(&buffer)))
+    xxh3_64(&buffer)
 }
 
 /// Each node of `program` that a switch can wrap, outer nodes first.

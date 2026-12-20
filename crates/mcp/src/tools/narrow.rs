@@ -9,43 +9,19 @@
 /// not listed has no parameter that reduces its output, and its refusal
 /// omits `narrow`.
 const NARROW_PARAMS: &[(&str, &[&str])] = &[
-    ("analyze", &["issue_types", "file", "workspace"]),
-    ("audit", &["only", "skip", "workspace"]),
     (
-        "check_architecture",
-        &["changed_since", "file", "workspace"],
+        "analyze",
+        &["kind", "files", "workspace", "top", "changed_since"],
     ),
-    ("check_changed", &["workspace"]),
-    ("check_health", &["top", "changed_since", "workspace"]),
-    ("check_runtime_coverage", &["top", "workspace"]),
-    ("feature_flags", &["top", "workspace"]),
+    ("audit", &["workspace"]),
     (
-        "find_dupes",
-        &[
-            "top",
-            "changed_since",
-            "workspace",
-            "min_tokens",
-            "min_lines",
-        ],
+        "similar_code",
+        &["top", "changed_since", "files", "workspace", "min_lines"],
     ),
-    (
-        "find_similar_code",
-        &["top", "changed_since", "paths", "workspace", "min_lines"],
-    ),
-    ("get_blast_radius", &["top", "workspace"]),
-    ("get_cleanup_candidates", &["top", "workspace"]),
-    ("get_cloud_deployment_changes", &["limit"]),
-    ("get_cloud_runtime_context", &["top"]),
-    ("get_hot_paths", &["top", "workspace"]),
-    ("get_importance", &["top", "workspace"]),
-    ("impact_all", &["limit"]),
-    ("list_suppressions", &["changed_since", "file", "workspace"]),
-    (
-        "security_candidates",
-        &["changed_since", "paths", "workspace"],
-    ),
-    ("trace_dependency", &["limit"]),
+    ("coverage", &["top", "workspace", "limit"]),
+    ("project", &["changed_since", "files", "workspace"]),
+    ("security", &["changed_since", "files", "workspace"]),
+    ("trace", &["limit"]),
 ];
 
 /// The narrowing parameters of `tool`, or `None` when it has none.

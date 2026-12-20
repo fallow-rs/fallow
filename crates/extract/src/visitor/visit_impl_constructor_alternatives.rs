@@ -1,5 +1,7 @@
 //! Possible constructor origins follow shared value slots, independently of strict proofs.
 
+use crate::visitor::DirectBindingValueFlags;
+use crate::visitor::VisitorFlags;
 use std::sync::Arc;
 
 use oxc_ast::ast::IdentifierReference;
@@ -142,7 +144,9 @@ impl ModuleInfoExtractor {
         path: &str,
         reference: &IdentifierReference<'_>,
     ) {
-        if self.capture_factory_properties
+        if self
+            .flags
+            .contains(VisitorFlags::CAPTURE_FACTORY_PROPERTIES)
             && let Some((id, _)) = self.direct_binding_value(path)
             && let id = self.projection_view_id(id)
             && !self.is_projection_barrier(id)
@@ -154,9 +158,13 @@ impl ModuleInfoExtractor {
                         && proof.target_reference_span == reference.span
                 })
         {
-            self.direct_binding_values[id].factory_constructed = true;
+            self.direct_binding_values[id].flags = self.direct_binding_values[id]
+                .flags
+                .with(DirectBindingValueFlags::FACTORY_CONSTRUCTED);
         }
-        if !self.capture_subclass_provenance
+        if !self
+            .flags
+            .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
             || self.direct_binding_values.len() >= MAX_PROJECTION_VALUES
             || !self.charge_constructor_work(1)
         {
@@ -264,7 +272,10 @@ impl ModuleInfoExtractor {
         } else {
             view
         };
-        if !self.capture_subclass_provenance {
+        if !self
+            .flags
+            .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+        {
             return Some(view);
         }
         let input = self.direct_binding_values[view]
@@ -314,7 +325,10 @@ impl ModuleInfoExtractor {
     }
 
     pub(super) fn prepare_constructor_root_write(&mut self, path: &str, value: usize) {
-        if !self.capture_subclass_provenance || self.direct_object_binding_branch_scopes.is_empty()
+        if !self
+            .flags
+            .contains(VisitorFlags::CAPTURE_SUBCLASS_PROVENANCE)
+            || self.direct_object_binding_branch_scopes.is_empty()
         {
             return;
         }
@@ -432,7 +446,9 @@ impl ModuleInfoExtractor {
                 ConstructorWriteTarget::Property { parent, .. } => {
                     let view = self.projection_view_id(*parent);
                     if self.is_projection_barrier(view)
-                        || self.direct_binding_values[view].unknown_properties
+                        || self.direct_binding_values[view]
+                            .flags
+                            .contains(DirectBindingValueFlags::UNKNOWN_PROPERTIES)
                     {
                         continue;
                     }

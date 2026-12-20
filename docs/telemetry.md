@@ -62,9 +62,7 @@ Agents and wrappers can identify their integration with one normalized allowlist
 export FALLOW_AGENT_SOURCE=codex
 ```
 
-For Grok Build (formerly Cursor), set `FALLOW_AGENT_SOURCE` to `grok`, `grok_build`, `grok-build`, or `cursor`. All four values send `cursor`. Fallow also recognizes `CURSOR`, `CURSOR_AGENT`, `GROK_SESSION_ID`, `GROK_HOOK_EVENT`, and `GROK_WORKSPACE_ROOT`. Neither `GROK` nor `GROK_API_KEY` identifies the agent.
-
-Accepted values are `codex`, `claude_code`, `cursor`, `copilot`, `opencode`, `aider`, `roo`, `windsurf`, `gemini`, `cline`, `continue`, `zed`, `goose`, `other_known`, `unknown`, and `none`. Hyphen aliases such as `claude-code` and CLI aliases such as `gemini_cli` / `antigravity` (both map to `gemini`) are normalized. Unrecognized values are ignored rather than uploaded.
+Accepted values are `codex`, `claude_code`, `grok_build`, `copilot`, `opencode`, `aider`, `roo`, `windsurf`, `gemini`, `cline`, `continue`, `zed`, `goose`, `other_known`, `unknown`, and `none`. The values `grok`, `grok-build`, and `cursor` map to `grok_build`. Hyphen aliases such as `claude-code` and CLI aliases such as `gemini_cli` / `antigravity` (both map to `gemini`) are normalized. Unrecognized values are ignored rather than uploaded.
 
 ## What Is Collected
 
@@ -101,14 +99,15 @@ V2 events are workflow-level and coarse:
   "report_truncated": true,
   "truncation_reason": "comment_limit",
   "cache_state": "warm",
-  "mcp_tool": "code_execute",
+  "mcp_tool": "analyze",
+  "mcp_operation": "duplication",
   "has_parent_run": true,
   "run_role": "followup",
   "followup_kind": "audit"
 }
 ```
 
-`agent_source`, `failure_reason`, `run_scope`, `config_shape`, `output_destination`, `analysis_mode`, `audit_mode`, `file_count_bucket`, `function_count_bucket`, `avg_fan_out_bucket`, `findings_present`, `result_count_bucket`, `report_truncated`, `truncation_reason`, `cache_state`, and `mcp_tool` are optional. `agent_source` appears only on agent-driven runs. `failure_reason` appears only on failed workflow events and uses one of `validation`, `unsupported_format`, `config`, `analysis`, `diff`, `network`, `auth`, `gate`, `signal`, or `unknown`. `run_scope`, `config_shape`, `output_destination`, and `analysis_mode` appear on workflow events and use fixed coarse buckets only. `audit_mode` appears only on the `audit` workflow. The scale buckets appear only when a workflow already computed the relevant counts cheaply. `avg_fan_out_bucket` appears only when the workflow already retained a module graph and can derive the bucket from existing graph counts. `findings_present` and `result_count_bucket` are omitted by commands that run no analysis (and by older binaries). `report_truncated` appears on report, comment, and in-process MCP output paths that enforce a size limit, and `truncation_reason` appears only when truncation happened. `cache_state` appears on combined `code_quality_review` runs and is one of `cold`, `warm`, `partial`, or `unknown`; `unknown` covers disabled cache or missing cache signal. `mcp_tool` appears only when a run came through the MCP server. `has_parent_run`, `run_role`, and `followup_kind` are always safe, allowlisted values and never include the raw parent-run token. All are omitted otherwise.
+`agent_source`, `failure_reason`, `run_scope`, `config_shape`, `output_destination`, `analysis_mode`, `audit_mode`, `file_count_bucket`, `function_count_bucket`, `avg_fan_out_bucket`, `findings_present`, `result_count_bucket`, `report_truncated`, `truncation_reason`, `cache_state`, `mcp_tool`, and `mcp_operation` are optional. `agent_source` appears only on agent-driven runs. `failure_reason` appears only on failed workflow events and uses one of `validation`, `unsupported_format`, `config`, `analysis`, `diff`, `network`, `auth`, `gate`, `signal`, or `unknown`. `run_scope`, `config_shape`, `output_destination`, and `analysis_mode` appear on workflow events and use fixed coarse buckets only. `audit_mode` appears only on the `audit` workflow. The scale buckets appear only when a workflow already computed the relevant counts cheaply. `avg_fan_out_bucket` appears only when the workflow already retained a module graph and can derive the bucket from existing graph counts. `findings_present` and `result_count_bucket` are omitted by commands that run no analysis (and by older binaries). `report_truncated` appears on report, comment, and in-process MCP output paths that enforce a size limit, and `truncation_reason` appears only when truncation happened. `cache_state` appears on combined `code_quality_review` runs and is one of `cold`, `warm`, `partial`, or `unknown`; `unknown` covers disabled cache or missing cache signal. `mcp_tool` appears only when a run came through the MCP server. `has_parent_run`, `run_role`, and `followup_kind` are always safe, allowlisted values and never include the raw parent-run token. All are omitted otherwise.
 
 Field purposes:
 
@@ -126,29 +125,32 @@ Field purposes:
 | `config_shape` | Classify configuration as `default`, `custom_config`, `custom_rules`, `plugins_enabled`, or `unknown` without uploading config paths, rule names, plugin names, or values. |
 | `output_destination` | Classify the report sink as `stdout`, `file`, `ci_comment`, or `unknown` without uploading destination paths, URLs, or integration identifiers. |
 | `analysis_mode` | Classify analysis as `static`, `runtime_coverage`, `production_coverage`, `security`, `similar_code`, `fix`, or `unknown` without uploading raw command lines, model inputs, or artifact paths. |
-| `audit_mode` | Tell the entry points of the `audit` workflow apart. The value is `gate` (`fallow audit`), `brief` (`fallow audit --brief` or `fallow review`), `walkthrough_guide` (`--walkthrough-guide`), `walkthrough` (`--walkthrough`), `walkthrough_validate` (`--walkthrough-file`), or `decision_surface` (`fallow decision-surface`). The value comes from the parsed command. It never holds a path, a flag value, or a command line. |
+| `audit_mode` | Tell the entry points of the `audit` workflow apart. The value is `gate` (`fallow audit`), `brief` (`fallow audit --brief`), `walkthrough_guide` (`--walkthrough-guide`), `walkthrough` (`--walkthrough`), `walkthrough_validate` (`--walkthrough-file`), or `decision_surface` (`fallow audit --decisions`). The value comes from the parsed command. It never holds a path, a flag value, or a command line. |
 | `file_count_bucket` | Segment slow runs by coarse analyzed-file scale (`0-99`, `100-499`, `500-1999`, `2000+`, or `unknown`) without uploading exact counts. Combined and audit workflows keep the largest bucket reported by their sub-analyses. |
 | `function_count_bucket` | Segment slow runs by coarse analyzed-function scale (`0-999`, `1000-9999`, `10000+`, or `unknown`) without uploading exact counts. The field is omitted when no cheap function count is available. |
 | `avg_fan_out_bucket` | Segment slow runs by coarse average fan-out (`0`, `<1`, `1-2`, `3+`, or `unknown`) when a workflow already retained a module graph. The bucket is derived from existing module and edge counts only, with no dependency traversal, graph diameter, depth, or coupling analysis added for telemetry. |
-| `findings_present` | Whether the analysis surfaced any findings, decoupled from the exit-code gate (so informational analyses like default-config `dupes`, which never exit non-zero, are still measurable). On the combined and audit workflows it is an OR across the sub-analyses; per-analysis find-rate is answerable on the standalone `dead_code`, `architecture`, `dupes`, `health`, and `security` workflows. |
+| `findings_present` | Whether the analysis surfaced any findings, decoupled from the exit-code gate (so informational analyses like default-config `duplication`, which never exit non-zero, are still measurable). On the combined and audit workflows it is an OR across the sub-analyses; per-analysis find-rate is answerable on the standalone `dead_code`, `architecture`, `duplication`, `health`, and `security` workflows. |
 | `result_count_bucket` | Coarse result volume, one of `0`, `1-9`, `10-99`, `100+`, or `unknown`. Exact counts, paths, finding names, rule ids, and snippets are never uploaded. |
-| `report_truncated` / `truncation_reason` | Whether a report, comment, or in-process MCP output path hit a size limit and why. Reasons are `comment_limit`, `max_items`, `size_limit`, or `unknown`. |
+| `report_truncated` / `truncation_reason` | Whether a report, comment, or MCP output path hit a size limit and why. Reasons are `comment_limit`, `max_items`, `size_limit`, or `unknown`. |
 | `cache_state` | Segment combined code-quality review durations into cold, warm, partial, or unknown cache states without uploading cache paths, cache directories, raw counts, or exact timings. |
+| `mcp_operation` | Identify a known kind for this MCP tool. |
 | `mcp_tool` | Attribute MCP usage to a specific tool, from a fixed allowlist of tool names. |
 | `has_parent_run` | Segment explicit follow-up runs without exposing the parent-run token. |
 | `run_role` | Separate root runs, follow-up runs, and unknown parent-run state using the allowlist `root`, `followup`, `unknown`. |
-| `followup_kind` | Classify follow-up runs with the allowlist `audit`, `security`, `health`, `check`, `dupes`, `fix`, `explain`, `unknown`. |
+| `followup_kind` | Classify follow-up runs with the allowlist `audit`, `security`, `health`, `check`, `duplication`, `fix`, `explain`, `unknown`. |
 
 ## Integration surfaces
 
-The MCP server runs most analysis tools in its own process through `fallow-api`, and runs the CLI for the other tools. The events of a tool call have `integration_surface: mcp` and the tool name in `mcp_tool`:
+MCP events use `integration_surface: mcp`. The `mcp_tool` field names the tool.
+The `mcp_operation` field gives the registered kind, if present.
 
-- A call that runs the CLI gets one event from each CLI run. Most of these calls run the CLI once. `fix_apply` runs it for the preview and for the apply, so it gives more than one event. The server tags each CLI process with the `FALLOW_INTEGRATION_SURFACE` and `FALLOW_MCP_TOOL` environment variables.
-- A call that runs only in the server process gets one event from the hidden `fallow telemetry record` command. The server runs that command after it answers the call, with the same two tags. A call that runs as an MCP task gets its event when the task settles, and root-scope refusals record an event with `failure_reason: validation`. The command applies the same consent rules as every other run and builds the event in the CLI. The event has the workflow of the tool, the duration bucket, and the outcome `success` or `failed`. Failed in-process calls map structured error codes, exit codes, and MCP invalid-parameter errors to the allowlisted `failure_reason` without reading error prose. Successful in-process calls set `report_truncated: false`; typed-route over-limit refusals (`FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`) and Code Mode `max_output_bytes` refusals set `report_truncated: true` and `truncation_reason: size_limit`. Over-limit refusals on the CLI fallback route happen after the child CLI process already emitted its event and are not re-recorded. For `analyze`, `check_changed`, `check_architecture`, `find_dupes`, `check_health` and `audit`, the event also has `findings_present` and `result_count_bucket`. The server reads one count from the result, the same count that the matching CLI command notes, and passes only that number to the command. When the server knows that telemetry is off, it does not read the result. A `check_health` result whose only findings are coverage gaps has no count, because the CLI does not know that count either. The `audit` tool has no brief option, so its event has `audit_mode: gate`. The `decision_surface` tool event has `audit_mode: decision_surface`. In-process events have no scale fields.
+- For every completed MCP tool call (in-process, signed extension, or `code_execute` snippet), the server runs `fallow telemetry record` through the signed Connect extension after the response. A task gets its event when it ends. Validation refusals, root-scope refusals, and retired v3 tool names (mapped to their static v4 replacement) record a failed event with `failure_reason: validation`. Signed extensions (`fallow-coverage` and `fallow-connect feedback`) do not emit separate workflow events. The command applies the same consent rules as CLI runs.
+- The event gives the workflow, duration bucket and outcome. Failed calls map structured error codes, exit codes, and MCP invalid-parameter errors to the allowlisted `failure_reason` without reading error prose. Successful calls set `report_truncated: false`; over-limit refusals (`FALLOW_MCP_SUBPROCESS_OUTPUT_LIMIT`) and Code Mode `max_output_bytes` caps (including a host `output_limit` refusal caught by a snippet) set `report_truncated: true` and `truncation_reason: size_limit`. For dead code, architecture, duplication, health and audit reports, the server reads a count from the report. The recorder converts the count to `findings_present` and `result_count_bucket`. A health report with only coverage gaps has no count.
+- For `audit`, the kinds `report`, `brief` and `decision-surface` set `audit_mode` to `gate`, `brief` and `decision_surface`, respectively. Server-recorded MCP events have no scale fields.
 
 All this work happens after the answer, so telemetry never delays a tool call. The server runs `fallow telemetry record` only while `fallow telemetry status` reports `on` or `inspect`. It reads that state at most once every ten minutes. When `DO_NOT_TRACK` or `FALLOW_TELEMETRY_DISABLED` holds an opt-out value, it reads nothing and runs nothing. With telemetry off, the server starts no `record` process.
 
-Code Mode snippets record one `mcp_tool: code_execute` event (`workflow: unknown`) for the snippet outcome and truncation state. Any CLI host call that a snippet spawns also records its own event with its analysis workflow and `mcp_tool: code_execute`, not free-form code text or nested helper names. In-process host calls inside a snippet emit no separate events. `FALLOW_MCP_TOOL` is validated CLI-side against a fixed allowlist of tool names; any other value is dropped.
+Code Mode snippets record one `mcp_tool: code_execute` event (`workflow: unknown`) for the snippet outcome and truncation state, without recording code text or nested helper names. Host calls inside a snippet (in-process or signed extension) emit no separate events. `FALLOW_MCP_TOOL` is validated against a fixed allowlist of tool names; any other value is dropped.
 
 The LSP server, VS Code extension, N-API bindings, and programmatic embedding run analysis in-process rather than by spawning the CLI, so they emit no telemetry today. Their `integration_surface` values are reserved for when they emit directly.
 
@@ -172,7 +174,7 @@ When telemetry is enabled and a run is classified as agent-driven, Fallow may em
 none
 codex
 claude_code
-cursor
+grok_build
 copilot
 opencode
 aider

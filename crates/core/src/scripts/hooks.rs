@@ -88,7 +88,7 @@ const PROJECT_DIR_PREFIXES: &[&str] = &[
     "${PWD}/",
 ];
 
-/// The agent gate that `fallow agent install` and `fallow setup-hooks` write,
+/// The agent gate that `fallow setup agent install` and `fallow setup hooks install --target agent` write,
 /// relative to the harness directory.
 const GENERATED_GATE: &str = "hooks/fallow-gate.sh";
 
@@ -146,7 +146,7 @@ pub fn analyze_hook_scripts(
     context: &HookContext<'_>,
     plugin_result: &mut crate::plugins::AggregatedPluginResult,
 ) {
-    if config.production {
+    if config.production() {
         return;
     }
     let roots: Vec<&Path> = std::iter::once(config.root.as_path())

@@ -27,7 +27,7 @@ const REMOTE_EXTENDS: &str = r#"{ "extends": "https://example.com/fallow.json" }
 /// No server listens on port 1, so the fetch fails at once and offline.
 const UNREACHABLE_REMOTE_EXTENDS: &str = r#"{ "extends": "https://127.0.0.1:1/fallow.json" }"#;
 const PER_ANALYSIS_PRODUCTION: &str = r#"{
-    "production": { "deadCode": true, "health": false, "dupes": false, "ignore": ["scripts/**"] }
+    "production": { "deadCode": true, "health": false, "duplication": false, "ignore": ["scripts/**"] }
 }"#;
 const UNKNOWN_ZONE: &str = r#"{
     "boundaries": {
@@ -195,7 +195,7 @@ fn direct_load_keeps_the_host_fetcher() {
     let options =
         ConfigLoadOptions::new(true).with_remote_fetcher(std::sync::Arc::new(HostFetcher));
     let project = config_for_project_with_load_options(&root, None, options).expect("host config");
-    assert!(project.config.production);
+    assert!(project.config.production());
 }
 
 #[test]
@@ -311,9 +311,12 @@ fn per_analysis_production_flattens_for_the_requested_analysis() {
         (Wrapper::WithLoadOptions, true),
         (Wrapper::Analysis(ProductionAnalysis::DeadCode, None), true),
         (Wrapper::Analysis(ProductionAnalysis::Health, None), false),
-        (Wrapper::Analysis(ProductionAnalysis::Dupes, None), false),
         (
-            Wrapper::Analysis(ProductionAnalysis::Dupes, Some(true)),
+            Wrapper::Analysis(ProductionAnalysis::Duplication, None),
+            false,
+        ),
+        (
+            Wrapper::Analysis(ProductionAnalysis::Duplication, Some(true)),
             true,
         ),
         (
@@ -327,7 +330,7 @@ fn per_analysis_production_flattens_for_the_requested_analysis() {
     ];
     for (wrapper, production) in cases {
         let project = load(wrapper, &root, None).expect("config loads");
-        assert_eq!(project.config.production, production, "{wrapper:?}");
+        assert_eq!(project.config.production(), production, "{wrapper:?}");
         assert_eq!(
             project.config.production_ignore,
             vec!["scripts/**".to_owned()],
@@ -348,12 +351,12 @@ fn production_override_without_a_config_file_reaches_only_the_analysis_entry_poi
             true,
         ),
         (
-            Wrapper::Analysis(ProductionAnalysis::Dupes, Some(true)),
+            Wrapper::Analysis(ProductionAnalysis::Duplication, Some(true)),
             true,
         ),
     ];
     for (wrapper, production) in cases {
         let project = load(wrapper, &root, None).expect("defaults load");
-        assert_eq!(project.config.production, production, "{wrapper:?}");
+        assert_eq!(project.config.production(), production, "{wrapper:?}");
     }
 }

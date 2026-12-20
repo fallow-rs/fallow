@@ -78,18 +78,18 @@ fn slashed(text: &str) -> String {
 }
 
 #[test]
-fn dupes_dir_scope_reports_only_scoped_clones() {
+fn duplication_dir_scope_reports_only_scoped_clones() {
     let tmp = create_scope_fixture();
-    let scoped = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "src"]);
-    let json = parse_json(&scoped);
+    let scoped = run_fallow_in_root("duplication", tmp.path(), &["--format", "json", "src"]);
+    let json = crate::common::parse_analysis(&scoped);
     assert!(
         has_clone_group_with_files(&json, &["src/a.ts", "src/b.ts"]),
         "scoped run should report the src clone. stdout: {}",
         scoped.stdout
     );
 
-    let empty = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "other"]);
-    let json = parse_json(&empty);
+    let empty = run_fallow_in_root("duplication", tmp.path(), &["--format", "json", "other"]);
+    let json = crate::common::parse_analysis(&empty);
     assert_eq!(
         json["clone_groups"].as_array().unwrap().len(),
         0,
@@ -99,10 +99,10 @@ fn dupes_dir_scope_reports_only_scoped_clones() {
 }
 
 #[test]
-fn dupes_file_scope_reports_touching_groups() {
+fn duplication_file_scope_reports_touching_groups() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "src/a.ts"]);
-    let json = parse_json(&output);
+    let output = run_fallow_in_root("duplication", tmp.path(), &["--format", "json", "src/a.ts"]);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         has_clone_group_with_files(&json, &["src/a.ts", "src/b.ts"]),
         "file scope should keep groups touching the file. stdout: {}",
@@ -111,18 +111,18 @@ fn dupes_file_scope_reports_touching_groups() {
 }
 
 #[test]
-fn dupes_scope_keeps_groups_touching_scope_from_outside() {
+fn duplication_scope_keeps_groups_touching_scope_from_outside() {
     let tmp = create_cross_scope_fixture();
-    let from_src = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "src"]);
-    let json = parse_json(&from_src);
+    let from_src = run_fallow_in_root("duplication", tmp.path(), &["--format", "json", "src"]);
+    let json = crate::common::parse_analysis(&from_src);
     assert!(
         has_clone_group_with_files(&json, &["src/a.ts", "other/c.ts"]),
         "scope should keep groups with any instance inside it. stdout: {}",
         from_src.stdout
     );
 
-    let from_other = run_fallow_in_root("dupes", tmp.path(), &["--format", "json", "other"]);
-    let json = parse_json(&from_other);
+    let from_other = run_fallow_in_root("duplication", tmp.path(), &["--format", "json", "other"]);
+    let json = crate::common::parse_analysis(&from_other);
     assert!(
         has_clone_group_with_files(&json, &["src/a.ts", "other/c.ts"]),
         "scope should keep the same group from the other side. stdout: {}",
@@ -131,9 +131,9 @@ fn dupes_scope_keeps_groups_touching_scope_from_outside() {
 }
 
 #[test]
-fn dupes_missing_path_is_exit_two() {
+fn duplication_missing_path_is_exit_two() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("dupes", tmp.path(), &["nosuchdir"]);
+    let output = run_fallow_in_root("duplication", tmp.path(), &["nosuchdir"]);
     assert_eq!(
         output.code, 2,
         "missing PATH should exit 2. stderr: {}",
@@ -148,11 +148,11 @@ fn dupes_missing_path_is_exit_two() {
 }
 
 #[test]
-fn dupes_outside_root_path_is_exit_two() {
+fn duplication_outside_root_path_is_exit_two() {
     let tmp = create_scope_fixture();
     let outside = tmp.path().parent().expect("temp dir has a parent");
     let output = run_fallow_in_root(
-        "dupes",
+        "duplication",
         tmp.path(),
         &[outside.to_str().expect("parent is utf-8")],
     );
@@ -173,7 +173,7 @@ fn dupes_outside_root_path_is_exit_two() {
 #[test]
 fn check_file_scope_narrows_to_the_file() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("check", tmp.path(), &["src/a.ts"]);
+    let output = run_fallow_in_root("dead-code", tmp.path(), &["src/a.ts"]);
     let stdout = slashed(&output.stdout);
     assert!(
         stdout.contains("src/a.ts"),
@@ -188,7 +188,7 @@ fn check_file_scope_narrows_to_the_file() {
 #[test]
 fn check_dir_scope_narrows_to_the_directory() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("check", tmp.path(), &["src"]);
+    let output = run_fallow_in_root("dead-code", tmp.path(), &["src"]);
     let stdout = slashed(&output.stdout);
     assert!(
         stdout.contains("src/a.ts") || stdout.contains("src/b.ts"),
@@ -226,9 +226,9 @@ fn bare_combined_path_scope_narrows_report() {
 #[test]
 fn scoped_file_list_keeps_project_boundary_counts() {
     let output = crate::common::run_fallow(
-        "list",
+        "project boundaries",
         "boundary-violations",
-        &["src/ui", "--boundaries", "--files", "--format", "json"],
+        &["src/ui", "--format", "json"],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
     let list = parse_json(&output);
@@ -239,13 +239,19 @@ fn scoped_file_list_keeps_project_boundary_counts() {
         .find(|zone| zone["name"] == "db")
         .unwrap();
     assert_eq!(db["file_count"], 1);
+    let output = crate::common::run_fallow(
+        "project info",
+        "boundary-violations",
+        &["src/ui", "--files", "--format", "json"],
+    );
+    let list = parse_json(&output);
     assert_eq!(list["files"].as_array().unwrap().len(), 1);
 }
 
 #[test]
 fn list_files_scope_narrows_inventory() {
     let tmp = create_scope_fixture();
-    let output = run_fallow_in_root("list", tmp.path(), &["--files", "src"]);
+    let output = run_fallow_in_root("project info", tmp.path(), &["--files", "src"]);
     assert_eq!(
         output.code, 0,
         "list should succeed. stderr: {}",
@@ -413,7 +419,7 @@ fn file_filter_hides_a_duplicate_export_that_only_ignored_files_hold() {
 
     let full = run_fallow_in_root("dead-code", dir, &["--format", "json", "--quiet"]);
     assert_eq!(
-        duplicate_export_names(&parse_json(&full)),
+        duplicate_export_names(&crate::common::parse_analysis(&full)),
         vec!["dup".to_string()],
         "the full run reports `dup`, because src/z.ts is not ignored: {}",
         full.stdout
@@ -427,7 +433,7 @@ fn file_filter_hides_a_duplicate_export_that_only_ignored_files_hold() {
         ],
     );
     assert_eq!(
-        duplicate_export_names(&parse_json(&scoped)),
+        duplicate_export_names(&crate::common::parse_analysis(&scoped)),
         Vec::<String>::new(),
         "after `--file` only src/x.ts and src/y.ts hold `dup` and `ignoreFindings` \
          matches both, so the finding is hidden: {}",

@@ -1,4 +1,4 @@
-//! Shared dead-code CodeClimate issue construction.
+//! Shared dead-code CodeClimate finding construction.
 
 #[path = "dead_code_codeclimate_component_health.rs"]
 mod component_health;
@@ -6,7 +6,7 @@ mod component_health;
 use std::path::Path;
 
 use crate::{
-    CodeClimateIssue, CodeClimateIssueInput, CodeClimateSeverity, build_codeclimate_issue,
+    CodeClimateFinding, CodeClimateFindingInput, CodeClimateSeverity, build_codeclimate_finding,
     codeclimate_fingerprint_hash, normalize_uri,
 };
 use fallow_config::{RulesConfig, Severity};
@@ -20,7 +20,7 @@ use fallow_types::results::AnalysisResults;
 #[path = "dead_code_codeclimate_caller_review.rs"]
 mod caller_review;
 #[path = "dead_code_codeclimate_catalog.rs"]
-mod catalog_issues;
+mod catalog_findings;
 #[path = "dead_code_codeclimate_component_io.rs"]
 mod component_io;
 #[path = "dead_code_codeclimate_low_signal_test.rs"]
@@ -29,15 +29,15 @@ mod low_signal_test;
 mod namespace_escape;
 #[path = "dead_code_codeclimate_test_only_export.rs"]
 mod test_only_export;
-use caller_review::{push_absent_component_prop_issues, push_constant_parameter_issues};
-use catalog_issues::{
-    push_empty_catalog_group_issues, push_misconfigured_dependency_override_issues,
-    push_unresolved_catalog_reference_issues, push_unused_catalog_entry_issues,
-    push_unused_dependency_override_issues,
+use caller_review::{push_absent_component_prop_findings, push_constant_parameter_findings};
+use catalog_findings::{
+    push_empty_catalog_group_findings, push_misconfigured_dependency_override_findings,
+    push_unresolved_catalog_reference_findings, push_unused_catalog_entry_findings,
+    push_unused_dependency_override_findings,
 };
 use component_io::{
-    push_unused_component_input_issues, push_unused_component_output_issues,
-    push_unused_svelte_event_issues,
+    push_unused_component_input_findings, push_unused_component_output_findings,
+    push_unused_svelte_event_findings,
 };
 
 fn severity_to_codeclimate(s: Severity) -> CodeClimateSeverity {
@@ -83,7 +83,7 @@ fn cc_path(path: &Path, root: &Path) -> String {
 /// string when the verdict rests on a fully analyzed run.
 ///
 /// `description` is the one field GitLab renders inline on the MR diff, and it
-/// is also what `CiIssue` carries into the PR-comment and review-comment
+/// is also what `CiFinding` carries into the PR-comment and review-comment
 /// bodies. Those bodies offer a mutation, so the sentence that offers it has to
 /// say when the evidence behind it is incomplete. The suffix is the same
 /// parenthetical the human report and the SARIF message already use, so one
@@ -97,11 +97,7 @@ fn cc_caveat_suffix(caveats: &[ReachabilityCaveat]) -> String {
     caveat_suffix(caveats).unwrap_or_default()
 }
 
-/// Build one dead-code issue with its stable fingerprint.
-///
-/// `input.fingerprint` is the legacy fingerprint: the value that Fallow gave
-/// this issue before findings had a `finding_id`. For most kinds it holds the
-/// line, so a line shift above the finding changed it.
+/// Build one dead-code finding with its stable fingerprint.
 ///
 /// When the finding has a `finding_id`, the fingerprint is the FNV-1a 64 hash
 /// of that id plus `discriminator`, as 16 lowercase hex digits. The id holds
@@ -109,34 +105,31 @@ fn cc_caveat_suffix(caveats: &[ReachabilityCaveat]) -> String {
 /// covers the full id, not only the hex part of the id, so the `~k` tiebreak
 /// suffix keeps two findings with the same base id apart. The 16-hex form is
 /// the form that GitLab Code Quality and the review marker regex accept.
-/// `discriminator` separates the issues of one finding that emits one issue
+/// `discriminator` separates the findings of one finding that emits one finding
 /// per location (duplicate exports, unlisted-dependency import sites). See
 /// [`location_discriminators`].
 ///
 /// A finding without an id (a saved report from an older version) keeps the
-/// legacy fingerprint, so its review threads stay matched.
+/// location fingerprint.
 ///
 /// `introduced` is the audit flag of the finding. An audit sets it when it
-/// compares the run with a base snapshot. The issue then carries the
+/// compares the run with a base snapshot. The finding then carries the
 /// attribution for the inline review comment.
-fn dead_code_issue(
+fn dead_code_finding(
     finding_id: Option<&str>,
     introduced: Option<AuditIntroduced>,
     discriminator: &[&str],
-    input: CodeClimateIssueInput<'_>,
-) -> CodeClimateIssue {
-    let mut issue = build_codeclimate_issue(input);
-    issue.audit = introduced.map(|AuditIntroduced(introduced)| audit_review_context(introduced));
+    input: CodeClimateFindingInput<'_>,
+) -> CodeClimateFinding {
+    let mut cc_row = build_codeclimate_finding(input);
+    cc_row.audit = introduced.map(|AuditIntroduced(introduced)| audit_review_context(introduced));
     if let Some(id) = finding_id {
         let mut parts = Vec::with_capacity(discriminator.len() + 1);
         parts.push(id);
         parts.extend_from_slice(discriminator);
-        let stable = codeclimate_fingerprint_hash(&parts);
-        if stable != issue.fingerprint {
-            issue.legacy_fingerprint = Some(std::mem::replace(&mut issue.fingerprint, stable));
-        }
+        cc_row.fingerprint = codeclimate_fingerprint_hash(&parts);
     }
-    issue
+    cc_row
 }
 
 /// The audit facts of an inline review comment for a finding that an audit
@@ -184,9 +177,9 @@ fn location_discriminators(locations: &[(String, u32, u32)]) -> Vec<Vec<String>>
         .collect()
 }
 
-/// Push CodeClimate issues for unused dependencies with a shared structure.
-fn push_dep_cc_issues<'a, I>(
-    issues: &mut Vec<CodeClimateIssue>,
+/// Push CodeClimate findings for unused dependencies with a shared structure.
+fn push_dep_cc_findings<'a, I>(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     deps: I,
     root: &Path,
     rule_id: &str,
@@ -219,11 +212,11 @@ fn push_dep_cc_issues<'a, I>(
                 .join(", ");
             format!("; imported in other workspaces: {workspaces}")
         };
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: rule_id,
                 description: &format!(
                     "Package '{}' is in {location_label} but never imported{workspace_context}{}",
@@ -240,8 +233,8 @@ fn push_dep_cc_issues<'a, I>(
     }
 }
 
-fn push_unused_file_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_file_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     files: &[fallow_types::output_dead_code::UnusedFileFinding],
     root: &Path,
     severity: Severity,
@@ -253,11 +246,11 @@ fn push_unused_file_issues(
         let level = finding_codeclimate(entry, severity);
         let path = cc_path(&entry.file.path, root);
         let fp = codeclimate_fingerprint_hash(&["fallow/unused-file", &path]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-file",
                 description: &format!(
                     "File is not reachable from any entry point{}",
@@ -273,13 +266,13 @@ fn push_unused_file_issues(
     }
 }
 
-/// Push CodeClimate issues for unused exports or unused types.
+/// Push CodeClimate findings for unused exports or unused types.
 ///
 /// `direct_label` / `re_export_label` let the same helper produce the right
 /// prose for both `unused-export` (Export / Re-export) and `unused-type`
 /// (Type export / Type re-export) rule ids.
-struct UnusedExportIssuesInput<'a, I> {
-    issues: &'a mut Vec<CodeClimateIssue>,
+struct UnusedExportFindingsInput<'a, I> {
+    cc_rows: &'a mut Vec<CodeClimateFinding>,
     exports: I,
     root: &'a Path,
     rule_id: &'a str,
@@ -288,7 +281,7 @@ struct UnusedExportIssuesInput<'a, I> {
     severity: Severity,
 }
 
-fn push_unused_export_issues<'a, I>(input: UnusedExportIssuesInput<'a, I>)
+fn push_unused_export_findings<'a, I>(input: UnusedExportFindingsInput<'a, I>)
 where
     I: IntoIterator<
         Item = (
@@ -311,11 +304,11 @@ where
         let line_str = export.line.to_string();
         let fp =
             codeclimate_fingerprint_hash(&[input.rule_id, &path, &line_str, &export.export_name]);
-        input.issues.push(dead_code_issue(
+        input.cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: input.rule_id,
                 description: &format!(
                     "{kind} '{}' is never imported by other modules{}",
@@ -332,8 +325,8 @@ where
     }
 }
 
-fn push_private_type_leak_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_private_type_leak_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     leaks: &[fallow_types::output_dead_code::PrivateTypeLeakFinding],
     root: &Path,
     severity: Severity,
@@ -353,11 +346,11 @@ fn push_private_type_leak_issues(
             &leak.export_name,
             &leak.type_name,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/private-type-leak",
                 description: &format!(
                     "Export '{}' references private type '{}'",
@@ -373,8 +366,8 @@ fn push_private_type_leak_issues(
     }
 }
 
-fn push_deprecated_export_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_deprecated_export_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::DeprecatedExportInUseFinding],
     root: &Path,
     severity: Severity,
@@ -390,11 +383,11 @@ fn push_deprecated_export_issues(
             &line_str,
             &export.export_name,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/deprecated-export-in-use",
                 description: &export.description(),
                 severity: level,
@@ -407,8 +400,8 @@ fn push_deprecated_export_issues(
     }
 }
 
-fn push_type_only_dep_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_type_only_dep_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     deps: &[fallow_types::output_dead_code::TypeOnlyDependencyFinding],
     root: &Path,
     severity: Severity,
@@ -422,11 +415,11 @@ fn push_type_only_dep_issues(
         let path = cc_path(&dep.path, root);
         let line = if dep.line > 0 { Some(dep.line) } else { None };
         let fp = codeclimate_fingerprint_hash(&["fallow/type-only-dependency", &dep.package_name]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/type-only-dependency",
                 description: &format!(
                     "Package '{}' is only imported via type-only imports (consider moving to devDependencies)",
@@ -442,8 +435,8 @@ fn push_type_only_dep_issues(
     }
 }
 
-fn push_test_only_dep_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_test_only_dep_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     deps: &[fallow_types::output_dead_code::TestOnlyDependencyFinding],
     root: &Path,
     severity: Severity,
@@ -457,11 +450,11 @@ fn push_test_only_dep_issues(
         let path = cc_path(&dep.path, root);
         let line = if dep.line > 0 { Some(dep.line) } else { None };
         let fp = codeclimate_fingerprint_hash(&["fallow/test-only-dependency", &dep.package_name]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/test-only-dependency",
                 description: &format!(
                     "Package '{}' is only imported by test files (consider moving to devDependencies)",
@@ -477,8 +470,8 @@ fn push_test_only_dep_issues(
     }
 }
 
-fn push_dev_dep_in_prod_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_dev_dep_in_prod_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     deps: &[fallow_types::output_dead_code::DevDependencyInProductionFinding],
     root: &Path,
     severity: Severity,
@@ -495,11 +488,11 @@ fn push_dev_dep_in_prod_issues(
             "fallow/dev-dependency-in-production",
             &dep.package_name,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/dev-dependency-in-production",
                 description: &format!(
                     "devDependency '{}' is imported by production code at runtime (consider moving to dependencies)",
@@ -515,12 +508,12 @@ fn push_dev_dep_in_prod_issues(
     }
 }
 
-/// Push CodeClimate issues for unused enum or class members.
+/// Push CodeClimate findings for unused enum or class members.
 ///
 /// `entity_label` is `"Enum"` or `"Class"` so the rendered description reads
 /// "Enum member ..." or "Class member ..." accordingly.
-fn push_unused_member_issues<'a, I>(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_member_findings<'a, I>(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     members: I,
     root: &Path,
     rule_id: &str,
@@ -548,11 +541,11 @@ fn push_unused_member_issues<'a, I>(
             &member.parent_name,
             &member.member_name,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             finding_id,
             introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: rule_id,
                 description: &format!(
                     "{entity_label} member '{}.{}' is never referenced{}",
@@ -570,8 +563,8 @@ fn push_unused_member_issues<'a, I>(
     }
 }
 
-fn push_unresolved_import_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unresolved_import_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     imports: &[fallow_types::output_dead_code::UnresolvedImportFinding],
     root: &Path,
     severity: Severity,
@@ -590,11 +583,11 @@ fn push_unresolved_import_issues(
             &line_str,
             &import.specifier,
         ]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unresolved-import",
                 description: &format!("Import '{}' could not be resolved", import.specifier),
                 severity: level,
@@ -607,8 +600,8 @@ fn push_unresolved_import_issues(
     }
 }
 
-fn push_unlisted_dep_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unlisted_dep_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     deps: &[fallow_types::output_dead_code::UnlistedDependencyFinding],
     root: &Path,
     severity: Severity,
@@ -634,11 +627,11 @@ fn push_unlisted_dep_issues(
                 &line_str,
                 &dep.package_name,
             ]);
-            issues.push(dead_code_issue(
+            cc_rows.push(dead_code_finding(
                 entry.finding_id.as_deref(),
                 entry.introduced,
                 &discriminator,
-                CodeClimateIssueInput {
+                CodeClimateFindingInput {
                     check_name: "fallow/unlisted-dependency",
                     description: &format!(
                         "Package '{}' is imported but not listed in package.json",
@@ -655,8 +648,8 @@ fn push_unlisted_dep_issues(
     }
 }
 
-fn push_unlisted_binary_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unlisted_binary_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     binaries: &[fallow_types::output_dead_code::UnlistedBinaryFinding],
     root: &Path,
     severity: Severity,
@@ -679,11 +672,11 @@ fn push_unlisted_binary_issues(
                 &line_str,
                 &binary.binary_name,
             ]);
-            issues.push(dead_code_issue(
+            cc_rows.push(dead_code_finding(
                 entry.finding_id.as_deref(),
                 entry.introduced,
                 &discriminator,
-                CodeClimateIssueInput {
+                CodeClimateFindingInput {
                     check_name: "fallow/unlisted-binary",
                     description: &format!(
                         "Binary '{}' is used but no installed or listed package provides it",
@@ -700,8 +693,8 @@ fn push_unlisted_binary_issues(
     }
 }
 
-fn push_boundary_coverage_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_boundary_coverage_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     violations: &[fallow_types::output_dead_code::BoundaryCoverageViolationFinding],
     root: &Path,
     severity: Severity,
@@ -715,11 +708,11 @@ fn push_boundary_coverage_issues(
         let path = cc_path(&v.path, root);
         let fp = codeclimate_fingerprint_hash(&["fallow/boundary-coverage", &path]);
         let line = if v.line > 0 { Some(v.line) } else { None };
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/boundary-coverage",
                 description: &format!("Boundary coverage: {path} matches no configured zone"),
                 severity: level,
@@ -732,8 +725,8 @@ fn push_boundary_coverage_issues(
     }
 }
 
-fn push_boundary_call_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_boundary_call_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     violations: &[fallow_types::output_dead_code::BoundaryCallViolationFinding],
     root: &Path,
     severity: Severity,
@@ -748,11 +741,11 @@ fn push_boundary_call_issues(
         let fp =
             codeclimate_fingerprint_hash(&["fallow/boundary-call-violation", &path, &v.callee]);
         let line = if v.line > 0 { Some(v.line) } else { None };
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/boundary-call-violation",
                 description: &format!(
                     "Boundary call: `{}` matches forbidden pattern `{}` in zone '{}'",
@@ -768,8 +761,8 @@ fn push_boundary_call_issues(
     }
 }
 
-fn push_policy_violation_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_policy_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     violations: &[fallow_types::output_dead_code::PolicyViolationFinding],
     root: &Path,
 ) {
@@ -796,11 +789,11 @@ fn push_policy_violation_issues(
             ),
             None => format!("Policy violation: `{}` is banned by `{rule}`", v.matched),
         };
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/policy-violation",
                 description: &message,
                 severity: level,
@@ -813,8 +806,8 @@ fn push_policy_violation_issues(
     }
 }
 
-fn push_invalid_client_export_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_invalid_client_export_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::InvalidClientExportFinding],
     root: &Path,
     severity: Severity,
@@ -833,11 +826,11 @@ fn push_invalid_client_export_issues(
             "Export `{}` is not allowed in a \"{}\" file (Next.js server-only / route-config name)",
             e.export_name, e.directive
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/invalid-client-export",
                 description: &message,
                 severity: level,
@@ -850,8 +843,8 @@ fn push_invalid_client_export_issues(
     }
 }
 
-fn push_mixed_client_server_barrel_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_mixed_client_server_barrel_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::MixedClientServerBarrelFinding],
     root: &Path,
     severity: Severity,
@@ -874,11 +867,11 @@ fn push_mixed_client_server_barrel_issues(
             "Barrel re-exports both a \"use client\" module (`{}`) and a server-only module (`{}`); one import drags the other's directive across the boundary",
             b.client_origin, b.server_origin
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/mixed-client-server-barrel",
                 description: &message,
                 severity: level,
@@ -891,8 +884,8 @@ fn push_mixed_client_server_barrel_issues(
     }
 }
 
-fn push_misplaced_directive_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_misplaced_directive_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::MisplacedDirectiveFinding],
     root: &Path,
     severity: Severity,
@@ -915,11 +908,11 @@ fn push_misplaced_directive_issues(
             "Directive `\"{}\"` is not in the leading position, so the RSC bundler ignores it; move it to the top of the file",
             d.directive
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/misplaced-directive",
                 description: &message,
                 severity: level,
@@ -932,8 +925,8 @@ fn push_misplaced_directive_issues(
     }
 }
 
-fn push_unprovided_inject_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unprovided_inject_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnprovidedInjectFinding],
     root: &Path,
     severity: Severity,
@@ -956,11 +949,11 @@ fn push_unprovided_inject_issues(
             "inject(`{}`) has no matching provide(`{}`) in this project; at runtime it returns undefined (provide the key or remove this inject)",
             i.key_name, i.key_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unprovided-inject",
                 description: &message,
                 severity: level,
@@ -973,8 +966,8 @@ fn push_unprovided_inject_issues(
     }
 }
 
-fn push_unrendered_component_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unrendered_component_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnrenderedComponentFinding],
     root: &Path,
     severity: Severity,
@@ -997,11 +990,11 @@ fn push_unrendered_component_issues(
             "component `{}` is reachable but rendered nowhere in this project (render it somewhere or remove it)",
             c.component_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unrendered-component",
                 description: &message,
                 severity: level,
@@ -1014,8 +1007,8 @@ fn push_unrendered_component_issues(
     }
 }
 
-fn push_unused_component_prop_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_component_prop_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedComponentPropFinding],
     root: &Path,
     severity: Severity,
@@ -1038,11 +1031,11 @@ fn push_unused_component_prop_issues(
             "prop `{}` is declared but referenced nowhere in component `{}` (remove it or use it)",
             p.prop_name, p.component_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-component-prop",
                 description: &message,
                 severity: level,
@@ -1055,8 +1048,8 @@ fn push_unused_component_prop_issues(
     }
 }
 
-fn push_unused_component_emit_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_component_emit_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedComponentEmitFinding],
     root: &Path,
     severity: Severity,
@@ -1079,11 +1072,11 @@ fn push_unused_component_emit_issues(
             "emit `{}` is declared but emitted nowhere in component `{}` (remove it or emit it)",
             e.emit_name, e.component_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-component-emit",
                 description: &message,
                 severity: level,
@@ -1096,8 +1089,8 @@ fn push_unused_component_emit_issues(
     }
 }
 
-fn push_unused_effect_layer_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_effect_layer_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedEffectLayerFinding],
     root: &Path,
     severity: Severity,
@@ -1118,11 +1111,11 @@ fn push_unused_effect_layer_issues(
             f.name,
             f.dead_consumers.join(", ")
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-effect-layer",
                 description: &message,
                 severity: level,
@@ -1135,8 +1128,8 @@ fn push_unused_effect_layer_issues(
     }
 }
 
-fn push_duplicate_export_alias_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_duplicate_export_alias_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::DuplicateExportAliasFinding],
     root: &Path,
     severity: Severity,
@@ -1159,11 +1152,11 @@ fn push_duplicate_export_alias_issues(
             f.export_names.len(),
             f.export_names.join(", ")
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/duplicate-export-alias",
                 description: &message,
                 severity: level,
@@ -1176,8 +1169,8 @@ fn push_duplicate_export_alias_issues(
     }
 }
 
-fn push_unused_tagged_error_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_tagged_error_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedTaggedErrorFinding],
     root: &Path,
     severity: Severity,
@@ -1197,11 +1190,11 @@ fn push_unused_tagged_error_issues(
             "tagged error `{}` (tag `{}`) is never constructed or failed with; fail with it or remove it",
             f.name, f.tag
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-tagged-error",
                 description: &message,
                 severity: level,
@@ -1214,8 +1207,8 @@ fn push_unused_tagged_error_issues(
     }
 }
 
-fn push_unproduced_catch_tag_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unproduced_catch_tag_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnproducedCatchTagFinding],
     root: &Path,
     severity: Severity,
@@ -1236,11 +1229,11 @@ fn push_unproduced_catch_tag_issues(
             f.tag,
             f.candidate_classes.join(", ")
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unproduced-catch-tag",
                 description: &message,
                 severity: level,
@@ -1253,8 +1246,8 @@ fn push_unproduced_catch_tag_issues(
     }
 }
 
-fn push_unused_server_action_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_server_action_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedServerActionFinding],
     root: &Path,
     severity: Severity,
@@ -1277,11 +1270,11 @@ fn push_unused_server_action_issues(
             "server action `{}` is exported from a \"use server\" file but no code in this project references it (wire it to a consumer or remove it)",
             a.action_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-server-action",
                 description: &message,
                 severity: level,
@@ -1294,8 +1287,8 @@ fn push_unused_server_action_issues(
     }
 }
 
-fn push_unused_load_data_key_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_unused_load_data_key_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::UnusedLoadDataKeyFinding],
     root: &Path,
     severity: Severity,
@@ -1318,11 +1311,11 @@ fn push_unused_load_data_key_issues(
             "Route data return key `{}` is read by no consumer (no data.<key>, page.data.<key> or useLoaderData() read); delete the key or wire a consumer",
             k.key_name
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/unused-load-data-key",
                 description: &message,
                 severity: level,
@@ -1335,8 +1328,8 @@ fn push_unused_load_data_key_issues(
     }
 }
 
-fn push_route_collision_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_route_collision_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::RouteCollisionFinding],
     root: &Path,
     severity: Severity,
@@ -1355,11 +1348,11 @@ fn push_route_collision_issues(
             c.url,
             c.conflicting_paths.len()
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/route-collision",
                 description: &message,
                 severity: level,
@@ -1372,8 +1365,8 @@ fn push_route_collision_issues(
     }
 }
 
-fn push_dynamic_segment_name_conflict_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_dynamic_segment_name_conflict_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     findings: &[fallow_types::output_dead_code::DynamicSegmentNameConflictFinding],
     root: &Path,
     severity: Severity,
@@ -1396,11 +1389,11 @@ fn push_dynamic_segment_name_conflict_issues(
             c.position,
             c.conflicting_segments.join(", ")
         );
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             entry.finding_id.as_deref(),
             entry.introduced,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name: "fallow/dynamic-segment-name-conflict",
                 description: &message,
                 severity: level,
@@ -1413,8 +1406,8 @@ fn push_dynamic_segment_name_conflict_issues(
     }
 }
 
-fn push_stale_suppression_issues(
-    issues: &mut Vec<CodeClimateIssue>,
+fn push_stale_suppression_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
     suppressions: &[fallow_types::results::StaleSuppression],
     root: &Path,
     rules: &RulesConfig,
@@ -1437,12 +1430,12 @@ fn push_stale_suppression_issues(
             "fallow/stale-suppression"
         };
         let fp = codeclimate_fingerprint_hash(&[check_name, &path, &line_str]);
-        issues.push(dead_code_issue(
+        cc_rows.push(dead_code_finding(
             s.finding_id.as_deref(),
             // The audit sets this flag with `set_stale_suppression_audit_attribution`.
             None,
             &[],
-            CodeClimateIssueInput {
+            CodeClimateFindingInput {
                 check_name,
                 description: &s.display_message(),
                 severity: level,
@@ -1455,20 +1448,16 @@ fn push_stale_suppression_issues(
     }
 }
 
-/// Build CodeClimate issues from dead-code analysis results.
-///
-/// Returns the typed [`CodeClimateIssue`] vec; callers that emit the wire
-/// shape convert via [`crate::codeclimate_issues_to_value`]. The schema
-/// drift gate locks the per-issue shape against
-/// [`crate::CodeClimateOutput`].
+/// Build CodeClimate findings from dead-code results. Use
+/// [`crate::codeclimate_findings_to_value`] to serialize them.
 #[must_use]
 pub fn build_dead_code_codeclimate(
     results: &AnalysisResults,
     root: &Path,
     rules: &RulesConfig,
-) -> Vec<CodeClimateIssue> {
+) -> Vec<CodeClimateFinding> {
     CodeClimateBuilder {
-        issues: Vec::new(),
+        cc_rows: Vec::new(),
         results,
         root,
         rules,
@@ -1477,44 +1466,44 @@ pub fn build_dead_code_codeclimate(
 }
 
 struct CodeClimateBuilder<'a> {
-    issues: Vec<CodeClimateIssue>,
+    cc_rows: Vec<CodeClimateFinding>,
     results: &'a AnalysisResults,
     root: &'a Path,
     rules: &'a RulesConfig,
 }
 
 impl CodeClimateBuilder<'_> {
-    fn build(mut self) -> Vec<CodeClimateIssue> {
-        self.push_file_and_export_issues();
-        self.push_private_type_leak_issues();
-        push_deprecated_export_issues(
-            &mut self.issues,
+    fn build(mut self) -> Vec<CodeClimateFinding> {
+        self.push_file_and_export_findings();
+        self.push_private_type_leak_findings();
+        push_deprecated_export_findings(
+            &mut self.cc_rows,
             &self.results.deprecated_exports_in_use,
             self.root,
             self.rules.deprecated_exports_in_use,
         );
-        self.push_package_dependency_issues();
-        self.push_type_test_dependency_issues();
-        self.push_member_issues();
-        self.push_import_and_duplicate_issues();
-        self.push_graph_issues();
-        self.push_boundary_issues();
-        self.push_suppression_and_catalog_issues();
-        self.push_override_issues();
-        self.push_prop_drilling_issues();
-        self.push_component_shape_issues();
-        self.issues
+        self.push_package_dependency_findings();
+        self.push_type_test_dependency_findings();
+        self.push_member_findings();
+        self.push_import_and_duplicate_findings();
+        self.push_graph_findings();
+        self.push_boundary_findings();
+        self.push_suppression_and_catalog_findings();
+        self.push_override_findings();
+        self.push_prop_drilling_findings();
+        self.push_component_shape_findings();
+        self.cc_rows
     }
 
-    fn push_file_and_export_issues(&mut self) {
-        push_unused_file_issues(
-            &mut self.issues,
+    fn push_file_and_export_findings(&mut self) {
+        push_unused_file_findings(
+            &mut self.cc_rows,
             &self.results.unused_files,
             self.root,
             self.rules.unused_files,
         );
-        push_unused_export_issues(UnusedExportIssuesInput {
-            issues: &mut self.issues,
+        push_unused_export_findings(UnusedExportFindingsInput {
+            cc_rows: &mut self.cc_rows,
             exports: self.results.unused_exports.iter().map(|e| {
                 (
                     &e.export,
@@ -1530,8 +1519,8 @@ impl CodeClimateBuilder<'_> {
             re_export_label: "Re-export",
             severity: self.rules.unused_exports,
         });
-        push_unused_export_issues(UnusedExportIssuesInput {
-            issues: &mut self.issues,
+        push_unused_export_findings(UnusedExportFindingsInput {
+            cc_rows: &mut self.cc_rows,
             exports: self.results.unused_types.iter().map(|e| {
                 (
                     &e.export,
@@ -1549,18 +1538,18 @@ impl CodeClimateBuilder<'_> {
         });
     }
 
-    fn push_private_type_leak_issues(&mut self) {
-        push_private_type_leak_issues(
-            &mut self.issues,
+    fn push_private_type_leak_findings(&mut self) {
+        push_private_type_leak_findings(
+            &mut self.cc_rows,
             &self.results.private_type_leaks,
             self.root,
             self.rules.private_type_leaks,
         );
     }
 
-    fn push_package_dependency_issues(&mut self) {
-        push_dep_cc_issues(
-            &mut self.issues,
+    fn push_package_dependency_findings(&mut self) {
+        push_dep_cc_findings(
+            &mut self.cc_rows,
             self.results.unused_dependencies.iter().map(|f| {
                 (
                     &f.dep,
@@ -1575,8 +1564,8 @@ impl CodeClimateBuilder<'_> {
             "dependencies",
             self.rules.unused_dependencies,
         );
-        push_dep_cc_issues(
-            &mut self.issues,
+        push_dep_cc_findings(
+            &mut self.cc_rows,
             self.results.unused_dev_dependencies.iter().map(|f| {
                 (
                     &f.dep,
@@ -1591,8 +1580,8 @@ impl CodeClimateBuilder<'_> {
             "devDependencies",
             self.rules.unused_dev_dependencies,
         );
-        push_dep_cc_issues(
-            &mut self.issues,
+        push_dep_cc_findings(
+            &mut self.cc_rows,
             self.results.unused_optional_dependencies.iter().map(|f| {
                 (
                     &f.dep,
@@ -1609,30 +1598,30 @@ impl CodeClimateBuilder<'_> {
         );
     }
 
-    fn push_type_test_dependency_issues(&mut self) {
-        push_type_only_dep_issues(
-            &mut self.issues,
+    fn push_type_test_dependency_findings(&mut self) {
+        push_type_only_dep_findings(
+            &mut self.cc_rows,
             &self.results.type_only_dependencies,
             self.root,
             self.rules.type_only_dependencies,
         );
-        push_test_only_dep_issues(
-            &mut self.issues,
+        push_test_only_dep_findings(
+            &mut self.cc_rows,
             &self.results.test_only_dependencies,
             self.root,
             self.rules.test_only_dependencies,
         );
-        push_dev_dep_in_prod_issues(
-            &mut self.issues,
+        push_dev_dep_in_prod_findings(
+            &mut self.cc_rows,
             &self.results.dev_dependencies_in_production,
             self.root,
             self.rules.dev_dependencies_in_production,
         );
     }
 
-    fn push_member_issues(&mut self) {
-        push_unused_member_issues(
-            &mut self.issues,
+    fn push_member_findings(&mut self) {
+        push_unused_member_findings(
+            &mut self.cc_rows,
             self.results.unused_enum_members.iter().map(|m| {
                 (
                     &m.member,
@@ -1647,8 +1636,8 @@ impl CodeClimateBuilder<'_> {
             "Enum",
             self.rules.unused_enum_members,
         );
-        push_unused_member_issues(
-            &mut self.issues,
+        push_unused_member_findings(
+            &mut self.cc_rows,
             self.results.unused_class_members.iter().map(|m| {
                 (
                     &m.member,
@@ -1663,8 +1652,8 @@ impl CodeClimateBuilder<'_> {
             "Class",
             self.rules.unused_class_members,
         );
-        push_unused_member_issues(
-            &mut self.issues,
+        push_unused_member_findings(
+            &mut self.cc_rows,
             self.results.unused_store_members.iter().map(|m| {
                 (
                     &m.member,
@@ -1679,8 +1668,8 @@ impl CodeClimateBuilder<'_> {
             "Store",
             self.rules.unused_store_members,
         );
-        push_unused_member_issues(
-            &mut self.issues,
+        push_unused_member_findings(
+            &mut self.cc_rows,
             self.results.unused_namespace_members.iter().map(|m| {
                 (
                     &m.member,
@@ -1695,8 +1684,8 @@ impl CodeClimateBuilder<'_> {
             "Namespace",
             self.rules.unused_namespace_members,
         );
-        push_unused_member_issues(
-            &mut self.issues,
+        push_unused_member_findings(
+            &mut self.cc_rows,
             self.results.unused_protected_class_members.iter().map(|m| {
                 (
                     &m.member,
@@ -1711,268 +1700,272 @@ impl CodeClimateBuilder<'_> {
             "Protected class",
             self.rules.unused_protected_class_members,
         );
-        namespace_escape::push_namespace_escape_issues(
-            &mut self.issues,
+        namespace_escape::push_namespace_escape_findings(
+            &mut self.cc_rows,
             &self.results.namespace_escapes,
             self.root,
             self.rules.namespace_escapes,
         );
-        test_only_export::push_test_only_export_issues(
-            &mut self.issues,
+        test_only_export::push_test_only_export_findings(
+            &mut self.cc_rows,
             &self.results.test_only_exports,
             self.root,
             self.rules.test_only_exports,
         );
-        low_signal_test::push_low_signal_test_issues(
-            &mut self.issues,
+        low_signal_test::push_low_signal_test_findings(
+            &mut self.cc_rows,
             &self.results.low_signal_tests,
             self.root,
             self.rules.low_signal_tests,
         );
     }
 
-    fn push_import_and_duplicate_issues(&mut self) {
-        push_unresolved_import_issues(
-            &mut self.issues,
+    fn push_import_and_duplicate_findings(&mut self) {
+        push_unresolved_import_findings(
+            &mut self.cc_rows,
             &self.results.unresolved_imports,
             self.root,
             self.rules.unresolved_imports,
         );
-        push_unlisted_dep_issues(
-            &mut self.issues,
+        push_unlisted_dep_findings(
+            &mut self.cc_rows,
             &self.results.unlisted_dependencies,
             self.root,
             self.rules.unlisted_dependencies,
         );
-        push_unlisted_binary_issues(
-            &mut self.issues,
+        push_unlisted_binary_findings(
+            &mut self.cc_rows,
             &self.results.unlisted_binaries,
             self.root,
             self.rules.unlisted_binaries,
         );
-        push_duplicate_export_issues(
-            &mut self.issues,
+        push_duplicate_export_findings(
+            &mut self.cc_rows,
             &self.results.duplicate_exports,
             self.root,
             self.rules.duplicate_exports,
         );
     }
 
-    fn push_graph_issues(&mut self) {
-        push_circular_dep_issues(
-            &mut self.issues,
+    fn push_graph_findings(&mut self) {
+        push_circular_dep_findings(
+            &mut self.cc_rows,
             &self.results.circular_dependencies,
             self.root,
             self.rules.circular_dependencies,
         );
-        push_re_export_cycle_issues(
-            &mut self.issues,
+        push_re_export_cycle_findings(
+            &mut self.cc_rows,
             &self.results.re_export_cycles,
             self.root,
             self.rules.re_export_cycle,
         );
-        push_package_cycle_issues(
-            &mut self.issues,
+        push_package_cycle_findings(
+            &mut self.cc_rows,
             &self.results.package_cycles,
             self.root,
             self.rules.package_cycle,
         );
     }
 
-    fn push_boundary_issues(&mut self) {
-        self.push_architecture_boundary_issues();
-        self.push_client_server_boundary_issues();
-        self.push_component_boundary_issues();
-        self.push_framework_route_issues();
+    fn push_boundary_findings(&mut self) {
+        self.push_architecture_boundary_findings();
+        self.push_client_server_boundary_findings();
+        self.push_component_boundary_findings();
+        self.push_framework_route_findings();
     }
 
-    fn push_architecture_boundary_issues(&mut self) {
-        push_boundary_violation_issues(
-            &mut self.issues,
+    fn push_architecture_boundary_findings(&mut self) {
+        push_boundary_violation_findings(
+            &mut self.cc_rows,
             &self.results.boundary_violations,
             self.root,
             self.rules.boundary_violation,
         );
-        push_boundary_coverage_issues(
-            &mut self.issues,
+        push_boundary_coverage_findings(
+            &mut self.cc_rows,
             &self.results.boundary_coverage_violations,
             self.root,
-            self.rules.boundary_violation,
+            self.rules.boundary_coverage,
         );
-        push_boundary_call_issues(
-            &mut self.issues,
+        push_boundary_call_findings(
+            &mut self.cc_rows,
             &self.results.boundary_call_violations,
             self.root,
-            self.rules.boundary_violation,
+            self.rules.boundary_call_violation,
         );
-        push_policy_violation_issues(&mut self.issues, &self.results.policy_violations, self.root);
+        push_policy_findings(
+            &mut self.cc_rows,
+            &self.results.policy_violations,
+            self.root,
+        );
     }
 
-    fn push_client_server_boundary_issues(&mut self) {
-        push_invalid_client_export_issues(
-            &mut self.issues,
+    fn push_client_server_boundary_findings(&mut self) {
+        push_invalid_client_export_findings(
+            &mut self.cc_rows,
             &self.results.invalid_client_exports,
             self.root,
             self.rules.invalid_client_export,
         );
-        push_mixed_client_server_barrel_issues(
-            &mut self.issues,
+        push_mixed_client_server_barrel_findings(
+            &mut self.cc_rows,
             &self.results.mixed_client_server_barrels,
             self.root,
             self.rules.mixed_client_server_barrel,
         );
-        push_misplaced_directive_issues(
-            &mut self.issues,
+        push_misplaced_directive_findings(
+            &mut self.cc_rows,
             &self.results.misplaced_directives,
             self.root,
             self.rules.misplaced_directive,
         );
     }
 
-    fn push_component_boundary_issues(&mut self) {
-        push_unprovided_inject_issues(
-            &mut self.issues,
+    fn push_component_boundary_findings(&mut self) {
+        push_unprovided_inject_findings(
+            &mut self.cc_rows,
             &self.results.unprovided_injects,
             self.root,
             self.rules.unprovided_injects,
         );
-        push_unrendered_component_issues(
-            &mut self.issues,
+        push_unrendered_component_findings(
+            &mut self.cc_rows,
             &self.results.unrendered_components,
             self.root,
             self.rules.unrendered_components,
         );
-        push_absent_component_prop_issues(
-            &mut self.issues,
+        push_absent_component_prop_findings(
+            &mut self.cc_rows,
             &self.results.absent_component_props,
             self.root,
             self.rules.absent_component_props,
         );
-        push_constant_parameter_issues(
-            &mut self.issues,
+        push_constant_parameter_findings(
+            &mut self.cc_rows,
             &self.results.constant_parameters,
             self.root,
             self.rules.constant_parameters,
         );
-        push_unused_component_prop_issues(
-            &mut self.issues,
+        push_unused_component_prop_findings(
+            &mut self.cc_rows,
             &self.results.unused_component_props,
             self.root,
             self.rules.unused_component_props,
         );
-        push_unused_component_emit_issues(
-            &mut self.issues,
+        push_unused_component_emit_findings(
+            &mut self.cc_rows,
             &self.results.unused_component_emits,
             self.root,
             self.rules.unused_component_emits,
         );
-        push_unused_component_input_issues(
-            &mut self.issues,
+        push_unused_component_input_findings(
+            &mut self.cc_rows,
             &self.results.unused_component_inputs,
             self.root,
             self.rules.unused_component_inputs,
         );
-        push_unused_component_output_issues(
-            &mut self.issues,
+        push_unused_component_output_findings(
+            &mut self.cc_rows,
             &self.results.unused_component_outputs,
             self.root,
             self.rules.unused_component_outputs,
         );
-        push_unused_svelte_event_issues(
-            &mut self.issues,
+        push_unused_svelte_event_findings(
+            &mut self.cc_rows,
             &self.results.unused_svelte_events,
             self.root,
             self.rules.unused_svelte_events,
         );
-        push_unused_effect_layer_issues(
-            &mut self.issues,
+        push_unused_effect_layer_findings(
+            &mut self.cc_rows,
             &self.results.unused_effect_layers,
             self.root,
             self.rules.unused_effect_layers,
         );
-        push_duplicate_export_alias_issues(
-            &mut self.issues,
+        push_duplicate_export_alias_findings(
+            &mut self.cc_rows,
             &self.results.duplicate_export_aliases,
             self.root,
             self.rules.duplicate_export_aliases,
         );
-        push_unused_tagged_error_issues(
-            &mut self.issues,
+        push_unused_tagged_error_findings(
+            &mut self.cc_rows,
             &self.results.unused_tagged_errors,
             self.root,
             self.rules.unused_tagged_errors,
         );
-        push_unproduced_catch_tag_issues(
-            &mut self.issues,
+        push_unproduced_catch_tag_findings(
+            &mut self.cc_rows,
             &self.results.unproduced_catch_tags,
             self.root,
             self.rules.unproduced_catch_tags,
         );
     }
 
-    fn push_framework_route_issues(&mut self) {
-        push_unused_server_action_issues(
-            &mut self.issues,
+    fn push_framework_route_findings(&mut self) {
+        push_unused_server_action_findings(
+            &mut self.cc_rows,
             &self.results.unused_server_actions,
             self.root,
             self.rules.unused_server_actions,
         );
-        push_unused_load_data_key_issues(
-            &mut self.issues,
+        push_unused_load_data_key_findings(
+            &mut self.cc_rows,
             &self.results.unused_load_data_keys,
             self.root,
             self.rules.unused_load_data_keys,
         );
-        push_route_collision_issues(
-            &mut self.issues,
+        push_route_collision_findings(
+            &mut self.cc_rows,
             &self.results.route_collisions,
             self.root,
             self.rules.route_collision,
         );
-        push_dynamic_segment_name_conflict_issues(
-            &mut self.issues,
+        push_dynamic_segment_name_conflict_findings(
+            &mut self.cc_rows,
             &self.results.dynamic_segment_name_conflicts,
             self.root,
             self.rules.dynamic_segment_name_conflict,
         );
     }
 
-    fn push_suppression_and_catalog_issues(&mut self) {
-        push_stale_suppression_issues(
-            &mut self.issues,
+    fn push_suppression_and_catalog_findings(&mut self) {
+        push_stale_suppression_findings(
+            &mut self.cc_rows,
             &self.results.stale_suppressions,
             self.root,
             self.rules,
         );
-        push_unused_catalog_entry_issues(
-            &mut self.issues,
+        push_unused_catalog_entry_findings(
+            &mut self.cc_rows,
             &self.results.unused_catalog_entries,
             self.root,
             self.rules.unused_catalog_entries,
         );
-        push_empty_catalog_group_issues(
-            &mut self.issues,
+        push_empty_catalog_group_findings(
+            &mut self.cc_rows,
             &self.results.empty_catalog_groups,
             self.root,
             self.rules.empty_catalog_groups,
         );
-        push_unresolved_catalog_reference_issues(
-            &mut self.issues,
+        push_unresolved_catalog_reference_findings(
+            &mut self.cc_rows,
             &self.results.unresolved_catalog_references,
             self.root,
             self.rules.unresolved_catalog_references,
         );
     }
 
-    fn push_override_issues(&mut self) {
-        push_unused_dependency_override_issues(
-            &mut self.issues,
+    fn push_override_findings(&mut self) {
+        push_unused_dependency_override_findings(
+            &mut self.cc_rows,
             &self.results.unused_dependency_overrides,
             self.root,
             self.rules.unused_dependency_overrides,
         );
-        push_misconfigured_dependency_override_issues(
-            &mut self.issues,
+        push_misconfigured_dependency_override_findings(
+            &mut self.cc_rows,
             &self.results.misconfigured_dependency_overrides,
             self.root,
             self.rules.misconfigured_dependency_overrides,
@@ -1982,15 +1975,17 @@ impl CodeClimateBuilder<'_> {
 
 #[path = "dead_code_codeclimate_duplicates.rs"]
 mod dead_code_codeclimate_duplicates;
-use dead_code_codeclimate_duplicates::push_duplicate_export_issues;
+use dead_code_codeclimate_duplicates::push_duplicate_export_findings;
 
 #[path = "dead_code_codeclimate_boundary.rs"]
 mod boundary_render;
-use boundary_render::push_boundary_violation_issues;
+use boundary_render::push_boundary_violation_findings;
 
 #[path = "dead_code_codeclimate_cycles.rs"]
 mod cycles;
-use cycles::{push_circular_dep_issues, push_package_cycle_issues, push_re_export_cycle_issues};
+use cycles::{
+    push_circular_dep_findings, push_package_cycle_findings, push_re_export_cycle_findings,
+};
 
 #[cfg(test)]
 #[path = "dead_code_codeclimate_tests.rs"]

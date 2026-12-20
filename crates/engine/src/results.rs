@@ -17,7 +17,7 @@ use fallow_types::source_fingerprint::SourceFingerprint;
 use fallow_types::workspace::WorkspaceDiagnostic;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::{duplicates, module_graph, trace};
+use crate::{duplication, module_graph, trace};
 
 pub use crate::security::{
     derive_security_severity, enable_security_rules, resolve_security_finding_severity,
@@ -178,7 +178,7 @@ pub struct ProjectAnalysisOutput {
     /// Dead-code findings with optionally retained parser artifacts.
     pub dead_code: DeadCodeAnalysisOutput,
     /// Duplication report for the same file set.
-    pub duplication: duplicates::DuplicationReport,
+    pub duplication: duplication::DuplicationReport,
 }
 
 /// Typed project analysis result with reusable session artifacts.
@@ -187,10 +187,12 @@ pub struct ProjectAnalysisArtifacts {
     /// Dead-code findings with all reusable pipeline artifacts.
     pub dead_code: DeadCodeAnalysisArtifacts,
     /// Duplication report for the same file set.
-    pub duplication: duplicates::DuplicationReport,
-    /// The clone groups that `duplicates.ignoredClones` hid from
+    pub duplication: duplication::DuplicationReport,
+    /// The clone groups that `duplication.ignoredClones` hid from
     /// `duplication`.
-    pub ignored_clone_groups: Vec<duplicates::IgnoredCloneGroup>,
+    pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
+    /// Files skipped by each default duplication ignore pattern.
+    pub default_ignore_skips: duplication::DefaultIgnoreSkips,
     /// Diff scope the run was limited to, when one was resolved.
     pub changed_files: Option<FxHashSet<PathBuf>>,
     /// Per-file source fingerprints for downstream cache invalidation.
@@ -216,62 +218,146 @@ impl ProjectAnalysisArtifacts {
 #[derive(Debug)]
 pub struct DuplicationAnalysis {
     /// The clone groups after every filter, with statistics.
-    pub report: duplicates::DuplicationReport,
+    pub report: duplication::DuplicationReport,
     /// Files that the built-in duplication ignores skipped, per pattern.
-    pub default_ignore_skips: duplicates::DefaultIgnoreSkips,
-    /// The clone groups that `duplicates.ignoredClones` hid from `report`.
-    pub ignored_clone_groups: Vec<duplicates::IgnoredCloneGroup>,
+    pub default_ignore_skips: duplication::DefaultIgnoreSkips,
+    /// The clone groups that `duplication.ignoredClones` hid from `report`.
+    pub ignored_clone_groups: Vec<duplication::IgnoredCloneGroup>,
 }
 
-/// The complexity findings that can fail a run, counted by severity band.
+/// Count blocking findings before `--top` and section selection limit the lists.
 ///
-/// A finding counts when its `complexity-*` rule resolves to `error` (see
-/// [`fallow_output::ComplexityViolation::blocks`]). The counts are taken after
-/// the rules, the diff filter and the baseline, and before `--top` and the
-/// section selection. Both of these only select what the report lists, so
-/// `report.findings` can hold fewer findings than the counts, or none. An armed
-/// exit gate reads the counts, not the list (issues #6689 and #6690).
+/// Complexity counts use the same rules as `split_thresholds` after the
+/// baseline filter. Invalid comments count once per finding. All views
+/// report the same gate verdict and `observed` count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HealthFindingsGate {
-    /// Blocking findings in the `moderate` band.
-    pub moderate: usize,
-    /// Blocking findings in the `high` band.
-    pub high: usize,
-    /// Blocking findings in the `critical` band.
-    pub critical: usize,
+    moderate: usize,
+    high: usize,
+    critical: usize,
+    /// Invalid threshold comments at error level. They have no complexity band.
+    pub invalid_threshold_overrides: usize,
+}
+
+/// Split a complexity violation into its per-rule `(ExceededThreshold, EffectiveSeverity)`
+/// entries, omitting any dimension whose resolved rule is `Severity::Off`.
+///
+/// Both [`HealthFindingsGate::from_violations`] and report threshold splitting
+/// call this single derivation so the pre-`--top` gate count and the post-split
+/// report rows always agree, including for `Severity::Off` rules and
+/// `overrides[].rules`.
+pub fn for_each_split_dimension(
+    violation: &fallow_output::ComplexityViolation,
+    config: &ResolvedConfig,
+    fail_on_findings: bool,
+    mut visit: impl FnMut(
+        fallow_output::ExceededThreshold,
+        fallow_types::output_dead_code::EffectiveSeverity,
+    ),
+) {
+    use fallow_config::Severity;
+    use fallow_output::ExceededThreshold as Limit;
+    use fallow_types::output_dead_code::EffectiveSeverity;
+
+    let to_effective = |level: Severity| match level {
+        Severity::Error => Some(EffectiveSeverity::Error),
+        Severity::Warn if fail_on_findings => Some(EffectiveSeverity::Error),
+        Severity::Warn => Some(EffectiveSeverity::Warn),
+        Severity::Off => None,
+    };
+
+    let limit = violation.exceeded;
+    let rules = config.resolve_rules_for_path(&violation.path);
+    if limit.is_file_lines() {
+        if let Some(effective) = to_effective(rules.complexity_file_lines) {
+            visit(Limit::FileLines, effective);
+        }
+        return;
+    }
+    for (included, exceeded, level) in [
+        (
+            limit.includes_cyclomatic(),
+            Limit::Cyclomatic,
+            rules.complexity_cyclomatic,
+        ),
+        (
+            limit.includes_cognitive(),
+            Limit::Cognitive,
+            rules.complexity_cognitive,
+        ),
+        (limit.includes_crap(), Limit::Crap, rules.complexity_crap),
+    ] {
+        if included && let Some(effective) = to_effective(level) {
+            visit(exceeded, effective);
+        }
+    }
 }
 
 impl HealthFindingsGate {
-    /// Count the blocking findings of a complete finding list.
+    /// Count already-split blocking findings from a rendered list (used by
+    /// `audit` after it adjusts gate severities, and by unit tests).
     #[must_use]
     pub fn from_findings<'a>(
-        findings: impl IntoIterator<Item = &'a fallow_output::ComplexityViolation>,
+        findings: impl IntoIterator<Item = &'a fallow_output::HealthFinding>,
     ) -> Self {
         let mut gate = Self::default();
-        for finding in findings.into_iter().filter(|finding| finding.blocks()) {
-            match finding.severity {
-                fallow_output::FindingSeverity::Moderate => gate.moderate += 1,
-                fallow_output::FindingSeverity::High => gate.high += 1,
-                fallow_output::FindingSeverity::Critical => gate.critical += 1,
+        for finding in findings {
+            if finding.blocks() {
+                gate.record(finding.severity);
             }
         }
         gate
     }
 
-    /// Every blocking finding.
+    /// Count blocking findings from pre-split violations using the shared
+    /// per-dimension rule derivation used by report threshold splitting.
     #[must_use]
-    pub const fn blocking(self) -> usize {
-        self.moderate + self.high + self.critical
+    pub fn from_violations<'a>(
+        violations: impl IntoIterator<Item = &'a fallow_output::ComplexityViolation>,
+        config: &ResolvedConfig,
+        fail_on_findings: bool,
+    ) -> Self {
+        use fallow_types::output_dead_code::EffectiveSeverity;
+
+        let mut gate = Self::default();
+        for violation in violations {
+            for_each_split_dimension(
+                violation,
+                config,
+                fail_on_findings,
+                |_exceeded, effective| {
+                    if effective == EffectiveSeverity::Error {
+                        gate.record(violation.severity);
+                    }
+                },
+            );
+        }
+        gate
     }
 
-    /// The blocking findings at or above `floor`, the count that
-    /// `--min-severity` judges.
+    /// Blocking complexity findings and invalid comments for the default gate.
     #[must_use]
-    pub const fn blocking_at_or_above(self, floor: fallow_output::FindingSeverity) -> usize {
+    pub const fn blocking(&self) -> usize {
+        self.moderate + self.high + self.critical + self.invalid_threshold_overrides
+    }
+
+    /// Blocking complexity findings at or above `floor`.
+    #[must_use]
+    pub const fn blocking_at_or_above(&self, floor: fallow_output::FindingSeverity) -> usize {
+        use fallow_output::FindingSeverity::{Critical, High, Moderate};
         match floor {
-            fallow_output::FindingSeverity::Moderate => self.blocking(),
-            fallow_output::FindingSeverity::High => self.high + self.critical,
-            fallow_output::FindingSeverity::Critical => self.critical,
+            Moderate => self.moderate + self.high + self.critical,
+            High => self.high + self.critical,
+            Critical => self.critical,
+        }
+    }
+
+    const fn record(&mut self, severity: fallow_output::FindingSeverity) {
+        use fallow_output::FindingSeverity::{Critical, High, Moderate};
+        match severity {
+            Moderate => self.moderate += 1,
+            High => self.high += 1,
+            Critical => self.critical += 1,
         }
     }
 }
@@ -334,9 +420,7 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     /// production mode). There an entry can match nothing only because its
     /// file was not analyzed. The gate reads this field.
     pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
-    /// The blocking complexity findings of the run, counted before `--top`
-    /// and the section selection cut `report.findings`. The findings gates
-    /// read this field.
+    /// Blocking findings before `--top` and section selection limit the lists.
     pub findings_gate: HealthFindingsGate,
 }
 
@@ -344,7 +428,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
     /// Drop presentation-only grouping resolver state while preserving the
     /// command-neutral health analysis payload.
     #[must_use]
-    pub fn without_group_resolver(self) -> HealthAnalysisResult<()> {
+    pub(crate) fn without_group_resolver(self) -> HealthAnalysisResult<()> {
         HealthAnalysisResult {
             report: self.report,
             type_aware_meta: self.type_aware_meta,

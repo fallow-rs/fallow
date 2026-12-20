@@ -1,3 +1,5 @@
+mod baseline;
+mod duplication;
 mod jscpd;
 mod jsonc;
 mod knip;
@@ -111,13 +113,28 @@ pub fn run_migrate(
     dry_run: bool,
     from: Option<&Path>,
 ) -> ExitCode {
+    if let Some(result) = from.and_then(|path| baseline::from_file(root, path)) {
+        return match result {
+            Ok(json) => {
+                eprintln!(
+                    "Review the analysis settings before use. Missing settings use the defaults."
+                );
+                println!("{json}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Error: {error}");
+                exit_invalid_input()
+            }
+        };
+    }
     if !dry_run && let Some(code) = reject_existing_fallow_config(root) {
         return code;
     }
 
     let result = from.map_or_else(|| migrate_auto_detect(root), migrate_from_file);
 
-    let result = match result {
+    let mut result = match result {
         Ok(r) => r,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -137,10 +154,17 @@ pub fn run_migrate(
         return exit_invalid_input();
     }
 
+    duplication::pin_duplication_mode(&mut result.config);
     let format = OutputFormat::pick(use_toml, use_jsonc, &result);
 
     let output_content = match format {
-        OutputFormat::Toml => generate_toml(&result),
+        OutputFormat::Toml => match generate_toml(&result) {
+            Ok(content) => content,
+            Err(error) => {
+                eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
+                return exit_invalid_input();
+            }
+        },
         OutputFormat::Jsonc | OutputFormat::Json => {
             generate_jsonc(&result, crate::init::has_local_schema_file(root))
         }
@@ -170,8 +194,8 @@ pub fn run_migrate(
     ExitCode::SUCCESS
 }
 
-/// Reject the migration when a fallow config already exists at `root`.
-/// Returns `Some(exit_code)` to abort, `None` to proceed.
+/// Reject the migration when a Fallow config already exists at `root`.
+/// Return the exit code to stop the migration.
 fn reject_existing_fallow_config(root: &Path) -> Option<ExitCode> {
     let existing_names = [
         ".fallowrc.json",
@@ -199,8 +223,8 @@ fn reject_existing_fallow_config(root: &Path) -> Option<ExitCode> {
 }
 
 /// Scope difference between knip's `ignore` and fallow's `ignoreFindings`.
-/// knip suppresses every issue whose file path matches, including
-/// dependency and manifest issues; `ignoreFindings` only hides findings that
+/// knip suppresses every finding whose file path matches, including
+/// dependency and manifest findings; `ignoreFindings` only hides findings that
 /// a matching source file owns. Printed for every knip migration, not only
 /// when `ignore` was present, so the narrower semantics are stated before a
 /// user reaches for the key.
@@ -223,7 +247,7 @@ const KNIP_MIGRATION_DOCS_URL: &str = "https://fallow.tools/docs/migration/from-
 /// `error`. The rule names and the docs link follow.
 const KNIP_SEVERITY_NOTE: &str = "\
 Note: the migrated config sets these rules to `error`, because knip reports
-their issue types as errors. The fallow default for them is `warn`, and a
+their rules as errors. The fallow default for them is `warn`, and a
 warning does not fail a run.";
 
 /// Print the migrated-sources list, migration warnings, the knip
@@ -467,6 +491,12 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
         .and_then(|n| n.to_str())
         .unwrap_or_default();
 
+    if matches!(
+        filename,
+        ".fallowrc.json" | ".fallowrc.jsonc" | "fallow.toml" | ".fallow.toml"
+    ) {
+        return Err(fallow_types::MIGRATE_V4_HINT.into());
+    }
     if filename.contains("knip") {
         if filename.ends_with(".ts") {
             return Err(format!(

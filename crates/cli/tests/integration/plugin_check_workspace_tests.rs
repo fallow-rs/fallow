@@ -4,7 +4,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-//! `fallow plugin-check` evaluates an external plugin in each package that
+//! `fallow config plugins` evaluates an external plugin in each package that
 //! runs it: the analysis activates a plugin with the dependencies of one
 //! workspace and resolves its manifest globs from that workspace root.
 
@@ -17,7 +17,8 @@ const ROUTES_PLUGIN: &str = r#"{"name":"routes","enablers":["route-kit"],"manife
 
 fn plugin_check(root: &Path) -> serde_json::Value {
     let output = run_fallow_raw(&[
-        "plugin-check",
+        "config",
+        "plugins",
         "--root",
         root.to_str().unwrap(),
         "--format",
@@ -80,7 +81,8 @@ fn plugin_check_reads_the_workspace_that_enables_the_plugin() {
     );
 
     let output = run_fallow_raw(&[
-        "plugin-check",
+        "config",
+        "plugins",
         "--root",
         root.to_str().unwrap(),
         "--format",
@@ -139,6 +141,39 @@ fn plugin_check_counts_a_root_tool_that_a_workspace_script_calls() {
         serde_json::json!([".", "packages/app"]),
         "{json}"
     );
+}
+
+#[test]
+fn plugin_check_production_precedence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    monorepo(
+        root,
+        r#"{"name":"app","scripts":{"test":"route-kit test"}}"#,
+    );
+    write(
+        root,
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"],"devDependencies":{"route-kit":"1.0.0"}}"#,
+    );
+    write(
+        root,
+        "node_modules/route-kit/package.json",
+        r#"{"name":"route-kit","version":"1.0.0","bin":{"route-kit":"cli.js"}}"#,
+    );
+    super::command_production_rule_tests::production_cases(root, |mut cmd, production| {
+        cmd.args(["config", "plugins", "--format", "json", "--quiet"]);
+        let output = crate::common::execute_command(cmd);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let json = parse_json(&output);
+        let active = &json["plugins"][0]["active_in"];
+        let expected = if production {
+            vec!["."]
+        } else {
+            vec![".", "packages/app"]
+        };
+        assert_eq!(*active, serde_json::json!(expected), "{json}");
+    });
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! `module-federation.config.*` file default-exports the options object and is
 //! owned by this plugin. The same options also reach a Federation plugin call
 //! inside a bundler config, which the webpack, rspack, rsbuild, vite and
-//! Next.js plugins read through [`apply_bundler_plugin_options`]. A call is read
+//! Next.js plugins read through [`apply_bundler_options`]. A call is read
 //! wherever it sits in the config, because a plugin list is nested, held by a
 //! variable, or built inside a hook as often as it is a literal array.
 //!
@@ -304,35 +304,7 @@ fn apply_ast(
     read.declares_key
 }
 
-/// Return whether the config declares a Federation key.
-fn apply_from_source(
-    result: &mut PluginResult,
-    source: &str,
-    location: &ConfigLocation<'_>,
-    plugin_label: &str,
-    sites: &FederationSites,
-) -> bool {
-    config_parser::with_config_ast(source, location.source_path, |ast| {
-        apply_ast(result, ast, location, plugin_label, sites)
-    })
-    .unwrap_or_default()
-}
-
 /// Read Federation plugin calls in a bundler config and its direct imports.
-/// The `base` directories override the config directory for exposed paths and remote aliases.
-pub(super) fn apply_bundler_plugin_options(
-    result: &mut PluginResult,
-    source: &str,
-    config_path: &Path,
-    root: &Path,
-    base: FederationBase<'_>,
-    plugin_label: &str,
-) {
-    config_parser::with_config_ast(source, config_path, |ast| {
-        apply_bundler_options(result, ast, root, base, plugin_label);
-    });
-}
-
 pub(super) fn apply_bundler_options(
     result: &mut PluginResult,
     ast: &ParsedConfigAst<'_, '_>,
@@ -357,7 +329,9 @@ pub(super) fn apply_bundler_options(
             source_path: &helper_path,
             ..location
         };
-        apply_from_source(result, &helper_source, &helper, plugin_label, &sites);
+        ParsedConfigAst::with(&helper_source, &helper_path, |ast| {
+            apply_ast(result, ast, &helper, plugin_label, &sites)
+        });
     }
 }
 
@@ -559,9 +533,7 @@ fn read(
     config_path: &Path,
     sites: &FederationSites,
 ) -> (FederationConfig, Vec<UnreadDeclaration>) {
-    let read =
-        config_parser::with_config_ast(source, config_path, |ast| read_declarations(ast, sites))
-            .unwrap_or_default();
+    let read = ParsedConfigAst::with(source, config_path, |ast| read_declarations(ast, sites));
     (read.config, read.unread)
 }
 
@@ -1132,9 +1104,11 @@ define_plugin! {
     enablers: ENABLERS,
     config_patterns: CONFIG_PATTERNS,
     always_used: ALWAYS_USED,
-    resolve_config(config_path, source, root) {
+    resolve_config(ast, root) {
+        let config_path = ast.path;
+
         let mut result = PluginResult::default();
-        super::add_import_referenced_dependencies(&mut result, source, config_path);
+        super::add_import_referenced_dependencies(&mut result, ast);
 
         let location = ConfigLocation {
             config_path,
@@ -1150,9 +1124,9 @@ define_plugin! {
             result.always_used_files.push(globset::escape(&relative));
         }
 
-        let declares_key = apply_from_source(
+        let declares_key = apply_ast(
             &mut result,
-            source,
+            ast,
             &location,
             "module-federation",
             &FederationSites {
@@ -1178,7 +1152,7 @@ mod tests {
     const ROOT: &str = "/project";
 
     fn resolve(source: &str) -> PluginResult {
-        ModuleFederationPlugin.resolve_config(Path::new(CONFIG), source, Path::new(ROOT))
+        ModuleFederationPlugin.resolve_fixture(Path::new(CONFIG), source, Path::new(ROOT))
     }
 
     fn entry_patterns(result: &PluginResult) -> Vec<String> {
@@ -1354,7 +1328,7 @@ mod tests {
                 remotes: { checkout: 'checkout@https://example.test/remoteEntry.js' },
             };
         ";
-        let nested = ModuleFederationPlugin.resolve_config(
+        let nested = ModuleFederationPlugin.resolve_fixture(
             Path::new("/project/packages/host/module-federation.config.ts"),
             source,
             Path::new("/project"),
@@ -1593,17 +1567,22 @@ mod tests {
     fn inline_bundler_options_record_under_the_bundler_plugin() {
         let mut result = PluginResult::default();
         let config_path = Path::new("/project/webpack.config.js");
-        apply_bundler_plugin_options(
-            &mut result,
+        ParsedConfigAst::with(
             r"
             module.exports = {
                 plugins: [new ModuleFederationPlugin({ remotes: envRemotes() })],
             };
             ",
             config_path,
-            Path::new("/project"),
-            FederationBase::default(),
-            "webpack",
+            |ast| {
+                apply_bundler_options(
+                    &mut result,
+                    ast,
+                    Path::new("/project"),
+                    FederationBase::default(),
+                    "webpack",
+                );
+            },
         );
         assert_eq!(result.config_diagnostics.len(), 1);
         let diagnostic = &result.config_diagnostics[0];
@@ -1662,7 +1641,7 @@ mod tests {
 
     #[test]
     fn a_nested_config_file_is_credited_as_used() {
-        let nested = ModuleFederationPlugin.resolve_config(
+        let nested = ModuleFederationPlugin.resolve_fixture(
             Path::new("/project/packages/host/module-federation.config.ts"),
             r"export default { exposes: { './Button': './src/Button.tsx' } };",
             Path::new("/project"),
@@ -2411,7 +2390,7 @@ mod tests {
     /// no file.
     #[test]
     fn a_target_outside_the_plugin_root_keeps_its_parent_segments() {
-        let result = ModuleFederationPlugin.resolve_config(
+        let result = ModuleFederationPlugin.resolve_fixture(
             Path::new("/project/packages/app/webpack.config.js"),
             r"export default { exposes: { './Thing': '../shared/src/Thing.tsx', './Lib': '../shared/src/lib' } };",
             Path::new("/project/packages/app"),

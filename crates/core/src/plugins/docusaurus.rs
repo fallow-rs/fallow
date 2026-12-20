@@ -137,18 +137,16 @@ impl Plugin for DocusaurusPlugin {
         ]
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
+    fn resolve_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
         let mut result = PluginResult::default();
         let mut referenced_dependencies = FxHashSet::default();
 
-        let Some((imports, parsed)) =
-            config_parser::with_literal_config_ast(source, config_path, |ast| {
-                (ast.imports(), parse_docusaurus_config(ast, root))
-            })
-        else {
-            return result;
-        };
-        for import in imports {
+        let parsed = parse_docusaurus_config(ast, root);
+        for import in ast.imports() {
             referenced_dependencies.insert(crate::resolve::extract_package_name(&import));
         }
 
@@ -283,7 +281,7 @@ fn parse_docusaurus_config(
     root: &Path,
 ) -> Option<ParsedDocusaurusConfig> {
     let config_path = ast.path;
-    ast.read(|program| {
+    ast.literal().and_then(|program| {
         let config = config_parser::find_config_object(program)?;
 
         let mut result = ParsedDocusaurusConfig {
@@ -1032,7 +1030,7 @@ mod tests {
         "#;
 
         let plugin = DocusaurusPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             &temp.path().join("docusaurus.config.ts"),
             source,
             temp.path(),
@@ -1128,7 +1126,7 @@ mod tests {
         "#;
 
         let plugin = DocusaurusPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/docusaurus.config.ts"),
             source,
             Path::new("/project"),
@@ -1151,7 +1149,7 @@ mod tests {
         "#;
 
         let plugin = DocusaurusPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/docusaurus.config.ts"),
             source,
             Path::new("/project"),
@@ -1176,7 +1174,7 @@ mod tests {
         "#;
 
         let plugin = DocusaurusPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/docusaurus.config.ts"),
             source,
             Path::new("/project"),
@@ -1208,7 +1206,7 @@ mod tests {
         "#;
 
         let plugin = DocusaurusPlugin;
-        let result = plugin.resolve_config(
+        let result = plugin.resolve_fixture(
             Path::new("/project/docusaurus.config.ts"),
             source,
             Path::new("/project"),

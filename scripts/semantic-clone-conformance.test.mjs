@@ -23,7 +23,7 @@ import { parseArgs as parseModelArgs } from "./semantic-clone-model-evidence.mjs
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const MANIFEST = resolve(REPO_ROOT, "tests/semantic-clone-corpus/manifest.json");
-const PROTOCOL_MANIFEST = resolve(REPO_ROOT, "crates/api/similar-code-protocol.json");
+const PROTOCOL_MANIFEST = resolve(REPO_ROOT, "crates/similar/similar-code-protocol.json");
 const CANDLE_BASELINE = resolve(
   REPO_ROOT,
   "tests/semantic-clone-corpus/evidence/jina-v2-code-f32-candle.json",
@@ -35,9 +35,10 @@ const countLines = (path) => {
 };
 
 const mockReport = (loaded, testCase, cloneGroups = []) => ({
-  kind: "dupes",
+  kind: "duplication",
   schema_version: loaded.manifest.deterministic_baseline.schema_version,
-  clone_groups: cloneGroups,
+  protocol_version: 1,
+  findings: cloneGroups.map((details) => ({ rule: "code-duplication", details })),
   stats: {
     total_files: testCase.files.length,
     total_lines: testCase.files.reduce(
@@ -169,7 +170,7 @@ test("conformance rejects incomplete or out-of-scope fallow reports", () => {
         fileLineCounts,
         loaded.manifest.deterministic_baseline,
       ),
-    /report kind must be dupes/,
+    /report kind must be duplication/,
   );
   assert.throws(
     () =>

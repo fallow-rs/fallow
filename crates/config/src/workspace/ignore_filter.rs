@@ -23,6 +23,7 @@ pub fn refresh_ignore_workspaces_snapshot(
         &config.ignore_patterns,
         &config.workspace_patterns,
         &config.ignore_workspaces,
+        super::WorkspaceIo::Parallel,
     );
     config.ignore_workspaces.snapshot_for(&config.root)
 }
@@ -41,6 +42,7 @@ pub fn discover_workspaces_for_patterns_and_ignores(
         &crate::IgnorePatternSet::empty(),
         extra_patterns,
         ignore_workspaces,
+        super::WorkspaceIo::Parallel,
     )
     .map(|(workspaces, _)| workspaces)
     .unwrap_or_default()
@@ -61,12 +63,16 @@ pub fn discover_workspaces_with_config(
     extra_patterns: &[String],
     ignore_workspaces: &crate::IgnoreWorkspacesMatcher,
 ) -> Result<(Vec<WorkspaceInfo>, Vec<WorkspaceDiagnostic>), WorkspaceLoadError> {
+    // A scope base can come from a canonical directory, so the clear follows
+    // the start of the canonical directories.
+    let _canonical_dirs = crate::manifest_pass::begin_analysis_canonical_dirs();
     crate::clear_project_scope_bases();
     let (workspaces, diagnostics) = collect_workspaces_and_diagnostics(
         root,
         ignore_patterns,
         extra_patterns,
         ignore_workspaces,
+        super::WorkspaceIo::Parallel,
     )?;
     emit_diagnostics(root, &diagnostics);
 

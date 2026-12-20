@@ -35,8 +35,8 @@ struct NameOwner {
 const NAME_OWNERS: &[NameOwner] = &[
     NameOwner {
         path: "crates/config/src/run_inputs/env.rs",
-        names: 17,
-        why: "the names of the variables that the snapshot reads",
+        names: 18,
+        why: "the snapshot reads the run variables and the removed duplication variable",
     },
     NameOwner {
         path: "crates/config/src/production_env.rs",
@@ -56,16 +56,21 @@ const NAME_OWNERS: &[NameOwner] = &[
     },
     NameOwner {
         path: "crates/engine/src/resolved_run/resolve.rs",
-        names: 1,
-        why: "the source of the cache directory names the variable of the snapshot value",
+        names: 2,
+        why: "the cache directory source and the replacement for the removed duplication variable",
     },
     NameOwner {
-        path: "crates/api/src/run.rs",
+        path: "crates/engine/src/programmatic/extensions.rs",
+        names: 2,
+        why: "the signed coverage command receives the two production variables for its own EnvSnapshot",
+    },
+    NameOwner {
+        path: "crates/engine/src/programmatic/run.rs",
         names: 1,
         why: "the error of an invalid type-aware variable names it",
     },
     NameOwner {
-        path: "crates/api/src/runtime/type_aware_config.rs",
+        path: "crates/engine/src/programmatic/runtime/type_aware_config.rs",
         names: 1,
         why: "the error of a type-aware layer that the caller did not request names the variable",
     },
@@ -115,17 +120,17 @@ const NAME_OWNERS: &[NameOwner] = &[
         why: "the topic name of a tool guide",
     },
     NameOwner {
-        path: "crates/api/src/audit_run/base_ref.rs",
+        path: "crates/engine/src/programmatic/audit_base.rs",
         names: 1,
         why: "the audit base of the callers without a resolved run",
     },
     NameOwner {
-        path: "crates/api/src/runtime/audit_base_ref.rs",
+        path: "crates/engine/src/programmatic/runtime/audit_base_ref.rs",
         names: 2,
         why: "the error context names the origin of the audit base",
     },
     NameOwner {
-        path: "crates/api/src/coverage.rs",
+        path: "crates/engine/src/programmatic/coverage.rs",
         names: 1,
         why: "the error context names the origin of the coverage root",
     },
@@ -137,7 +142,7 @@ const NAME_CONSTANTS: &[&str] = &[
     "PRODUCTION_ENV",
     "PRODUCTION_DEAD_CODE_ENV",
     "PRODUCTION_HEALTH_ENV",
-    "PRODUCTION_DUPES_ENV",
+    "PRODUCTION_DUPLICATION_ENV",
     "CACHE_DIR_ENV",
     "CACHE_MAX_SIZE_ENV",
     "PACKAGE_BASELINES_ENV",

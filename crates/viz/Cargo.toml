@@ -1,0 +1,36 @@
+[package]
+name = "fallow-viz"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://fallow.tools/docs/cli/"
+keywords.workspace = true
+categories.workspace = true
+description = "Render Fallow project maps as HTML, DOT or Mermaid"
+
+[[bin]]
+name = "fallow-viz"
+path = "src/main.rs"
+required-features = ["renderer"]
+
+[features]
+default = ["renderer"]
+renderer = ["dep:open", "dep:rustc-hash", "serde_json/float_roundtrip"]
+
+[dependencies]
+fallow-process = { workspace = true, features = ["extension"] }
+open = { workspace = true, optional = true }
+rustc-hash = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+sha2.workspace = true
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

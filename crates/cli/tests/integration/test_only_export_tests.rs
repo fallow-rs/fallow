@@ -8,18 +8,18 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::common::{copy_fixture, parse_json, run_fallow_in_root};
+use crate::common::{copy_fixture, parse_analysis, run_fallow_in_root};
 
 const FIXTURE: &str = "test-only-exports";
 const INCLUDE_TYPES: &str = r#"{
-    "rules": { "test-only-exports": "error" },
+    "rules": { "test-only-export": "error" },
     "testOnlyExports": { "includeTypes": true }
 }"#;
 
 fn dead_code(root: &Path, extra: &[&str]) -> Value {
     let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
     args.extend_from_slice(extra);
-    parse_json(&run_fallow_in_root("dead-code", root, &args))
+    parse_analysis(&run_fallow_in_root("dead-code", root, &args))
 }
 
 fn names(json: &Value, key: &str) -> Vec<String> {
@@ -276,7 +276,7 @@ fn keep_export_tags_decides_internal_exports() {
     let dir = copy_fixture(FIXTURE);
     write_config(
         dir.path(),
-        r#"{ "keepExportTags": ["public"], "rules": { "test-only-exports": "error" } }"#,
+        r#"{ "keepExportTags": ["public"], "rules": { "test-only-export": "error" } }"#,
     );
     let json = dead_code(dir.path(), &[]);
     assert!(
@@ -359,7 +359,8 @@ fn selector_in_production_mode_warns() {
         dir.path(),
         &[
             "--production",
-            "--test-only-exports",
+            "--only-rules",
+            "test-only-export",
             "--format",
             "json",
             "--no-cache",
@@ -368,7 +369,7 @@ fn selector_in_production_mode_warns() {
     assert!(
         output
             .stderr
-            .contains("--test-only-exports finds nothing in production mode"),
+            .contains("--only-rules test-only-export finds nothing in production mode"),
         "stderr: {}",
         output.stderr
     );
@@ -382,7 +383,7 @@ fn sarif_uses_the_rule_id() {
         dir.path(),
         &["--format", "sarif", "--quiet", "--no-cache"],
     );
-    let sarif = parse_json(&output);
+    let sarif = parse_analysis(&output);
     let rule_ids: Vec<&str> = sarif["runs"][0]["results"]
         .as_array()
         .unwrap()

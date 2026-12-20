@@ -34,7 +34,7 @@ pub(crate) fn resolve_folder(path: &Path) -> FolderRoot {
     if std::fs::symlink_metadata(path).is_err() {
         return FolderRoot::Absent;
     }
-    match fallow_api::validate_root(path) {
+    match fallow_engine::validate::validate_root(path) {
         Ok(root) => FolderRoot::Valid(root),
         Err(message) => FolderRoot::Refused(message),
     }
@@ -89,12 +89,12 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let repo = temp.path().join("repo");
         std::fs::create_dir_all(&repo).expect("repo dir");
-        fallow_api::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
+        fallow_engine::git_fixture::fixture_git(&repo, &["init", "-q", "-b", "main"]);
         let outside = temp.path().join("outside");
         std::fs::create_dir_all(outside.join("app")).expect("outside dir");
         std::os::unix::fs::symlink(&outside, repo.join("packages")).expect("link");
-        fallow_api::git_fixture::fixture_git(&repo, &["add", "packages"]);
-        fallow_api::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
+        fallow_engine::git_fixture::fixture_git(&repo, &["add", "packages"]);
+        fallow_engine::git_fixture::fixture_git(&repo, &["commit", "-q", "-m", "link"]);
 
         let refused = resolve_folder(&repo.join("packages").join("app"));
         assert!(

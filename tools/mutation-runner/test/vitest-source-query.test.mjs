@@ -31,7 +31,6 @@ for (const { packageName, version } of VITEST_MAJORS) {
       const companion = startCompanion();
       t.after(() => companion.stop());
       const ready = await companion.request({
-        v: 1,
         id: 1,
         type: "init",
         root: fixture.root,
@@ -42,14 +41,13 @@ for (const { packageName, version } of VITEST_MAJORS) {
         options: {},
       });
       assert.equal(ready.type, "ready", JSON.stringify(ready));
-      const dryRun = await companion.request({ v: 1, id: 2, type: "dry_run" });
+      const dryRun = await companion.request({ id: 2, type: "dry_run" });
       assert.deepEqual(
         dryRun.tests.map(({ test_id, status }) => [test_id, status]),
         [[TEST_ID, "pass"]],
         JSON.stringify(dryRun),
       );
       const result = await companion.request({
-        v: 1,
         id: 3,
         type: "run",
         mutant_id: "m60",

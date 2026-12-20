@@ -53,7 +53,7 @@ fn inherited_cycle_fixture(head_b: &str) -> TempDir {
     write(
         dir,
         ".fallowrc.json",
-        r#"{"entry": ["src/index.ts"], "rules": {"circular-dependency": "error", "unused-exports": "error"}}"#,
+        r#"{"entry": ["src/index.ts"], "rules": {"circular-dependency": "error", "unused-export": "error"}}"#,
     );
     write(
         dir,
@@ -411,8 +411,8 @@ fn worsened_warn_audit_renders_review_needed_instead_of_failed() {
         "--quiet",
         "--no-cache",
         "--no-css",
-        "--skip",
-        "dupes",
+        "--skip-analyses",
+        "duplication",
     ]);
     assert_eq!(
         audit_out.code, 0,
@@ -452,7 +452,7 @@ fn worsened_warn_audit_renders_review_needed_instead_of_failed() {
     assert!(
         rendered
             .stdout
-            .contains("Fallow audit report, 1 finding: 1 warning (1 inherited, not gated)."),
+            .contains("Fallow audit report, 2 findings: 2 warnings (2 inherited, not gated)."),
         "{}",
         rendered.stdout
     );
@@ -464,7 +464,7 @@ fn worsened_warn_audit_renders_review_needed_instead_of_failed() {
     assert!(
         rendered
             .stdout
-            .contains("<details>\n<summary>Inherited (1, not gated)</summary>"),
+            .contains("<details>\n<summary>Inherited (2, not gated)</summary>"),
         "{}",
         rendered.stdout
     );
@@ -472,12 +472,12 @@ fn worsened_warn_audit_renders_review_needed_instead_of_failed() {
     let decision: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&decision_file).unwrap()).unwrap();
     assert_eq!(
-        decision["title"], "Review needed: 1 warning",
+        decision["title"], "Review needed: 2 warnings",
         "{decision:#}"
     );
     assert_eq!(decision["conclusion"], "neutral", "{decision:#}");
     let annotations = decision["annotations"].as_array().unwrap();
-    assert_eq!(annotations.len(), 1, "{decision:#}");
+    assert_eq!(annotations.len(), 2, "{decision:#}");
     assert_eq!(annotations[0]["level"], "warning", "{decision:#}");
 }
 
@@ -492,7 +492,7 @@ fn legacy_complexity_and_stale_duplication_envelope(schema_version: u32) -> serd
         "changed_files_count": 1,
         "base_ref": "main",
         "summary": {
-            "dead_code_issues": 0,
+            "dead_code_findings": 0,
             "dead_code_has_errors": false,
             "complexity_findings": 1,
             "duplication_clone_groups": 0
@@ -540,7 +540,7 @@ fn legacy_complexity_and_stale_duplication_envelope(schema_version: u32) -> serd
                 "col": 0,
                 "origin": {
                     "type": "comment",
-                    "issue_kind": "code-duplication",
+                    "finding_kind": "code-duplication",
                     "is_file_level": false
                 },
                 "effective_severity": "error",

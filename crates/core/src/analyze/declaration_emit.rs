@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::discover::project_read::{read_project_dir, read_project_file};
+use crate::discover::project_read::{
+    is_inside_scope, read_project_dir, read_project_file, with_listed_dir_entries,
+};
 
 /// Declaration-emit lookups of one run. Each folder is listed once and each
 /// config is merged once, so the files of sibling folders share the work.
@@ -204,28 +206,48 @@ impl DeclarationEmit {
 
 /// The `tsconfig*.json` files of `dir`, sorted.
 fn tsconfig_paths(root: &Path, dir: &Path) -> Vec<PathBuf> {
-    let Some(entries) = read_project_dir(root, dir) else {
+    if !is_inside_scope(root, dir) {
         return Vec::new();
+    }
+    let mut configs: Vec<PathBuf> = if let Some(cached) = with_listed_dir_entries(dir, |entries| {
+        entries
+            .iter()
+            .filter_map(|entry| {
+                if !is_tsconfig_filename(entry.name.as_ref()) {
+                    return None;
+                }
+                let path = dir.join(entry.name.as_ref());
+                path.is_file().then_some(path)
+            })
+            .collect()
+    }) {
+        cached
+    } else {
+        let Some(entries) = read_project_dir(root, dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let file_name = entry.file_name();
+                let name = file_name.to_str()?;
+                if !is_tsconfig_filename(name) {
+                    return None;
+                }
+                let path = entry.path();
+                path.is_file().then_some(path)
+            })
+            .collect()
     };
-    let mut configs: Vec<PathBuf> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let file_name = entry.file_name();
-            let name = file_name.to_str()?;
-            if !name.starts_with("tsconfig")
-                || !Path::new(name).extension().is_some_and(|extension| {
-                    extension.eq_ignore_ascii_case("json")
-                        || extension.eq_ignore_ascii_case("jsonc")
-                })
-            {
-                return None;
-            }
-            let path = entry.path();
-            path.is_file().then_some(path)
-        })
-        .collect();
     configs.sort();
     configs
+}
+
+fn is_tsconfig_filename(name: &str) -> bool {
+    name.starts_with("tsconfig")
+        && Path::new(name).extension().is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
+        })
 }
 
 /// Whether a package.json names a declaration file as its types.

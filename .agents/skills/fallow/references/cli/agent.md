@@ -2,16 +2,18 @@
 
 Wires fallow into the coding-agent harnesses a project uses. `install` detects Claude Code, Codex, Grok Build (formerly Cursor), OpenCode, Gemini CLI, and GitHub Copilot from the project (`.claude/`, `CLAUDE.md`, `.mcp.json`, `.codex/`, `.cursor/`, `.grok/`, `opencode.json`, `opencode.jsonc`, `.opencode/`, `.gemini/`, `GEMINI.md`, `.github/copilot-instructions.md`, `.github/skills/`; `AGENTS.md` is not a signal because every harness and fallow itself write or read it), the home directory (`~/.claude`, `$CODEX_HOME` or `~/.codex`, `~/.cursor`, `~/.grok`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, `~/.gemini`, `$COPILOT_HOME` or `~/.copilot`), and the session environment (`CLAUDECODE`, `CODEX_THREAD_ID`, `CURSOR_AGENT`, `OPENCODE`, `GEMINI_CLI`, `COPILOT_CLI`), or takes `--harness`. When nothing is detected only harness-neutral files are written (`AGENTS.md`, `.agents/skills/fallow`, and `.agents/skills/fallow-setup`).
 
-Fallow uses `.grok/` in the project or home directory only for detection. It never writes to or removes that directory. If another tool created it, use `--harness` to select the agents to configure. The `GROK_*` session variables used for telemetry do not select an installation target. In a Copilot-only project (with `.github/copilot-instructions.md` or `.github/skills/` and neither `.claude/` nor `CLAUDE.md`), a shared `.mcp.json` does not trigger Claude Code detection.
+In a Copilot-only project (with `.github/copilot-instructions.md` or `.github/skills/` and neither `.claude/` nor `CLAUDE.md`), a shared `.mcp.json` does not trigger Claude Code detection.
 
 Steps per harness:
 
 | Step | Claude Code | Codex | Grok Build | OpenCode | Gemini CLI | GitHub Copilot |
 |---|---|---|---|---|---|---|
 | `guide` | `AGENTS.md` guide; `CLAUDE.md` gains an `@AGENTS.md` import (created when absent, appended as a marked block otherwise) | `AGENTS.md` guide | `AGENTS.md` guide | `AGENTS.md` guide | `AGENTS.md` guide; `GEMINI.md` gains an `@AGENTS.md` import | `AGENTS.md` guide |
-| `skill` | `.claude/skills/fallow/` and `.claude/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` |
+| `skill` | `.claude/skills/fallow/` and `.claude/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | Both skills in `.agents/skills/` for the Agents Window and `.grok/skills/` for the terminal | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` | `.agents/skills/fallow/` and `.agents/skills/fallow-setup/` |
 | `mcp` | `mcpServers.fallow` in `.mcp.json` (`--approve` also lists it in `.claude/settings.local.json`) | `[mcp_servers.fallow]` in `.codex/config.toml` (applies once the project is trusted; the `codex mcp add` next step works immediately) | `mcpServers.fallow` in `.cursor/mcp.json` | `mcp.servers.fallow` (`type: "local"`, array `command`) in `opencode.json` (or `manual_command` when only `opencode.jsonc` exists so comments stay intact) | `mcpServers.fallow` in `.gemini/settings.json` | `mcpServers.fallow` in `.mcp.json` (shared with Claude Code; `~/.copilot/mcp-config.json` under `--user`) |
-| `hooks` | `.claude/settings.json` PreToolUse gate plus `.claude/hooks/fallow-gate.sh` | `.codex/hooks.json` PreToolUse gate plus `.codex/hooks/fallow-gate.sh` (Codex runs it after you trust it in `/hooks`), and a marked routing block in `AGENTS.md` | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) |
+| `hooks` | `.claude/settings.json` PreToolUse gate plus `.claude/hooks/fallow-gate.sh` | `.codex/hooks.json` PreToolUse gate plus `.codex/hooks/fallow-gate.sh` (Codex runs it after you trust it in `/hooks`), and a marked routing block in `AGENTS.md` | `.cursor/hooks.json` beforeShellExecution gate plus `.cursor/hooks/fallow-gate.sh` | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) | skipped (`unsupported_harness`) |
+
+With `--user`, both Grok Build interfaces use only `~/.agents/skills/`. Uninstall keeps a shared skill while another harness uses it. Status reports local edits to a managed `SKILL.md` as `edited`. Review the edits before you use `--force` to replace or remove the skill.
 
 The guide is a starter `AGENTS.md` with the task map when the file is absent. An existing `AGENTS.md` gets a marked block with the commit and push gate and a pointer to the `fallow` skill, which has the task map.
 
@@ -23,12 +25,12 @@ Every file or block carries a `<!-- fallow:agent-install v1 ... -->` marker. Re-
 
 | Flag | Applies to | Description |
 |---|---|---|
-| `--harness <auto\|claude\|codex\|cursor\|grok\|opencode\|gemini\|copilot>` | `install`, `uninstall` | Repeat or separate values with commas. `grok` is an alias for `cursor`. Install and uninstall default to `auto`. |
+| `--harness <auto\|claude\|codex\|grok\|opencode\|gemini\|copilot>` | `install`, `uninstall` | Repeat or separate values with commas; default `auto` |
 | `--without <guide\|skill\|mcp\|hooks>` | `install` | Skip a step; repeatable |
 | `--dry-run` | `install`, `uninstall` | Print the plan without touching the filesystem |
 | `--force` | `install`, `uninstall` | Replace or remove skills, hook scripts, or config files fallow did not write |
 | `--approve` | `install` | Pre-approve the project MCP server for yourself in `.claude/settings.local.json`; refused when that file is tracked by git, and skipped when `.mcp.json` has no fallow-managed `fallow` entry |
-| `--user` | `install`, `uninstall` | Skill, MCP config, and gate under `$HOME` (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`, `~/.gemini/settings.json`, `~/.copilot/mcp-config.json`, `~/.claude/hooks`, `~/.codex/hooks.json`); the guide step and the `AGENTS.md` routing block are skipped, and Claude Code prints the `claude mcp add --scope user` command instead of editing `~/.claude.json` |
+| `--user` | `install`, `uninstall` | Skill, MCP config, and gate under `$HOME` (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.config/opencode/opencode.json`, `~/.gemini/settings.json`, `~/.copilot/mcp-config.json`, `~/.claude/hooks`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`); the guide step and the `AGENTS.md` routing block are skipped, and Claude Code prints the `claude mcp add --scope user` command instead of editing `~/.claude.json` |
 | `--gitignore-claude` | `install` | Append `.claude/` to `.gitignore` |
 | `--strict` | `install` | Write strict mode into the gate script: the gate blocks a git commit or push when it cannot run the audit. Commit the script to turn on strict mode for each user of the repository. A reinstall without `--strict` or `--no-strict` keeps the value of the script. With `--user`, strict mode applies to each repository that the user gate audits. Refused with `--without hooks` |
 | `--no-strict` | `install` | Turn off the strict mode that `--strict` wrote into the gate script |
@@ -58,16 +60,16 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 }
 ```
 
-`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `schema_version` is `3`; `agent status` reports `surfaces[]` with `installed`, `stale`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
+`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `schema_version` is `3`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
 
 ## Examples
 
 ```bash
-fallow agent install --dry-run                       # show the plan for the detected harnesses
-fallow agent install                                 # wire everything detected
-fallow agent install --harness claude --approve
-fallow agent install --harness opencode,gemini,copilot
-fallow agent install --without hooks --format json --quiet
-fallow agent status --format json
-fallow agent uninstall --dry-run
+fallow setup agent install --dry-run                       # show the plan for the detected harnesses
+fallow setup agent install                                 # wire everything detected
+fallow setup agent install --harness claude --approve
+fallow setup agent install --harness opencode,gemini,copilot
+fallow setup agent install --without hooks --format json --quiet
+fallow setup agent status --format json
+fallow setup agent uninstall --dry-run
 ```

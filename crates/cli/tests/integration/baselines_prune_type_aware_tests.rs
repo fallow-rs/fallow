@@ -1,7 +1,7 @@
-//! `fallow baselines prune` with type-aware analysis (issue #6345).
+//! `fallow config baselines prune` with type-aware analysis (issue #6345).
 //!
 //! Prune must run type-aware analysis for `--type-aware`. It must repeat the
-//! issue-type filters of a filtered save, because the filters select opt-in
+//! rule filters of a filtered save, because the filters select opt-in
 //! rules and the semantic identity of the run.
 
 #![allow(
@@ -73,7 +73,7 @@ fn dead_code_file(json: &Value) -> &Value {
 
 #[test]
 fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
-    let dir = project(r#"{"entry":["src/entry.ts"],"baselines":{"deadCode":"dead.json"}}"#);
+    let dir = project(r#"{"entry":["src/entry.ts"],"baselines":{"dead_code":"dead.json"}}"#);
     let target = dir.path().join("dead.json");
     let save = run(
         &dir,
@@ -94,9 +94,10 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--type-aware",
             "--check",
@@ -115,9 +116,10 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     let syntactic = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--check",
             "--format",
@@ -129,15 +131,15 @@ fn prune_type_aware_flag_prunes_a_type_aware_baseline() {
     assert_eq!(dead_code_file(&json)["status"], "refused", "{json}");
     assert_eq!(
         json["actions"][0]["command"],
-        "fallow baselines prune --type-aware --only dead-code --dead-code-baseline dead.json",
+        "fallow config baselines prune --type-aware --only-analyses dead-code --dead-code-baseline dead.json",
         "{json}"
     );
 }
 
 #[test]
-fn prune_judges_an_issue_type_filtered_baseline_under_type_aware_config() {
+fn prune_judges_an_rule_filtered_baseline_under_type_aware_config() {
     let dir = project(
-        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"baselines":{"deadCode":"files.json"}}"#,
+        r#"{"entry":["src/entry.ts"],"typeAware":{"enabled":true},"baselines":{"dead_code":"files.json"}}"#,
     );
     write(dir.path(), "src/orphan.ts", "export const z = 1;\n");
     let target = dir.path().join("files.json");
@@ -145,7 +147,7 @@ fn prune_judges_an_issue_type_filtered_baseline_under_type_aware_config() {
         &dir,
         &[
             "dead-code",
-            "--unused-files",
+            "--only-rules=unused-file",
             "--save-baseline",
             target.to_str().unwrap(),
         ],
@@ -156,9 +158,10 @@ fn prune_judges_an_issue_type_filtered_baseline_under_type_aware_config() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
-            "--only",
+            "--only-analyses",
             "dead-code",
             "--check",
             "--format",
@@ -184,7 +187,7 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
         &[
             "dead-code",
             "--no-type-aware",
-            "--test-only-exports",
+            "--only-rules=test-only-export",
             "--save-baseline",
             target.to_str().unwrap(),
         ],
@@ -192,13 +195,17 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).expect(&save.stderr);
     assert!(
-        !saved["test_only_exports"].as_array().unwrap().is_empty(),
+        !saved["dead_code"]["test_only_exports"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
         "{saved}"
     );
 
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--no-type-aware",
@@ -209,7 +216,7 @@ fn prune_keeps_the_entries_of_an_opt_in_rule_that_the_save_filter_selected() {
             target.to_str().unwrap(),
         ],
     );
-    let json = parse_json(&pruned);
+    let json = crate::common::parse_analysis(&pruned);
     assert_eq!(dead_code_file(&json)["status"], "unchanged", "{json}");
 }
 
@@ -239,6 +246,7 @@ fn prune_refuses_a_syntactic_file_in_a_type_aware_run_and_names_its_own_mode() {
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--type-aware",
@@ -258,7 +266,8 @@ fn prune_refuses_a_syntactic_file_in_a_type_aware_run_and_names_its_own_mode() {
     );
     let command = json["actions"][0]["command"].as_str().unwrap();
     assert!(
-        command.starts_with("fallow baselines prune --no-type-aware --only dead-code"),
+        command
+            .starts_with("fallow config baselines prune --no-type-aware --only-analyses dead-code"),
         "{json}"
     );
 }
@@ -278,13 +287,14 @@ fn prune_fails_when_the_required_type_aware_analysis_is_incomplete() {
     );
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
     assert_eq!(
-        saved["analysis_identity"]["completeness"], "partial",
+        saved["dead_code"]["analysis_identity"]["completeness"], "partial",
         "{saved}"
     );
 
     let pruned = run(
         &dir,
         &[
+            "config",
             "baselines",
             "prune",
             "--type-aware",

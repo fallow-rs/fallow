@@ -17,22 +17,7 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "0695cf8b60dbcef8"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "0974dff48536aaea"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "0cd40bdca6ce3020"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "10d02f2d53cca491"
     },
     {
       "check": "complexity",
@@ -62,11 +47,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "1cdbe5f17f805d05"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "2022d3c905d0fb0d"
     },
     {
@@ -78,16 +58,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "251d72da24757438"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "264aa853e5f624c7"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "2a8fb69acb4c2da2"
     },
     {
       "check": "complexity",
@@ -122,32 +92,12 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "402da34283e7eb49"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "449e6458233de07d"
     },
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "44d7f184b0e441ec"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "453c24bca5682823"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "48e021658b2bb9c0"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "4a7b95c217adfd37"
     },
     {
       "check": "complexity",
@@ -187,11 +137,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "55278504e34cc0e0"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "560b6552bc5e864e"
     },
     {
@@ -203,16 +148,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "57efce2b991c25ba"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "580d7b66ad8d1388"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "5c07d13ef88d3464"
     },
     {
       "check": "complexity",
@@ -252,11 +187,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "67f5316aa09c82da"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "6823cea7c7ac32b4"
     },
     {
@@ -283,11 +213,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "72c34a5a0ec60c81"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "7342c56dc02c92fa"
     },
     {
       "check": "complexity",
@@ -337,11 +262,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "846fa99941a111d7"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "859038fef64f8bab"
     },
     {
@@ -357,16 +277,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "87d03dd4aa629022"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "87d04db16e4dabef"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "8a99dadd6c267e34"
     },
     {
@@ -378,11 +288,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "8cccc597ddb57668"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "8f5fabca069a57ca"
     },
     {
       "check": "complexity",
@@ -407,11 +312,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "9687e869a33ecfb4"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "96a81bb9f1c27cdf"
     },
     {
@@ -422,17 +322,7 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "97842b296186ab7e"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "98777c3fcf4137b1"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "997f4decfc575bca"
     },
     {
       "check": "complexity",
@@ -478,16 +368,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "b94395ac93d1e518"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "b9f7250af0491b53"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "bce469262d89da22"
     },
     {
       "check": "complexity",
@@ -557,11 +437,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "d1abeca998e0351d"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "d3eed29f34eeb9d5"
     },
     {
@@ -588,11 +463,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "d84b1d5a24b7882b"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "d86ba48b03d029ab"
     },
     {
       "check": "complexity",
@@ -628,11 +498,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "eca387db0da6a3d3"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "edb757fb85a0c35d"
     },
     {
       "check": "complexity",

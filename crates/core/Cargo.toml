@@ -9,7 +9,7 @@ homepage.workspace = true
 documentation = "https://fallow.tools/docs/analysis/"
 keywords.workspace = true
 categories.workspace = true
-description = "Internal detector backend for fallow-engine and fallow-api"
+description = "Internal detector backend for fallow-engine"
 readme = "../../README.md"
 
 [lib]
@@ -68,6 +68,7 @@ fallow-engine = { version = ">=3.58.0", path = "../engine", default-features = f
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }
 fallow-io = { workspace = true, features = ["testing"] }
+fallow-process = { workspace = true }
 criterion = { workspace = true }
 proptest = { workspace = true }
 postcard = { workspace = true }

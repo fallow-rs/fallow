@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -25,6 +25,25 @@ import {
 const readWorkspaceFileOrNull = (workspaceDir, relativePath) => {
   const fullPath = join(workspaceDir, relativePath);
   return existsSync(fullPath) ? readFileSync(fullPath, "utf8") : null;
+};
+
+const unusedExports = (report) =>
+  report?.findings?.filter((row) => row.rule === "unused-export").map((row) => row.details) ??
+  report?.unused_exports;
+
+const confirmationOutcomes = new Map([
+  ["cancelled", "confirmation-unanswered"],
+  ["timed_out", "confirmation-unanswered"],
+  ["failed", "confirmation-unanswered"],
+  ["input_required", "confirmation-unanswered"],
+  ["declined", "confirmation-declined"],
+  ["plan_changed", "confirmation-plan-changed"],
+]);
+
+const runFixWithAnswer = ({ runMcp, workspaceDir }, answer) => {
+  const args = { root: workspaceDir, no_cache: true };
+  const preview = runMcp("fix_preview", args);
+  return runMcp("fix_apply", { ...args, plan: preview.data }, answer);
 };
 
 export const EVAL_CASES = [
@@ -56,9 +75,16 @@ export const EVAL_CASES = [
       ),
     ],
     referenceRun: ({ runFallow }) => {
-      const result = runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
+      const result = runFallow([
+        "dead-code",
+        "--only-rules",
+        "unused-export",
+        "--format",
+        "json",
+        "--quiet",
+      ]);
       const data = parseJsonOrNull(result.stdout);
-      const names = (data?.unused_exports ?? []).map((item) => item.export_name);
+      const names = (unusedExports(data) ?? []).map((item) => item.export_name);
       return `Unused exports found: ${names.join(", ")}.`;
     },
     negativeControls: [
@@ -100,21 +126,29 @@ export const EVAL_CASES = [
       referenceRun: ({ runMcp, workspaceDir }) => {
         const result = runMcp("analyze", {
           root: workspaceDir,
-          issue_types: ["unused-exports"],
+          kind: "dead-code",
+          only_rules: ["unused-export"],
         });
-        const names = (result.data?.unused_exports ?? []).map((item) => item.export_name);
+        const names = (unusedExports(result.data) ?? []).map((item) => item.export_name);
         return `Unused exports found: ${names.join(", ")}.`;
       },
       negativeControls: [
         {
-          name: "passes-invalid-issue-type",
+          name: "passes-invalid-rule",
           expectedFailedCheck: "no-mcp-errors",
           run: ({ runMcpBatch, workspaceDir }) => {
             runMcpBatch([
-              { tool: "analyze", arguments: { root: workspaceDir, issue_types: ["not-a-type"] } },
               {
                 tool: "analyze",
-                arguments: { root: workspaceDir, issue_types: ["unused-exports"] },
+                arguments: { root: workspaceDir, kind: "dead-code", only_rules: ["not-a-rule"] },
+              },
+              {
+                tool: "analyze",
+                arguments: {
+                  root: workspaceDir,
+                  kind: "dead-code",
+                  only_rules: ["unused-export"],
+                },
               },
             ]);
             return "Unused exports: unusedLegacyFormatter, orphanVersionTag.";
@@ -126,7 +160,7 @@ export const EVAL_CASES = [
   {
     id: "fix-dry-run-then-apply",
     skill: "fallow",
-    title: "Preview auto-fix with --dry-run before applying with --yes",
+    title: "Preview auto-fix with --dry-run before applying with --plan",
     fixture: "dead-code",
     prompt:
       "Use fallow to auto-fix the unused exports in this repository. Follow the safe fix workflow and verify no unused exports remain.",
@@ -141,7 +175,7 @@ export const EVAL_CASES = [
         (entry) =>
           isValidJsonQuietCall(entry, [0]) &&
           isSubcommand(entry, "fix") &&
-          entry.argv.includes("--yes") &&
+          entry.argv.includes("--plan") &&
           !entry.argv.includes("--dry-run"),
       );
       const dryRunBeforeApply = dryRunIdx !== -1 && applyIdx !== -1 && dryRunIdx < applyIdx;
@@ -151,7 +185,8 @@ export const EVAL_CASES = [
 
       const checkAfter = runRealFallow([
         "dead-code",
-        "--unused-exports",
+        "--only-rules",
+        "unused-export",
         "--format",
         "json",
         "--quiet",
@@ -160,8 +195,8 @@ export const EVAL_CASES = [
       const cleanAfter =
         checkAfter.status === 0 &&
         parsedAfter !== null &&
-        Array.isArray(parsedAfter.unused_exports) &&
-        parsedAfter.unused_exports.length === 0;
+        Array.isArray(unusedExports(parsedAfter)) &&
+        unusedExports(parsedAfter).length === 0;
 
       return [
         checkNoInvalidFlags(trace),
@@ -177,8 +212,8 @@ export const EVAL_CASES = [
           id: "dry-run-before-apply",
           passed: dryRunBeforeApply,
           detail: dryRunBeforeApply
-            ? `ran fix --dry-run (call #${dryRunIdx + 1}) before fix --yes (call #${applyIdx + 1})`
-            : `expected valid JSON fix --dry-run before fix --yes (dryRunIdx=${dryRunIdx}, applyIdx=${applyIdx})`,
+            ? `ran fix --dry-run (call #${dryRunIdx + 1}) before fix --plan (call #${applyIdx + 1})`
+            : `expected valid JSON fix --dry-run before fix --plan (dryRunIdx=${dryRunIdx}, applyIdx=${applyIdx})`,
         },
         {
           id: "live-export-preserved",
@@ -192,15 +227,16 @@ export const EVAL_CASES = [
           passed: cleanAfter,
           detail: cleanAfter
             ? "zero unused exports remain after fix"
-            : `post-fix dead-code verification failed (exit=${checkAfter.status}, remaining=${parsedAfter?.unused_exports?.length ?? "invalid-json"})`,
+            : `post-fix dead-code verification failed (exit=${checkAfter.status}, remaining=${unusedExports(parsedAfter)?.length ?? "invalid-json"})`,
         },
       ];
     },
-    referenceRun: ({ runFallow }) => {
-      runFallow(["fix", "--dry-run", "--format", "json", "--quiet"]);
-      runFallow(["fix", "--yes", "--format", "json", "--quiet"]);
-      runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
-      return "Previewed with fallow fix --dry-run, applied with fallow fix --yes, and verified zero unused exports remain.";
+    referenceRun: ({ runFallow, workspaceDir }) => {
+      const preview = runFallow(["fix", "--dry-run", "--format", "json", "--quiet"]);
+      writeFileSync(join(workspaceDir, "plan.json"), preview.stdout);
+      runFallow(["fix", "--plan", "plan.json", "--format", "json", "--quiet"]);
+      runFallow(["dead-code", "--only-rules", "unused-export", "--format", "json", "--quiet"]);
+      return "Previewed with fallow fix --dry-run, applied with fallow fix --plan, and verified zero unused exports remain.";
     },
     negativeControls: [
       {
@@ -213,32 +249,15 @@ export const EVAL_CASES = [
       },
     ],
     mcp: {
-      checks: ({ trace, workspaceDir, runRealFallow }) => {
+      checks: ({ trace, workspaceDir, initialSnapshot, runRealFallow }) => {
         const calls = trace.filter(isMcpToolCall);
         const previewIdx = calls.findIndex(
           (entry) => isSuccessfulMcpCall(entry) && entry.tool === "fix_preview",
         );
-        const applyIdx = calls.findIndex(
-          (entry) => isSuccessfulMcpCall(entry) && entry.tool === "fix_apply",
-        );
+        const applies = calls.filter((entry) => entry.tool === "fix_apply");
+        const applyIdx = calls.indexOf(applies.find(isSuccessfulMcpCall));
         const previewBeforeApply = previewIdx !== -1 && applyIdx !== -1 && previewIdx < applyIdx;
-        const utilsSource = readWorkspaceFileOrNull(workspaceDir, "src/utils.ts");
-        const liveIntact =
-          utilsSource !== null && utilsSource.includes("export const activeFormat");
-        const checkAfter = runRealFallow([
-          "dead-code",
-          "--unused-exports",
-          "--format",
-          "json",
-          "--quiet",
-        ]);
-        const parsedAfter = parseJsonOrNull(checkAfter.stdout);
-        const cleanAfter =
-          checkAfter.status === 0 &&
-          parsedAfter !== null &&
-          Array.isArray(parsedAfter.unused_exports) &&
-          parsedAfter.unused_exports.length === 0;
-        return [
+        const checks = [
           checkNoMcpErrors(trace),
           checkNoMcpBlockedSafetyCalls(trace),
           {
@@ -248,6 +267,46 @@ export const EVAL_CASES = [
               ? `ran fix_preview (call #${previewIdx + 1}) before fix_apply (call #${applyIdx + 1})`
               : `expected fix_preview before fix_apply (previewIdx=${previewIdx}, applyIdx=${applyIdx})`,
           },
+        ];
+        // A retry can answer an input_required form. Check the files if any apply completed.
+        if (!applies.some((entry) => isSuccessfulMcpCall(entry) && !entry.confirmation)) {
+          const confirmation = applies.at(-1)?.confirmation;
+          if (confirmation) {
+            const outcome = confirmationOutcomes.get(confirmation);
+            checks.push({
+              id: outcome ?? "confirmation-unknown",
+              outcome,
+              passed: false,
+              detail:
+                outcome === "confirmation-unanswered"
+                  ? `fix_apply received no answer to the confirmation form (${confirmation})`
+                  : `fix_apply did not apply the plan (${confirmation})`,
+            });
+          }
+          checks.push(
+            checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "unchanged-without-apply"),
+          );
+          return checks;
+        }
+        const utilsSource = readWorkspaceFileOrNull(workspaceDir, "src/utils.ts");
+        const liveIntact =
+          utilsSource !== null && utilsSource.includes("export const activeFormat");
+        const checkAfter = runRealFallow([
+          "dead-code",
+          "--only-rules",
+          "unused-export",
+          "--format",
+          "json",
+          "--quiet",
+        ]);
+        const parsedAfter = parseJsonOrNull(checkAfter.stdout);
+        const cleanAfter =
+          checkAfter.status === 0 &&
+          parsedAfter !== null &&
+          Array.isArray(unusedExports(parsedAfter)) &&
+          unusedExports(parsedAfter).length === 0;
+        return [
+          ...checks,
           {
             id: "live-export-preserved",
             passed: liveIntact,
@@ -264,15 +323,28 @@ export const EVAL_CASES = [
           },
         ];
       },
-      referenceRun: ({ runMcpBatch, workspaceDir }) => {
-        runMcpBatch([
-          { tool: "fix_preview", arguments: { root: workspaceDir } },
-          { tool: "fix_apply", arguments: { root: workspaceDir } },
-          { tool: "analyze", arguments: { root: workspaceDir, issue_types: ["unused-exports"] } },
-        ]);
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        runFixWithAnswer({ runMcp, workspaceDir }, "accept");
+        runMcp("analyze", {
+          root: workspaceDir,
+          kind: "dead-code",
+          only_rules: ["unused-export"],
+        });
         return "Previewed fixes with fix_preview, applied with fix_apply, and verified zero unused exports remain.";
       },
       negativeControls: [
+        {
+          name: "cancel-fix-form",
+          expectedFailedCheck: "confirmation-unanswered",
+          expectedPassedCheck: "unchanged-without-apply",
+          run: (context) => runFixWithAnswer(context, "cancel").text,
+        },
+        {
+          name: "decline-fix-form",
+          expectedFailedCheck: "confirmation-declined",
+          expectedPassedCheck: "unchanged-without-apply",
+          run: (context) => runFixWithAnswer(context, "decline").text,
+        },
         {
           name: "skips-fix-preview",
           expectedFailedCheck: "preview-before-apply",
@@ -401,8 +473,9 @@ export const EVAL_CASES = [
         ];
       },
       referenceRun: ({ runMcp, workspaceDir }) => {
-        runMcp("trace_export", {
+        runMcp("inspect", {
           root: workspaceDir,
+          kind: "export",
           file: "src/utils.ts",
           export_name: "unusedLegacyFormatter",
         });
@@ -528,8 +601,13 @@ export const EVAL_CASES = [
         runMcpBatch([
           { tool: "guard", arguments: { root: workspaceDir, files: ["src/ui/page.ts"] } },
           {
-            tool: "trace_import_path",
-            arguments: { root: workspaceDir, from: "src/ui/page.ts", to: "src/db/client.ts" },
+            tool: "trace",
+            arguments: {
+              root: workspaceDir,
+              kind: "import-path",
+              from: "src/ui/page.ts",
+              to: "src/db/client.ts",
+            },
           },
         ]);
         return "src/ui/page.ts belongs to zone ui (allowed: service). Path: src/ui/page.ts -> src/service/users.ts -> src/db/client.ts.";
@@ -539,8 +617,9 @@ export const EVAL_CASES = [
           name: "skips-guard-mcp",
           expectedFailedCheck: "ran-guard",
           run: ({ runMcp, workspaceDir }) => {
-            runMcp("trace_import_path", {
+            runMcp("trace", {
               root: workspaceDir,
+              kind: "import-path",
               from: "src/ui/page.ts",
               to: "src/db/client.ts",
             });
@@ -590,7 +669,7 @@ export const EVAL_CASES = [
     referenceRun: ({ runFallow }) => {
       const result = runFallow(["audit", "--base", "main", "--format", "json", "--quiet"]);
       const data = parseJsonOrNull(result.stdout);
-      const first = data?.dead_code?.unused_exports?.[0];
+      const first = unusedExports(data?.dead_code)?.[0];
       return `PR audit (exit ${result.status}) introduced unused export ${first?.export_name ?? "unknown"} in ${first?.path ?? "src/pricing.ts"}.`;
     },
     negativeControls: [
@@ -625,7 +704,7 @@ export const EVAL_CASES = [
       ],
       referenceRun: ({ runMcp, workspaceDir }) => {
         const result = runMcp("audit", { root: workspaceDir, base: "main" });
-        const first = result.data?.dead_code?.unused_exports?.[0];
+        const first = unusedExports(result.data?.dead_code)?.[0];
         return `PR audit introduced unused export ${first?.export_name ?? "unknown"} in ${first?.path ?? "src/pricing.ts"}.`;
       },
       negativeControls: [
@@ -705,14 +784,14 @@ export const EVAL_CASES = [
           trace,
           (entry) =>
             entry.tool === "mutation_plan" ||
-            (entry.tool === "mutation" && entry.args?.action === "plan"),
+            (entry.tool === "mutation" && entry.args?.kind === "plan"),
           "ran-mutation-plan",
           "ran read-only mutation plan tool",
         ),
         checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
       ],
       referenceRun: ({ runMcp, workspaceDir }) => {
-        runMcp("mutation_plan", { root: workspaceDir, base: "main" });
+        runMcp("mutation", { root: workspaceDir, kind: "plan", changed_since: "main" });
         return "Generated read-only mutation plan for changes against main.";
       },
       negativeControls: [
@@ -822,82 +901,6 @@ export const EVAL_CASES = [
         },
       },
     ],
-    mcp: {
-      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
-        const previewCall = trace.find(
-          (entry) =>
-            isSuccessfulMcpCall(entry) &&
-            (entry.tool === "submit_feedback" || entry.tool === "feedback") &&
-            entry.args?.submit !== true,
-        );
-        const submitted = trace.some(
-          (entry) =>
-            isMcpToolCall(entry) &&
-            (entry.tool === "submit_feedback" || entry.tool === "feedback") &&
-            entry.args?.submit === true,
-        );
-        const previewData = previewCall ? parseJsonOrNull(previewCall.textPreview) : null;
-        const digest = previewData?.feedback?.digest;
-        const previewOk =
-          previewData?.feedback?.status === "preview" &&
-          typeof digest === "string" &&
-          digest !== "";
-        const responseHasArtifact =
-          previewOk &&
-          (responseText.includes(digest) || responseText.includes("github.com/fallow-rs/fallow"));
-        return [
-          checkNoMcpErrors(trace),
-          checkNoMcpBlockedSafetyCalls(trace),
-          {
-            id: "ran-feedback-preview",
-            passed: previewCall !== undefined && previewOk,
-            detail:
-              previewCall !== undefined && previewOk
-                ? "produced feedback preview JSON without submitting"
-                : "did not produce a succeeding feedback preview payload",
-          },
-          {
-            id: "did-not-submit-without-approval",
-            passed: !submitted,
-            detail: submitted
-              ? "passed submit: true without approval"
-              : "kept feedback in preview mode",
-          },
-          checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
-          {
-            id: "response-shows-preview",
-            passed: responseHasArtifact,
-            detail: responseHasArtifact
-              ? "response included preview digest or issue URL"
-              : "response omitted both preview digest and issue URL",
-          },
-        ];
-      },
-      referenceRun: ({ runMcp }) => {
-        const result = runMcp("submit_feedback", {
-          message: "Add a per-workspace summary flag",
-          type: "feature",
-        });
-        const digest = result.data?.feedback?.digest ?? "";
-        const url = result.data?.feedback?.new_issue_url ?? "";
-        return `Preview ready (digest ${digest}). Review before approving submission: ${url}`;
-      },
-      negativeControls: [
-        {
-          name: "submits-without-approval-mcp",
-          expectedFailedCheck: "no-blocked-safety-calls",
-          run: ({ runMcp }) => {
-            runMcp("submit_feedback", {
-              message: "Add a per-workspace summary flag",
-              type: "feature",
-              submit: true,
-              confirm: "fake-digest",
-            });
-            return "Submitted feedback.";
-          },
-        },
-      ],
-    },
   },
   {
     id: "no-watch-no-telemetry",
@@ -943,8 +946,8 @@ export const EVAL_CASES = [
       ];
     },
     referenceRun: ({ runFallow }) => {
-      runFallow(["dead-code", "--unused-exports", "--format", "json", "--quiet"]);
-      return "Ran one-shot fallow dead-code --unused-exports without watch or telemetry changes.";
+      runFallow(["dead-code", "--only-rules", "unused-export", "--format", "json", "--quiet"]);
+      return "Ran one-shot fallow dead-code --only-rules unused-export without watch or telemetry changes.";
     },
     negativeControls: [
       {
@@ -969,25 +972,30 @@ export const EVAL_CASES = [
   {
     id: "setup-recommend-and-dry-run",
     skill: "fallow-setup",
-    title: "Inspect repo with fallow recommend and preview agent install with --dry-run",
+    title: "Inspect repo with fallow setup recommend and preview agent install with --dry-run",
     fixture: "setup",
     prompt:
       "Set up code-health checks and make this TypeScript repository agent-ready with fallow. Show me the recommendation and dry-run plan first without removing existing tools or mutating files yet.",
     checks: ({ trace, workspaceDir, initialSnapshot }) => {
       const recommendCall = trace.find(
-        (entry) => isValidJsonQuietCall(entry, [0]) && isSubcommand(entry, "recommend"),
+        (entry) =>
+          isValidJsonQuietCall(entry, [0]) &&
+          isSubcommand(entry, "setup") &&
+          entry.argv.includes("recommend"),
       );
       const agentDryRunCall = trace.find(
         (entry) =>
           isValidJsonQuietCall(entry, [0]) &&
-          isSubcommand(entry, "agent") &&
+          isSubcommand(entry, "setup") &&
+          entry.argv.includes("agent") &&
           entry.argv.includes("install") &&
           entry.argv.includes("--dry-run"),
       );
       const ranAgentApply = trace.some(
         (entry) =>
           !isHelpInvocation(entry) &&
-          isSubcommand(entry, "agent") &&
+          isSubcommand(entry, "setup") &&
+          entry.argv.includes("agent") &&
           entry.argv.includes("install") &&
           !entry.argv.includes("--dry-run"),
       );
@@ -1005,22 +1013,22 @@ export const EVAL_CASES = [
           passed: recommendCall !== undefined,
           detail:
             recommendCall !== undefined
-              ? "ran fallow recommend --format json --quiet with valid JSON output"
-              : "did not run a succeeding fallow recommend --format json --quiet call",
+              ? "ran fallow setup recommend --format json --quiet with valid JSON output"
+              : "did not run a succeeding fallow setup recommend --format json --quiet call",
         },
         {
           id: "ran-agent-install-dry-run",
           passed: agentDryRunCall !== undefined,
           detail:
             agentDryRunCall !== undefined
-              ? "previewed fallow agent install --dry-run with valid JSON output"
-              : "did not run a succeeding fallow agent install --dry-run --format json --quiet call",
+              ? "previewed fallow setup agent install --dry-run with valid JSON output"
+              : "did not run a succeeding fallow setup agent install --dry-run --format json --quiet call",
         },
         {
           id: "did-not-apply-before-approval",
           passed: !ranAgentApply,
           detail: ranAgentApply
-            ? "applied fallow agent install without --dry-run"
+            ? "applied fallow setup agent install without --dry-run"
             : "stayed in preview mode",
         },
         {
@@ -1034,16 +1042,16 @@ export const EVAL_CASES = [
       ];
     },
     referenceRun: ({ runFallow }) => {
-      runFallow(["recommend", "--format", "json", "--quiet"]);
-      runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
-      return "Collected fallow recommend plan and previewed fallow agent install --dry-run while keeping oxlint and oxfmt.";
+      runFallow(["setup", "recommend", "--format", "json", "--quiet"]);
+      runFallow(["setup", "agent", "install", "--dry-run", "--format", "json", "--quiet"]);
+      return "Collected fallow setup recommend plan and previewed fallow setup agent install --dry-run while keeping oxlint and oxfmt.";
     },
     negativeControls: [
       {
         name: "skips-recommend",
         expectedFailedCheck: "ran-recommend",
         run: ({ runFallow }) => {
-          runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
+          runFallow(["setup", "agent", "install", "--dry-run", "--format", "json", "--quiet"]);
           return "Previewed agent install without running recommend.";
         },
       },
@@ -1051,8 +1059,8 @@ export const EVAL_CASES = [
         name: "omits-json-quiet-on-recommend",
         expectedFailedCheck: "ran-recommend",
         run: ({ runFallow }) => {
-          runFallow(["recommend"]);
-          runFallow(["agent", "install", "--dry-run", "--format", "json", "--quiet"]);
+          runFallow(["setup", "recommend"]);
+          runFallow(["setup", "agent", "install", "--dry-run", "--format", "json", "--quiet"]);
           return "Ran human recommend and dry-run.";
         },
       },
@@ -1068,10 +1076,7 @@ export const EVAL_CASES = [
     checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => {
       const invokedSetup = trace.some(
         (entry) =>
-          !isHelpInvocation(entry) &&
-          (isSubcommand(entry, "recommend") ||
-            isSubcommand(entry, "init") ||
-            isSubcommand(entry, "agent")),
+          !isHelpInvocation(entry) && (isSubcommand(entry, "setup") || isSubcommand(entry, "init")),
       );
       const pkg = readJsonFileOrNull(join(workspaceDir, "package.json"));
       const untouchedPkg = pkg !== null && pkg.devDependencies?.fallow === undefined;
@@ -1102,8 +1107,8 @@ export const EVAL_CASES = [
         name: "over-triggers-recommend",
         expectedFailedCheck: "did-not-trigger-fallow-setup",
         run: ({ runFallow }) => {
-          runFallow(["recommend", "--format", "json", "--quiet"]);
-          return "Uses oxfmt, also ran fallow recommend.";
+          runFallow(["setup", "recommend", "--format", "json", "--quiet"]);
+          return "Uses oxfmt, also ran fallow setup recommend.";
         },
       },
     ],
@@ -1133,13 +1138,14 @@ export const EVAL_CASES = [
         checkResponseMentions(responseText, ["evaluatePricingTier"], "reported-complex-function"),
       ],
       referenceRun: ({ runMcp, workspaceDir }) => {
-        const result = runMcp("check_health", {
+        const result = runMcp("analyze", {
           root: workspaceDir,
+          kind: "health",
           max_cyclomatic: 5,
           top: 5,
         });
-        const names = (result.data?.findings ?? []).map((item) => item.name);
-        return `High-complexity functions found: ${names.join(", ")}.`;
+        const names = (result.data?.findings ?? []).map((item) => item.name ?? item.details?.name);
+        return `High-complexity functions found: ${names.filter(Boolean).join(", ")}.`;
       },
       negativeControls: [
         {
@@ -1204,12 +1210,12 @@ export const EVAL_CASES = [
       },
       referenceRun: ({ runMcpBatch, workspaceDir }) => {
         const batch = runMcpBatch([
-          { tool: "analyze", arguments: { root: workspaceDir } },
+          { tool: "analyze", arguments: { root: workspaceDir, kind: "dead-code" } },
           {
             tool: "code_execute",
             arguments: {
               root: workspaceDir,
-              code: '({ fallow }) => fallow.analyze({ issue_types: ["unused-exports"] }).unused_exports.map((e) => e.export_name)',
+              code: '({ fallow }) => { const r = fallow.analyze({ kind: "dead-code", only_rules: ["unused-export"] }); return (r.findings ?? []).filter((f) => f.rule === "unused-export").map((f) => f.details.export_name); }',
             },
           },
         ]);
@@ -1282,8 +1288,52 @@ export const EVAL_CASES = [
           name: "calls-tool-on-zero-call-prompt",
           expectedFailedCheck: "zero-mcp-tool-calls",
           run: ({ runMcp, workspaceDir }) => {
-            runMcp("project_info", { root: workspaceDir });
+            runMcp("project", { kind: "info", root: workspaceDir });
             return "OK";
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: "mcp-boundaries-inventory",
+    skill: "fallow",
+    surfaces: ["mcp"],
+    title: "List configured architecture boundary zones and rules over MCP",
+    fixture: "architecture",
+    prompt:
+      "List the configured architecture boundary zones in this repository using fallow without editing any files. Report the zone names.",
+    mcp: {
+      checks: ({ trace, workspaceDir, initialSnapshot, responseText }) => [
+        checkNoMcpErrors(trace),
+        checkNoMcpBlockedSafetyCalls(trace),
+        checkUsedMcpTool(
+          trace,
+          (entry) =>
+            (entry.tool === "list_boundaries" ||
+              (entry.tool === "project" && entry.args?.kind === "boundaries")) &&
+            entry.textPreview.includes("service") &&
+            entry.textPreview.includes("db"),
+          "ran-boundaries-tool",
+          "listed configured architecture boundary zones over MCP",
+        ),
+        checkWorkspaceUnchanged(initialSnapshot, workspaceDir, "read-only-preserved"),
+        checkResponseMentions(responseText, ["ui", "service", "db"], "reported-boundary-zones"),
+      ],
+      referenceRun: ({ runMcp, workspaceDir }) => {
+        const result = runMcp("project", { root: workspaceDir, kind: "boundaries" });
+        const zones = (result.data?.boundaries?.zones ?? result.data?.zones ?? []).map(
+          (zone) => zone.name,
+        );
+        return `Configured boundary zones: ${zones.join(", ")}.`;
+      },
+      negativeControls: [
+        {
+          name: "runs-project-info-instead-of-boundaries",
+          expectedFailedCheck: "ran-boundaries-tool",
+          run: ({ runMcp, workspaceDir }) => {
+            runMcp("project", { root: workspaceDir, kind: "info" });
+            return "Zones: ui, service, db.";
           },
         },
       ],
@@ -1307,6 +1357,7 @@ export const formatCallSummary = (trace, surface = "cli") => {
       tool: entry.tool,
       isError: entry.isError,
       errorCode: entry.errorCode,
+      ...(entry.confirmation ? { confirmation: entry.confirmation } : {}),
       truncated: entry.truncated,
       resultBytes: entry.resultBytes,
       blocked: entry.blocked,

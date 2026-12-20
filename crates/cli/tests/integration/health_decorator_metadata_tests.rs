@@ -24,7 +24,7 @@ fn untested_exports(root: &std::path::Path) -> Vec<String> {
         "coverage gaps default to warn severity: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let mut names: Vec<String> = json["coverage_gaps"]["exports"]
         .as_array()
         .expect("coverage_gaps.exports should be an array")

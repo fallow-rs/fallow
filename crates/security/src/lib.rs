@@ -31,7 +31,8 @@ pub use call_forms::{ArgumentSelector, CallForms};
 pub use identity::stamp_security_finding_ids;
 pub use provenance::{AliasedCallee, ProvenanceBindings, WrittenCallee, import_source_matches};
 pub use rules::{
-    enable_security_rules, resolve_security_finding_severity, retain_enabled_security_findings,
+    DEFAULT_SECURITY_CATEGORIES, enable_security_rules, enabled_security_rules,
+    report_security_finding, resolve_security_finding_severity, retain_enabled_security_findings,
     security_rules_can_error,
 };
 pub use severity::{derive_security_severity, security_catalogue_title};
@@ -83,6 +84,10 @@ struct RawSource {
 }
 
 #[derive(serde::Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each field maps to a configuration key"
+)]
 struct RawMatcher {
     id: String,
     cwe: u32,
@@ -346,6 +351,8 @@ fn parse_callee_pattern(raw: &str) -> Option<CalleePattern> {
     })
 }
 
+pub use call_forms::MatcherFlags;
+
 /// A parsed, validated matcher with the sink shape resolved to the typed enum
 /// and callee patterns pre-segmented for O(1)-ish matching.
 #[derive(Debug, Clone)]
@@ -361,8 +368,7 @@ pub struct Matcher {
     pub forms: CallForms,
     /// A row that reads several positions reports one candidate per call.
     pub arguments: ArgumentSelector,
-    /// Whether a call of a member of `this` itself (`this.m(x)`) matches the row.
-    pub this_receiver: bool,
+    pub flags: MatcherFlags,
     pub evidence_template: String,
     pub import_provenance: Option<String>,
     /// Framework enabler package gate (issue #861). `None` = global row.
@@ -372,23 +378,13 @@ pub struct Matcher {
     /// Resolved allowlist of admitted argument shapes. `None` admits any
     /// non-literal shape; `Some` requires the captured `arg_kind` to be listed.
     pub arg_kinds: Option<Vec<SinkArgKind>>,
-    /// Whether this matcher only fires when the sink argument traces to a
-    /// configured untrusted source binding.
-    pub requires_source: bool,
     /// When non-empty, narrows `requires_source` to these catalogue source ids
     /// (issue #890): the matched source's id must be one of these. Empty admits
     /// any matched source.
     pub requires_source_kinds: Vec<String>,
-    /// Whether this matcher fires only when the sink argument traces to an
-    /// untrusted source, or the sink module or every direct importer reads
-    /// untrusted input.
-    pub requires_module_source: bool,
     /// Source kinds that neither back this row nor satisfy
     /// `requires_module_source`.
     pub ignored_source_kinds: Vec<String>,
-    /// Whether a deployment-secret source can back this row without naming
-    /// its kind in `requires_source_kinds`.
-    pub secret_sources: bool,
     /// String-literal values admitted by this row.
     pub literal_values: Vec<String>,
     /// String fragments admitted by this row.
@@ -483,17 +479,6 @@ pub struct Catalogue {
 }
 
 impl Matcher {
-    /// The first callee pattern that matches the given path, if any. The first
-    /// match wins, matching the deterministic declaration order.
-    #[must_use]
-    pub fn first_matching_pattern(&self, callee_path: &str) -> Option<&CalleePattern> {
-        let matched = self
-            .callee_patterns
-            .iter()
-            .find(|p| p.matches(callee_path))?;
-        (!self.is_callee_excluded(callee_path)).then_some(matched)
-    }
-
     /// Whether a captured argument shape is admitted by this matcher. `None`
     /// `arg_kinds` admits any shape; `Some` requires the kind to be listed.
     #[must_use]
@@ -617,43 +602,30 @@ fn catalogue_title(id: &str) -> Option<&'static str> {
     catalogue().title_for(id)
 }
 
-/// The catalogue id of the secret-to-network exfil category (CWE-201). Like
-/// [`HARDCODED_SECRET_CATEGORY_ID`], it is include-required: it runs only when
-/// listed in `security.categories.include`.
+/// The network check requires a positive severity on its own code.
 const SECRET_TO_NETWORK_CATEGORY_ID: &str = "secret-to-network";
 
-/// Whether a `security.categories` id is include-required, i.e. it stays off
-/// even when no include list is set and fires only when named in
-/// `categories.include`. Both the standalone hardcoded-secret detector and the
-/// secret-to-network catalogue category are include-required.
+/// A group severity alone cannot enable these checks.
 #[must_use]
 fn is_include_required_category(id: &str) -> bool {
     id == HARDCODED_SECRET_CATEGORY_ID || id == SECRET_TO_NETWORK_CATEGORY_ID
 }
 
-/// A user-facing security candidate category, valid in `security.categories`
-/// `include` / `exclude`.
+/// Catalogue metadata for a security rule.
 #[derive(Debug, Clone)]
 pub struct SecurityCategory {
-    /// The category id used in `security.categories.include` / `exclude`.
+    /// The code accepted by `rules` and `security.candidates`.
     pub id: String,
     /// Human-readable title.
     pub title: String,
     /// The CWE number, when the category maps to one (`None` for the
     /// entropy-based hardcoded-secret detector).
     pub cwe: Option<u32>,
-    /// Whether the category runs only when explicitly named in
-    /// `categories.include`.
+    /// Whether the rule needs an explicit positive severity on its code.
     pub include_required: bool,
 }
 
-/// Every security candidate category an agent can name in
-/// `security.categories.include` / `exclude`, deduped by id and sorted.
-///
-/// This is the canonical, machine-readable vocabulary for the `security`
-/// config surface: the embedded catalogue's distinct sink categories plus the
-/// standalone hardcoded-secret detector. Because the catalogue is
-/// `include_str!`-embedded, the set is deterministic per build.
+/// Sorted rule metadata for graph checks, catalogue sinks and secret literals.
 #[must_use]
 pub fn security_categories() -> Vec<SecurityCategory> {
     let mut seen = FxHashSet::default();
@@ -668,13 +640,25 @@ pub fn security_categories() -> Vec<SecurityCategory> {
             });
         }
     }
-    if seen.insert(HARDCODED_SECRET_CATEGORY_ID.to_owned()) {
-        out.push(SecurityCategory {
-            id: HARDCODED_SECRET_CATEGORY_ID.to_owned(),
-            title: HARDCODED_SECRET_CATEGORY_TITLE.to_owned(),
-            cwe: None,
-            include_required: true,
-        });
+    for (id, title) in [
+        (
+            HARDCODED_SECRET_CATEGORY_ID,
+            HARDCODED_SECRET_CATEGORY_TITLE,
+        ),
+        ("client-server-leak", "Client code reads a server secret"),
+        (
+            "server-only-import",
+            "Client code imports a server-only module",
+        ),
+    ] {
+        if seen.insert(id.to_owned()) {
+            out.push(SecurityCategory {
+                id: id.to_owned(),
+                title: title.to_owned(),
+                cwe: None,
+                include_required: is_include_required_category(id),
+            });
+        }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
@@ -800,16 +784,18 @@ fn parse_matcher_entry(entry: RawMatcher) -> Result<Matcher, String> {
         arg_index: entry.arg_index,
         forms,
         arguments,
-        this_receiver: entry.this_receiver,
+        flags: fallow_types::flag_set!(MatcherFlags {
+            THIS_RECEIVER: entry.this_receiver,
+            REQUIRES_SOURCE: entry.requires_source,
+            REQUIRES_MODULE_SOURCE: entry.requires_module_source,
+            SECRET_SOURCES: entry.secret_sources,
+        }),
         evidence_template: entry.evidence_template,
         import_provenance: entry.import_provenance,
         enabler,
         arg_kinds,
-        requires_source: entry.requires_source,
         requires_source_kinds: entry.requires_source_kinds,
-        requires_module_source: entry.requires_module_source,
         ignored_source_kinds: entry.ignored_source_kinds,
-        secret_sources: entry.secret_sources,
         literal_values: entry.literal_values.unwrap_or_default(),
         literal_contains: entry.literal_contains.unwrap_or_default(),
         literal_integers: entry.literal_integers.unwrap_or_default(),
@@ -1558,7 +1544,9 @@ evidence_template = "   "
             .find(|m| m.id == "mass-assignment")
             .expect("mass-assignment row present");
         assert!(
-            mass_assignment.requires_source,
+            mass_assignment
+                .flags
+                .contains(MatcherFlags::REQUIRES_SOURCE),
             "mass-assignment should only fire for source-backed arguments"
         );
     }

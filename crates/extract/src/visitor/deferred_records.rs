@@ -10,12 +10,9 @@ impl ModuleInfoExtractor {
         if self.local_declaration_names.contains(local_name) {
             return None;
         }
-        self.imports.iter().find_map(|import| {
-            if import.local_name != local_name {
-                return None;
-            }
-            let imported_name = match &import.imported_name {
-                ImportedName::Named(name) => name.clone(),
+        self.imports_for_local(local_name).find_map(|import| {
+            let imported_name = match import.imported_name() {
+                ImportedName::Named(name) => name.to_owned(),
                 ImportedName::Default => "default".to_string(),
                 ImportedName::Namespace | ImportedName::SideEffect => return None,
             };
@@ -73,19 +70,14 @@ impl ModuleInfoExtractor {
             } else {
                 let is_type_only =
                     spec.is_type_only || self.is_module_type_only_name(&spec.local_name);
-                self.exports.push(ExportInfo {
-                    name: ExportName::Named(spec.exported_name),
-                    local_name: Some(spec.local_name),
-                    is_type_only,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: spec.span,
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                });
+                self.exports.push(
+                    ExportInfo::new(
+                        ExportName::Named(spec.exported_name),
+                        is_type_only,
+                        spec.span,
+                    )
+                    .with_local_name(Some(spec.local_name)),
+                );
             }
         }
     }
@@ -108,7 +100,7 @@ impl ModuleInfoExtractor {
                     };
                     let Some(index) = self.exports.iter().position(|export| {
                         matches!(export.name, ExportName::Default)
-                            && export.local_name.as_deref() == Some(local_name.as_str())
+                            && export.local_name() == Some(local_name.as_str())
                     }) else {
                         continue;
                     };
@@ -116,7 +108,7 @@ impl ModuleInfoExtractor {
                     self.push_import_forward(
                         import,
                         "default".to_string(),
-                        export.is_type_only,
+                        export.is_type_only(),
                         export.span,
                     );
                 }
@@ -124,7 +116,9 @@ impl ModuleInfoExtractor {
                     let Some(import) = self.forwardable_import(&local_name) else {
                         continue;
                     };
-                    self.has_cjs_exports = true;
+                    self.flags = self
+                        .flags
+                        .with(crate::visitor::VisitorFlags::HAS_CJS_EXPORTS);
                     self.push_import_forward(import, "default".to_string(), false, span);
                 }
             }
@@ -135,19 +129,22 @@ impl ModuleInfoExtractor {
         const LIT_DECORATOR_SOURCES: &[&str] =
             &["lit/decorators.js", "lit/decorators/custom-element.js"];
 
-        self.imports.iter().any(|import| {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_LIT_DECORATOR) {
+            return false;
+        }
+        let local_name = match decorator {
+            LitCustomElementDecorator::Named { local_name }
+            | LitCustomElementDecorator::Namespace { local_name } => local_name.as_str(),
+        };
+        self.imports_for_local(local_name).any(|import| {
             LIT_DECORATOR_SOURCES.contains(&import.source.as_str())
                 && match decorator {
-                    LitCustomElementDecorator::Named { local_name } => {
-                        import.local_name == *local_name
-                            && matches!(
-                                &import.imported_name,
-                                ImportedName::Named(name) if name == "customElement"
-                            )
-                    }
-                    LitCustomElementDecorator::Namespace { local_name } => {
-                        import.local_name == *local_name
-                            && matches!(import.imported_name, ImportedName::Namespace)
+                    LitCustomElementDecorator::Named { .. } => matches!(
+                        import.imported_name(),
+                        ImportedName::Named(name) if name == "customElement"
+                    ),
+                    LitCustomElementDecorator::Namespace { .. } => {
+                        matches!(import.imported_name(), ImportedName::Namespace)
                     }
                 }
         })
@@ -156,14 +153,16 @@ impl ModuleInfoExtractor {
     pub(super) fn is_node_module_register(&self, local_name: &str, via_namespace: bool) -> bool {
         const NODE_MODULE_SOURCES: &[&str] = &["node:module", "module"];
 
-        self.imports.iter().any(|import| {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_NODE_MODULE) {
+            return false;
+        }
+        self.imports_for_local(local_name).any(|import| {
             NODE_MODULE_SOURCES.contains(&import.source.as_str())
-                && import.local_name == local_name
                 && if via_namespace {
-                    matches!(import.imported_name, ImportedName::Namespace)
+                    matches!(import.imported_name(), ImportedName::Namespace)
                 } else {
                     matches!(
-                        &import.imported_name,
+                        import.imported_name(),
                         ImportedName::Named(name) if name == "register"
                     )
                 }
@@ -210,7 +209,7 @@ impl ModuleInfoExtractor {
         self.side_effect_registered_class_names.extend(class_names);
         for index in anonymous_default_indices {
             if let Some(export) = self.exports.get_mut(index) {
-                export.is_side_effect_used = true;
+                export.mark_side_effect_used();
             }
         }
     }
@@ -237,11 +236,11 @@ impl ModuleInfoExtractor {
             return;
         }
         for export in &mut self.exports {
-            let Some(local_name) = export.local_name.as_deref() else {
+            let Some(local_name) = export.local_name() else {
                 continue;
             };
             if self.side_effect_registered_class_names.contains(local_name) {
-                export.is_side_effect_used = true;
+                export.mark_side_effect_used();
             }
         }
     }

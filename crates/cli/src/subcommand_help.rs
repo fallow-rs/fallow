@@ -363,27 +363,14 @@ mod tests {
                 short: false,
             })
         );
+        for removed in ["check", "review"] {
+            assert_eq!(subcommand_help_request([removed, "--help"]), None);
+        }
         assert_eq!(
-            subcommand_help_request(["check", "--help"]),
+            subcommand_help_request(["--config", "flags", "project", "info", "--help"]),
             Some(SubcommandHelpRequest {
-                command_path: "dead-code".to_owned(),
-                tokens: vec!["dead-code".to_owned()],
-                short: false,
-            })
-        );
-        assert_eq!(
-            subcommand_help_request(["review", "--help"]),
-            Some(SubcommandHelpRequest {
-                command_path: "audit".to_owned(),
-                tokens: vec!["audit".to_owned()],
-                short: false,
-            })
-        );
-        assert_eq!(
-            subcommand_help_request(["--config", "flags", "list", "--help"]),
-            Some(SubcommandHelpRequest {
-                command_path: "list".to_owned(),
-                tokens: vec!["list".to_owned()],
+                command_path: "project info".to_owned(),
+                tokens: vec!["project".to_owned(), "info".to_owned()],
                 short: false,
             })
         );
@@ -396,18 +383,26 @@ mod tests {
             })
         );
         assert_eq!(
-            subcommand_help_request(["coverage", "help", "analyze"]),
+            subcommand_help_request(["config", "rule-pack", "help", "list"]),
             Some(SubcommandHelpRequest {
-                command_path: "coverage analyze".to_owned(),
-                tokens: vec!["coverage".to_owned(), "analyze".to_owned()],
+                command_path: "config rule-pack list".to_owned(),
+                tokens: vec![
+                    "config".to_owned(),
+                    "rule-pack".to_owned(),
+                    "list".to_owned()
+                ],
                 short: false,
             })
         );
         assert_eq!(
-            subcommand_help_request(["help", "coverage", "analyze"]),
+            subcommand_help_request(["help", "config", "rule-pack", "list"]),
             Some(SubcommandHelpRequest {
-                command_path: "coverage analyze".to_owned(),
-                tokens: vec!["coverage".to_owned(), "analyze".to_owned()],
+                command_path: "config rule-pack list".to_owned(),
+                tokens: vec![
+                    "config".to_owned(),
+                    "rule-pack".to_owned(),
+                    "list".to_owned()
+                ],
                 short: false,
             })
         );
@@ -540,14 +535,16 @@ mod tests {
 
     #[test]
     fn supported_with_formats_output_file_stays_visible_in_help() {
-        for tokens in [
+        let mut supported = vec![
             vec!["flags"],
-            #[cfg(feature = "coverage")]
-            vec!["coverage", "analyze"],
-            vec!["rule-pack", "list"],
-            vec!["agent", "status"],
+            vec!["config", "rule-pack", "list"],
+            vec!["setup", "agent", "status"],
             vec!["fix"],
-        ] {
+        ];
+        if Cli::command().find_subcommand("coverage").is_some() {
+            supported.push(vec!["coverage", "analyze"]);
+        }
+        for tokens in supported {
             let owned: Vec<String> = tokens.iter().map(|s| (*s).to_owned()).collect();
             let request = SubcommandHelpRequest {
                 command_path: owned.join(" "),
@@ -563,10 +560,10 @@ mod tests {
         }
 
         for rejected in [
-            vec!["list"],
+            vec!["project", "info"],
             vec!["init"],
             vec!["viz"],
-            vec!["suppressions"],
+            vec!["project", "suppressions"],
         ] {
             let owned: Vec<String> = rejected.iter().map(|s| (*s).to_owned()).collect();
             let request = SubcommandHelpRequest {
@@ -583,9 +580,11 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "coverage")]
     #[test]
     fn missing_subcommand_help_also_hides_rejected_globals() {
+        if Cli::command().find_subcommand("coverage").is_none() {
+            return;
+        }
         let err = filtered_missing_subcommand_error(["coverage"])
             .expect("missing coverage subcommand produces filtered help");
         let text = err.to_string();

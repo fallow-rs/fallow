@@ -28,7 +28,6 @@ const initError = async (root) => {
   const runDir = mkdtempSync(join(tmpdir(), "fallow-mutation-run-"));
   try {
     const response = await companion.request({
-      v: 1,
       id: 1,
       type: "init",
       root,

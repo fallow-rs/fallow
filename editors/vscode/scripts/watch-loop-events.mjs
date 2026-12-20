@@ -54,7 +54,7 @@ export const eventsFromWire = (clientToServer, serverToClient) => {
     const text =
       message.method === "window/logMessage" ? String(message.params?.message ?? "") : "";
     if (message.method === "fallow/analysisComplete") {
-      events.push({ kind: "complete", total: message.params.totalIssues });
+      events.push({ kind: "complete", total: message.params.totalFindings });
     } else if (text.includes("Running fallow analysis")) {
       events.push({ kind: "running" });
     } else if (text.includes("Cancelled")) {
@@ -82,7 +82,7 @@ export const eventsFromTrace = (text) => {
     } else if (entry.includes("Sending notification 'textDocument/didSave'")) {
       events.push({ kind: "didSave", uris: [] });
     } else if (entry.includes("Received notification 'fallow/analysisComplete'")) {
-      const total = /"totalIssues":\s*(\d+)/.exec(entry);
+      const total = /"totalFindings":\s*(\d+)/.exec(entry);
       events.push({ kind: "complete", total: total ? Number(total[1]) : null });
     } else if (/\] Running fallow analysis/.test(entry)) {
       events.push({ kind: "running" });

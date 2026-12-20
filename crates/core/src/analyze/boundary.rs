@@ -7,7 +7,7 @@ use crate::graph::{
     EdgeSymbols, EffectiveExportBinding, EffectiveExportResolution, ExportNamespace,
     ImportedNameRef, ModuleGraph, ModuleNode,
 };
-use crate::suppress::{IssueKind, SuppressionContext};
+use crate::suppress::{Rule, SuppressionContext};
 use fallow_types::results::{BoundaryViolation, BoundaryViolationReason};
 
 use super::{LineOffsetsMap, byte_offset_to_line_col};
@@ -142,7 +142,7 @@ fn collect_node_boundary_violations(
     }
     if ctx
         .suppressions
-        .is_file_suppressed(node.file_id, IssueKind::BoundaryViolation)
+        .is_file_suppressed(node.file_id, Rule::BoundaryViolation)
     {
         return;
     }
@@ -230,11 +230,11 @@ fn chain_origin_edges(
     let re_export_refs = node
         .re_exports
         .iter()
-        .filter(|re| re.imported_name != "*" && barrel_ids.contains(&re.source_file))
+        .filter(|re| !re.imports_star() && barrel_ids.contains(&re.source_file))
         .map(|re| {
             (
                 re.source_file,
-                re.imported_name.as_str(),
+                re.imported_name(ctx.graph),
                 re.is_type_only,
                 re.span.start,
             )
@@ -327,8 +327,8 @@ fn resolve_chain_origin(
                 .re_exports
                 .iter()
                 .any(|re| {
-                    re.exported_name == current_name
-                        && re.imported_name == "*"
+                    re.exported_name(ctx.graph) == current_name
+                        && re.imports_star()
                         && re.source_file == source
                         && re.is_type_only
                 });
@@ -376,10 +376,10 @@ fn next_chain_hop(
         .iter()
         .filter(|re| namespace == ExportNamespace::Type || !re.is_type_only)
         .find_map(|re| {
-            let source_name = if re.exported_name == "*" {
+            let source_name = if re.exports_star() {
                 (name != "default").then_some(name)?
-            } else if re.exported_name == name && re.imported_name != "*" {
-                re.imported_name.as_str()
+            } else if re.exported_name(ctx.graph) == name && !re.imports_star() {
+                re.imported_name(ctx.graph)
             } else {
                 return None;
             };
@@ -459,7 +459,7 @@ fn push_boundary_violation(
     });
     if ctx
         .suppressions
-        .is_suppressed(node.file_id, line, IssueKind::BoundaryViolation)
+        .is_suppressed(node.file_id, line, Rule::BoundaryViolation)
     {
         return;
     }
@@ -536,7 +536,7 @@ fn warn_unmatched_boundary_zones(config: &ResolvedConfig, classified_zones: &FxH
         }
         // Production mode dropped every file of this zone, so it is empty by
         // design (issue #6167).
-        if config.production && config.boundaries.production_excluded_zones.contains(name) {
+        if config.production() && config.boundaries.production_excluded_zones.contains(name) {
             tracing::debug!(
                 "boundary zone '{name}' matched 0 files because production mode excludes its files"
             );
@@ -565,7 +565,7 @@ fn warn_zones_without_public_files(
     empty.sort_unstable();
     for zone in empty {
         if !classified_zones.contains(zone)
-            && config.production
+            && config.production()
             && config
                 .boundaries
                 .production_excluded_zones
@@ -696,17 +696,17 @@ mod tests {
                             target: crate::resolve::ResolveResult::InternalModule(FileId(
                                 to as u32,
                             )),
-                            info: fallow_types::extract::ImportInfo {
-                                source: format!("./{}", file_names[to]),
-                                imported_name: fallow_types::extract::ImportedName::Default,
-                                local_name: "x".to_string(),
-                                is_type_only,
-                                is_type_only_star: false,
-                                from_style: false,
-                                span: oxc_span::Span::new(0, 10),
-                                source_span: oxc_span::Span::new(0, 10),
-                                statement_span: oxc_span::Span::default(),
-                            },
+                            info: fallow_types::extract::ImportInfo::new(
+                                format!("./{}", file_names[to]),
+                                fallow_types::extract::ImportedName::Default,
+                                "x".to_string(),
+                            )
+                            .with_spans(
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::new(0, 10),
+                                oxc_span::Span::default(),
+                            )
+                            .with_type_only(is_type_only),
                         });
                     }
                 }
@@ -934,7 +934,7 @@ mod tests {
             &[(0, 1, false)],
         );
 
-        let supps = vec![Suppression::issue(0, 1, IssueKind::BoundaryViolation)];
+        let supps = vec![Suppression::finding(0, 1, Rule::BoundaryViolation)];
         let mut supp_map = FxHashMap::default();
         supp_map.insert(FileId(0), supps.as_slice());
         let suppressions = SuppressionContext::from_map(supp_map);

@@ -18,7 +18,7 @@ use serde_json::Value;
 use fallow_config::{ResolvedConfig, WorkspaceInfo};
 use fallow_output::HealthReport;
 use fallow_types::discover::DiscoveredFile;
-use fallow_types::duplicates::{CloneInstance, DuplicationReport};
+use fallow_types::duplication::{CloneInstance, DuplicationReport};
 use fallow_types::extract::{FunctionComplexity, ModuleInfo};
 use fallow_types::results::{AnalysisResults, FeatureFlag, SecurityFinding};
 
@@ -224,14 +224,14 @@ pub struct VizFinding {
 
 /// One stable scalar fact from an analyzer-specific record.
 #[derive(Serialize)]
-pub struct VizFindingFact {
+struct VizFindingFact {
     label: String,
     value: String,
 }
 
 /// One stable action projected from an analyzer-specific record.
 #[derive(Serialize)]
-pub struct VizFindingAction {
+struct VizFindingAction {
     label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<String>,
@@ -386,7 +386,7 @@ pub struct VizStylingData {
 
 /// One hop in a static security trace.
 #[derive(Serialize)]
-pub struct VizSecurityTraceHop {
+struct VizSecurityTraceHop {
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<u32>,
     path: String,
@@ -397,7 +397,7 @@ pub struct VizSecurityTraceHop {
 
 /// One endpoint in a typed Security taint flow.
 #[derive(Serialize)]
-pub struct VizSecurityEndpoint {
+struct VizSecurityEndpoint {
     #[serde(skip_serializing_if = "Option::is_none")]
     file: Option<u32>,
     path: String,
@@ -407,7 +407,7 @@ pub struct VizSecurityEndpoint {
 
 /// Typed source-to-sink flow summary.
 #[derive(Serialize)]
-pub struct VizSecurityTaintFlow {
+struct VizSecurityTaintFlow {
     source: VizSecurityEndpoint,
     sink: VizSecurityEndpoint,
     intra_module: bool,
@@ -666,7 +666,7 @@ pub struct VizCloneGroup {
 
 /// One location of a duplicated block.
 #[derive(Serialize)]
-pub struct VizCloneInstance {
+struct VizCloneInstance {
     /// File index into `VizData.files`.
     file: u32,
     /// 1-based start line.

@@ -9,6 +9,8 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 <!-- generated:flags:health:start -->
 | Flag | Type | Default | Description |
 |---|---|---|---|
+| `--only-rules` | `string` | - | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: complexity, coverage-gaps, suppressions, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference, invalid-threshold-override. |
+| `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: complexity, coverage-gaps, suppressions, high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file, untested-file, untested-export, css-token-drift, css-duplicate-block, css-selector-complexity, css-dead-surface, css-broken-reference, invalid-threshold-override. |
 | `--max-cyclomatic` | `string` | - | Maximum cyclomatic complexity threshold (overrides the config file) |
 | `--max-cognitive` | `string` | - | Maximum cognitive complexity threshold (overrides the config file) |
 | `--max-crap` | `string` | - | Maximum CRAP score threshold (overrides the config file; default: 30.0). Functions at or above this score are reported with complexity findings; pair with `--coverage` for measured scores. Without coverage data, fallow estimates the coverage of each function from the test reachability in the module graph. |
@@ -22,18 +24,18 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--shallow-directories` | `bool` | `false` | Show only shallow directories whose public interface is as large as their internals. Advisory only; does not affect the health score |
 | `--hotspots` | `bool` | `false` | Show only hotspots: files that are both complex and frequently changed in Git history. Requires a Git repository |
 | `--ownership` | `bool` | `false` | Include ownership metrics on hotspot entries: bus factor, contributor count, CODEOWNERS owner, and ownership drift. Implies `--hotspots` and requires a Git repository. In JSON output, a hotspot can get the actions `low-bus-factor`, `unowned-hotspot` and `ownership-drift`. |
-| `--ownership-emails` | `raw\|handle\|anonymized\|hash` | - | Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`. `hash` is an older name for `anonymized` and still works. Set the default in `health.ownership.emailMode`. |
-| `--targets` | `bool` | `false` | Show only ranked refactoring targets based on complexity, coupling, churn, and dead-code signals. In JSON output, the `evidence` object of a target can hold `direct_callers[]` and `clone_siblings[]`. A clone sibling has a `dup:` fingerprint for `fallow dupes --trace`. |
+| `--ownership-emails` | `raw\|handle\|anonymized` | - | Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`. `hash` is an older name for `anonymized` and still works. Set the default in `health.ownership.emailMode`. |
+| `--targets` | `bool` | `false` | Show only ranked refactoring targets based on complexity, coupling, churn, and dead-code signals. In JSON output, the `evidence` object of a target can hold `direct_callers[]` and `clone_siblings[]`. A clone sibling has a `dup:` fingerprint for `fallow duplication --trace`. |
 | `--type-coupling` | `bool` | `false` | Show advisory public-signature type coupling between local modules. Requires type-aware analysis and does not affect the health score |
 | `--css` | `bool` | `false` | Include structural CSS metrics: specificity hotspots, `!important` density, complex selectors, deep nesting, and cleanup candidates. Standard CSS is parsed structurally; Sass and Less files are scanned conservatively. The analysis also gives `styling_health`, an A to F grade of the CSS. This grade is separate from the health score and never changes the exit code. |
 | `--effort` | `low\|medium\|high` | - | Filter refactoring targets by effort level (`low`, `medium`, or `high`). Implies `--targets` |
 | `--score` | `bool` | `false` | Show only the project health score (0 to 100) and letter grade (A to F). Included by default when no section flags are set. Plain `--score` leaves out the hotspot penalty, so it does not read the Git history. Add `--hotspots` or `--targets` to include the penalty. `--save-snapshot` and `--trend` always include it. |
-| `--min-score` | `string` | - | Fail if the health score is below this threshold (0 to 100). Implies `--score` and makes complexity findings informational so the exit code depends only on the score (and `--min-severity` if also set). Plain `fallow health` exits with code 1 on any complexity finding; to gate only newly introduced complexity, use `fallow audit --gate new-only`. |
+| `--min-score` | `string` | - | Fail if the health score is below this threshold (0 to 100). Implies `--score` and adds the score gate alongside the findings gate (or `--min-severity` if also set). Pass `--report-only` to report without failing, or use `fallow audit --gate new-only` to gate only newly introduced complexity. |
 | `--min-severity` | `moderate\|high\|critical` | - | Fail only on findings at or above this severity (for example `--min-severity critical` to ignore moderate and high findings). Combines with `--min-score` (fails if either gate trips). Rules set to `warn` never fail the run regardless of severity |
-| `--report-only` | `bool` | `false` | Print the health score and findings without failing the run (always exits 0). Conflicts with `--min-score` and `--min-severity` |
 | `--fail-on-stale-threshold-override` | `no-match\|stale` | - | Fail when a `health.thresholdOverrides` entry is out of date. `no-match` (the default value) fails on an entry that matches no analyzed file or function. `stale` also fails on an entry that changes no result for one of its threshold dimensions. Write the value with `=`, for example `--fail-on-stale-threshold-override=stale`. The `stale-threshold-override` entry of `gate_outcomes` reports the result. A run that analyzes part of the project (`--changed-since`, `--workspace`, a diff, or production mode) skips the gate. Also configurable via `health.failOnStaleThresholdOverride`. |
 | `--no-fail-on-stale-threshold-override` | `bool` | `false` | Turn the stale-threshold-override gate off for this run, also when the config sets `health.failOnStaleThresholdOverride` |
-| `--since` | `string` | - | Git history window for hotspot analysis (default: `6m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`). Has no effect with `--churn-file`. |
+| `--churn-file` | `string` | - | Import change history from a `fallow-churn/v1` file for hotspots, ownership and targets |
+| `--since` | `string` | - | Git history for hotspots, change coupling and dispersion (default: `12m`). Accepts durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`). Has no effect with `--churn-file`. |
 | `--min-commits` | `string` | - | Minimum number of commits for a file to appear in hotspot rankings (default: 3) |
 | `--save-snapshot` | `string` | - | Save a health snapshot for trend tracking. Defaults to `.fallow/snapshots/{timestamp}.json` (adding `-2`, `-3` on collisions), or writes to a given path inside the project root, its Git work tree, the CI workspace, or a temp directory. Forces file-score, hotspot, and health-score computation |
 | `--trend` | `bool` | `false` | Compare current metrics against the most recent saved snapshot in `.fallow/snapshots/`. Implies `--score` |
@@ -48,32 +50,27 @@ Angular templates contribute synthetic `<template>` complexity findings whenever
 | `--min-observation-volume` | `string` | - | Minimum total trace volume required before runtime coverage reports high-confidence `safe_to_delete` or `review_required` verdicts (default 5000). Below this volume, confidence is capped at `medium` to avoid overconfident verdicts on low-traffic services |
 | `--low-traffic-threshold` | `string` | - | Fraction of total traces below which an invoked function is classified as `low_traffic` instead of `active`, as a decimal (default 0.001, or 0.1%) |
 
-Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--churn-file`](global-flags.md), [`--workspace`](global-flags.md), [`--group-by`](global-flags.md), [`--baseline`](global-flags.md), [`--baseline-mode`](global-flags.md), [`--save-baseline`](global-flags.md), [`--production`](global-flags.md), [`--no-production`](global-flags.md), [`--explain`](global-flags.md).
+Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--workspace`](global-flags.md), [`--group-by`](global-flags.md), [`--baseline`](global-flags.md), [`--baseline-mode`](global-flags.md), [`--save-baseline`](global-flags.md), [`--production`](global-flags.md), [`--no-production`](global-flags.md), [`--explain`](global-flags.md).
 <!-- generated:flags:health:end -->
 
 With `--workspace`, vital signs, the health score, hotspots, file scores, findings, and `summary.files_analyzed` are all recomputed against the scoped subset.
 
-With `--group-by`, JSON adds `grouped_by` plus a `groups` array. Each group has its own `vital_signs`, `health_score`, `findings`, `file_scores`, `hotspots`, `large_functions`, and `targets`, recomputed against the files of the group. The top-level metrics stay project-wide, so a consumer that ignores grouping still sees the project headline. Human output adds a per-group score / files / hot / p90 summary block (worst first when `--score` is set). Markdown adds a grouped health table. SARIF results carry `properties.group`, and CodeClimate issues carry a top-level `group` field. Compact and badge output fall back to ungrouped output with a stderr note.
+With `--group-by`, JSON adds `grouped_by` plus a `groups` array. Each group has its own `vital_signs`, `health_score`, `findings`, `file_scores`, `hotspots`, `large_functions`, and `targets`, recomputed against the files of the group. The top-level metrics stay project-wide, so a consumer that ignores grouping still sees the project headline. Human output adds a per-group score / files / hot / p90 summary block (worst first when `--score` is set). Markdown adds a grouped health table. SARIF results carry `properties.group`, and CodeClimate findings carry a top-level `group` field. Compact and badge output fall back to ungrouped output with a stderr note.
 
 ## Exit Codes
 
-The gate flag in play determines what drives the exit code. Plain `fallow health` (no gate flag) stays advisory but still fails on any finding (back-compat).
+Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`, `--ownership`, `--targets`, `--coverage-gaps`, `--shallow-directories`, `--type-coupling`), `--top`, and `--format` (including `--format badge`) select output only; they never scope the gate. The default `health-findings` gate judges every blocking finding after the baseline in every run, and `gate_outcomes` reports the same verdict and `observed` count regardless of displayed sections or format.
 
 | Invocation | Exit 0 when | Exit 1 when |
 |------------|-------------|-------------|
-| `fallow health` (no gate flag) | no function exceeds a threshold | any function exceeds a threshold |
-| A section flag without `--complexity`, or `--format badge` (no gate flag) | always (the findings are not judged) | never |
-| `--fail-on-issues` / `--ci` | no function exceeds a threshold, whatever the run lists | any function exceeds a threshold |
-| `--min-score N` | score >= N (findings informational) | score < N |
-| `--min-severity LEVEL` | no finding at or above LEVEL | any finding at or above LEVEL |
-| `--min-score N --min-severity LEVEL` | score >= N AND no finding >= LEVEL | score < N OR a finding >= LEVEL |
-| `--report-only` | always | never |
+| `fallow health` (any section or format) | no blocking finding after baseline | any blocking finding after baseline |
+| `--min-score N` | score >= N AND no blocking finding after baseline | score < N OR any blocking finding after baseline |
+| `--min-severity LEVEL` | no blocking finding at or above LEVEL | any blocking finding at or above LEVEL |
+| `--min-score N --min-severity LEVEL` | score >= N AND no blocking finding >= LEVEL | score < N OR a blocking finding >= LEVEL |
+| `--min-score N --no-findings-gate` | score >= N (default findings gate unenforced) | score < N |
+| `--report-only` | analysis completed | never |
 
-A gate flag arms a findings gate that judges every function above a threshold that the baseline does not accept, whatever the run lists. `--min-severity`, `--fail-on-issues` and `--ci` fail such a run also with a section flag (`--score`, `--hotspots`, `--ownership`, `--file-scores`, `--targets`, `--coverage-gaps`, `--trend`) or `--format badge`, where the `findings` array is empty: read `gate_outcomes`. Without a gate flag, the default gate judges the findings that the run lists. A run that lists no complexity findings (a section flag without `--complexity`, or `--format badge`) shows a view: it exits 0, and `gate_outcomes["health-findings"]` is `{"status": "skipped", "enforced": false}`, as under `--min-score`. `--top` limits the listed rows and never changes the exit code or `gate_outcomes`: with `--top N`, `gate_outcomes[...].observed` can be larger than the number of listed findings.
-
-`--fail-on-issues` raises `complexity-*` and `coverage-gaps` rules at `warn` to `error`. A `coverage-gaps` rule at `off` never gates, also when `--coverage-gaps` reports the gaps.
-
-`--report-only` with `--min-score` / `--min-severity` exits 2 (mutually exclusive). The `--runtime-coverage` and coverage-gap gates stay independent and are not demoted by `--min-score`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
+`--no-findings-gate` (`findings-gate: false` in the GitHub Action, `FALLOW_FINDINGS_GATE: "false"` in GitLab CI) reports `health-findings` with `enforced: false` while leaving explicit gates such as `--min-score` active. `--report-only` keeps every gate verdict with `enforced: false`. Input and comparison errors still exit 2. `--fail-on-findings` and `--ci` promote configured `warn` rules (including `untested-file` and `untested-export`) while rules set to `off` never gate. `--min-score` only adds `health-min-score` and does not disable `health-findings`, `--runtime-coverage`, or coverage-gap gates. When a failing run displays no finding row, stderr names the failed gate, blocking count, and `fallow health --complexity`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
 
 ## Examples
 
@@ -108,13 +105,9 @@ fallow health --format json --quiet --changed-since main
 # Single workspace package
 fallow health --format json --quiet --workspace my-package
 
-# Incremental adoption with baseline
+# Health compares the file, function name and finding category. A replacement hotspot is new.
 fallow health --format json --quiet --save-baseline fallow-baselines/health.json
 fallow health --format json --quiet --baseline fallow-baselines/health.json
-
-# Strict adoption: a hotspot that replaces a baselined hotspot is reported
-fallow health --format json --quiet --save-baseline fallow-baselines/health.json --baseline-mode identity
-fallow health --format json --quiet --baseline fallow-baselines/health.json --baseline-mode identity
 
 # CI: fail if any function is too complex
 fallow health --max-cyclomatic 25 --max-cognitive 20 --quiet
@@ -152,29 +145,85 @@ fallow health --format json --quiet --trend
 
 ## JSON Output Structure
 
+One function can exceed several thresholds. This excerpt from
+`fallow health --max-cyclomatic 2 --format json --quiet --report-only`
+shows two findings for `classify`. Both count toward `summary.total_findings`.
+Ranking, `--top` and `functions_above_threshold` count the function once.
+The excerpt omits actions and unrelated report fields.
+
 ```json
 {
   "kind": "health",
-  "schema_version": 14,
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": {
+    "enabled": false,
+    "version": null
+  },
   "version": "3.59.1",
-  "elapsed_ms": 32,
+  "elapsed_ms": 0,
   "summary": {
-    "files_analyzed": 482,
-    "functions_analyzed": 3200,
-    "functions_above_threshold": 3,
-    "max_cyclomatic_threshold": 20,
-    "max_cognitive_threshold": 15
+    "total_findings": 2,
+    "by_rule": {
+      "high-crap-score": 1,
+      "high-cyclomatic-complexity": 1
+    },
+    "files_analyzed": 3,
+    "functions_analyzed": 2,
+    "functions_above_threshold": 1
   },
   "findings": [
     {
-      "path": "src/parser.ts",
-      "name": "parseExpression",
-      "line": 42,
-      "col": 0,
-      "cyclomatic": 28,
-      "cognitive": 22,
-      "line_count": 95,
-      "exceeded": "both"
+      "rule": "high-cyclomatic-complexity",
+      "finding_id": "f1:high-cyclomatic-complexity:ee069d8729e2adec",
+      "severity": "error",
+      "location": {
+        "path": "src/complex.ts",
+        "line": 1,
+        "col": 7
+      },
+      "details": {
+        "path": "src/complex.ts",
+        "name": "classify",
+        "line": 1,
+        "col": 7,
+        "cyclomatic": 13,
+        "cognitive": 13,
+        "line_count": 15,
+        "param_count": 1,
+        "exceeded": "cyclomatic",
+        "severity": "critical",
+        "effective_severity": "error",
+        "crap": 182.0,
+        "coverage_tier": "none",
+        "coverage_source": "estimated"
+      }
+    },
+    {
+      "rule": "high-crap-score",
+      "finding_id": "f1:high-crap-score:d677f14993f8f826",
+      "severity": "error",
+      "location": {
+        "path": "src/complex.ts",
+        "line": 1,
+        "col": 7
+      },
+      "details": {
+        "path": "src/complex.ts",
+        "name": "classify",
+        "line": 1,
+        "col": 7,
+        "cyclomatic": 13,
+        "cognitive": 13,
+        "line_count": 15,
+        "param_count": 1,
+        "exceeded": "crap",
+        "severity": "critical",
+        "effective_severity": "error",
+        "crap": 182.0,
+        "coverage_tier": "none",
+        "coverage_source": "estimated"
+      }
     }
   ]
 }
@@ -268,7 +317,7 @@ With `--hotspots`, the JSON output includes a `hotspots` array and `hotspot_summ
 }
 ```
 
-`median_files_per_commit` and `median_lines_per_commit` measure change dispersion. They are the medians over the commits that changed the file, and they count analyzed files only. A commit with more analyzed files than `health.changeCoupling.maxFilesPerCommit` (default 30) is not counted. Both fields are absent when the history has no commit ids, for example imported churn without the `commit` field. Without `--since`, they read 12 months of history, while the hotspot score keeps 6 months.
+`median_files_per_commit` and `median_lines_per_commit` measure change dispersion. They are the medians over the commits that changed the file, and they count analyzed files only. A commit with more analyzed files than `health.changeCoupling.maxFilesPerCommit` (default 30) is not counted. Both fields are absent when the history has no commit ids, for example imported churn without the `commit` field. By default, change dispersion and hotspots use the same 12 months of history.
 
 When the hotspots section runs on git history, the JSON output also includes a `change_coupling` object. It lists hidden pairs: two files that change together while no import or re-export chain connects them. An agent that follows imports does not find the second file of such a pair.
 

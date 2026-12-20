@@ -4,14 +4,14 @@ use fallow_config::Severity;
 use fallow_core::results::{
     AnalysisResults, SecurityDeadCodeKind, SecurityFinding, SecurityFindingKind,
 };
-use fallow_types::output::{FixActionType, IssueAction};
+use fallow_types::output::{FindingAction, FixActionType};
 
 use super::common::{create_config_with_rules, fixture_path};
 
 fn analyze_with_security_and_dead_code() -> AnalysisResults {
     let root = fixture_path("security-dead-code-cross-link");
     let config = create_config_with_rules(root, |rules| {
-        rules.security_sink = Severity::Warn;
+        super::common::enable_security_group(rules, "security-sinks");
         rules.unused_files = Severity::Warn;
         rules.unused_exports = Severity::Warn;
     });
@@ -42,7 +42,7 @@ fn unused_file_sink_gets_delete_context() {
     assert_eq!(dead_code.kind, SecurityDeadCodeKind::UnusedFile);
     assert_eq!(dead_code.export_name, None);
     assert!(finding.actions.first().is_some_and(|action| {
-        matches!(action, IssueAction::Fix(fix) if fix.kind == FixActionType::DeleteFile)
+        matches!(action, FindingAction::Fix(fix) if fix.kind == FixActionType::DeleteFile)
     }));
 }
 
@@ -55,7 +55,7 @@ fn unused_export_sink_gets_remove_export_context() {
     assert_eq!(dead_code.kind, SecurityDeadCodeKind::UnusedExport);
     assert_eq!(dead_code.export_name.as_deref(), Some("dangerous"));
     assert!(finding.actions.first().is_some_and(|action| {
-        matches!(action, IssueAction::Fix(fix) if fix.kind == FixActionType::RemoveExport)
+        matches!(action, FindingAction::Fix(fix) if fix.kind == FixActionType::RemoveExport)
     }));
 }
 

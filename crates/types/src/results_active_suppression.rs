@@ -14,12 +14,12 @@ use std::path::PathBuf;
 /// suppression that newly appeared between two recorded runs. It is internal:
 /// never serialized into the public JSON output schema (the field on
 /// [`AnalysisResults`](crate::results::AnalysisResults) is `#[serde(skip)]`), only read in-process by
-/// `fallow impact`.
+/// `fallow project impact`.
 #[derive(Debug, Clone)]
 pub struct ActiveSuppression {
     /// Absolute path to the file carrying the suppression comment.
     pub path: PathBuf,
-    /// The suppressed issue kind in kebab-case (e.g. `"unused-export"`), or
+    /// The suppressed rule in kebab-case (e.g. `"unused-export"`), or
     /// `None` for a blanket marker that suppresses every kind on its target.
     pub kind: Option<String>,
     /// Whether this is a `fallow-ignore-file` (file-level) marker rather than a

@@ -1,5 +1,7 @@
 //! The resolved runs of the head side and the base side of one audit.
 
+use crate::audit::AuditAnalysisSelectionFlags;
+use crate::audit::AuditFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -32,30 +34,52 @@ fn options_inputs(opts: &AuditOptions<'_>) -> RunInputs {
         EnvSnapshot::capture(),
         CommandKind::Audit,
         SelectionInput::Options {
-            dead_code: Some(opts.analyses.dead_code),
-            duplication: Some(opts.analyses.dupes),
-            health: Some(opts.analyses.health),
-            origin: Origin::Flag("--only"),
+            dead_code: Some(
+                opts.analyses
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::DEAD_CODE),
+            ),
+            duplication: Some(
+                opts.analyses
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::DUPLICATION),
+            ),
+            health: Some(
+                opts.analyses
+                    .flags
+                    .contains(AuditAnalysisSelectionFlags::HEALTH),
+            ),
+            origin: Origin::Flag("--only-analyses"),
         },
     );
     inputs.root = Some(flag("--root")(opts.root.to_path_buf()));
     inputs.config_path = opts.config_path.clone().map(flag("--config"));
     inputs.threads = Some(flag("--threads")(opts.threads.max(1)));
-    inputs.no_cache = opts.no_cache.then(|| flag("--no-cache")(true));
+    inputs.no_cache = opts
+        .flags
+        .contains(AuditFlags::NO_CACHE)
+        .then(|| flag("--no-cache")(true));
     inputs.allow_remote_extends = opts
-        .allow_remote_extends
+        .flags
+        .contains(AuditFlags::ALLOW_REMOTE_EXTENDS)
         .then(|| flag("--allow-remote-extends")(true));
     inputs.include_entry_exports = opts
-        .include_entry_exports
+        .flags
+        .contains(AuditFlags::INCLUDE_ENTRY_EXPORTS)
         .then(|| flag("--include-entry-exports")(true));
-    inputs.production = opts.production.then(|| flag("--production")(true));
+    inputs.production = opts
+        .flags
+        .contains(AuditFlags::PRODUCTION)
+        .then(|| flag("--production")(true));
     inputs.production_dead_code = opts
         .production_dead_code
         .map(flag("--production-dead-code"));
     inputs.production_health = opts.production_health.map(flag("--production-health"));
-    inputs.production_dupes = opts.production_dupes.map(flag("--production-dupes"));
+    inputs.production_duplication = opts
+        .production_duplication
+        .map(flag("--production-duplication"));
     inputs.output = opts.output;
-    inputs.quiet = opts.quiet;
+    inputs.quiet = opts.flags.contains(AuditFlags::QUIET);
     inputs
 }
 
@@ -98,7 +122,7 @@ pub(super) fn worktree_run(
 }
 
 /// The run of a base worktree at `root` outside an audit: the inputs of
-/// `head` on `root`, with the config file of the head run. `fallow list
+/// `head` on `root`, with the config file of the head run. `fallow project info
 /// --entry-weight --base` uses it. The run keeps its caches in the cache
 /// directory of the worktree.
 ///
@@ -134,7 +158,14 @@ fn side_run(
     origin: &'static str,
     snapshot: AnalysisSnapshot,
 ) -> Result<ResolvedRun, ExitCode> {
-    worktree_side_run(head, root, opts.no_cache, origin, snapshot).map_err(|err| {
+    worktree_side_run(
+        head,
+        root,
+        opts.flags.contains(AuditFlags::NO_CACHE),
+        origin,
+        snapshot,
+    )
+    .map_err(|err| {
         emit_input_error(
             &crate::cli_production::resolve_error_message(&err, None),
             opts.output,
@@ -173,7 +204,7 @@ pub(super) fn own_config_run(
 
 /// The side of a worktree at `root`. Without `no_cache`, the side keeps its
 /// caches in the cache directory of the worktree.
-fn worktree_side(
+pub(super) fn worktree_side(
     root: &Path,
     origin: &'static str,
     config: BaseConfig,

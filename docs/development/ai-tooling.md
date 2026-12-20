@@ -73,7 +73,7 @@ such as `agents/openai.yaml` stay in the released tree.
   uncommitted edit that its released file does not have. It names the released
   file that should take the edit.
 - A new released skill also needs an entry in `SKILLS` in
-  `crates/api/build/embed_skills.rs` and in `RELEASED_SKILLS` in
+  `crates/output/build/embed_skills.rs` and in `RELEASED_SKILLS` in
   `crates/cli/src/agent_install/skill.rs`. `scripts/repository-policy.test.mjs`
   fails when the three lists differ.
 - `npm run generate:contracts` writes the generated tables into the released
@@ -86,8 +86,8 @@ such as `agents/openai.yaml` stay in the released tree.
 `scripts/generate-agent-docs.mjs` regenerates the tables in the published
 fallow skill tree from the `fallow schema` capability manifest. Identity columns
 regenerate on every run. Curated columns (command `Purpose` and `Key Flags`,
-the `Description` on issue types, MCP tools and MCP resources, and the
-dead-code filter `Issue Type`) are hand-owned: an existing cell is preserved
+the `Description` on rules, MCP tools and MCP resources, and the
+dead-code filter `Rule`) are hand-owned: an existing cell is preserved
 verbatim and only a new row is seeded from the manifest.
 
 The `Description` of a CLI flag is not curated. The generator writes it from

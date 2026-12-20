@@ -27,7 +27,9 @@ impl ModuleInfoExtractor {
     pub(super) fn record_mobx_annotation_members(&mut self, call: &CallExpression<'_>) {
         if self.class_scope_stack.is_empty()
             || self.independent_this_depth > 0
-            || self.in_static_method
+            || self
+                .flags
+                .contains(crate::visitor::VisitorFlags::IN_STATIC_METHOD)
         {
             return;
         }
@@ -75,15 +77,16 @@ impl ModuleInfoExtractor {
     }
 
     fn is_mobx_annotation_function(&self, local_name: &str) -> bool {
-        if self.local_declaration_names.contains(local_name) {
+        if !self.has_import_flag(super::super::ImportPresenceFlags::HAS_MOBX)
+            || self.local_declaration_names.contains(local_name)
+        {
             return false;
         }
-        self.imports.iter().any(|import| {
+        self.imports_for_local(local_name).any(|import| {
             import.source == MOBX_SOURCE
-                && import.local_name == local_name
                 && matches!(
-                    &import.imported_name,
-                    ImportedName::Named(name) if MOBX_ANNOTATION_FUNCTIONS.contains(&name.as_str())
+                    import.imported_name(),
+                    ImportedName::Named(name) if MOBX_ANNOTATION_FUNCTIONS.contains(&name)
                 )
         })
     }

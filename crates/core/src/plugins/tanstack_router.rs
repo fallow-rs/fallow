@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::config_parser::ParsedConfigAst;
 use super::{PathRule, Plugin, PluginResult, UsedExportRule, config_parser};
 use fallow_config::glob_validation::literal_dir_glob;
 use fallow_extract::JsText;
@@ -14,7 +15,6 @@ use oxc_ast::ast::{
     Program, Statement, VariableDeclaration,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_span::SourceType;
 
 const ENABLERS: &[&str] = &[
     "@tanstack/react-router",
@@ -225,18 +225,16 @@ impl Plugin for TanstackRouterPlugin {
             .collect()
     }
 
-    fn resolve_config(&self, config_path: &Path, source: &str, root: &Path) -> PluginResult {
-        if !is_tsr_config(config_path) {
-            return resolve_bundler_config(config_path, source, root).unwrap_or_default();
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        if !is_tsr_config(ast.path) {
+            return resolve_bundler_config(ast, root).unwrap_or_default();
         }
 
-        config_parser::with_config_or_empty(source, config_path, |ast| {
-            resolve_tsr_config(ast, root)
-        })
+        resolve_tsr_config(ast, root)
     }
 }
 
-fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+fn resolve_tsr_config(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
     let config_path = ast.path;
     let route_dir = ast
         .string(&["routesDirectory"])
@@ -264,15 +262,10 @@ fn resolve_tsr_config(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
     resolve_route_options(vec![options], is_config_at_root(config_path, root))
 }
 
-fn resolve_bundler_config(config_path: &Path, source: &str, root: &Path) -> Option<PluginResult> {
-    config_parser::with_config_ast(source, config_path, |ast| {
-        ast.read(|program| {
-            let options_list = collect_router_plugin_route_options(program, config_path, root);
-            (!options_list.is_empty())
-                .then(|| resolve_route_options(options_list, is_config_at_root(config_path, root)))
-        })
-    })
-    .flatten()
+fn resolve_bundler_config(ast: &ParsedConfigAst<'_, '_>, root: &Path) -> Option<PluginResult> {
+    let options =
+        ast.read(|program| Some(collect_router_plugin_route_options(program, ast.path, root)))?;
+    (!options.is_empty()).then(|| resolve_route_options(options, is_config_at_root(ast.path, root)))
 }
 
 fn is_config_at_root(config_path: &Path, root: &Path) -> bool {
@@ -360,7 +353,7 @@ impl VirtualRouteConfig {
 }
 
 fn resolve_virtual_route_config(
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    ast: &ParsedConfigAst<'_, '_>,
     root: &Path,
     route_dir: &str,
 ) -> VirtualRouteConfig {
@@ -724,7 +717,7 @@ fn add_virtual_route_config_file(
             });
         &config_parent
     };
-    let refs = collect_virtual_route_call_refs(&source, &file_path);
+    let refs = ParsedConfigAst::with(&source, &file_path, collect_virtual_route_call_refs);
     add_virtual_route_refs(config, refs, base_dir);
 }
 
@@ -835,13 +828,12 @@ struct VirtualRouteRefs {
     physical_dirs: Vec<String>,
 }
 
-fn collect_virtual_route_call_refs(source: &str, path: &Path) -> VirtualRouteRefs {
-    let source_type = SourceType::from_path(path).unwrap_or_default();
-    fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
-        let mut collector = VirtualRouteCallCollector::default();
-        collector.visit_program(&parsed.program);
-        collector.refs
-    })
+fn collect_virtual_route_call_refs(ast: &ParsedConfigAst<'_, '_>) -> VirtualRouteRefs {
+    let mut collector = VirtualRouteCallCollector::default();
+    if let Some(program) = ast.literal() {
+        collector.visit_program(program);
+    }
+    collector.refs
 }
 
 fn collect_virtual_route_expression_refs(program: &Program, expr: &Expression) -> VirtualRouteRefs {
@@ -1041,7 +1033,7 @@ impl RouterPluginCallCollector<'_> {
 
 /// Extract the top-level options object argument of a plugin call.
 ///
-/// Stable same-file `const` bindings are already expanded by `with_config_ast`.
+/// Stable same-file `const` bindings are already expanded by `ParsedConfigAst::read`.
 fn call_options_object<'a>(call: &'a CallExpression<'a>) -> Option<&'a ObjectExpression<'a>> {
     call.arguments
         .first()

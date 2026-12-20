@@ -69,12 +69,12 @@ fn gdp_rule_pack_test_reports_independent_rules_and_unreachable_producers() {
     let dir = tempfile::tempdir().expect("create fixture");
     write_gdp_project(dir.path());
     let output = run_fallow_in_root(
-        "rule-pack",
+        "config rule-pack",
         dir.path(),
         &["test", "--format", "json", "--quiet", "--no-cache"],
     );
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     assert_eq!(report["kind"], "rule-pack-test");
     // `noExportedProvers` is on for `gdp-proof-producer`, so each rule also
     // reports the two exported provers in `src/auth/`.
@@ -120,7 +120,7 @@ fn gdp_list_and_guard_expose_allowed_producers_and_proof_kind_filters() {
     let dir = tempfile::tempdir().expect("create fixture");
     write_gdp_project(dir.path());
     let listed = run_fallow_in_root(
-        "rule-pack",
+        "config rule-pack",
         dir.path(),
         &["list", "--format", "json", "--quiet"],
     );
@@ -146,7 +146,7 @@ fn gdp_list_and_guard_expose_allowed_producers_and_proof_kind_filters() {
     assert_eq!(owner["suppress_token"], "policy-violation:gdp/delete-owner");
     assert_eq!(owner["severity"], "error");
     for (command, args) in [
-        ("rule-pack", vec!["list", "--quiet"]),
+        ("config rule-pack", vec!["list", "--quiet"]),
         ("guard", vec!["src/index.ts", "--quiet"]),
     ] {
         let output = run_fallow_in_root(command, dir.path(), &args);
@@ -171,10 +171,10 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
     )
     .expect("write scoped suppression");
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &[
-            "--policy-violations",
+            "--only-rules=policy-violation",
             "--format",
             "json",
             "--quiet",
@@ -182,7 +182,7 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
         ],
     );
     assert_eq!(output.code, 1, "error rule must fail CI: {}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     let findings = report["policy_violations"]
         .as_array()
         .expect("policy findings");
@@ -220,10 +220,10 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
     assert_eq!(retained["severity"], "warn");
     let id = retained["finding_id"].as_str().expect("finding ID");
     let filtered = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &[
-            "--policy-violations",
+            "--only-rules=policy-violation",
             "--format",
             "json",
             "--quiet",
@@ -236,7 +236,7 @@ fn gdp_scoped_suppression_keeps_other_rules_and_finding_id_filter() {
         "warn-only filtered output: {}",
         filtered.stderr
     );
-    let filtered = parse_json(&filtered);
+    let filtered = crate::common::parse_analysis(&filtered);
     assert_eq!(filtered["policy_violations"], json!([retained]));
 }
 
@@ -245,10 +245,10 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
     let dir = tempfile::tempdir().expect("create fixture");
     write_gdp_project(dir.path());
     let output = run_fallow_in_root(
-        "dead-code",
+        "architecture",
         dir.path(),
         &[
-            "--policy-violations",
+            "--only-rules=policy-violation",
             "--format",
             "json",
             "--quiet",
@@ -256,7 +256,7 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
         ],
     );
     assert_eq!(output.code, 1, "stderr: {}", output.stderr);
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     let owner = report["policy_violations"]
         .as_array()
         .expect("policy findings")
@@ -295,7 +295,11 @@ fn gdp_findings_offer_producer_relocation_and_human_remediation() {
             .expect("description")
             .contains("src/auth/project.ts")
     );
-    let human = run_fallow_in_root("dead-code", dir.path(), &["--policy-violations", "--quiet"]);
+    let human = run_fallow_in_root(
+        "architecture",
+        dir.path(),
+        &["--only-rules=policy-violation", "--quiet"],
+    );
     assert_eq!(human.code, 1, "stderr: {}", human.stderr);
     assert!(human.stdout.contains("gdp/delete-owner"));
     assert!(human.stdout.contains("CanDeleteProject"));

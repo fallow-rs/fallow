@@ -6,13 +6,13 @@
 
 //! The duplication run has one shape in every SARIF document.
 //!
-//! `fallow dupes`, the bare command, `fallow audit` and `fallow report --from`
+//! `fallow duplication`, the bare command, `fallow audit` and `fallow report --from`
 //! all emit a duplication run. A code scanning service shows a result only at
 //! a file location, so each surface must give one result per clone instance,
 //! with a location, and must declare the `fallow/code-duplication` rule.
 //! `fallow audit` adds its grade to each result: the level, the
 //! `relatedLocations`, and the `introduced` and `added` properties (issue
-//! #5016). The rest of each result keeps the shape of `fallow dupes`.
+//! #5016). The rest of each result keeps the shape of `fallow duplication`.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -51,7 +51,7 @@ fn project() -> TempDir {
     write(
         root,
         "package.json",
-        r#"{"name":"dupes-sarif","main":"src/index.ts"}"#,
+        r#"{"name":"duplication-sarif","main":"src/index.ts"}"#,
     );
     write(root, "src/index.ts", "export const kept = 1;\n");
     git(root, &["init", "-b", "main"]);
@@ -119,7 +119,7 @@ fn duplication_run(sarif: &Value) -> &Value {
         .find(|run| {
             run["automationDetails"]["id"]
                 .as_str()
-                .is_some_and(|id| id.ends_with("dupes/"))
+                .is_some_and(|id| id.ends_with("duplication/"))
                 || run["results"].as_array().is_some_and(|results| {
                     results
                         .iter()
@@ -163,13 +163,13 @@ fn duplication_shape(sarif: &Value) -> (Value, Value) {
 }
 
 #[test]
-fn every_surface_gives_the_dupes_shape_of_the_duplication_run() {
+fn every_surface_gives_the_duplication_shape_of_the_duplication_run() {
     let tmp = project();
     let root = tmp.path().to_str().unwrap();
     let audit: &[&str] = &["audit", "--base", "main"];
 
-    let dupes = duplication_shape(&sarif_of(&["dupes"], root));
-    let results = dupes.0.as_array().expect("results array");
+    let duplication = duplication_shape(&sarif_of(&["duplication"], root));
+    let results = duplication.0.as_array().expect("results array");
     assert_eq!(
         results.len(),
         2,
@@ -183,7 +183,7 @@ fn every_surface_gives_the_dupes_shape_of_the_duplication_run() {
             "each duplication result has a file location: {result}"
         );
     }
-    assert_eq!(dupes.1[0]["id"], "fallow/code-duplication");
+    assert_eq!(duplication.1[0]["id"], "fallow/code-duplication");
 
     for (surface, sarif) in [
         ("bare run", sarif_of(&[], root)),
@@ -191,8 +191,8 @@ fn every_surface_gives_the_dupes_shape_of_the_duplication_run() {
     ] {
         assert_eq!(
             duplication_shape(&sarif),
-            dupes,
-            "{surface} gives another duplication run than fallow dupes"
+            duplication,
+            "{surface} gives another duplication run than fallow duplication"
         );
     }
 
@@ -209,14 +209,14 @@ fn every_surface_gives_the_dupes_shape_of_the_duplication_run() {
     );
     assert_eq!(
         without_audit_grade(audit_shape),
-        dupes,
-        "fallow audit gives another duplication run than fallow dupes"
+        duplication,
+        "fallow audit gives another duplication run than fallow duplication"
     );
 }
 
 /// The bare run, `fallow audit` and `fallow report --from` must take their
 /// duplication run from `fallow-output`, so the run keeps the shape of
-/// `fallow dupes --format sarif`.
+/// `fallow duplication --format sarif`.
 #[test]
 fn multi_run_sarif_writers_take_the_duplication_run_from_output() {
     let workspace =
@@ -224,16 +224,25 @@ fn multi_run_sarif_writers_take_the_duplication_run_from_output() {
             .join("../..");
     let owner = fs::read_to_string(workspace.join("crates/output/src/analysis_sarif.rs"))
         .expect("read the owner module");
-    assert!(owner.contains("pub fn extend_sarif_runs_with_duplication"));
-    for source_path in [
-        "crates/cli/src/combined/output.rs",
-        "crates/cli/src/report/sarif.rs",
-        "crates/output/src/audit_output.rs",
+    for (source_path, builder) in [
+        (
+            "crates/cli/src/combined/output.rs",
+            "duplication_run_sarif_document",
+        ),
+        (
+            "crates/cli/src/report/sarif.rs",
+            "duplication_run_sarif_document",
+        ),
+        (
+            "crates/output/src/audit_output.rs",
+            "extend_sarif_runs_with_duplication",
+        ),
     ] {
+        assert!(owner.contains(&format!("pub fn {builder}(")));
         let source = fs::read_to_string(workspace.join(source_path))
             .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
         assert!(
-            source.contains("extend_sarif_runs_with_duplication"),
+            source.contains(builder),
             "{source_path} must build its duplication SARIF run with fallow-output"
         );
         assert!(

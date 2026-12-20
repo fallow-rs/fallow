@@ -144,8 +144,8 @@ npm ci --prefix tools/mutation-runner
 node --test tools/mutation-runner/test/*.test.mjs
 ```
 
-The `fallow-api` end-to-end mutation tests in
-`crates/api/src/mutation/e2e_tests.rs` also use this install, and the bun-test
+The `fallow-mutation-runner` end-to-end mutation tests in
+`crates/mutation-runner/src/mutation/e2e_tests.rs` also use this install, and the bun-test
 end-to-end test needs `bun` on PATH. Without a dependency, each affected test
 prints a skip message and passes. Set `FALLOW_MUTATION_E2E_REQUIRED=1` to make
 these tests fail instead. The `Check` CI job installs the runner and Bun and
@@ -154,7 +154,7 @@ sets this variable, so a broken install cannot pass in CI.
 The bun-test suite needs `bun` on PATH. Without it, the suite prints a skip
 message. Set `FALLOW_REQUIRE_BUN=1` to make the suite fail instead. The CI job
 `mutation-runner-floor` sets it. That job reads the lowest Node.js and Bun
-versions from `crates/api/mutation-runner-protocol.json`, installs those exact
+versions from `crates/mutation-runner/mutation-runner-protocol.json`, installs those exact
 versions, and runs the companion tests.
 
 The coverage producer corpus pins four JavaScript coverage producers in a
@@ -286,12 +286,14 @@ Focused integration checks:
   extraction or analysis changes that must not change the output. See
   [No-change evidence](#no-change-evidence-for-extraction-and-analysis-changes).
 - `cargo test -p fallow-cli --test drift -- --include-ignored` for changes to a finding that the
-  CLI, MCP, and `fallow_api` all report. Build `fallow-mcp` first; see the
+  CLI, MCP, and `fallow_engine::programmatic` all report. Build `fallow-mcp` first; see the
   [drift contract](drift-contract.md).
 - `cargo test -p fallow-cli --lib architecture_boundaries` for Rust changes
-  that add a `fallow_core::` call to an engine adapter, an `env!` macro, or a
-  new cross-crate import. These source rules are tests of the CLI crate, so a
-  test run of the changed crate does not run them.
+  that add a `fallow_core::` call to `crates/engine/src/core_backend.rs`, a git
+  call to the CLI, or a workspace crate. These checks are tests of the CLI
+  crate, so a test run of the changed crate does not run them.
+- `cargo fallow boundaries --fail-on-issues` for Rust changes that add a
+  cross-crate import or move code between modules.
 - `sh scripts/linux-keychain-test.sh --docker` for changes to the credential
   store of `fallow cloud login`. In a Linux container, it runs the `0600`
   credentials file test without D-Bus and the Secret Service test with
@@ -314,13 +316,13 @@ Focused integration checks:
   start it with `process.execPath` and check that its work began.
   A guard that never matches makes the script exit with 0 and do nothing, and
   only a start test finds this.
-- `npm run check:dupes-accuracy` for duplication changes: it re-runs the
+- `npm run check:duplication-accuracy` for duplication changes: it re-runs the
   hand-written corpus in `tests/benchmark-corpus/` and exits non-zero below the
   committed floor in `results/accuracy-baseline.json`. Runs in `verify:full`.
   The floor is a regression tripwire, not a published accuracy claim.
 - `npm run check:self-analysis` for detection changes: it runs the `--root`
   dogfood steps of the CI `Fallow Self Analysis` job (`dead-code`, `health`
-  and `dupes` on `editors/vscode` and `npm/fallow`) with `cargo run`. It reads
+  and `duplication` on `editors/vscode` and `npm/fallow`) with `cargo run`. It reads
   the steps from `.github/workflows/ci.yml`, so it runs the same commands as
   CI. A change that reports more findings fails this job and no other gate.
   Needs the `editors/vscode` install. Runs in `verify:full`.
@@ -352,7 +354,7 @@ setup script, so it keeps the shared temp directory.
 
 On a long-lived host, the entries of earlier runs stay in the shared temp
 directory until their age limit. To remove them once, run
-`fallow audit-cache prune --max-age-days 0` from a repository. With age `0`,
+`fallow config cache prune --max-age-days 0` from a repository. With age `0`,
 the command removes the entries whose recorded owner directory is gone. Add
 `--dry-run` to see the decisions first.
 
@@ -448,7 +450,7 @@ removed site asks for a smaller count.
   outside `[dev-dependencies]`. A release build then has no session
   constructor that takes a config without a run.
 - `runs_by_default_owner_tests.rs`: each production call of
-  `DuplicatesConfig::runs_by_default` outside `fallow-config`. The plan of the
+  `DuplicationConfig::runs_by_default` outside `fallow-config`. The plan of the
   run decides the duplication analysis; the health score is the one owner.
 - `selection_key_guard_tests.rs`: each read of a selection key outside
   `fallow-config`.
@@ -537,7 +539,7 @@ The check skips the owner, files in a `tests/` folder, and test-only code:
 `#[cfg(test)]` modules, functions and impl blocks, and each file that a
 parent declares with `mod <name>;` under a test `cfg`. A file name does not
 make a file test-only. For example, `crates/cli/src/rule_pack/test.rs` is the
-`fallow rule-pack test` command, and the check reads it.
+`fallow config rule-pack test` command, and the check reads it.
 
 A reviewed production read can carry a `// host-reads: allow: <reason>`
 comment on the same line, or on a comment line directly above it. These forms
@@ -689,17 +691,26 @@ Each gate fails the run:
 - `boundaries`: the rules in `[workspace.metadata.fallow.boundaries]`.
   - The crate rules keep the dependency direction of
     [Architecture invariants](../architecture-invariants.md).
-  - The source rules keep the semantic client in `fallow-api` and the
-    process-tree code in `fallow-process`. A source rule matches tokens, so a
-    pattern in a comment or a string does not match.
+  - The source rules keep the semantic client in `fallow-type-aware` and the
+    process-tree code in `fallow-process`. By default, a source rule matches tokens.
+    Set `match = "text"` to check comments and strings too.
+  - To deny each longer name that contains a pattern, keep the token match. Add
+    the rule to `LONGER_NAME_RULES` in
+    `crates/cli/src/architecture_boundaries_source_rules.rs`.
   - `parse-through-parse-bounded` lists each file with production parser
     calls and the count. A new call needs `parse_bounded` and a higher `max`.
     An entry with fewer calls than `max` fails, so the list stays exact. An
     entry with `require = ["parse_bounded("]` must also call `parse_bounded`.
   - cargo-fallow counts the uses in the `fuzz/` workspace, so an item that a
     fuzz target calls keeps its `pub`.
+  - `hosts-use-engine` rejects dependencies on the CLI and core from LSP,
+    MCP and Node. `no-api-facade` rejects references to the retired API
+    crate in Rust files. Use `fallow_engine::programmatic` for typed runs.
+  - `analysis-runs-through-programmatic` checks production code in the CLI,
+    LSP, MCP and Node. Call the run functions in `fallow_engine::programmatic`
+    to start analysis and to select the artifacts that a host needs.
   - `explicit-type-reexports` rejects a glob re-export of the internal type
-    modules from `fallow-engine` and `fallow-api`.
+    modules from `fallow-engine`, `fallow-type-aware` and `fallow-similar`.
   - `miri-build-compiles` finds a path from `cfg(test)` code to an item that
     the Miri build does not compile, for example a `not(miri)` test module.
 - `complexity`: a function over the cognitive limit of 25 or the cyclomatic
@@ -801,6 +812,11 @@ already in that commit. The CI step is the authoritative check for amends.
 
 ## Version bumps
 
+Fallow 3.x uses disk cache versions below 4000. Fallow 4 starts at 4000.
+When a sync from `main` into `v4` brings a conflicting cache version bump,
+keep the `v4` number and add one. Apply the same rule to the Impact store.
+Keep the shared update check format compatible with both readers.
+
 The `Version bumps against the base` step of the CI `JS Lint and Format` job
 checks each `*CACHE_VERSION` and `*SCHEMA_VERSION` constant in the Rust
 sources. The step reads the net change that the non-merge commits of the
@@ -808,6 +824,9 @@ pull request make to each constant. It fails when the pull request head has
 the same value as the current base branch for such a constant. A merge of
 the base into the branch moves the merge base, so the step does not use the
 merge base. A removal and a bump that the branch reverts again do not count.
+When a branch moves a constant to another file or name, add the old and the
+new place to `MOVED_VERSIONS` in `scripts/check-version-bumps.mjs`. The step
+then compares the constant at both places.
 
 This case occurs when two pull requests make the same bump, for example
 `CACHE_VERSION` from 372 to 373. Git merges two equal edits with no conflict,
@@ -863,8 +882,8 @@ Do not call a local failure or warning pre-existing or a flake, and do not
 skip a hook for it, until you prove it on `origin/main`. Run the same command
 in a clean worktree of `origin/main`, without the `.fallow/` cache of your
 branch. When it does not fail the same way there, treat the failure as caused
-by the change. For a failed CI run, use the `also on main` result of the
-`ship` monitor script.
+by the change. For a failed CI run, use the `also on <base branch>` result
+of the `ship` monitor script.
 
 ### Reach evidence for a wrong result
 
@@ -1038,9 +1057,67 @@ to get them. In a worktree, the script uses the fixtures of the main checkout.
 
 The command set must cover every analysis that reads the changed facts. Bare
 `fallow` does not run opt-in analyses such as `security`. The default set is
-bare `fallow`, `security`, `health` and `dupes`. When a change touches facts
+bare `fallow`, `security`, `health` and `duplication`. When a change touches facts
 that other commands read, add each command with `--command`, for example
-`--command flags` or `--command "dupes --mode semantic"`.
+`--command flags` or `--command "duplication --mode semantic"`.
+
+`--base-ref <ref>` and `--head-ref <ref>` replace `--base` and `--head`. The
+script builds a debug binary of each ref in a temporary worktree. Without
+`--head` and `--head-ref`, the script builds the working tree as the candidate.
+
+The comparison above uses `--no-cache`, so it does not see a stale cache. A
+change to extraction or graph facts must change the cache version. Without a
+new version, a warm run of the new binary reads the facts that the old binary
+wrote. `--cache-replay` checks this case:
+
+```bash
+node scripts/compare-binaries.mjs --cache-replay --base-ref "$(git merge-base origin/main HEAD)"
+```
+
+Use the merge base with the target branch of the pull request as the base.
+A base with older cache versions makes the head binary refuse the cache, and
+the replay then shows nothing about the change.
+
+For each project and command, the script gives the runs a new cache directory
+through an absolute `FALLOW_CACHE_DIR`, so the analysis caches stay out of the
+project. A command option that writes a file, such as
+`health --save-snapshot`, still writes to the project. The script runs these
+steps:
+
+1. Seed: the base binary runs with the cache on.
+2. Probe: the head binary runs `fallow dead-code --performance`, with the
+   config option of the command, on a copy of the seeded cache and with
+   `--no-cache`. The parse cache counts show if the head binary reused the
+   cache. The probe prints every dead-code finding, so it shows stale facts
+   that the command filters out.
+3. Replay: the head binary runs the command on the seeded cache.
+4. Reference: the head binary runs the command with `--no-cache`.
+
+Each pair gives one line:
+
+- `IDENTICAL`: the head binary reused the cache, and each run on the cache
+  equals its cache-free run.
+- `STALE`: the replay or the probe differs from its cache-free run. The script
+  writes each diff. Find the cause of the difference. A change to cached facts
+  without a new cache version is one cause.
+- `NOT_REUSED`: the head binary refused the parse cache for its version, and
+  no run differs. This is the result of a correct version change.
+- `ERROR`: a run failed, the seed wrote no cache, or the probe shows no reuse.
+
+The script exits 1 on `STALE`, `ERROR` or an exit-code mismatch between the
+replay and the reference. The default command set is bare `fallow`,
+`security` and `health`. The mode refuses the `duplication` command, because the
+probe reads the parse cache counts only. Bare `fallow` runs duplication too.
+For the same reason, the mode shows a stale graph cache or duplication token
+cache only through a `STALE` difference, not through the reuse counts.
+
+The `Cache replay` CI job runs this replay on `fastify` and `vue-core` for a
+pull request that changes a source of cached facts.
+[CI placement](ci-placement.md#pull-request-only-ci-jobs) lists the paths.
+The job uses the merge base with the base branch of the pull request as the
+base ref. It runs on pull requests only. A change to cached facts in a path
+outside that list does not start the job. Run the replay by hand for such a
+change.
 
 For documentation and agent discovery, validate a clean Git-visible tree,
 classified root and maintainer documents, local links, repository source paths,

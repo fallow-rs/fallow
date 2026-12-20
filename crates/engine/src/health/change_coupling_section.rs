@@ -1,5 +1,6 @@
 //! The `change_coupling` health section and the change dispersion values.
 
+use crate::health::HealthExecutionFlags;
 use fallow_output::{ChangeCouplingReport, ChangeCouplingThresholds, HiddenCouplingPair};
 
 use super::HealthOptions;
@@ -35,7 +36,8 @@ pub(super) fn compute_change_coupling(
 
     // The diagnostic explains an empty section, so a run that only reads the
     // pairs for its targets does not record it.
-    let section_requested = opts.hotspots && !opts.score_only_output;
+    let section_requested = opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
+        && !opts.flags.contains(HealthExecutionFlags::SCORE_ONLY_OUTPUT);
     if churn_fetch.result.shallow_clone {
         analysis.hidden_pairs.clear();
         if section_requested {
@@ -49,7 +51,7 @@ pub(super) fn compute_change_coupling(
         .retain(|pair| scope.contains(&pair.path_a, &pair.path_b));
 
     let report = ChangeCouplingReport {
-        since: churn_fetch.history.display.clone(),
+        since: churn_fetch.since.display.clone(),
         commits_analyzed: analysis.commits_analyzed,
         commits_skipped: analysis.commits_skipped,
         total_pairs: analysis.hidden_pairs.len(),

@@ -37,8 +37,10 @@ fn extract_dependencies(
     path: &std::path::Path,
     plugin_array_paths: &[&[&str]],
 ) -> Vec<String> {
-    config_parser::with_config_ast(source, path, |ast| dependencies(ast, plugin_array_paths))
-        .unwrap_or_default()
+    config_parser::ParsedConfigAst::with(source, path, |ast| {
+        ast.query(|ast| dependencies(ast, plugin_array_paths))
+    })
+    .unwrap_or_default()
 }
 
 pub(super) fn dependencies(

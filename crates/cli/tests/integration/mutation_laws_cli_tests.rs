@@ -58,10 +58,7 @@ fn git(root: &std::path::Path, args: &[&str]) {
 
 const TEST: &str = "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { ratio } from \"../src/ratio.mjs\";\n\ntest(\"ratio of equal values\", () => {\n  assert.equal(ratio(3, 3), 1);\n});\n";
 
-/// `verify-tests` exits 1 when no changed test fails on the base code, and 0
-/// when one does.
-#[test]
-fn verify_tests_exits_1_when_no_test_detects_the_production_change() {
+fn changed_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dunce::canonicalize(dir.path()).expect("root");
     write(
@@ -94,6 +91,68 @@ fn verify_tests_exits_1_when_no_test_detects_the_production_change() {
         "test/ratio.test.mjs",
         &TEST.replace("(3, 3)", "(5, 5)"),
     );
+    dir
+}
+
+#[test]
+fn mutation_verify_tests_production_precedence() {
+    let dir = changed_project();
+    super::command_production_rule_tests::production_cases(dir.path(), |mut cmd, production| {
+        cmd.args([
+            "mutation",
+            "verify-tests",
+            "--base",
+            "base",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        let output = crate::common::execute_command(cmd);
+        assert_eq!(
+            output.code,
+            i32::from(!production),
+            "{} {}",
+            output.stdout,
+            output.stderr
+        );
+        let report = parse_json(&output);
+        assert_eq!(
+            report["summary"]["test_files"],
+            usize::from(!production),
+            "{report}"
+        );
+        assert_eq!(report["summary"]["passed"], production, "{report}");
+    });
+}
+
+#[test]
+fn mutation_run_production_precedence() {
+    let dir = changed_project();
+    super::command_production_rule_tests::production_cases(dir.path(), |mut cmd, production| {
+        cmd.args([
+            "mutation",
+            "--all",
+            "--allow-dirty",
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        let output = crate::common::execute_command(cmd);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+        let report = parse_json(&output);
+        let counts = &report["summary"]["counts"];
+        let total = counts["total"].as_u64().expect("mutants");
+        assert!(total > 0);
+        assert_eq!(counts["no_coverage"] == total, production, "{report}");
+    });
+}
+
+/// `verify-tests` exits 1 when no changed test fails on the base code, and 0
+/// when one does.
+#[test]
+fn verify_tests_exits_1_when_no_test_detects_the_production_change() {
+    let dir = changed_project();
+    let root = dunce::canonicalize(dir.path()).expect("root");
     let flags = [
         "verify-tests",
         "--base",

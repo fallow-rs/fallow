@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use crate::health::HealthExecutionFlags;
 use fallow_config::{ResolvedConfig, WorkspaceDiagnosticKind};
 use fallow_output::{FileHealthScore, HealthScore, HotspotEntry, HotspotSummary};
 
@@ -41,7 +42,7 @@ pub struct HealthVitalDataInput<'a> {
     pub(crate) score_output: Option<&'a scoring::FileScoreOutput>,
     pub(crate) file_scores_slice: &'a [FileHealthScore],
     pub(crate) hotspots: &'a [HotspotEntry],
-    pub(crate) dupes_report: Option<&'a crate::duplicates::DuplicationReport>,
+    pub(crate) duplication_report: Option<&'a crate::duplication::DuplicationReport>,
     pub(crate) candidate_paths: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
     pub(crate) total_files: usize,
     pub(crate) config: &'a ResolvedConfig,
@@ -109,7 +110,7 @@ fn apply_render_fan_in_metrics(
         .iter()
         .filter(|c| c.distinct_parents > 0)
         .collect();
-    top.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut top, |a, b| {
         b.distinct_parents
             .cmp(&a.distinct_parents)
             .then_with(|| b.render_sites.cmp(&a.render_sites))
@@ -145,7 +146,8 @@ fn compute_scoped_vital_signs(
         file_paths: input.file_paths,
         needs_file_scores: input.needs_file_scores,
         file_scores_slice: input.file_scores_slice,
-        needs_hotspots: input.opts.hotspots || input.opts.targets,
+        needs_hotspots: input.opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
+            || input.opts.flags.contains(HealthExecutionFlags::TARGETS),
         hotspots: input.hotspots,
         total_files: total_files_scoped,
         subset: project_subset,
@@ -195,7 +197,7 @@ pub(super) struct HealthSnapshotSaveInput<'a> {
 
 /// Whether the run asked for a trend, through `--trend` or `--trend-from`.
 const fn trend_requested(opts: &HealthExecutionOptions<'_>) -> bool {
-    opts.trend || opts.trend_from.is_some()
+    opts.flags.contains(HealthExecutionFlags::TREND) || opts.trend_from.is_some()
 }
 
 pub fn prepare_health_vital_data(
@@ -212,7 +214,7 @@ pub fn prepare_health_vital_data(
 
     let health_score = compute_health_score_metrics(
         input.opts,
-        input.dupes_report,
+        input.duplication_report,
         &mut vital_signs,
         &mut counts,
         total_files_scoped,
@@ -251,17 +253,18 @@ pub fn prepare_health_vital_data(
 
 fn compute_health_score_metrics(
     opts: &HealthExecutionOptions<'_>,
-    dupes_report: Option<&crate::duplicates::DuplicationReport>,
+    duplication_report: Option<&crate::duplication::DuplicationReport>,
     vital_signs: &mut fallow_output::VitalSigns,
     counts: &mut fallow_output::VitalSignsCounts,
     total_files_scoped: usize,
 ) -> Option<HealthScore> {
-    if opts.score
-        && let Some(report) = dupes_report
+    if opts.flags.contains(HealthExecutionFlags::SCORE)
+        && let Some(report) = duplication_report
     {
         apply_duplication_metrics(vital_signs, counts, &report.stats);
     }
-    opts.score
+    opts.flags
+        .contains(HealthExecutionFlags::SCORE)
         .then(|| vital_signs::compute_health_score(vital_signs, total_files_scoped))
 }
 
@@ -329,7 +332,7 @@ fn save_snapshot(input: SnapshotInput<'_>) -> Result<(), HealthError> {
     };
     match vital_signs::save_snapshot(&snapshot, input.opts.root, explicit) {
         Ok(saved_path) => {
-            if !input.opts.quiet {
+            if !input.opts.flags.contains(HealthExecutionFlags::QUIET) {
                 eprintln!("Saved vital signs snapshot to {}", saved_path.display());
             }
             Ok(())
@@ -348,7 +351,7 @@ fn load_health_trend_baseline(
     if !trend_requested(opts) {
         return Ok(None);
     }
-    if opts.changed_since.is_some() && !opts.quiet {
+    if opts.changed_since.is_some() && !opts.flags.contains(HealthExecutionFlags::QUIET) {
         eprintln!(
             "warning: --trend comparison may be inaccurate with --changed-since; \
              snapshots are typically from full-project runs"
@@ -368,7 +371,7 @@ fn load_health_trend_baseline(
     let baseline = vital_signs::load_trend_baseline(opts.root, opts.trend_from, &record_unreadable)
         .map_err(|message| HealthError::message(message, 2))?;
     let Some(baseline) = baseline else {
-        if !opts.quiet {
+        if !opts.flags.contains(HealthExecutionFlags::QUIET) {
             eprintln!(
                 "No snapshots found. Run `fallow health --save-snapshot` to save a \
                  baseline, then use --trend on subsequent runs to track progress."

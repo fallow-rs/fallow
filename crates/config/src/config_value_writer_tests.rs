@@ -4,7 +4,7 @@ use serde_json::json;
 const BASELINE_PATH: [&str; 2] = ["regression", "baseline"];
 
 fn baseline() -> serde_json::Value {
-    json!({"totalIssues": 5, "analysisIdentity": {"mode": "type-aware", "capabilities": []}})
+    json!({"totalFindings": 5, "analysisIdentity": {"mode": "type-aware", "capabilities": []}})
 }
 
 fn set_json(content: &str) -> ConfigWriteResult<String> {
@@ -37,20 +37,20 @@ fn json_sets_value_in_empty_object() {
 
 #[test]
 fn json_replaces_value_and_keeps_sibling_key() {
-    let out = set_json(r#"{"regression": {"baseline": {"totalIssues": 99}, "tolerance": "5%"}}"#)
+    let out = set_json(r#"{"regression": {"baseline": {"totalFindings": 99}, "tolerance": "5%"}}"#)
         .unwrap();
     let parsed = parse_jsonc(&out);
-    assert_eq!(parsed["regression"]["baseline"]["totalIssues"], json!(5));
+    assert_eq!(parsed["regression"]["baseline"]["totalFindings"], json!(5));
     assert_eq!(parsed["regression"]["tolerance"], json!("5%"));
 }
 
 #[test]
 fn json_string_value_equal_to_key_is_not_the_key() {
-    let out = set_json(r#"{"ignorePatterns": ["regression"], "rules": {"unused-files": "warn"}}"#)
+    let out = set_json(r#"{"ignorePatterns": ["regression"], "rules": {"unused-file": "warn"}}"#)
         .unwrap();
     let parsed = parse_jsonc(&out);
-    assert_eq!(parsed["rules"], json!({"unused-files": "warn"}));
-    assert_eq!(parsed["regression"]["baseline"]["totalIssues"], json!(5));
+    assert_eq!(parsed["rules"], json!({"unused-file": "warn"}));
+    assert_eq!(parsed["regression"]["baseline"]["totalFindings"], json!(5));
 }
 
 #[test]
@@ -111,17 +111,17 @@ fn rejects_empty_key_path() {
 fn toml_sets_value_in_empty_document() {
     let out = set_toml("").unwrap();
     assert!(out.contains("[regression.baseline]"), "{out}");
-    assert!(out.contains("totalIssues = 5"), "{out}");
+    assert!(out.contains("totalFindings = 5"), "{out}");
     assert!(!out.lines().any(|line| line == "[regression]"), "{out}");
 }
 
 #[test]
 fn toml_keeps_unrelated_tables() {
-    let out = set_toml("[rules]\nunused-files = \"warn\"\n").unwrap();
+    let out = set_toml("[rules]\nunused-file = \"warn\"\n").unwrap();
     assert!(out.contains("[rules]"), "{out}");
     let parsed = parse_toml(&out);
     assert_eq!(
-        parsed["regression"]["baseline"]["totalIssues"].as_integer(),
+        parsed["regression"]["baseline"]["totalFindings"].as_integer(),
         Some(5)
     );
 }
@@ -129,11 +129,11 @@ fn toml_keeps_unrelated_tables() {
 #[test]
 fn toml_replaces_section_in_place() {
     let out =
-        set_toml("[regression.baseline]\ntotalIssues = 99\n\n[rules]\nunused-files = \"warn\"\n")
+        set_toml("[regression.baseline]\ntotalFindings = 99\n\n[rules]\nunused-file = \"warn\"\n")
             .unwrap();
     assert!(!out.contains("99"), "{out}");
     let parsed = parse_toml(&out);
-    assert_eq!(parsed["rules"]["unused-files"].as_str(), Some("warn"));
+    assert_eq!(parsed["rules"]["unused-file"].as_str(), Some("warn"));
     let baseline_at = out.find("[regression.baseline]").unwrap();
     let rules_at = out.find("[rules]").unwrap();
     assert!(baseline_at < rules_at, "{out}");
@@ -141,23 +141,24 @@ fn toml_replaces_section_in_place() {
 
 #[test]
 fn toml_ignores_header_in_comment() {
-    let out = set_toml("# [regression.baseline]\n[rules]\nunused-files = \"warn\"\n").unwrap();
+    let out = set_toml("# [regression.baseline]\n[rules]\nunused-file = \"warn\"\n").unwrap();
     assert!(
         out.lines().any(|line| line == "# [regression.baseline]"),
         "{out}"
     );
     let parsed = parse_toml(&out);
-    assert_eq!(parsed["rules"]["unused-files"].as_str(), Some("warn"));
+    assert_eq!(parsed["rules"]["unused-file"].as_str(), Some("warn"));
     assert_eq!(
-        parsed["regression"]["baseline"]["totalIssues"].as_integer(),
+        parsed["regression"]["baseline"]["totalFindings"].as_integer(),
         Some(5)
     );
 }
 
 #[test]
 fn toml_replaces_indented_table_and_keeps_similar_name() {
-    let out = set_toml("  [regression.baseline]\n  totalIssues = 99\n[regression-notes]\nx = 1\n")
-        .unwrap();
+    let out =
+        set_toml("  [regression.baseline]\n  totalFindings = 99\n[regression-notes]\nx = 1\n")
+            .unwrap();
     assert!(!out.contains("99"), "{out}");
     let parsed = parse_toml(&out);
     assert_eq!(parsed["regression-notes"]["x"].as_integer(), Some(1));
@@ -165,10 +166,10 @@ fn toml_replaces_indented_table_and_keeps_similar_name() {
 
 #[test]
 fn toml_sets_value_in_inline_table() {
-    let out = set_toml("regression = { baseline = { totalIssues = 99 } }\n").unwrap();
+    let out = set_toml("regression = { baseline = { totalFindings = 99 } }\n").unwrap();
     let parsed = parse_toml(&out);
     assert_eq!(
-        parsed["regression"]["baseline"]["totalIssues"].as_integer(),
+        parsed["regression"]["baseline"]["totalFindings"].as_integer(),
         Some(5)
     );
 }
@@ -201,7 +202,7 @@ fn render_writes_each_header_line_as_comment() {
 
 #[test]
 fn render_puts_root_scalar_before_tables() {
-    let config = json!({"rules": {"unused-files": "error"}, "includeEntryExports": true});
+    let config = json!({"rules": {"unused-file": "error"}, "includeEntryExports": true});
     let out = render_toml_config(&config, None).unwrap();
     assert!(
         out.find("includeEntryExports") < out.find("[rules]"),
@@ -222,7 +223,7 @@ fn json_replaces_null_parent() {
 
 #[test]
 fn toml_replace_keeps_comment_above_header_and_drops_old_sub_table() {
-    let input = "[rules]\nunused-files = \"warn\"\n\n# saved counts\n[regression.baseline]\ntotalIssues = 99\n\n[regression.baseline.analysisIdentity]\nmode = \"syntactic\"\nstale = 1\n";
+    let input = "[rules]\nunused-file = \"warn\"\n\n# saved counts\n[regression.baseline]\ntotalFindings = 99\n\n[regression.baseline.analysisIdentity]\nmode = \"syntactic\"\nstale = 1\n";
     let out = set_toml(input).unwrap();
     assert!(
         out.contains("# saved counts\n[regression.baseline]"),
@@ -238,20 +239,20 @@ fn toml_replace_keeps_comment_above_header_and_drops_old_sub_table() {
 
 #[test]
 fn toml_sets_value_under_dotted_keys() {
-    let out =
-        set_toml("regression.tolerance = \"5%\"\nregression.baseline.totalIssues = 99\n").unwrap();
+    let out = set_toml("regression.tolerance = \"5%\"\nregression.baseline.totalFindings = 99\n")
+        .unwrap();
     assert!(!out.contains("99"), "{out}");
     let parsed = parse_toml(&out);
     assert_eq!(parsed["regression"]["tolerance"].as_str(), Some("5%"));
     assert_eq!(
-        parsed["regression"]["baseline"]["totalIssues"].as_integer(),
+        parsed["regression"]["baseline"]["totalFindings"].as_integer(),
         Some(5)
     );
 }
 
 #[test]
 fn render_writes_array_of_objects_as_array_of_tables() {
-    let config = json!({"overrides": [{"files": ["a.ts"], "rules": {"unused-files": "off"}}]});
+    let config = json!({"overrides": [{"files": ["a.ts"], "rules": {"unused-file": "off"}}]});
     let out = render_toml_config(&config, None).unwrap();
     assert!(out.contains("[[overrides]]"), "{out}");
     assert_eq!(toml::from_str::<serde_json::Value>(&out).unwrap(), config);

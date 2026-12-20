@@ -76,7 +76,7 @@ impl AngularSubclassIndex {
 fn super_class_names(module: &ModuleInfo) -> FxHashSet<&str> {
     let mut names: FxHashSet<&str> = FxHashSet::default();
     for export in module.exports.iter() {
-        if let Some(name) = export.super_class.as_deref() {
+        if let Some(name) = export.super_class() {
             names.insert(name);
         }
     }

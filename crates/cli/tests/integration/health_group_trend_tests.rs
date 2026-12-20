@@ -211,8 +211,13 @@ fn score_only_groups_omit_the_lists_that_the_project_omits() {
     }
     for key in ["@team/a", "@team/b"] {
         let group = group(&envelope, key);
+        assert!(
+            group["findings"]
+                .as_array()
+                .expect("group findings")
+                .is_empty()
+        );
         for list in [
-            "findings",
             "file_scores",
             "hotspots",
             "large_functions",
@@ -236,8 +241,8 @@ fn top_applies_to_each_group_and_keeps_the_counts() {
         let limited = group(&top, key);
         assert_eq!(
             limited["findings"].as_array().map_or(0, Vec::len),
-            1,
-            "each group keeps its own top finding: {limited:#}"
+            3,
+            "each group keeps the three rules of its top function: {limited:#}"
         );
         let unlimited = group(&full, key);
         for count in [
@@ -251,7 +256,7 @@ fn top_applies_to_each_group_and_keeps_the_counts() {
         assert_eq!(limited["health_score"], unlimited["health_score"]);
     }
     // The project list stays globally truncated.
-    assert_eq!(top["findings"].as_array().map_or(0, Vec::len), 1);
+    assert_eq!(top["findings"].as_array().map_or(0, Vec::len), 3);
 }
 
 /// `--top` also cuts `large_functions`, in the project report and in each

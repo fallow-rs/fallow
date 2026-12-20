@@ -20,7 +20,7 @@ use super::shared::{
 /// [`find_template_body_end`] with nesting depth tracking, because a Vue SFC
 /// root `<template>` commonly contains nested `<template #slot>` elements and a
 /// non-greedy `</template>` body capture would truncate the body at the FIRST
-/// nested close, dropping every component rendered after it (issue: false
+/// nested close, dropping every component rendered after it (finding: false
 /// `unused-export` on `<template #slot>` + later `<Component>`).
 static TEMPLATE_OPEN_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"(?is)<template\b(?:[^>"']|"[^"]*"|'[^']*')*>"#));

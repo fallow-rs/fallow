@@ -1,8 +1,10 @@
-pub use fallow_api::review_deltas::*;
+pub use fallow_engine::programmatic::review_deltas::*;
 
 use std::path::{Path, PathBuf};
 
-use fallow_api::public_signature_coverage::{PublicSignatureSide, compare_public_signatures};
+use fallow_engine::programmatic::public_signature_coverage::{
+    PublicSignatureSide, compare_public_signatures,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit_brief::ReviewDeltas;
@@ -39,7 +41,7 @@ fn build_review_deltas(
     head_cycles: &FxHashSet<String>,
     head_public_api: &FxHashSet<String>,
     head_signatures: Option<&PublicSignatureSide>,
-    base: &fallow_api::audit_run::AuditKeySnapshot,
+    base: &fallow_engine::audit::audit_run::AuditKeySnapshot,
 ) -> ReviewDeltas {
     let signatures = compare_public_signatures(
         head_signatures,
@@ -170,8 +172,8 @@ pub(super) fn public_api_consumers_from_check(
 /// file for deterministic output.
 pub(super) fn aggregate_coordination_gaps(
     gaps: &[fallow_engine::module_graph::CoordinationGapPaths],
-) -> Vec<crate::audit_decision_surface::CoordinationAnchor> {
-    use crate::audit_decision_surface::CoordinationAnchor;
+) -> Vec<fallow_engine::programmatic::decision_surface::CoordinationAnchor> {
+    use fallow_engine::programmatic::decision_surface::CoordinationAnchor;
     let mut by_file: FxHashMap<String, (u64, FxHashSet<String>)> = FxHashMap::default();
     for gap in gaps {
         let entry = by_file
@@ -234,7 +236,7 @@ pub(super) fn first_export_key_line(
 /// public export name, which can differ from the local name, so a lookup by
 /// name in the export lines of the file can find the wrong declaration.
 pub(super) fn first_changed_signature_line(
-    head: Option<&fallow_api::public_signature_coverage::PublicSignatureSide>,
+    head: Option<&fallow_engine::programmatic::public_signature_coverage::PublicSignatureSide>,
     keys: &[String],
 ) -> u32 {
     keys.first()

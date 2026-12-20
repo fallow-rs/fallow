@@ -7,9 +7,9 @@ use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_entry, alias_replacement_kinded, extract_from_source,
-    find_exported_init, find_relative_import_binding, find_variable_init_expression,
-    property_key_to_string, resolve_sibling_module,
+    MAX_ALIAS_RESOLVE_DEPTH, PathScope, alias_entry, alias_replacement_kinded, find_exported_init,
+    find_relative_import_binding, find_variable_init_expression, property_key_to_string,
+    resolve_sibling_module,
 };
 
 /// Maximum expressions the alias resolver reads for one alias value. A config
@@ -278,10 +278,12 @@ fn resolve_imported_alias_pairs(
     if !state.visited.insert(sibling_path.clone()) {
         return Vec::new();
     }
-    extract_from_source(&sibling_source, &sibling_path, |program| {
-        let init = find_exported_init(program, imported_name)?;
-        let pairs = resolve_alias_pairs_kinded(program, &sibling_path, init, state, depth);
-        (!pairs.is_empty()).then_some(pairs)
+    crate::plugins::config_parser::ParsedConfigAst::with(&sibling_source, &sibling_path, |ast| {
+        ast.read(|program| {
+            let init = find_exported_init(program, imported_name)?;
+            let pairs = resolve_alias_pairs_kinded(program, &sibling_path, init, state, depth);
+            (!pairs.is_empty()).then_some(pairs)
+        })
     })
     .unwrap_or_default()
 }
@@ -291,7 +293,7 @@ mod tests {
     use std::fmt::Write as _;
     use std::path::Path;
 
-    use super::super::{extract_config_aliases, extract_config_aliases_kinded};
+    use super::super::ParsedConfigAst;
     use super::MAX_ALIAS_PAIRS;
 
     #[test]
@@ -304,8 +306,9 @@ mod tests {
              export default {{ resolve: {{ alias: [{{ find: '@', replacement: './src' }}, ...shared] }} }};"
         );
         let started = std::time::Instant::now();
-        let got =
-            extract_config_aliases(&source, Path::new("vite.config.js"), &["resolve", "alias"]);
+        let got = ParsedConfigAst::with(&source, Path::new("vite.config.js"), |ast| {
+            ast.aliases(&["resolve", "alias"])
+        });
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
             "took {:?}",
@@ -324,10 +327,10 @@ mod tests {
                 .expect("writing to a String cannot fail");
         }
         source.push_str("export default { resolve: { alias: s6 } };\n");
-        let got = extract_config_aliases_kinded(
+        let got = crate::plugins::config_parser::ParsedConfigAst::with(
             &source,
             Path::new("vite.config.js"),
-            &["resolve", "alias"],
+            |ast| ast.aliases_kinded(&["resolve", "alias"]),
         );
         assert!(!got.is_empty());
         assert!(got.len() <= MAX_ALIAS_PAIRS, "{} pairs", got.len());
@@ -341,10 +344,10 @@ mod tests {
             .collect::<Vec<_>>()
             .join(", ");
         let source = format!("export default {{ resolve: {{ alias: {{ {object} }} }} }};");
-        let got = extract_config_aliases_kinded(
+        let got = crate::plugins::config_parser::ParsedConfigAst::with(
             &source,
             Path::new("vite.config.js"),
-            &["resolve", "alias"],
+            |ast| ast.aliases_kinded(&["resolve", "alias"]),
         );
         assert_eq!(got.len(), entries);
         let array = (0..entries)
@@ -354,10 +357,10 @@ mod tests {
         let source = format!(
             "const shared = [{array}];\nexport default {{ resolve: {{ alias: [...shared] }} }};"
         );
-        let got = extract_config_aliases_kinded(
+        let got = crate::plugins::config_parser::ParsedConfigAst::with(
             &source,
             Path::new("vite.config.js"),
-            &["resolve", "alias"],
+            |ast| ast.aliases_kinded(&["resolve", "alias"]),
         );
         assert_eq!(got.len(), entries);
     }
@@ -374,11 +377,8 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_aliases(
-                object_source,
-                Path::new("vite.config.ts"),
-                &["resolve", "alias"],
-            ),
+            ParsedConfigAst::with(object_source, Path::new("vite.config.ts"), |ast| ast
+                .aliases(&["resolve", "alias"])),
             vec![
                 ("@a".to_string(), "./src/prod.ts".to_string()),
                 ("@b".to_string(), "./src/dev.ts".to_string()),
@@ -396,10 +396,10 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_aliases(
+            ParsedConfigAst::with(
                 spread_and_value_source,
                 Path::new("vite.config.ts"),
-                &["resolve", "alias"],
+                |ast| ast.aliases(&["resolve", "alias"])
             ),
             vec![
                 ("@spread".to_string(), "./src/spread.ts".to_string()),
@@ -421,11 +421,8 @@ mod tests {
             };
         "#;
         assert_eq!(
-            extract_config_aliases(
-                array_source,
-                Path::new("vite.config.ts"),
-                &["resolve", "alias"],
-            ),
+            ParsedConfigAst::with(array_source, Path::new("vite.config.ts"), |ast| ast
+                .aliases(&["resolve", "alias"])),
             vec![
                 ("@prod".to_string(), "./src/prod".to_string()),
                 ("@dev".to_string(), "./src/dev".to_string()),

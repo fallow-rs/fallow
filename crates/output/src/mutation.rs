@@ -28,37 +28,25 @@ pub use crate::mutation_workers::{
 };
 use crate::root_envelopes::serialize_named_json_output;
 
+/// The mutant ID epoch of a new report or plan.
+pub const MUTATION_ID_EPOCH: u32 = 2;
 /// Current mutation report schema version.
-pub const MUTATION_SCHEMA_VERSION: u32 = 2;
+pub const MUTATION_SCHEMA_VERSION: u32 = 1;
 /// Current mutation plan schema version.
 pub const MUTATION_PLAN_SCHEMA_VERSION: u32 = 1;
 /// Current mutation inspect schema version.
-pub const MUTATION_INSPECT_SCHEMA_VERSION: u32 = 2;
+pub const MUTATION_INSPECT_SCHEMA_VERSION: u32 = 1;
 /// Current mutation tasks schema version.
 pub const MUTATION_TASKS_SCHEMA_VERSION: u32 = 1;
-/// The code of the run issue for tests that share a test id in the dry run.
+/// The code of the run finding for tests that share a test id in the dry run.
 pub const DUPLICATE_TEST_IDS_CODE: &str = "duplicate-test-ids";
-/// The code of the run issue for tests that the dry run skipped or marked as
+/// The code of the run finding for tests that the dry run skipped or marked as
 /// todo, in a test file of the plan. Such a test checks nothing.
 pub const SKIPPED_TESTS_CODE: &str = "skipped-tests";
 
-/// Version singleton for a mutation report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationSchemaVersion {
-    /// Adds complete kill matrix evidence.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(MutationSchemaVersion);
 
-/// Version singleton for a mutation plan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationPlanSchemaVersion {
-    /// Initial independent contract.
-    #[serde(rename = "1")]
-    V1,
-}
+crate::wire::report_version!(MutationPlanSchemaVersion);
 
 /// The result of one mutant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -426,17 +414,27 @@ pub struct MutantChange {
 /// One mutant of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct MutantResult {
     /// The mutant and its position.
     #[serde(flatten)]
     pub location: MutantLocation,
     /// The final status.
     pub status: MutantStatus,
+    /// Evidence about this result. `unplanned-reach` means that a test file
+    /// hit the mutant without a path in the static test map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reliability_notes: Vec<String>,
     /// Why a `pruned` mutant did not run, kebab-case (a static rule,
     /// `no-target-coverage`, `not-selected`, or `ignored-static`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prune_reason: Option<String>,
     /// Why a `pending` mutant has no final status, kebab-case.
+    /// `clock-unconfirmed` means the watchdog stopped both attempts and the
+    /// control run did not pass or could not start.
     /// `sampled-out`: the `--mutants-per-line` limit left the mutant out of
     /// the plan. `mutant-time-cap`: the measured test time of the mutant
     /// reached `--mutant-time-cap` before each covering test ran, and the
@@ -551,11 +549,10 @@ pub struct MutantResult {
     /// timeout has the cause of its retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_cause: Option<MutantTimeoutCause>,
-    /// How the deciding run of a `killed` mutant detected it: `assertion`
-    /// for a failed assertion, `error` for a thrown error that is not an
-    /// assertion (also outside each test, for example at module load), and
-    /// `timeout` for a test past its time limit. A kill by an error can come
-    /// from a crash of the changed code and not from a check of its result.
+    /// How the deciding run detected a killed mutant. A failed assertion
+    /// gives `assertion`. Other exceptions, including module load errors,
+    /// give `error`. A test past its time limit gives `timeout`. Two worker
+    /// failures with a passing control give `crash`.
     /// Absent for each other status, for a `cached` or `resumed` result, and
     /// when the runner did not state the kind. A `carried` result keeps the
     /// kind of the earlier report.
@@ -648,6 +645,8 @@ pub enum MutantFailureKind {
     Assertion,
     /// A test or the module load threw an error that is not an assertion.
     Error,
+    /// The worker failed twice with the mutant and passed without it.
+    Crash,
     /// A test or the run passed its time limit.
     Timeout,
 }
@@ -756,7 +755,7 @@ pub struct MutationFunctionResult {
 }
 
 /// The totals of a run.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationSummary {
     /// The number of mutants for each status.
@@ -791,6 +790,10 @@ pub struct MutationSummary {
     /// has no such field, so it reads as 0.
     #[serde(default)]
     pub clock_timeouts: usize,
+    /// Kills from confirmed worker crashes. Saved reports store the failure
+    /// kind on each mutant.
+    #[serde(skip)]
+    pub crashes: usize,
     /// The `killed` mutants whose `failure_kind` is `error`. They are part
     /// of `counts.killed` and of the score. A `cached` or `resumed` kill has
     /// no `failure_kind`, so it does not count here; a `carried` kill keeps
@@ -817,6 +820,7 @@ impl MutationSummary {
         let (mut sampled_out, mut mutant_time_capped) = (0usize, 0usize);
         let mut clock_timeouts = 0usize;
         let mut killed_by_error = 0usize;
+        let mut crashes = 0usize;
         let mut ignored_static = 0usize;
         for result in results
             .iter()
@@ -828,10 +832,12 @@ impl MutationSummary {
             {
                 clock_timeouts += 1;
             }
-            if result.status == MutantStatus::Killed
-                && result.failure_kind == Some(MutantFailureKind::Error)
-            {
-                killed_by_error += 1;
+            if result.status == MutantStatus::Killed {
+                match result.failure_kind {
+                    Some(MutantFailureKind::Crash) => crashes += 1,
+                    Some(MutantFailureKind::Error) => killed_by_error += 1,
+                    _ => {}
+                }
             }
             let is_ignored_static = result.status == MutantStatus::Pruned
                 && result.prune_reason.as_deref() == Some(IGNORED_STATIC_REASON);
@@ -870,6 +876,7 @@ impl MutationSummary {
             sampled_out,
             mutant_time_capped,
             clock_timeouts,
+            crashes,
             killed_by_error,
             ignored_static,
         }
@@ -958,7 +965,7 @@ pub struct MutationWorktreeCheck {
 /// An error of a run that did not stop the run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationRunIssue {
+pub struct MutationRunFinding {
     /// A stable kebab-case code: `cache-write-failed`,
     /// `duplicate-test-ids`, `journal-write-failed`,
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
@@ -967,7 +974,7 @@ pub struct MutationRunIssue {
     pub code: String,
     /// A description.
     pub message: String,
-    /// The mutant of the issue.
+    /// The mutant of the finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mutant_id: Option<String>,
     /// The last part of the companion stderr.
@@ -1248,10 +1255,34 @@ pub enum MutationRetryScopeOutput {
     Covering,
 }
 
+/// Test reach observed during a dry run of all listed test files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationReachAudit {
+    /// The test files in the dry run, sorted by project-relative path.
+    pub test_files: Vec<String>,
+    /// Paths absent from the static map, sorted by test file and source file.
+    pub unplanned_edges: Vec<MutationUnplannedEdge>,
+}
+
+/// A test file that hit mutants outside its static reach.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MutationUnplannedEdge {
+    /// The project-relative test file path.
+    pub test_file: String,
+    /// The project-relative source file path.
+    pub file: String,
+    /// The distinct mutant IDs that the test file hit, sorted by ID.
+    pub mutants: Vec<String>,
+}
+
 /// The envelope of `fallow mutation`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationReport {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationSchemaVersion,
     /// The Fallow version.
@@ -1268,6 +1299,9 @@ pub struct MutationReport {
     /// test file reaches a mutant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<MutationRunnerOutput>,
+    /// Test paths outside the static map. Present only with `--reach-audit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_audit: Option<MutationReachAudit>,
     /// The result cache. Absent with `--no-cache`, and when no companion
     /// started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1307,7 +1341,7 @@ pub struct MutationReport {
     /// The git worktree check.
     pub worktree: MutationWorktreeCheck,
     /// The errors that did not stop the run.
-    pub errors: Vec<MutationRunIssue>,
+    pub errors: Vec<MutationRunFinding>,
     /// The wall time of each phase.
     pub timings: MutationTimings,
     /// The mutated files with their SHA-256 digest at plan time, sorted by
@@ -1522,10 +1556,7 @@ pub enum MutationVerdictKind {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MutationVerdict {
-    /// The review key of the mutant. It is the `mutant_id`: the id hashes the
-    /// path, the text of the enclosing function, the relative span, the
-    /// operator and the replacement, so it stays the same until the function
-    /// changes.
+    /// The `mutant_id` from the report with the same `id_epoch`.
     pub review_key: String,
     /// The judgment.
     pub verdict: MutationVerdictKind,
@@ -1540,6 +1571,9 @@ pub struct MutationVerdict {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct MutationVerdictInput {
+    /// The ID epoch of the report that supplied the review keys. Absent means epoch 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_epoch: Option<u32>,
     /// Independent verdict document schema version.
     pub schema_version: MutationVerdictSchemaVersion,
     /// The verdicts. Each `review_key` occurs one time.
@@ -1650,6 +1684,8 @@ pub struct MutationPlanCountsOutput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationPlanOutput {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationPlanSchemaVersion,
     /// The Fallow version.
@@ -1684,14 +1720,7 @@ pub struct MutationPlanOutput {
     pub runner: MutationPlanRunner,
 }
 
-/// Version singleton for a mutation inspect packet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MutationInspectSchemaVersion {
-    /// Adds complete kill matrix evidence.
-    #[serde(rename = "2")]
-    V2,
-}
+crate::wire::report_version!(MutationInspectSchemaVersion);
 
 /// Whether the saved report still describes the current file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1710,6 +1739,8 @@ pub enum MutationInspectStatus {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationStaleReason {
+    /// The saved IDs use different rules from this build.
+    IdEpochMismatch,
     /// The file does not exist or cannot be read.
     FileMissing,
     /// The report has no digest for the file.
@@ -1746,6 +1777,8 @@ pub struct MutationInspectCode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationInspectOutput {
+    /// The version of the mutant IDs in this document.
+    pub id_epoch: u32,
     /// Independent schema version.
     pub schema_version: MutationInspectSchemaVersion,
     /// The Fallow version.

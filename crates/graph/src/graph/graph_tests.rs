@@ -1,7 +1,7 @@
 use super::*;
 use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
-use fallow_types::extract::{ExportName, ImportInfo, ImportedName, VisibilityTag};
+use fallow_types::extract::{ExportName, ImportInfo, ImportedName};
 use std::path::PathBuf;
 
 pub(super) fn build_simple_graph() -> ModuleGraph {
@@ -28,17 +28,11 @@ pub(super) fn build_simple_graph() -> ModuleGraph {
             file_id: FileId(0),
             path: PathBuf::from("/project/src/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Named("foo".to_string()),
-                    local_name: "foo".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./utils".to_string(), "foo".to_string()).with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -47,32 +41,16 @@ pub(super) fn build_simple_graph() -> ModuleGraph {
             file_id: FileId(1),
             path: PathBuf::from("/project/src/utils.ts"),
             exports: vec![
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("foo".to_string()),
-                    local_name: Some("foo".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(0, 20),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
-                fallow_types::extract::ExportInfo {
-                    name: ExportName::Named("bar".to_string()),
-                    local_name: Some("bar".to_string()),
-                    is_type_only: false,
-                    visibility: VisibilityTag::None,
-                    expected_unused_reason: None,
-                    span: oxc_span::Span::new(25, 45),
-                    members: vec![],
-                    is_side_effect_used: false,
-                    super_class: None,
-                    deprecated: false,
-                    deprecated_reason: None,
-                },
+                fallow_types::extract::ExportInfo::named(
+                    "foo".to_string(),
+                    false,
+                    oxc_span::Span::new(0, 20),
+                ),
+                fallow_types::extract::ExportInfo::named(
+                    "bar".to_string(),
+                    false,
+                    oxc_span::Span::new(25, 45),
+                ),
             ]
             .into(),
             ..Default::default()
@@ -107,17 +85,13 @@ fn declaration_seeding_graph(seeding: &DeclarationSeeding) -> ModuleGraph {
             file_id: FileId(1),
             path: files[1].path.clone(),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./helper".to_string(),
-                    imported_name: ImportedName::Named("Helper".to_string()),
-                    local_name: "Helper".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./helper".to_string(), "Helper".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::InternalModule(FileId(2)),
             }],
             ..Default::default()
@@ -182,17 +156,17 @@ fn seeded_ambient_script_becomes_an_entry_point_and_reaches_its_imports() {
             file_id: FileId(0),
             path: files[0].path.clone(),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./target".to_string(),
-                    imported_name: ImportedName::Named("Target".to_string()),
-                    local_name: "Target".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./target".to_string(),
+                    ImportedName::Named("Target".to_string()),
+                    "Target".to_string(),
+                )
+                .with_type_only(true)
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -290,17 +264,12 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
             file_id: FileId(0),
             path: PathBuf::from("/project/src/main.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./runtime-only".to_string(),
-                    imported_name: ImportedName::Named("runtimeOnly".to_string()),
-                    local_name: "runtimeOnly".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./runtime-only".to_string(), "runtimeOnly".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -308,19 +277,11 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/src/runtime-only.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("runtimeOnly".to_string()),
-                local_name: Some("runtimeOnly".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "runtimeOnly".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -328,17 +289,12 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
             file_id: FileId(2),
             path: PathBuf::from("/project/tests/app.test.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "../src/covered".to_string(),
-                    imported_name: ImportedName::Named("covered".to_string()),
-                    local_name: "covered".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("../src/covered".to_string(), "covered".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                 target: ResolveResult::InternalModule(FileId(4)),
             }],
             ..Default::default()
@@ -347,17 +303,15 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
             file_id: FileId(3),
             path: PathBuf::from("/project/tests/setup.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "../src/runtime-only".to_string(),
-                    imported_name: ImportedName::Named("runtimeOnly".to_string()),
-                    local_name: "runtimeOnly".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named(
+                    "../src/runtime-only".to_string(),
+                    "runtimeOnly".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -365,19 +319,11 @@ fn graph_distinguishes_runtime_test_and_support_reachability() {
         ResolvedModule {
             file_id: FileId(4),
             path: PathBuf::from("/project/src/covered.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("covered".to_string()),
-                local_name: Some("covered".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "covered".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -461,17 +407,16 @@ fn graph_has_namespace_import() {
             file_id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Namespace,
-                    local_name: "utils".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./utils".to_string(),
+                    ImportedName::Namespace,
+                    "utils".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -479,19 +424,11 @@ fn graph_has_namespace_import() {
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("foo".to_string()),
-                local_name: Some("foo".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "foo".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -543,31 +480,25 @@ fn reconstruct_namespace_imported_matches_fresh_build() {
             path: PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![
                 ResolvedImport {
-                    info: ImportInfo {
-                        source: "./utils".to_string(),
-                        imported_name: ImportedName::Namespace,
-                        local_name: "utils".to_string(),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(0, 10),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::new(
+                        "./utils".to_string(),
+                        ImportedName::Namespace,
+                        "utils".to_string(),
+                    )
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                     target: ResolveResult::InternalModule(FileId(1)),
                 },
                 ResolvedImport {
-                    info: ImportInfo {
-                        source: "./named-only".to_string(),
-                        imported_name: ImportedName::Named("foo".to_string()),
-                        local_name: "foo".to_string(),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(11, 20),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::named("./named-only".to_string(), "foo".to_string())
+                        .with_spans(
+                            oxc_span::Span::new(11, 20),
+                            oxc_span::Span::default(),
+                            oxc_span::Span::default(),
+                        ),
                     target: ResolveResult::InternalModule(FileId(2)),
                 },
             ],
@@ -581,19 +512,11 @@ fn reconstruct_namespace_imported_matches_fresh_build() {
         ResolvedModule {
             file_id: FileId(2),
             path: PathBuf::from("/project/named-only.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("foo".to_string()),
-                local_name: Some("foo".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "foo".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -649,17 +572,11 @@ fn graph_unreachable_module() {
             file_id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Named("foo".to_string()),
-                    local_name: "foo".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./utils".to_string(), "foo".to_string()).with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -667,38 +584,22 @@ fn graph_unreachable_module() {
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("foo".to_string()),
-                local_name: Some("foo".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "foo".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
         ResolvedModule {
             file_id: FileId(2),
             path: PathBuf::from("/project/orphan.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("orphan".to_string()),
-                local_name: Some("orphan".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "orphan".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -734,31 +635,24 @@ fn graph_package_usage_tracked() {
         re_exports: vec![],
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "react".to_string(),
-                    imported_name: ImportedName::Default,
-                    local_name: "React".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "react".to_string(),
+                    ImportedName::Default,
+                    "React".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "lodash".to_string(),
-                    imported_name: ImportedName::Named("merge".to_string()),
-                    local_name: "merge".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(15, 30),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("lodash".to_string(), "merge".to_string()).with_spans(
+                    oxc_span::Span::new(15, 30),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("lodash".to_string()),
             },
         ],
@@ -937,31 +831,21 @@ fn graph_find_import_span_start_prefers_value_import_on_mixed_edge() {
             path: PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![
                 ResolvedImport {
-                    info: ImportInfo {
-                        source: "./utils".to_string(),
-                        imported_name: ImportedName::Named("Foo".to_string()),
-                        local_name: "Foo".to_string(),
-                        is_type_only: true,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(10, 20),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::named("./utils".to_string(), "Foo".to_string())
+                        .with_spans(
+                            oxc_span::Span::new(10, 20),
+                            oxc_span::Span::default(),
+                            oxc_span::Span::default(),
+                        )
+                        .with_type_only(true),
                     target: ResolveResult::InternalModule(FileId(1)),
                 },
                 ResolvedImport {
-                    info: ImportInfo {
-                        source: "./utils".to_string(),
-                        imported_name: ImportedName::Named("foo".to_string()),
-                        local_name: "foo".to_string(),
-                        is_type_only: false,
-                        is_type_only_star: false,
-                        from_style: false,
-                        span: oxc_span::Span::new(50, 60),
-                        source_span: oxc_span::Span::default(),
-                        statement_span: oxc_span::Span::default(),
-                    },
+                    info: ImportInfo::named("./utils".to_string(), "foo".to_string()).with_spans(
+                        oxc_span::Span::new(50, 60),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    ),
                     target: ResolveResult::InternalModule(FileId(1)),
                 },
             ],
@@ -1007,17 +891,11 @@ fn graph_find_import_span_start_names_the_statement_start() {
     }];
     let import =
         |name: &str, span: oxc_span::Span, statement_span: oxc_span::Span, target| ResolvedImport {
-            info: ImportInfo {
-                source: "./utils".to_string(),
-                imported_name: ImportedName::Named(name.to_string()),
-                local_name: name.to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
+            info: ImportInfo::named("./utils".to_string(), name.to_string()).with_spans(
                 span,
-                source_span: oxc_span::Span::default(),
+                oxc_span::Span::default(),
                 statement_span,
-            },
+            ),
             target: ResolveResult::InternalModule(target),
         };
     let resolved_modules = vec![
@@ -1098,31 +976,21 @@ fn graph_type_only_package_usage_tracked() {
         path: PathBuf::from("/project/entry.ts"),
         resolved_imports: vec![
             ResolvedImport {
-                info: ImportInfo {
-                    source: "react".to_string(),
-                    imported_name: ImportedName::Named("FC".to_string()),
-                    local_name: "FC".to_string(),
-                    is_type_only: true,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("react".to_string(), "FC".to_string())
+                    .with_spans(
+                        oxc_span::Span::new(0, 10),
+                        oxc_span::Span::default(),
+                        oxc_span::Span::default(),
+                    )
+                    .with_type_only(true),
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
             ResolvedImport {
-                info: ImportInfo {
-                    source: "react".to_string(),
-                    imported_name: ImportedName::Named("useState".to_string()),
-                    local_name: "useState".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(15, 30),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("react".to_string(), "useState".to_string()).with_spans(
+                    oxc_span::Span::new(15, 30),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::NpmPackage("react".to_string()),
             },
         ],
@@ -1157,17 +1025,16 @@ fn graph_default_import_reference() {
             file_id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./utils".to_string(),
-                    imported_name: ImportedName::Default,
-                    local_name: "Utils".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./utils".to_string(),
+                    ImportedName::Default,
+                    "Utils".to_string(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -1175,19 +1042,11 @@ fn graph_default_import_reference() {
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/utils.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Default,
-                local_name: None,
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::new(
+                ExportName::Default,
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -1230,17 +1089,16 @@ fn graph_side_effect_import_no_export_reference() {
             file_id: FileId(0),
             path: PathBuf::from("/project/entry.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./styles".to_string(),
-                    imported_name: ImportedName::SideEffect,
-                    local_name: String::new(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::new(
+                    "./styles".to_string(),
+                    ImportedName::SideEffect,
+                    String::new(),
+                )
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(1)),
             }],
             ..Default::default()
@@ -1248,19 +1106,11 @@ fn graph_side_effect_import_no_export_reference() {
         ResolvedModule {
             file_id: FileId(1),
             path: PathBuf::from("/project/styles.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("primaryColor".to_string()),
-                local_name: Some("primaryColor".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "primaryColor".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },
@@ -1317,17 +1167,11 @@ fn graph_multiple_entry_points() {
             file_id: FileId(0),
             path: PathBuf::from("/project/main.ts"),
             resolved_imports: vec![ResolvedImport {
-                info: ImportInfo {
-                    source: "./shared".to_string(),
-                    imported_name: ImportedName::Named("helper".to_string()),
-                    local_name: "helper".to_string(),
-                    is_type_only: false,
-                    is_type_only_star: false,
-                    from_style: false,
-                    span: oxc_span::Span::new(0, 10),
-                    source_span: oxc_span::Span::default(),
-                    statement_span: oxc_span::Span::default(),
-                },
+                info: ImportInfo::named("./shared".to_string(), "helper".to_string()).with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                    oxc_span::Span::default(),
+                ),
                 target: ResolveResult::InternalModule(FileId(2)),
             }],
             ..Default::default()
@@ -1340,19 +1184,11 @@ fn graph_multiple_entry_points() {
         ResolvedModule {
             file_id: FileId(2),
             path: PathBuf::from("/project/shared.ts"),
-            exports: vec![fallow_types::extract::ExportInfo {
-                name: ExportName::Named("helper".to_string()),
-                local_name: Some("helper".to_string()),
-                is_type_only: false,
-                visibility: VisibilityTag::None,
-                expected_unused_reason: None,
-                span: oxc_span::Span::new(0, 20),
-                members: vec![],
-                is_side_effect_used: false,
-                super_class: None,
-                deprecated: false,
-                deprecated_reason: None,
-            }]
+            exports: vec![fallow_types::extract::ExportInfo::named(
+                "helper".to_string(),
+                false,
+                oxc_span::Span::new(0, 20),
+            )]
             .into(),
             ..Default::default()
         },

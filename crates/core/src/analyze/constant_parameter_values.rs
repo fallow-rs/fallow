@@ -176,7 +176,7 @@ impl<'a> Gate<'a> {
         };
         let module = self.modules.get(&caller)?;
         let import = module.imports.get(index)?;
-        let (name, member) = match &import.imported_name {
+        let (name, member) = match import.imported_name() {
             ImportedName::Namespace => path.split_once('.').unwrap_or((path, "")),
             other => (import_export_name(other)?, path),
         };
@@ -204,7 +204,7 @@ impl<'a> Gate<'a> {
             .exports
             .iter()
             .find(|export| export.name == symbol.name && export.span.start == symbol.span.start)?;
-        if export.is_type_only {
+        if export.is_type_only() {
             return None;
         }
         let local = export_local_name(export)?;
@@ -215,7 +215,7 @@ impl<'a> Gate<'a> {
                 .any(|name| **name == *local)
         } else {
             export
-                .members
+                .members()
                 .iter()
                 .any(|m| m.kind == MemberKind::EnumMember && m.name == member)
         };

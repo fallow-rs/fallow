@@ -15,9 +15,14 @@ path = "src/lib.rs"
 name = "fallow-lsp"
 path = "src/main.rs"
 
+[features]
+testing = ["fallow-engine/testing"]
+
 [dependencies]
+fallow-output = { workspace = true }
+fallow-engine = { workspace = true, default-features = true, features = ["release-signatures"] }
 dunce = { workspace = true }
-fallow-api = { workspace = true, default-features = true }
+fallow-type-aware = { workspace = true }
 fallow-config = { workspace = true }
 fallow-types = { workspace = true }
 ls-types = { workspace = true }
@@ -33,7 +38,7 @@ mimalloc = { workspace = true }
 
 [dev-dependencies]
 # The parity harness of the resolved run and the test counters.
-fallow-api = { workspace = true, default-features = true, features = ["testing"] }
+fallow-engine = { workspace = true, features = ["testing"] }
 proptest = { workspace = true }
 # The runtime stack probe drives the global Rayon pool that analysis uses.
 rayon = { workspace = true }

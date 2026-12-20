@@ -19,7 +19,7 @@ impl BaselineKind {
         let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let quoted = shell_quote(&absolute.display().to_string());
         format!(
-            "fallow baselines prune{} --only {} --{}-baseline {quoted}",
+            "fallow config baselines prune{} --only-analyses {} --{}-baseline {quoted}",
             mode.flags(),
             self.as_str(),
             self.as_str()
@@ -40,9 +40,8 @@ impl BaselineKind {
     #[must_use]
     pub const fn entry_noun(self) -> &'static str {
         match self {
-            Self::DeadCode => "issue",
-            Self::Dupes => "clone group",
-            Self::Health => "finding",
+            Self::DeadCode | Self::Health => "finding",
+            Self::Duplication => "clone group",
         }
     }
 
@@ -60,7 +59,7 @@ impl BaselineKind {
     ) {
         let label = match self {
             Self::DeadCode => "baseline",
-            Self::Dupes => "duplication baseline",
+            Self::Duplication => "duplication baseline",
             Self::Health => "health baseline",
         };
         let entries = staleness.entries;

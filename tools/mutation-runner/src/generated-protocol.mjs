@@ -1,4 +1,4 @@
-// Generated from crates/api/mutation-runner-protocol.json. Do not edit.
+// Generated from crates/mutation-runner/mutation-runner-protocol.json. Do not edit.
 const deepFreeze = (value) => {
   if (value !== null && typeof value === "object") {
     for (const entry of Object.values(value)) deepFreeze(entry);
@@ -9,7 +9,7 @@ const deepFreeze = (value) => {
 
 export const MUTATION_RUNNER_PROTOCOL = deepFreeze({
   schema_version: 1,
-  wire_protocol_version: 1,
+  wire_protocol_version: 2,
   runtime_semantics_version: 1,
   session_token_env: "FALLOW_MUTATION_SESSION_TOKEN",
   request_types: [
@@ -38,7 +38,7 @@ export const MUTATION_RUNNER_PROTOCOL = deepFreeze({
     "error",
   ],
   test_statuses: ["pass", "fail", "skip", "todo"],
-  run_statuses: ["killed", "survived", "timeout", "runtime_error"],
+  run_statuses: ["killed", "survived", "timeout", "runtime_error", "host_failure"],
   failure_kinds: ["assertion", "error", "timeout"],
   reload_methods: ["invalidate", "noop", "restart_required"],
   error_codes: [

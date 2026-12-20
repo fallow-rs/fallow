@@ -17,6 +17,7 @@
 //! - `has_define_expose`: a prop may be re-exposed.
 //! - `has_define_model`: two-way model props are out of scope for v1.
 
+use fallow_types::sort_rows;
 use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -88,7 +89,7 @@ pub fn find_unused_component_props(
         );
     }
 
-    scan.findings.sort_by(|a, b| {
+    sort_rows(&mut scan.findings, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))
@@ -237,7 +238,7 @@ pub fn find_unused_react_props(
         );
     }
 
-    scan.findings.sort_by(|a, b| {
+    sort_rows(&mut scan.findings, |a, b| {
         a.path
             .cmp(&b.path)
             .then(a.line.cmp(&b.line))

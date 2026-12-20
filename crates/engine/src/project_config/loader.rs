@@ -198,23 +198,40 @@ pub fn load_config_file(
     config_path: Option<&Path>,
     options: ConfigFileOptions,
 ) -> Result<ConfigFile, ConfigLoadError> {
-    let load_options = ConfigLoadOptions::new(options.allow_remote_extends)
+    load_snapshot_config(root, config_path, options, None)
+}
+
+pub fn load_snapshot_config(
+    root: &Path,
+    config_path: Option<&Path>,
+    options: ConfigFileOptions,
+    head_root: Option<&Path>,
+) -> Result<ConfigFile, ConfigLoadError> {
+    let mut load_options = ConfigLoadOptions::new(options.allow_remote_extends)
         .with_extends_timeout(options.extends_timeout);
+    if let Some(head) = head_root {
+        load_options = load_options.with_head_root(head);
+    }
     load_config_file_with_options(root, config_path, load_options)
 }
 
+/// Each config load of the engine ends here. The load reads manifests and
+/// checks paths against the scope base of the project. A long-lived process
+/// can load a config before any analysis starts, so the load opens its own
+/// read scopes. Without them it uses the scope base of the run before. A CLI
+/// snapshot keeps its scopes.
 pub(super) fn load_config_file_with_options(
     root: &Path,
     config_path: Option<&Path>,
     mut load_options: ConfigLoadOptions,
 ) -> Result<ConfigFile, ConfigLoadError> {
+    let _read_scopes = crate::core_backend::begin_analysis_read_scopes();
     #[cfg(any(test, feature = "testing"))]
     load_count::record(root);
     register_tracked_link_probe();
     if load_options.allow_remote_extends && load_options.remote_fetcher.is_none() {
         load_options = load_options.with_remote_fetcher(Arc::new(HttpRemoteExtendsFetcher));
     }
-    load_options.analysis_root = Some(root.to_owned());
     let file = load_config_file_unchecked(root, config_path, load_options)?;
     file.config.record_outside_values(root);
     if let Err(errors) = file.config.check_file_path_keys_inside(root) {
@@ -235,7 +252,7 @@ fn load_config_file_unchecked(
 ) -> Result<ConfigFile, ConfigLoadError> {
     if let Some(path) = config_path {
         let before = ConfigChainSnapshot::read(Some(path));
-        return FallowConfig::load_with_options(path, load_options)
+        return FallowConfig::load_for_root(path, root, load_options)
             .map(|config| ConfigFile {
                 config,
                 path: Some(path.to_path_buf()),
@@ -378,7 +395,7 @@ mod tests {
         for config in [
             r#"{ "codeowners": "linked/CODEOWNERS" }"#,
             r#"{ "health": { "coverage": "linked/coverage-final.json" } }"#,
-            r#"{ "audit": { "dupesBaseline": "linked/dupes.json" } }"#,
+            r#"{ "baselines": { "duplication": "linked/duplication.json" } }"#,
         ] {
             let (_dir, root) = project(config);
             std::os::unix::fs::symlink(outside.path(), root.join("linked")).expect("link");

@@ -211,7 +211,7 @@ impl ModuleGraph {
                 module
                     .re_exports
                     .iter()
-                    .filter(|re| re.exported_name == "*")
+                    .filter(|re| re.exports_star())
                     .map(|re| re.source_file)
             })
             .collect();
@@ -221,11 +221,7 @@ impl ModuleGraph {
             let Some(module) = self.modules.get(id.0 as usize) else {
                 continue;
             };
-            for re in module
-                .re_exports
-                .iter()
-                .filter(|re| re.exported_name == "*")
-            {
+            for re in module.re_exports.iter().filter(|re| re.exports_star()) {
                 if targets.insert(re.source_file) {
                     stack.push(re.source_file);
                 }
@@ -240,9 +236,7 @@ mod tests {
     use super::*;
     use crate::resolve::{ResolveResult, ResolvedImport, ResolvedModule, ResolvedReExport};
     use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
-    use fallow_types::extract::{
-        ExportInfo, ExportName, ImportInfo, ImportedName, ReExportInfo, VisibilityTag,
-    };
+    use fallow_types::extract::{ExportInfo, ExportName, ImportInfo, ReExportInfo, VisibilityTag};
     use std::path::PathBuf;
 
     fn file(id: u32, path: &str) -> DiscoveredFile {
@@ -254,19 +248,7 @@ mod tests {
     }
 
     fn named_export(name: &str) -> ExportInfo {
-        ExportInfo {
-            name: ExportName::Named(name.to_string()),
-            local_name: Some(name.to_string()),
-            is_type_only: false,
-            visibility: VisibilityTag::None,
-            expected_unused_reason: None,
-            span: oxc_span::Span::new(0, 20),
-            members: vec![],
-            is_side_effect_used: false,
-            super_class: None,
-            deprecated: false,
-            deprecated_reason: None,
-        }
+        ExportInfo::named(name.to_string(), false, oxc_span::Span::new(0, 20))
     }
 
     fn re_export(imported: &str, exported: &str, target: FileId) -> ResolvedReExport {
@@ -288,17 +270,11 @@ mod tests {
 
     fn named_import(name: &str, target: FileId) -> ResolvedImport {
         ResolvedImport {
-            info: ImportInfo {
-                source: "./x".to_string(),
-                imported_name: ImportedName::Named(name.to_string()),
-                local_name: name.to_string(),
-                is_type_only: false,
-                is_type_only_star: false,
-                from_style: false,
-                span: oxc_span::Span::new(0, 10),
-                source_span: oxc_span::Span::default(),
-                statement_span: oxc_span::Span::default(),
-            },
+            info: ImportInfo::named("./x".to_string(), name.to_string()).with_spans(
+                oxc_span::Span::new(0, 10),
+                oxc_span::Span::default(),
+                oxc_span::Span::default(),
+            ),
             target: ResolveResult::InternalModule(target),
         }
     }
@@ -463,7 +439,7 @@ mod tests {
             source: EntryPointSource::PackageJsonExports,
         }];
         let mut type_export = named_export("T");
-        type_export.is_type_only = true;
+        type_export.set_type_only(true);
         let resolved = vec![ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/p/index.ts"),
@@ -641,7 +617,7 @@ mod tests {
         let mut default_export = named_export("Widget");
         default_export.name = ExportName::Default;
         let mut type_export = named_export("T");
-        type_export.is_type_only = true;
+        type_export.set_type_only(true);
         let mut type_re_export = re_export("T", "PublicType", FileId(1));
         type_re_export.info.is_type_only = true;
         let (graph, public_entries) = build_star_surface_graph(

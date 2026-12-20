@@ -105,7 +105,9 @@ fn workspace_setting_reports_unused_names_behind_an_entry_star() {
 fn root_option_reports_unused_names_behind_every_entry_star() {
     // This config does not read the fixture file, so no package is public.
     let mut config = create_config(fixture_path(FIXTURE));
-    config.include_entry_exports = true;
+    config.runtime = config
+        .runtime
+        .with(fallow_config::ResolvedConfigFlags::INCLUDE_ENTRY_EXPORTS);
     let results = crate::run(&config).expect("analysis should succeed");
 
     assert_eq!(

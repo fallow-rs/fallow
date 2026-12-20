@@ -15,10 +15,6 @@
 //! pattern instead of one line per directory (issue #637). The structured
 //! `Vec<WorkspaceDiagnostic>` returned to callers stays full; only the stderr
 //! surface is bounded.
-//!
-//! Mirrors the dedupe + capture pattern in
-//! `crates/config/src/config/parsing.rs::warn_on_unknown_rule_keys` (issue
-//! #467).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -83,7 +79,7 @@ const GLOB_EXAMPLE_CAP: usize = 3;
 /// Process-wide set of already-emitted diagnostic dedupe keys. Per-instance
 /// keys (`root::kind::path`) and aggregated per-pattern keys
 /// (`root::glob-matched-no-package-json-agg::pattern`) share one set so
-/// combined-mode (check + dupes + health through one loader) and watch-mode
+/// combined-mode (check + duplication + health through one loader) and watch-mode
 /// reruns warn at most once per logical diagnostic. The two key namespaces are
 /// disjoint, so there is no cross-talk.
 fn warned_keys() -> &'static Mutex<FxHashSet<String>> {
@@ -93,8 +89,7 @@ fn warned_keys() -> &'static Mutex<FxHashSet<String>> {
 
 /// Insert `key` and return `true` when it was newly inserted (caller should
 /// emit). On a poisoned mutex returns `true` so over-warning beats swallowing
-/// a typo. Mirrors `parsing::warn_on_unknown_rule_keys` and
-/// `plugins::registry::should_warn`.
+/// a typo.
 fn should_emit(key: String) -> bool {
     warned_keys().lock().map_or(true, |mut set| set.insert(key))
 }
@@ -261,7 +256,7 @@ fn per_instance_warning(canonical: &Path, diag: &WorkspaceDiagnostic) -> Planned
 /// Emit `tracing::warn!` lines for a batch of workspace diagnostics.
 ///
 /// Delegates the partition/aggregation decisions to the pure [`plan_warnings`]
-/// and applies the process-wide dedupe so combined-mode (check + dupes + health
+/// and applies the process-wide dedupe so combined-mode (check + duplication + health
 /// through one loader) and watch-mode reruns warn at most once per logical
 /// diagnostic. The returned/stashed `Vec<WorkspaceDiagnostic>` is unaffected;
 /// only the stderr surface is bounded, so structured JSON consumers still see
@@ -860,7 +855,7 @@ pub fn workspace_diagnostics_for(config: &ResolvedConfig) -> Vec<WorkspaceDiagno
 /// `source-read-failure` is deliberately still read: the parse stage records
 /// it after the walk, so the registry is the only place it exists. Every
 /// non-walk kind (workspace discovery, analysis stage) is likewise still read,
-/// which is what lets `--skip check` and `--only health` report what their
+/// which is what lets `--skip-analyses dead-code` and `--only-analyses health` report what their
 /// analyses recorded after the section captured its list.
 ///
 /// The result is ordered by `(path, kind id, message)` rather than by arrival.
@@ -876,7 +871,7 @@ pub fn registry_diagnostics_to_fold(config: &ResolvedConfig) -> Vec<WorkspaceDia
     let mut diagnostics = config
         .diagnostics
         .collect(|diagnostic| !diagnostic.kind.is_source_walk_recorded());
-    diagnostics.sort_by(|left, right| {
+    fallow_types::sort_rows(&mut diagnostics, |left, right| {
         left.path
             .cmp(&right.path)
             .then_with(|| left.kind.id().cmp(right.kind.id()))
@@ -963,7 +958,7 @@ mod tests {
                 },
             )],
         );
-        // A sibling analysis (combined-mode dupes/health) re-loads config and
+        // A sibling analysis (combined-mode duplication/health) re-loads config and
         // re-stashes the same workspace-discovery set.
         stash_workspace_diagnostics(&config, vec![undeclared()]);
 
@@ -1054,7 +1049,7 @@ mod tests {
         // analysis-stage kinds.
         stash_workspace_diagnostics(&config, vec![undeclared()]);
         record_workspace_diagnostics(&config, analysis_stage_diagnostics(root));
-        // Combined-mode dupes/health re-load config and re-stash the same
+        // Combined-mode duplication/health re-load config and re-stash the same
         // workspace-discovery set before the JSON envelope is built.
         stash_workspace_diagnostics(&config, vec![undeclared()]);
 

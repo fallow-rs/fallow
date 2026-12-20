@@ -96,7 +96,7 @@ pub fn find_thin_wrappers(
         collect_module_thin_wrappers(node, module, &resolver, line_offsets_by_file, &mut scan);
     }
 
-    scan.wrappers.sort_by(|a, b| {
+    fallow_types::sort_rows(&mut scan.wrappers, |a, b| {
         a.file
             .cmp(&b.file)
             .then(a.line.cmp(&b.line))

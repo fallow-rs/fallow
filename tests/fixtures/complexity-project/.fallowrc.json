@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "high-cyclomatic-complexity": "error",
+    "high-cognitive-complexity": "error",
+    "high-crap-score": "error"
+  }
+}

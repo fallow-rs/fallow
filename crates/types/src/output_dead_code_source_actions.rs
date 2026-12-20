@@ -2,9 +2,9 @@
 
 use super::*;
 
-pub(super) fn unused_file() -> Vec<IssueAction> {
+pub(super) fn unused_file() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::DeleteFile,
             auto_fixable: false,
             description: "Delete this file".to_string(),
@@ -15,7 +15,7 @@ pub(super) fn unused_file() -> Vec<IssueAction> {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::SuppressFile(SuppressFileAction {
+        FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Suppress with a file-level comment at the top of the file".to_string(),
@@ -24,9 +24,9 @@ pub(super) fn unused_file() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn private_type_leak() -> Vec<IssueAction> {
+pub(super) fn private_type_leak() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::ExportType,
             auto_fixable: false,
             description: "Export the referenced private type by name".to_string(),
@@ -38,7 +38,7 @@ pub(super) fn private_type_leak() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn deprecated_export_in_use(export: &DeprecatedExportInUse) -> Vec<IssueAction> {
+pub(super) fn deprecated_export_in_use(export: &DeprecatedExportInUse) -> Vec<FindingAction> {
     let trace_hint = format!(
         "For the full consumer list, run `fallow dead-code --trace <path>:{}` with the `path` of this finding.",
         export.export_name
@@ -53,7 +53,7 @@ pub(super) fn deprecated_export_in_use(export: &DeprecatedExportInUse) -> Vec<Is
         )
     };
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::MigrateDeprecatedExport,
             auto_fixable: false,
             description: "Move the consumers off the deprecated export".to_string(),
@@ -65,9 +65,9 @@ pub(super) fn deprecated_export_in_use(export: &DeprecatedExportInUse) -> Vec<Is
     ]
 }
 
-pub(super) fn unresolved_import(import: &UnresolvedImport) -> Vec<IssueAction> {
+pub(super) fn unresolved_import(import: &UnresolvedImport) -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::ResolveImport,
             auto_fixable: false,
             description: "Fix the import specifier or install the missing module".to_string(),
@@ -77,7 +77,7 @@ pub(super) fn unresolved_import(import: &UnresolvedImport) -> Vec<IssueAction> {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::AddToConfig(AddToConfigAction {
+        FindingAction::AddToConfig(AddToConfigAction {
             kind: AddToConfigKind::AddToConfig,
             auto_fixable: false,
             description: format!(
@@ -95,9 +95,9 @@ pub(super) fn unresolved_import(import: &UnresolvedImport) -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn circular_dependency() -> Vec<IssueAction> {
+pub(super) fn circular_dependency() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RefactorCycle,
             auto_fixable: false,
             description: "Extract shared logic into a separate module to break the cycle"
@@ -113,9 +113,9 @@ pub(super) fn circular_dependency() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn package_cycle() -> Vec<IssueAction> {
+pub(super) fn package_cycle() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RefactorCycle,
             auto_fixable: false,
             description: "Remove the imports on one hop of the cycle, for example by \
@@ -127,7 +127,7 @@ pub(super) fn package_cycle() -> Vec<IssueAction> {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::SuppressLine(SuppressLineAction {
+        FindingAction::SuppressLine(SuppressLineAction {
             kind: SuppressLineKind::SuppressLine,
             auto_fixable: false,
             description: "Suppress with an inline comment above the import. The cycle \
@@ -139,10 +139,10 @@ pub(super) fn package_cycle() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn boundary_violation(violation: &BoundaryViolation) -> Vec<IssueAction> {
+pub(super) fn boundary_violation(violation: &BoundaryViolation) -> Vec<FindingAction> {
     let (description, note) = violation.refactor_action_text();
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RefactorBoundary,
             auto_fixable: false,
             description: description.to_string(),
@@ -156,10 +156,10 @@ pub(super) fn boundary_violation(violation: &BoundaryViolation) -> Vec<IssueActi
 
 pub(super) fn boundary_coverage_violation(
     violation: &BoundaryCoverageViolation,
-) -> Vec<IssueAction> {
+) -> Vec<FindingAction> {
     let path = violation.path.to_string_lossy().replace('\\', "/");
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RefactorBoundary,
             auto_fixable: false,
             description: "Add this file to a boundary zone pattern or move it under an existing zone"
@@ -171,7 +171,7 @@ pub(super) fn boundary_coverage_violation(
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::AddToConfig(AddToConfigAction {
+        FindingAction::AddToConfig(AddToConfigAction {
             kind: AddToConfigKind::AddToConfig,
             auto_fixable: false,
             description: format!(
@@ -184,19 +184,19 @@ pub(super) fn boundary_coverage_violation(
                     .to_string(),
             ),
         }),
-        IssueAction::SuppressFile(SuppressFileAction {
+        FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Suppress with a file-level comment at the top of the file"
                 .to_string(),
-            comment: "// fallow-ignore-file boundary-violation".to_string(),
+            comment: "// fallow-ignore-file boundary-coverage".to_string(),
         }),
     ]
 }
 
-pub(super) fn boundary_call_violation(violation: &BoundaryCallViolation) -> Vec<IssueAction> {
+pub(super) fn boundary_call_violation(violation: &BoundaryCallViolation) -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RefactorBoundary,
             auto_fixable: false,
             description: format!(
@@ -210,17 +210,17 @@ pub(super) fn boundary_call_violation(violation: &BoundaryCallViolation) -> Vec<
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        suppress_line("// fallow-ignore-next-line boundary-violation"),
-        IssueAction::SuppressFile(SuppressFileAction {
+        suppress_line("// fallow-ignore-next-line boundary-call-violation"),
+        FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Suppress with a file-level comment at the top of the file".to_string(),
-            comment: "// fallow-ignore-file boundary-violation".to_string(),
+            comment: "// fallow-ignore-file boundary-call-violation".to_string(),
         }),
     ]
 }
 
-pub(super) fn unused_export(export: &UnusedExport) -> Vec<IssueAction> {
+pub(super) fn unused_export(export: &UnusedExport) -> Vec<FindingAction> {
     let note = if export.is_re_export {
         Some(
             "This finding originates from a re-export; verify it is not part of your public API before removing"
@@ -230,7 +230,7 @@ pub(super) fn unused_export(export: &UnusedExport) -> Vec<IssueAction> {
         None
     };
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RemoveExport,
             auto_fixable: true,
             description: "Remove the unused export from the public API".to_string(),
@@ -242,7 +242,7 @@ pub(super) fn unused_export(export: &UnusedExport) -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_type(export: &UnusedExport) -> Vec<IssueAction> {
+pub(super) fn unused_type(export: &UnusedExport) -> Vec<FindingAction> {
     let note = if export.is_re_export {
         Some(
             "This finding originates from a re-export; verify it is not part of your public API before removing"
@@ -252,7 +252,7 @@ pub(super) fn unused_type(export: &UnusedExport) -> Vec<IssueAction> {
         None
     };
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RemoveExport,
             auto_fixable: true,
             description: "Remove the `export` (or `export type`) keyword from the type declaration"
@@ -265,9 +265,9 @@ pub(super) fn unused_type(export: &UnusedExport) -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn invalid_client_export() -> Vec<IssueAction> {
+pub(super) fn invalid_client_export() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::MoveToServerModule,
             auto_fixable: false,
             description: "Move the server-only export to a non-client module and import it from there"
@@ -283,9 +283,9 @@ pub(super) fn invalid_client_export() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn mixed_client_server_barrel() -> Vec<IssueAction> {
+pub(super) fn mixed_client_server_barrel() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::SplitMixedBarrel,
             auto_fixable: false,
             description: "Split the barrel so client and server-only modules are re-exported from separate files"
@@ -301,9 +301,9 @@ pub(super) fn mixed_client_server_barrel() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn misplaced_directive() -> Vec<IssueAction> {
+pub(super) fn misplaced_directive() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::HoistDirective,
             auto_fixable: false,
             description: "Move the directive to the very top of the file, above all imports and statements"
@@ -319,7 +319,7 @@ pub(super) fn misplaced_directive() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unprovided_inject() -> Vec<IssueAction> {
+pub(super) fn unprovided_inject() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::ProvideInject,
@@ -330,7 +330,7 @@ pub(super) fn unprovided_inject() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_server_action() -> Vec<IssueAction> {
+pub(super) fn unused_server_action() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::WireServerAction,
@@ -341,7 +341,7 @@ pub(super) fn unused_server_action() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_load_data_key() -> Vec<IssueAction> {
+pub(super) fn unused_load_data_key() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::UseLoadData,
@@ -352,7 +352,7 @@ pub(super) fn unused_load_data_key() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unrendered_component() -> Vec<IssueAction> {
+pub(super) fn unrendered_component() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::RenderComponent,
@@ -363,7 +363,7 @@ pub(super) fn unrendered_component() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_component_prop() -> Vec<IssueAction> {
+pub(super) fn unused_component_prop() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::UseComponentProp,
@@ -374,7 +374,7 @@ pub(super) fn unused_component_prop() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_component_emit() -> Vec<IssueAction> {
+pub(super) fn unused_component_emit() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::EmitComponentEvent,
@@ -385,7 +385,7 @@ pub(super) fn unused_component_emit() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_svelte_event() -> Vec<IssueAction> {
+pub(super) fn unused_svelte_event() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::WireSvelteEvent,
@@ -396,7 +396,7 @@ pub(super) fn unused_svelte_event() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn duplicate_export_alias() -> Vec<IssueAction> {
+pub(super) fn duplicate_export_alias() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::RemoveDuplicate,
@@ -407,7 +407,7 @@ pub(super) fn duplicate_export_alias() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_effect_layer() -> Vec<IssueAction> {
+pub(super) fn unused_effect_layer() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::ComposeEffectLayer,
@@ -418,7 +418,7 @@ pub(super) fn unused_effect_layer() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_tagged_error() -> Vec<IssueAction> {
+pub(super) fn unused_tagged_error() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::FailTaggedError,
@@ -429,7 +429,7 @@ pub(super) fn unused_tagged_error() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unproduced_catch_tag() -> Vec<IssueAction> {
+pub(super) fn unproduced_catch_tag() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(
             FixActionType::RemoveCatchTagHandler,
@@ -440,8 +440,8 @@ pub(super) fn unproduced_catch_tag() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn prop_drilling_chain() -> Vec<IssueAction> {
-    vec![IssueAction::SuppressLine(SuppressLineAction {
+pub(super) fn prop_drilling_chain() -> Vec<FindingAction> {
+    vec![FindingAction::SuppressLine(SuppressLineAction {
         kind: SuppressLineKind::SuppressLine,
         auto_fixable: false,
         description: "Suppress with an inline comment above the source prop declaration"
@@ -451,8 +451,8 @@ pub(super) fn prop_drilling_chain() -> Vec<IssueAction> {
     })]
 }
 
-pub(super) fn thin_wrapper() -> Vec<IssueAction> {
-    vec![IssueAction::SuppressLine(SuppressLineAction {
+pub(super) fn thin_wrapper() -> Vec<FindingAction> {
+    vec![FindingAction::SuppressLine(SuppressLineAction {
         kind: SuppressLineKind::SuppressLine,
         auto_fixable: false,
         description: "Suppress with an inline comment above the component definition".to_string(),
@@ -461,9 +461,9 @@ pub(super) fn thin_wrapper() -> Vec<IssueAction> {
     })]
 }
 
-pub(super) fn duplicate_prop_shape() -> Vec<IssueAction> {
+pub(super) fn duplicate_prop_shape() -> Vec<FindingAction> {
     vec![
-        IssueAction::SuppressLine(SuppressLineAction {
+        FindingAction::SuppressLine(SuppressLineAction {
             kind: SuppressLineKind::SuppressLine,
             auto_fixable: false,
             description: "Three or more components share this exact prop shape. Extract one \
@@ -475,7 +475,7 @@ pub(super) fn duplicate_prop_shape() -> Vec<IssueAction> {
             comment: "// fallow-ignore-next-line duplicate-prop-shape".to_string(),
             scope: None,
         }),
-        IssueAction::SuppressFile(SuppressFileAction {
+        FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Escape hatch: a file-level suppress silences this member but it \
@@ -487,9 +487,9 @@ pub(super) fn duplicate_prop_shape() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn route_collision() -> Vec<IssueAction> {
+pub(super) fn route_collision() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::ResolveRouteCollision,
             auto_fixable: false,
             description: "Two or more files resolve to the same URL. Move or merge one so \
@@ -505,7 +505,7 @@ pub(super) fn route_collision() -> Vec<IssueAction> {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::SuppressFile(SuppressFileAction {
+        FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Escape hatch only: a file-level suppress silences the finding but \
@@ -516,9 +516,9 @@ pub(super) fn route_collision() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn dynamic_segment_name_conflict() -> Vec<IssueAction> {
+pub(super) fn dynamic_segment_name_conflict() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::ResolveDynamicSegmentNameConflict,
             auto_fixable: false,
             description: "Sibling dynamic segments at the same position use different param \
@@ -534,7 +534,7 @@ pub(super) fn dynamic_segment_name_conflict() -> Vec<IssueAction> {
             available_in_catalogs: None,
             suggested_target: None,
         }),
-        IssueAction::SuppressFile(SuppressFileAction {
+        FindingAction::SuppressFile(SuppressFileAction {
             kind: SuppressFileKind::SuppressFile,
             auto_fixable: false,
             description: "Escape hatch only: a file-level suppress silences the finding but \
@@ -546,9 +546,9 @@ pub(super) fn dynamic_segment_name_conflict() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn unused_enum_member() -> Vec<IssueAction> {
+pub(super) fn unused_enum_member() -> Vec<FindingAction> {
     vec![
-        IssueAction::Fix(FixAction {
+        FindingAction::Fix(FixAction {
             kind: FixActionType::RemoveEnumMember,
             auto_fixable: true,
             description: "Remove this enum member".to_string(),
@@ -560,11 +560,11 @@ pub(super) fn unused_enum_member() -> Vec<IssueAction> {
     ]
 }
 
-pub(super) fn duplicate_export(export: &DuplicateExport) -> Vec<IssueAction> {
-    let mut actions: Vec<IssueAction> = Vec::with_capacity(3);
+pub(super) fn duplicate_export(export: &DuplicateExport) -> Vec<FindingAction> {
+    let mut actions: Vec<FindingAction> = Vec::with_capacity(3);
 
     if let Some(rules) = build_duplicate_exports_ignore_rules(export) {
-        actions.push(IssueAction::AddToConfig(AddToConfigAction {
+        actions.push(FindingAction::AddToConfig(AddToConfigAction {
             kind: AddToConfigKind::AddToConfig,
             auto_fixable: false,
             description: "Add an ignoreExports rule so these files are excluded from duplicate-export grouping (use when this duplication is an intentional namespace-barrel API).".to_string(),
@@ -574,7 +574,7 @@ pub(super) fn duplicate_export(export: &DuplicateExport) -> Vec<IssueAction> {
         }));
     }
 
-    actions.push(IssueAction::Fix(FixAction {
+    actions.push(FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveDuplicate,
         auto_fixable: false,
         description: "Keep one canonical export location and remove the others".to_string(),
@@ -583,7 +583,7 @@ pub(super) fn duplicate_export(export: &DuplicateExport) -> Vec<IssueAction> {
         suggested_target: None,
     }));
 
-    actions.push(IssueAction::SuppressLine(SuppressLineAction {
+    actions.push(FindingAction::SuppressLine(SuppressLineAction {
         kind: SuppressLineKind::SuppressLine,
         auto_fixable: false,
         description: "Suppress with an inline comment above the line".to_string(),

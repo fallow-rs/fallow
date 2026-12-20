@@ -1,112 +1,68 @@
-use crate::params::{ImpactAllParams, ImpactClosureParams, ImpactParams};
+use crate::params::ImpactClosureParams;
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use super::{
-    push_global, push_remote_extends, push_scope, push_str_flag, run_tool_with_limit,
-    validation_error_body,
-};
+use super::validation_error_body;
 
-/// Run the read-only `impact` value report through the CLI-backed local store
-/// reader. It is not an analysis tool, and the store lifecycle remains CLI-owned.
-pub async fn run_impact(binary: &str, params: ImpactParams) -> Result<CallToolResult, McpError> {
-    let args = build_impact_args(&params);
-    run_tool_with_limit(binary, "impact", &args, params.max_output_bytes).await
+pub async fn run_impact_closure(params: ImpactClosureParams) -> Result<CallToolResult, McpError> {
+    let limit = params.max_output_bytes;
+    super::embedded::call("impact", params, limit, run_impact_closure_report).await
 }
 
-/// Run the read-only cross-repo `impact_all` aggregate through the CLI-backed
-/// local store reader.
-pub async fn run_impact_all(
-    binary: &str,
-    params: ImpactAllParams,
-) -> Result<CallToolResult, McpError> {
-    let args = build_impact_all_args(&params);
-    run_tool_with_limit(binary, "impact_all", &args, params.max_output_bytes).await
+pub(super) fn run_impact_closure_report(
+    params: &ImpactClosureParams,
+    token: super::embedded::Token,
+) -> super::embedded::Report {
+    use super::embedded::*;
+    use fallow_engine::programmatic as api;
+    validate_impact_closure(params).map_err(invalid)?;
+    let analysis = analysis_from_params(params, token, api::run::EnvSnapshot::capture());
+    api::inspect::run_focused_trace(
+        &analysis,
+        &params.file,
+        api::inspect::FocusedTrace::Closure,
+        &fallow_type_aware::InspectCompanion(&analysis, None),
+    )
 }
 
-/// Run the read-only `impact_closure` evidence query through the existing
-/// `dead-code --impact-closure` CLI path.
-pub async fn run_impact_closure(
-    binary: &str,
-    params: ImpactClosureParams,
-) -> Result<CallToolResult, McpError> {
-    let args = match build_impact_closure_args(&params) {
-        Ok(args) => args,
-        Err(msg) => {
-            return Ok(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(msg),
-            ]));
-        }
-    };
-    run_tool_with_limit(binary, "impact_closure", &args, params.max_output_bytes).await
+pub(super) fn analysis_from_params(
+    params: &ImpactClosureParams,
+    token: super::embedded::Token,
+    env: fallow_engine::programmatic::run::EnvSnapshot,
+) -> fallow_engine::programmatic::AnalysisOptions {
+    use super::run_inputs::{ToolProduction, TypedTool, typed_call};
+    typed_call(
+        TypedTool::ImpactClosure,
+        super::api_runtime::shared_params!(params),
+        ToolProduction::global(params.production),
+        env,
+        token,
+    )
+    .analysis
 }
 
-/// Build CLI arguments for the `impact` tool.
-///
-/// `fallow impact` (bare, no subcommand) renders the read-only value report.
-/// The mutating `enable` / `disable` subcommands are deliberately not exposed:
-/// enabling local tracking is a one-time human setup step, not an agent action.
-pub fn build_impact_args(params: &ImpactParams) -> Vec<String> {
-    let mut args = vec![
-        "impact".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_str_flag(&mut args, "--root", params.root.as_deref());
-
-    args
-}
-
-/// Build CLI arguments for the `impact_all` cross-repo aggregate tool.
-///
-/// `fallow impact --all` rolls every tracked project on this machine into one
-/// read-only view. It takes no `root`: the aggregate reads the user config dir,
-/// independent of any single repo. Invalid `sort` values are rejected by the
-/// CLI (clap value-enum) and surface as a structured exit-2 error.
-pub fn build_impact_all_args(params: &ImpactAllParams) -> Vec<String> {
-    let mut args = vec![
-        "impact".to_string(),
-        "--all".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_str_flag(&mut args, "--sort", params.sort.as_deref());
-    if let Some(limit) = params.limit {
-        args.push("--limit".to_string());
-        args.push(limit.to_string());
+pub(super) fn validate_impact_closure(params: &ImpactClosureParams) -> Result<(), String> {
+    if params.file.trim().is_empty() {
+        return Err(validation_error_body("file must not be empty"));
     }
 
-    args
+    Ok(())
 }
 
-/// Build CLI arguments for the `impact_closure` tool.
-pub fn build_impact_closure_args(params: &ImpactClosureParams) -> Result<Vec<String>, String> {
-    if params.path.trim().is_empty() {
-        return Err(validation_error_body("path must not be empty"));
+#[cfg(test)]
+mod shared_settings_tests {
+    use super::super::shared_settings::Scope;
+    use super::analysis_from_params;
+    use fallow_engine::programmatic::run::EnvSnapshot;
+
+    #[test]
+    fn every_shared_param_reaches_the_options() {
+        super::super::shared_settings::assert_shared_settings(
+            "impact_closure",
+            &serde_json::json!({ "file": "src/a.ts" }),
+            Scope::PRODUCTION,
+            |params| analysis_from_params(params, None, EnvSnapshot::capture()),
+        );
     }
-
-    let mut args = vec![
-        "dead-code".to_string(),
-        "--format".to_string(),
-        "json".to_string(),
-        "--quiet".to_string(),
-    ];
-
-    push_global(
-        &mut args,
-        params.root.as_deref(),
-        params.config.as_deref(),
-        params.no_cache,
-        params.threads,
-    );
-    push_remote_extends(&mut args, params.allow_remote_extends);
-    push_scope(&mut args, params.production, params.workspace.as_deref());
-    args.extend(["--impact-closure".to_string(), params.path.clone()]);
-
-    Ok(args)
 }

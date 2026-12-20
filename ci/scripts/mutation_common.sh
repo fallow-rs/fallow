@@ -27,11 +27,6 @@
 #                                 closed values only
 #   fallow-mutation-stderr.log    the error output of the run, for the job log
 
-# The first fallow release with `fallow report --mutation-report`. The upgrade
-# line of a CI job with an older CLI names it.
-# shellcheck disable=SC2034
-MUTATION_REPORT_VERSION=3.42.0
-
 # Validate paths against the physical working directory. This preflight assumes
 # a static checkout; it does not prevent concurrent path replacement.
 fallow_artifact_check() {
@@ -273,16 +268,13 @@ fallow_mutation_write_fallback_envelope() {
 
 # Prints the `fallow report` arguments that pass the mutation result, one
 # argument for each line: `--mutation-not-run <reason>`, `--mutation-report
-# <file>`, or nothing. Prints nothing when the capability probe
-# (HAS_MUTATION_REPORT in the Action, FALLOW_HAS_MUTATION_REPORT in GitLab) is
-# not true, so an older CLI renders as before.
+# <file>`, or nothing.
 # Argument: the directory of the result files (optional).
 # FALLOW_MUTATION_NOT_RUN, FALLOW_MUTATION_STATUS_FILE and
 # FALLOW_MUTATION_RESULTS_FILE take precedence over the files in that
 # directory. Without a directory and without these variables, the job ran no
 # mutation step, and the function prints nothing.
 fallow_mutation_render_args() {
-  [ "${HAS_MUTATION_REPORT:-}" = "true" ] || [ "${FALLOW_HAS_MUTATION_REPORT:-}" = "true" ] || return 0
   local dir=${1:-}
   local reason=${FALLOW_MUTATION_NOT_RUN:-}
   local status_file=${FALLOW_MUTATION_STATUS_FILE:-}
@@ -358,17 +350,10 @@ fallow_mutation_test_command() {
   # The wrapper starts the command in the working directory of fallow, and
   # fallow resolves the scope paths from this directory, so the inner shell
   # changes to the root.
+  # shellcheck disable=SC2016  # The child shell expands its own arguments.
   local shell=(bash -eo pipefail -c 'cd -- "$1" || exit 2; eval "$2"' fallow-test-command "$root" "$command")
 
-  # An older CLI reads `test-run` as a scope path and prints the help of
-  # `fallow mutation`, so the probe checks the usage line. The help is
-  # captured first: `grep -q` in a pipe can end the writer with SIGPIPE, and
-  # pipefail then reads that as a missing command.
-  local help
-  help=$(env "${unset_args[@]}" fallow mutation test-run --help 2> /dev/null || true)
-  if ! grep -q 'fallow mutation test-run' <<< "$help"; then
-    plain="this fallow version has no mutation test-run command"
-  elif fallow_mutation_validate_inputs > /dev/null; then
+  if fallow_mutation_validate_inputs > /dev/null; then
     local build_status=0
     fallow_mutation_scope_args || build_status=$?
     [ "$build_status" -eq 0 ] || plain="no change scope: the job has no diff and no base ref"
@@ -434,6 +419,15 @@ fallow_mutation_main() {
         unset_args+=(-u "$var")
       done
       env "${unset_args[@]}" fallow "${FALLOW_MUTATION_ARGS[@]}" > "$tmp/stdout.json" 2> "$tmp/stderr.log" || exit_code=$?
+      # A signal can stop the process after it writes a partial report.
+      if [ "$exit_code" -lt 128 ] && [ -s "$report" ]; then
+        if ! exit_code=$(jq -sre '
+            select(length == 1) | .[0] | select(.protocol_version == 1 and .kind == "mutation")
+            | .exit_code | select(. == 0 or . == 1 or . == 2)' "$report" 2>/dev/null); then
+          printf 'Expected one Fallow v4 mutation report with protocol_version 1 and exit_code.\n' >&2
+          exit_code=2
+        fi
+      fi
       outcome=$(fallow_mutation_outcome_for_exit "$exit_code")
       if [ ! -s "$report" ]; then
         rm -f "$report"
@@ -466,8 +460,8 @@ fallow_mutation_main() {
   rm -rf "$tmp"
 
   case "$outcome" in
-    ok|skipped) return 0 ;;
-    gate-failed) return 1 ;;
+    ok|gate-failed) return "$exit_code" ;;
+    skipped) return 0 ;;
     *) return 2 ;;
   esac
 }

@@ -1,11 +1,12 @@
 ---
 source: crates/cli/tests/integration/github_format_tests.rs
+assertion_line: 958
 expression: rendered
 ---
 ## Fallow codebase report
 
 > [!WARNING]
-> **12 issues** found
+> **12 findings** found
 
 | Category | Count |
 |----------|------:|
@@ -119,13 +120,13 @@ Banned dependencies, calls, imports, exports, and catalogue-derived effects matc
 
 <details><summary><strong>Stale suppressions (3)</strong></summary>
 
-Suppression comments or JSDoc tags that no longer match any active issue.
+Suppression comments or JSDoc tags that no longer match any active finding.
 
 | File | Line | Description |
 |------|-----:|-------------|
 | `src/kept.ts` | 11 | `@expected-unused` on `keptExport` |
 | `src/old.ts` | 1 | `unused-export` |
-| `src/typo.ts` | 5 | unknown kind `not-a-kind` |
+| `src/typo.ts` | 5 | unknown kind `not-a-kind`. Did you mean `jwt-alg-none`? |
 
 </details>
 

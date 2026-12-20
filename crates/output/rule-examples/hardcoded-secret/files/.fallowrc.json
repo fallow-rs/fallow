@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "hardcoded-secret": "warn"
+  },
+  "security": {
+    "candidates": [
+      "hardcoded-secret"
+    ]
+  }
+}

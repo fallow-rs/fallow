@@ -1,4 +1,4 @@
-//! `fallow baselines prune`: remove the entries of the configured baselines
+//! `fallow config baselines prune`: remove the entries of the configured baselines
 //! that match no current finding.
 //!
 //! One whole-project run feeds all three formats. The prune rules live in
@@ -12,6 +12,7 @@
     reason = "the human report goes to stderr like the other baseline notes"
 )]
 
+use crate::combined::CombinedFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,8 +25,8 @@ use fallow_output::BaselineMode;
 use crate::combined::{CombinedOptions, CombinedResults, collect_combined_results};
 use fallow_engine::shell_quote::shell_quote;
 
-use crate::exit_codes::{exit_gate_failed, exit_invalid_input};
 use crate::report;
+use fallow_output::exit_code::{EXIT_GATE_FAILED, EXIT_INVALID_INPUT, EXIT_OK};
 
 /// The most removed keys that the human report lists for one file.
 const HUMAN_REMOVED_KEY_LIMIT: usize = 10;
@@ -34,7 +35,7 @@ const HUMAN_REMOVED_KEY_LIMIT: usize = 10;
 pub struct BaselineTargets {
     pub dead_code: Option<PathBuf>,
     pub health: Option<PathBuf>,
-    pub dupes: Option<PathBuf>,
+    pub duplication: Option<PathBuf>,
 }
 
 impl BaselineTargets {
@@ -42,7 +43,7 @@ impl BaselineTargets {
         [
             (BaselineKind::DeadCode, self.dead_code.as_deref()),
             (BaselineKind::Health, self.health.as_deref()),
-            (BaselineKind::Dupes, self.dupes.as_deref()),
+            (BaselineKind::Duplication, self.duplication.as_deref()),
         ]
         .into_iter()
         .filter_map(|(kind, path)| path.map(|path| (kind, path)))
@@ -50,11 +51,11 @@ impl BaselineTargets {
 }
 
 /// The files to prune: each flag wins over the config key of that kind, and
-/// `--only` restricts the selection to the named kinds when non-empty.
+/// `--only-analyses` restricts the selection to the named kinds when non-empty.
 pub fn prune_targets(
     root: &Path,
     keys: crate::config_baselines::BaselineConfigKeys<'_>,
-    [dead_code, health, dupes]: [&Option<PathBuf>; 3],
+    [dead_code, health, duplication]: [&Option<PathBuf>; 3],
     only: &[BaselineKind],
 ) -> BaselineTargets {
     let selected = |kind| only.is_empty() || only.contains(&kind);
@@ -70,7 +71,7 @@ pub fn prune_targets(
     BaselineTargets {
         dead_code: target(dead_code, BaselineKind::DeadCode),
         health: target(health, BaselineKind::Health),
-        dupes: target(dupes, BaselineKind::Dupes),
+        duplication: target(duplication, BaselineKind::Duplication),
     }
 }
 
@@ -86,7 +87,7 @@ pub struct PruneReplayFlags<'a> {
     pub type_aware_require: Option<String>,
     pub dead_code_baseline: Option<&'a Path>,
     pub health_baseline: Option<&'a Path>,
-    pub dupes_baseline: Option<&'a Path>,
+    pub duplication_baseline: Option<&'a Path>,
     pub coverage: Option<&'a Path>,
     pub coverage_root: Option<&'a Path>,
 }
@@ -108,16 +109,24 @@ pub fn narrowing_flag(cli: &crate::cli_args::Cli) -> Option<&'static str> {
     .find_map(|(present, flag)| present.then_some(flag))
 }
 
+fallow_types::flag_set! {
+    /// Flags for [`BaselinesPruneOptions`].
+    pub(crate) struct BaselinesPruneFlags {
+        NO_CACHE,
+        QUIET,
+        ALLOW_REMOTE_EXTENDS,
+        CHECK,
+    }
+}
+
 pub struct BaselinesPruneOptions<'a> {
     pub root: &'a Path,
     pub config_path: &'a Option<PathBuf>,
     pub output: OutputFormat,
     pub json_style: crate::json_style::JsonStyle,
-    pub no_cache: bool,
+    /// Flags for this request.
+    pub(crate) flags: BaselinesPruneFlags,
     pub threads: usize,
-    pub quiet: bool,
-    pub allow_remote_extends: bool,
-    pub check: bool,
     pub only: Vec<BaselineKind>,
     pub targets: BaselineTargets,
     pub replay: PruneReplayFlags<'a>,
@@ -194,13 +203,9 @@ impl TypeAwareModes {
         if kind != BaselineKind::DeadCode {
             return Self::default();
         }
-        // A version 4 file keeps the identity in its `dead_code` section.
         let saved = content
             .and_then(|content| serde_json::from_str::<serde_json::Value>(content).ok())
-            .is_some_and(|value| {
-                value["analysis_identity"]["mode"] == "type-aware"
-                    || value["dead_code"]["analysis_identity"]["mode"] == "type-aware"
-            });
+            .is_some_and(|value| value["dead_code"]["analysis_identity"]["mode"] == "type-aware");
         let run = results
             .check
             .as_ref()
@@ -257,84 +262,89 @@ enum PruneFailure {
 }
 
 pub fn run_baselines_prune(opts: &BaselinesPruneOptions<'_>) -> ExitCode {
-    let filters = saved_issue_filters(opts).unwrap_or_default();
+    let filters = saved_finding_filters(opts).unwrap_or_default();
     let results = match collect_combined_results(&combined_options(opts), &filters) {
         Ok(results) => results,
         Err(code) => return code,
     };
 
-    // Several kinds can share one version 4 file. Each prune then starts from
-    // the content that the prune before it produced, and the last write holds
-    // all changes.
-    let mut pending: Vec<(PathBuf, String)> = Vec::new();
+    let mut staged = std::collections::BTreeMap::new();
     let mut outcomes: Vec<FileOutcome> = opts
         .targets
         .iter()
         .map(|(kind, path)| {
-            let content = match pending.iter().find(|(written, _)| written == path) {
-                Some((_, content)) => Ok(content.clone()),
-                None => fallow_engine::saved_file::read_saved_file(opts.root, path),
-            };
+            let key = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            let content = staged.get(&key).cloned().map_or_else(
+                || fallow_engine::saved_file::read_saved_file(opts.root, path),
+                Ok,
+            );
             let pruned = match &content {
                 Ok(content) => prune_one(kind, content, &results, opts),
                 Err(error) => Err(PruneFailure::Unreadable(error.to_string())),
             };
-            if let Ok(BaselinePrune {
-                content: Some(new), ..
-            }) = &pruned
-            {
-                pending.retain(|(written, _)| written != path);
-                pending.push((path.to_path_buf(), new.clone()));
-            }
             let mut outcome = outcome_for(
                 kind,
                 path.to_path_buf(),
                 pruned,
-                opts.check,
+                opts.flags.contains(BaselinesPruneFlags::CHECK),
                 run_mode(kind, &results, opts),
             );
             outcome.type_aware = TypeAwareModes::of(kind, content.as_deref().ok(), &results, opts);
+            if let Some(content) = &outcome.content {
+                staged.insert(key, content.clone());
+            }
             outcome
         })
         .collect();
-    if !opts.check {
-        for outcome in &mut outcomes {
-            write_outcome(outcome, opts.root);
+    if !opts.flags.contains(BaselinesPruneFlags::CHECK) {
+        let mut failures = std::collections::BTreeMap::new();
+        for outcome in outcomes.iter_mut().rev() {
+            let key = dunce::canonicalize(&outcome.path).unwrap_or_else(|_| outcome.path.clone());
+            if outcome.status != Status::Pruned {
+                continue;
+            }
+            if staged.remove(&key).is_some() {
+                write_outcome(outcome, opts.root);
+                if outcome.status == Status::Error {
+                    failures.insert(key, outcome.reason.clone());
+                }
+            } else if let Some(reason) = failures.get(&key) {
+                outcome.status = Status::Error;
+                outcome.reason.clone_from(reason);
+            }
         }
     }
 
-    let exit = exit_code(&outcomes, opts.check);
+    let exit = exit_code(&outcomes, opts.flags.contains(BaselinesPruneFlags::CHECK));
     if matches!(opts.output, OutputFormat::Json) {
-        let code = report::emit_report_json(
-            &prune_json(&outcomes, opts),
-            "baselines prune",
-            opts.json_style,
-        );
-        return if exit == ExitCode::SUCCESS {
+        let mut report = prune_json(&outcomes, opts);
+        report["exit_code"] = exit.into();
+        let code = report::emit_report_json(report, "baselines prune", opts.json_style);
+        return if exit == EXIT_OK {
             code
         } else {
-            exit
+            ExitCode::from(exit)
         };
     }
     print_human(&outcomes, opts);
-    exit
+    ExitCode::from(exit)
 }
 
-/// The issue-type filters of the save that wrote the dead-code file. A filtered
-/// save records `issue-type-filter`, and the non-empty categories of the file
+/// The rule filters of the save that wrote the dead-code file. A filtered
+/// save records `rule-filter`, and the non-empty categories of the file
 /// name its filters. The filters also select the opt-in rules and the
 /// type-aware capabilities of a run, so the prune run repeats them and records
 /// the same analysis identity as the save.
-fn saved_issue_filters(opts: &BaselinesPruneOptions<'_>) -> Option<crate::check::IssueFilters> {
+fn saved_finding_filters(opts: &BaselinesPruneOptions<'_>) -> Option<crate::check::FindingFilters> {
     let path = opts.targets.dead_code.as_deref()?;
     let content = fallow_engine::saved_file::read_saved_file(opts.root, path).ok()?;
     let filtered = fallow_engine::baseline::saved_scope_reasons(&content)
         .iter()
-        .any(|reason| reason == fallow_output::ScopeReason::IssueTypeFilter.as_str());
+        .any(|reason| reason == fallow_output::ScopeReason::RuleFilter.as_str());
     if !filtered {
         return None;
     }
-    crate::check::IssueFilters::for_saved_categories(
+    crate::check::FindingFilters::for_saved_categories(
         &fallow_engine::baseline::saved_finding_categories(&content),
     )
 }
@@ -349,26 +359,29 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         config_path: opts.config_path,
         output: opts.output,
         json_style: opts.json_style,
-        no_cache: opts.no_cache,
+        flags: fallow_types::flag_set!(CombinedFlags {
+            NO_CACHE: opts.flags.contains(BaselinesPruneFlags::NO_CACHE),
+            QUIET: true,
+            ALLOW_REMOTE_EXTENDS: opts
+                .flags
+                .contains(BaselinesPruneFlags::ALLOW_REMOTE_EXTENDS),
+            NO_PACKAGE_BASELINES: true,
+            RUN_CHECK: opts.targets.dead_code.is_some(),
+            RUN_DUPLICATION: opts.targets.duplication.is_some(),
+            RUN_HEALTH: opts.targets.health.is_some(),
+            INCLUDE_ENTRY_EXPORTS: opts.mode_flags.include_entry_exports,
+        }),
         threads: opts.threads,
-        quiet: true,
-        allow_remote_extends: opts.allow_remote_extends,
-        fail_on_issues: false,
         sarif_file: None,
         changed_since: None,
-        no_package_baselines: true,
-        churn_file: None,
         baseline: None,
         save_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline: None,
-        health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::Count,
-        health_baseline_mode_explicit: false,
-        fail_on_stale_baseline: false,
-        production: false,
+        health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
         production_dead_code: Some(opts.production.dead_code),
         production_health: Some(opts.production.health),
-        production_dupes: Some(opts.production.dupes),
+        production_duplication: Some(opts.production.duplication),
         run: opts.run,
         workspace: None,
         changed_workspaces: None,
@@ -376,24 +389,9 @@ fn combined_options<'a>(opts: &'a BaselinesPruneOptions<'a>) -> CombinedOptions<
         type_aware: opts.replay.type_aware,
         type_aware_projects: opts.replay.type_aware_projects,
         type_aware_require: opts.type_aware_require,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
-        summary: false,
-        run_check: opts.targets.dead_code.is_some(),
-        run_dupes: opts.targets.dupes.is_some(),
-        run_health: opts.targets.health.is_some(),
         architecture: crate::check::ArchitectureSelection::All,
-        dupes: crate::dupes::DupesOverrides::default(),
-        score: false,
-        trend: false,
-        trend_from: None,
-        save_snapshot: None,
         coverage: opts.coverage,
         coverage_root: opts.coverage_root,
-        include_entry_exports: opts.mode_flags.include_entry_exports,
-        show_cascade: false,
-        fail_on_parse_error: false,
         scope: None,
         regression_opts: crate::regression::RegressionOpts {
             fail_on_regression: false,
@@ -438,29 +436,24 @@ fn prune_one(
                 root,
                 &identity,
                 BaselineMode {
-                    production: check.config.production,
-                    include_entry_exports: check.config.include_entry_exports,
+                    production: check.config.production(),
+                    include_entry_exports: check.config.include_entry_exports(),
                 },
             )
         }
-        BaselineKind::Dupes => {
-            let Some(dupes) = results.dupes.as_ref() else {
+        BaselineKind::Duplication => {
+            let Some(duplication) = results.duplication.as_ref() else {
                 return Err(PruneFailure::MissingAnalysis(
                     "the duplication analysis did not run",
                 ));
             };
-            let config = &dupes.config.duplicates;
-            fallow_engine::baseline::saved_file::check_v4_settings(
+            fallow_engine::baseline::prune_duplication_baseline(
                 content,
-                kind,
-                fallow_engine::baseline::upgrade::duplication_mode(config.mode),
-                &fallow_engine::baseline::upgrade::duplication_thresholds(config),
-            )
-            .map_err(PruneFailure::Refused)?;
-            fallow_engine::baseline::prune_dupes_baseline(
-                content,
-                &dupes.report,
-                opts.production.dupes,
+                &duplication.report,
+                &fallow_engine::baseline::BaselineSettings::duplication(
+                    &duplication.config.duplication,
+                    opts.production.duplication,
+                ),
             )
         }
         BaselineKind::Health => {
@@ -469,32 +462,26 @@ fn prune_one(
                     "the health analysis did not run",
                 ));
             };
-            // The settings of the resolved health run.
-            let Some(health_run) =
-                crate::cli_production::runnable(opts.run, fallow_config::PlannedAnalysis::Health)
-            else {
-                return Err(PruneFailure::MissingAnalysis(
-                    "the health analysis did not run",
-                ));
-            };
-            fallow_engine::baseline::saved_file::check_v4_settings(
-                content,
-                kind,
-                "identity",
-                &fallow_engine::baseline::upgrade::health_thresholds(&health_run.config().health),
-            )
-            .map_err(PruneFailure::Refused)?;
             let findings: Vec<_> = health
                 .report
                 .findings
                 .iter()
-                .map(|finding| finding.violation.clone())
+                .map(|finding| finding.with_measured_crap(finding.audit_measured_crap))
                 .collect();
             fallow_engine::baseline::prune_health_baseline(
                 content,
                 &findings,
                 root,
-                opts.production.health,
+                &fallow_engine::baseline::BaselineSettings::health(
+                    &health.config.health,
+                    fallow_engine::health::HealthThresholdOverrides::default(),
+                    opts.production.health,
+                    &health
+                        .type_aware_meta
+                        .as_ref()
+                        .and_then(|meta| meta.identity.clone())
+                        .unwrap_or_default(),
+                ),
             )
         }
     };
@@ -514,16 +501,16 @@ fn run_mode(
                 include_entry_exports: opts.mode_flags.include_entry_exports,
             },
             |check| BaselineMode {
-                production: check.config.production,
-                include_entry_exports: check.config.include_entry_exports,
+                production: check.config.production(),
+                include_entry_exports: check.config.include_entry_exports(),
             },
         ),
         BaselineKind::Health => BaselineMode {
             production: opts.production.health,
             include_entry_exports: false,
         },
-        BaselineKind::Dupes => BaselineMode {
-            production: opts.production.dupes,
+        BaselineKind::Duplication => BaselineMode {
+            production: opts.production.duplication,
             include_entry_exports: false,
         },
     }
@@ -538,7 +525,7 @@ fn outcome_for(
 ) -> FileOutcome {
     match pruned {
         Ok(pruned) => {
-            let status = if pruned.removed.is_empty() && pruned.tightened.is_empty() {
+            let status = if pruned.content.is_none() {
                 Status::Unchanged
             } else if check {
                 Status::WouldPrune
@@ -669,21 +656,22 @@ fn write_atomically(path: &Path, contents: &[u8]) -> Result<(), String> {
     })
 }
 
-fn exit_code(outcomes: &[FileOutcome], check: bool) -> ExitCode {
+fn exit_code(outcomes: &[FileOutcome], check: bool) -> u8 {
     if outcomes
         .iter()
         .any(|outcome| matches!(outcome.status, Status::Refused | Status::Error))
     {
-        return exit_invalid_input();
+        return EXIT_INVALID_INPUT;
     }
-    if check
+    if !crate::gates::report_only()
+        && check
         && outcomes
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune)
     {
-        return exit_gate_failed();
+        return EXIT_GATE_FAILED;
     }
-    ExitCode::SUCCESS
+    EXIT_OK
 }
 
 fn display_path(path: &Path, root: &Path) -> String {
@@ -728,7 +716,7 @@ fn prune_in_saved_mode(
     type_aware: Option<bool>,
 ) -> String {
     let mut command = format!(
-        "fallow baselines prune{}{} --only {}",
+        "fallow config baselines prune{}{} --only-analyses {}",
         saved.flags(),
         outcome.type_aware.flags(type_aware),
         outcome.kind.as_str()
@@ -742,13 +730,13 @@ fn prune_in_saved_mode(
 }
 
 /// The command that repeats this prune invocation without `--check`, preserving
-/// project scope, mode flags, `--only` selectors, explicit baseline paths, and
+/// project scope, mode flags, `--only-analyses` selectors, explicit baseline paths, and
 /// health coverage inputs verbatim.
 fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
     use std::fmt::Write as _;
 
     let replay = &opts.replay;
-    let mut command = "fallow baselines prune".to_owned();
+    let mut command = "fallow config baselines prune".to_owned();
     if let Some(root) = replay.root {
         append_path(&mut command, "--root", root);
     }
@@ -776,12 +764,12 @@ fn rerun_prune_command(opts: &BaselinesPruneOptions<'_>) -> String {
         append_path(&mut command, "--type-aware-project", project);
     }
     for kind in &opts.only {
-        let _ = write!(command, " --only {}", kind.as_str());
+        let _ = write!(command, " --only-analyses {}", kind.as_str());
     }
     for (flag, path) in [
         ("--dead-code-baseline", replay.dead_code_baseline),
         ("--health-baseline", replay.health_baseline),
-        ("--dupes-baseline", replay.dupes_baseline),
+        ("--duplication-baseline", replay.duplication_baseline),
         ("--coverage", replay.coverage),
         ("--coverage-root", replay.coverage_root),
     ] {
@@ -886,7 +874,7 @@ fn prune_json(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) -> ser
     serde_json::json!({
         "kind": "baselines-prune",
         "schema_version": 1,
-        "check": opts.check,
+        "check": opts.flags.contains(BaselinesPruneFlags::CHECK),
         "files": files,
         "actions": prune_actions(outcomes, opts),
     })
@@ -896,7 +884,9 @@ fn prune_actions(
     outcomes: &[FileOutcome],
     opts: &BaselinesPruneOptions<'_>,
 ) -> Vec<serde_json::Value> {
-    let (check, root, mode_flags) = (opts.check, opts.root, opts.mode_flags);
+    let check = opts.flags.contains(BaselinesPruneFlags::CHECK);
+    let root = opts.root;
+    let mode_flags = opts.mode_flags;
     let mut actions = Vec::new();
     let written: Vec<String> = outcomes
         .iter()
@@ -935,6 +925,7 @@ fn prune_actions(
                 "Remove stale entries and tighten downgraded severity buckets in the baseline files"
             }
             (false, true) => "Tighten downgraded severity buckets in the baseline files",
+            (false, false) => "Lower saved complexity anchors to the current values",
             _ => "Remove the baseline entries that match no current finding",
         };
         actions.push(serde_json::json!({
@@ -978,10 +969,15 @@ fn prune_actions(
             }));
             continue;
         }
+        let description = if outcome.reason_code == Some("settings-mismatch") {
+            "Restore the saved settings to prune, or review the findings and save this baseline with the current settings"
+        } else {
+            "Save this baseline again with the current key form, after a review of its findings"
+        };
         actions.push(serde_json::json!({
             "type": "resave-baseline",
             "auto_fixable": false,
-            "description": "Save this baseline again with the current key form, after a review of its findings",
+            "description": description,
             "path": display_path(&outcome.path, root),
             "command": save_command(outcome, root, mode_flags),
         }));
@@ -992,7 +988,11 @@ fn prune_actions(
 /// Print the report. `--quiet` keeps only the skipped and failed files, so a
 /// run that exits 2 always says why.
 fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
-    let (check, root, quiet) = (opts.check, opts.root, opts.quiet);
+    let (check, root, quiet) = (
+        opts.flags.contains(BaselinesPruneFlags::CHECK),
+        opts.root,
+        opts.flags.contains(BaselinesPruneFlags::QUIET),
+    );
     for outcome in outcomes {
         if quiet && !matches!(outcome.status, Status::Refused | Status::Error) {
             continue;
@@ -1028,12 +1028,12 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
                 };
                 eprintln!(
                     "Skipped the {kind} baseline {path}: {}. {remedy}",
-                    outcome.reason.as_deref().unwrap_or_default(),
+                    reason_clause(outcome),
                 );
             }
             Status::Error => eprintln!(
                 "Error: {kind} baseline {path}: {}. To save it: {}",
-                outcome.reason.as_deref().unwrap_or_default(),
+                reason_clause(outcome),
                 save_command(outcome, root, opts.mode_flags)
             ),
         }
@@ -1051,7 +1051,7 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
             .iter()
             .any(|outcome| outcome.status == Status::WouldPrune && !outcome.tightened.is_empty());
         let action = match (has_removed, has_tightened) {
-            (true, true) => "update",
+            (true, true) | (false, false) => "update",
             (false, true) => "tighten",
             _ => "remove",
         };
@@ -1062,11 +1062,22 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
     }
 }
 
+/// The reason of `outcome` without its final period, because the message that
+/// prints it adds one.
+fn reason_clause(outcome: &FileOutcome) -> &str {
+    let reason = outcome.reason.as_deref().unwrap_or_default();
+    reason.strip_suffix('.').unwrap_or(reason)
+}
+
 fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {
     let removed: usize = outcome.removed.iter().map(|entry| entry.count).sum();
     let tightened: usize = outcome.tightened.iter().map(|entry| entry.count).sum();
     let applied = outcome.status == Status::Pruned;
     match (removed > 0, tightened > 0) {
+        (false, false) => {
+            let verb = if applied { "Lowered" } else { "Would lower" };
+            eprintln!("{verb} complexity anchors in the {kind} baseline {path}");
+        }
         (true, false) => {
             let verb = if applied { "Pruned" } else { "Would prune" };
             eprintln!(
@@ -1158,7 +1169,7 @@ mod tests {
 
     fn pruned(path: PathBuf) -> FileOutcome {
         FileOutcome {
-            kind: BaselineKind::Dupes,
+            kind: BaselineKind::Duplication,
             path,
             status: Status::Pruned,
             entries_before: 1,
@@ -1178,16 +1189,16 @@ mod tests {
     #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
     fn a_prune_write_through_a_directory_link_out_of_the_root_is_refused() {
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("dupes.json"), "old").unwrap();
+        std::fs::write(outside.path().join("duplication.json"), "old").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         std::os::unix::fs::symlink(outside.path(), root.join("baselines")).unwrap();
 
-        let mut outcome = pruned(root.join("baselines/dupes.json"));
+        let mut outcome = pruned(root.join("baselines/duplication.json"));
         write_outcome(&mut outcome, &root);
         assert_eq!(outcome.status, Status::Error);
         assert_eq!(
-            std::fs::read_to_string(outside.path().join("dupes.json")).unwrap(),
+            std::fs::read_to_string(outside.path().join("duplication.json")).unwrap(),
             "old"
         );
     }
@@ -1198,14 +1209,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         std::fs::create_dir(root.join("baselines")).unwrap();
-        std::fs::write(root.join("baselines/dupes.json"), "old").unwrap();
-        let mut outcome = pruned(root.join("baselines/dupes.json"));
+        std::fs::write(root.join("baselines/duplication.json"), "old").unwrap();
+        let mut outcome = pruned(root.join("baselines/duplication.json"));
         write_outcome(&mut outcome, &root);
         assert_eq!(outcome.status, Status::Pruned);
 
         let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("dupes.json"), "old").unwrap();
-        let mut outcome = pruned(outside.path().join("dupes.json"));
+        std::fs::write(outside.path().join("duplication.json"), "old").unwrap();
+        let mut outcome = pruned(outside.path().join("duplication.json"));
         write_outcome(&mut outcome, &root);
         assert_eq!(outcome.status, Status::Pruned);
     }

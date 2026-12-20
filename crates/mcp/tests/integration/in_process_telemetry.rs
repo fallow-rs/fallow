@@ -6,12 +6,12 @@
 
 //! Each tool call gives one telemetry event: from the CLI run when the call
 //! runs the CLI, or from the server when the call runs in its process. The
-//! test drives the built `fallow-mcp` over stdio with `FALLOW_TELEMETRY=inspect`,
+//! test drives the MCP server over stdio with `FALLOW_TELEMETRY=inspect`,
 //! which prints each event on stderr instead of sending it.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -31,15 +31,18 @@ fn an_in_process_call_and_a_cli_call_each_give_one_event() {
     let mut server = McpServer::start(home.path(), Some("on"));
     let root = serde_json::json!({ "root": project.path() });
 
-    server.call("project_info", &root);
-    server.call("list_suppressions", &root);
-    wait_for_spool(home.path(), &["project_info", "list_suppressions"]);
+    server.call("project", &root);
+    server.call(
+        "project",
+        &serde_json::json!({"root":project.path(),"kind":"suppressions"}),
+    );
+    wait_for_spool(home.path(), &["project", "project"]);
 
     thread::sleep(SETTLE);
     let spool = spool_text(home.path());
-    assert_eq!(count(&spool, "\"mcp_tool\":\"project_info\""), 1, "{spool}");
+    assert_eq!(count(&spool, "\"mcp_tool\":\"project\""), 2, "{spool}");
     assert_eq!(
-        count(&spool, "\"mcp_tool\":\"list_suppressions\""),
+        count(&spool, "\"mcp_operation\":\"suppressions\""),
         1,
         "{spool}"
     );
@@ -57,7 +60,7 @@ fn an_in_process_call_and_a_cli_call_each_give_one_event() {
 fn every_counted_tool_reports_a_count_from_its_real_output() {
     let project = tempfile::tempdir().expect("project");
     write_project(project.path());
-    let git = |args: &[&str]| fallow_api::git_fixture::fixture_git(project.path(), args);
+    let git = |args: &[&str]| fallow_engine::git_fixture::fixture_git(project.path(), args);
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&[
@@ -81,33 +84,49 @@ fn every_counted_tool_reports_a_count_from_its_real_output() {
     let mut server = McpServer::start(home.path(), Some("on"));
     let root = project.path().to_string_lossy().into_owned();
     let calls = [
-        ("analyze", serde_json::json!({ "root": root })),
-        ("check_architecture", serde_json::json!({ "root": root })),
-        ("find_dupes", serde_json::json!({ "root": root })),
-        ("check_health", serde_json::json!({ "root": root })),
         (
-            "check_changed",
-            serde_json::json!({ "root": root, "since": "HEAD" }),
+            "analyze",
+            serde_json::json!({ "root": root,"kind":"dead-code" }),
+        ),
+        (
+            "analyze",
+            serde_json::json!({ "root": root,"kind":"architecture" }),
+        ),
+        (
+            "analyze",
+            serde_json::json!({ "root": root,"kind": "duplication" }),
+        ),
+        (
+            "analyze",
+            serde_json::json!({ "root": root,"kind":"health" }),
         ),
         ("audit", serde_json::json!({ "root": root, "base": "HEAD" })),
     ];
     for (tool, arguments) in &calls {
         server.call(tool, arguments);
     }
-    let tools: Vec<&str> = calls.iter().map(|(tool, _)| *tool).collect();
-    wait_for_spool(home.path(), &tools);
+    wait_for_spool(
+        home.path(),
+        &["analyze", "analyze", "analyze", "analyze", "audit"],
+    );
     let spool = spool_text(home.path());
-    for tool in tools {
+    for operation in [
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "report",
+    ] {
         let event = spool
             .lines()
-            .find(|line| line.contains(&format!("\"mcp_tool\":\"{tool}\"")))
-            .unwrap_or_else(|| panic!("an event for {tool}: {spool}"));
-        assert!(event.contains("\"result_count_bucket\""), "{tool}: {event}");
+            .find(|line| line.contains(&format!("\"mcp_operation\":\"{operation}\"")))
+            .unwrap_or_else(|| panic!("Missing {operation} in {spool}"));
+        assert!(event.contains("\"result_count_bucket\""), "{event}");
     }
     let analyze = spool
         .lines()
-        .find(|line| line.contains("\"mcp_tool\":\"analyze\""))
-        .expect("an analyze event");
+        .find(|line| line.contains("\"mcp_operation\":\"dead-code\""))
+        .unwrap();
     // `run_scope: unknown` marks the event of the server, not of a CLI run.
     assert!(analyze.contains("\"run_scope\":\"unknown\""), "{analyze}");
     assert!(analyze.contains("\"findings_present\":true"), "{analyze}");
@@ -132,18 +151,11 @@ fn in_inspect_mode_an_in_process_call_prints_its_event() {
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let mut server = McpServer::start(home.path(), Some("inspect"));
-    server.call(
-        "project_info",
-        &serde_json::json!({ "root": project.path() }),
-    );
-    server.wait_for_events("\"mcp_tool\": \"project_info\"", 1);
+    server.call("project", &serde_json::json!({ "root": project.path() }));
+    server.wait_for_events("\"mcp_tool\": \"project\"", 1);
     thread::sleep(SETTLE);
     let stderr = server.stderr();
-    assert_eq!(
-        count(&stderr, "\"mcp_tool\": \"project_info\""),
-        1,
-        "{stderr}"
-    );
+    assert_eq!(count(&stderr, "\"mcp_tool\": \"project\""), 1, "{stderr}");
     assert!(
         stderr.contains("\"workflow\": \"project_inventory\""),
         "{stderr}"
@@ -181,7 +193,7 @@ fn wait_for_spool(home: &Path, tools: &[&str]) {
             .iter()
             .filter(|tool| !spool.contains(&format!("\"mcp_tool\":\"{tool}\"")))
             .collect();
-        if missing.is_empty() {
+        if missing.is_empty() && spool.lines().count() >= tools.len() {
             return;
         }
         assert!(
@@ -198,9 +210,12 @@ fn a_failed_in_process_call_gives_a_failed_event() {
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let mut server = McpServer::start(home.path(), Some("on"));
-    // `trace_file` without its `file` parameter fails in the server process.
-    server.call_raw("trace_file", &serde_json::json!({ "root": project.path() }));
-    wait_for_spool(home.path(), &["trace_file"]);
+    // `inspect` with kind=file and no `file` parameter fails in the server process.
+    server.call_raw(
+        "inspect",
+        &serde_json::json!({"kind":"file", "root": project.path() }),
+    );
+    wait_for_spool(home.path(), &["inspect"]);
     let spool = spool_text(home.path());
     assert!(spool.contains("\"outcome\":\"failed\""), "{spool}");
     assert!(
@@ -210,67 +225,76 @@ fn a_failed_in_process_call_gives_a_failed_event() {
 }
 
 #[test]
-fn over_limit_refusal_and_code_execute_record_truncation_and_outcome() {
+fn validation_refusals_removed_tools_truncation_and_code_execute_record_friction_events() {
     let project = tempfile::tempdir().expect("project");
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let mut server = McpServer::start_with(
         home.path(),
         Some("inspect"),
-        &crate::fallow_binary(),
+        &crate::signed_extensions::binary("fallow-connect"),
         &[("FALLOW_MCP_MAX_OUTPUT_BYTES", "64")],
     );
+
+    // 1. `group.validate` failure records against the requested operation with `validation`.
     server.call_raw(
-        "project_info",
-        &serde_json::json!({ "root": project.path() }),
+        "analyze",
+        &serde_json::json!({ "kind": "health", "bogus_param": true }),
     );
-    server.wait_for_events("\"mcp_tool\": \"project_info\"", 1);
+    server.wait_for_events("\"mcp_tool\": \"analyze\"", 1);
     let stderr = server.stderr();
     assert!(
-        stderr.contains("\"report_truncated\": true"),
-        "expected report_truncated: true on over-limit refusal: {stderr}"
-    );
-    assert!(
-        stderr.contains("\"truncation_reason\": \"size_limit\""),
-        "expected truncation_reason: size_limit on over-limit refusal: {stderr}"
+        stderr.contains("\"workflow\": \"health\"")
+            && stderr.contains("\"failure_reason\": \"validation\""),
+        "expected health validation event on group.validate failure: {stderr}"
     );
 
+    // 2. Retired v3 tool name records against its static v4 replacement as `validation`.
+    let before_removed = stderr.len();
+    server.call_raw("find_dupes", &serde_json::json!({ "root": project.path() }));
+    server.wait_for_events("\"workflow\": \"duplication\"", 1);
+    let stderr = server.stderr();
+    let removed_chunk = &stderr[before_removed..];
+    assert!(
+        removed_chunk.contains("\"mcp_tool\": \"analyze\"")
+            && removed_chunk.contains("\"workflow\": \"duplication\"")
+            && removed_chunk.contains("\"failure_reason\": \"validation\""),
+        "expected static replacement validation event for removed v3 tool: {removed_chunk}"
+    );
+
+    // 3. Over-limit refusal records `report_truncated: true` and `size_limit`.
+    let before_limit = stderr.len();
     server.call_raw(
+        "project",
+        &serde_json::json!({ "kind": "info", "root": project.path() }),
+    );
+    server.wait_for_events("\"mcp_tool\": \"project\"", 1);
+    let stderr = server.stderr();
+    let limit_chunk = &stderr[before_limit..];
+    assert!(
+        limit_chunk.contains("\"report_truncated\": true")
+            && limit_chunk.contains("\"truncation_reason\": \"size_limit\""),
+        "expected over-limit truncation event: {limit_chunk}"
+    );
+
+    // 4. `code_execute` is tracked and classifies validation refusals.
+    let before_code_execute = stderr.len();
+    let code_execute_resp = server.call_raw(
         "code_execute",
         &serde_json::json!({
             "root": project.path(),
-            "code": "({ fallow }) => fallow.projectInfo({})",
-            "max_output_bytes": 50,
+            "code": "return 1;",
+            "bogus_param": true,
         }),
     );
     server.wait_for_events("\"mcp_tool\": \"code_execute\"", 1);
     let stderr = server.stderr();
-    let code_execute_event = stderr
-        .split("\n{")
-        .find(|chunk| chunk.contains("\"mcp_tool\": \"code_execute\""))
-        .unwrap_or(&stderr);
+    let code_execute_chunk = &stderr[before_code_execute..];
     assert!(
-        code_execute_event.contains("\"report_truncated\": true")
-            && code_execute_event.contains("\"truncation_reason\": \"size_limit\""),
-        "expected code_execute host output_limit truncation event: {stderr}"
-    );
-
-    server.call_raw(
-        "analyze",
-        &serde_json::json!({
-            "root": project.path(),
-            "issue_types": ["not-a-real-issue-type"],
-        }),
-    );
-    server.wait_for_events("\"mcp_tool\": \"analyze\"", 1);
-    let stderr = server.stderr();
-    let analyze_event = stderr
-        .split("\n{")
-        .find(|chunk| chunk.contains("\"mcp_tool\": \"analyze\""))
-        .unwrap_or(&stderr);
-    assert!(
-        analyze_event.contains("\"failure_reason\": \"validation\""),
-        "expected validation failure_reason for invalid analyze.issue_types: {stderr}"
+        code_execute_chunk.contains("\"mcp_tool\": \"code_execute\"")
+            && code_execute_chunk.contains("\"workflow\": \"unknown\"")
+            && code_execute_chunk.contains("\"failure_reason\": \"validation\""),
+        "expected code_execute validation telemetry event:\nresp={code_execute_resp}\nevent={code_execute_chunk}"
     );
 }
 
@@ -280,12 +304,12 @@ fn over_limit_refusal_and_code_execute_record_truncation_and_outcome() {
 fn logging_binary(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let log = dir.join("calls.log");
     let script = dir.join("fallow-logged");
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &script,
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
             log.display(),
-            crate::fallow_binary().display()
+            crate::signed_extensions::binary("fallow-connect").display()
         ),
     );
     (script, log)
@@ -300,10 +324,7 @@ fn a_kill_switch_starts_no_telemetry_process() {
     let (binary, log) = logging_binary(home.path());
     let mut server =
         McpServer::start_with(home.path(), Some("on"), &binary, &[("DO_NOT_TRACK", "yes")]);
-    server.call(
-        "project_info",
-        &serde_json::json!({ "root": project.path() }),
-    );
+    server.call("project", &serde_json::json!({ "root": project.path() }));
     thread::sleep(SETTLE);
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(!calls.contains("telemetry"), "{calls}");
@@ -318,8 +339,8 @@ fn with_telemetry_off_the_server_reads_the_state_once_and_records_nothing() {
     let (binary, log) = logging_binary(home.path());
     let mut server = McpServer::start_with(home.path(), None, &binary, &[]);
     let root = serde_json::json!({ "root": project.path() });
-    server.call("project_info", &root);
-    server.call("project_info", &root);
+    server.call("project", &root);
+    server.call("project", &root);
     thread::sleep(SETTLE);
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(count(&calls, "telemetry status"), 1, "{calls}");
@@ -336,18 +357,18 @@ fn a_slow_status_read_does_not_delay_the_answer() {
     write_project(project.path());
     let home = tempfile::tempdir().expect("home");
     let script = home.path().join("fallow-slow-status");
-    fallow_api::stub_executable::write_stub_executable(
+    fallow_engine::stub_executable::write_stub_executable(
         &script,
         &format!(
             "#!/bin/sh\nif [ \"$1\" = telemetry ]; then sleep 4; fi\nexec '{}' \"$@\"\n",
-            crate::fallow_binary().display()
+            crate::signed_extensions::binary("fallow-connect").display()
         ),
     );
     let mut server = McpServer::start_with(home.path(), Some("on"), &script, &[]);
     let root = serde_json::json!({ "root": project.path() });
     let started = Instant::now();
-    server.call("project_info", &root);
-    server.call("project_info", &root);
+    server.call("project", &root);
+    server.call("project", &root);
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "the answer waited {:?}",
@@ -369,8 +390,9 @@ fn write_project(root: &Path) {
     std::fs::write(root.join("src/index.ts"), "export const value = 1;\n").expect("index");
 }
 
-/// The built `fallow-mcp` with its stderr collected.
+/// The MCP server with its stderr collected.
 struct McpServer {
+    _installation: tempfile::TempDir,
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
@@ -380,7 +402,12 @@ struct McpServer {
 
 impl McpServer {
     fn start(home: &Path, telemetry: Option<&str>) -> Self {
-        Self::start_with(home, telemetry, &crate::fallow_binary(), &[])
+        Self::start_with(
+            home,
+            telemetry,
+            &crate::signed_extensions::binary("fallow-connect"),
+            &[],
+        )
     }
 
     fn start_with(
@@ -389,10 +416,9 @@ impl McpServer {
         binary: &Path,
         extra_env: &[(&str, &str)],
     ) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
-        command
-            .env("FALLOW_BIN", binary)
-            .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
+        let (mut command, installation) =
+            crate::signed_extensions::server(binary, "fallow-connect", &["telemetry", "feedback"]);
+        command.env("FALLOW_MCP_ALLOW_ANY_ROOT", "1");
         for name in [
             "CI",
             "GITHUB_ACTIONS",
@@ -449,6 +475,7 @@ impl McpServer {
         });
 
         let mut server = Self {
+            _installation: installation,
             child,
             stdin,
             lines,
@@ -494,8 +521,8 @@ impl McpServer {
         );
     }
 
-    /// Call `tool` and ignore whether it succeeds.
-    fn call_raw(&mut self, tool: &str, arguments: &serde_json::Value) {
+    /// Call `tool` and return the raw JSON-RPC response regardless of `isError`.
+    fn call_raw(&mut self, tool: &str, arguments: &serde_json::Value) -> serde_json::Value {
         let id = self.take_id();
         self.send(&serde_json::json!({
             "jsonrpc": "2.0",
@@ -503,7 +530,7 @@ impl McpServer {
             "method": "tools/call",
             "params": { "name": tool, "arguments": arguments }
         }));
-        self.response(id);
+        self.response(id)
     }
 
     /// Call `tool` as an MCP task and poll `tasks/get` until it settles.

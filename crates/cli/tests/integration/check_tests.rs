@@ -11,11 +11,12 @@ use crate::common::{
 };
 
 #[test]
-fn check_with_issues_exits_1() {
-    let output = run_fallow("check", "basic-project", &["--format", "json", "--quiet"]);
+fn check_with_findings_exits_1() {
+    let args = ["--format", "json", "--quiet"];
+    let output = run_fallow("dead-code", "basic-project", &args);
     assert_eq!(
         output.code, 1,
-        "check should exit 1 when error-severity issues found"
+        "check should exit 1 when error-severity findings found"
     );
     let json = parse_json(&output);
     assert!(
@@ -23,37 +24,37 @@ fn check_with_issues_exits_1() {
         "JSON output should have schema_version"
     );
     assert!(
-        json["total_issues"].as_u64().unwrap() > 0,
-        "basic-project should have issues"
+        json["total_findings"].as_u64().unwrap() > 0,
+        "basic-project should have findings"
     );
 }
 
 #[test]
 fn check_warn_severity_exits_0_without_fail_flag() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "config-file-project",
-        &["--unused-files", "--format", "json", "--quiet"],
+        &["--only-rules=unused-file", "--format", "json", "--quiet"],
     );
     assert_eq!(
         output.code, 0,
-        "check with only warn-severity issues should exit 0 without --fail-on-issues"
+        "check with only warn-severity findings should exit 0 without --fail-on-findings"
     );
     let json = parse_json(&output);
     assert!(
-        json["total_issues"].as_u64().unwrap_or(0) > 0,
+        json["total_findings"].as_u64().unwrap_or(0) > 0,
         "config-file-project should have warn-severity unused files"
     );
 }
 
 #[test]
-fn check_warn_severity_exits_1_with_fail_on_issues() {
+fn check_warn_severity_exits_1_with_fail_on_findings() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "config-file-project",
         &[
-            "--unused-files",
-            "--fail-on-issues",
+            "--only-rules=unused-file",
+            "--fail-on-findings",
             "--format",
             "json",
             "--quiet",
@@ -61,7 +62,7 @@ fn check_warn_severity_exits_1_with_fail_on_issues() {
     );
     assert_eq!(
         output.code, 1,
-        "--fail-on-issues should promote warns to errors and exit 1"
+        "--fail-on-findings should promote warns to errors and exit 1"
     );
 }
 
@@ -79,7 +80,7 @@ fn boundary_violation_project(with_unrelated_override: bool) -> tempfile::TempDi
     )
     .expect("write package");
     let overrides = if with_unrelated_override {
-        r#""overrides": [{ "files": ["src/other/**"], "rules": { "unused-exports": "off" } }],"#
+        r#""overrides": [{ "files": ["src/other/**"], "rules": { "unused-export": "off" } }],"#
     } else {
         ""
     };
@@ -120,8 +121,8 @@ fn boundary_violation_project(with_unrelated_override: bool) -> tempfile::TempDi
 }
 
 const BOUNDARY_FAIL_ARGS: &[&str] = &[
-    "--boundary-violations",
-    "--fail-on-issues",
+    "--only-rules=boundaries",
+    "--fail-on-findings",
     "--no-cache",
     "--format",
     "json",
@@ -129,10 +130,10 @@ const BOUNDARY_FAIL_ARGS: &[&str] = &[
 ];
 
 #[test]
-fn boundary_violation_fails_on_issues_with_unrelated_override() {
+fn boundary_violation_fails_on_findings_with_unrelated_override() {
     let dir = boundary_violation_project(true);
-    let output = run_fallow_in_root("dead-code", dir.path(), BOUNDARY_FAIL_ARGS);
-    let json = parse_json(&output);
+    let output = run_fallow_in_root("architecture", dir.path(), BOUNDARY_FAIL_ARGS);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(
         json["boundary_violations"].as_array().map(Vec::len),
         Some(1),
@@ -159,8 +160,8 @@ fn warn_with_unrelated_override_project() -> tempfile::TempDir {
         root.join(".fallowrc.json"),
         r#"{
   "entry": ["src/main.ts"],
-  "rules": { "unused-exports": "warn" },
-  "overrides": [{ "files": ["src/other/**"], "rules": { "unused-files": "off" } }]
+  "rules": { "unused-export": "warn" },
+  "overrides": [{ "files": ["src/other/**"], "rules": { "unused-file": "off" } }]
 }"#,
     )
     .expect("write config");
@@ -178,14 +179,14 @@ fn warn_with_unrelated_override_project() -> tempfile::TempDir {
 }
 
 #[test]
-fn warn_rule_with_unrelated_override_exits_1_with_fail_on_issues() {
+fn warn_rule_with_unrelated_override_exits_1_with_fail_on_findings() {
     let dir = warn_with_unrelated_override_project();
     let output = run_fallow_in_root(
         "dead-code",
         dir.path(),
         &[
-            "--unused-exports",
-            "--fail-on-issues",
+            "--only-rules=unused-export",
+            "--fail-on-findings",
             "--no-cache",
             "--format",
             "json",
@@ -194,7 +195,7 @@ fn warn_rule_with_unrelated_override_exits_1_with_fail_on_issues() {
     );
     assert_eq!(
         output.code, 1,
-        "--fail-on-issues must promote a warn rule to error even when overrides exist; stdout: {}",
+        "--fail-on-findings must promote a warn rule to error even when overrides exist; stdout: {}",
         output.stdout
     );
 }
@@ -215,8 +216,8 @@ fn dependency_override_severity_project(base: &str, manifest: &str) -> tempfile:
         root.join(".fallowrc.json"),
         format!(
             r#"{{
-  "rules": {{ "unused-dependency-overrides": "{base}" }},
-  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-overrides": "{manifest}" }} }}]
+  "rules": {{ "unused-dependency-override": "{base}" }},
+  "overrides": [{{ "files": ["package.json"], "rules": {{ "unused-dependency-override": "{manifest}" }} }}]
 }}"#
         ),
     )
@@ -233,7 +234,7 @@ fn run_dependency_override_severity(base: &str, manifest: &str) -> (i32, serde_j
         &root,
         &["--no-cache", "--format", "json", "--quiet"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let overrides: Vec<&str> = json["unused_dependency_overrides"]
         .as_array()
         .expect("unused_dependency_overrides array")
@@ -295,7 +296,7 @@ fn empty_type_aware_candidate_set_starts_no_companion() {
             "--root",
             &root_arg,
             "--type-aware",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--format",
             "json",
             "--quiet",
@@ -309,7 +310,7 @@ fn empty_type_aware_candidate_set_starts_no_companion() {
         output.stdout, output.stderr
     );
     let json = parse_json(&output);
-    assert_eq!(json["total_issues"], 0);
+    assert_eq!(json["total_findings"], 0);
     assert_eq!(json["_meta"]["type_aware"]["elapsed_ms"], 0);
     assert_eq!(
         json["_meta"]["type_aware"]["identity"]["capabilities"],
@@ -358,8 +359,7 @@ fn configured_type_aware_accepts_gitlab_review_renderer() {
         &root_arg,
         "--config",
         &config_arg,
-        "--unused-exports",
-        "--unused-types",
+        "--only-rules=unused-export,unused-type",
         "--format",
         "review-gitlab",
         "--quiet",
@@ -625,14 +625,14 @@ fn type_aware_reconciliation_respects_per_path_rule_overrides() {
         "--root",
         &root_arg,
         "--type-aware",
-        "--private-type-leaks",
+        "--only-rules=private-type-leak",
         "--format",
         "json",
         "--quiet",
         "--no-cache",
     ]);
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let paths: Vec<&str> = json["private_type_leaks"]
         .as_array()
         .expect("private type leaks array")
@@ -665,7 +665,7 @@ fn required_type_aware_review_fails_closed_when_companion_is_missing() {
             "--type-aware",
             "--type-aware-require",
             "complete",
-            "--unused-exports",
+            "--only-rules=unused-export",
             "--format",
             "review-gitlab",
             "--quiet",
@@ -687,24 +687,19 @@ fn required_type_aware_review_fails_closed_when_companion_is_missing() {
 fn type_aware_class_method_impact_uses_exact_owner_identity() {
     let root = fixture_path("type-aware-class-method-impact");
     let root_arg = root.to_string_lossy();
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
+    let json = run_type_aware_json(
         "dead-code",
-        "--root",
-        &root_arg,
-        "--type-aware",
-        "--symbol-impact",
-        "src/repository.ts:UserRepository.save",
-        "--format",
-        "json",
-        "--quiet",
-    ]);
-
-    assert_eq!(
-        output.code, 0,
-        "stdout: {}\nstderr: {}",
-        output.stdout, output.stderr
+        &root,
+        &[
+            "--symbol-impact",
+            "src/repository.ts:UserRepository.save",
+            "--type-aware-require=complete",
+        ],
+        "exact method impact",
     );
-    let json = parse_json(&output);
+    assert_eq!(json["type_aware"]["enabled"], true);
+    let gate = &json["gate_outcomes"]["type-aware-require"];
+    assert_eq!(gate["status"], "pass");
     assert_eq!(json["target"]["owner"], serde_json::json!("UserRepository"));
     assert_eq!(json["target"]["local_name"], serde_json::json!("save"));
     let direct_consumers = json["direct_consumers"]
@@ -788,8 +783,7 @@ fn type_aware_preserves_reachable_aliases_and_reports_actual_unused_export() {
         "--root",
         &root_arg,
         "--type-aware",
-        "--unused-exports",
-        "--unused-types",
+        "--only-rules=unused-export,unused-type",
         "--format",
         "json",
         "--quiet",
@@ -800,7 +794,7 @@ fn type_aware_preserves_reachable_aliases_and_reports_actual_unused_export() {
         "stdout: {}\nstderr: {}",
         typed_output.stdout, typed_output.stderr
     );
-    let typed = parse_json(&typed_output);
+    let typed = crate::common::parse_analysis(&typed_output);
     let typed_exports = typed["unused_exports"].as_array().expect("unused exports");
     let typed_types = typed["unused_types"].as_array().expect("unused types");
 
@@ -893,7 +887,7 @@ fn type_aware_framework_contract_requires_package_provenance() {
         "dead-code",
         "--root",
         &root_arg,
-        "--unused-class-members",
+        "--only-rules=unused-class-member",
         "--type-aware",
         "--format",
         "json",
@@ -967,7 +961,7 @@ fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixe
                 "import { live } from './lib.ts';\nconsole.log(live);\n",
             ),
         ],
-        r#"{"unused-exports":"warn"}"#,
+        r#"{"unused-export":"warn"}"#,
     );
 
     let root_arg = root.to_string_lossy();
@@ -988,7 +982,7 @@ fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixe
         "documented export must pass --type-aware-require complete\nstdout: {}\nstderr: {}",
         check.stdout, check.stderr
     );
-    let json = parse_json(&check);
+    let json = crate::common::parse_analysis(&check);
     assert_eq!(
         json["_meta"]["type_aware"]["identity"]["completeness"],
         "complete"
@@ -1022,7 +1016,7 @@ fn type_aware_leading_comment_repro_passes_complete_gate_and_schedules_zero_fixe
         "stdout: {}\nstderr: {}",
         fix.stdout, fix.stderr
     );
-    let fix_json = parse_json(&fix);
+    let fix_json = crate::common::parse_analysis(&fix);
     let fixes = fix_json["fixes"].as_array().expect("fix preview");
     assert!(
         fixes.is_empty(),
@@ -1049,7 +1043,7 @@ fn run_type_aware_complete_check(root: &std::path::Path) -> serde_json::Value {
         "stdout: {}\nstderr: {}",
         check.stdout, check.stderr
     );
-    parse_json(&check)
+    crate::common::parse_analysis(&check)
 }
 
 fn run_type_aware_fix_preview(root: &std::path::Path) -> Vec<serde_json::Value> {
@@ -1103,7 +1097,7 @@ fn type_aware_leading_comment_blocks_documented_exports_and_methods() {
                 "import { live } from './lib.ts';\nimport { Worker } from './worker.ts';\nconsole.log(live, new Worker());\n",
             ),
         ],
-        r#"{"unused-exports":"warn","unused-class-members":"warn"}"#,
+        r#"{"unused-export":"warn","unused-class-member":"warn"}"#,
     );
 
     let json = run_type_aware_complete_check(root);
@@ -1199,7 +1193,7 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
                 "import * as lib from './lib.ts';\nconsole.log(lib.live);\n",
             ),
         ],
-        r#"{"unused-exports":"warn","unused-enum-members":"warn"}"#,
+        r#"{"unused-export":"warn","unused-enum-member":"warn"}"#,
     );
 
     let root_arg = root.to_string_lossy();
@@ -1220,7 +1214,7 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
         "stdout: {}\nstderr: {}",
         check.stdout, check.stderr
     );
-    let json = parse_json(&check);
+    let json = crate::common::parse_analysis(&check);
     let exports = json["unused_exports"].as_array().expect("unused exports");
     for blocked in ["docNs", "overloaded", "Flags"] {
         let item = exports
@@ -1250,7 +1244,7 @@ fn type_aware_leading_comment_blocks_namespace_overload_and_enum_fold() {
         "stdout: {}\nstderr: {}",
         preview.stdout, preview.stderr
     );
-    let fixes = parse_json(&preview)["fixes"]
+    let fixes = crate::common::parse_analysis(&preview)["fixes"]
         .as_array()
         .expect("fix preview")
         .clone();
@@ -1280,7 +1274,7 @@ fn run_type_aware_json(
         "{context}\nstdout: {}\nstderr: {}",
         output.stdout, output.stderr
     );
-    parse_json(&output)
+    crate::common::parse_analysis(&output)
 }
 
 #[test]
@@ -1303,7 +1297,7 @@ fn type_aware_production_scopes_test_dynamic_import_to_edit_blocker() {
                 "export async function loadFixture(mod: string): Promise<unknown> {\n  return import(mod);\n}\n",
             ),
         ],
-        r#"{"unused-exports":"warn","unused-files":"warn"}"#,
+        r#"{"unused-export":"warn","unused-file":"warn"}"#,
     );
 
     let prod_json = run_type_aware_json(
@@ -1387,7 +1381,7 @@ fn type_aware_production_retains_test_only_static_reference_under_scope_files() 
                 ),
             ),
         ],
-        r#"{"unused-exports":"warn","unused-files":"warn"}"#,
+        r#"{"unused-export":"warn","unused-file":"warn"}"#,
     );
 
     let prod_json = run_type_aware_json(
@@ -1463,19 +1457,19 @@ fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
         &[
             "--config",
             config_path.to_str().unwrap(),
-            "--duplicate-exports",
+            "--only-rules=duplicate-export",
             "--format",
             "json",
             "--quiet",
         ],
     );
     assert_eq!(
-        output.code, 1,
-        "duplicate export should be reported: stdout={}, stderr={}",
+        output.code, 0,
+        "duplicate export should warn: stdout={}, stderr={}",
         output.stdout, output.stderr
     );
 
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let actions = json["duplicate_exports"][0]["actions"].as_array().unwrap();
     assert_eq!(actions[0]["type"], "add-to-config");
     assert_eq!(actions[0]["auto_fixable"], true);
@@ -1485,7 +1479,12 @@ fn duplicate_export_add_to_config_is_auto_fixable_with_explicit_config() {
 fn combined_performance_includes_duplication_stage() {
     let output = run_fallow_combined(
         "duplicate-code",
-        &["--only", "dead-code,dupes", "--performance", "--quiet"],
+        &[
+            "--only-analyses",
+            "dead-code,duplication",
+            "--performance",
+            "--quiet",
+        ],
     );
     assert!(
         output.code == 0 || output.code == 1,
@@ -1685,8 +1684,8 @@ fn combined_performance_json_has_a_duplication_span() {
     let output = run_fallow_combined(
         "duplicate-code",
         &[
-            "--only",
-            "dead-code,dupes",
+            "--only-analyses",
+            "dead-code,duplication",
             "--performance",
             "--format",
             "json",
@@ -1745,7 +1744,7 @@ fn audit_performance_reports_no_process_clock() {
     );
 }
 
-/// Combined mode runs check and dupes via `rayon::join`. Verify the parallel
+/// Combined mode runs check and duplication via `rayon::join`. Verify the parallel
 /// scheduling does not leak nondeterminism into the rendered JSON: repeated
 /// runs against the same fixture must produce byte-identical output once the
 /// inherently nondeterministic wall-clock fields are stripped.
@@ -1757,8 +1756,8 @@ fn combined_parallel_output_is_deterministic() {
         let output = run_fallow_raw(&[
             "--root",
             project.path().to_str().expect("fixture path"),
-            "--only",
-            "dead-code,dupes",
+            "--only-analyses",
+            "dead-code,duplication",
             "--format",
             "json",
             "--quiet",
@@ -1821,7 +1820,7 @@ export const run = (): void => {};
     .expect("write entry module");
 
     let output = run_fallow_in_root(
-        "check",
+        "dead-code",
         root,
         &["--format", "sarif", "--quiet", "--no-cache"],
     );
@@ -1857,7 +1856,7 @@ export const run = (): void => {};
 #[test]
 fn check_gitlab_codequality_alias_is_array() {
     let output = run_fallow(
-        "check",
+        "dead-code",
         "basic-project",
         &["--format", "gitlab-codequality", "--quiet"],
     );
@@ -1876,7 +1875,7 @@ fn check_gitlab_codequality_alias_is_array() {
 #[test]
 fn check_json_error_format() {
     let output = run_fallow_raw(&[
-        "check",
+        "dead-code",
         "--root",
         "/nonexistent/path/xyz",
         "--format",
@@ -1897,19 +1896,16 @@ fn check_json_error_format() {
 }
 
 #[test]
-fn check_human_output_unused_files_only() {
-    let output = run_fallow("check", "basic-project", &["--unused-files", "--quiet"]);
+fn dead_code_human_output_for_individual_filters() {
     let root = fixture_path("basic-project");
-    let redacted = redact_all(&output.stdout, &root);
-    insta::assert_snapshot!("check_human_unused_files_only", redacted);
-}
-
-#[test]
-fn check_human_output_unused_exports_only() {
-    let output = run_fallow("check", "basic-project", &["--unused-exports", "--quiet"]);
-    let root = fixture_path("basic-project");
-    let redacted = redact_all(&output.stdout, &root);
-    insta::assert_snapshot!("check_human_unused_exports_only", redacted);
+    for (rule, name) in [
+        ("unused-file", "check_human_unused_files_only"),
+        ("unused-export", "check_human_unused_exports_only"),
+    ] {
+        let args = ["--only-rules", rule, "--quiet"];
+        let output = run_fallow("dead-code", "basic-project", &args);
+        insta::assert_snapshot!(name, redact_all(&output.stdout, &root));
+    }
 }
 
 fn combined_check_unused_export_names(json: &serde_json::Value) -> Vec<String> {
@@ -1935,7 +1931,7 @@ fn include_entry_exports_works_in_combined_mode() {
         "combined mode must accept --include-entry-exports; stderr: {}",
         output.stderr
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let names = combined_check_unused_export_names(&json);
     assert!(
         names.iter().any(|n| n == "meatdata"),
@@ -1949,7 +1945,7 @@ fn include_entry_exports_via_config_file_in_combined_mode() {
         "entry-export-validation-config",
         &["--format", "json", "--quiet"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let names = combined_check_unused_export_names(&json);
     assert!(
         names.iter().any(|n| n == "meatdata"),
@@ -1988,7 +1984,7 @@ fn ignore_findings_project(patterns: &str) -> tempfile::TempDir {
 #[test]
 fn ignore_findings_pattern_matching_nothing_prints_note() {
     let dir = ignore_findings_project(r#"["src/legacy/**", "src/legcy/**"]"#);
-    let output = run_fallow_in_root("dead-code", dir.path(), &["--unused-files"]);
+    let output = run_fallow_in_root("dead-code", dir.path(), &["--only-rules=unused-file"]);
 
     assert!(
         output
@@ -2027,7 +2023,7 @@ fn ignore_findings_pattern_matching_nothing_reaches_json_without_stderr_note() {
     let output = run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-files", "--format", "json"],
+        &["--only-rules=unused-file", "--format", "json"],
     );
 
     let json = parse_json(&output);
@@ -2155,17 +2151,17 @@ fn ignore_dependencies_glob_matching_nothing_has_parity_across_outputs() {
 fn ignore_dependencies_glob_is_not_reported_when_the_run_shows_no_dependency_findings() {
     let dir = ignore_dependencies_project(r#"["@acm/*"]"#);
 
-    for args in [&["--unused-files"][..], &["--file", "src/orphan.ts"][..]] {
+    for args in [["--only-rules", "unused-file"], ["--file", "src/orphan.ts"]] {
         let json = parse_json(&run_fallow_in_root(
             "dead-code",
             dir.path(),
-            &[args, &["--format", "json", "--quiet"]].concat(),
+            &[args.as_slice(), &["--format", "json", "--quiet"]].concat(),
         ));
         assert!(
             unmatched_config_patterns(&json).is_empty(),
             "{args:?} reports no dependency findings: {json}"
         );
-        let human = run_fallow_in_root("dead-code", dir.path(), args);
+        let human = run_fallow_in_root("dead-code", dir.path(), &args);
         assert!(
             !human.stderr.contains("ignoreDependencies"),
             "{args:?} prints no dependency note: {}",
@@ -2176,7 +2172,7 @@ fn ignore_dependencies_glob_is_not_reported_when_the_run_shows_no_dependency_fin
     let json = parse_json(&run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-deps", "--format", "json", "--quiet"],
+        &["--only-rules=unused-deps", "--format", "json", "--quiet"],
     ));
     assert_eq!(
         unmatched_config_patterns(&json),
@@ -2205,14 +2201,14 @@ fn ignore_dependencies_glob_is_reported_while_any_dependency_rule_is_on() {
 
     // The glob still controls unlisted, type-only and the other dependency
     // checks, so turning off one rule keeps the entry.
-    let one_off = run(r#"{"unused-dependencies": "off"}"#);
+    let one_off = run(r#"{"unused-dependency": "off"}"#);
     assert_eq!(unmatched_config_patterns(&one_off).len(), 1, "{one_off}");
 
     let all_off = run(
-        r#"{"unused-dependencies": "off", "unused-dev-dependencies": "off",
-            "unused-optional-dependencies": "off", "unlisted-dependencies": "off",
-            "type-only-dependencies": "off", "test-only-dependencies": "off",
-            "dev-dependencies-in-production": "off"}"#,
+        r#"{"unused-dependency": "off", "unused-dev-dependency": "off",
+            "unused-optional-dependency": "off", "unlisted-dependency": "off",
+            "type-only-dependency": "off", "test-only-dependency": "off",
+            "dev-dependency-in-production": "off"}"#,
     );
     assert!(unmatched_config_patterns(&all_off).is_empty(), "{all_off}");
 }
@@ -2227,7 +2223,7 @@ fn bun_lockb_only_override_skip_surfaces_in_json_and_human_output() {
         "issue-2358-bun-lockb-diagnostic",
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
         json["unused_dependency_overrides"]
             .as_array()
@@ -2284,7 +2280,7 @@ fn bun_resolutions_surface_as_unused_overrides_in_json_output() {
         "issue-2367-bun-resolutions",
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let findings = json["unused_dependency_overrides"]
         .as_array()
         .cloned()
@@ -2365,7 +2361,7 @@ fn trace_reports_the_type_lane_credit_of_a_value_only_export() {
     let root = dir.path();
     write_type_only_import_probe(root);
 
-    let verdict = parse_json(&run_fallow_in_root(
+    let verdict = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &["--format", "json", "--quiet", "--no-cache"],
@@ -2377,7 +2373,7 @@ fn trace_reports_the_type_lane_credit_of_a_value_only_export() {
         verdict["unused_exports"]
     );
 
-    let trace = parse_json(&run_fallow_in_root(
+    let trace = crate::common::parse_analysis(&run_fallow_in_root(
         "dead-code",
         root,
         &[
@@ -2424,21 +2420,15 @@ fn type_aware_trace_proves_typeof_read_through_type_only_import() {
     write_probe_tsconfig(root);
     let root_arg = root.to_string_lossy();
 
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
+    let trace = run_type_aware_json(
         "dead-code",
-        "--root",
-        &root_arg,
-        "--trace",
-        "src/impl.ts:helper",
-        "--type-aware",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-    ]);
-
-    let trace = parse_json(&output);
-    assert_eq!(trace["namespace"], "type", "stderr: {}", output.stderr);
+        root,
+        &["--trace", "src/impl.ts:helper"],
+        "type-only import trace",
+    );
+    assert_eq!(trace["type_aware"]["enabled"], true);
+    assert!(trace.get("gate_outcomes").is_none());
+    assert_eq!(trace["namespace"], "type");
     assert_eq!(trace["is_used"], true);
     assert_eq!(trace["direct_references"][0]["from_file"], "src/index.ts");
     assert_eq!(
@@ -2479,14 +2469,14 @@ fn filtered_type_aware_dead_code_keeps_unreachable_only_export_evidence() {
         &root_arg,
         "--type-aware",
         "--show-cascade",
-        "--unused-exports",
+        "--only-rules=unused-export",
         "--format",
         "json",
         "--quiet",
         "--no-cache",
     ]);
 
-    let report = parse_json(&output);
+    let report = crate::common::parse_analysis(&output);
     let helper = report["unused_exports"]
         .as_array()
         .expect("unused exports")
@@ -2501,28 +2491,39 @@ fn filtered_type_aware_dead_code_keeps_unreachable_only_export_evidence() {
 #[test]
 fn type_aware_trace_does_not_credit_an_unreachable_consumer() {
     let root = fixture_path("issue-2390-trace-consistency");
-    let root_arg = root.to_string_lossy();
-    let output = run_fallow_raw_with_type_aware_sidecar(&[
-        "dead-code",
-        "--root",
-        &root_arg,
-        "--trace",
-        "src/lonely.ts:helper",
-        "--type-aware",
-        "--format",
-        "json",
-        "--quiet",
-        "--no-cache",
-    ]);
-
-    let trace = parse_json(&output);
-    assert_eq!(trace["is_used"], false);
-    assert_eq!(
-        trace["semantic"]["assertion"],
-        "references-only-in-unreachable-files"
-    );
-    assert_eq!(trace["semantic"]["status"], "partial");
-    assert_eq!(trace["semantic"]["references"][0]["path"], "src/orphan.ts");
+    let root = root.to_string_lossy();
+    for (enforced, code) in [(true, 1), (false, 0)] {
+        let mut args = vec![
+            "dead-code",
+            "--root",
+            &root,
+            "--trace",
+            "src/lonely.ts:helper",
+            "--type-aware",
+            "--type-aware-require=complete",
+            "--format=json",
+            "--quiet",
+            "--no-cache",
+        ];
+        if !enforced {
+            args.push("--report-only");
+        }
+        let output = run_fallow_raw_with_type_aware_sidecar(&args);
+        assert_eq!(output.code, code, "stderr: {}", output.stderr);
+        let trace = parse_json(&output);
+        assert_eq!(trace["exit_code"], code);
+        assert_eq!(trace["type_aware"]["enabled"], true);
+        let gate = &trace["gate_outcomes"]["type-aware-require"];
+        assert_eq!(gate["status"], "fail");
+        assert_eq!(gate["enforced"], enforced);
+        assert_eq!(trace["is_used"], false);
+        assert_eq!(
+            trace["semantic"]["assertion"],
+            "references-only-in-unreachable-files"
+        );
+        assert_eq!(trace["semantic"]["status"], "partial");
+        assert_eq!(trace["semantic"]["references"][0]["path"], "src/orphan.ts");
+    }
 }
 
 /// Kinds only a combined run can carry, because the standalone `dead-code`
@@ -2615,7 +2616,7 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
         "issue-2358-bun-lockb-diagnostic",
         &["--format", "json", "--quiet", "--no-cache"],
     );
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let skips = combined_root_diagnostics_of_kind(&json, "bun-lockb-override-resolution-skipped");
     assert_eq!(
         skips.len(),
@@ -2634,7 +2635,7 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
         "--quiet",
         "--no-cache",
     ]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     let malformed = combined_root_diagnostics_of_kind(&json, "malformed-pnpm-workspace-yaml");
     assert_eq!(
         malformed.len(),
@@ -2644,31 +2645,31 @@ fn combined_json_root_carries_analysis_stage_workspace_diagnostics() {
     );
     assert_eq!(malformed[0]["path"], "pnpm-workspace.yaml");
     assert!(
-        json["check"].is_object() && json["dupes"].is_object() && json["health"].is_object(),
+        json["check"].is_object() && json["duplication"].is_object() && json["health"].is_object(),
         "all three sections ran, so the absence checks below are not vacuous: {json}"
     );
     assert!(
         json["check"].get("workspace_diagnostics").is_none()
-            && json["dupes"].get("workspace_diagnostics").is_none()
+            && json["duplication"].get("workspace_diagnostics").is_none()
             && json["health"].get("workspace_diagnostics").is_none(),
         "the root is the only carrier; no section repeats the array: {json}"
     );
 }
 
 /// Issue #2366: the carrier is unconditional, so a combined run that drops the
-/// `check` section still reports what its analyses recorded. `--skip check`
-/// and `--only health` both still run a dead-code analyze pass, which is what
+/// `check` section still reports what its analyses recorded. `--skip-analyses dead-code,architecture`
+/// and `--only-analyses health` both still run a dead-code analyze pass, which is what
 /// records the analysis-stage kinds and warns on stderr.
 #[test]
 fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     for section_flags in [
-        ["--skip", "check"].as_slice(),
-        ["--only", "health"].as_slice(),
+        ["--skip-analyses", "dead-code,architecture"].as_slice(),
+        ["--only-analyses", "health"].as_slice(),
     ] {
         let mut args = vec!["--format", "json", "--quiet", "--no-cache"];
         args.extend_from_slice(section_flags);
         let output = run_fallow_combined("issue-2358-bun-lockb-diagnostic", &args);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         assert!(
             json.get("check").is_none(),
             "{section_flags:?} drops the check section: {json}"
@@ -2685,17 +2686,17 @@ fn combined_json_carries_workspace_diagnostics_without_a_check_section() {
     }
 }
 
-/// Issue #2366: `--only dupes` runs no dead-code analyze pass, so it records no
+/// Issue #2366: `--only-analyses duplication` runs no dead-code analyze pass, so it records no
 /// analysis-stage kind, but the workspace-discovery diagnostics config load
 /// records still reach the combined root.
 #[test]
-fn combined_json_only_dupes_carries_workspace_discovery_diagnostics() {
+fn combined_json_only_duplication_carries_workspace_discovery_diagnostics() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::create_dir_all(dir.path().join("packages/no-manifest/src")).expect("create packages");
     std::fs::create_dir_all(dir.path().join("src")).expect("create src");
     std::fs::write(
         dir.path().join("package.json"),
-        r#"{"name":"issue-2366-only-dupes","private":true,"main":"src/index.ts","workspaces":["packages/*"]}"#,
+        r#"{"name":"issue-2366-only-duplication","private":true,"main":"src/index.ts","workspaces":["packages/*"]}"#,
     )
     .expect("write package.json");
     std::fs::write(dir.path().join("src/index.ts"), "export const value = 1;\n")
@@ -2713,19 +2714,21 @@ fn combined_json_only_dupes_carries_workspace_discovery_diagnostics() {
         "json",
         "--quiet",
         "--no-cache",
-        "--only",
-        "dupes",
+        "--only-analyses",
+        "duplication",
     ]);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert!(
-        json["dupes"].is_object() && json.get("check").is_none() && json.get("health").is_none(),
-        "only the dupes section ran: {json}"
+        json["duplication"].is_object()
+            && json.get("check").is_none()
+            && json.get("health").is_none(),
+        "only the duplication section ran: {json}"
     );
     let unmatched = combined_root_diagnostics_of_kind(&json, "glob-matched-no-package-json");
     assert_eq!(
         unmatched.len(),
         1,
-        "the workspace glob diagnostic reaches a dupes-only combined run: {}",
+        "the workspace glob diagnostic reaches a duplication-only combined run: {}",
         json["workspace_diagnostics"]
     );
     assert_eq!(unmatched[0]["path"], "packages/no-manifest");
@@ -2764,7 +2767,11 @@ fn one_glob_declared_in_two_manifests_reports_one_diagnostic() {
     std::fs::write(root.join("pkgs/aaa/readme.txt"), "no package.json here\n")
         .expect("write filler");
 
-    for args in [["dead-code"].as_slice(), ["list"].as_slice(), [].as_slice()] {
+    for args in [
+        ["dead-code"].as_slice(),
+        ["project", "info"].as_slice(),
+        [].as_slice(),
+    ] {
         let mut argv = args.to_vec();
         argv.extend_from_slice(&[
             "--root",
@@ -2983,7 +2990,7 @@ fn unconfigured_check_diagnostics_stay_out_of_stderr_but_reach_json() {
 #[test]
 fn combined_json_root_workspace_diagnostics_are_byte_identical_across_repeat_runs() {
     let dir = split_production_two_large_files_project(
-        r#"{"production":{"deadCode":true,"health":false,"dupes":false}}"#,
+        r#"{"production":{"deadCode":true,"health":false,"duplication":false}}"#,
     );
     let root = dir.path().to_str().expect("temp path is UTF-8");
     let mut observed: Vec<serde_json::Value> = Vec::new();
@@ -3059,13 +3066,13 @@ fn combined_json_root_workspace_diagnostics_are_byte_identical_across_repeat_run
 /// built from different inputs (the CLI folds each analysis's captured list
 /// plus a final registry read, the programmatic route folds the typed
 /// sections' own lists), so pin that a non-production dead-code pass under a
-/// production health/dupes split reaches the standalone envelope and the
+/// production health/duplication split reaches the standalone envelope and the
 /// combined root alike. Without the union the combined root is empty here
 /// while `dead-code --format json` on the same project reports the entry.
 #[test]
 fn combined_json_root_matches_standalone_dead_code_under_a_production_split() {
     let dir = split_production_large_test_file_project(
-        r#"{"production":{"deadCode":false,"health":true,"dupes":true}}"#,
+        r#"{"production":{"deadCode":false,"health":true,"duplication":true}}"#,
     );
     let root = dir.path().to_str().expect("temp path is UTF-8");
     let standalone = parse_json(&run_fallow_raw(&[
@@ -3104,7 +3111,7 @@ fn combined_json_root_matches_standalone_dead_code_under_a_production_split() {
 
 /// Issue #2366: with `--production-dead-code --production-health` the only
 /// analysis that walks the full file set is duplication, so the oversized test
-/// file is recorded by the dupes walk alone and neither the dead-code nor the
+/// file is recorded by the duplication walk alone and neither the dead-code nor the
 /// health section's own list carries it. The combined root must still report
 /// it, from the duplication section's own captured list.
 ///
@@ -3112,11 +3119,11 @@ fn combined_json_root_matches_standalone_dead_code_under_a_production_split() {
 /// under `rayon::join`, so a registry read would answer "whichever walk wrote
 /// last" and the assertion below would hold only on some runs.
 #[test]
-fn combined_json_root_carries_a_diagnostic_only_the_dupes_walk_recorded() {
+fn combined_json_root_carries_a_diagnostic_only_the_duplication_walk_recorded() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("package.json"),
-        r#"{"name":"issue-2366-dupes-only-carrier","private":true,"main":"src/index.ts"}"#,
+        r#"{"name":"issue-2366-duplication-only-carrier","private":true,"main":"src/index.ts"}"#,
     )
     .expect("write package.json");
     std::fs::create_dir_all(dir.path().join("src")).expect("create src");
@@ -3140,18 +3147,21 @@ fn combined_json_root_carries_a_diagnostic_only_the_dupes_walk_recorded() {
         "--quiet",
         "--no-cache",
     ]));
-    assert!(json["dupes"].is_object(), "the dupes section ran: {json}");
+    assert!(
+        json["duplication"].is_object(),
+        "the duplication section ran: {json}"
+    );
     let skipped = combined_root_diagnostics_of_kind(&json, "skipped-large-file");
     assert_eq!(
         skipped.len(),
         1,
-        "the combined root reports what only the dupes walk saw: {}",
+        "the combined root reports what only the duplication walk saw: {}",
         json["workspace_diagnostics"]
     );
     assert_eq!(skipped[0]["path"], "src/huge.test.ts");
 }
 
-/// Issues #2366 and #2396: every standalone analysis envelope carries the
+/// Findings #2366 and #2396: every standalone analysis envelope carries the
 /// workspace-discovery list captured by its own run, matching both the
 /// workspace listing and the combined root.
 fn undeclared_workspace_fixture() -> tempfile::TempDir {
@@ -3200,8 +3210,8 @@ fn analysis_envelopes_agree_with_the_workspace_listing_on_undeclared_workspaces(
     let root = dir.path().to_str().expect("temp path is UTF-8");
 
     let listing = parse_json(&run_fallow_raw(&[
-        "list",
-        "--workspaces",
+        "project",
+        "workspaces",
         "--root",
         root,
         "--format",
@@ -3226,7 +3236,7 @@ fn analysis_envelopes_agree_with_the_workspace_listing_on_undeclared_workspaces(
         "the combined root reports what the workspace listing reports",
     );
 
-    for command in ["dead-code", "check", "health", "dupes"] {
+    for command in ["dead-code", "health", "duplication"] {
         let output = parse_json(&run_fallow_raw(&[
             command,
             "--root",
@@ -3387,7 +3397,7 @@ fn rotted_baseline_project(saved: u64, remaining: u64) -> tempfile::TempDir {
             .to_str()
             .expect("temp path is UTF-8"),
     ]);
-    let saved_entries = parse_json(&save)["total_issues"].as_u64().unwrap_or(0);
+    let saved_entries = parse_json(&save)["total_findings"].as_u64().unwrap_or(0);
     assert_eq!(
         saved_entries, saved,
         "the saved baseline must hold exactly {saved} entries: {}",
@@ -3418,7 +3428,7 @@ fn partially_stale_dead_code_baseline_warns_on_human_output() {
     let output = run_with_baseline(project.path(), &[]);
     assert!(
         output.stderr.contains(
-            "Warning: baseline is partially stale: 2 of 4 entries matched no current issue"
+            "Warning: baseline is partially stale: 2 of 4 entries matched no current finding"
         ),
         "a half-rotten baseline must say so on stderr: {}",
         output.stderr
@@ -3464,7 +3474,7 @@ fn cleaned_project_does_not_warn_about_a_fully_stale_baseline() {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("matched 0 current issues"),
+        !output.stderr.contains("matched 0 current findings"),
         "a run with no findings cannot tell rot from success: {}",
         output.stderr
     );
@@ -3498,7 +3508,7 @@ fn zero_overlap_still_warns_when_the_run_has_findings() {
     assert!(
         output
             .stderr
-            .contains("Warning: baseline has 4 entries but matched 0 current issues"),
+            .contains("Warning: baseline has 4 entries but matched 0 current findings"),
         "the zero-overlap wording is unchanged: {}",
         output.stderr
     );
@@ -3547,7 +3557,7 @@ fn fail_on_stale_baseline_exits_one_on_a_cleaned_project() {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("matched 0 current issues"),
+        !output.stderr.contains("matched 0 current findings"),
         "the advisory warning stays silent on a cleaned project: {}",
         output.stderr
     );
@@ -3578,36 +3588,25 @@ fn fail_on_stale_baseline_says_why_it_stood_down_on_a_scoped_run() {
         output.stderr
     );
     assert_eq!(
-        output.code, 0,
-        "the gate must stay usable in changed-file CI jobs: {}",
+        output.code, 2,
+        "a required comparison cannot pass on a partial run: {}",
         output.stderr
     );
 }
 
-/// Production mode narrows through the config rather than a scope flag, and
-/// reaches the same guard and the same note.
 #[test]
-fn fail_on_stale_baseline_says_why_it_stood_down_in_production_mode() {
+fn the_stale_gate_rejects_incompatible_production_settings() {
     let project = rotted_baseline_project(4, 2);
     let output = run_with_baseline(
         project.path(),
         &["--production", "--quiet", "--fail-on-stale-baseline"],
     );
+    assert_eq!(output.code, 2, "{}", output.stderr);
     assert!(
         output
             .stderr
-            .contains("--fail-on-stale-baseline did not run"),
-        "the note survives --quiet, like the gate line: {}",
-        output.stderr
-    );
-    assert!(
-        !output.stderr.contains("Baseline gate failed"),
-        "production mode drops files, so the comparison is partial: {}",
-        output.stderr
-    );
-    assert_eq!(
-        output.code, 0,
-        "a stood-down gate does not fail the run: {}",
+            .contains("incompatible baseline settings (production)"),
+        "{}",
         output.stderr
     );
 }
@@ -3645,7 +3644,7 @@ fn fail_on_stale_baseline_leaves_json_output_unchanged() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the report but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     // 3.26.0 promised the flag changed nothing but the exit code and one stderr
     // line, because no envelope carried a gate verdict then. `gate_outcomes`
@@ -3715,10 +3714,7 @@ fn fail_on_stale_baseline_still_prints_behind_the_regression_gate() {
     assert_eq!(output.code, 1, "the run fails: {}", output.stderr);
 }
 
-/// Run the bare combined command against a prepared fixture. The bare run is
-/// the shape a repository gets from `fallow` with no subcommand, and its
-/// machine renderers without `--fail-on-issues` collapse the findings gates to
-/// exit 0, so the opt-in gate needs its own coverage there.
+/// Run the bare combined command against a prepared fixture.
 fn run_bare_with_baseline(root: &std::path::Path, extra: &[&str]) -> crate::common::CommandOutput {
     let baseline = root.join("baseline.json");
     let mut args = vec![
@@ -3760,11 +3756,11 @@ fn fail_on_stale_baseline_gates_the_bare_run_in_json() {
     assert_eq!(
         canonical_report_without_gate_outcomes(&without),
         canonical_report_without_gate_outcomes(&with),
-        "the gate moves nothing in the combined envelope but its own armed-ness"
+        "the gate must preserve the analysis results"
     );
     assert_eq!(
-        parse_json(&without)["check"]["baseline_staleness"],
-        parse_json(&with)["check"]["baseline_staleness"],
+        parse_json(&without)["baseline_staleness"]["dead_code"],
+        parse_json(&with)["baseline_staleness"]["dead_code"],
         "the staleness object stays flag-independent"
     );
 }
@@ -3784,7 +3780,7 @@ fn scoped_run_does_not_warn_about_baseline_staleness() {
         output.stderr
     );
     assert!(
-        !output.stderr.contains("matched 0 current issues"),
+        !output.stderr.contains("matched 0 current findings"),
         "re-saving from a narrowed run would gut the baseline, so do not advise it: {}",
         output.stderr
     );
@@ -3854,7 +3850,7 @@ fn explain_skipped_names_the_built_in_pattern_that_excluded_source_files() {
 
 /// Issue #2638, the headline case: the whole source tree sat under a matched
 /// directory, so the run analyzed nothing. That run says why on stderr without
-/// any flag, because a green "No issues found" is the misleading answer.
+/// any flag, because a green "No findings found" is the misleading answer.
 #[test]
 fn a_run_whose_whole_source_tree_was_excluded_says_so_by_default() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -3926,7 +3922,8 @@ fn the_anchor_a_nested_match_reports_is_the_directory_that_recovers_the_files() 
 
     let anchor = dir.path().join("build/tools/build");
     let listed = parse_json(&run_fallow_raw(&[
-        "list",
+        "project",
+        "info",
         "--files",
         "--root",
         anchor.to_str().expect("temp path is UTF-8"),
@@ -4095,7 +4092,7 @@ fn ci_report_formats_say_nothing_about_built_in_ignore_exclusions() {
 fn a_built_in_ignore_exclusion_raises_no_reachability_caveat() {
     let dir = default_ignore_exclusion_project();
     let root = dir.path().to_str().expect("temp path is UTF-8");
-    let json = parse_json(&run_fallow_raw(&[
+    let json = crate::common::parse_analysis(&run_fallow_raw(&[
         "dead-code",
         "--root",
         root,
@@ -4171,7 +4168,7 @@ fn a_cleaned_project_reports_a_silent_advisory_and_a_tripped_gate() {
     let project = rotted_baseline_project(4, 0);
     let output = run_with_baseline(project.path(), &["--format", "json", "--quiet"]);
     let envelope = parse_json(&output);
-    assert_eq!(envelope["total_issues"], 0);
+    assert_eq!(envelope["total_findings"], 0);
     let staleness = &envelope["baseline_staleness"];
     assert_eq!(staleness["current_findings"], 0);
     assert_eq!(staleness["stale"], false);
@@ -4750,7 +4747,7 @@ fn an_ignore_dependencies_entry_that_a_production_run_needs_is_not_redundant() {
             ],
         ),
         (
-            r#""test-only-dependencies":"off""#,
+            r#""test-only-dependency":"off""#,
             vec![
                 "value-dep",
                 "tool-dep",
@@ -4762,7 +4759,7 @@ fn an_ignore_dependencies_entry_that_a_production_run_needs_is_not_redundant() {
             ],
         ),
         (
-            r#""type-only-dependencies":"off""#,
+            r#""type-only-dependency":"off""#,
             vec![
                 "value-dep",
                 "type-dep",
@@ -4801,7 +4798,7 @@ fn an_ignore_dependencies_entry_that_a_production_run_needs_is_not_redundant() {
 #[test]
 fn an_ignore_dependencies_entry_stays_redundant_when_no_production_rule_can_report_it() {
     let dir = production_only_dependency_project(
-        r#""unused-dependencies":"off","type-only-dependencies":"off""#,
+        r#""unused-dependency":"off","type-only-dependency":"off""#,
     );
     let json = parse_json(&run_fallow_in_root(
         "dead-code",
@@ -4884,7 +4881,7 @@ fn redundant_ignore_dependencies_follow_the_dependency_report_gate() {
     let json = parse_json(&run_fallow_in_root(
         "dead-code",
         dir.path(),
-        &["--unused-files", "--format", "json", "--quiet"],
+        &["--only-rules=unused-file", "--format", "json", "--quiet"],
     ));
     let kinds: Vec<String> = redundant_config_entries(&json)
         .into_iter()
@@ -4971,7 +4968,7 @@ fn stale_suppression_project(stale_rule: &str) -> tempfile::TempDir {
     .expect("write lib");
     std::fs::write(
         root.join(".fallowrc.json"),
-        format!(r#"{{"rules":{{"stale-suppressions":"{stale_rule}"}}}}"#),
+        format!(r#"{{"rules":{{"stale-suppression":"{stale_rule}"}}}}"#),
     )
     .expect("write config");
     dir
@@ -4982,7 +4979,7 @@ fn suppression_footer_omits_the_stale_count_when_the_rule_is_off() {
     let dir = stale_suppression_project("off");
     let output = run_fallow_in_root("dead-code", dir.path(), &[]);
     assert!(
-        output.stderr.contains("1 issue \u{b7} 1 suppressed\n"),
+        output.stderr.contains("1 finding \u{b7} 1 suppressed\n"),
         "the footer must end after the suppressed count: {}",
         output.stderr
     );
@@ -5000,7 +4997,7 @@ fn suppression_footer_keeps_the_stale_count_when_one_is_reported() {
     assert!(
         output
             .stderr
-            .contains("2 issues \u{b7} 1 suppressed \u{b7} 1 stale suppression\n"),
+            .contains("2 findings \u{b7} 1 suppressed \u{b7} 1 stale suppression\n"),
         "the footer must keep the reported count: {}",
         output.stderr
     );
@@ -5012,7 +5009,7 @@ pub fn unmatched_ignore_list_entries(json: &serde_json::Value) -> Vec<(String, S
     const KINDS: [&str; 4] = [
         "ignore-exports-file-unmatched",
         "ignore-exports-name-unmatched",
-        "duplicates-ignore-unmatched",
+        "duplication-ignore-unmatched",
         "health-ignore-unmatched",
     ];
     json["workspace_diagnostics"]
@@ -5073,7 +5070,7 @@ pub fn stale_ignore_list_project() -> tempfile::TempDir {
                 { "file": "src/barrel.ts", "exports": ["anything"] },
                 { "file": "src/re.ts", "exports": ["alias", "default"] }
             ],
-            "duplicates": { "ignore": ["src/gen/**", "src/never/**"] },
+            "duplication": { "ignore": ["src/gen/**", "src/never/**"] },
             "health": { "ignore": ["src/gen/**", "docs/**", "src/nothing/**"] }
         }"#,
     )
@@ -5102,7 +5099,7 @@ fn stale_ignore_list_entries_are_reported_and_matching_entries_are_not() {
                 "gone in src/a.ts".to_owned()
             ),
             (
-                "duplicates-ignore-unmatched".to_owned(),
+                "duplication-ignore-unmatched".to_owned(),
                 "src/never/**".to_owned()
             ),
             (
@@ -5120,7 +5117,7 @@ fn stale_ignore_list_entries_are_reported_and_matching_entries_are_not() {
     for note in [
         "Note: ignoreExports file glob matched no file this run: src/missing.ts",
         "Note: ignoreExports name is not an export of its files this run: gone in src/a.ts",
-        "Note: duplicates.ignore glob matched no file this run: src/never/**",
+        "Note: duplication.ignore glob matched no file this run: src/never/**",
         "Note: health.ignore glob matched no file this run: src/nothing/**",
     ] {
         assert!(human.stderr.contains(note), "{note}\n{}", human.stderr);

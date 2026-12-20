@@ -4,6 +4,21 @@ use std::time::Duration;
 
 use crate::report::colorize::Colorize;
 
+pub(super) fn has_findings(report: &fallow_output::HealthReport) -> bool {
+    !report.findings.is_empty()
+        || !report.threshold_findings.is_empty()
+        || !report.styling_findings.is_empty()
+        || report.coverage_gaps.as_ref().is_some_and(|gaps| {
+            gaps.summary.untested_files > 0
+                || gaps.summary.untested_exports > 0
+                || !gaps.mocked_seams.is_empty()
+        })
+        || report
+            .runtime_coverage
+            .as_ref()
+            .is_some_and(|coverage| !coverage.findings.is_empty())
+}
+
 /// The final status line of a health run. A run with no finding and no
 /// failing gate shows the success mark. Otherwise the mark follows the gate
 /// result, see [`super::findings_status_line`].
@@ -16,6 +31,13 @@ pub(super) fn print_health_final_status(
     let s = &report.summary;
     let mut parts = vec![above_threshold_part(s)];
     parts.push(format!("{} analyzed", s.functions_analyzed));
+    let invalid = report.threshold_findings.len();
+    if invalid > 0 {
+        parts.push(format!(
+            "{invalid} invalid threshold override{}",
+            if invalid == 1 { "" } else { "s" }
+        ));
+    }
     let styling = report.styling_findings.len();
     if styling > 0 {
         parts.push(format!(
@@ -88,6 +110,21 @@ pub(super) fn functions_above_after_baseline(
         })
 }
 
+/// Whether a `--type-coupling` run has no failing gate or other section and
+/// can print the short green type-coupling status line.
+pub(super) const fn is_clean_type_coupling_only(
+    report: &fallow_output::HealthReport,
+    has_type_coupling: bool,
+    has_findings: bool,
+    run_fails: bool,
+) -> bool {
+    has_type_coupling
+        && !has_findings
+        && !run_fails
+        && report.coverage_gaps.is_none()
+        && report.runtime_coverage.is_none()
+}
+
 /// Whether the report has no section to render, so the human output prints
 /// the empty state.
 ///
@@ -105,7 +142,7 @@ pub(super) fn has_nothing_to_render(report: &fallow_output::HealthReport) -> boo
         && report.coverage_intelligence.is_none()
         && report.threshold_overrides.is_empty()
         && report.inline_threshold_overrides.is_empty()
-        && report.inline_threshold_override_problems.is_empty()
+        && report.threshold_findings.is_empty()
         && report.css_analytics.is_none()
         && report.shallow_directories.is_none()
         && report.crap_unmatched.as_ref().is_none_or(Vec::is_empty)

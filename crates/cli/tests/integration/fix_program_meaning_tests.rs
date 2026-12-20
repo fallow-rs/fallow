@@ -6,7 +6,7 @@
 
 //! `fallow fix` must keep the meaning of the code that it keeps.
 //!
-//! The drift guard runs `fix --yes` on a copy of each fixture with a planned
+//! The drift guard runs `fix --plan` on a copy of each fixture with a planned
 //! source fix, undoes the changes outside the source files, and analyzes the
 //! result again. Each fixer is covered when it
 //! has one fixture. The guard asserts that each edited file still parses,
@@ -30,7 +30,7 @@ use oxc_span::SourceType;
 use rayon::prelude::*;
 
 use crate::common::{
-    CommandOutput, copy_fixture_tree, fixture_path, parse_json, run_fallow_in_root,
+    CommandOutput, copy_fixture_tree, fixture_path, parse_analysis, run_fallow_in_root,
     run_fallow_raw_with_type_aware_sidecar,
 };
 
@@ -345,7 +345,10 @@ fn finding_remains(report: &serde_json::Value, fix: &serde_json::Value) -> bool 
             .is_some_and(|items| items.iter().any(|item| same(item, keys)))
     };
     match fix["type"].as_str() {
-        Some("remove_export") => any("unused_exports", &[("export_name", "name")]),
+        Some("remove_export") => {
+            any("unused_exports", &[("export_name", "name")])
+                || any("unused_types", &[("export_name", "name")])
+        }
         Some("remove_enum_member") => any(
             "unused_enum_members",
             &[("parent_name", "parent"), ("member_name", "name")],
@@ -359,7 +362,7 @@ fn finding_remains(report: &serde_json::Value, fix: &serde_json::Value) -> bool 
 }
 
 fn dead_code(root: &Path, type_aware: bool) -> serde_json::Value {
-    parse_json(&run(
+    parse_analysis(&run(
         root,
         type_aware,
         "dead-code",
@@ -462,7 +465,7 @@ fn run(root: &Path, type_aware: bool, subcommand: &str, args: &[&str]) -> Comman
     run_fallow_raw_with_type_aware_sidecar(&full)
 }
 
-/// The problems that `fix --yes` gives on a copy of the fixture at `source`.
+/// The problems that `fix --plan` gives on a copy of the fixture at `source`.
 /// `None` when the fixture has no planned source fix. Also gives the type of
 /// each applied fix entry.
 fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
@@ -499,17 +502,16 @@ fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
     let files_before = script_files(root);
     let others_before = other_files(root);
     let report_before = dead_code(root, type_aware);
-    let applied = run(
-        root,
-        type_aware,
-        "fix",
-        &["--yes", "--format", "json", "--quiet"],
-    );
+    let mut args = vec!["--format", "json", "--quiet"];
+    if type_aware {
+        args.push("--type-aware");
+    }
+    let applied = crate::common::apply_fix_plan(root, &args);
     restore_other_files(root, &others_before);
     let Ok(applied) = serde_json::from_str::<serde_json::Value>(&applied.stdout) else {
         return Some((
             vec![format!(
-                "{name}: `fix --yes` gave no JSON: {}",
+                "{name}: `fix --plan` gave no JSON: {}",
                 applied.stderr
             )],
             Vec::new(),
@@ -591,8 +593,8 @@ fn write_files(root: &Path, files: &[(&str, &str)]) {
     }
 }
 
-fn fix_yes(root: &Path) {
-    let output = run_fallow_in_root("fix", root, &["--yes", "--format", "json", "--quiet"]);
+fn apply_plan(root: &Path) {
+    let output = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert!(output.code == 0 || output.code == 1, "{}", output.stderr);
 }
 
@@ -614,7 +616,7 @@ fn issue_4963_fix_keeps_the_value_of_each_kept_enum_member() {
             ),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let path = Path::new("level.ts");
     let before = enum_values(path, level).unwrap();
     let after_text = std::fs::read_to_string(dir.path().join("src/level.ts")).unwrap();
@@ -644,7 +646,7 @@ fn issue_4833_fix_never_leaves_the_import_of_a_removed_export_list_name() {
             ("src/used.ts", "export function used() {}\n"),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let barrel = std::fs::read_to_string(dir.path().join("src/barrel.ts")).unwrap();
     let imports_a = barrel.contains("import { a }");
     let exports_a = barrel.contains("export { a");
@@ -668,7 +670,7 @@ fn issue_4659_fix_keeps_the_export_of_a_destructured_name_in_use() {
             ),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let store = std::fs::read_to_string(dir.path().join("src/store.ts")).unwrap();
     assert!(store.contains("export const { a, b }"), "{store}");
 }
@@ -690,7 +692,7 @@ fn fix_strips_only_export_when_unused_enum_has_side_effecting_initializer() {
             ),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let startup = std::fs::read_to_string(dir.path().join("src/startup.ts")).unwrap();
     assert!(!startup.contains("export enum StartupMarker"), "{startup}");
     assert!(startup.contains("enum StartupMarker"), "{startup}");
@@ -717,7 +719,7 @@ fn fix_keeps_unused_enum_member_with_side_effecting_initializer() {
             ),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let registry = std::fs::read_to_string(dir.path().join("src/registry.ts")).unwrap();
     assert!(!registry.contains("UnusedPure"), "{registry}");
     assert!(
@@ -740,7 +742,7 @@ fn fix_removes_unused_enum_with_pure_constant_expressions() {
             ("src/index.ts", "import { boot } from './flags';\nboot();\n"),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let flags = std::fs::read_to_string(dir.path().join("src/flags.ts")).unwrap();
     assert!(!flags.contains("Flags"), "{flags}");
 
@@ -756,7 +758,7 @@ fn fix_removes_unused_enum_with_pure_constant_expressions() {
             ("src/index.ts", "import { boot } from './flags';\nboot();\n"),
         ],
     );
-    fix_yes(split_dir.path());
+    apply_plan(split_dir.path());
     let split_flags = std::fs::read_to_string(split_dir.path().join("src/flags.ts")).unwrap();
     assert!(!split_flags.contains("Flags"), "{split_flags}");
 }
@@ -778,7 +780,7 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
             ),
         ],
     );
-    fix_yes(shadowed_dir.path());
+    apply_plan(shadowed_dir.path());
     let shadowed = std::fs::read_to_string(shadowed_dir.path().join("src/shadowed.ts")).unwrap();
     assert!(shadowed.contains("enum StartupMarker"), "{shadowed}");
     assert!(
@@ -801,12 +803,9 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
             ),
         ],
     );
-    let output = run_fallow_in_root(
-        "fix",
-        same_line_dir.path(),
-        &["--yes", "--format", "json", "--quiet"],
-    );
-    let report = parse_json(&output);
+    let output =
+        crate::common::apply_fix_plan(same_line_dir.path(), &["--format", "json", "--quiet"]);
+    let report = parse_analysis(&output);
     let one = std::fs::read_to_string(same_line_dir.path().join("src/one.ts")).unwrap();
     assert!(one.contains("Used = 1"), "{one}");
     assert!(!one.contains("Plain"), "{one}");
@@ -840,7 +839,7 @@ fn fix_handles_shadowed_globals_and_same_line_mixed_enum_members() {
             ("src/index.ts", "import { boot } from './split';\nboot();\n"),
         ],
     );
-    fix_yes(split_impure_dir.path());
+    apply_plan(split_impure_dir.path());
     let split_impure =
         std::fs::read_to_string(split_impure_dir.path().join("src/split.ts")).unwrap();
     assert!(
@@ -874,7 +873,7 @@ fn fix_keeps_pure_enum_members_referenced_by_kept_initializers() {
             ),
         ],
     );
-    fix_yes(dep_dir.path());
+    apply_plan(dep_dir.path());
     let registry = std::fs::read_to_string(dep_dir.path().join("src/registry.ts")).unwrap();
     assert!(registry.contains("Seed = 2"), "{registry}");
     assert!(!registry.contains("Unused"), "{registry}");
@@ -897,7 +896,7 @@ fn fix_keeps_pure_enum_members_referenced_by_kept_initializers() {
             ),
         ],
     );
-    fix_yes(comment_dir.path());
+    apply_plan(comment_dir.path());
     let commented = std::fs::read_to_string(comment_dir.path().join("src/comment.ts")).unwrap();
     assert!(!commented.contains("export/* keep */enum"), "{commented}");
     assert!(
@@ -922,7 +921,7 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
             ("src/consumer.ts", "export {};\n"),
         ],
     );
-    fix_yes(dir.path());
+    apply_plan(dir.path());
     let barrel = std::fs::read_to_string(dir.path().join("src/barrel.ts")).unwrap();
     assert!(!barrel.contains("unused"), "{barrel}");
     assert!(barrel.starts_with("import './setup';"), "{barrel}");
@@ -950,7 +949,7 @@ fn fix_keeps_module_evaluation_order_when_a_later_import_loads_the_module() {
             ("src/consumer.ts", "export {};\n"),
         ],
     );
-    fix_yes(mixed_dir.path());
+    apply_plan(mixed_dir.path());
     let mixed_barrel = std::fs::read_to_string(mixed_dir.path().join("src/barrel.ts")).unwrap();
     assert!(!mixed_barrel.contains("unused"), "{mixed_barrel}");
     assert!(!mixed_barrel.contains("alsoUnused"), "{mixed_barrel}");
@@ -981,7 +980,7 @@ fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
             ),
         ],
     );
-    fix_yes(removed_import_dir.path());
+    apply_plan(removed_import_dir.path());
     let removed_barrel =
         std::fs::read_to_string(removed_import_dir.path().join("src/barrel.js")).unwrap();
     assert_eq!(
@@ -1009,7 +1008,7 @@ fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
             ("src/consumer.ts", "export {};\n"),
         ],
     );
-    fix_yes(type_elided_dir.path());
+    apply_plan(type_elided_dir.path());
     let elided_barrel =
         std::fs::read_to_string(type_elided_dir.path().join("src/barrel.ts")).unwrap();
     assert_eq!(
@@ -1018,9 +1017,13 @@ fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
     );
 }
 
-fn fix_json(root: &Path, mode: &str) -> serde_json::Value {
-    let output = run_fallow_in_root("fix", root, &[mode, "--format", "json", "--quiet"]);
-    parse_json(&output)
+fn fix_json(root: &Path, dry_run: bool) -> serde_json::Value {
+    let output = if dry_run {
+        run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"])
+    } else {
+        crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"])
+    };
+    parse_analysis(&output)
 }
 
 fn read(root: &Path, file: &str) -> String {
@@ -1053,7 +1056,7 @@ fn issue_6706_fix_keeps_a_file_a_module_when_it_removes_the_last_export() {
             ),
         ],
     );
-    let preview = fix_json(root, "--dry-run");
+    let preview = fix_json(root, true);
     let marked: Vec<(&str, bool)> = preview["fixes"]
         .as_array()
         .unwrap()
@@ -1070,7 +1073,7 @@ fn issue_6706_fix_keeps_a_file_a_module_when_it_removes_the_last_export() {
         [("src/a.ts", true), ("src/b.ts", true), ("src/c.ts", false)]
     );
 
-    fix_yes(root);
+    apply_plan(root);
     assert_eq!(
         read(root, "src/a.ts"),
         "const a = 1;\nconst helper = 'a';\nconsole.log(helper);\nexport {};\n"
@@ -1118,8 +1121,8 @@ fn issue_6704_fix_adds_an_ignore_rule_only_for_a_duplicate_export_that_stays() {
         { "file": "src/[[]x[]]/one.ts", "exports": ["*"] },
         { "file": "src/[[]y[]]/two.ts", "exports": ["*"] },
     ]);
-    for mode in ["--dry-run", "--yes"] {
-        let report = fix_json(root, mode);
+    for dry_run in [true, false] {
+        let report = fix_json(root, dry_run);
         let rules: Vec<&serde_json::Value> = report["fixes"]
             .as_array()
             .unwrap()
@@ -1127,14 +1130,14 @@ fn issue_6704_fix_adds_an_ignore_rule_only_for_a_duplicate_export_that_stays() {
             .filter(|fix| fix["type"] == "add_ignore_exports")
             .map(|fix| &fix["entries"])
             .collect();
-        assert_eq!(rules, [&expected_rules], "{mode}: {report}");
+        assert_eq!(rules, [&expected_rules], "dry_run={dry_run}: {report}");
     }
     let config: serde_json::Value = serde_json::from_str(&read(root, ".fallowrc.json")).unwrap();
     assert_eq!(config["ignoreExports"], expected_rules);
     assert!(!read(root, "src/a.ts").contains("export const"));
 
     let after = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let after = parse_json(&after);
+    let after = parse_analysis(&after);
     assert_eq!(after["duplicate_exports"], serde_json::json!([]), "{after}");
 }
 
@@ -1169,7 +1172,7 @@ fn issue_6707_fix_records_each_auto_fixable_finding_that_it_leaves() {
         ],
     );
     let report = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
-    let report = parse_json(&report);
+    let report = parse_analysis(&report);
     let auto_fixable: BTreeMap<&str, bool> = report["unused_exports"]
         .as_array()
         .unwrap()
@@ -1194,7 +1197,7 @@ fn issue_6707_fix_records_each_auto_fixable_finding_that_it_leaves() {
         ])
     );
 
-    let fixed = fix_json(root, "--yes");
+    let fixed = fix_json(root, false);
     let entries: BTreeSet<(&str, &str, &str)> = fixed["fixes"]
         .as_array()
         .unwrap()

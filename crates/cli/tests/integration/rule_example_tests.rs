@@ -1,7 +1,7 @@
 //! Each example project of `fallow explain` reports the rule that it
 //! illustrates, at the same location in each output format.
 //!
-//! The examples are in `crates/api/rule-examples/`. `fallow explain` and the
+//! The examples are in `crates/output/rule-examples/`. `fallow explain` and the
 //! rule pages of the docs show their files, so an example that no longer
 //! reports its rule would teach the wrong code.
 //!
@@ -11,7 +11,7 @@
 //! declares. Each other format must report the findings of the rule one to
 //! one: each finding in the same file and on the same line, and no finding
 //! that SARIF does not have. A compact tag that more than one rule writes
-//! (for example `high-complexity:`) is the one exception: a compact line of
+//! (for example `stale-suppression:`) is the one exception: a compact line of
 //! another rule can have that tag, so the test allows extra lines there. The LSP is not part of this test: the CLI test crate does not
 //! depend on `fallow-lsp`.
 
@@ -26,10 +26,9 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use fallow_api::{
-    ExampleAnchor, ExampleFile, RuleExample, all_rules, bare_rule_id, rule_command, rule_examples,
-};
-use fallow_output::{issue_output_contract_by_code, issue_output_contracts};
+use fallow_output::explain::examples::{ExampleAnchor, ExampleFile, RuleExample, rule_examples};
+use fallow_output::explain::{all_rules, bare_rule_id, rule_command};
+use fallow_output::{finding_output_contract_by_code, finding_output_contracts};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -112,10 +111,6 @@ const COMPACT_TAGS: &[(&str, &str, usize)] = &[
     ("dev-dependency-in-production", "dev-dep-in-prod", 0),
     ("feature-flag", "feature-flag-env", 0),
     ("flag-retirement-candidate", "flag-retire", 1),
-    ("high-cognitive-complexity", "high-complexity", 0),
-    ("high-crap-score", "high-complexity", 0),
-    ("high-cyclomatic-complexity", "high-complexity", 0),
-    ("long-file", "high-complexity", 0),
     ("missing-suppression-reason", "stale-suppression", 0),
     ("test-only-dependency", "test-only-dep", 0),
     ("type-only-dependency", "type-only-dep", 0),
@@ -205,20 +200,82 @@ fn project(example: &RuleExample) -> TempDir {
 
 fn run(example: &RuleExample, command: &str, root: &Path, format: &str) -> CommandOutput {
     let mut args: Vec<&str> = example.args.to_vec();
+    if command == "security" {
+        args.push("--candidates");
+    }
     if !example.base.is_empty() {
         args.extend(["--base", "HEAD~1"]);
     }
     args.extend(["--format", format, "--quiet"]);
-    run_fallow_in_root(command, root, &args)
+    let output = run_fallow_in_root(command, root, &args);
+    if format == "json"
+        && gave_report(&output)
+        && matches!(
+            command,
+            "dead-code" | "architecture" | "duplication" | "health" | "security" | "audit"
+        )
+    {
+        check_saved_ids(root, &output.stdout, example.rule);
+    }
+    output
+}
+
+/// Check the rule IDs of the native saved renderers with real reports.
+fn check_saved_ids(root: &Path, json: &str, rule: &str) {
+    use std::sync::OnceLock;
+
+    static IDS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    let ids = IDS.get_or_init(|| {
+        let registry: Value =
+            serde_json::from_str(include_str!("../../../../npm/fallow/rule-registry.json"))
+                .unwrap();
+        registry["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["rule_id"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    let saved = tempfile::NamedTempFile::new().unwrap();
+    fs::write(saved.path(), json).unwrap();
+    for format in ["sarif", "codeclimate"] {
+        let output = run_fallow_in_root(
+            "report",
+            root,
+            &[
+                "--from",
+                saved.path().to_str().unwrap(),
+                "--format",
+                format,
+                "--quiet",
+            ],
+        );
+        assert!(gave_report(&output), "{rule} {format}: {}", output.stderr);
+        let doc = parse(&output, format).unwrap();
+        let check = |id: &Value| {
+            assert!(
+                ids.contains(id.as_str().unwrap()),
+                "{rule} {format} emitted {id}"
+            );
+        };
+        if format == "sarif" {
+            for run in doc["runs"].as_array().unwrap() {
+                for result in run["results"].as_array().unwrap() {
+                    check(&result["ruleId"]);
+                }
+            }
+        } else {
+            for row in doc.as_array().unwrap() {
+                check(&row["check_name"]);
+            }
+        }
+    }
 }
 
 /// The formats that a command rejects. The test skips them, and it fails
 /// when a command rejects a format that is not in this list, or accepts one
 /// that is.
-const REJECTED_FORMATS: &[(&str, Format)] = &[
-    ("security", Format::CodeClimate),
-    ("security", Format::Compact),
-];
+const REJECTED_FORMATS: &[(&str, Format)] = &[("security", Format::Compact)];
 
 /// Whether the command rejects the format, for example `fallow security
 /// --format compact`.
@@ -270,7 +327,7 @@ fn sarif_locations(report: &Value, rule_id: &str) -> Vec<Location> {
 /// (security), `rule` (audit) or `finding_id`. Otherwise the rule has the
 /// array at its pointer in `JSON_ROWS`.
 fn json_rule_rows<'a>(report: &'a Value, rule: &str) -> Vec<&'a Value> {
-    if let Some(contract) = issue_output_contract_by_code(rule)
+    if let Some(contract) = finding_output_contract_by_code(rule)
         && let Some(rows) = report[contract.result_key].as_array()
     {
         return rows.iter().collect();
@@ -290,10 +347,11 @@ fn json_rule_rows<'a>(report: &'a Value, rule: &str) -> Vec<&'a Value> {
 /// The JSON array of each rule whose rows do not name the rule.
 const JSON_ROWS: &[(&str, &str)] = &[
     ("code-duplication", "/clone_groups"),
+    ("invalid-suppression-marker", "/range_marker_problems"),
+    ("invalid-threshold-override", "/threshold_findings"),
     ("feature-flag", "/feature_flags"),
     ("flag-retirement-candidate", "/retirement/flags"),
     ("high-cognitive-complexity", "/findings"),
-    ("high-complexity", "/findings"),
     ("high-crap-score", "/findings"),
     ("high-cyclomatic-complexity", "/findings"),
     ("long-file", "/findings"),
@@ -397,24 +455,11 @@ fn json_found(report: &Value, rule: &str) -> Result<Vec<Found>, String> {
     Ok(found)
 }
 
-/// The CodeClimate check names of each rule whose check name is not its
-/// rule id and that has no dead-code output contract.
-const CODECLIMATE_CHECK_NAMES: &[(&str, &str)] =
-    &[("flag-retirement-candidate", "fallow/flag-retirement")];
-
-/// The CodeClimate check names of `rule`: the names of its output contract,
-/// the entry in `CODECLIMATE_CHECK_NAMES`, or the rule id.
 fn codeclimate_check_names(rule: &str, rule_id: &str) -> Vec<String> {
-    if let Some(contract) = issue_output_contract_by_code(rule) {
-        return contract.codeclimate_check_names;
-    }
-    CODECLIMATE_CHECK_NAMES
-        .iter()
-        .find(|(id, _)| *id == rule)
-        .map_or_else(
-            || vec![rule_id.to_string()],
-            |(_, name)| vec![(*name).to_string()],
-        )
+    finding_output_contract_by_code(rule).map_or_else(
+        || vec![rule_id.to_owned()],
+        |contract| contract.codeclimate_check_names,
+    )
 }
 
 /// The locations of the CodeClimate issues with one of `check_names`.
@@ -530,7 +575,9 @@ fn compare(
 ) -> Result<Mismatch, String> {
     let found = match format {
         Format::Json => {
-            let value: Value = serde_json::from_str(report).map_err(|error| error.to_string())?;
+            let mut value: Value =
+                serde_json::from_str(report).map_err(|error| error.to_string())?;
+            fallow_output::wire::read_report(&mut value)?;
             json_found(&value, rule)?
         }
         Format::CodeClimate => {
@@ -747,7 +794,7 @@ const RESULT_KINDS_WITHOUT_EXAMPLE: &[&str] = &["unlisted-binary"];
 #[test]
 fn each_result_kind_has_a_rule_example() {
     let examples: BTreeSet<&str> = rule_examples().iter().map(|example| example.rule).collect();
-    let mut without: Vec<&str> = issue_output_contracts()
+    let mut without: Vec<&str> = finding_output_contracts()
         .map(|contract| contract.code)
         .filter(|code| !examples.contains(code))
         .collect();

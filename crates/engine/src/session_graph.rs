@@ -95,27 +95,30 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_keeping_graph(&self) -> EngineResult<DeadCodeAnalysisArtifacts> {
+    #[cfg(test)]
+    pub(crate) fn analyze_dead_code_keeping_graph(
+        &self,
+    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
         self.analyze_dead_code_with_reuse_artifacts(false, GraphChoice::GraphOnly, false)
             .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
 
-    /// Run dead-code analysis and return the content hash of each parsed
-    /// file in [`DeadCodeAnalysisArtifacts::file_hashes`], without the module
-    /// graph. An editor compares the hashes with its open buffers, to learn
-    /// whether a finding belongs to the content of a buffer.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if parsing or analysis fails.
-    pub fn analyze_dead_code_with_file_hashes(
+    /// Both combined and dead-code-only project runs use the same retention policy.
+    pub(crate) fn project_dead_code(
         &self,
-        need_complexity: bool,
+        options: &crate::project_analysis::ProjectAnalysisArtifactOptions,
     ) -> EngineResult<DeadCodeAnalysisArtifacts> {
+        let graph = if options.retain_graph {
+            GraphChoice::WithTrace
+        } else if options.source_hashes == crate::project_analysis::SourceHashes::Always {
+            GraphChoice::HashesOnly
+        } else {
+            GraphChoice::Drop
+        };
         self.analyze_dead_code_with_reuse_artifacts(
-            need_complexity,
-            GraphChoice::HashesOnly,
-            need_complexity,
+            options.retain_complexity_artifacts,
+            graph,
+            options.retain_complexity_artifacts,
         )
         .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
@@ -132,8 +135,12 @@ impl AnalysisSession {
         let SharedParsedModules { modules, .. } =
             self.parse_modules(false, self.cancellation.as_deref());
         self.ensure_not_cancelled("the module graph")?;
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&self.config, &self.discovery)?;
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &self.config,
+            &self.discovery,
+        )?;
         let entry_points = core_backend::discover_dead_code_entry_points(&prelude);
         let (_resolved, graph, _rejection, _delta) =
             resolve_or_build_dead_code_graph(&prelude, &entry_points, &modules, false);
@@ -244,7 +251,7 @@ fn discover_entry_points_and_graph_inner(
             fallow_types::trace::TraceProvenance::default()
         }
     };
-    let (mut out, delta_resolve) = if config.no_cache {
+    let (mut out, delta_resolve) = if config.no_cache() {
         let entry_side = || {
             let entry_points = core_backend::discover_dead_code_entry_points(prelude);
             let trace_provenance = provenance(&entry_points);
@@ -354,6 +361,7 @@ pub fn collect_file_hashes(
 
 #[cfg(test)]
 mod tests {
+    use fallow_config::ResolvedConfigFlags;
     use std::cell::RefCell;
 
     use super::discover_entry_points_and_graph;
@@ -371,16 +379,22 @@ mod tests {
         std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
 
         for (no_cache, expected_stage) in [
             (true, "graph construction"),
             (false, "import resolution and graph construction"),
         ] {
             let mut config = session.config.clone();
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             let reached = RefCell::new(Vec::new());
             let stopped = |stage: &str| {
                 reached.borrow_mut().push(stage.to_owned());
@@ -419,9 +433,13 @@ mod tests {
         .expect("page");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
 
         for retain_traces in [true, false] {
             let run = discover_entry_points_and_graph(
@@ -451,13 +469,19 @@ mod tests {
         std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
 
         for no_cache in [true, false] {
             let mut config = session.config.clone();
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             let run =
                 discover_entry_points_and_graph(&config, &prelude, &modules, false, &|_| Ok(()))
                     .expect("an uncancelled run builds the graph");
@@ -486,15 +510,21 @@ mod tests {
         std::fs::write(root.join("src/index.ts"), "export const entry = 1;\n").expect("entry");
         let session = AnalysisSession::load_default(root);
         let SharedParsedModules { modules, .. } = session.parse_modules(false, None);
-        let prelude =
-            core_backend::prepare_dead_code_backend_prelude(&session.config, &session.discovery)
-                .expect("prelude");
+        let read_scopes = core_backend::begin_analysis_read_scopes();
+        let prelude = core_backend::prepare_dead_code_backend_prelude(
+            &read_scopes,
+            &session.config,
+            &session.discovery,
+        )
+        .expect("prelude");
         let config_rel = std::path::Path::new("vitest.config.ts");
         let entry_rel = std::path::Path::new("src/index.ts");
 
         for no_cache in [true, false] {
             let mut config = session.config.clone();
-            config.no_cache = no_cache;
+            config.runtime = config
+                .runtime
+                .with_value(ResolvedConfigFlags::NO_CACHE, no_cache);
             let without_trace =
                 discover_entry_points_and_graph(&config, &prelude, &modules, false, &|_| Ok(()))
                     .expect("non-trace run succeeds");
@@ -534,7 +564,7 @@ mod tests {
     /// Dropping the graph also skips collecting per-file hashes, while
     /// keeping the graph (`GraphChoice::GraphOnly`) still collects them.
     #[test]
-    fn file_hashes_are_collected_only_when_graph_is_retained() {
+    fn graph_retention_collects_hashes_by_default() {
         let project = tempfile::tempdir().expect("project");
         let root = project.path();
         std::fs::create_dir_all(root.join("src")).expect("create source directory");

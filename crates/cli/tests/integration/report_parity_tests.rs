@@ -9,6 +9,61 @@ use std::process::{Command, Output};
 use crate::common::{fallow_bin, git, strip_volatile_fields};
 
 #[test]
+fn saved_reports_reject_unknown_rule_fields_before_rendering() {
+    use serde_json::json;
+
+    let root = tempfile::tempdir().expect("report directory");
+    let path = root.path().join("saved.json");
+    for (field, report) in [
+        (
+            "exceeded",
+            json!({"kind":"health","findings":[{"exceeded":"future"}]}),
+        ),
+        (
+            "code",
+            json!({"kind":"audit","complexity":{"styling_findings":[{"code":"future"}]}}),
+        ),
+        (
+            "verdict",
+            json!({"kind":"combined","health":{"runtime_coverage":{"findings":[{"verdict":"future"}]}}}),
+        ),
+        (
+            "recommendation",
+            json!({"kind":"health","coverage_intelligence":{"findings":[{"recommendation":"future"}]}}),
+        ),
+        (
+            "category",
+            json!({"kind":"security","schema_version":"1","security_findings":[{"kind":"tainted-sink","category":"future"}]}),
+        ),
+        (
+            "rule",
+            json!({"kind":"audit","diff_risk":{"findings":[{"rule":"future"}]}}),
+        ),
+    ] {
+        std::fs::write(&path, report.to_string()).expect("write saved report");
+        for format in ["sarif", "codeclimate", "github-annotations"] {
+            let output = run(
+                root.path(),
+                &[
+                    "report".into(),
+                    "--from".into(),
+                    path.display().to_string(),
+                    "--format".into(),
+                    format.into(),
+                    "--quiet".into(),
+                ],
+            );
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{field} {format}: {error}");
+            assert!(
+                error.contains(field) && error.contains("future"),
+                "{format}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn consumer_contract_saved_error_cannot_render_a_successful_kind() {
     assert_saved_error_preserves_failure(&serde_json::json!({
         "kind": "audit", "verdict": "pass", "summary": {}, "attribution": {}
@@ -217,7 +272,7 @@ fn assert_saved_error_preserves_failure(extra: &serde_json::Value) {
     std::fs::write(
         &path,
         serde_json::json!({
-            "kind": "dead-code", "total_issues": 1,
+            "kind": "dead-code", "total_findings": 1,
                 "unused_exports": [{ "path": "src/unused.ts", "line": 1, "col": 0,
                     "export_name": "legacyUnused", "is_re_export": false, "is_type_only": false }]
         })
@@ -288,7 +343,7 @@ fn run_with_type_aware_sidecar(root: &Path, args: &[String]) -> Output {
 fn analysis_args(command: Option<&str>, root: &Path, format: &str, extra: &[&str]) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(command) = command {
-        args.push(command.to_string());
+        args.extend(command.split_ascii_whitespace().map(str::to_string));
     }
     args.extend([
         "--root".to_string(),
@@ -340,6 +395,7 @@ fn assert_saved_report_parity_from(
             "github-summary",
             "github-annotations",
         ],
+        Some("fix") => &["github-summary"],
         Some(_) => &[
             "codeclimate",
             "sarif",
@@ -436,7 +492,7 @@ fn mask_summary_elapsed(body: &str) -> String {
 fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/basic-project"),
-        Some("check"),
+        Some("dead-code"),
     );
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/complexity-project"),
@@ -444,7 +500,7 @@ fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     );
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/duplicate-code"),
-        Some("dupes"),
+        Some("duplication"),
     );
     assert_saved_report_parity(
         &workspace_fixture("tests/fixtures/complexity-project"),
@@ -464,12 +520,12 @@ fn saved_reports_preserve_native_health_duplication_and_combined_output() {
     );
     assert_saved_report_parity_with_args(
         &workspace_fixture("tests/fixtures/duplicate-code"),
-        Some("dupes"),
+        Some("duplication"),
         &["--group-by", "directory"],
     );
     assert_saved_report_parity_with_args(
         &workspace_fixture("tests/fixtures/basic-project"),
-        Some("check"),
+        Some("dead-code"),
         &["--group-by", "directory"],
     );
 }
@@ -487,7 +543,7 @@ const PARITY_CASES: &[(&str, &str)] = &[
         "saved_architecture_reports_match_direct_rendering",
     ),
     (
-        "dupes",
+        "duplication",
         "saved_reports_preserve_native_health_duplication_and_combined_output",
     ),
     (
@@ -496,10 +552,20 @@ const PARITY_CASES: &[(&str, &str)] = &[
     ),
     (
         "security",
-        "saved_security_report_preserves_native_sarif_and_rejects_codeclimate",
+        "saved_security_report_preserves_native_sarif_and_codeclimate",
     ),
     ("audit", "saved_audit_reports_preserve_all_native_sections"),
+    ("fix", "saved_fix_preview_matches_the_direct_summary"),
 ];
+
+#[test]
+fn saved_fix_preview_matches_the_direct_summary() {
+    assert_saved_report_parity_with_args(
+        &workspace_fixture("tests/fixtures/basic-project"),
+        Some("fix"),
+        &["--dry-run"],
+    );
+}
 
 #[test]
 fn every_report_from_command_has_a_parity_case() {
@@ -520,16 +586,8 @@ fn every_report_from_command_has_a_parity_case() {
     for (command, test) in PARITY_CASES {
         let body = test_body(source, test)
             .unwrap_or_else(|| panic!("{command}: parity test `{test}` does not exist"));
-        // `check` is the hidden alias of `dead-code` that the older cases use.
-        let selectors: &[&str] = if *command == "dead-code" {
-            &["dead-code", "check"]
-        } else {
-            &[command]
-        };
         assert!(
-            selectors
-                .iter()
-                .any(|selector| body.contains(&format!("Some(\"{selector}\")"))),
+            body.contains(&format!("Some(\"{command}\")")),
             "{command}: parity test `{test}` does not run `fallow {command}`"
         );
     }
@@ -575,9 +633,9 @@ fn saved_only_joins_have_no_live_render_and_a_covering_test() {
         // component of its focus score, which is not the survivor join of
         // `fallow report`.
         let live_commands: &[&str] = if *flag == "--mutation-report" {
-            &["dead-code", "dupes"]
+            &["dead-code", "duplication"]
         } else {
-            &["dead-code", "dupes", "audit"]
+            &["dead-code", "duplication", "audit"]
         };
         for command in live_commands {
             let live = run(
@@ -630,7 +688,7 @@ fn saved_architecture_reports_match_direct_rendering() {
             serde_json::from_slice(&json.stdout).expect("architecture JSON");
         assert_eq!(envelope["kind"], "architecture", "{fixture}");
         assert!(
-            envelope["total_issues"].as_u64().unwrap_or(0) > 0,
+            envelope["total_findings"].as_u64().unwrap_or(0) > 0,
             "{fixture} must have an architecture finding so the parity is not vacuous"
         );
         assert_saved_report_parity(&root, Some("architecture"));
@@ -652,7 +710,7 @@ fn saved_architecture_reports_match_direct_rendering() {
 /// fails.
 fn assert_live_github_native_states_the_gate(root: &Path, extra: &[&str]) {
     for format in ["github-summary", "github-annotations"] {
-        let direct = run(root, &analysis_args(Some("check"), root, format, extra));
+        let direct = run(root, &analysis_args(Some("dead-code"), root, format, extra));
         assert!(matches!(direct.status.code(), Some(0 | 1)), "{format}");
         let rendered = String::from_utf8_lossy(&direct.stdout);
         assert!(
@@ -690,7 +748,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
     let saved = run(
         root,
         &analysis_args(
-            Some("check"),
+            Some("dead-code"),
             root,
             "json",
             &["--save-baseline", baseline.to_str().expect("utf8")],
@@ -712,7 +770,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
         baseline.to_str().expect("utf8"),
         "--fail-on-stale-baseline",
     ];
-    assert_saved_report_parity_with_args(root, Some("check"), &baseline_args);
+    assert_saved_report_parity_with_args(root, Some("dead-code"), &baseline_args);
 
     assert_live_github_native_states_the_gate(root, &baseline_args);
 
@@ -722,7 +780,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
     // puts a row in it.
     let json = run(
         root,
-        &analysis_args(Some("check"), root, "json", &baseline_args),
+        &analysis_args(Some("dead-code"), root, "json", &baseline_args),
     );
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let saved_path = root.join("results.json");
@@ -732,7 +790,7 @@ fn saved_stale_baseline_surfaces_match_direct_rendering() {
 
     let direct = run_with_env(
         root,
-        &analysis_args(Some("check"), root, "pr-comment-github", &baseline_args),
+        &analysis_args(Some("dead-code"), root, "pr-comment-github", &baseline_args),
         &[(
             "FALLOW_PR_DECISION_FILE",
             direct_decision.to_str().expect("utf8"),
@@ -800,7 +858,7 @@ fn saved_owner_grouped_dead_code_matches_direct_rendering() {
         .expect("write unused source");
     }
 
-    assert_saved_report_parity_with_args(root, Some("check"), &["--group-by", "owner"]);
+    assert_saved_report_parity_with_args(root, Some("dead-code"), &["--group-by", "owner"]);
 }
 
 /// A clean run with `--group-by` saves an envelope with an empty `groups` list.
@@ -838,9 +896,15 @@ fn saved_empty_grouped_dead_code_renders_zero_findings() {
 #[test]
 fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
     let root = workspace_fixture("tests/fixtures/type-aware-unused-export-refinement");
-    let extra = ["--type-aware", "--unused-exports", "--unused-types"];
-    let json =
-        run_with_type_aware_sidecar(&root, &analysis_args(Some("check"), &root, "json", &extra));
+    let extra = [
+        "--type-aware",
+        "--only-rules=unused-export",
+        "--only-rules=unused-type",
+    ];
+    let json = run_with_type_aware_sidecar(
+        &root,
+        &analysis_args(Some("dead-code"), &root, "json", &extra),
+    );
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let saved_dir = tempfile::tempdir().expect("saved type-aware directory");
     let saved_path = saved_dir.path().join("results.json");
@@ -849,7 +913,7 @@ fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
     for format in ["pr-comment-gitlab", "review-gitlab"] {
         let direct = run_with_type_aware_sidecar(
             &root,
-            &analysis_args(Some("check"), &root, format, &extra),
+            &analysis_args(Some("dead-code"), &root, format, &extra),
         );
         assert!(matches!(direct.status.code(), Some(0 | 1)), "{format}");
         let saved = run(
@@ -876,7 +940,7 @@ fn saved_gitlab_surfaces_match_direct_type_aware_findings() {
 #[test]
 fn saved_dead_code_comment_preserves_direct_decision_sidecar() {
     let root = workspace_fixture("tests/fixtures/basic-project");
-    let json = run(&root, &analysis_args(Some("check"), &root, "json", &[]));
+    let json = run(&root, &analysis_args(Some("dead-code"), &root, "json", &[]));
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let saved_dir = tempfile::tempdir().expect("saved sidecar directory");
     let saved_path = saved_dir.path().join("results.json");
@@ -886,7 +950,7 @@ fn saved_dead_code_comment_preserves_direct_decision_sidecar() {
 
     let direct = run_with_env(
         &root,
-        &analysis_args(Some("check"), &root, "pr-comment-gitlab", &[]),
+        &analysis_args(Some("dead-code"), &root, "pr-comment-gitlab", &[]),
         &[(
             "FALLOW_PR_DECISION_FILE",
             direct_decision.to_str().expect("utf8"),
@@ -980,7 +1044,7 @@ fn saved_audit_verdict_survives_pr_comment_rendering() {
                 "base_ref": "main",
                 "elapsed_ms": 0,
                 "summary": {
-                    "dead_code_issues": 0,
+                    "dead_code_findings": 0,
                     "dead_code_has_errors": false,
                     "complexity_findings": 0,
                     "max_cyclomatic": null,
@@ -1031,7 +1095,7 @@ fn live_check_pr_comment_titles_by_content_and_carries_the_verdict() {
     let rendered = run(
         &root,
         &[
-            "check".to_string(),
+            "dead-code".to_string(),
             "--root".to_string(),
             root.display().to_string(),
             "--quiet".to_string(),
@@ -1065,6 +1129,9 @@ fn truncated_current_audit_envelope_fails_closed_for_every_ci_surface() {
         serde_json::to_vec(&serde_json::json!({
             "kind": "audit",
             "schema_version": fallow_output::AUDIT_SCHEMA_VERSION,
+            "protocol_version": fallow_output::wire::REPORT_PROTOCOL_VERSION,
+            "type_aware": {"enabled":false, "version":null},
+            "summary": {"by_rule":{}},
             "verdict": "pass"
         }))
         .expect("serialize truncated audit envelope"),
@@ -1136,9 +1203,12 @@ fn saved_future_schema_fails_with_precise_exit_two_error() {
 }
 
 #[test]
-fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
+fn saved_security_report_preserves_native_sarif_and_codeclimate() {
     let root = workspace_fixture("tests/fixtures/security-dangerous-html");
-    let json = run(&root, &analysis_args(Some("security"), &root, "json", &[]));
+    let json = run(
+        &root,
+        &analysis_args(Some("security"), &root, "json", &["--candidates"]),
+    );
     assert!(
         matches!(json.status.code(), Some(0 | 1)),
         "security JSON failed: {}",
@@ -1148,7 +1218,10 @@ fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
     let saved_path = saved_dir.path().join("security.json");
     std::fs::write(&saved_path, &json.stdout).expect("write saved security report");
 
-    let direct_sarif = run(&root, &analysis_args(Some("security"), &root, "sarif", &[]));
+    let direct_sarif = run(
+        &root,
+        &analysis_args(Some("security"), &root, "sarif", &["--candidates"]),
+    );
     let saved_sarif = run(
         &root,
         &[
@@ -1167,7 +1240,7 @@ fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
 
     let direct_codeclimate = run(
         &root,
-        &analysis_args(Some("security"), &root, "codeclimate", &[]),
+        &analysis_args(Some("security"), &root, "codeclimate", &["--candidates"]),
     );
     let saved_codeclimate = run(
         &root,
@@ -1182,8 +1255,15 @@ fn saved_security_report_preserves_native_sarif_and_rejects_codeclimate() {
             "codeclimate".to_string(),
         ],
     );
-    assert_eq!(direct_codeclimate.status.code(), Some(2));
-    assert_eq!(saved_codeclimate.status.code(), Some(2));
+    assert!(direct_codeclimate.status.success());
+    assert!(saved_codeclimate.status.success());
+    let rows: serde_json::Value = serde_json::from_slice(&saved_codeclimate.stdout).unwrap();
+    let sarif: serde_json::Value = serde_json::from_slice(&saved_sarif.stdout).unwrap();
+    assert!(rows[0]["check_name"].is_string());
+    assert_eq!(
+        rows[0]["check_name"],
+        sarif["runs"][0]["results"][0]["ruleId"]
+    );
     assert_eq!(saved_codeclimate.stdout, direct_codeclimate.stdout);
 
     for format in [
@@ -1222,7 +1302,7 @@ fn malformed_current_security_report_fails_closed_for_saved_renderers() {
     assert!(matches!(json.status.code(), Some(0 | 1)));
     let mut envelope: serde_json::Value =
         serde_json::from_slice(&json.stdout).expect("security JSON envelope");
-    envelope["security_findings"] = serde_json::json!("not-an-array");
+    envelope["findings"] = serde_json::json!("not-an-array");
 
     let saved_dir = tempfile::tempdir().expect("malformed security tempdir");
     let saved_path = saved_dir.path().join("malformed-security.json");
@@ -1249,10 +1329,9 @@ fn malformed_current_security_report_fails_closed_for_saved_renderers() {
         assert_eq!(rendered.status.code(), Some(2), "{format}");
         let stderr = String::from_utf8_lossy(&rendered.stderr);
         assert!(
-            stderr.contains("saved security full payload is incompatible"),
+            stderr.contains("saved security report requires a findings array"),
             "{format}: {stderr}"
         );
-        assert!(stderr.contains("invalid type"), "{format}: {stderr}");
     }
 }
 
@@ -1377,7 +1456,7 @@ fn canonical_stdout(output: &Output, label: &str) -> String {
 /// `assert_saved_report_parity` gives the analysis commands this guarantee as
 /// a side effect: it renders each format from a fresh pipeline and compares it
 /// to the saved render. The commands here cannot be replayed through
-/// `fallow report --from`, which reads only the dead-code, dupes, health,
+/// `fallow report --from`, which reads only the dead-code, duplication, health,
 /// audit, security and combined envelopes, so they get the rerun comparison
 /// directly.
 fn assert_rerun_is_byte_identical(root: &Path, args: &[String], env: &[(&str, &str)], label: &str) {
@@ -1405,7 +1484,7 @@ fn decision_surface_rerun_is_byte_identical() {
     let project = changed_project("decision-surface");
     let root = project.path();
     let args = analysis_args(
-        Some("decision-surface"),
+        Some("audit --decisions"),
         root,
         "json",
         &["--base", "HEAD~1"],
@@ -1465,6 +1544,7 @@ fn impact_rerun_is_byte_identical() {
     let enable = run_with_env(
         root,
         &[
+            "project".to_string(),
             "impact".to_string(),
             "enable".to_string(),
             "--root".to_string(),
@@ -1484,7 +1564,7 @@ fn impact_rerun_is_byte_identical() {
     );
     assert!(matches!(recorded.status.code(), Some(0 | 1)));
 
-    let args = analysis_args(Some("impact"), root, "json", &[]);
+    let args = analysis_args(Some("project impact"), root, "json", &[]);
     assert_rerun_is_byte_identical(root, &args, env, "impact");
 }
 
@@ -1718,9 +1798,13 @@ fn saved_type_aware_markdown_matches_or_is_refused() {
     let saved_dir = tempfile::tempdir().expect("saved type-aware tempdir");
     for (label, command, extra) in [
         (
-            "check",
-            Some("check"),
-            &["--type-aware", "--unused-exports", "--unused-types"][..],
+            "dead-code",
+            Some("dead-code"),
+            &[
+                "--type-aware",
+                "--only-rules=unused-export",
+                "--only-rules=unused-type",
+            ][..],
         ),
         ("health", Some("health"), &["--type-aware"][..]),
         ("combined", None, &["--type-aware"][..]),
@@ -1728,7 +1812,7 @@ fn saved_type_aware_markdown_matches_or_is_refused() {
         (
             "combined-health",
             None,
-            &["--type-aware", "--only", "health"][..],
+            &["--type-aware", "--only-analyses", "health"][..],
         ),
     ] {
         let json =

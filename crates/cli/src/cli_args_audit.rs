@@ -75,15 +75,18 @@ impl From<AuditGateArg> for fallow_config::AuditGate {
     }
 }
 
-/// The subcommands of `fallow audit-cache`.
+/// The subcommands of `fallow config cache`.
 #[derive(clap::Subcommand)]
-pub enum AuditCacheCli {
+pub enum CacheCli {
+    /// Count reusable audit caches for this project without changing them.
+    Status,
+
     /// Remove reusable audit caches for a specific project root.
     ///
     /// Deletes this project's cache entries unconditionally. To apply the
     /// age-based cleanup policy across all cache entries instead, run
-    /// `fallow audit-cache prune`.
-    Remove {
+    /// `fallow config cache prune`.
+    Clear {
         /// Print what would be removed without modifying the filesystem.
         #[arg(long)]
         dry_run: bool,
@@ -106,7 +109,7 @@ pub enum AuditCacheCli {
     /// modifying the filesystem. `--root` defaults to the current directory.
     /// Reported sizes come from a recursive directory walk, which can take a
     /// few seconds on large caches. To delete a single project's caches
-    /// unconditionally, run `fallow audit-cache remove --root <path> --yes`.
+    /// unconditionally, run `fallow config cache clear --root <path> --yes`.
     Prune {
         /// Preview cleanup decisions without modifying the filesystem.
         #[arg(long)]
@@ -125,7 +128,7 @@ pub struct AuditCachePruneLimitArgs {
     /// config file. Pass `0` to disable age-based cleanup while still
     /// removing orphaned markers and entries for deleted projects; to delete
     /// one project's caches unconditionally, run
-    /// `fallow audit-cache remove --root <path> --yes`.
+    /// `fallow config cache clear --root <path> --yes`.
     #[arg(long, value_name = "N")]
     pub max_age_days: Option<u32>,
 

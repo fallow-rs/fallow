@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::{Component, Path};
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::PROTOCOL_VERSION;
@@ -9,6 +10,38 @@ use super::PROTOCOL_VERSION;
 pub trait ManifestSignatureVerifier: Send + Sync {
     /// Reject a signature that does not authenticate the entire payload.
     fn verify(&self, canonical_payload: &[u8], signature: &str) -> Result<(), ExtensionTrustError>;
+}
+
+/// Verifies Wire v1 manifests with the host's trusted Ed25519 public key.
+pub struct Ed25519Verifier([u8; 32]);
+
+impl Ed25519Verifier {
+    /// Use the same public key for every manifest in a discovery pass.
+    #[must_use]
+    pub const fn new(public_key: [u8; 32]) -> Self {
+        Self(public_key)
+    }
+}
+
+impl ManifestSignatureVerifier for Ed25519Verifier {
+    fn verify(&self, canonical_payload: &[u8], signature: &str) -> Result<(), ExtensionTrustError> {
+        if !is_lower_hex(signature, 128) {
+            return Err(ExtensionTrustError::InvalidSignature);
+        }
+        let signature = signature
+            .parse::<Signature>()
+            .map_err(|_| ExtensionTrustError::InvalidSignature)?;
+        VerifyingKey::from_bytes(&self.0)
+            .and_then(|key| key.verify_strict(canonical_payload, &signature))
+            .map_err(|_| ExtensionTrustError::InvalidSignature)
+    }
+}
+
+fn is_lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
 /// Untrusted fields from a version 1 extension manifest.
@@ -65,12 +98,7 @@ impl ExtensionManifest {
                 "invalid name or command",
             ));
         }
-        if self.binary_sha256.len() != 64
-            || !self
-                .binary_sha256
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        {
+        if !is_lower_hex(&self.binary_sha256, 64) {
             return Err(ExtensionTrustError::InvalidManifest("invalid SHA-256"));
         }
         if !valid_relative_path(&self.binary_rel_path) {

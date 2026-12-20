@@ -1,5 +1,6 @@
 use super::cache::config_file_fingerprint;
 use super::*;
+use crate::audit::AuditFlags;
 use fallow_types::audit_cache::InstalledContextRecord;
 use std::fmt::Write as _;
 
@@ -2430,14 +2431,13 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .collect(),
         type_aware_identity: Some(identity_with_hash("hash-roundtrip")),
         type_aware_gap_signature: vec!["SymbolUse:None:".to_string()],
+        skipped_projects: vec!["new.json".to_string()],
         syntactic_dead_code: Some(
             ["syn:a".to_string(), "syn:b".to_string()]
                 .into_iter()
                 .collect(),
         ),
-        dead_code: ["dead:a".to_string(), "dead:b".to_string()]
-            .into_iter()
-            .collect(),
+        dead_code: ["dead:a".into(), "dead:b".into()].into_iter().collect(),
         unscoped_dead_code: std::iter::once("unlisted-dependency:left-pad".to_string()).collect(),
         unprovable_dead_code: std::iter::once("unused_catalog_entries".to_string()).collect(),
         assumed_used_types: std::iter::once((
@@ -2451,7 +2451,9 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         styling: std::iter::once("styling:a".to_string()).collect(),
-        dupes: ["dupe:a".to_string(), "dupe:b".to_string()]
+        invalid_markers: std::iter::once("marker:a".to_string()).collect(),
+        invalid_thresholds: std::iter::once("threshold:b".to_string()).collect(),
+        duplication: ["dupe:a".to_string(), "dupe:b".to_string()]
             .into_iter()
             .collect(),
         boundary_edges: std::iter::once("ui->-db".to_string()).collect(),
@@ -2463,11 +2465,11 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         ))
         .collect(),
         public_api_in_every_base: None,
-        public_api_signatures: Some(fallow_api::public_signature_coverage::PublicSignatureSide {
+        public_api_signatures: Some(fallow_engine::programmatic::public_signature_coverage::PublicSignatureSide {
             entry_points: [
                 (
                     "src/index.ts".to_string(),
-                    fallow_api::public_signature_coverage::EntryPointSignatures {
+                    fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures {
                         gap: None,
                         bin_script: false,
                         signatures: vec![
@@ -2479,8 +2481,8 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
                 ),
                 (
                     "src/broken.ts".to_string(),
-                    fallow_api::public_signature_coverage::EntryPointSignatures {
-                        gap: Some(fallow_api::public_signature_coverage::SignatureGap {
+                    fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures {
+                        gap: Some(fallow_engine::programmatic::public_signature_coverage::SignatureGap {
                             reason: "blocking-diagnostics".to_string(),
                             project: Some("tsconfig.broken.json".to_string()),
                         }),
@@ -2494,29 +2496,29 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
             .collect(),
             wildcard_packages: std::collections::BTreeMap::new(),
         }),
-        accepted_dupe_groups: vec![fallow_api::diff_risk::clones::AcceptedCloneGroup {
+        accepted_dupe_groups: vec![fallow_engine::diff_risk::clones::AcceptedCloneGroup {
             key: "dup:0bbbe8b1:2".to_string(),
             instances: vec![
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/c.ts".to_string(),
                     start_line: 1,
                     end_line: 10,
                 },
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/d.ts".to_string(),
                     start_line: 4,
                     end_line: 13,
                 },
             ],
         }],
-        dupe_groups: vec![fallow_api::diff_risk::clones::BaseCloneGroup {
+        dupe_groups: vec![fallow_engine::diff_risk::clones::BaseCloneGroup {
             instances: vec![
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/a.ts".to_string(),
                     start_line: 3,
                     end_line: 12,
                 },
-                fallow_api::diff_risk::clones::CloneSpan {
+                fallow_engine::diff_risk::clones::CloneSpan {
                     path: "src/b.ts".to_string(),
                     start_line: 7,
                     end_line: 16,
@@ -2572,6 +2574,7 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
         "split facts survive the cache round trip"
     );
     assert_eq!(decoded.type_aware_identity, snapshot.type_aware_identity);
+    assert_eq!(decoded.skipped_projects, snapshot.skipped_projects);
     assert_eq!(
         decoded.type_aware_gap_signature,
         snapshot.type_aware_gap_signature
@@ -2591,7 +2594,9 @@ fn audit_base_snapshot_cache_payload_roundtrips_sets() {
     );
     assert_eq!(decoded.health, snapshot.health);
     assert_eq!(decoded.styling, snapshot.styling);
-    assert_eq!(decoded.dupes, snapshot.dupes);
+    assert_eq!(decoded.invalid_markers, snapshot.invalid_markers);
+    assert_eq!(decoded.invalid_thresholds, snapshot.invalid_thresholds);
+    assert_eq!(decoded.duplication, snapshot.duplication);
     assert_eq!(decoded.boundary_edges, snapshot.boundary_edges);
     assert_eq!(decoded.cycles, snapshot.cycles);
     assert_eq!(decoded.public_api, snapshot.public_api);
@@ -3047,52 +3052,33 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: false,
+        flags: AuditFlags::QUIET,
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -3101,32 +3087,8 @@ fn audit_base_snapshot_cache_rejects_mismatched_key() {
         base_sha: "head".to_string(),
     };
     let cached = CachedAuditKeySnapshot {
-        branching: Vec::new(),
-        split_facts: Vec::new(),
-        accepted_dupe_groups: Vec::new(),
-        dupe_groups: Vec::new(),
-        version: AUDIT_BASE_SNAPSHOT_CACHE_VERSION,
-        cli_version: env!("CARGO_PKG_VERSION").to_string(),
-        key_hash: key.hash,
         base_sha: "other".to_string(),
-        type_aware_identity: None,
-        type_aware_gap_signature: Vec::new(),
-        syntactic_dead_code: None,
-        dead_code: vec!["dead:a".to_string()],
-        unscoped_dead_code: vec![],
-        unprovable_dead_code: vec![],
-        assumed_used_types: vec![],
-        health: vec![],
-        styling: vec![],
-        dupes: vec![],
-        boundary_edges: vec![],
-        cycles: vec![],
-        public_api: vec![],
-        public_api_consumers: vec![],
-        public_api_signatures: None,
-        own_config_unused_code: None,
-        critical_entries: None,
-        installed: InstalledContextRecord::default(),
+        ..cached_from_snapshot(&key, &AuditKeySnapshot::default()).unwrap()
     };
     let cache_dir = audit_base_snapshot_cache_dir(&cache_root);
     ensure_audit_base_snapshot_cache_dir(&cache_dir).expect("cache dir should be created");
@@ -3150,7 +3112,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
     .expect("config should be written");
     fs::write(
         root.join("base.json"),
-        r#"{"rules":{"unused-exports":"off"}}"#,
+        r#"{"rules":{"unused-export":"off"}}"#,
     )
     .expect("base config should be written");
 
@@ -3162,52 +3124,33 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: false,
+        flags: AuditFlags::QUIET,
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -3215,7 +3158,7 @@ fn audit_base_snapshot_cache_key_includes_extended_config() {
     let first = config_file_fingerprint(&opts).expect("fingerprint should be computed");
     fs::write(
         root.join("base.json"),
-        r#"{"rules":{"unused-exports":"error"}}"#,
+        r#"{"rules":{"unused-export":"error"}}"#,
     )
     .expect("base config should be updated");
     let second = config_file_fingerprint(&opts).expect("fingerprint should be recomputed");
@@ -3259,52 +3202,37 @@ fn audit_gate_all_skips_base_snapshot() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: fallow_types::flag_set!(AuditFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            BRIEF: true,
+        }),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: true,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -3343,7 +3271,7 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
     )
     .expect("config should be written");
     let duplicated = "export function same(input: number): number {\n  const doubled = input * 2;\n  const shifted = doubled + 1;\n  return shifted;\n}\n";
@@ -3358,10 +3286,10 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         &["-c", "commit.gpgsign=false", "commit", "-m", "initial"],
     );
     fs::write(root.join("README.md"), "after\n").expect("readme should be modified");
-    fs::create_dir_all(root.join(".fallow/cache/dupes-tokens-v2"))
+    fs::create_dir_all(root.join(".fallow/cache/duplication-tokens-v2"))
         .expect("cache dir should be created");
     fs::write(
-        root.join(".fallow/cache/dupes-tokens-v2/cache.bin"),
+        root.join(".fallow/cache/duplication-tokens-v2/cache.bin"),
         b"cache",
     )
     .expect("cache artifact should be written");
@@ -3376,52 +3304,37 @@ fn audit_gate_new_only_skips_base_snapshot_for_docs_only_diff() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: fallow_types::flag_set!(AuditFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            PERFORMANCE: true,
+        }),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: true,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -3494,52 +3407,37 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: fallow_types::flag_set!(AuditFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            PERFORMANCE: true,
+        }),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: true,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -3550,8 +3448,8 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
     assert!(timings.discover_ms.abs() < f64::EPSILON);
     assert!(timings.parse_ms.abs() < f64::EPSILON);
     assert!(
-        result.dupes.is_some(),
-        "dupes should run when changed files exist"
+        result.duplication.is_some(),
+        "duplication should run when changed files exist"
     );
 }
 
@@ -3561,10 +3459,6 @@ fn audit_reuses_dead_code_parse_for_health_when_production_matches() {
 /// line. The new-only gate must classify that group as inherited, not
 /// introduced.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; linear setup/assert, length is not a maintainability concern"
-)]
 fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
     let helper = "export function eq(xs: string[], ys: string[]): boolean {\n  if (xs.length !== ys.length) {\n    return false;\n  }\n  for (let index = 0; index < xs.length; index += 1) {\n    if (xs[index] !== ys[index]) {\n      return false;\n    }\n  }\n  return true;\n}\n";
     let scaffolding = "export function selfTest(): boolean {\n  const alpha = ['alpha', 'beta', 'gamma'];\n  const beta = ['alpha', 'beta', 'gamma'];\n  const gamma = ['delta', 'epsilon', 'zeta'];\n  const first = eq(alpha, beta);\n  const second = eq(alpha, gamma);\n  const third = eq(beta, gamma);\n  const outcomes = [first, !second, !third];\n  const labels = ['same', 'differs', 'differs'];\n  const combined = outcomes.map((outcome, index) => `${labels[index]}:${outcome}`);\n  return combined.length === outcomes.length && outcomes.every((outcome) => outcome === true);\n}\n";
@@ -3577,7 +3471,7 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-reshape","main":"src/index.ts"}"#,
+        r#"{"name":"audit-duplication-reshape","main":"src/index.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
@@ -3611,60 +3505,41 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    let dupes = result.dupes.as_ref().expect("dupes should run");
+    let duplication = result.duplication.as_ref().expect("duplication should run");
     assert!(
-        !dupes.report.clone_groups.is_empty(),
+        !duplication.report.clone_groups.is_empty(),
         "the scaffolding clone group should still be reported"
     );
     assert!(
@@ -3688,11 +3563,11 @@ fn audit_new_only_does_not_gate_reshaped_clone_group_without_added_lines() {
 fn assert_reshaped_demotion_observability(result: &AuditResult) {
     let comparison = result.comparison.as_ref().expect("comparison retained");
     assert!(
-        comparison.dupes.demoted_count() >= 1,
+        comparison.duplication.demoted_count() >= 1,
         "the re-shaped group must be recorded as demoted"
     );
     assert!(
-        comparison.dupes.demoted_count() <= comparison.dupes.inherited_count(),
+        comparison.duplication.demoted_count() <= comparison.duplication.inherited_count(),
         "demoted groups stay counted as inherited"
     );
     assert!(
@@ -3743,12 +3618,12 @@ fn pasted_clone_audit_repo() -> tempfile::TempDir {
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-paste","main":"src/index.ts"}"#,
+        r#"{"name":"audit-duplication-paste","main":"src/index.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"threshold":1.0}}"#,
+        r#"{"duplication":{"threshold":1.0}}"#,
     )
     .expect("config should be written");
     fs::write(
@@ -3799,60 +3674,41 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    let dupes = result.dupes.as_ref().expect("dupes should run");
+    let duplication = result.duplication.as_ref().expect("duplication should run");
     assert!(
-        !dupes.report.clone_groups.is_empty(),
+        !duplication.report.clone_groups.is_empty(),
         "the pasted clone group should be reported"
     );
     assert!(
@@ -3872,7 +3728,7 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
     // Issue #2220: no demotion happened, so nothing may carry the marker and
     // the verdict/exit code stay exactly as pinned above.
     let comparison = result.comparison.as_ref().expect("comparison retained");
-    assert_eq!(comparison.dupes.demoted_count(), 0);
+    assert_eq!(comparison.duplication.demoted_count(), 0);
     assert_eq!(
         crate::audit::print_audit_result(&result, true, false),
         exit_gate_failed(),
@@ -3891,13 +3747,13 @@ fn audit_new_only_still_gates_pasted_clone_as_introduced() {
 }
 
 #[test]
-fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
+fn audit_duplication_falls_back_to_own_discovery_when_health_off() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let root = tmp.path();
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-fallback","main":"src/index.ts"}"#,
+        r#"{"name":"audit-duplication-fallback","main":"src/index.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
@@ -3931,58 +3787,43 @@ fn audit_dupes_falls_back_to_own_discovery_when_health_off() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: fallow_types::flag_set!(AuditFlags {
+            NO_CACHE: true,
+            QUIET: true,
+            PERFORMANCE: true,
+        }),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: Some(true),
         production_health: Some(false),
-        production_dupes: Some(false),
+        production_duplication: Some(false),
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: true,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    assert!(result.dupes.is_some(), "dupes should still run");
+    assert!(result.duplication.is_some(), "duplication should still run");
 }
 
 fn inherited_duplicate_audit_repo() -> tempfile::TempDir {
@@ -3999,7 +3840,7 @@ fn inherited_duplicate_audit_repo() -> tempfile::TempDir {
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":10,"minLines":3,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":10,"minLines":3,"mode":"strict"}}"#,
     )
     .expect("config should be written");
 
@@ -4044,52 +3885,33 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD~1"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -4099,9 +3921,13 @@ fn audit_gate_new_only_inherits_pre_existing_duplicates_in_focused_files() {
         result.base_snapshot_skipped,
         "comment-only JS/TS diffs should reuse current keys as the base snapshot"
     );
-    let dupes_report = &result.dupes.as_ref().expect("dupes should run").report;
+    let duplication_report = &result
+        .duplication
+        .as_ref()
+        .expect("duplication should run")
+        .report;
     assert!(
-        !dupes_report.clone_groups.is_empty(),
+        !duplication_report.clone_groups.is_empty(),
         "current run should detect the pre-existing duplicate"
     );
     assert_eq!(
@@ -4205,52 +4031,33 @@ export function App() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -4298,7 +4105,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
     );
 
     let explicit_config = root.join(".fallowrc.json");
-    fs::write(&explicit_config, r#"{"rules":{"unused-files":"error"}}"#)
+    fs::write(&explicit_config, r#"{"rules":{"unused-file":"error"}}"#)
         .expect("new config should be written");
     fs::write(root.join("src/index.ts"), "export const used = 2;\n")
         .expect("index should be modified");
@@ -4311,52 +4118,33 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::NewOnly,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -4369,11 +4157,7 @@ fn audit_base_uses_new_explicit_config_without_hard_failure() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; the inline `AuditOptions` has one line per field"
-)]
-fn audit_dupes_only_materializes_groups_touching_changed_files() {
+fn audit_duplication_only_materializes_groups_touching_changed_files() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     // The audit names files under the `dunce` spelling of the root, without
     // the Windows `\\?\` verbatim prefix that `std::fs::canonicalize` adds.
@@ -4382,12 +4166,12 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
     fs::create_dir_all(root.join("src")).expect("src dir should be created");
     fs::write(
         root.join("package.json"),
-        r#"{"name":"audit-dupes-focus","main":"src/changed.ts"}"#,
+        r#"{"name":"audit-duplication-focus","main":"src/changed.ts"}"#,
     )
     .expect("package.json should be written");
     fs::write(
         root.join(".fallowrc.json"),
-        r#"{"duplicates":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
+        r#"{"duplication":{"minTokens":5,"minLines":2,"mode":"strict"}}"#,
     )
     .expect("config should be written");
 
@@ -4418,65 +4202,46 @@ fn audit_dupes_only_materializes_groups_touching_changed_files() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
 
     let result = execute_audit(&opts).expect("audit should execute");
-    let dupes = result.dupes.expect("dupes should run");
+    let duplication = result.duplication.expect("duplication should run");
     let changed_path = root.join("src/changed.ts");
 
     assert!(
-        !dupes.report.clone_groups.is_empty(),
+        !duplication.report.clone_groups.is_empty(),
         "changed file should still match unchanged duplicate code"
     );
-    assert!(dupes.report.clone_groups.iter().all(|group| {
+    assert!(duplication.report.clone_groups.iter().all(|group| {
         group
             .instances
             .iter()
@@ -4572,10 +4337,6 @@ fn security_step_scan_skips_permission_denied_head_file() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "test fixture; the inline `AuditOptions` has one line per field"
-)]
 fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
     let tmp = tempfile::TempDir::new().expect("temp dir should be created");
     let root = tmp.path();
@@ -4607,52 +4368,33 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         config_path: &config_path,
         output: OutputFormat::Json,
         json_style: crate::json_style::JsonStyle::Compact,
-        no_cache: true,
+        flags: AuditFlags::NO_CACHE.with(AuditFlags::QUIET),
         threads: 1,
-        quiet: true,
-        allow_remote_extends: false,
         changed_since: Some("HEAD"),
-        production: false,
         production_dead_code: None,
         production_health: None,
-        production_dupes: None,
+        production_duplication: None,
         workspace: None,
         changed_workspaces: None,
-        explain: false,
-        explain_skipped: false,
-        performance: false,
         group_by: None,
         dead_code_baseline: None,
         health_baseline: None,
-        dupes_baseline: None,
+        duplication_baseline: None,
         health_baseline_mode: fallow_engine::baseline::HealthBaselineMode::default(),
-        fail_on_stale_baseline: false,
         max_crap: None,
-        file_lines_check: false,
         coverage: None,
         coverage_root: None,
         gate: AuditGate::All,
         worsened: fallow_config::AuditWorsened::Warn,
-        fail_on_warnings: super::FailOnWarnings::Off,
+        fail_on_findings: super::FailOnFindings::Off,
         fail_on_weakening: super::WeakeningGate::default(),
-        gate_test_files: false,
-        include_entry_exports: false,
-        show_cascade: false,
-        fail_on_parse_error: false,
         analyses: AuditAnalysisSelection::ALL,
-        css: false,
-        css_deep: false,
         runtime_coverage: None,
         min_invocations_hot: 100,
         mutation_report: None,
-        brief: false,
         max_decisions: 4,
-        walkthrough_guide: false,
-        walkthrough: false,
         mark_viewed: &[],
-        show_cleared: false,
         walkthrough_file: None,
-        show_deprioritized: false,
         critical_entries: &[],
         scope: None,
     };
@@ -4669,7 +4411,7 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         .expect("audit runs the dead-code pass")
         .type_aware_meta = Some(meta);
     assert!(
-        audit_type_aware_completeness_failed(&result),
+        type_aware_meta_completeness_failed(result.type_aware_meta()),
         "the fixture must fail the completeness gate"
     );
 
@@ -4682,9 +4424,8 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
     );
 }
 
-/// Base complexity values with every field set, for cache round trips.
-fn sample_complexity_metrics() -> fallow_api::audit_keys::ComplexityMetrics {
-    fallow_api::audit_keys::ComplexityMetrics {
+fn sample_complexity_metrics() -> fallow_engine::audit::audit_keys::ComplexityMetrics {
+    fallow_engine::audit::audit_keys::ComplexityMetrics {
         line: 3,
         cyclomatic: 17,
         cognitive: 16,
@@ -4692,6 +4433,7 @@ fn sample_complexity_metrics() -> fallow_api::audit_keys::ComplexityMetrics {
         line_count: 12,
         exceeded: fallow_output::ExceededThreshold::CognitiveCrap,
         severity: fallow_output::FindingSeverity::High,
-        crap_estimated: true,
+        measured_crap: Some((42.5, 50.0)),
+        crap_estimated: false,
     }
 }

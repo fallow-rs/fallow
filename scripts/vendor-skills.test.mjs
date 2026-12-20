@@ -59,7 +59,7 @@ test("listFiles rejects symlinks", () => {
 test("launcher transform pins each download-and-run form of the fallow package", () => {
   const source = [
     "npx fallow dead-code",
-    "Run `npx fallow recommend` or `pnpm dlx fallow recommend`.",
+    "Run `npx fallow setup recommend` or `pnpm dlx fallow setup recommend`.",
     "bunx fallow audit; yarn dlx fallow audit; npx --yes fallow health",
     "npx --no-install fallow --version",
     "codex mcp add fallow -- npx --no fallow-mcp",
@@ -69,7 +69,7 @@ test("launcher transform pins each download-and-run form of the fallow package",
     pinLaunchers(source, "3.42.0"),
     [
       "npx fallow@3.42.0 dead-code",
-      "Run `npx fallow@3.42.0 recommend` or `pnpm dlx fallow@3.42.0 recommend`.",
+      "Run `npx fallow@3.42.0 setup recommend` or `pnpm dlx fallow@3.42.0 setup recommend`.",
       "bunx fallow@3.42.0 audit; yarn dlx fallow@3.42.0 audit; npx --yes fallow@3.42.0 health",
       "npx --no-install fallow --version",
       "codex mcp add fallow -- npx --no fallow-mcp",

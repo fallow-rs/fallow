@@ -1,13 +1,13 @@
-//! Shared health CodeClimate issue construction.
+//! Shared health CodeClimate finding construction.
 
 use std::path::Path;
 
 use crate::{
-    CodeClimateIssue, CodeClimateIssueInput, CodeClimateSeverity, ComplexityViolation,
+    CodeClimateFinding, CodeClimateFindingInput, CodeClimateSeverity, ComplexityViolation,
     CoverageIntelligenceFinding, CoverageIntelligenceRecommendation, CoverageIntelligenceVerdict,
     ExceededThreshold, FindingSeverity, HealthReport, HealthSummary, RuntimeCoverageFinding,
     RuntimeCoverageVerdict, ShallowDirectoryFinding, StylingFinding, StylingFindingSeverity,
-    UntestedExportFinding, UntestedFileFinding, build_codeclimate_issue,
+    UntestedExportFinding, UntestedFileFinding, build_codeclimate_finding,
     codeclimate_fingerprint_hash, normalize_uri,
 };
 use fallow_types::output_dead_code::EffectiveSeverity;
@@ -21,12 +21,12 @@ struct HealthCodeClimateContext<'a> {
 }
 
 impl HealthCodeClimateContext<'_> {
-    fn complexity_issue(&self, finding: &ComplexityViolation) -> CodeClimateIssue {
+    fn complexity_finding(&self, finding: &ComplexityViolation) -> CodeClimateFinding {
         let path = codeclimate_path(&finding.path, self.root);
-        let check_name = complexity_check_name(finding);
+        let check_name = complexity_check_name(finding.exceeded);
         let line_str = finding.line.to_string();
         let fp = codeclimate_fingerprint_hash(&[check_name, &path, &line_str, &finding.name]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name,
             description: &self.complexity_description(finding),
             severity: complexity_codeclimate_severity(finding),
@@ -37,7 +37,34 @@ impl HealthCodeClimateContext<'_> {
         })
     }
 
-    fn styling_issue(&self, finding: &StylingFinding) -> CodeClimateIssue {
+    fn threshold_finding(
+        &self,
+        finding: &crate::InvalidThresholdOverrideFinding,
+    ) -> CodeClimateFinding {
+        let path = codeclimate_path(&finding.path, self.root);
+        let check_name = fallow_types::rules::Rule::InvalidThresholdOverride.report_id();
+        build_codeclimate_finding(CodeClimateFindingInput {
+            check_name,
+            description: &finding.description(),
+            severity: if finding.blocks() {
+                CodeClimateSeverity::Major
+            } else {
+                CodeClimateSeverity::Minor
+            },
+            category: "Bug Risk",
+            path: &path,
+            begin_line: Some(finding.line),
+            fingerprint: &codeclimate_fingerprint_hash(&[
+                check_name,
+                &path,
+                &finding.line.to_string(),
+                &finding.problem.to_code().to_string(),
+                finding.token.as_deref().unwrap_or_default(),
+            ]),
+        })
+    }
+
+    fn styling_finding(&self, finding: &StylingFinding) -> CodeClimateFinding {
         let path = codeclimate_path(Path::new(&finding.path), self.root);
         let check_name = format!("fallow/{}", finding.code);
         let description = format!("[{}] {}: {}", finding.code, finding.sub_kind, finding.value);
@@ -49,7 +76,7 @@ impl HealthCodeClimateContext<'_> {
             &finding.sub_kind,
             &finding.value,
         ]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name: &check_name,
             description: &description,
             severity: styling_finding_severity(finding.effective_severity),
@@ -102,7 +129,7 @@ impl HealthCodeClimateContext<'_> {
         }
     }
 
-    fn runtime_coverage_issue(&self, finding: &RuntimeCoverageFinding) -> CodeClimateIssue {
+    fn runtime_coverage_finding(&self, finding: &RuntimeCoverageFinding) -> CodeClimateFinding {
         let path = codeclimate_path(&finding.path, self.root);
         let check_name = runtime_coverage_check_name(finding.verdict);
         let invocations_hint = finding.invocations.map_or_else(
@@ -121,7 +148,7 @@ impl HealthCodeClimateContext<'_> {
             &finding.line.to_string(),
             &finding.function,
         ]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name,
             description: &description,
             severity: runtime_coverage_severity(finding.verdict),
@@ -132,10 +159,10 @@ impl HealthCodeClimateContext<'_> {
         })
     }
 
-    fn coverage_intelligence_issue(
+    fn coverage_intelligence_finding(
         &self,
         finding: &CoverageIntelligenceFinding,
-    ) -> Option<CodeClimateIssue> {
+    ) -> Option<CodeClimateFinding> {
         let severity = coverage_intelligence_severity(finding.verdict)?;
         let path = codeclimate_path(&finding.path, self.root);
         let check_name = coverage_intelligence_check_name(finding.recommendation);
@@ -151,7 +178,7 @@ impl HealthCodeClimateContext<'_> {
             identity,
             &finding.id,
         ]);
-        Some(build_codeclimate_issue(CodeClimateIssueInput {
+        Some(build_codeclimate_finding(CodeClimateFindingInput {
             check_name,
             description: &description,
             severity,
@@ -162,7 +189,7 @@ impl HealthCodeClimateContext<'_> {
         }))
     }
 
-    fn untested_file_issue(&self, item: &UntestedFileFinding) -> CodeClimateIssue {
+    fn untested_file_finding(&self, item: &UntestedFileFinding) -> CodeClimateFinding {
         let path = codeclimate_path(&item.file.path, self.root);
         let description = format!(
             "File is runtime-reachable but has no test dependency path ({} value export{})",
@@ -174,7 +201,7 @@ impl HealthCodeClimateContext<'_> {
             },
         );
         let fp = codeclimate_fingerprint_hash(&["fallow/untested-file", &path]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/untested-file",
             description: &description,
             severity: CodeClimateSeverity::Minor,
@@ -185,9 +212,9 @@ impl HealthCodeClimateContext<'_> {
         })
     }
 
-    /// The anchor file holds the issue. The fingerprint reads the directory,
+    /// The anchor file holds the finding. The fingerprint reads the directory,
     /// so a new anchor file keeps the fingerprint.
-    fn shallow_directory_issue(dir: &ShallowDirectoryFinding) -> CodeClimateIssue {
+    fn shallow_directory_finding(dir: &ShallowDirectoryFinding) -> CodeClimateFinding {
         let directory = normalize_uri(&dir.path.display().to_string());
         let path = normalize_uri(&dir.anchor_file.display().to_string());
         let description = format!(
@@ -195,7 +222,7 @@ impl HealthCodeClimateContext<'_> {
             dir.shown_count, dir.hidden_count,
         );
         let fp = codeclimate_fingerprint_hash(&["fallow/shallow-directory", &directory]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/shallow-directory",
             description: &description,
             severity: CodeClimateSeverity::Info,
@@ -206,7 +233,7 @@ impl HealthCodeClimateContext<'_> {
         })
     }
 
-    fn untested_export_issue(&self, item: &UntestedExportFinding) -> CodeClimateIssue {
+    fn untested_export_finding(&self, item: &UntestedExportFinding) -> CodeClimateFinding {
         let path = codeclimate_path(&item.export.path, self.root);
         let description = format!(
             "Export '{}' is runtime-reachable but never referenced by test-reachable modules",
@@ -219,7 +246,7 @@ impl HealthCodeClimateContext<'_> {
             &line_str,
             &item.export.export_name,
         ]);
-        build_codeclimate_issue(CodeClimateIssueInput {
+        build_codeclimate_finding(CodeClimateFindingInput {
             check_name: "fallow/untested-export",
             description: &description,
             severity: CodeClimateSeverity::Minor,
@@ -231,43 +258,61 @@ impl HealthCodeClimateContext<'_> {
     }
 }
 
-/// Build CodeClimate issues from health / complexity analysis results.
+fn describe_audit_comparison(cc_row: &mut CodeClimateFinding, finding: &crate::HealthFinding) {
+    // A saved budget can be below the base. Show the comparison
+    // without changing the fingerprint.
+    if !finding.worsened_metrics.is_empty() {
+        let class = if finding.attribution == Some(crate::AuditFindingAttribution::Worsened) {
+            "worsened"
+        } else {
+            "introduced"
+        };
+        let reference = if finding
+            .audit_budget
+            .is_some_and(|budget| budget.anchor_source == crate::AuditAnchorSource::Baseline)
+        {
+            "the saved budget"
+        } else {
+            "the base"
+        };
+        cc_row.description = format!(
+            "{} ({class} against {reference}: {})",
+            cc_row.description,
+            crate::describe_worsened_metrics(&finding.worsened_metrics)
+        );
+        if let Some(budget) = finding.audit_budget {
+            cc_row.description.push_str(" (");
+            cc_row.description.push_str(&budget.describe());
+            cc_row.description.push(')');
+        }
+    } else if let Some(metrics) = finding
+        .audit_base
+        .and_then(|base| base.describe_exceeded(&finding.violation))
+    {
+        cc_row.description = format!(
+            "{} (inherited from the base: {metrics})",
+            cc_row.description
+        );
+    }
+}
+
+/// Build CodeClimate findings from health / complexity analysis results.
 #[must_use]
-pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeClimateIssue> {
-    let mut issues = Vec::new();
+pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeClimateFinding> {
+    let mut cc_rows = Vec::new();
     let ctx = HealthCodeClimateContext {
         root,
         summary: &report.summary,
     };
 
     for finding in &report.findings {
-        let mut issue = ctx.complexity_issue(finding);
-        // Audit only: name the measured values that grew against the base
-        // finding. An inherited finding names the base and head values of its
-        // exceeded metrics. The fingerprint does not read the description.
-        if !finding.worsened_metrics.is_empty() {
-            let class = if finding.attribution == Some(crate::AuditFindingAttribution::Worsened) {
-                "worsened"
-            } else {
-                "introduced"
-            };
-            issue.description = format!(
-                "{} ({class} against the base: {})",
-                issue.description,
-                crate::describe_worsened_metrics(&finding.worsened_metrics)
-            );
-        } else if let Some(metrics) = finding
-            .audit_base
-            .and_then(|base| base.describe_exceeded(&finding.violation))
-        {
-            issue.description =
-                format!("{} (inherited from the base: {metrics})", issue.description);
-        }
+        let mut cc_row = ctx.complexity_finding(finding);
+        describe_audit_comparison(&mut cc_row, finding);
         if finding.gate_exemption == Some(crate::AuditGateExemption::TestFile) {
-            issue.description =
-                format!("{} (test file: audit does not gate it)", issue.description);
+            cc_row.description =
+                format!("{} (test file: audit does not gate it)", cc_row.description);
         }
-        issue.audit = finding
+        cc_row.audit = finding
             .attribution
             .or_else(|| {
                 finding.introduced.map(|introduced| {
@@ -283,34 +328,41 @@ pub fn build_health_codeclimate(report: &HealthReport, root: &Path) -> Vec<CodeC
                 gate_exemption: finding.gate_exemption,
                 gate: None,
             });
-        issues.push(issue);
+        cc_rows.push(cc_row);
+    }
+    for finding in &report.threshold_findings {
+        let mut row = ctx.threshold_finding(finding);
+        row.audit = finding
+            .introduced
+            .map(crate::dead_code_codeclimate::audit_review_context);
+        cc_rows.push(row);
     }
     for finding in &report.styling_findings {
-        let mut issue = ctx.styling_issue(finding);
-        issue.audit = finding
+        let mut cc_row = ctx.styling_finding(finding);
+        cc_row.audit = finding
             .internal
             .introduced
             .map(crate::dead_code_codeclimate::audit_review_context);
-        issues.push(issue);
+        cc_rows.push(cc_row);
     }
 
     if let Some(ref production) = report.runtime_coverage {
         for finding in &production.findings {
-            issues.push(ctx.runtime_coverage_issue(finding));
+            cc_rows.push(ctx.runtime_coverage_finding(finding));
         }
     }
 
     if let Some(ref intelligence) = report.coverage_intelligence {
         for finding in &intelligence.findings {
-            if let Some(issue) = ctx.coverage_intelligence_issue(finding) {
-                issues.push(issue);
+            if let Some(cc_row) = ctx.coverage_intelligence_finding(finding) {
+                cc_rows.push(cc_row);
             }
         }
     }
 
-    push_section_issues(&ctx, report, &mut issues);
+    push_section_findings(&ctx, report, &mut cc_rows);
 
-    issues
+    cc_rows
 }
 
 fn codeclimate_path(path: &Path, root: &Path) -> String {
@@ -323,7 +375,9 @@ fn codeclimate_path(path: &Path, root: &Path) -> String {
     )
 }
 
-const fn coverage_intelligence_check_name(
+/// CI identity for a coverage recommendation.
+#[must_use]
+pub const fn coverage_intelligence_check_name(
     recommendation: CoverageIntelligenceRecommendation,
 ) -> &'static str {
     match recommendation {
@@ -342,10 +396,13 @@ const fn coverage_intelligence_check_name(
     }
 }
 
-const fn complexity_check_name(finding: &ComplexityViolation) -> &'static str {
-    match finding.exceeded {
-        ExceededThreshold::Both => "fallow/high-complexity",
-        ExceededThreshold::Cyclomatic => "fallow/high-cyclomatic-complexity",
+/// CI identity for a threshold, including combined thresholds from saved reports.
+#[must_use]
+pub const fn complexity_check_name(exceeded: ExceededThreshold) -> &'static str {
+    match exceeded {
+        ExceededThreshold::Both | ExceededThreshold::Cyclomatic => {
+            "fallow/high-cyclomatic-complexity"
+        }
         ExceededThreshold::Cognitive => "fallow/high-cognitive-complexity",
         ExceededThreshold::Crap
         | ExceededThreshold::CyclomaticCrap
@@ -384,7 +441,9 @@ const fn styling_finding_severity(severity: StylingFindingSeverity) -> CodeClima
     }
 }
 
-const fn runtime_coverage_check_name(verdict: RuntimeCoverageVerdict) -> &'static str {
+/// CI identity for a runtime coverage verdict.
+#[must_use]
+pub const fn runtime_coverage_check_name(verdict: RuntimeCoverageVerdict) -> &'static str {
     match verdict {
         RuntimeCoverageVerdict::SafeToDelete => "fallow/runtime-safe-to-delete",
         RuntimeCoverageVerdict::ReviewRequired => "fallow/runtime-review-required",
@@ -416,26 +475,30 @@ const fn coverage_intelligence_severity(
     }
 }
 
-/// The issues of the coverage gaps and shallow directories sections.
-fn push_section_issues(
+/// The findings of the coverage gaps and shallow directories sections.
+fn push_section_findings(
     ctx: &HealthCodeClimateContext<'_>,
     report: &HealthReport,
-    issues: &mut Vec<CodeClimateIssue>,
+    cc_rows: &mut Vec<CodeClimateFinding>,
 ) {
     if let Some(ref gaps) = report.coverage_gaps {
-        issues.extend(gaps.files.iter().map(|item| ctx.untested_file_issue(item)));
-        issues.extend(
+        cc_rows.extend(
+            gaps.files
+                .iter()
+                .map(|item| ctx.untested_file_finding(item)),
+        );
+        cc_rows.extend(
             gaps.exports
                 .iter()
-                .map(|item| ctx.untested_export_issue(item)),
+                .map(|item| ctx.untested_export_finding(item)),
         );
     }
     if let Some(ref section) = report.shallow_directories {
-        issues.extend(
+        cc_rows.extend(
             section
                 .directories
                 .iter()
-                .map(HealthCodeClimateContext::shallow_directory_issue),
+                .map(HealthCodeClimateContext::shallow_directory_finding),
         );
     }
 }
@@ -496,14 +559,14 @@ mod tests {
             ..HealthReport::default()
         };
 
-        let issues = build_health_codeclimate(&report, Path::new("/root"));
+        let cc_rows = build_health_codeclimate(&report, Path::new("/root"));
 
-        assert_eq!(issues.len(), 1);
-        let issue = &issues[0];
-        assert_eq!(issue.check_name, "fallow/high-complexity");
-        assert_eq!(issue.location.path, "app/%5Bid%5D/page.tsx");
-        assert_eq!(issue.location.lines.begin, 7);
-        assert_eq!(issue.severity, CodeClimateSeverity::Major);
+        assert_eq!(cc_rows.len(), 1);
+        let cc_row = &cc_rows[0];
+        assert_eq!(cc_row.check_name, "fallow/high-cyclomatic-complexity");
+        assert_eq!(cc_row.location.path, "app/%5Bid%5D/page.tsx");
+        assert_eq!(cc_row.location.lines.begin, 7);
+        assert_eq!(cc_row.severity, CodeClimateSeverity::Major);
     }
 
     #[test]
@@ -527,27 +590,27 @@ mod tests {
             ..HealthReport::default()
         };
 
-        let issues = build_health_codeclimate(&report, Path::new("/root"));
+        let cc_rows = build_health_codeclimate(&report, Path::new("/root"));
 
-        assert_eq!(issues.len(), 1);
-        let issue = &issues[0];
-        assert_eq!(issue.check_name, "fallow/css-selector-complexity");
-        assert_eq!(issue.location.path, "src/styles.css");
-        assert_eq!(issue.location.lines.begin, 4);
-        assert_eq!(issue.severity, CodeClimateSeverity::Major);
+        assert_eq!(cc_rows.len(), 1);
+        let cc_row = &cc_rows[0];
+        assert_eq!(cc_row.check_name, "fallow/css-selector-complexity");
+        assert_eq!(cc_row.location.path, "src/styles.css");
+        assert_eq!(cc_row.location.lines.begin, 4);
+        assert_eq!(cc_row.severity, CodeClimateSeverity::Major);
         assert_eq!(
-            issue.audit, None,
+            cc_row.audit, None,
             "outside an audit there is no attribution"
         );
 
         let mut inherited = report;
         inherited.styling_findings[0].internal.introduced = Some(false);
-        let issues = build_health_codeclimate(&inherited, Path::new("/root"));
+        let cc_rows = build_health_codeclimate(&inherited, Path::new("/root"));
         assert_eq!(
-            issues[0].audit.map(|context| context.attribution),
+            cc_rows[0].audit.map(|context| context.attribution),
             Some(crate::AuditFindingAttribution::Inherited)
         );
-        assert_eq!(issues[0].fingerprint, issue.fingerprint);
+        assert_eq!(cc_rows[0].fingerprint, cc_row.fingerprint);
     }
 
     fn crap_violation(
@@ -608,30 +671,30 @@ mod tests {
             max_unit_size: 60,
         }));
 
-        let issues = build_health_codeclimate(&report, Path::new("/root"));
+        let cc_rows = build_health_codeclimate(&report, Path::new("/root"));
 
-        assert_eq!(issues.len(), 1);
+        assert_eq!(cc_rows.len(), 1);
         assert!(
-            issues[0].description.contains("threshold: 100.0"),
+            cc_rows[0].description.contains("threshold: 100.0"),
             "{}",
-            issues[0].description
+            cc_rows[0].description
         );
         assert!(
-            !issues[0].description.contains("threshold: 30.0"),
+            !cc_rows[0].description.contains("threshold: 30.0"),
             "{}",
-            issues[0].description
+            cc_rows[0].description
         );
     }
 
     #[test]
     fn codeclimate_description_falls_back_to_the_global_ceiling() {
-        let issues = build_health_codeclimate(&crap_report(None), Path::new("/root"));
+        let cc_rows = build_health_codeclimate(&crap_report(None), Path::new("/root"));
 
-        assert_eq!(issues.len(), 1);
+        assert_eq!(cc_rows.len(), 1);
         assert!(
-            issues[0].description.contains("threshold: 30.0"),
+            cc_rows[0].description.contains("threshold: 30.0"),
             "{}",
-            issues[0].description
+            cc_rows[0].description
         );
     }
 
@@ -639,18 +702,18 @@ mod tests {
     fn codeclimate_crap_description_marks_estimated_coverage() {
         let mut report = crap_report(None);
         report.findings[0].violation.coverage_source = Some(crate::CoverageSource::Estimated);
-        let issues = build_health_codeclimate(&report, Path::new("/root"));
+        let cc_rows = build_health_codeclimate(&report, Path::new("/root"));
         assert!(
-            issues[0]
+            cc_rows[0]
                 .description
                 .ends_with("cyclomatic 11, estimated coverage)"),
             "{}",
-            issues[0].description
+            cc_rows[0].description
         );
     }
 
     #[test]
-    fn health_severities_reach_serialized_codeclimate_issues() {
+    fn health_severities_reach_serialized_codeclimate_findings() {
         for (severity, expected) in [
             (FindingSeverity::Critical, "critical"),
             (FindingSeverity::High, "major"),
@@ -662,21 +725,21 @@ mod tests {
                 findings: vec![violation.into()],
                 ..HealthReport::default()
             };
-            let issues = crate::codeclimate_issues_to_value(&build_health_codeclimate(
+            let cc_rows = crate::codeclimate_findings_to_value(&build_health_codeclimate(
                 &report,
                 Path::new("/root"),
             ));
-            let issues = issues
+            let cc_rows = cc_rows
                 .as_array()
                 .expect("CodeClimate output must be an array");
-            assert_eq!(issues.len(), 1);
-            assert_eq!(issues[0]["severity"], expected);
-            assert_eq!(issues[0]["check_name"], "fallow/high-crap-score");
+            assert_eq!(cc_rows.len(), 1);
+            assert_eq!(cc_rows[0]["severity"], expected);
+            assert_eq!(cc_rows[0]["check_name"], "fallow/high-crap-score");
         }
     }
 
     #[test]
-    fn runtime_verdicts_reach_serialized_codeclimate_issues() {
+    fn runtime_verdicts_reach_serialized_codeclimate_findings() {
         use crate::{RuntimeCoverageConfidence, RuntimeCoverageEvidence, RuntimeCoverageReport};
 
         for (verdict, check_name, severity) in [
@@ -740,23 +803,23 @@ mod tests {
                 }),
                 ..HealthReport::default()
             };
-            let issues = crate::codeclimate_issues_to_value(&build_health_codeclimate(
+            let cc_rows = crate::codeclimate_findings_to_value(&build_health_codeclimate(
                 &report,
                 Path::new("/root"),
             ));
-            let issues = issues
+            let cc_rows = cc_rows
                 .as_array()
                 .expect("CodeClimate output must be an array");
-            assert_eq!(issues.len(), 1, "{verdict:?}");
-            assert_eq!(issues[0]["check_name"], check_name);
-            assert_eq!(issues[0]["severity"], severity);
-            assert_eq!(issues[0]["location"]["path"], "src/legacy.ts");
-            assert_eq!(issues[0]["location"]["lines"]["begin"], 12);
+            assert_eq!(cc_rows.len(), 1, "{verdict:?}");
+            assert_eq!(cc_rows[0]["check_name"], check_name);
+            assert_eq!(cc_rows[0]["severity"], severity);
+            assert_eq!(cc_rows[0]["location"]["path"], "src/legacy.ts");
+            assert_eq!(cc_rows[0]["location"]["lines"]["begin"], 12);
         }
     }
 
     #[test]
-    fn coverage_intelligence_verdicts_and_recommendations_reach_serialized_issues() {
+    fn coverage_intelligence_verdicts_and_recommendations_reach_serialized_findings() {
         use crate::{
             CoverageIntelligenceConfidence, CoverageIntelligenceEvidence,
             CoverageIntelligenceReport,
@@ -819,20 +882,20 @@ mod tests {
                     }),
                     ..HealthReport::default()
                 };
-                let issues = crate::codeclimate_issues_to_value(&build_health_codeclimate(
+                let cc_rows = crate::codeclimate_findings_to_value(&build_health_codeclimate(
                     &report,
                     Path::new("/root"),
                 ));
-                let issues = issues
+                let cc_rows = cc_rows
                     .as_array()
                     .expect("CodeClimate output must be an array");
                 if let Some(severity) = severity {
-                    assert_eq!(issues.len(), 1, "{verdict:?}");
-                    assert_eq!(issues[0]["check_name"], check_name);
-                    assert_eq!(issues[0]["severity"], severity);
-                    assert_eq!(issues[0]["location"]["path"], "src/legacy.ts");
+                    assert_eq!(cc_rows.len(), 1, "{verdict:?}");
+                    assert_eq!(cc_rows[0]["check_name"], check_name);
+                    assert_eq!(cc_rows[0]["severity"], severity);
+                    assert_eq!(cc_rows[0]["location"]["path"], "src/legacy.ts");
                 } else {
-                    assert!(issues.is_empty(), "{verdict:?}");
+                    assert!(cc_rows.is_empty(), "{verdict:?}");
                 }
             }
         }

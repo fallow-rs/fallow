@@ -1,5 +1,5 @@
-//! `fallow config --resolved` prints each decision of a run with its cause.
-//! `fallow config` without the flag keeps its loader path and exit codes.
+//! `fallow config show --resolved` prints each decision of a run with its cause.
+//! `fallow config show` without the flag keeps its loader path and exit codes.
 
 #![allow(
     clippy::unwrap_used,
@@ -8,7 +8,7 @@
 )]
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use tempfile::TempDir;
@@ -46,9 +46,15 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
+/// The project root without links. The macOS temp directory is behind one, and
+/// the resolved view prints an absolute path below a linked root.
+fn resolved_root(tmp: &TempDir) -> PathBuf {
+    dunce::canonicalize(tmp.path()).unwrap()
+}
+
 fn config(tmp: &TempDir, args: &[&str], env: &[(&str, &str)]) -> CommandOutput {
-    let root = tmp.path().to_str().unwrap().to_owned();
-    let mut all = vec!["config", "--root", root.as_str()];
+    let root = resolved_root(tmp);
+    let mut all = vec!["config", "show", "--root", root.to_str().unwrap()];
     all.extend_from_slice(args);
     run_fallow_raw_with_env(&all, env)
 }
@@ -88,7 +94,7 @@ fn resolved_view_names_the_source_of_each_production_mode() {
     assert_eq!(analyses["duplication"]["production"]["value"], false);
     assert_eq!(
         analyses["duplication"]["production"]["source"]["key"],
-        "production.dupes"
+        "production.duplication"
     );
     assert_eq!(analyses["health"]["production"]["value"], true);
     assert_eq!(
@@ -222,9 +228,9 @@ fn resolved_view_lists_a_rejected_value_as_ignored_and_prints_its_note() {
 fn resolved_view_of_one_analysis_rejects_only_and_skip() {
     let tmp = project(&[]);
     for (for_command, flag) in [
-        ("dead-code", "--only"),
-        ("dupes", "--only"),
-        ("health", "--skip"),
+        ("dead-code", "--only-analyses"),
+        ("duplication", "--only-analyses"),
+        ("health", "--skip-analyses"),
     ] {
         let output = config(
             &tmp,
@@ -253,8 +259,233 @@ fn resolved_view_of_one_analysis_rejects_only_and_skip() {
     }
     let audit = config(
         &tmp,
-        &["--resolved", "--for", "audit", "--only", "health"],
+        &["--resolved", "--for", "audit", "--only-analyses", "health"],
         &[],
     );
     assert_eq!(audit.code, 0, "{}", audit.stderr);
+}
+
+#[test]
+fn resolved_view_rejects_an_invalid_type_aware_requirement() {
+    let tmp = project(&[]);
+    let env = [("FALLOW_TYPE_AWARE_REQUIRE", "bogus")];
+    let analysis = run_fallow_raw_with_env(
+        &[
+            "dead-code",
+            "--root",
+            tmp.path().to_str().unwrap(),
+            "--format",
+            "json",
+        ],
+        &env,
+    );
+    assert_eq!(analysis.code, 2, "{}", analysis.stdout);
+    let message = &parse_json(&analysis)["message"];
+    assert_eq!(
+        message,
+        "FALLOW_TYPE_AWARE_REQUIRE must be best-effort or complete"
+    );
+    for format in ["human", "json"] {
+        let output = config(&tmp, &["--resolved", "--format", format], &env);
+        assert_eq!(output.code, analysis.code, "{}", output.stdout);
+        let error = parse_json(&output);
+        assert_eq!(error["error"], true);
+        assert_eq!(&error["message"], message);
+    }
+}
+
+#[test]
+fn resolved_view_names_the_winning_type_aware_requirement() {
+    let tmp = project(&[]);
+    let require = |args: &[&str], env: &[(&str, &str)]| {
+        let output = config(&tmp, args, env);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let view = parse_json(&output);
+        let setting = &view["settings"]["type_aware"];
+        assert_eq!(setting["value"], args.contains(&"--type-aware"));
+        view["settings"]["type_aware_require"].clone()
+    };
+    let args = ["--resolved"];
+    let default = require(&args, &[]);
+    assert_eq!(default["value"], "best-effort");
+    assert_eq!(default["source"]["kind"], "default");
+
+    fs::write(
+        tmp.path().join(".fallowrc.json"),
+        r#"{"typeAware":{"require":"best-effort"}}"#,
+    )
+    .unwrap();
+    let file = require(&args, &[]);
+    assert_eq!(file["value"], "best-effort");
+    assert_eq!(
+        file["source"],
+        serde_json::json!({
+            "kind": "config-file", "file": ".fallowrc.json", "key": "typeAware.require"
+        })
+    );
+
+    let name = "FALLOW_TYPE_AWARE_REQUIRE";
+    let env = require(&args, &[(name, "complete")]);
+    assert_eq!(env["value"], "complete");
+    assert_eq!(
+        env["source"],
+        serde_json::json!({"kind": "environment", "name": name})
+    );
+
+    let flag = require(
+        &[
+            "--resolved",
+            "--format",
+            "json",
+            "--type-aware",
+            "--type-aware-require",
+            "complete",
+        ],
+        &[(name, "bogus")],
+    );
+    assert_eq!(flag["value"], "complete");
+    assert_eq!(
+        flag["source"],
+        serde_json::json!({
+            "kind": "given", "origin": {"kind": "flag", "name": "--type-aware-require"}
+        })
+    );
+}
+
+#[test]
+fn duplication_ignores_type_aware_variables_in_the_run_and_its_view() {
+    let tmp = project(&[("index.ts", "export const n = 1;")]);
+    let root = tmp.path().to_str().unwrap();
+    let env = [
+        ("FALLOW_TYPE_AWARE", "1"),
+        ("FALLOW_TYPE_AWARE_REQUIRE", "bogus"),
+        ("FALLOW_TYPE_AWARE_PROJECTS", "tsconfig.json"),
+    ];
+    for (command, selection) in [
+        (&["duplication"][..], ["--for", "duplication"]),
+        (
+            &["--only-analyses", "duplication"][..],
+            ["--only-analyses", "duplication"],
+        ),
+    ] {
+        let run = run_fallow_raw_with_env(
+            &[command, &["--root", root, "--format", "json"]].concat(),
+            &env,
+        );
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        let output = config(&tmp, &["--resolved", selection[0], selection[1]], &env);
+        assert_eq!(output.code, run.code, "{}", output.stdout);
+        let view = parse_json(&output);
+        let settings = &view["settings"];
+        assert_eq!(settings["type_aware"]["value"], false);
+        assert_eq!(settings["type_aware_require"]["value"], "best-effort");
+        assert_eq!(
+            settings["type_aware_projects"]["value"],
+            serde_json::json!([])
+        );
+        for (name, _) in env {
+            assert!(
+                view["env"]["ignored"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry == name),
+                "{view:#}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resolved_view_rejects_an_explicit_option_without_a_type_aware_pass() {
+    let tmp = project(&[]);
+    for args in [
+        &["--resolved", "--for", "duplication", "--type-aware"][..],
+        &[
+            "--resolved",
+            "--only-analyses",
+            "duplication",
+            "--type-aware",
+        ],
+        &[
+            "--resolved",
+            "--for",
+            "audit",
+            "--only-analyses",
+            "health",
+            "--type-aware",
+        ],
+    ] {
+        let output = config(&tmp, args, &[]);
+        assert_eq!(output.code, 2, "{args:?} {}", output.stdout);
+        let error = parse_json(&output);
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("--type-aware has no effect"),
+            "{error:#}"
+        );
+    }
+}
+
+#[test]
+fn resolved_view_checks_the_same_configured_projects_as_dead_code() {
+    let tmp = project(&[
+        (
+            ".fallowrc.json",
+            r#"{"typeAware":{"enabled":true,"projects":["tsconfig.json","missing.json"]}}"#,
+        ),
+        ("tsconfig.json", "{}"),
+    ]);
+    let analysis = run_fallow_raw_with_env(
+        &[
+            "dead-code",
+            "--root",
+            tmp.path().to_str().unwrap(),
+            "--format",
+            "json",
+        ],
+        &[],
+    );
+    let view = config(&tmp, &["--resolved"], &[]);
+    assert_eq!(analysis.code, 2, "{}", analysis.stdout);
+    assert_eq!(view.code, analysis.code, "{}", view.stdout);
+    let error = parse_json(&view);
+    assert_eq!(error["message"], parse_json(&analysis)["message"]);
+    assert!(error["message"].as_str().unwrap().contains("missing.json"));
+    for args in [
+        &["--resolved", "--no-type-aware"][..],
+        &["--resolved", "--for", "duplication"],
+        &["--resolved", "--only-analyses", "duplication"],
+    ] {
+        let skipped = config(&tmp, args, &[]);
+        assert_eq!(skipped.code, 0, "{args:?} {}", skipped.stdout);
+    }
+}
+
+#[test]
+fn resolved_view_shows_the_winning_project_list_relative_to_the_root() {
+    let tmp = project(&[
+        (
+            ".fallowrc.json",
+            r#"{"typeAware":{"enabled":true,"projects":["missing.json"]}}"#,
+        ),
+        ("tsconfig.json", "{}"),
+    ]);
+    let path = resolved_root(&tmp).join("tsconfig.json");
+    let output = config(
+        &tmp,
+        &["--resolved", "--type-aware-project", path.to_str().unwrap()],
+        &[("FALLOW_TYPE_AWARE_PROJECTS", "other.json")],
+    );
+    assert_eq!(output.code, 0, "{}", output.stdout);
+    assert_eq!(
+        parse_json(&output)["settings"]["type_aware_projects"],
+        serde_json::json!({
+            "value": ["tsconfig.json"],
+            "scope": "global",
+            "source": {"kind": "given", "origin": {"kind": "flag", "name": "--type-aware-project"}}
+        })
+    );
 }

@@ -412,7 +412,7 @@ fn a_vue_script_src_file_is_a_plain_module_that_the_host_imports() {
     assert!(host.imports.iter().any(|import| {
         import.source == "./view-logic.ts"
             && matches!(
-                import.imported_name,
+                import.imported_name(),
                 fallow_types::extract::ImportedName::SideEffect
             )
     }));
@@ -508,7 +508,7 @@ fn records_calls_of_admitted_import_bindings_only() {
     let imports: Vec<_> = info
         .imports
         .iter()
-        .map(|import| import.local_name.as_str())
+        .map(|import| import.local_name())
         .collect();
     let calls: Vec<_> = facts(&info)
         .call_sites()
@@ -628,9 +628,7 @@ fn import_binding_references_record_jsx_tagged_template_and_namespace_reads() {
         .iter()
         .map(|reference| {
             (
-                info.imports[reference.import_index as usize]
-                    .local_name
-                    .as_str(),
+                info.imports[reference.import_index as usize].local_name(),
                 reference.kind,
                 reference.span_start as usize,
             )
@@ -705,7 +703,7 @@ fn embedded_scripts_remap_offsets_and_mark_template_callers() {
             .map(|(target, _, site)| {
                 let target = match target {
                     CallTarget::Local(index) => &*facts.declarations[index as usize].binding_name,
-                    CallTarget::Import(index) => info.imports[index as usize].local_name.as_str(),
+                    CallTarget::Import(index) => info.imports[index as usize].local_name(),
                 };
                 (target, site.span_start as usize)
             })
@@ -736,7 +734,7 @@ fn two_vue_script_blocks_keep_their_own_targets() {
         .call_sites()
         .map(|(target, _, _)| match target {
             CallTarget::Local(index) => facts.declarations[index as usize].binding_name.to_string(),
-            CallTarget::Import(index) => info.imports[index as usize].local_name.clone(),
+            CallTarget::Import(index) => info.imports[index as usize].local_name().to_owned(),
         })
         .collect();
     assert_eq!(targets, vec!["a", "b", "second"]);
@@ -1785,7 +1783,7 @@ fn a_local_binding_of_a_script_block_is_unknown_after_the_merge() {
     let limits = info
         .imports
         .iter()
-        .position(|import| import.local_name == "LIMIT")
+        .position(|import| import.local_name() == "LIMIT")
         .and_then(|index| u32::try_from(index).ok())
         .expect("LIMIT import");
     let args = import_call_args(&info);
@@ -1848,10 +1846,12 @@ fn call_facts_follow_the_extraction_option() {
                 &crate::module_parse::ExtractionOptions {
                     flag_patterns: &fallow_types::extract::FlagPatterns::default(),
                     mode: fallow_types::shared_state::ExtractionMode::Standard,
-                    call_facts,
-                    flags: true,
-                    component_contracts: true,
-                    security: true,
+                    needs: fallow_types::flag_set!(crate::ParseNeeds {
+                        CALL_FACTS: call_facts,
+                        FLAGS: true,
+                        COMPONENT_CONTRACTS: true,
+                        SECURITY: true,
+                    }),
                     observer: None,
                 },
             );

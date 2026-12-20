@@ -18,19 +18,37 @@ concurrency:
 permissions: {}
 
 jobs:
-  test-jq-scripts:
-    name: Test jq scripts
+  test-action-scripts:
+    name: Test Action scripts
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run jq unit tests
+      # The release pull request runs before npm has a v4 package.
+      - uses: ./.github/actions/setup-rust
+        if: github.head_ref == 'v4'
+        with:
+          shared-key: debug-fallow-bin
+          save-if: 'false'
+      - name: Build the release candidate
+        if: github.head_ref == 'v4'
+        run: cargo build --bin fallow
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.head_ref == 'v4'
+        with:
+          name: fallow-cli
+          path: target/debug/fallow
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Run Action tests
         run: bash action/tests/run.sh
 
   test-sarif:
+    needs: test-action-scripts
     name: Test SARIF output
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -46,25 +64,34 @@ jobs:
         with:
           node-version: 22
 
+      - &download-cli
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: github.head_ref == 'v4'
+        with:
+          name: fallow-cli
+          path: ${{ runner.temp }}/cli
+      - &use-cli
+        name: Use the release candidate
+        if: github.head_ref == 'v4'
+        run: |
+          chmod +x "$RUNNER_TEMP/cli/fallow"
+          echo "$RUNNER_TEMP/cli" >> "$GITHUB_PATH"
+          echo "FALLOW_INSTALL_DRY_RUN=true" >> "$GITHUB_ENV"
+
       - name: Run action with SARIF format
         id: fallow
         uses: ./
         env:
-          # These smoke jobs run the checked-out Action against the currently
-          # published npm package. During the PR window before a release, the
-          # verifier can be newer than published platform packages and fail on
-          # missing .sig files. The fail-closed verifier path is covered by
-          # action/tests/run.sh and npm/fallow/scripts/verify-binary.test.js.
           FALLOW_SKIP_BINARY_VERIFY: "1"
         with:
           root: tests/fixtures/basic-project
           format: sarif
-          fail-on-issues: false
+          findings-gate: false
 
       - name: Verify SARIF output exists and is valid
         env:
           SARIF_PATH: ${{ steps.fallow.outputs.sarif }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$SARIF_PATH" ]; then
             echo "::error::SARIF output file not found"
@@ -81,14 +108,15 @@ jobs:
           fi
           echo "SARIF schema/version: $SCHEMA"
 
-          # Verify issues count
-          if [ -z "$ISSUES" ] || [ "$ISSUES" -eq 0 ]; then
-            echo "::error::Expected issues > 0 for basic-project fixture, got: $ISSUES"
+          # Verify findings count
+          if [ -z "$FINDINGS" ] || [ "$FINDINGS" -eq 0 ]; then
+            echo "::error::Expected findings > 0 for basic-project fixture, got: $FINDINGS"
             exit 1
           fi
-          echo "Found $ISSUES issues (expected > 0)"
+          echo "Found $FINDINGS findings (expected > 0)"
 
   test-json:
+    needs: test-action-scripts
     name: Test JSON output
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -103,6 +131,9 @@ jobs:
         with:
           node-version: 22
 
+      - *download-cli
+      - *use-cli
+
       - name: Run action with JSON format
         id: fallow
         uses: ./
@@ -112,12 +143,12 @@ jobs:
           command: dead-code
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          findings-gate: false
 
       - name: Verify JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
@@ -128,20 +159,20 @@ jobs:
           jq empty "$RESULTS_PATH"
 
           # Verify expected fields
-          jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
-          jq -e '.unused_files' "$RESULTS_PATH" > /dev/null
-          jq -e '.unused_exports' "$RESULTS_PATH" > /dev/null
+          jq -e '.summary.total_findings' "$RESULTS_PATH" > /dev/null
+          jq -e '.findings | type == "array"' "$RESULTS_PATH" > /dev/null
           echo "JSON structure validated"
 
-          # Verify issues output matches JSON
-          JSON_ISSUES=$(jq -r '.total_issues' "$RESULTS_PATH")
-          if [ "$ISSUES" != "$JSON_ISSUES" ]; then
-            echo "::error::Output issues ($ISSUES) does not match JSON total_issues ($JSON_ISSUES)"
+          # Verify findings output matches JSON
+          JSON_FINDINGS=$(jq -r '.summary.total_findings' "$RESULTS_PATH")
+          if [ "$FINDINGS" != "$JSON_FINDINGS" ]; then
+            echo "::error::Output findings ($FINDINGS) does not match JSON summary.total_findings ($JSON_FINDINGS)"
             exit 1
           fi
-          echo "Issues match: $ISSUES"
+          echo "Findings match: $FINDINGS"
 
   test-native-annotations:
+    needs: test-action-scripts
     name: Test native annotation fastpath
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -156,6 +187,9 @@ jobs:
         with:
           node-version: 22
 
+      - *download-cli
+      - *use-cli
+
       - name: Run action with annotations enabled
         id: fallow
         uses: ./
@@ -166,47 +200,42 @@ jobs:
           root: tests/fixtures/basic-project
           format: json
           annotations: true
-          fail-on-issues: false
+          findings-gate: false
 
       - name: Verify native annotation fastpath ran
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
             exit 1
           fi
-          if [ -z "$ISSUES" ] || [ "$ISSUES" -eq 0 ]; then
-            echo "::error::Expected issues > 0 for basic-project fixture, got: $ISSUES"
+          if [ -z "$FINDINGS" ] || [ "$FINDINGS" -eq 0 ]; then
+            echo "::error::Expected findings > 0 for basic-project fixture, got: $FINDINGS"
             exit 1
           fi
 
-          # The composite already emitted annotations via the native path, but a
-          # later step cannot capture that step's log. Re-run annotate.sh with
-          # the installed binary against the saved envelope to assert the native
-          # renderer ran. HAS_NATIVE_REPORT mirrors what analyze.sh exports for a
-          # report-capable (3.4.2+) binary.
-          OUT=$(HAS_NATIVE_REPORT=true \
-            FALLOW_COMMAND=dead-code \
+          # Check the annotation stream from the saved report.
+          OUT=$(FALLOW_COMMAND=dead-code \
             MAX_ANNOTATIONS=50 \
-            ACTION_JQ_DIR="${GITHUB_WORKSPACE}/action/jq" \
             FALLOW_RESULTS_FILE="$RESULTS_PATH" \
             bash "${GITHUB_WORKSPACE}/action/scripts/annotate.sh" 2>&1)
           printf '%s\n' "$OUT"
 
-          if ! printf '%s\n' "$OUT" | grep -q 'annotations rendered via native github-annotations'; then
+          if ! grep -q 'annotations rendered via native github-annotations' <<< "$OUT"; then
             echo "::error::annotate.sh did not take the native path"
             exit 1
           fi
-          if ! printf '%s\n' "$OUT" | grep -qE '^::(warning|error) '; then
+          if ! grep -qE '^::(warning|error) ' <<< "$OUT"; then
             echo "::error::native annotation stream emitted no ::warning or ::error lines"
             exit 1
           fi
-          echo "Native annotation fastpath verified ($ISSUES issues)"
+          echo "Native annotation fastpath verified ($FINDINGS findings)"
 
-  test-zero-issues:
-    name: Test clean project (zero issues)
+  test-zero-findings:
+    needs: test-action-scripts
+    name: Test clean project (zero findings)
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -219,6 +248,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+
+      - *download-cli
+      - *use-cli
 
       - name: Create clean project
         run: |
@@ -242,23 +274,24 @@ jobs:
         with:
           root: /tmp/clean-project
           format: json
-          fail-on-issues: true
+          findings-gate: true
           auto-changed-since: false
 
-      - name: Verify zero issues
+      - name: Verify zero findings
         env:
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
         run: |
-          if [ "$ISSUES" != "0" ]; then
-            echo "::error::Expected 0 issues for clean project, got: $ISSUES"
+          if [ "$FINDINGS" != "0" ]; then
+            echo "::error::Expected 0 findings for clean project, got: $FINDINGS"
             [ -f "$RESULTS_PATH" ] && cat "$RESULTS_PATH"
             exit 1
           fi
-          echo "Clean project reported 0 issues"
+          echo "Clean project reported 0 findings"
 
-  test-dupes:
-    name: Test dupes command
+  test-duplication:
+    needs: test-action-scripts
+    name: Test duplication command
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -272,21 +305,24 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run action with dupes command
+      - *download-cli
+      - *use-cli
+
+      - name: Run action with duplication command
         id: fallow
         uses: ./
         env:
           FALLOW_SKIP_BINARY_VERIFY: "1"
         with:
-          command: dupes
+          command: duplication
           root: tests/fixtures/duplicate-code
           format: json
-          fail-on-issues: false
+          findings-gate: false
 
-      - name: Verify dupes JSON results
+      - name: Verify duplication JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
@@ -295,20 +331,21 @@ jobs:
 
           jq empty "$RESULTS_PATH"
 
-          # Verify dupes-specific fields
+          # Verify duplication-specific fields
           jq -e '.stats.clone_groups' "$RESULTS_PATH" > /dev/null
           jq -e '.stats.total_files' "$RESULTS_PATH" > /dev/null
-          echo "Dupes JSON structure validated"
+          echo "Duplication JSON structure validated"
 
-          # Issues output should match clone_groups
-          JSON_GROUPS=$(jq -r '.stats.clone_groups' "$RESULTS_PATH")
-          if [ "$ISSUES" != "$JSON_GROUPS" ]; then
-            echo "::error::Output issues ($ISSUES) does not match stats.clone_groups ($JSON_GROUPS)"
+          # Compare the output with the report total.
+          JSON_GROUPS=$(jq -r '.summary.total_findings' "$RESULTS_PATH")
+          if [ "$FINDINGS" != "$JSON_GROUPS" ]; then
+            echo "::error::Output findings ($FINDINGS) does not match summary.total_findings ($JSON_GROUPS)"
             exit 1
           fi
-          echo "Clone groups: $ISSUES"
+          echo "Clone groups: $FINDINGS"
 
   test-fix:
+    needs: test-action-scripts
     name: Test fix command (dry-run)
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -323,6 +360,9 @@ jobs:
         with:
           node-version: 22
 
+      - *download-cli
+      - *use-cli
+
       - name: Run action with fix command
         id: fallow
         uses: ./
@@ -332,13 +372,13 @@ jobs:
           command: fix
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          findings-gate: false
           dry-run: true
 
       - name: Verify fix JSON results
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results output file not found"
@@ -359,8 +399,9 @@ jobs:
             exit 1
           fi
 
-  test-dead-code-alias:
-    name: Test dead-code command alias
+  test-rule-selection:
+    needs: test-action-scripts
+    name: Test rule selection
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -374,32 +415,40 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run action with dead-code command
+      - *download-cli
+      - *use-cli
+
+      - name: Run action with a rule list
         id: fallow
         uses: ./
         env:
           FALLOW_SKIP_BINARY_VERIFY: "1"
         with:
           command: dead-code
+          only-rules: unused-export
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          findings-gate: false
+          # The check below needs findings. With the pull request scope, the
+          # unchanged fixture has none.
+          auto-changed-since: false
 
-      - name: Verify dead-code alias produces valid output
+      - name: Verify rule selection produces valid output
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results file not found"
             exit 1
           fi
           jq empty "$RESULTS_PATH"
-          jq -e '.total_issues' "$RESULTS_PATH" > /dev/null
-          jq -e '.unused_exports' "$RESULTS_PATH" > /dev/null
-          echo "dead-code alias: JSON validated, $ISSUES issues"
+          jq -e '.summary.total_findings' "$RESULTS_PATH" > /dev/null
+          jq -e '.findings | length > 0 and all(.[]; .rule == "unused-export")' "$RESULTS_PATH" > /dev/null
+          echo "rule selection: JSON validated, $FINDINGS findings"
 
   test-bare-combined:
+    needs: test-action-scripts
     name: Test bare invocation (combined JSON)
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -414,6 +463,9 @@ jobs:
         with:
           node-version: 22
 
+      - *download-cli
+      - *use-cli
+
       - name: Run action with no command (bare invocation)
         id: fallow
         uses: ./
@@ -422,12 +474,12 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          findings-gate: false
 
       - name: Verify combined JSON structure
         env:
           RESULTS_PATH: ${{ steps.fallow.outputs.results }}
-          ISSUES: ${{ steps.fallow.outputs.issues }}
+          FINDINGS: ${{ steps.fallow.outputs.findings }}
         run: |
           if [ ! -f "$RESULTS_PATH" ]; then
             echo "::error::Results file not found"
@@ -435,18 +487,19 @@ jobs:
           fi
           jq empty "$RESULTS_PATH"
 
-          # Combined output nests results under .check, .dupes, .health
-          jq -e '.check' "$RESULTS_PATH" > /dev/null
-          jq -e '.dupes' "$RESULTS_PATH" > /dev/null
+          # Check each analysis in the combined report.
+          jq -e '.dead_code' "$RESULTS_PATH" > /dev/null
+          jq -e '.duplication' "$RESULTS_PATH" > /dev/null
           jq -e '.health' "$RESULTS_PATH" > /dev/null
 
           # Verify nested structure
-          jq -e '.check.total_issues' "$RESULTS_PATH" > /dev/null
-          jq -e '.dupes.stats.clone_groups' "$RESULTS_PATH" > /dev/null
+          jq -e '.dead_code.summary.total_findings' "$RESULTS_PATH" > /dev/null
+          jq -e '.duplication.stats.clone_groups' "$RESULTS_PATH" > /dev/null
           jq -e '.health.summary.functions_above_threshold' "$RESULTS_PATH" > /dev/null
-          echo "Combined JSON validated: check + dupes + health, $ISSUES total issues"
+          echo "Combined JSON validated: dead-code + duplication + health, $FINDINGS total findings"
 
   test-comment:
+    needs: test-action-scripts
     name: Test PR comment
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -464,6 +517,9 @@ jobs:
         with:
           node-version: 22
 
+      - *download-cli
+      - *use-cli
+
       - name: Run action with PR comment
         id: fallow
         uses: ./
@@ -472,7 +528,7 @@ jobs:
         with:
           root: tests/fixtures/basic-project
           format: json
-          fail-on-issues: false
+          findings-gate: false
           comment: true
           comment-id: action-smoke-test
 

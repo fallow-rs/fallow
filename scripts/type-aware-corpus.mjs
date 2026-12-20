@@ -90,6 +90,7 @@ import {
 } from "./type-aware-corpus/dependencies.mjs";
 import { WIRE_PROTOCOL_VERSION } from "../tools/type-aware-sidecar/src/generated-protocol.mjs";
 import { cargoFallowBin } from "./cargo-target.mjs";
+import { findCandidates, machineTypeAware } from "./type-aware-corpus/machine-output.mjs";
 import { comparePopulation, validatePopulationMetadata } from "./type-aware-corpus/population.mjs";
 
 export { summarizeAdjudicatedFeatureBuckets };
@@ -422,16 +423,6 @@ export const runProcess = (binary, args, cwd, sidecarBin) =>
     });
   });
 
-const findCandidates = (output) => {
-  const candidates = [
-    output.unused_class_members,
-    Object(output.check).unused_class_members,
-    Object(output.results).unused_class_members,
-  ].find((value) => value !== undefined);
-  if (!Array.isArray(candidates)) fail("machine output has no unused_class_members array");
-  return candidates;
-};
-
 const candidateFields = (candidate) => {
   if (!isObject(candidate)) fail("unused class-member candidate must be an object");
   const fields = {
@@ -485,30 +476,25 @@ const indexedCandidates = (projectId, output) => {
   return candidates;
 };
 
-const typeAwareMeta = (output) =>
-  [Object(output._meta).type_aware, Object(output.meta).type_aware, null].find(
-    (value) => value !== undefined,
-  );
+const machineCandidates = (projectId, output) => {
+  try {
+    return indexedCandidates(projectId, output);
+  } catch (error) {
+    fail(`${projectId} emitted an unexpected machine output: ${describeError(error)}`);
+  }
+};
 
-const parseMachineOutput = (stdout, projectId) => {
+const parseMachineOutput = (stdout, projectId, refined) => {
   let output;
   try {
     output = JSON.parse(stdout);
   } catch (error) {
-    fail(
-      `${projectId} emitted invalid JSON: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const validEnvelope = [isObject(output), [undefined, "dead-code"].includes(output.kind)].every(
-    Boolean,
-  );
-  if (!validEnvelope) {
-    fail(`${projectId} emitted an unexpected machine-output envelope`);
+    fail(`${projectId} emitted invalid JSON: ${describeError(error)}`);
   }
   return {
     output,
-    candidates: indexedCandidates(projectId, output),
-    typeAware: typeAwareMeta(output),
+    candidates: machineCandidates(projectId, output),
+    typeAware: machineTypeAware(projectId, output, refined),
   };
 };
 
@@ -545,7 +531,7 @@ const executeFallow = async ({ project, fallowBin, sidecarBin, refined, rawPath,
     const outcome = firstDefined([failedResult.status, failedResult.signal]);
     return `${project.id} ${mode} run failed (${outcome}): ${detail.slice(0, 2_000)}`;
   });
-  const parsed = parseMachineOutput(result.stdout, project.id);
+  const parsed = parseMachineOutput(result.stdout, project.id, refined);
   return { ...result, ...parsed };
 };
 
@@ -961,13 +947,16 @@ const writeSolutionConfigFixture = (root) => {
   );
 };
 
+const isEmptyArray = (value) => Array.isArray(value) && value.length === 0;
+
 const validateSolutionConfigOutput = (output) => {
-  const metadata = Object(Object(output)._meta).type_aware;
+  const findings = findCandidates(output).length;
+  const metadata = Object(output._meta).type_aware;
   const meta = Object(metadata);
   const valid = [
-    arrayOrEmpty(output.unused_class_members).length === 1,
-    arrayOrEmpty(meta.selected_tsconfigs).length === 0,
-    arrayOrEmpty(meta.projects).length === 0,
+    findings === 1,
+    isEmptyArray(meta.selected_tsconfigs),
+    isEmptyArray(meta.projects),
     meta.unresolved_count === 1,
     meta.abstained_count === 0,
     Object(meta.abstention_reasons).no_project === 1,
@@ -979,7 +968,7 @@ const validateSolutionConfigOutput = (output) => {
   if (!valid) {
     fail(
       `solution-tsconfig full CLI smoke did not fail closed with an unresolved no-project decision: ${JSON.stringify(
-        { findings: arrayOrEmpty(output.unused_class_members).length, metadata },
+        { findings, metadata },
       )}`,
     );
   }
@@ -996,7 +985,8 @@ const runSolutionConfigCliSmoke = (options) => {
         "dead-code",
         "--root",
         root,
-        "--unused-class-members",
+        "--only-rules",
+        "unused-class-member",
         "--type-aware",
         "--type-aware-project",
         "tsconfig.json",
@@ -1160,7 +1150,7 @@ const runSupplementalMode = async (options, rawDir, iteration, mode) => {
     iteration,
     rawPath,
     raw_sha256: sha256File(rawPath),
-    ...parseMachineOutput(result.stdout, "vitest"),
+    ...parseMachineOutput(result.stdout, "vitest", refined),
   };
 };
 
@@ -1616,10 +1606,12 @@ const refinementProofs = (manifest, options) => {
   const baseline = parseMachineOutput(
     readFileSync(resolve(DEFAULT_OUT_DIR, "supplemental/vitest-baseline.json"), "utf8"),
     "vitest",
+    false,
   );
   const refined = parseMachineOutput(
     readFileSync(resolve(DEFAULT_OUT_DIR, "supplemental/vitest-refined.json"), "utf8"),
     "vitest",
+    true,
   );
   const reviewedKeys = new Set(supplementalArtifact.independent_review.reviewed_candidate_keys);
   const vitestCandidate = compareCandidateSets(

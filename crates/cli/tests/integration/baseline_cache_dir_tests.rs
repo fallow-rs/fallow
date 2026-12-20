@@ -68,7 +68,7 @@ fn every_save_baseline_command_warns_about_the_cache_dir() {
         ("", "combined.json"),
         ("dead-code", "dead-code.json"),
         ("architecture", "architecture.json"),
-        ("dupes", "dupes.json"),
+        ("duplication", "duplication.json"),
         ("health", "health.json"),
     ] {
         let dir = project();

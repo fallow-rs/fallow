@@ -1,18 +1,11 @@
 //! `fallow architecture`: cycles, boundaries and rule-pack policy rules.
-//!
-//! The command runs the dead-code pipeline with the architecture issue types
-//! selected. These tests pin that the findings, the finding ids, the exit
-//! code and the baselines stay the same as the `dead-code` structure flags,
-//! and that the JSON root has its own `kind` and `schema_version`.
 
 use std::path::Path;
 
-use crate::common::{
-    CommandOutput, parse_json, run_fallow_in_root, run_fallow_raw, strip_volatile_fields,
-};
+use crate::common::{CommandOutput, parse_json, run_fallow_in_root, run_fallow_raw};
 
 /// `ARCHITECTURE_SCHEMA_VERSION` of the `architecture` envelope.
-const ARCHITECTURE_SCHEMA_VERSION: u64 = 4;
+const ARCHITECTURE_SCHEMA_VERSION: u64 = 1;
 
 const ARCHITECTURE_ARRAYS: [&str; 7] = [
     "circular_dependencies",
@@ -114,85 +107,76 @@ fn run(command: &str, root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 fn array_len(json: &serde_json::Value, key: &str) -> usize {
+    if let Some(rows) = json["findings"].as_array() {
+        let rule = fallow_types::finding_meta::result_finding_metas()
+            .find(|m| m.result_key == key)
+            .expect("registered result")
+            .code;
+        return rows.iter().filter(|row| row["rule"] == rule).count();
+    }
     json[key].as_array().map_or(0, Vec::len)
 }
 
-/// The report body without the fields that name the command: the root `kind`
-/// and `schema_version`, `_meta` and `next_steps`. Equal bodies mean equal
-/// findings, finding ids, actions, gate outcomes and baselines.
-fn envelope_body(output: &CommandOutput) -> String {
-    let mut value = parse_json(output);
-    strip_volatile_fields(&mut value);
-    if let Some(root) = value.as_object_mut() {
-        for key in ["kind", "schema_version", "_meta", "next_steps"] {
-            root.remove(key);
-        }
+#[test]
+fn combined_sections_match_standalone_findings_and_totals() {
+    let dir = architecture_project("");
+    let args = ["--format", "json", "--quiet", "--explain"];
+    let bare = parse_json(&run_bare(dir.path(), &args));
+    for (section, command) in [("dead_code", "dead-code"), ("architecture", "architecture")] {
+        let standalone = parse_json(&run(command, dir.path(), &args));
+        assert_eq!(bare[section]["findings"], standalone["findings"]);
+        assert_eq!(
+            bare[section]["total_findings"],
+            standalone["total_findings"]
+        );
+        assert_eq!(
+            bare[section]["summary"]["total_findings"],
+            standalone["summary"]["total_findings"]
+        );
+        assert_eq!(
+            bare[section]["summary"]["by_rule"],
+            standalone["summary"]["by_rule"]
+        );
+        assert_eq!(
+            bare["_meta"][section]["rules"],
+            standalone["_meta"]["rules"]
+        );
     }
-    serde_json::to_string(&value).expect("re-serialize report body")
+    for key in ARCHITECTURE_ARRAYS {
+        assert!(bare["dead_code"]["summary"].get(key).is_none());
+    }
+    let mut invalid = bare;
+    invalid["dead_code"]["total_findings"] =
+        (invalid["dead_code"]["total_findings"].as_u64().unwrap() + 1).into();
+    invalid["architecture"]["total_findings"] =
+        (invalid["architecture"]["total_findings"].as_u64().unwrap() - 1).into();
+    assert!(fallow_output::wire::read_report(&mut invalid).is_err());
 }
 
 #[test]
-fn architecture_json_equals_dead_code_structure_filters() {
+fn architecture_findings_stay_out_of_dead_code_ci_formats() {
     let dir = architecture_project("");
-    let architecture = run("architecture", dir.path(), &["--format", "json", "--quiet"]);
-    let legacy = run(
-        "dead-code",
-        dir.path(),
-        &[
-            "--circular-deps",
-            "--re-export-cycles",
-            "--package-cycles",
-            "--boundary-violations",
-            "--policy-violations",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert_eq!(architecture.code, legacy.code, "{}", architecture.stderr);
-    let architecture_json = parse_json(&architecture);
-    let legacy_json = parse_json(&legacy);
-    assert_eq!(architecture_json["kind"], "architecture");
-    assert_eq!(
-        architecture_json["schema_version"],
-        ARCHITECTURE_SCHEMA_VERSION
-    );
-    assert_eq!(legacy_json["kind"], "dead-code");
-    assert_eq!(envelope_body(&architecture), envelope_body(&legacy));
-}
-
-#[test]
-fn architecture_grouped_json_has_architecture_grouped_kind() {
-    let dir = architecture_project("");
-    let args = ["--group-by", "directory", "--format", "json", "--quiet"];
-    let architecture = run("architecture", dir.path(), &args);
-    let legacy = run(
-        "dead-code",
-        dir.path(),
-        &[
-            "--circular-deps",
-            "--re-export-cycles",
-            "--package-cycles",
-            "--boundary-violations",
-            "--policy-violations",
-            "--group-by",
-            "directory",
-            "--format",
-            "json",
-            "--quiet",
-        ],
-    );
-    assert_eq!(architecture.code, legacy.code, "{}", architecture.stderr);
-    let json = parse_json(&architecture);
-    assert_eq!(
-        json["kind"], "architecture-grouped",
-        "{}",
-        architecture.stdout
-    );
-    assert_eq!(json["schema_version"], ARCHITECTURE_SCHEMA_VERSION);
-    assert_eq!(json["grouped_by"], "directory");
-    assert_eq!(parse_json(&legacy)["kind"], "dead-code-grouped");
-    assert_eq!(envelope_body(&architecture), envelope_body(&legacy));
+    for format in ["sarif", "codeclimate"] {
+        let args = ["--format", format, "--quiet"];
+        let dead = parse_json(&run("dead-code", dir.path(), &args));
+        let arch = parse_json(&run("architecture", dir.path(), &args));
+        let ids = |report: &serde_json::Value| {
+            let (rows, key) = if format == "sarif" {
+                (&report["runs"][0]["results"], "ruleId")
+            } else {
+                (report, "check_name")
+            };
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row[key].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let dead = ids(&dead);
+        let arch = ids(&arch);
+        assert!(!dead.is_empty() && !arch.is_empty());
+        assert!(arch.iter().all(|rule| !dead.contains(rule)), "{format}");
+    }
 }
 
 #[test]
@@ -216,7 +200,7 @@ fn architecture_save_baseline_keeps_the_dead_code_baseline_format() {
             .unwrap_or_else(|err| panic!("baseline saved ({err}): {}", save.stderr)),
     )
     .expect("baseline is JSON");
-    assert_eq!(saved["kind"], "dead-code");
+    assert_eq!(saved["dead_code"]["identity"], "dc1");
     assert_eq!(parse_json(&save)["kind"], "architecture");
 }
 
@@ -284,23 +268,7 @@ fn architecture_reports_only_architecture_findings() {
         "dead-code still reports the unused export"
     );
     for key in ARCHITECTURE_ARRAYS {
-        assert_eq!(
-            array_len(&dead_code, key),
-            array_len(&json, key),
-            "dead-code keeps reporting {key} by default"
-        );
-        let ids = |value: &serde_json::Value| -> Vec<String> {
-            value[key]
-                .as_array()
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|item| item["finding_id"].to_string())
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        assert_eq!(ids(&dead_code), ids(&json), "finding ids of {key} match");
+        assert_eq!(array_len(&dead_code, key), 0, "{key}");
     }
 }
 
@@ -368,7 +336,7 @@ fn architecture_filter_flags_select_one_kind() {
     let cycles = parse_json(&run(
         "architecture",
         dir.path(),
-        &["--cycles", "--format", "json", "--quiet"],
+        &["--only-rules=cycles", "--format", "json", "--quiet"],
     ));
     assert_eq!(array_len(&cycles, "circular_dependencies"), 1);
     assert_eq!(array_len(&cycles, "boundary_violations"), 0);
@@ -377,7 +345,7 @@ fn architecture_filter_flags_select_one_kind() {
     let boundaries = parse_json(&run(
         "architecture",
         dir.path(),
-        &["--boundaries", "--format", "json", "--quiet"],
+        &["--only-rules=boundaries", "--format", "json", "--quiet"],
     ));
     assert_eq!(array_len(&boundaries, "circular_dependencies"), 0);
     assert_eq!(array_len(&boundaries, "boundary_violations"), 1);
@@ -386,33 +354,16 @@ fn architecture_filter_flags_select_one_kind() {
     let policy = parse_json(&run(
         "architecture",
         dir.path(),
-        &["--policy", "--format", "json", "--quiet"],
-    ));
-    assert_eq!(array_len(&policy, "circular_dependencies"), 0);
-    assert_eq!(array_len(&policy, "boundary_violations"), 0);
-    assert_eq!(array_len(&policy, "policy_violations"), 1);
-
-    let legacy_cycles = run(
-        "dead-code",
-        dir.path(),
         &[
-            "--circular-deps",
-            "--re-export-cycles",
-            "--package-cycles",
+            "--only-rules=policy-violation",
             "--format",
             "json",
             "--quiet",
         ],
-    );
-    let architecture_cycles = run(
-        "architecture",
-        dir.path(),
-        &["--cycles", "--format", "json", "--quiet"],
-    );
-    assert_eq!(
-        envelope_body(&architecture_cycles),
-        envelope_body(&legacy_cycles)
-    );
+    ));
+    assert_eq!(array_len(&policy, "circular_dependencies"), 0);
+    assert_eq!(array_len(&policy, "boundary_violations"), 0);
+    assert_eq!(array_len(&policy, "policy_violations"), 1);
 }
 
 #[test]
@@ -446,14 +397,14 @@ fn architecture_accepts_a_dead_code_baseline() {
 }
 
 #[test]
-fn architecture_exit_code_matches_dead_code_severity() {
+fn architecture_errors_fail_only_the_architecture_command() {
     let dir = architecture_project(
         r#""circular-dependency": "error", "boundary-violation": "warn", "unused-export": "warn""#,
     );
     let architecture = run("architecture", dir.path(), &["--format", "json", "--quiet"]);
     let dead_code = run("dead-code", dir.path(), &["--format", "json", "--quiet"]);
     assert_eq!(architecture.code, 1, "{}", architecture.stderr);
-    assert_eq!(dead_code.code, 1, "{}", dead_code.stderr);
+    assert_eq!(dead_code.code, 0, "{}", dead_code.stderr);
 
     let all_warn = architecture_project(
         r#""circular-dependency": "warn", "boundary-violation": "warn", "unused-export": "warn""#,
@@ -494,20 +445,17 @@ fn architecture_human_output_has_one_architecture_category() {
 }
 
 #[test]
-fn dead_code_human_prints_architecture_hint_once() {
+fn dead_code_human_omits_architecture_findings_and_hint() {
     let dir = architecture_project("");
     let output = run("dead-code", dir.path(), &[]);
-    assert_eq!(
-        output.stderr.matches(HINT).count(),
-        1,
-        "one hint on stderr: {}",
-        output.stderr
-    );
-    assert!(!output.stdout.contains(HINT), "stdout stays unchanged");
-    assert!(
-        output.stdout.contains("Structure"),
-        "dead-code keeps its Structure heading"
-    );
+    assert!(!output.stderr.contains(HINT));
+    for label in [
+        "Circular dependencies",
+        "Boundary violations",
+        "Policy violations",
+    ] {
+        assert!(!output.stdout.contains(label));
+    }
 }
 
 #[test]
@@ -560,15 +508,72 @@ fn run_bare(root: &Path, args: &[&str]) -> CommandOutput {
 }
 
 #[test]
+fn bare_dead_code_selection_is_independent_of_architecture() {
+    let dir = architecture_project("");
+    for (selector, dead, architecture) in [("--only-analyses", 1, 0), ("--skip-analyses", 0, 3)] {
+        let report = parse_json(&run_bare(
+            dir.path(),
+            &[selector, "dead-code", "--format", "json", "--quiet"],
+        ));
+        assert_eq!(report["dead_code"]["total_findings"], dead);
+        assert_eq!(report["architecture"]["total_findings"], architecture);
+    }
+}
+
+#[test]
+fn mixed_regression_counts_do_not_hide_new_dead_code() {
+    let dir = architecture_project(r#""unused-export": "warn""#);
+    let baseline = dir.path().join("counts.json");
+    let path = baseline.to_str().unwrap();
+    let save = run_bare(
+        dir.path(),
+        &[
+            "--save-regression-baseline",
+            path,
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert!(baseline.exists(), "{}", save.stderr);
+    write(
+        dir.path(),
+        "src/shared/utils.ts",
+        "export const helper = () => 'help';\nexport const neverUsed = 1;\nexport const another = 2;\n",
+    );
+    let args = [
+        "--fail-on-regression",
+        "--regression-baseline",
+        path,
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    let output = run("dead-code", dir.path(), &args);
+    assert_eq!(output.code, 1, "{}", output.stdout);
+    let bare = run_bare(
+        dir.path(),
+        &[&["--only-analyses", "dead-code"][..], &args].concat(),
+    );
+    assert_eq!(bare.code, 1, "{}", bare.stdout);
+}
+
+#[test]
 fn bare_only_architecture_reports_the_architecture_findings() {
     let dir = architecture_project("");
     let bare = run_bare(
         dir.path(),
-        &["--only", "architecture", "--format", "json", "--quiet"],
+        &[
+            "--only-analyses",
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     let architecture = run("architecture", dir.path(), &["--format", "json", "--quiet"]);
-    let bare_json = parse_json(&bare);
-    let architecture_json = parse_json(&architecture);
+    let bare_json = crate::common::parse_analysis(&bare);
+    let architecture_json = crate::common::parse_analysis(&architecture);
     for key in ARCHITECTURE_ARRAYS {
         assert_eq!(
             bare_json["check"][key], architecture_json[key],
@@ -577,7 +582,10 @@ fn bare_only_architecture_reports_the_architecture_findings() {
     }
     assert_eq!(array_len(&bare_json["check"], "circular_dependencies"), 1);
     assert_eq!(array_len(&bare_json["check"], "unused_exports"), 0);
-    assert!(bare_json.get("dupes").is_none(), "no duplication section");
+    assert!(
+        bare_json.get("duplication").is_none(),
+        "no duplication section"
+    );
     assert!(bare_json.get("health").is_none(), "no health section");
 }
 
@@ -587,10 +595,16 @@ fn bare_skip_architecture_drops_only_the_architecture_findings() {
     let full = run_bare(dir.path(), &["--format", "json", "--quiet"]);
     let skipped = run_bare(
         dir.path(),
-        &["--skip", "architecture", "--format", "json", "--quiet"],
+        &[
+            "--skip-analyses",
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
-    let full_json = parse_json(&full);
-    let skipped_json = parse_json(&skipped);
+    let full_json = crate::common::parse_analysis(&full);
+    let skipped_json = crate::common::parse_analysis(&skipped);
     assert!(array_len(&full_json["check"], "circular_dependencies") > 0);
     for key in ARCHITECTURE_ARRAYS {
         assert_eq!(
@@ -604,7 +618,7 @@ fn bare_skip_architecture_drops_only_the_architecture_findings() {
         "the other dead-code findings stay"
     );
     assert!(
-        skipped_json.get("dupes").is_some(),
+        skipped_json.get("duplication").is_some(),
         "duplication still runs"
     );
     assert_eq!(
@@ -628,11 +642,11 @@ fn shared_state_regression_recovery_keeps_the_requested_architecture_checks() {
             "--quiet",
         ];
         if cycles {
-            args.push("--cycles");
+            args.push("--only-rules=cycles");
         }
         let output = crate::common::run_fallow_raw_in_dir(project.path(), &args);
         assert_eq!(output.code, 2, "{}", output.stderr);
-        let json = parse_json(&output);
+        let json = crate::common::parse_analysis(&output);
         let (_, hint) = json["message"]
             .as_str()
             .expect("error message")
@@ -644,7 +658,7 @@ fn shared_state_regression_recovery_keeps_the_requested_architecture_checks() {
         let baseline: serde_json::Value =
             serde_json::from_slice(&std::fs::read(project.path().join(path)).unwrap()).unwrap();
         assert_eq!(
-            baseline["check"]["circular_dependencies"],
+            baseline["dead_code"]["circular_dependencies"],
             usize::from(cycles)
         );
     }
@@ -676,11 +690,11 @@ fn shared_state_inventory_selection_and_format_refusal() {
             "--format",
             "json",
             "--quiet",
-            "--fail-on-issues",
+            "--fail-on-findings",
         ],
     );
     assert_eq!(output.code, 0, "{}", output.stderr);
-    let json = parse_json(&output);
+    let json = crate::common::parse_analysis(&output);
     assert_eq!(json["shared_state"]["version"], 1);
     assert!(
         !json["shared_state"]["imported_writes"]
@@ -692,10 +706,16 @@ fn shared_state_inventory_selection_and_format_refusal() {
     let cycles = run(
         "architecture",
         dir.path(),
-        &["--shared-state", "--cycles", "--format", "json", "--quiet"],
+        &[
+            "--shared-state",
+            "--only-rules=cycles",
+            "--format",
+            "json",
+            "--quiet",
+        ],
     );
     assert!(
-        !parse_json(&cycles)["circular_dependencies"]
+        !crate::common::parse_analysis(&cycles)["circular_dependencies"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -947,14 +967,15 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
                 rendered_args.extend(["--group-by", "directory"]);
             }
             let expected = parse_json(&run(command, dir.path(), &rendered_args));
-            assert!(
+            assert_eq!(
                 expected
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|row| row["check_name"] == "fallow/circular-dependency")
+                    .any(|row| row["check_name"] == "fallow/circular-dependency"),
+                command == "architecture"
             );
-            let mut archive = parse_json(&run(command, dir.path(), &args));
+            let mut archive = crate::common::parse_analysis(&run(command, dir.path(), &args));
             archive["schema_version"] = version.into();
             let saved = dir.path().join("prior-schema.json");
             let render = |value: &serde_json::Value| {
@@ -977,23 +998,169 @@ fn prior_schema_saved_reports_preserve_strict_validation() {
                 valid.stderr
             );
             assert_eq!(parse_json(&valid), expected);
-            archive["total_issues"] = 999.into();
+            archive["total_findings"] = 999.into();
             assert_eq!(
                 render(&archive).code,
                 2,
                 "{command}, grouped={grouped}: corrupt total"
             );
             if grouped {
-                archive["total_issues"] = archive["groups"]
+                archive["total_findings"] = archive["groups"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|group| group["total_issues"].as_u64().unwrap())
+                    .map(|group| group["total_findings"].as_u64().unwrap())
                     .sum::<u64>()
                     .into();
                 archive["groups"][0].as_object_mut().unwrap().remove("key");
                 assert_eq!(render(&archive).code, 2, "{command}: missing grouped key");
             }
         }
+    }
+}
+
+#[test]
+fn architecture_rule_lists_keep_commands_separate() {
+    let project = architecture_project("");
+    let report = |command, args: &[&str]| {
+        let mut flags = vec!["--format", "json", "--quiet", "--report-only"];
+        flags.extend_from_slice(args);
+        let output = run(command, project.path(), &flags);
+        assert_eq!(output.code, 0, "{args:?} {}", output.stdout);
+        parse_json(&output)
+    };
+    let empty = report(
+        "architecture",
+        &[
+            "--skip-rules",
+            "cycles,boundaries",
+            "--skip-rules",
+            "policy-violation",
+        ],
+    );
+    assert_eq!(empty["findings"], serde_json::json!([]));
+    let cycles = report("architecture", &["--only-rules", "circular-dependency"]);
+    assert_eq!(array_len(&cycles, "circular_dependencies"), 1);
+    let no_cycles = report("architecture", &["--skip-rules", "circular-dependency"]);
+    assert_eq!(array_len(&no_cycles, "circular_dependencies"), 0);
+    assert_eq!(array_len(&no_cycles, "boundary_violations"), 1);
+    assert_eq!(array_len(&no_cycles, "unused_exports"), 0);
+}
+
+#[test]
+fn rule_lists_accept_report_codes_and_explicit_empty_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "package.json",
+        r#"{"name":"fixture","main":"index.js","dependencies":{"unused-a":"1"},"devDependencies":{"unused-b":"1"},"optionalDependencies":{"unused-c":"1"}}"#,
+    );
+    write(dir.path(), "index.js", "export const entry = 1;");
+    let rules = |args: &[&str]| {
+        let mut flags = vec!["--format", "json", "--quiet", "--report-only"];
+        flags.extend_from_slice(args);
+        let result = run("dead-code", dir.path(), &flags);
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        let mut names = parse_json(&result)["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["rule"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        rules(&["--only-rules", "unused-deps"]),
+        [
+            "unused-dependency",
+            "unused-dev-dependency",
+            "unused-optional-dependency"
+        ]
+    );
+    assert_eq!(
+        rules(&["--only-rules", "unused-dev-dependency"]),
+        ["unused-dev-dependency"]
+    );
+    assert_eq!(
+        rules(&["--skip-rules", "unused-dev-dependency"]),
+        ["unused-dependency", "unused-optional-dependency"]
+    );
+    assert!(rules(&["--only-rules="]).is_empty());
+    assert_eq!(rules(&["--skip-rules="]), rules(&[]));
+}
+
+#[test]
+fn rule_list_errors_suggest_the_correct_name_and_option() {
+    for (args, hint) in [
+        (
+            vec!["dead-code", "--only-rules", "unused-expor"],
+            "unused-export",
+        ),
+        (
+            vec!["dead-code", "--only-rules", "unused-file,"],
+            "Empty rule name",
+        ),
+        (
+            vec![
+                "dead-code",
+                "--skip-rules",
+                "",
+                "--skip-rules",
+                "unused-file",
+            ],
+            "Empty rule name",
+        ),
+        (
+            vec!["dead-code", "--only-rules", "unused-exports"],
+            "unused-export",
+        ),
+        (
+            vec!["architecture", "--skip-rules", "dead-code"],
+            "--skip-analyses dead-code",
+        ),
+        (
+            vec!["--only-analyses", "unused-export"],
+            "--only-rules unused-export",
+        ),
+        (
+            vec!["audit", "--skip-analyses", "cycles"],
+            "--skip-rules cycles",
+        ),
+        (
+            vec!["config", "baselines", "prune", "--only-analyses", "healthx"],
+            "health",
+        ),
+        (
+            vec![
+                "config",
+                "show",
+                "--resolved",
+                "--only-analyses",
+                "unused-deps",
+            ],
+            "--only-rules unused-deps",
+        ),
+        (
+            vec![
+                "architecture",
+                "--only-rules",
+                "cycles",
+                "--skip-rules",
+                "boundaries",
+            ],
+            "--skip-rules",
+        ),
+    ] {
+        let mut argv = vec!["--format", "json", "--quiet"];
+        argv.extend(&args);
+        let output = run_fallow_raw(&argv);
+        assert_eq!(output.code, 2, "{args:?}");
+        let json = parse_json(&output);
+        assert_eq!(json["code"], "FALLOW_INVALID_CLI_ARGUMENTS");
+        assert!(
+            json["message"].as_str().unwrap().contains(hint),
+            "{args:?} {json}"
+        );
     }
 }

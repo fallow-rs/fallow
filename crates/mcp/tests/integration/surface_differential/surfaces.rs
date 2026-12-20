@@ -2,9 +2,9 @@
 //!
 //! - the `fallow` CLI binary;
 //! - the `fallow-mcp` binary over the stdio transport, which calls
-//!   `fallow_api` on the typed route and the CLI on the subprocess route;
+//!   `fallow_engine` on the typed route and the CLI on the subprocess route;
 //! - the `fallow-lsp` binary over the Language Server Protocol on stdio;
-//! - `fallow_api`, the runners and serializers that the Node bindings call;
+//! - `fallow_engine`, the runners and serializers that the Node bindings call;
 //! - the built Node bindings, when `FALLOW_SURFACE_NODE_ADDON` names the
 //!   `crates/napi` directory of a build.
 
@@ -26,7 +26,7 @@ const LSP_SETTLE: Duration = Duration::from_millis(500);
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// Environment controls that change the result of an in-process
-/// `fallow_api` call. The test process must not set them, because only a
+/// `fallow_engine` call. The test process must not set them, because only a
 /// child process can start without them.
 const RESULT_ENV: [&str; 16] = [
     "FALLOW_CACHE_DIR",
@@ -39,7 +39,7 @@ const RESULT_ENV: [&str; 16] = [
     "FALLOW_PRODUCTION",
     "FALLOW_PRODUCTION_DEAD_CODE",
     "FALLOW_PRODUCTION_HEALTH",
-    "FALLOW_PRODUCTION_DUPES",
+    "FALLOW_PRODUCTION_DUPLICATION",
     "FALLOW_PACKAGE_BASELINES",
     "FALLOW_ROOT",
     "FALLOW_TYPE_AWARE",
@@ -67,7 +67,7 @@ pub fn command(program: &Path, env: Env<'_>) -> Command {
 }
 
 /// Fail when the test process sets a control that changes an in-process
-/// `fallow_api` result, so a difference cannot come from the environment.
+/// `fallow_engine` result, so a difference cannot come from the environment.
 fn assert_clean_test_env() {
     let set: Vec<&str> = RESULT_ENV
         .into_iter()
@@ -75,7 +75,7 @@ fn assert_clean_test_env() {
         .collect();
     assert!(
         set.is_empty(),
-        "unset {set:?} before you run the surface differential: they change the in-process fallow_api results"
+        "unset {set:?} before you run the surface differential: they change the in-process fallow_engine results"
     );
 }
 
@@ -151,8 +151,21 @@ pub struct Mcp {
 impl Mcp {
     /// Start the server in `cwd`, which is outside each project.
     pub fn start(cwd: &Path, env: Env<'_>) -> Self {
-        let mut child = command(Path::new(env!("CARGO_BIN_EXE_fallow-mcp")), env)
-            .env("FALLOW_BIN", crate::fallow_binary())
+        Self::start_with_binary(cwd, env, &crate::fallow_binary())
+    }
+
+    pub fn start_with_binary(cwd: &Path, env: Env<'_>, binary: &Path) -> Self {
+        Self::start_executable(
+            cwd,
+            env,
+            binary,
+            Path::new(env!("CARGO_BIN_EXE_fallow-mcp")),
+        )
+    }
+
+    pub fn start_executable(cwd: &Path, env: Env<'_>, binary: &Path, server: &Path) -> Self {
+        let mut child = command(server, env)
+            .env("FALLOW_BIN", binary)
             .env("FALLOW_MCP_ALLOW_ANY_ROOT", "1")
             .current_dir(cwd)
             .stdin(Stdio::piped())
@@ -187,7 +200,13 @@ impl Mcp {
 
     /// The JSON answer of `tool` on `root`. The call must succeed.
     pub fn call(&mut self, tool: &str, root: &Path, arguments: &Value) -> Value {
-        let mut arguments = arguments.clone();
+        let (error, report) = self.call_report(tool, root, arguments.clone());
+        assert!(!error, "`{tool}` must succeed: {report}");
+        report
+    }
+
+    /// An incomplete comparison returns a full report with the MCP error bit set.
+    pub fn call_report(&mut self, tool: &str, root: &Path, mut arguments: Value) -> (bool, Value) {
         arguments["root"] = json!(root);
         let id = self.request(
             "tools/call",
@@ -195,12 +214,23 @@ impl Mcp {
         );
         let answer = self.response(id);
         let result = &answer["result"];
-        assert_ne!(result["isError"], true, "`{tool}` must succeed: {answer}");
+
         let text = result["content"][0]["text"]
             .as_str()
             .unwrap_or_else(|| panic!("`{tool}` answers with text: {answer}"));
-        serde_json::from_str(text)
-            .unwrap_or_else(|error| panic!("`{tool}` answers with JSON ({error}): {text}"))
+        let report: Value = serde_json::from_str(text)
+            .unwrap_or_else(|error| panic!("`{tool}` answers with JSON ({error}): {text}"));
+        if report["error"] == true {
+            // Input errors are text-only tool errors. A failed gate still has a report.
+            assert_eq!(result["isError"], true, "{tool}: {report}");
+            assert!(result.get("structuredContent").is_none());
+        } else {
+            assert_eq!(
+                result["structuredContent"], report,
+                "{tool} content differs"
+            );
+        }
+        (result["isError"] == true, report)
     }
 
     fn request(&mut self, method: &str, params: &Value) -> u64 {
@@ -429,13 +459,13 @@ pub fn lsp(root: &Path, opened: &str, cwd: &Path, env: Env<'_>) -> BTreeSet<Diag
     finding_diagnostics(root, published)
 }
 
-/// The `fallow_api` calls of the Node bindings, in this process.
+/// The `fallow_engine` calls of the Node bindings, in this process.
 pub mod api {
     use std::path::Path;
 
-    use fallow_api::{
-        AnalysisOptions, DeadCodeOptions, DuplicationOptions, TraceDependencyOptions,
-        TraceExportOptions,
+    use fallow_engine::programmatic::AnalysisOptions;
+    use fallow_engine::programmatic::{
+        DeadCodeOptions, DuplicationOptions, TraceDependencyOptions, TraceExportOptions,
     };
     use serde_json::Value;
 
@@ -449,7 +479,7 @@ pub mod api {
         }
     }
 
-    fn ok(result: Result<Value, fallow_api::ProgrammaticError>, call: &str) -> Value {
+    fn ok(result: Result<Value, fallow_output::ProgrammaticError>, call: &str) -> Value {
         result.unwrap_or_else(|error| panic!("{call} failed: {}", error.message))
     }
 
@@ -459,8 +489,8 @@ pub mod api {
             ..DeadCodeOptions::default()
         };
         ok(
-            fallow_api::run_dead_code(&options)
-                .and_then(fallow_api::serialize_dead_code_programmatic_json),
+            fallow_engine::programmatic::run_dead_code(&options)
+                .and_then(fallow_engine::programmatic::serialize_dead_code_programmatic_json),
             "run_dead_code",
         )
     }
@@ -471,8 +501,8 @@ pub mod api {
             ..DuplicationOptions::default()
         };
         ok(
-            fallow_api::run_duplication(&options)
-                .and_then(fallow_api::serialize_duplication_programmatic_json),
+            fallow_engine::programmatic::run_duplication(&options)
+                .and_then(fallow_engine::programmatic::serialize_duplication_programmatic_json),
             "run_duplication",
         )
     }
@@ -484,8 +514,8 @@ pub mod api {
             export_name: export_name.to_owned(),
         };
         ok(
-            fallow_api::run_trace_export(&options)
-                .and_then(fallow_api::serialize_trace_export_programmatic_json),
+            fallow_engine::programmatic::run_trace_export(&options)
+                .and_then(fallow_engine::programmatic::serialize_trace_export_programmatic_json),
             "run_trace_export",
         )
     }
@@ -497,8 +527,9 @@ pub mod api {
             ..TraceDependencyOptions::default()
         };
         ok(
-            fallow_api::run_trace_dependency(&options)
-                .and_then(fallow_api::serialize_trace_dependency_programmatic_json),
+            fallow_engine::programmatic::run_trace_dependency(&options).and_then(
+                fallow_engine::programmatic::serialize_trace_dependency_programmatic_json,
+            ),
             "run_trace_dependency",
         )
     }

@@ -34,7 +34,7 @@ fn resolve_config_both_setup_and_teardown() {
         };
     "#;
     let plugin = PlaywrightPlugin;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("playwright.config.ts"),
         source,
         Path::new("/project"),
@@ -61,7 +61,7 @@ fn resolve_config_custom_reporters() {
             ]
         };
     "#;
-    let result = PlaywrightPlugin.resolve_config(
+    let result = PlaywrightPlugin.resolve_fixture(
         Path::new("/project/playwright.config.ts"),
         source,
         Path::new("/project"),
@@ -104,7 +104,7 @@ fn resolve_config_imports() {
         });
     "#;
     let plugin = PlaywrightPlugin;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("playwright.config.ts"),
         source,
         Path::new("/project"),
@@ -125,7 +125,7 @@ fn resolve_config_setup_without_dot_slash() {
         };
     "#;
     let plugin = PlaywrightPlugin;
-    let result = plugin.resolve_config(
+    let result = plugin.resolve_fixture(
         Path::new("playwright.config.ts"),
         source,
         Path::new("/project"),
@@ -137,7 +137,7 @@ fn resolve_config_setup_without_dot_slash() {
 }
 
 fn resolve(source: &str) -> PluginResult {
-    PlaywrightPlugin.resolve_config(
+    PlaywrightPlugin.resolve_fixture(
         Path::new("playwright.config.ts"),
         source,
         Path::new("/project"),
@@ -370,7 +370,7 @@ fn abs(logical: &str) -> PathBuf {
 /// Resolve with an absolute, nested config path (as the registry passes at
 /// runtime), to exercise the config-file-directory base.
 fn resolve_at(config_path: &str, source: &str) -> PluginResult {
-    PlaywrightPlugin.resolve_config(&abs(config_path), source, &abs("/project"))
+    PlaywrightPlugin.resolve_fixture(&abs(config_path), source, &abs("/project"))
 }
 
 #[test]

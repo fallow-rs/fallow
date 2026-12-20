@@ -8,13 +8,14 @@
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
 
+use fallow_engine::health::HealthExecutionFlags;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use fallow_config::{
-    DuplicatesConfig, EffectKind, EmailMode, FallowConfig, RulePackDef, RulePackRule,
+    DuplicationConfig, EffectKind, EmailMode, FallowConfig, RulePackDef, RulePackRule,
     RulePackRuleKind, RulesConfig, Severity,
 };
 use fallow_engine::{
@@ -748,57 +749,38 @@ fn create_css_deep_color_candidate_fixture() -> CssDeepEngineFixture {
 
 fn warm_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_> {
     HealthExecutionOptions {
+        selection: fallow_types::finding_filter_set::Selection::default(),
         root: &fixture.fixture.root,
         config_path: &fixture.config_path,
         output: OutputFormat::Human,
-        no_cache: false,
+        flags: fallow_types::flag_set!(HealthExecutionFlags {
+            QUIET: true,
+            COMPLEXITY: true,
+            ENFORCE_COVERAGE_GAP_GATE: true,
+        }),
         threads: 1,
-        quiet: true,
-        complexity_breakdown: false,
         thresholds: HealthThresholdOverrides {
             max_crap: Some(0.0),
             ..HealthThresholdOverrides::default()
         },
         top: None,
         sort: HealthSort::Cyclomatic,
-        production: false,
         production_override: None,
-        allow_remote_extends: false,
         changed_since: None,
         changed_files: None,
         diff_index: None,
-        use_shared_diff_index: false,
         workspace: None,
         changed_workspaces: None,
         baseline: None,
         save_baseline: None,
-        baseline_mode: fallow_engine::baseline::HealthBaselineMode::Count,
-        baseline_mode_explicit: false,
-        complexity: true,
-        file_scores: false,
-        coverage_gaps: false,
-        shallow_directories: false,
-        config_activates_coverage_gaps: false,
-        hotspots: false,
-        ownership: false,
+        baseline_mode: fallow_engine::baseline::HealthBaselineMode::Identity,
         ownership_emails: None,
-        targets: false,
-        css: false,
-        css_deep: false,
-        force_full: false,
-        score_only_output: false,
-        enforce_coverage_gap_gate: true,
         effort: None,
-        score: false,
         gates: HealthGateOptions::default(),
         since: None,
         min_commits: None,
-        explain: false,
-        summary: false,
         save_snapshot: None,
-        trend: false,
         coverage_inputs: HealthCoverageInputs::default(),
-        performance: false,
         runtime_coverage: None,
         churn_file: None,
         analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::default(),
@@ -810,26 +792,32 @@ fn warm_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_
 }
 
 fn warm_css_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_> {
-    HealthExecutionOptions {
-        css: true,
-        ..warm_health_options(fixture)
+    {
+        let base = warm_health_options(fixture);
+        HealthExecutionOptions {
+            flags: base.flags.with(HealthExecutionFlags::CSS),
+            ..base
+        }
     }
 }
 
 fn warm_istanbul_crap_options(fixture: &IstanbulCrapFixture) -> HealthExecutionOptions<'_> {
-    HealthExecutionOptions {
-        file_scores: true,
-        thresholds: HealthThresholdOverrides {
-            max_crap: Some(30.0),
-            ..HealthThresholdOverrides::default()
-        },
-        coverage_inputs: HealthCoverageInputs {
-            coverage: Some(&fixture.coverage_path),
-            coverage_root: None,
-            coverage_relocated: false,
-            crap_coverage: None,
-        },
-        ..warm_health_options(&fixture.fixture)
+    {
+        let base = warm_health_options(&fixture.fixture);
+        HealthExecutionOptions {
+            flags: base.flags.with(HealthExecutionFlags::FILE_SCORES),
+            thresholds: HealthThresholdOverrides {
+                max_crap: Some(30.0),
+                ..HealthThresholdOverrides::default()
+            },
+            coverage_inputs: HealthCoverageInputs {
+                coverage: Some(&fixture.coverage_path),
+                coverage_root: None,
+                coverage_relocated: false,
+                crap_coverage: None,
+            },
+            ..base
+        }
     }
 }
 
@@ -894,30 +882,43 @@ fn assert_istanbul_crap_ingestion_and_matching(report: &HealthReport) {
 }
 
 fn warm_hotspot_ownership_options(fixture: &HotspotOwnershipFixture) -> HealthExecutionOptions<'_> {
-    HealthExecutionOptions {
-        complexity: false,
-        hotspots: true,
-        ownership: true,
-        ownership_emails: Some(EmailMode::Raw),
-        min_commits: Some(3),
-        churn_file: Some(&fixture.churn_file),
-        ..warm_health_options(&fixture.fixture)
+    {
+        let base = warm_health_options(&fixture.fixture);
+        HealthExecutionOptions {
+            flags: base
+                .flags
+                .without(HealthExecutionFlags::COMPLEXITY)
+                .with(HealthExecutionFlags::HOTSPOTS)
+                .with(HealthExecutionFlags::OWNERSHIP),
+            ownership_emails: Some(EmailMode::Raw),
+            min_commits: Some(3),
+            churn_file: Some(&fixture.churn_file),
+            ..base
+        }
     }
 }
 
 fn warm_coverage_gap_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_> {
-    HealthExecutionOptions {
-        complexity: false,
-        coverage_gaps: true,
-        enforce_coverage_gap_gate: false,
-        ..warm_health_options(fixture)
+    {
+        let base = warm_health_options(fixture);
+        HealthExecutionOptions {
+            flags: base
+                .flags
+                .without(HealthExecutionFlags::COMPLEXITY)
+                .with(HealthExecutionFlags::COVERAGE_GAPS)
+                .without(HealthExecutionFlags::ENFORCE_COVERAGE_GAP_GATE),
+            ..base
+        }
     }
 }
 
 fn warm_css_deep_health_options(fixture: &WarmEngineFixture) -> HealthExecutionOptions<'_> {
-    HealthExecutionOptions {
-        css_deep: true,
-        ..warm_css_health_options(fixture)
+    {
+        let base = warm_css_health_options(fixture);
+        HealthExecutionOptions {
+            flags: base.flags.with(HealthExecutionFlags::CSS_DEEP),
+            ..base
+        }
     }
 }
 
@@ -952,12 +953,12 @@ fn component_engine_project_analysis_artifacts(c: &mut Criterion) {
                 let session = load_session(&fixture.root);
                 session
                     .analyze_project_with_artifacts(
-                        &DuplicatesConfig::default(),
+                        &DuplicationConfig::default(),
                         ProjectAnalysisArtifactOptions {
                             retain_complexity_artifacts: true,
                             retain_graph: true,
                             collect_source_fingerprints: true,
-                            collect_file_hashes: false,
+                            source_hashes: fallow_engine::project_analysis::SourceHashes::WithGraph,
                             ..ProjectAnalysisArtifactOptions::default()
                         },
                     )

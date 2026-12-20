@@ -8,11 +8,12 @@
   },
   "inputs": {
     "mcp": {
-      "tool": "trace_import_path",
+      "tool": "trace",
       "params": {
         "from": "src/a.ts",
         "to": "src/b.ts",
-        "production": true
+        "production": true,
+        "kind": "import-path"
       }
     },
     "api": {
@@ -60,11 +61,11 @@
       }
     },
     "cli": {
-      "reason": "fallow trace --path reads the production mode from the config only and ignores --production",
+      "reason": "The CLI names the flag --production",
       "expected": {
         "analyses.dead_code.production": {
-          "value": false,
-          "source": "default:production-off"
+          "value": true,
+          "source": "given:--production"
         }
       }
     }

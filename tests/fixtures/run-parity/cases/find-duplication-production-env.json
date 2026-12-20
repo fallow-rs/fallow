@@ -1,0 +1,80 @@
+{
+  "name": "find-duplication-production-env",
+  "files": {
+    "package.json": "{}"
+  },
+  "env": {
+    "FALLOW_PRODUCTION_DUPLICATION": "1"
+  },
+  "inputs": {
+    "mcp": {
+      "tool": "analyze",
+      "params": {
+        "kind": "duplication"
+      }
+    },
+    "cli": {
+      "argv": [
+        "fallow",
+        "duplication",
+        "--no-fragments"
+      ]
+    },
+    "api": {
+      "entry": "duplication"
+    },
+    "node": {
+      "function": "analyze",
+      "options": {
+        "kind": "duplication"
+      }
+    },
+    "lsp": {
+      "initializationOptions": {}
+    },
+    "vscode": {
+      "settings": {},
+      "compare_keys": [
+        "production"
+      ]
+    }
+  },
+  "expected": {
+    "surface": "<row>",
+    "command": "duplication",
+    "analyses.duplication.production": {
+      "value": true,
+      "source": "environment:FALLOW_PRODUCTION_DUPLICATION"
+    }
+  },
+  "deviations": {
+    "api": {
+      "reason": "The Rust API and the Node bindings read no FALLOW_PRODUCTION* variable",
+      "expected": {
+        "analyses.duplication.production": {
+          "value": false,
+          "source": "default:production-off"
+        }
+      }
+    },
+    "node": {
+      "reason": "The Rust API and the Node bindings read no FALLOW_PRODUCTION* variable",
+      "expected": {
+        "analyses.duplication.production": {
+          "value": false,
+          "source": "default:production-off"
+        }
+      }
+    },
+    "lsp": {
+      "reason": "The language server has one editor command, which plans dead code and duplication. The language server reads no FALLOW_PRODUCTION* variable",
+      "expected": {
+        "command": "editor",
+        "analyses.duplication.production": {
+          "value": false,
+          "source": "default:production-off"
+        }
+      }
+    }
+  }
+}
