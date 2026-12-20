@@ -460,6 +460,19 @@ fn architecture_accepts(option: &str) -> bool {
     options.iter().any(|known| known == name)
 }
 
+/// Whether a launcher pins a fallow v3 package spec (such as `fallow@3`,
+/// `fallow@3.59.1`, `fallow@^3`, or `@fallow-rs/fallow@3.59.1`).
+fn is_v3_pinned_launcher(token: &str) -> bool {
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let Some(spec) = name.strip_prefix("fallow@") else {
+        return false;
+    };
+    let trimmed = spec.trim_start_matches(['^', '~', '=', 'v', 'V']);
+    trimmed
+        .strip_prefix('3')
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
+}
+
 /// Whether a token starts Fallow: `fallow`, a path that ends in `/fallow`,
 /// or a package spec such as `fallow@3` or `@fallow-rs/fallow@3`. On Windows
 /// the path can have backslashes and the name an extension.
@@ -643,6 +656,72 @@ pub(super) fn duplication_threshold(script: &str) -> Option<Threshold> {
     })
 }
 
+/// Valid v3 bare duplication override flags removed in v4 and their config keys.
+const BARE_DUPLICATION_OVERRIDES: &[(&str, &str)] = &[
+    ("--dupes-mode", "duplication.mode"),
+    ("--dupes-near", "duplication.mode: \"structural\""),
+    ("--dupes-min-tokens", "duplication.minTokens"),
+    ("--dupes-min-lines", "duplication.minLines"),
+    ("--dupes-min-occurrences", "duplication.minOccurrences"),
+    ("--dupes-skip-local", "duplication.skipLocal: true"),
+    ("--dupes-cross-language", "duplication.crossLanguage: true"),
+    ("--dupes-ignore-imports", "duplication.ignoreImports: true"),
+    (
+        "--dupes-no-ignore-imports",
+        "duplication.ignoreImports: false",
+    ),
+    (
+        "--dupes-ignore-symlinks",
+        "duplication.ignoreSymlinks: true",
+    ),
+    (
+        "--dupes-no-ignore-symlinks",
+        "duplication.ignoreSymlinks: false",
+    ),
+];
+
+/// Return actionable config migration notes for removed v3 bare duplication
+/// override flags (`--dupes-mode`, `--dupes-min-tokens`, `--dupes-min-lines`,
+/// `--dupes-no-ignore-symlinks`, `--dupes-ignore-imports`).
+pub(super) fn bare_duplication_override_notes(script: &str) -> Vec<String> {
+    if !script.contains("--dupes-") {
+        return Vec::new();
+    }
+    let script = script.replace("\\\r\n", "").replace("\\\n", "");
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for line in script.lines() {
+        for tokens in commands(line) {
+            let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
+                continue;
+            };
+            if !command_position(&tokens[..start]) {
+                continue;
+            }
+            let args = options_part(&tokens[start + 1..]);
+            if first_subcommand(args).is_some() {
+                continue;
+            }
+            for token in args {
+                let flag = token.text.split('=').next().unwrap_or(token.text);
+                if let Some(&entry) = BARE_DUPLICATION_OVERRIDES
+                    .iter()
+                    .find(|(name, _)| *name == flag)
+                    && !seen.contains(&entry)
+                {
+                    seen.push(entry);
+                }
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(flag, setting)| {
+            format!(
+                "V4 has no `{flag}` option on combined runs. Set `{setting}` in the config and remove `{flag}` from this command."
+            )
+        })
+        .collect()
+}
+
 /// Whether a threshold value gates the run. A variable can hold a number.
 pub(super) fn arms_threshold(value: &str) -> bool {
     value.trim_matches(['"', '\'']).parse() != Ok(0.0)
@@ -766,6 +845,11 @@ fn unsupported_decision_option<'a>(tokens: &[Token<'a>]) -> Option<&'a str> {
 
 fn is_audit(tokens: &[Token<'_>]) -> bool {
     first_subcommand(tokens).is_some_and(|index| tokens[index].text == "audit")
+}
+
+fn is_dead_code(tokens: &[Token<'_>]) -> bool {
+    first_subcommand(tokens)
+        .is_some_and(|index| matches!(tokens[index].text, "dead-code" | "check"))
 }
 
 fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
@@ -940,6 +1024,10 @@ pub(super) fn wrapper_args(
         }
         expand
     } else {
+        if matches!(command, "dead-code" | "check") {
+            let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
+            changes.extend(include_dupes_changes(extra));
+        }
         false
     };
     let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
@@ -956,6 +1044,18 @@ pub(super) fn wrapper_args(
         skips_readers,
         audit_brief,
     })
+}
+
+fn include_dupes_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    if is_dead_code(tokens) { tokens } else { &[] }
+}
+
+fn include_dupes_changes(tokens: &[Token<'_>]) -> Vec<Change> {
+    tokens
+        .iter()
+        .filter(|token| token.text == "--include-dupes")
+        .map(|token| token.replace("--include-duplication".to_owned()))
+        .collect()
 }
 
 fn dupes_baseline_changes(tokens: &[Token<'_>]) -> Vec<Change> {
@@ -1005,6 +1105,7 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
         audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
     let mut changes = summary_changes(line, tokens);
     changes.extend(dupes_baseline_changes(dupes_baseline_args(tokens)));
+    changes.extend(include_dupes_changes(include_dupes_args(tokens)));
     for token in tokens {
         let (flag, rest) = token
             .text
@@ -1145,6 +1246,11 @@ fn takes_value(word: &str) -> bool {
             | "--for"
             | "--mutation-report"
             | "--dupes-baseline"
+            | "--dupes-mode"
+            | "--dupes-min-tokens"
+            | "--dupes-min-lines"
+            | "--dupes-min-occurrences"
+            | "--dupes-threshold"
             | "--duplication-baseline"
             | "--health-baseline"
             | "--dead-code-baseline"
@@ -1451,6 +1557,23 @@ fn invocation_launcher(
     Ok(Some(launcher))
 }
 
+fn manual_skip_reason(invocation: &str, launcher: &str, args: &[Token<'_>]) -> Option<String> {
+    let options = options_part(args);
+    if matches!(summary_action(options), SummaryAction::Mixed) {
+        return Some(format!(
+            "`{invocation}` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings"
+        ));
+    }
+    if is_v3_pinned_launcher(launcher)
+        && !include_dupes_changes(include_dupes_args(options)).is_empty()
+    {
+        return Some(format!(
+            "`{invocation}` pins fallow v3, which does not accept `--include-duplication`. Upgrade the pinned package to v4, then replace `--include-dupes` with `--include-duplication`"
+        ));
+    }
+    None
+}
+
 fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
     let mut skipped = Vec::new();
@@ -1473,12 +1596,10 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         let expanded = starts_command && tokens.iter().any(|token| expands(token.text));
         if starts_command {
             audit_notices(options_part(args), preserve, &mut notices);
-        }
-        if starts_command && matches!(summary_action(options_part(args)), SummaryAction::Mixed) {
-            skipped.push(format!(
-                "`{invocation}` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings"
-            ));
-            continue;
+            if let Some(reason) = manual_skip_reason(invocation, tokens[launcher].text, args) {
+                skipped.push(reason);
+                continue;
+            }
         }
         let mut edits = invocation_changes(line, args, preserve);
         let removals =
@@ -1615,12 +1736,39 @@ mod tests {
     }
 
     #[test]
+    fn dead_code_include_dupes_rewrites_to_include_duplication() {
+        assert_eq!(
+            rewrite("fallow check --include-dupes"),
+            "fallow dead-code --include-duplication"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --include-dupes"),
+            "fallow dead-code --include-duplication"
+        );
+        assert_eq!(
+            rewrite_command("fallow dead-code --include-duplication").text,
+            None
+        );
+        let wrapper = wrapper_args("dead-code", "", "--include-dupes").unwrap();
+        assert_eq!(wrapper.value, "--include-duplication");
+
+        let pinned = rewrite_command("npx fallow@3.59.1 check --include-dupes");
+        assert_eq!(pinned.text, None);
+        assert_eq!(pinned.skipped.len(), 1);
+        assert!(
+            pinned.skipped[0].contains("--include-duplication"),
+            "{:?}",
+            pinned.skipped
+        );
+    }
+
+    #[test]
     fn other_tools_and_other_commands_stay_unchanged() {
         for line in [
             "eslint --unused-exports && tsc",
             "fallow health --only x",
             "fallow dead-code --only-rules unused-export",
-            "fallow dead-code --include-dupes",
+            "fallow health --include-dupes",
             "echo 'fallow dead-code --unused-files'",
         ] {
             assert_eq!(rewrite_command(line).text, None, "{line}");

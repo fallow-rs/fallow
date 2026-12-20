@@ -2,7 +2,9 @@
 //! shell scripts, Makefiles and other CI configurations.
 
 use super::super::health_gates::HealthGateOptions;
-use super::super::invocations::{command_notes, rewrite_command_for_migration};
+use super::super::invocations::{
+    bare_duplication_override_notes, command_notes, rewrite_command_for_migration,
+};
 use super::threshold_notes::script_threshold;
 use super::{Disabled, Requests, manual_note, manual_replacements};
 
@@ -478,6 +480,7 @@ fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -
         });
     let mut notices = rewrite.notices;
     notices.extend(script_threshold(continuation, gates));
+    notices.extend(bare_duplication_override_notes(continuation));
     notices.extend(suggestion);
     notices
 }

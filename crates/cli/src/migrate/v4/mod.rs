@@ -301,10 +301,11 @@ fn plan(
 ) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let mut plan = Plan::new(&root);
-    let Some(path) = explicit
-        .map(|path| below_root(&root, path))
-        .or_else(|| support::find_config_file(&root))
-    else {
+    let path = match explicit {
+        Some(path) => Some(below_root(&root, path)),
+        None => support::try_find_config_file(&root)?,
+    };
+    let Some(path) = path else {
         return plan_without_config(plan, regression, preserve);
     };
     if let Some(dir) = ancestor_config_dir(&root, &path) {

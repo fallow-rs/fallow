@@ -37,39 +37,46 @@ fn can_rewrite(
     if summary {
         notes.push((line, invocations::SUMMARY_NOTE.to_owned()));
     }
-    let affected = words.any(|word| {
-        matches!(
-            word.split('=').next(),
-            Some(
-                "--only"
-                    | "--skip"
-                    | "--only-analyses"
-                    | "--skip-analyses"
-                    | "--trace"
-                    | "--trace-file"
-                    | "--trace-dependency"
-                    | "--symbol-impact"
-                    | "--impact-closure"
-                    | "--type-aware"
-                    | "--no-type-aware"
-                    | "--type-aware-require"
-                    | "--type-aware-project"
-                    | "--no-findings-gate"
-                    | "--no-package-baselines"
-                    | "--explain"
-                    | "--fail-on-weakening"
-                    | "--no-fail-on-weakening"
-                    | "--mutation-report"
-                    | "--dupes-baseline"
-                    | "--duplication-baseline"
-                    | "--health-baseline"
+    let has_include_dupes = words.clone().any(|word| word == "--include-dupes");
+    let affected = has_include_dupes
+        || words.any(|word| {
+            matches!(
+                word.split('=').next(),
+                Some(
+                    "--only"
+                        | "--skip"
+                        | "--only-analyses"
+                        | "--skip-analyses"
+                        | "--trace"
+                        | "--trace-file"
+                        | "--trace-dependency"
+                        | "--symbol-impact"
+                        | "--impact-closure"
+                        | "--type-aware"
+                        | "--no-type-aware"
+                        | "--type-aware-require"
+                        | "--type-aware-project"
+                        | "--no-findings-gate"
+                        | "--no-package-baselines"
+                        | "--explain"
+                        | "--fail-on-weakening"
+                        | "--no-fail-on-weakening"
+                        | "--mutation-report"
+                        | "--dupes-baseline"
+                        | "--duplication-baseline"
+                        | "--health-baseline"
+                )
             )
-        )
-    });
+        });
     if affected || (dynamic && (unknown || targeted)) {
         let mut note = format!(
             "Check {args} by hand. Check which analysis options the selected command reads."
         );
+        if has_include_dupes {
+            note.push_str(
+                " Replace `--include-dupes` with `--include-duplication` on `dead-code` runs.",
+            );
+        }
         if dynamic && selected != Some("audit") {
             note.push_str(" On a bare run include architecture wherever the list names dead-code.");
         }

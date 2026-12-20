@@ -13,7 +13,10 @@ use fallow_engine::baseline::{
     BaselineConfigKeys, BaselineFile, BaselineKind, configured_baseline,
 };
 pub(super) use fallow_engine::{
-    baseline::CloneKeys, discover, project_config::find_config_file, source,
+    baseline::CloneKeys,
+    discover,
+    project_config::{find_config_file, try_find_config_file},
+    source,
 };
 pub(super) use fallow_output::text_diff::unified_diff;
 use fallow_types::rules::{Rule, rule_group};

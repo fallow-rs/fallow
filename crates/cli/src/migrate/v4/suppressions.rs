@@ -53,7 +53,9 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
     sources.sort();
     let mut boundary_comments = 0;
     for path in sources {
-        let edit = Edit::read(&plan.root, &path)?;
+        let Some(edit) = plan.read_optional(&path)? else {
+            continue;
+        };
         if !edit.before.contains(MARKER) {
             continue;
         }
@@ -63,7 +65,9 @@ pub(super) fn add_edits(plan: &mut Plan, settings: &FallowConfig) -> Result<(), 
     let mut workspaces = files.pnpm_workspaces;
     workspaces.sort();
     for path in workspaces {
-        let edit = Edit::read(&plan.root, &path)?;
+        let Some(edit) = plan.read_optional(&path)? else {
+            continue;
+        };
         if edit.before.contains(MARKER) {
             let rewrite = rewrite_workspace(&edit.before);
             boundary_comments += add_rewrite(plan, edit, rewrite)?;

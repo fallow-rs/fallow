@@ -1715,6 +1715,33 @@ impl FallowConfig {
         }
     }
 
+    /// Find the config file path without loading it, surfacing refused config
+    /// symlinks as errors instead of treating them as absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a discovered config entry is a refused symlink.
+    pub fn try_find_config_path(start: &Path) -> Result<Option<PathBuf>, String> {
+        let mut dir = start;
+        loop {
+            for name in CONFIG_NAMES {
+                let candidate = dir.join(name);
+                if entry_present(&candidate) {
+                    check_discovered_config(dir, &candidate)?;
+                    return Ok(Some(candidate));
+                }
+            }
+            if is_repo_root(dir) {
+                break;
+            }
+            let Some(parent) = dir.parent() else {
+                break;
+            };
+            dir = parent;
+        }
+        Ok(None)
+    }
+
     /// Find the config file path without loading it.
     /// Searches the same locations as `find_and_load`.
     ///
@@ -1722,22 +1749,7 @@ impl FallowConfig {
     /// search stops there, as the load stops there with an error.
     #[must_use]
     pub fn find_config_path(start: &Path) -> Option<PathBuf> {
-        let mut dir = start;
-        loop {
-            for name in CONFIG_NAMES {
-                let candidate = dir.join(name);
-                if entry_present(&candidate) {
-                    return check_discovered_config(dir, &candidate)
-                        .is_ok()
-                        .then_some(candidate);
-                }
-            }
-            if is_repo_root(dir) {
-                break;
-            }
-            dir = dir.parent()?;
-        }
-        None
+        Self::try_find_config_path(start).ok().flatten()
     }
 
     /// Find and load config, searching from `start` up to the project root.
