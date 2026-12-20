@@ -38,9 +38,16 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
 fi
 
 # Track every mktemp file so an EXIT trap cleans them up on signal or early
-# exit. Avoids leaks when an abort path skips inline `rm -f`.
+# exit, and record written artifacts for subsequent Action steps in the same job.
 _FALLOW_TMPS=()
-trap 'rm -f "${_FALLOW_TMPS[@]:-}"' EXIT
+_FALLOW_RECORDED_ARTIFACTS=()
+cleanup_review_step() {
+  rm -f "${_FALLOW_TMPS[@]:-}"
+  if [ "${#_FALLOW_RECORDED_ARTIFACTS[@]}" -gt 0 ]; then
+    record_action_artifact "${_FALLOW_RECORDED_ARTIFACTS[@]}"
+  fi
+}
+trap cleanup_review_step EXIT
 
 # shellcheck source=action/scripts/render-common.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/render-common.sh"
@@ -68,8 +75,10 @@ render_review() {
 REVIEW_FILE=$(artifact_path fallow-review.json)
 POST_FILE=$(artifact_path fallow-review-post.json)
 POST_STDERR_FILE=$(artifact_path fallow-review-post-stderr.log)
+_FALLOW_RECORDED_ARTIFACTS=("$REVIEW_FILE" "$(artifact_path fallow-review-stderr.log)")
 
 if render_review "$REVIEW_FILE"; then
+  _FALLOW_RECORDED_ARTIFACTS+=("$POST_FILE" "$POST_STDERR_FILE")
   if fallow ci post-review \
       --provider github \
       --pr "$PR_NUMBER" \

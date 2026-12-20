@@ -78,6 +78,11 @@ fi
 # is validated again here.
 ARTIFACTS_DIR="${FALLOW_ARTIFACTS_DIR:-.}"
 fallow_scope_validate_artifacts_dir "$ARTIFACTS_DIR" || exit 2
+if [ -n "${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" ] && \
+   ! valid_action_artifacts_manifest "$FALLOW_ACTION_ARTIFACTS_MANIFEST"; then
+  echo "::error::Invalid FALLOW_ACTION_ARTIFACTS_MANIFEST."
+  exit 2
+fi
 prepare_artifacts "$ARTIFACTS_DIR" \
   fallow-results.json fallow-results-scoped.json fallow-results.sarif \
   fallow-stderr.log fallow-changed-files.json fallow-pr.diff || exit 2
@@ -89,18 +94,23 @@ STDERR_FILE=$(artifact_path fallow-stderr.log)
 CHANGED_FILES_FILE=$(artifact_path fallow-changed-files.json)
 PR_DIFF_ARTIFACT=$(artifact_path fallow-pr.diff)
 
-rm -f "$CHANGED_FILES_FILE" "$PR_DIFF_ARTIFACT" "$SARIF_FILE"
+rm -f "$CHANGED_FILES_FILE" "$PR_DIFF_ARTIFACT"
 
 # `fallow audit` counts an untracked file in the checkout as a changed file. So
 # the output of this job stays in a staging directory outside the checkout
 # while fallow runs. The exit trap publishes it also when the step fails.
 STAGING_DIR=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-output.XXXXXX") || exit 2
 publish_staged_output() {
-  local file failed=0
+  local file dest failed=0
   [ -n "$STAGING_DIR" ] || return 0
   for file in "$STAGING_DIR"/*; do
     [ -f "$file" ] || continue
-    mv -f -- "$file" "$(artifact_path "${file##*/}")" || failed=1
+    dest=$(artifact_path "${file##*/}")
+    if mv -f -- "$file" "$dest"; then
+      record_action_artifact "$dest"
+    else
+      failed=1
+    fi
   done
   rm -rf -- "$STAGING_DIR"
   STAGING_DIR=""
@@ -321,6 +331,7 @@ ANALYSIS_STATUS=0
 FALLOW_CI_FINDINGS="${INPUT_FINDINGS_GATE:-true}" \
   FALLOW_CI_BASELINE="$CI_BASELINE" \
   FALLOW_CI_EMPTY_ANALYSIS="${INPUT_FAIL_ON_EMPTY_ANALYSIS:-false}" \
+  FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE="${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" \
   fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" \
   > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_STATUS=$?
 if ! publish_staged_output; then
@@ -435,15 +446,20 @@ valid_sarif() {
   ' "$1" > /dev/null 2>&1
 }
 
+SARIF_WRITTEN=false
 if { [ "${INPUT_FORMAT:-}" = "sarif" ] || [ "${INPUT_SARIF:-}" = "true" ]; } && \
    [ "$INPUT_COMMAND" != "fix" ]; then
   # Render the saved JSON envelope instead of running semantic analysis again.
   # A valid SARIF run with zero results is required to clear stale alerts.
+  rm -f "$SARIF_FILE"
   REPORT_ARGS=(report --from "$RESULTS_FILE" --root "$INPUT_ROOT" --quiet --format sarif)
   [ -n "${INPUT_CONFIG:-}" ] && REPORT_ARGS+=(--config "$INPUT_CONFIG")
   if ! fallow "${REPORT_ARGS[@]}" > "$SARIF_FILE" 2>> "$STDERR_FILE" || ! valid_sarif "$SARIF_FILE"; then
     echo "::warning::Fallow could not render SARIF."
     rm -f "$SARIF_FILE"
+  else
+    SARIF_WRITTEN=true
+    record_action_artifact "$SARIF_FILE"
   fi
 fi
 # --- Surface warnings from stderr ---
@@ -511,7 +527,7 @@ fi
       field("baseline_scope_reasons"; ((.scope_reasons // []) | join(", "))),
       field("baseline_gate_trips"; .gate_trips))
   ' "$RESULTS_FILE"
-  if [ -f "$SARIF_FILE" ]; then printf 'sarif=%s\n' "$SARIF_FILE"; fi
+  if [ "$SARIF_WRITTEN" = true ] && [ -f "$SARIF_FILE" ]; then printf 'sarif=%s\n' "$SARIF_FILE"; fi
 } >> "$GITHUB_OUTPUT"
 
 if [ "$REPORT_EXIT" != 0 ]; then
