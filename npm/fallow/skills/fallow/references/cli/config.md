@@ -1,10 +1,10 @@
-# `config`: Show Resolved Config
+# `config show`
 
-Prints the loaded config file path and the resolved config (with `extends` merged) as JSON. Useful for verifying which config fallow picked up, especially in monorepos.
+`fallow config show` prints the configuration as JSON after Fallow merges `extends`. If Fallow finds no config file, it prints the defaults.
 
 ```bash
-fallow config            # path on first line, JSON below
-fallow config show --path     # only the path (scriptable)
+fallow config show                         # Print the configuration as JSON.
+fallow config show --path                  # Print only the config file path.
 fallow config show --resolved --for audit   # each decision of an audit run and its cause
 ```
 
@@ -30,9 +30,9 @@ Common global flags for this command: [`--format`](global-flags.md), [`--quiet`]
 
 | Code | Meaning |
 |------|---------|
-| `0` | Config file found and loaded |
-| `2` | Error (parse failure, explicit `--config` path missing) |
-| `3` | No config file found; defaults are in effect |
+| `0` | Fallow printed the requested output. Without a config file, `config show` uses the defaults. |
+| `2` | Fallow could not load the configuration. Check the syntax and any explicit `--config` path. |
+| `3` | `config show --path` found no config file. |
 
 Honors the global `--config <path>` flag: if passed, that path is loaded directly instead of walking the directory tree.
 

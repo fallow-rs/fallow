@@ -121,7 +121,7 @@ Full command catalogue, one row per command: **[references/cli-reference.md](ref
 
 | Scope | Include | Exclude |
 |---|---|---|
-| Analyses on the bare run, `audit` and `config --resolved` | `--only-analyses` | `--skip-analyses` |
+| Analyses on the bare run, `audit` and `config show --resolved` | `--only-analyses` | `--skip-analyses` |
 | Rules on `dead-code` and `architecture` | `--only-rules` | `--skip-rules` |
 
 Use one option from a row. Repeat the option or separate names with commas. Use `baselines prune --only-analyses` for a subset of baselines. Do not pass rule lists to a bare run or to `audit`.
@@ -130,7 +130,7 @@ Copy the exact code from `findings[].rule`, for example `--only-rules unused-exp
 
 Run `fallow architecture --only-rules cycles,boundaries,policy-violation` to report import cycles, boundaries and rule-pack policy violations. The JSON output has `kind: "architecture"` and a `findings` array. The `dead-code` command excludes these rules. To gate both sets of findings, run bare `fallow` or run both commands. Run `fallow guard <files>` before an edit and `fallow architecture` after it. In bare `fallow`, `--only-analyses architecture` reports only these findings and `--skip-analyses architecture` removes them.
 
-Use a rule code or group in each suppression comment. Put `// fallow-ignore-next-line <rule-code>` above the finding or `// fallow-ignore-file <rule-code>` at the top of the file. Check the catalogue for the supported placement. Omit the code to suppress all matching findings. Add `-- <reason>` after the codes. Each unknown token produces a `stale-suppression` finding with a suggested code. Other tokens still apply. Always give a reason on a security suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow project suppressions --format json` and select `reason_present: false`.
+Use a rule code or group in each suppression comment. Put `// fallow-ignore-next-line <rule-code>` above the finding or `// fallow-ignore-file <rule-code>` at the top of the file. Check the catalogue for the supported placement. Omit the code to suppress all matching findings. Add `-- <reason>` after the codes. Fallow reports each unknown token as a `stale-suppression` finding. For a close typo, Fallow suggests the closest rule code. For a retired alias, Fallow suggests its replacement. Other tokens still apply. Always give a reason on a security suppression: `fallow audit` marks an added security suppression without a reason with `suppression.security_without_reason: true`. A blanket comment without a kind does not set this flag. To list existing suppressions without a reason, run `fallow project suppressions --format json` and select `reason_present: false`.
 
 `fallow explain <rule>` describes one rule without running analysis, and the MCP server serves the same catalogue as the `fallow://rules` resource.
 

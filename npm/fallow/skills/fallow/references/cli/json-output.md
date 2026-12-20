@@ -218,7 +218,11 @@ Each section (`dead_code`, `architecture`, `duplication`, `health`) carries the 
 
 Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
 
-With `--score`, the combined output's `health` section includes a `health_score` object (same schema as `health --score`). With `--trend`, it includes a `health_trend` object comparing against the most recent saved snapshot. With `--save-snapshot`, a vital signs snapshot is persisted for future trend comparisons.
+Only `fallow health` accepts `--score`, `--trend` and `--save-snapshot`. A combined run rejects these flags with exit code 2.
+
+- `fallow health --score` includes `health_score` in the JSON report.
+- `fallow health --save-snapshot` saves the current metrics for future comparisons.
+- `fallow health --trend` compares the current metrics with the latest saved snapshot and includes `health_trend` and `health_score`.
 
 ## Error output (exit code 2)
 
