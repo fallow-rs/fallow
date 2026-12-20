@@ -288,25 +288,38 @@ rebase_diff_to_root() {
 
 # Write the PR diff from the GitHub API to $1, rebased onto the root. `gh pr
 # diff` returns the unified-diff format of git, with repository-relative
-# paths. Leaves $1 empty when the API call fails or the root is outside the
-# workspace.
+# paths. Returns 0 when the API call succeeded and the root is inside the
+# workspace; returns 1 otherwise and leaves $1 empty.
 fallow_scope_fetch_pr_diff() {
   local dest=$1 err raw root
   : > "$dest"
-  [ -n "${GH_TOKEN:-}" ] && [ -n "${PR_NUMBER:-}" ] && [ -n "${GH_REPO:-}" ] || return 0
+  [ -n "${GH_TOKEN:-}" ] && [ -n "${PR_NUMBER:-}" ] && [ -n "${GH_REPO:-}" ] || return 1
   err=$(mktemp)
   raw=$(mktemp)
-  gh pr diff "$PR_NUMBER" --repo "$GH_REPO" > "$raw" 2> "$err" || true
+  if ! gh pr diff "$PR_NUMBER" --repo "$GH_REPO" > "$raw" 2> "$err"; then
+    replay_stderr_as_debug "$err" "gh pr diff"
+    rm -f "$raw"
+    return 1
+  fi
   replay_stderr_as_debug "$err" "gh pr diff"
   root=$(repo_relative_root || true)
   if [ -z "$root" ]; then
     echo "::warning::fallow: absolute root is outside GITHUB_WORKSPACE; the GitHub PR diff cannot be scoped safely." >&2
+    rm -f "$raw"
+    return 1
   elif [ "$root" = "." ]; then
-    cp "$raw" "$dest"
+    if ! cp "$raw" "$dest"; then
+      rm -f "$raw" "$dest"
+      return 1
+    fi
   else
-    rebase_diff_to_root "${root%/}/" < "$raw" > "$dest"
+    if ! rebase_diff_to_root "${root%/}/" < "$raw" > "$dest"; then
+      rm -f "$raw" "$dest"
+      return 1
+    fi
   fi
   rm -f "$raw"
+  return 0
 }
 
 # Resolve automatic changed-since from the event context when the user left
@@ -580,16 +593,17 @@ fallow_scope_main() {
   if [ -n "${INPUT_CHANGED_SINCE:-}" ] && [ -z "${FALLOW_DIFF_FILE:-}" ]; then
     _ROOT="${INPUT_ROOT:-.}"
     _DIFF_PATH="$AUTO_DIFF_FILE"
+    _DIFF_OK=false
 
     # Three-dot diff (precise: changes since merge-base, needs full history).
     _DIFF_ERR=$(mktemp)
     if (cd "$_ROOT" && git diff --unified=0 --relative "${INPUT_CHANGED_SINCE}...HEAD" -- .) > "$_DIFF_PATH" 2> "$_DIFF_ERR"; then
-      :
+      _DIFF_OK=true
     fi
     replay_stderr_as_debug "$_DIFF_ERR" "git diff --unified=0"
 
     # Shallow-clone fallback: fetch the base commit, retry two-dot diff.
-    if [ ! -s "$_DIFF_PATH" ]; then
+    if [ "$_DIFF_OK" != "true" ]; then
       # The stderr of `git cat-file -e` is discarded because it is a pure
       # existence test and the fetch below is the answer to a missing commit.
       if ! git cat-file -e "${INPUT_CHANGED_SINCE}^{commit}" 2>/dev/null; then
@@ -598,17 +612,23 @@ fallow_scope_main() {
         replay_stderr_as_debug "$_FETCH_ERR" "git fetch"
       fi
       _DIFF_ERR=$(mktemp)
-      (cd "$_ROOT" && git diff --unified=0 --relative "${INPUT_CHANGED_SINCE}" HEAD -- .) > "$_DIFF_PATH" 2> "$_DIFF_ERR" || true
+      if (cd "$_ROOT" && git diff --unified=0 --relative "${INPUT_CHANGED_SINCE}" HEAD -- .) > "$_DIFF_PATH" 2> "$_DIFF_ERR"; then
+        _DIFF_OK=true
+      fi
       replay_stderr_as_debug "$_DIFF_ERR" "git diff --unified=0"
     fi
 
     # Last resort: GitHub API.
-    if [ ! -s "$_DIFF_PATH" ]; then
-      fallow_scope_fetch_pr_diff "$_DIFF_PATH"
+    if [ "$_DIFF_OK" != "true" ]; then
+      if fallow_scope_fetch_pr_diff "$_DIFF_PATH"; then
+        _DIFF_OK=true
+      fi
     fi
 
     if [ -s "$_DIFF_PATH" ]; then
       FALLOW_DIFF_FILE="$_DIFF_PATH"
+    elif [ "$_DIFF_OK" = "true" ]; then
+      rm -f "$_DIFF_PATH"
     else
       rm -f "$_DIFF_PATH"
       # Soft-degrade: line-level filtering disabled, the runtime-coverage
@@ -622,8 +642,8 @@ fallow_scope_main() {
   # A pull request without changed-since (auto-changed-since: false) still
   # gets the PR diff, so the comment and the review keep their line filter and
   # the changed mutation scope has its lines.
-  if [ -z "${FALLOW_DIFF_FILE:-}" ] && [ -n "${PR_NUMBER:-}" ]; then
-    fallow_scope_fetch_pr_diff "$AUTO_DIFF_FILE"
+  if [ -z "${INPUT_CHANGED_SINCE:-}" ] && [ -z "${FALLOW_DIFF_FILE:-}" ] && [ -n "${PR_NUMBER:-}" ]; then
+    fallow_scope_fetch_pr_diff "$AUTO_DIFF_FILE" || true
     if [ -s "$AUTO_DIFF_FILE" ]; then
       FALLOW_DIFF_FILE="$AUTO_DIFF_FILE"
     else

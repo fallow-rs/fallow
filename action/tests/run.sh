@@ -2006,6 +2006,70 @@ assert_contains "$BROKER_STEP_IF" "inputs.command != 'security'" \
 assert_contains "$(grep -A3 '^  branded-token:' "$DIR/../../action.yml")" "default: 'auto'" \
   "action.yml: branded-token defaults to auto"
 
+# artifacts-dir description must not promise removed fallow-analysis-args.sh and
+# must document step outputs and unique directories on repeated invocations.
+ARTIFACTS_DIR_DESC=$(sed -n '/^  artifacts-dir:/,/^  [a-z]/p' "$DIR/../../action.yml")
+assert_not_contains "$ARTIFACTS_DIR_DESC" "fallow-analysis-args.sh" \
+  "action.yml: artifacts-dir does not promise removed fallow-analysis-args.sh"
+assert_contains "$ARTIFACTS_DIR_DESC" "current step outputs" \
+  "action.yml: artifacts-dir documents that current step outputs identify fresh reports"
+assert_contains "$ARTIFACTS_DIR_DESC" "unique directory per invocation" \
+  "action.yml: artifacts-dir advises a unique directory per invocation"
+
+# Scoped summaries must not claim health metrics cover the whole project.
+SCOPE_FOOTNOTE_WORK=$(mktemp -d)
+mkdir -p "$SCOPE_FOOTNOTE_WORK/bin"
+cat > "$SCOPE_FOOTNOTE_WORK/bin/fallow" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"--format json"*) printf '{"kind":"health"}\n' ;;
+  *"--format github-summary"*) printf '## Fallow report\n' ;;
+esac
+SH
+chmod +x "$SCOPE_FOOTNOTE_WORK/bin/fallow"
+printf '{"kind":"health"}\n' > "$SCOPE_FOOTNOTE_WORK/fallow-results.json"
+printf '["src/a.ts"]\n' > "$SCOPE_FOOTNOTE_WORK/fallow-changed-files.json"
+for cmd in "" "health" "dead-code"; do
+  summary_out="$SCOPE_FOOTNOTE_WORK/summary-${cmd:-combined}.md"
+  (
+    cd "$SCOPE_FOOTNOTE_WORK" || exit 1
+    FALLOW_BIN="$SCOPE_FOOTNOTE_WORK/bin/fallow" \
+      FALLOW_COMMAND="$cmd" \
+      CHANGED_SINCE="abcdef1234567890" \
+      GITHUB_REPOSITORY="owner/repo" \
+      GITHUB_SERVER_URL="https://github.com" \
+      GITHUB_STEP_SUMMARY="$summary_out" \
+      FALLOW_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results.json" \
+      FALLOW_SCOPED_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results-scoped.json" \
+      FALLOW_CHANGED_FILES_FILE="$SCOPE_FOOTNOTE_WORK/fallow-changed-files.json" \
+      bash "$SCRIPTS_DIR/summary.sh" >/dev/null 2>&1
+  )
+  FOOTNOTE_TEXT=$(cat "$summary_out")
+  assert_not_contains "$FOOTNOTE_TEXT" "Health metrics cover the whole project" \
+    "summary.sh (${cmd:-combined}): scoped footnote does not claim whole-project health metrics"
+  assert_contains "$FOOTNOTE_TEXT" "Scoped to files changed since [\`abcdef1\`](https://github.com/owner/repo/commit/abcdef1234567890)." \
+    "summary.sh (${cmd:-combined}): scoped footnote names the changed-since ref"
+done
+# Refs containing backticks or parentheses must keep valid Markdown and URLs.
+summary_special="$SCOPE_FOOTNOTE_WORK/summary-special.md"
+(
+  cd "$SCOPE_FOOTNOTE_WORK" || exit 1
+  FALLOW_BIN="$SCOPE_FOOTNOTE_WORK/bin/fallow" \
+    FALLOW_COMMAND="health" \
+    CHANGED_SINCE='v1`a)b' \
+    GITHUB_REPOSITORY="owner/repo" \
+    GITHUB_SERVER_URL="https://github.com" \
+    GITHUB_STEP_SUMMARY="$summary_special" \
+    FALLOW_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results.json" \
+    FALLOW_SCOPED_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results-scoped.json" \
+    FALLOW_CHANGED_FILES_FILE="$SCOPE_FOOTNOTE_WORK/fallow-changed-files.json" \
+    bash "$SCRIPTS_DIR/summary.sh" >/dev/null 2>&1
+)
+SPECIAL_FOOTNOTE=$(cat "$summary_special")
+assert_contains "$SPECIAL_FOOTNOTE" 'Scoped to files changed since [``v1`a)b``](https://github.com/owner/repo/commit/v1%60a%29b).' \
+  "summary.sh: escapes backticks and encodes parentheses in scoped footnote ref"
+rm -rf "$SCOPE_FOOTNOTE_WORK"
+
 rm -rf "$BROKER_WORK"
 
 # --- Change scope step ---

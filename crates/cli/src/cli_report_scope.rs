@@ -171,7 +171,12 @@ fn filter_duplication(
 }
 
 fn filter_health(value: &mut Value, scope: &ChangeScope) {
-    for key in ["findings", "styling_findings", "prop_drilling_chains"] {
+    for key in [
+        "findings",
+        "threshold_findings",
+        "styling_findings",
+        "prop_drilling_chains",
+    ] {
         if let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) {
             rows.retain(|row| {
                 let file = row
@@ -183,6 +188,78 @@ fn filter_health(value: &mut Value, scope: &ChangeScope) {
             });
         }
     }
-    value["summary"]["functions_above_threshold"] =
-        json!(value["findings"].as_array().map_or(0, Vec::len));
+    if let Some(gaps) = value
+        .get_mut("coverage_gaps")
+        .and_then(Value::as_object_mut)
+    {
+        for key in ["files", "exports"] {
+            if let Some(rows) = gaps.get_mut(key).and_then(Value::as_array_mut) {
+                rows.retain(|row| {
+                    row.get("file")
+                        .or_else(|| row.get("path"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|path| scope.contains(Path::new(path)))
+                });
+            }
+        }
+    }
+    let retained_units = value["findings"].as_array().map_or(0, |rows| {
+        let mut units: FxHashSet<(&str, u64, u64, &str)> = FxHashSet::default();
+        for row in rows {
+            units.insert((
+                row.get("path").and_then(Value::as_str).unwrap_or_default(),
+                row.get("line").and_then(Value::as_u64).unwrap_or_default(),
+                row.get("col").and_then(Value::as_u64).unwrap_or_default(),
+                row.get("name").and_then(Value::as_str).unwrap_or_default(),
+            ));
+        }
+        units.len()
+    });
+    value["summary"]["functions_above_threshold"] = json!(retained_units);
+    if let Some(staleness) = value
+        .pointer_mut("/summary/baseline_staleness")
+        .and_then(Value::as_object_mut)
+        && staleness.contains_key("remaining_findings")
+    {
+        staleness.insert("remaining_findings".to_owned(), json!(retained_units));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_health_counts_distinct_units_and_updates_remaining_baseline() {
+        let mut health = json!({
+            "findings": [
+                { "path": "src/a.ts", "line": 1, "col": 0, "name": "heavy", "exceeded": "cyclomatic" },
+                { "path": "src/a.ts", "line": 1, "col": 0, "name": "heavy", "exceeded": "cognitive" },
+                { "path": "src/a.ts", "line": 1, "col": 0, "name": "heavy", "exceeded": "crap" }
+            ],
+            "summary": {
+                "functions_above_threshold": 1,
+                "baseline_staleness": {
+                    "remaining_findings": 1
+                }
+            }
+        });
+        let keep_a: FxHashSet<PathBuf> = std::iter::once(PathBuf::from("src/a.ts")).collect();
+        filter_health(&mut health, &ChangeScope::changed_files(&keep_a));
+        assert_eq!(health["findings"].as_array().map(Vec::len), Some(3));
+        assert_eq!(health["summary"]["functions_above_threshold"], json!(1));
+        assert_eq!(
+            health["summary"]["baseline_staleness"]["remaining_findings"],
+            json!(1)
+        );
+
+        let empty: FxHashSet<PathBuf> = FxHashSet::default();
+        filter_health(&mut health, &ChangeScope::changed_files(&empty));
+        assert_eq!(health["findings"].as_array().map(Vec::len), Some(0));
+        assert_eq!(health["summary"]["functions_above_threshold"], json!(0));
+        assert_eq!(
+            health["summary"]["baseline_staleness"]["remaining_findings"],
+            json!(0)
+        );
+    }
 }

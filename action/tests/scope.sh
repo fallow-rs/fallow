@@ -823,5 +823,76 @@ fi
 assert_contains "$MG_ENV_OUT" "changed-since must not begin with '-'" \
   "analyze.sh reports option-like GITHUB_ENV changed-since error"
 
+# A full checkout with a successful empty three-dot diff (for example
+# changed-since: HEAD) preserves the empty scope, skips two-dot and API
+# fallbacks, and emits no [shallow-clone] warning.
+EMPTY_DIFF_WORK="$SC_TMP/empty-diff"
+EMPTY_DIFF_BIN="$SC_TMP/empty-diff-bin"
+EMPTY_DIFF_GH_LOG="$SC_TMP/empty-diff-gh.log"
+mkdir -p "$EMPTY_DIFF_WORK/src" "$EMPTY_DIFF_BIN"
+sc_git -C "$EMPTY_DIFF_WORK" init -q -b main
+printf 'export const a = 1;\n' > "$EMPTY_DIFF_WORK/src/a.ts"
+sc_git -C "$EMPTY_DIFF_WORK" add .
+sc_git -C "$EMPTY_DIFF_WORK" commit -qm "base"
+
+cat > "$EMPTY_DIFF_BIN/gh" <<SH
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$EMPTY_DIFF_GH_LOG"
+printf 'diff --git a/src/a.ts b/src/a.ts\n@@ -1 +1 @@\n-old\n+new\n'
+exit 0
+SH
+chmod +x "$EMPTY_DIFF_BIN/gh"
+
+EMPTY_DIFF_OUT=$(sc_run_scope "$EMPTY_DIFF_WORK" \
+  PATH="$EMPTY_DIFF_BIN:$SC_BIN:$PATH" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_CHANGED_SINCE="HEAD" \
+  INPUT_AUTO_CHANGED_SINCE="false" \
+  PR_NUMBER="42" \
+  GH_REPO="owner/repo" \
+  GH_TOKEN="test")
+assert_not_contains "$EMPTY_DIFF_OUT" "[shallow-clone]" \
+  "scope: successful empty three-dot diff emits no shallow-clone warning"
+if [ ! -s "$EMPTY_DIFF_GH_LOG" ]; then
+  pass "scope: successful empty three-dot diff skips GitHub API fallback"
+else
+  fail "scope: successful empty three-dot diff skips GitHub API fallback" "gh calls: $(cat "$EMPTY_DIFF_GH_LOG")"
+fi
+assert_eq_sc "$(sc_env_value "$EMPTY_DIFF_WORK.env" FALLOW_DIFF_FILE)" "" \
+  "scope: successful empty three-dot diff leaves FALLOW_DIFF_FILE empty"
+if jq -e 'length == 0' "$EMPTY_DIFF_WORK.runner/fallow-scope/changed-files.json" >/dev/null 2>&1; then
+  pass "scope: successful empty three-dot diff preserves empty changed-files list"
+else
+  fail "scope: successful empty three-dot diff preserves empty changed-files list" \
+    "got: $(cat "$EMPTY_DIFF_WORK.runner/fallow-scope/changed-files.json" 2>/dev/null || echo absent)"
+fi
+
+# Without PR context, a successful empty three-dot diff must also emit no
+# [shallow-clone] warning.
+EMPTY_NO_PR_OUT=$(sc_run_scope "$EMPTY_DIFF_WORK" \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="audit" \
+  INPUT_CHANGED_SINCE="HEAD" \
+  INPUT_AUTO_CHANGED_SINCE="false" \
+  PR_NUMBER="" GH_REPO="" GH_TOKEN="")
+assert_not_contains "$EMPTY_NO_PR_OUT" "[shallow-clone]" \
+  "scope: successful empty three-dot diff without PR context emits no shallow-clone warning"
+
+# A genuine shallow/unavailable diff where git fails and no API fallback
+# succeeds must still emit the [shallow-clone] warning.
+SHALLOW_DIFF_WORK="$SC_TMP/shallow-diff"
+mkdir -p "$SHALLOW_DIFF_WORK"
+SHALLOW_DIFF_OUT=$(sc_run_scope "$SHALLOW_DIFF_WORK" \
+  PATH="$SC_TMP/fakegit:$SC_BIN:$PATH" \
+  FAKE_GIT_FAIL_DIFF=1 \
+  INPUT_ROOT="." \
+  INPUT_COMMAND="health" \
+  INPUT_CHANGED_SINCE="0000000000000000000000000000000000000000" \
+  INPUT_AUTO_CHANGED_SINCE="false" \
+  PR_NUMBER="" GH_REPO="" GH_TOKEN="")
+assert_contains "$SHALLOW_DIFF_OUT" "warning [shallow-clone]: could not produce unified diff" \
+  "scope: failing git diff without fallback still emits shallow-clone warning"
+
 rm -rf "$SC_TMP"
 [ "$SC_ERREXIT" = "1" ] && set -e

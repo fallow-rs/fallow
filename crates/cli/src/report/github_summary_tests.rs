@@ -514,3 +514,377 @@ fn combined_summary_verdict_follows_the_comment() {
     );
     assert!(enforced.contains("**Quality gate failed**"), "{enforced}");
 }
+
+/// One function breaching multiple complexity rules produces one finding row
+/// per rule. The combined summary must count the actual health findings, not
+/// `functions_above_threshold`, and show both totals in the complexity header.
+#[test]
+fn combined_summary_counts_split_multi_rule_complexity_findings() {
+    let env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "elapsed_ms": 1,
+            "summary": {
+                "files_analyzed": 1,
+                "functions_analyzed": 1,
+                "functions_above_threshold": 1,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15,
+                "max_crap_threshold": 30.0
+            },
+            "findings": [
+                {
+                    "path": "src/a.ts", "name": "heavy", "line": 1, "col": 0,
+                    "cyclomatic": 25, "cognitive": 30, "crap": 650.0, "line_count": 40,
+                    "exceeded": "cyclomatic", "severity": "high"
+                },
+                {
+                    "path": "src/a.ts", "name": "heavy", "line": 1, "col": 0,
+                    "cyclomatic": 25, "cognitive": 30, "crap": 650.0, "line_count": 40,
+                    "exceeded": "cognitive", "severity": "high"
+                },
+                {
+                    "path": "src/a.ts", "name": "heavy", "line": 1, "col": 0,
+                    "cyclomatic": 25, "cognitive": 30, "crap": 650.0, "line_count": 40,
+                    "exceeded": "crap", "severity": "critical"
+                }
+            ]
+        }
+    });
+    let out = render_combined_summary(&env, &no_links());
+    assert!(out.contains("3 health findings."), "{out}");
+    assert!(
+        out.contains("(3 findings across 1 function above threshold)"),
+        "{out}"
+    );
+}
+
+/// Multi-rule complexity findings with a loaded baseline count the actual
+/// remaining findings while keeping the baseline function counts accurate.
+#[test]
+fn combined_summary_counts_baselined_multi_rule_complexity_findings() {
+    let mut health = health_with_baseline(76, 2);
+    health["findings"] = serde_json::json!([
+        {
+            "path": "src/a.ts", "name": "f0", "line": 1, "col": 0,
+            "cyclomatic": 25, "cognitive": 30, "line_count": 40,
+            "exceeded": "cyclomatic", "severity": "high"
+        },
+        {
+            "path": "src/a.ts", "name": "f0", "line": 1, "col": 0,
+            "cyclomatic": 25, "cognitive": 30, "line_count": 40,
+            "exceeded": "cognitive", "severity": "high"
+        },
+        {
+            "path": "src/b.ts", "name": "f1", "line": 10, "col": 0,
+            "cyclomatic": 22, "cognitive": 10, "line_count": 30,
+            "exceeded": "cyclomatic", "severity": "moderate"
+        }
+    ]);
+    let env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": health
+    });
+    let out = render_combined_summary(&env, &no_links());
+    assert!(out.contains("3 health findings."), "{out}");
+    assert!(
+        out.contains("(3 new findings across 2 functions above threshold, 74 in the baseline)"),
+        "{out}"
+    );
+}
+
+/// Truncated (`--top`) and unlisted (`--score`) combined health sections keep
+/// the full function count when fewer finding rows are listed, and unlisted
+/// sections omit an empty table header.
+#[test]
+fn combined_summary_handles_truncated_and_unlisted_complexity_findings() {
+    let truncated = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": {
+                "files_analyzed": 10,
+                "functions_analyzed": 80,
+                "functions_above_threshold": 5,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15
+            },
+            "findings": [complexity_finding("topOnly")]
+        }
+    });
+    let out = render_combined_summary(&truncated, &no_links());
+    assert!(out.contains("5 functions above threshold."), "{out}");
+    assert!(!out.contains("5 health findings"), "{out}");
+    assert!(out.contains("(5 functions above threshold)"), "{out}");
+
+    let unlisted = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": {
+                "files_analyzed": 10,
+                "functions_analyzed": 80,
+                "functions_above_threshold": 4,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15
+            }
+        }
+    });
+    let out = render_combined_summary(&unlisted, &no_links());
+    assert!(out.contains("4 functions above threshold."), "{out}");
+    assert!(!out.contains("4 health findings"), "{out}");
+    assert!(out.contains("(4 functions above threshold)"), "{out}");
+    assert!(!out.contains("| File | Function |"), "{out}");
+}
+
+/// Broader health categories (threshold overrides, styling findings,
+/// prop-drilling chains, and static coverage gaps) count in the combined
+/// health total and avoid a false zero-findings summary.
+#[test]
+fn combined_summary_counts_broader_health_categories() {
+    let env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": {
+                "files_analyzed": 3,
+                "functions_analyzed": 12,
+                "functions_above_threshold": 0
+            },
+            "findings": [],
+            "threshold_findings": [{ "path": "src/a.ts", "line": 1, "problem": "bad" }],
+            "styling_findings": [
+                { "path": "src/a.css", "line": 2, "code": "css-specificity" },
+                { "path": "src/b.css", "line": 3, "code": "css-important" }
+            ],
+            "prop_drilling_chains": [{ "prop": "user", "depth": 3, "hops": [] }],
+            "coverage_gaps": {
+                "files": [{ "path": "src/untested.ts" }],
+                "exports": [{ "path": "src/untested.ts", "name": "fn" }]
+            }
+        }
+    });
+    let out = render_combined_summary(&env, &no_links());
+    assert!(!out.contains("Quality gate passed"), "{out}");
+    assert!(out.contains("6 health findings."), "{out}");
+    assert!(out.contains("Health categories</a> (6)"), "{out}");
+    assert!(out.contains("| Invalid threshold overrides | 1 |"), "{out}");
+    assert!(out.contains("| Styling findings | 2 |"), "{out}");
+    assert!(out.contains("| Prop drilling | 1 |"), "{out}");
+    assert!(out.contains("| Untested files | 1 |"), "{out}");
+    assert!(out.contains("| Untested exports | 1 |"), "{out}");
+}
+
+/// Legacy v3 combined envelopes without `sections` or `remaining_findings`
+/// count listed findings, treat an empty listed baselined run as clean, and
+/// report unlisted score-only counts as functions above threshold.
+#[test]
+fn combined_summary_preserves_legacy_envelopes() {
+    let legacy_unbaselined = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": {
+                "files_analyzed": 2,
+                "functions_analyzed": 10,
+                "functions_above_threshold": 1,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15
+            },
+            "findings": [{
+                "path": "src/legacy.ts", "name": "legacyFn", "line": 4, "col": 0,
+                "cyclomatic": 24, "cognitive": 22, "line_count": 50,
+                "exceeded": "all", "severity": "high"
+            }]
+        }
+    });
+    let out = render_combined_summary(&legacy_unbaselined, &no_links());
+    assert!(out.contains("1 health finding."), "{out}");
+    assert!(out.contains("(1 function above threshold)"), "{out}");
+
+    let legacy_baselined_listed = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": baselined_envelope(true)
+    });
+    let out = render_combined_summary(&legacy_baselined_listed, &no_links());
+    assert!(out.contains("**Quality gate passed**"), "{out}");
+    assert!(!out.contains("1 health finding"), "{out}");
+
+    let legacy_baselined_unlisted = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": baselined_envelope(false)
+    });
+    let out = render_combined_summary(&legacy_baselined_unlisted, &no_links());
+    assert!(out.contains("1 function above threshold."), "{out}");
+    assert!(!out.contains("1 health finding"), "{out}");
+}
+
+/// Prop-drilling chains present in both `check` and `health` belong to `check`
+/// once in the combined summary, while health-only chains still count under
+/// health.
+#[test]
+fn combined_summary_deduplicates_shared_prop_drilling_chains() {
+    let shared = serde_json::json!({
+        "finding_id": "dc1:prop-drilling:same",
+        "prop": "user",
+        "depth": 3,
+        "hops": [{ "file": "src/Page.tsx", "line": 4, "component": "Page" }]
+    });
+    let health_only = serde_json::json!({
+        "finding_id": "dc1:prop-drilling:health-only",
+        "prop": "theme",
+        "depth": 3,
+        "hops": [{ "file": "src/App.tsx", "line": 8, "component": "App" }]
+    });
+    // Saved wire reports strip `finding_id` from restored `health` rows while
+    // keeping it on `check` rows; deduplication must still match them.
+    let shared_restored_health = serde_json::json!({
+        "prop": "user",
+        "depth": 3,
+        "hops": [{ "file": "src/Page.tsx", "line": 4, "component": "Page" }]
+    });
+    let env = serde_json::json!({
+        "check": {
+            "total_findings": 1,
+            "prop_drilling_chains": [&shared]
+        },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 0 },
+            "findings": [],
+            "prop_drilling_chains": [&shared_restored_health]
+        }
+    });
+    let out = render_combined_summary(&env, &no_links());
+    assert!(out.contains("1 code finding."), "{out}");
+    assert!(!out.contains("health finding"), "{out}");
+    assert!(!out.contains("Health categories"), "{out}");
+
+    let env_mixed = serde_json::json!({
+        "check": {
+            "total_findings": 1,
+            "prop_drilling_chains": [env["check"]["prop_drilling_chains"][0].clone()]
+        },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 0 },
+            "findings": [],
+            "prop_drilling_chains": [env["health"]["prop_drilling_chains"][0].clone(), health_only]
+        }
+    });
+    let out = render_combined_summary(&env_mixed, &no_links());
+    assert!(out.contains("1 code finding, 1 health finding."), "{out}");
+    assert!(out.contains("| Prop drilling | 1 |"), "{out}");
+}
+
+/// A scoped report whose original run failed a quality gate must not render
+/// "Quality gate passed" when zero findings remain in the changed-file scope.
+#[test]
+fn combined_summary_zero_scope_preserves_failed_gate_verdict() {
+    let env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 0 },
+            "findings": []
+        },
+        "gate_outcomes": {
+            "error-severity-findings": { "status": "fail", "enforced": true }
+        },
+        "_meta": { "scope": { "kind": "changed-files", "file_count": 0 } }
+    });
+    let out = render_combined_summary(&env, &no_links());
+    assert!(
+        out.contains("> [!CAUTION]\n> **Quality gate failed**"),
+        "{out}"
+    );
+    assert!(out.contains("No findings in the current scope."), "{out}");
+    assert!(!out.contains("Quality gate passed"), "{out}");
+}
+
+/// File-length findings (`exceeded: "file_lines"`) are labeled as files rather
+/// than functions, and singular `1 file` / `1 function` labels are used across
+/// both health and combined footers.
+#[test]
+fn summary_distinguishes_file_lines_and_uses_singular_analyzed_labels() {
+    let file_only = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": { "clone_groups": [], "stats": {} },
+        "health": {
+            "summary": {
+                "files_analyzed": 1,
+                "functions_analyzed": 1,
+                "functions_above_threshold": 1,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15,
+                "max_file_lines_threshold": 5
+            },
+            "findings": [{
+                "path": "src/long.ts", "name": "<file>", "line": 1, "col": 0,
+                "cyclomatic": 1, "cognitive": 0, "line_count": 20,
+                "exceeded": "file_lines", "severity": "high"
+            }]
+        }
+    });
+    let out = render_combined_summary(&file_only, &no_links());
+    assert!(out.contains("1 health finding."), "{out}");
+    assert!(out.contains("(1 file above threshold)"), "{out}");
+    assert!(
+        out.contains("**1** file, **1** function analyzed (thresholds: cyclomatic > 20, cognitive > 15, file lines > 5)"),
+        "{out}"
+    );
+
+    let health_zero = serde_json::json!({
+        "elapsed_ms": 1,
+        "findings": [],
+        "summary": {
+            "files_analyzed": 1,
+            "functions_analyzed": 1,
+            "functions_above_threshold": 0,
+            "max_cyclomatic_threshold": 20,
+            "max_cognitive_threshold": 15,
+            "max_crap_threshold": 30.0
+        }
+    });
+    let out = render_health_summary(&health_zero);
+    assert!(
+        out.contains("1 function analyzed (max cyclomatic:"),
+        "{out}"
+    );
+
+    let health_listed = serde_json::json!({
+        "elapsed_ms": 1,
+        "findings": [complexity_finding("onlyFn")],
+        "summary": {
+            "files_analyzed": 1,
+            "functions_analyzed": 1,
+            "functions_above_threshold": 1,
+            "max_cyclomatic_threshold": 20,
+            "max_cognitive_threshold": 15,
+            "max_crap_threshold": 30.0
+        }
+    });
+    let out = render_health_summary(&health_listed);
+    assert!(out.contains("**1** file, **1** function analyzed"), "{out}");
+
+    let health_unlisted = serde_json::json!({
+        "elapsed_ms": 1,
+        "summary": {
+            "files_analyzed": 1,
+            "functions_analyzed": 1,
+            "functions_above_threshold": 1,
+            "max_cyclomatic_threshold": 20,
+            "max_cognitive_threshold": 15,
+            "max_crap_threshold": 30.0
+        }
+    });
+    let out = render_health_summary(&health_unlisted);
+    assert!(
+        out.contains("1 function analyzed (max cyclomatic:"),
+        "{out}"
+    );
+}
