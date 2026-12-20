@@ -49,7 +49,7 @@ pub(super) struct ManifestCache {
     scope: Option<PathBuf>,
     /// The position in `outcomes` of each loaded directory. A position is a
     /// copy, so a lookup of a loaded directory needs one hash and no owned key.
-    positions: FxHashMap<PathBuf, usize>,
+    positions: FxHashMap<PathBuf, u32>,
     outcomes: Vec<ManifestOutcome>,
 }
 
@@ -99,7 +99,7 @@ impl ManifestCache {
     fn insert(&mut self, dir: PathBuf, outcome: ManifestOutcome) -> usize {
         let position = self.outcomes.len();
         self.outcomes.push(outcome);
-        self.positions.insert(dir, position);
+        self.positions.insert(dir, position as u32);
         position
     }
 }
@@ -123,7 +123,7 @@ pub(super) fn load_member_package_manifest_cached<'c>(
     cache: &'c mut ManifestCache,
 ) -> &'c ManifestOutcome {
     let position = match cache.positions.get(dir) {
-        Some(&position) => position,
+        Some(&position) => position as usize,
         None => {
             let outcome = load_member_manifest(cache.scope.as_deref(), dir);
             cache.insert(dir.to_path_buf(), outcome)
