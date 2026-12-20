@@ -52,6 +52,7 @@ mod cli_impact;
 mod cli_production;
 mod cli_report;
 mod cli_startup;
+mod cli_startup_hints;
 mod config_baselines;
 pub use fallow_engine::codeowners;
 mod combined;
@@ -867,9 +868,7 @@ fn badge_refusal(command: Option<&Command>) -> Option<&'static str> {
         Command::Check(_) | Command::Architecture(_) | Command::Duplication(_) => {
             Some("badge format is only supported for the health command")
         }
-        Command::Audit(args) if !args.brief => {
-            Some("badge format is not supported for the audit command")
-        }
+        Command::Audit(_) => Some("badge format is not supported for the audit command"),
         _ => None,
     }
 }

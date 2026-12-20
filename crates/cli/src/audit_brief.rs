@@ -1219,16 +1219,8 @@ fn effort_label(effort: ReviewEffort) -> &'static str {
     }
 }
 
-/// Print the brief and return an exit code that is ALWAYS `SUCCESS`.
-///
-/// This is the exit-0 seam: `fallow audit --brief` never
-/// gate on the audit verdict. The verdict is still carried in the JSON output
-/// informationally. Format dispatch mirrors `print_audit_result`, but every arm
-/// forces success: JSON renders the brief envelope; human / compact / markdown
-/// render the brief orientation header plus findings; any other format
-/// (SARIF, CodeClimate, PR/review envelopes, badge) is rendered through the
-/// standard audit path and then forced to success so the format stays usable
-/// without re-implementing it for the brief.
+/// Print the brief with an advisory exit-0 verdict on supported formats.
+/// Unsupported formats (such as `badge`) still fail with exit code 2.
 pub fn print_brief_result(
     result: &AuditResult,
     diff_index: Option<&fallow_output::DiffIndex>,
@@ -1237,6 +1229,9 @@ pub fn print_brief_result(
     show_deprioritized: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    if matches!(result.output, OutputFormat::Badge) {
+        return crate::audit::print_audit_result(result, quiet, explain);
+    }
     crate::json_file::write(|style| print_brief_json(result, diff_index, style));
     match result.output {
         OutputFormat::Json => print_brief_json(result, diff_index, json_style),
@@ -1245,11 +1240,12 @@ pub fn print_brief_result(
             ExitCode::SUCCESS
         }
         _ => {
-            // For machine/CI formats not specific to the brief, delegate to the
-            // standard audit renderer for the body, then force success: the
-            // brief invariant is exit-0 regardless of verdict.
-            let _ = crate::audit::print_audit_result(result, quiet, explain);
-            ExitCode::SUCCESS
+            let code = crate::audit::print_audit_result(result, quiet, explain);
+            if code == crate::exit_codes::exit_invalid_input() {
+                code
+            } else {
+                ExitCode::SUCCESS
+            }
         }
     }
 }

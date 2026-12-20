@@ -112,20 +112,35 @@ fn format_json_and_json_file_write_the_same_document() {
 fn a_command_without_a_badge_writes_no_report() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("report.json");
-    for command in ["dead-code", "architecture", "duplication", "audit"] {
-        let result = run_fallow(
-            command,
-            FIXTURE,
-            &["--format", "badge", "--json-file", arg(&file)],
-        );
-        assert_eq!(result.code, 2, "{command}: {}", result.stderr);
+    for (command, extra) in [
+        ("dead-code", &[][..]),
+        ("architecture", &[][..]),
+        ("duplication", &[][..]),
+        ("audit", &[][..]),
+        ("audit", &["--brief"][..]),
+    ] {
+        let mut args: Vec<&str> = extra.to_vec();
+        args.extend(["--format", "badge", "--json-file", arg(&file)]);
+        let result = run_fallow(command, FIXTURE, &args);
+        assert_eq!(result.code, 2, "{command} {extra:?}: {}", result.stderr);
         assert!(
             result.stderr.contains("badge format is"),
-            "{command}: {}",
+            "{command} {extra:?}: {}",
             result.stderr
         );
-        assert!(!file.exists(), "{command} created the file");
+        assert!(!file.exists(), "{command} {extra:?} created the file");
     }
+    let brief_no_sidecar = run_fallow("audit", FIXTURE, &["--brief", "--format", "badge"]);
+    assert_eq!(
+        brief_no_sidecar.code, 2,
+        "audit --brief --format badge: {}",
+        brief_no_sidecar.stderr
+    );
+    assert!(
+        brief_no_sidecar.stderr.contains("badge format is"),
+        "audit --brief --format badge: {}",
+        brief_no_sidecar.stderr
+    );
 }
 
 /// `fallow report --from` refuses a lean document, so the file is always

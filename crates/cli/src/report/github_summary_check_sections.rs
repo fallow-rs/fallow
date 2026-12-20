@@ -302,3 +302,24 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
         },
     ]
 }
+
+pub(super) fn stale_suppression_description(it: &Value) -> String {
+    let origin = &it["origin"];
+    if s(origin, "type") == "jsdoc_tag" {
+        return format!("`@expected-unused` on {}", code_cell(origin, "export_name"));
+    }
+    let Some(kind) = origin["finding_kind"].as_str() else {
+        return "blanket".to_owned();
+    };
+    let cell = markdown_table_code_span(kind);
+    if origin["kind_known"] != false {
+        return cell;
+    }
+    match fallow_types::suppress::suppression_suggestion(kind) {
+        Some(hint) => format!(
+            "unknown kind {cell}. Did you mean {}?",
+            markdown_table_code_span(&hint)
+        ),
+        None => format!("unknown kind {cell}"),
+    }
+}

@@ -355,7 +355,8 @@ fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool
             break;
         }
         if arg.starts_with('-') {
-            skip_next = arg == "--for" || global_flag_consumes_next(&arg);
+            skip_next = matches!(arg.as_str(), "--for" | "--only" | "--skip")
+                || global_flag_consumes_next(&arg);
             continue;
         }
         return if arg == "help" {
@@ -453,10 +454,16 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     let remaining = tokens.len();
     let hint = match (name, child.as_deref()) {
         ("baselines", Some("prune")) => {
-            update_prune_selector(&mut args[start + 1..]);
+            crate::cli_startup_hints::update_prune_selector(&mut args[start + 1..]);
             None
         }
-        ("agent", Some("install" | "uninstall")) => update_legacy_harness(&mut args[start + 1..]),
+        ("config", _) => {
+            crate::cli_startup_hints::update_config_for(&mut args[start + 1..]);
+            None
+        }
+        ("agent", Some("install" | "uninstall")) => {
+            crate::cli_startup_hints::update_legacy_harness(&mut args[start + 1..])
+        }
         _ => None,
     };
     let tail = &args[start + 1..];
@@ -530,57 +537,12 @@ fn removed_command(argv: &[std::ffi::OsString], start: usize, help: bool) -> Opt
     })
 }
 
-fn update_prune_selector(args: &mut [std::borrow::Cow<'_, str>]) {
-    use crate::migrate::v4::invocations::analysis_list;
-    let mut words = args.iter_mut().take_while(|arg| *arg != "--");
-    while let Some(word) = words.next() {
-        let (flag, value) = word
-            .split_once('=')
-            .map_or_else(|| (word.as_ref(), None), |(f, v)| (f, Some(v)));
-        if matches!(flag, "--only" | "--only-analyses") {
-            if let Some(list) = value {
-                *word = format!("--only-analyses={}", analysis_list(list)).into();
-            } else if let Some(list) = words.next() {
-                *word = "--only-analyses".into();
-                *list = analysis_list(list).into();
-            }
-        }
-    }
-}
-
-/// Keep the root, scope, dry-run flag and other harnesses in the suggested command.
-fn update_legacy_harness(args: &mut [std::borrow::Cow<'_, str>]) -> Option<String> {
-    let mut hint = None;
-    let mut values = args.iter_mut().take_while(|arg| *arg != "--");
-    while let Some(arg) = values.next() {
-        let (target, prefix) = match arg.as_ref() {
-            "--harness" => (values.next()?, ""),
-            word if word.starts_with("--harness=") => (arg, "--harness="),
-            _ => continue,
-        };
-        let mut names: Vec<_> = target[prefix.len()..].split(',').collect();
-        for name in &mut names {
-            if let Some(message) = harness_hint(name) {
-                hint.get_or_insert(message);
-                *name = "grok";
-            }
-        }
-        *target = format!("{prefix}{}", names.join(",")).into();
-    }
-    hint
-}
-
-fn harness_hint(value: &str) -> Option<String> {
-    matches!(value, "cursor" | "grok-build")
-        .then(|| format!("Unknown harness '{value}'. Cursor is now Grok Build. Use 'grok'."))
-}
-
 fn removed_value_hint(flag: &str, value: Option<&clap::error::ContextValue>) -> Option<String> {
     let clap::error::ContextValue::String(value) = value? else {
         return None;
     };
     match (flag, value.as_str()) {
-        ("--harness", _) => harness_hint(value),
+        ("--harness", _) => crate::cli_startup_hints::harness_hint(value),
         ("--only-analyses" | "--skip-analyses", "check") => Some(format!(
             "`{flag} check` was removed. Use `{flag} dead-code`."
         )),
@@ -592,7 +554,11 @@ fn removed_value_hint(flag: &str, value: Option<&clap::error::ContextValue>) -> 
 }
 
 /// Use clap's rejected argument so valid command options and path values pass through.
-fn migration_error(error: clap::Error) -> clap::Error {
+fn migration_error(
+    error: clap::Error,
+    argv: &[std::ffi::OsString],
+    subcommand: Option<&str>,
+) -> clap::Error {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
         return error;
@@ -602,8 +568,16 @@ fn migration_error(error: clap::Error) -> clap::Error {
         return clap::Error::raw(ErrorKind::InvalidValue, message);
     }
     let hint = match flag {
+        "--only" | "--skip" => {
+            crate::cli_startup_hints::legacy_selector_hint(flag, argv, subcommand)
+        }
         "--fail-on-issues" | "--fail-on-warnings" => "Use `--fail-on-findings`.".to_owned(),
-        "--no-fail-on-warnings" => "Use `--no-fail-on-findings`.".to_owned(),
+        "--no-fail-on-warnings" if subcommand == Some("audit") => {
+            "Use `--no-fail-on-findings`.".to_owned()
+        }
+        "--no-fail-on-warnings" => {
+            "Only `fallow audit` accepts `--no-fail-on-findings`. On other commands, use `--report-only` or `--no-findings-gate`.".to_owned()
+        }
         "--output" => "Use `--format`.".to_owned(),
         "--branch" => "Remove `--branch`. The hook compares staged changes with HEAD.".to_owned(),
         "--health-baseline" => {
@@ -653,7 +627,7 @@ fn migration_error(error: clap::Error) -> clap::Error {
 }
 
 /// A parsed command line.
-struct ParsedCommandLine {
+pub struct ParsedCommandLine {
     cli: Cli,
     /// The deprecated options that the command line sets.
     deprecated: Vec<&'static crate::schema::deprecations::Deprecation>,
@@ -760,7 +734,7 @@ fn check_command_path(
     ))
 }
 
-fn parse_host_args(
+pub fn parse_host_args(
     mut argv: Vec<std::ffi::OsString>,
     extensions: &[crate::ext_dispatch::ExtensionCommand],
 ) -> Result<ParsedCommandLine, clap::Error> {
@@ -799,8 +773,8 @@ fn parse_host_args(
     };
     let mut matches = root
         .clone()
-        .try_get_matches_from(argv)
-        .map_err(migration_error)?;
+        .try_get_matches_from(&argv)
+        .map_err(|err| migration_error(err, &argv, first.as_deref()))?;
     // A global option can appear between a family and its target. Only
     // options local to the parent select a different operation.
     if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
