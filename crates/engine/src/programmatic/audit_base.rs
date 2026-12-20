@@ -51,8 +51,7 @@ pub fn parse_audit_base_override(raw: Option<String>) -> Option<String> {
 
 /// The `FALLOW_AUDIT_BASE` override of the process, parsed with
 /// [`parse_audit_base_override`].
-#[must_use]
-pub fn audit_base_override() -> Option<String> {
+fn audit_base_override() -> Option<String> {
     parse_audit_base_override(std::env::var("FALLOW_AUDIT_BASE").ok())
 }
 
@@ -84,6 +83,7 @@ fn resolve_audit_base_with_override(
             git_ref: explicit.to_string(),
             description: None,
             inherited_refs: Vec::new(),
+            detected: false,
         });
     }
     if let Some(env_ref) = parse_audit_base_override(env_override) {
@@ -92,6 +92,7 @@ fn resolve_audit_base_with_override(
             description: Some(format!("FALLOW_AUDIT_BASE={env_ref}")),
             git_ref: env_ref,
             inherited_refs: Vec::new(),
+            detected: false,
         });
     }
     let detected =
@@ -130,6 +131,7 @@ pub fn resolve_audit_base_decided(
                 description: Some(format!("FALLOW_CHANGED_SINCE={}", fallback.value())),
                 git_ref: fallback.value().clone(),
                 inherited_refs: Vec::new(),
+                detected: false,
             })
         }
         other => other,

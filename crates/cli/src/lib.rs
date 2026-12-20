@@ -859,6 +859,21 @@ fn is_impact_statusline(cli: &Cli) -> bool {
     )
 }
 
+/// The error of a command that has no badge. `--json-file` is written before
+/// stdout, so this error must come first: else the file states a verdict for a
+/// run that ends with exit code 2.
+fn badge_refusal(command: Option<&Command>) -> Option<&'static str> {
+    match command? {
+        Command::Check(_) | Command::Architecture(_) | Command::Duplication(_) => {
+            Some("badge format is only supported for the health command")
+        }
+        Command::Audit(args) if !args.brief => {
+            Some("badge format is not supported for the audit command")
+        }
+        _ => None,
+    }
+}
+
 /// Redirect the rendered report to `--output-file` (ambient sink), dispatch the
 /// command, then flush+close the report file. Returns the dispatch exit code, or
 /// `Err` carrying a redirect/finalize failure code for `main` to return directly.
@@ -898,6 +913,12 @@ fn dispatch_and_finalize(
         && let Err(code) = redirect_report_to_file(path, output)
     {
         return Err(code);
+    }
+    if cli.json_file.is_some()
+        && matches!(output, fallow_config::OutputFormat::Badge)
+        && let Some(message) = badge_refusal(command.as_ref())
+    {
+        return Err(emit_input_error(message, output));
     }
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)

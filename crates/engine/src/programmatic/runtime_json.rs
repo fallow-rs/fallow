@@ -168,6 +168,7 @@ pub fn serialize_decision_surface_programmatic_json(
 ) -> ProgrammaticResult<serde_json::Value> {
     let DecisionSurfaceProgrammaticOutput {
         surface,
+        exit_code,
         elapsed: _,
         telemetry_analysis_run_id,
     } = output;
@@ -179,7 +180,7 @@ pub fn serialize_decision_surface_programmatic_json(
                 .with_code("FALLOW_SERIALIZE_DECISION_SURFACE")
                 .with_context("decision-surface")
         })
-        .map(fallow_output::wire::into_report)
+        .map(|report| with_exit_code(fallow_output::wire::into_report(report), exit_code))
 }
 
 /// Serialize typed audit output into the stable JSON compatibility contract.

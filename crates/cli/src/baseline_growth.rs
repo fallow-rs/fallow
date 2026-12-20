@@ -322,7 +322,7 @@ fn resolve_base(root: &Path, flags: GrowthFlags<'_>) -> Result<ResolvedBase, Str
              Pass --baseline-base <ref>, for example --baseline-base origin/main."
                     .to_owned()
             })?;
-    if crate::audit::shallow_clone_base_is_head(root, flags.changed_since, &resolved.git_ref) {
+    if resolved.is_head_of_shallow_clone(root) {
         return Err("A shallow clone cannot compare baseline growth against HEAD itself. Fetch the base history or pass --baseline-base <ref>.".to_owned());
     }
     Ok(ResolvedBase {

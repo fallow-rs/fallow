@@ -85,6 +85,10 @@ pub fn arm(path: &Path, pretty: bool, quiet: bool) -> Result<(), String> {
 /// `render` is the `--format json` renderer of the command. It writes through
 /// the report sink, which [`crate::report::sink::capture`] collects, so the
 /// file holds the same bytes that `--format json` prints.
+///
+/// The code that `render` returns says only whether the report rendered. A
+/// gate code belongs in the document and in the result of the command, not
+/// here: every other code than 0 leaves the file empty.
 pub fn write(render: impl FnOnce(JsonStyle) -> ExitCode) {
     let state = std::mem::replace(&mut *lock(), State::Written);
     let request = match state {

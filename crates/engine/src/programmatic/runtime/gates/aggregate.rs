@@ -1,4 +1,5 @@
 //! Decisions that combine evidence from multiple analysis sections.
+use super::super::audit::AuditBase;
 use crate::duplication::EngineCloneMetadata;
 use fallow_output::runtime_output::{
     AuditProgrammaticOutput, DeadCodeProgrammaticOutput, DuplicationProgrammaticOutput,
@@ -85,6 +86,7 @@ pub(in crate::programmatic::runtime) fn combined_gates(
 pub(in crate::programmatic::runtime) fn audit_gates(
     settings: &super::GateOptions,
     output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+    base: AuditBase,
 ) -> Option<GateOutcomes> {
     let check = output.dead_code.as_ref().map(|section| &section.output);
     let loaded_any_baseline = check.is_some_and(|run| run.baseline_staleness.is_some())
@@ -99,10 +101,11 @@ pub(in crate::programmatic::runtime) fn audit_gates(
     let semantic = check
         .and_then(|run| run.meta.as_ref())
         .and_then(|meta| meta.type_aware.as_ref());
-    let status = match output.verdict {
-        AuditVerdict::Pass => GateStatus::Pass,
-        AuditVerdict::Warn => GateStatus::Warn,
-        AuditVerdict::Fail => GateStatus::Fail,
+    let status = match (base, output.verdict) {
+        (AuditBase::Missing, _) => GateStatus::Skipped,
+        (AuditBase::Compared, AuditVerdict::Pass) => GateStatus::Pass,
+        (AuditBase::Compared, AuditVerdict::Warn) => GateStatus::Warn,
+        (AuditBase::Compared, AuditVerdict::Fail) => GateStatus::Fail,
     };
     super::audit_gate_outcomes(
         super::AuditGateInputs {

@@ -2236,7 +2236,7 @@ fn a_stale_baseline_gate_that_cannot_run_reports_the_process_exit_code() {
 #[test]
 fn typed_reports_carry_the_exit_code_of_a_skipped_stale_baseline_gate() {
     use fallow_engine::programmatic::{
-        AnalysisOptions, AuditOptions, DeadCodeOptions, run_audit, run_dead_code,
+        AnalysisOptions, AuditOptions, DeadCodeOptions, run_audit, run_audit_brief, run_dead_code,
         serialize_audit_programmatic_json, serialize_dead_code_programmatic_json,
     };
     let dir = write_project_with_dead_code_baseline();
@@ -2257,13 +2257,40 @@ fn typed_reports_carry_the_exit_code_of_a_skipped_stale_baseline_gate() {
     assert_eq!(report["exit_code"], 2);
 
     analysis.changed_since = None;
-    let run = run_audit(&AuditOptions {
+    let options = AuditOptions {
         analysis,
         base: Some("HEAD".to_owned()),
         ..AuditOptions::default()
-    })
-    .expect("typed audit run");
-    assert_eq!(run.exit_code, 2);
-    let report = serialize_audit_programmatic_json(run).expect("audit JSON");
-    assert_eq!(report["exit_code"], 2);
+    };
+    // The baseline is a changed file first. After the commit no file changed,
+    // and the audit has no section that could report the baseline.
+    for state in ["changed", "clean"] {
+        if state == "clean" {
+            crate::common::commit_all(dir.path(), "baseline");
+        }
+        let command = crate::common::run_fallow_raw_in_dir(
+            dir.path(),
+            &[
+                "audit",
+                "--base",
+                "HEAD",
+                "--dead-code-baseline",
+                "baseline.json",
+                "--fail-on-stale-baseline",
+                "--quiet",
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(command.code, 2, "{state}: {}", command.stderr);
+        let printed = parse_json(&command);
+
+        let run = run_audit(&options).expect("typed audit run");
+        assert_eq!(i32::from(run.exit_code), command.code, "{state}");
+        let report = serialize_audit_programmatic_json(run).expect("audit JSON");
+        assert_eq!(report["exit_code"], command.code, "{state}");
+        assert_eq!(report["gate_outcomes"], printed["gate_outcomes"], "{state}");
+        let brief = run_audit_brief(options.clone()).expect("typed brief run");
+        assert_eq!(brief["exit_code"], command.code, "{state}");
+    }
 }

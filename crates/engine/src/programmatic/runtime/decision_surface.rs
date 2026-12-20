@@ -17,6 +17,7 @@ use crate::programmatic::decision_surface::{
 use crate::programmatic::{AnalysisOptions, run};
 use crate::programmatic::{AuditOptions, DecisionSurfaceOptions};
 use fallow_output::ProgrammaticError;
+use fallow_output::exit_code::{EXIT_INVALID_INPUT, EXIT_OK};
 use fallow_output::runtime_output::DecisionSurfaceProgrammaticOutput;
 
 use super::ProgrammaticResult;
@@ -31,12 +32,29 @@ pub fn run_decision_surface(
     options: &DecisionSurfaceOptions,
 ) -> ProgrammaticResult<DecisionSurfaceProgrammaticOutput> {
     let start = Instant::now();
-    let comparison = compare(options, false)?;
+    let (surface, exit_code) = match compare(options, false)? {
+        Compared::Changes(comparison) => (comparison.surface, EXIT_OK),
+        Compared::NoChanges => (fallow_output::DecisionSurface::default(), EXIT_OK),
+        Compared::NoBase => (
+            fallow_output::DecisionSurface::default(),
+            EXIT_INVALID_INPUT,
+        ),
+    };
     Ok(DecisionSurfaceProgrammaticOutput {
-        surface: comparison.map(|c| c.surface).unwrap_or_default(),
+        surface,
+        exit_code,
         elapsed: start.elapsed(),
         telemetry_analysis_run_id: None,
     })
+}
+
+/// What a comparison with the base found.
+enum Compared {
+    Changes(Box<Comparison>),
+    /// No file changed against the base.
+    NoChanges,
+    /// A shallow clone gave no base.
+    NoBase,
 }
 
 struct Comparison {
@@ -47,10 +65,7 @@ struct Comparison {
     base: AuditKeySnapshot,
 }
 
-fn compare(
-    options: &DecisionSurfaceOptions,
-    brief: bool,
-) -> ProgrammaticResult<Option<Comparison>> {
+fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<Compared> {
     let audit_options = audit_options_for_decision_surface(options);
     let resolved_base = super::audit_base_ref::resolve_audit_base_ref(&audit_options)?;
     let analysis = AnalysisOptions {
@@ -60,7 +75,11 @@ fn compare(
     let resolved = resolve_programmatic_analysis_context(&analysis)?;
     let changed_files = changed_files_for_run(&resolved)?.unwrap_or_default();
     if changed_files.is_empty() {
-        return Ok(None);
+        return Ok(if resolved_base.is_head_of_shallow_clone(&resolved.root) {
+            Compared::NoBase
+        } else {
+            Compared::NoChanges
+        });
     }
     let head =
         resolved.install(|| analyze(&resolved, &analysis, Some(&changed_files), None, brief))?;
@@ -112,13 +131,13 @@ fn compare(
         &changed_files,
     );
 
-    Ok(Some(Comparison {
+    Ok(Compared::Changes(Box::new(Comparison {
         head,
         deltas,
         surface,
         changed_files,
         base: base.keys,
-    }))
+    })))
 }
 
 #[path = "audit_review.rs"]

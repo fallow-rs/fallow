@@ -188,3 +188,33 @@ fn typed_decision_surface_prefers_the_detected_base_over_fallow_changed_since() 
         "{keys:?}"
     );
 }
+
+/// A clone with one commit has no base, so each audit compares HEAD with
+/// itself. The command exits 2, and no kind of the tool may return success.
+#[test]
+fn each_audit_kind_fails_in_a_shallow_clone_without_a_base() {
+    let origin = base_repo();
+    let parent = tempfile::tempdir().expect("clone parent");
+    let source = origin.path().to_str().expect("UTF-8 path");
+    git(
+        parent.path(),
+        &["clone", "-q", "--no-local", "--depth", "1", source, "clone"],
+    );
+    let root = parent.path().join("clone");
+    let env = [("FALLOW_AUDIT_BASE", ""), ("FALLOW_CHANGED_SINCE", "")];
+    let mut server = McpServer::start_with_env(&env);
+    for kind in ["report", "brief", "decision-surface"] {
+        let result = server.call_raw(
+            "audit",
+            &serde_json::json!({
+                "root": root.display().to_string(),
+                "no_cache": true,
+                "kind": kind,
+            }),
+        );
+        assert_eq!(result["isError"], true, "{kind}: {result}");
+        let text = result["content"][0]["text"].as_str().expect("text content");
+        let payload: serde_json::Value = serde_json::from_str(text).expect("tool payload");
+        assert_eq!(payload["exit_code"], 2, "{kind}: {payload}");
+    }
+}

@@ -57,7 +57,7 @@ pub struct AuditResult {
     /// Abbreviated merge base of `base_ref` and `HEAD`, where the compared range
     /// starts. Not serialized; only the scope line prints it.
     pub base_sha: Option<String>,
-    /// See [`base_ref::shallow_clone_base_is_head`].
+    /// See [`fallow_engine::repo_refs::ResolvedAuditBase::is_head_of_shallow_clone`].
     pub shallow_clone_without_base: bool,
     pub head_sha: Option<String>,
     pub output: OutputFormat,
@@ -300,7 +300,6 @@ mod snapshot_hash;
 #[path = "audit_test_fixture.rs"]
 pub mod test_fixture;
 
-pub use base_ref::shallow_clone_base_is_head;
 use base_ref::{audit_changed_files, resolve_base_ref};
 pub use cache::sweep_base_snapshot_cache;
 #[cfg(test)]
@@ -917,13 +916,9 @@ fn execute_audit_for_host(
         .then(fallow_engine::installed_reads::InstalledReadRecording::start);
     let start = Instant::now();
 
-    let fallow_engine::repo_refs::ResolvedAuditBase {
-        git_ref: base_ref,
-        description: base_description,
-        inherited_refs,
-    } = resolve_base_ref(opts)?;
+    let base = resolve_base_ref(opts)?;
 
-    let mut changed_files = audit_changed_files(opts, &base_ref)?;
+    let mut changed_files = audit_changed_files(opts, &base.git_ref)?;
     if let Some(walkthrough_file) = opts.walkthrough_file
         && let Ok(walkthrough_file) = dunce::canonicalize(walkthrough_file)
     {
@@ -941,12 +936,7 @@ fn execute_audit_for_host(
     validate_audit_type_aware_options(opts, type_aware, active_head)?;
     if changed_files.is_empty() {
         validate_empty_audit_baselines(opts)?;
-        return Ok(empty_audit_result(
-            base_ref,
-            base_description,
-            opts,
-            start.elapsed(),
-        ));
+        return Ok(empty_audit_result(base, opts, start.elapsed()));
     }
     let rule_packs = weakening::rule_pack_config(active_head);
     let host = AuditArtifacts {
@@ -954,30 +944,25 @@ fn execute_audit_for_host(
         head: active_head,
         host_root,
         type_aware,
-        base_ref: &base_ref,
+        base_ref: &base.git_ref,
         base_run: OnceLock::new(),
     };
     let options = opts.engine_options();
     let audit = fallow_engine::programmatic::run_audit(host.prepared(
         &options,
         changed_files,
-        &inherited_refs,
+        &base.inherited_refs,
     ))?;
     let Some(run) = audit.comparison else {
-        return Ok(empty_audit_result(
-            base_ref,
-            base_description,
-            opts,
-            start.elapsed(),
-        ));
+        return Ok(empty_audit_result(base, opts, start.elapsed()));
     };
     Ok(finish_audit_result(
         AuditFinishInput {
             opts,
             rule_packs,
             changed_files_count,
-            base_ref,
-            base_description,
+            base_ref: base.git_ref,
+            base_description: base.description,
             shas: AuditShas {
                 base_sha: audit.base_sha,
                 head_sha: audit.head_sha,
@@ -1826,17 +1811,22 @@ pub fn type_aware_require_code(meta: Option<&fallow_types::envelope::TypeAwareMe
     )
 }
 
-/// Print one advisory JSON report with the exit code of the run. A report
-/// that does not serialize prints nothing, because the brief never fails on it.
+/// Print one advisory JSON report that carries the exit code of the run. A
+/// report that does not serialize prints nothing, because the brief never
+/// fails on it.
+///
+/// The result says only whether the report rendered, because `--json-file`
+/// reads it that way. The caller returns the gate code from
+/// [`type_aware_require_exit`].
 pub fn emit_advisory_json(
     report: Result<serde_json::Value, serde_json::Error>,
     kind: &str,
     style: crate::json_style::JsonStyle,
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
 ) -> ExitCode {
-    report.map_or(ExitCode::SUCCESS, |value| {
-        let exit_code = type_aware_require_code(type_aware);
-        crate::report::emit_report_json_with_exit(value, kind, style, exit_code)
+    report.map_or(ExitCode::SUCCESS, |mut value| {
+        value["exit_code"] = type_aware_require_code(type_aware).into();
+        crate::report::emit_report_json(&value, kind, style)
     })
 }
 

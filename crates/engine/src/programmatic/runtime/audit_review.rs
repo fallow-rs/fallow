@@ -1,5 +1,5 @@
 //! Collect the graph, diff and ownership evidence for a programmatic audit brief.
-use super::{Comparison, compare};
+use super::{Compared, Comparison, compare};
 use crate::programmatic::{
     self as api, AuditOptions, DecisionSurfaceOptions,
     brief::{self, ReviewCheck, ReviewInput, security_scan, weakening},
@@ -27,10 +27,9 @@ pub fn run_audit_brief(mut options: AuditOptions) -> Result<serde_json::Value, P
         base: Some(output.base_ref.clone()),
         max_decisions: None,
     };
-    let comparison = compare(&decisions, true)?;
-    let brief = match comparison {
-        Some(comparison) => build(comparison, &output),
-        None => brief::assemble(ReviewInput::default(), None),
+    let brief = match compare(&decisions, true)? {
+        Compared::Changes(comparison) => build(*comparison, &output),
+        Compared::NoChanges | Compared::NoBase => brief::assemble(ReviewInput::default(), None),
     };
     api::runtime_json::render_brief(output, brief)
 }
