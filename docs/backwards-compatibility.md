@@ -735,7 +735,7 @@ The inventory commands `fallow architecture --shared-state` and
 `fallow project boundaries` stay available.
 
 Use `--only-analyses` or `--skip-analyses` to choose analyses on the bare run,
-`audit` and `config --resolved`. Use `baselines prune --only-analyses` to limit
+`audit` and `config show --resolved`. Use `config baselines prune --only-analyses` to limit
 the baseline kinds. On `dead-code` and `architecture`, use `--only-rules` or
 `--skip-rules`. Each pair is mutually exclusive. Repeat the option or separate
 names with commas.
@@ -844,15 +844,34 @@ These interfaces are covered by semver. Breaking changes require a major version
 - **Config file names**: `.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`
 - **All documented config fields**: `minimumVersion`, `extends`, `ignorePatterns`, `ignoreWorkspaces`, `ignoreFindings`, `rules`, `overrides`, `entry`, `supportEntry`, `ignoreDependencies`, `ignoreCommandEntries`, `ignoreExports`, `ignoreExportsUsedInFile` (boolean or per-rule object), `testOnlyExports.includeTypes`, `keepExportTags`, `ignoreDecorators`, `unusedComponentProps` (with `ignorePattern`), `circularDependencies` (with `ignoreLazyImports` and `allow`), `effect` (with `schemaExportsAsTypes`), `includeEntryExports`, `showCascade`, `autoImports`, `duplication`, `audit`, `baselines` (with `deadCode`, `health` and `duplication`), `cache`, `fix`, `production` (boolean form `production: true` or per-analysis form `production: { deadCode, health, duplication }`), `framework`, `workspaces` (with `patterns`, `changedSince` and `settings`; each `settings` entry takes `ignoreDependencies`, `includeEntryExports` and `ignorePluginEntries`), `markupExtensions`, `plugins`, `rulePacks`, `bannedDependencies`, `boundaries` (including `boundaries.preset`, `boundaries.coverage`, and `boundaries.calls`)
 - **Duplication triage fields**: `duplication.near` enables opt-in function-level near-miss detection. `duplication.ignoredClones` accepts normalized `<fingerprint>:<instance_count>` keys and resurfaces a reviewed group when its token content or occurrence count changes.
-- **Rule names and severity values**: `unused-files`, `unused-exports`, etc. with `error`/`warn`/`off`
+- **Rule names and severity values**. Use the singular kebab-case rule ID,
+  such as `unused-file` or `unused-export`, with `error`, `warn` or `off`.
+  Use `fallow schema rules` to find IDs with `configurable: true`.
+  The v3 keys `unused-files` and `unused-exports` are invalid in v4.
 - **Extends and overrides semantics**: merge behavior, glob matching, override precedence, `npm:` prefix resolution, `https://` URL resolution
 - **`ignoreFindings` semantics**: patterns are validated as project-root-relative globs, leading `!` patterns keep reportable exceptions, source-owned dead-code findings with multiple owners are hidden only when every owner matches, and architecture, policy, suppression-hygiene, and framework-correctness findings remain visible, as do manifest-owned findings that no source file owns (unused dependencies, unused dev and optional dependencies, catalog entries, and dependency overrides). An unlisted dependency is source-owned by its import sites, so it is hidden only when every import site matches. The opt-in React health signals are source-owned too, so they are hidden as well: a thin wrapper by its component file, a duplicate prop shape by the file of the component the finding is emitted for (siblings keep their own findings and still list the hidden component in `sharing_components`), and a prop-drilling chain only when every hop file matches. Security candidates and their blind-spot metadata (`fallow security` findings, unresolved-callee diagnostics, and unresolved-edge counts) are never hidden by `ignoreFindings`: a path glob must not silence a leak candidate or turn an unresolved blind spot into a clean bill
-- **Rule names in v4** ([#5336](https://github.com/fallow-rs/fallow/issues/5336)). An unknown name in `rules` or `overrides[].rules` stops the run with exit code 2. Correct the name or remove the rule. Use the code from `findings[].rule`. For example, set `rules.unused-export`. Selection groups are invalid here. Set `boundary-violation` for imports, `boundary-call-violation` for calls, and `boundary-coverage` for files outside all zones. The migration copies a shared v3 severity to all three rules. For a rule that requires a newer release, set `minimumVersion` to that release. Fallow checks the version before it checks the rule names.
+- **Rule groups in v4** ([#5336](https://github.com/fallow-rs/fallow/issues/5336)).
+  Both `rules` and `overrides[].rules` accept group keys such as `complexity`
+  and `boundaries`. See `rule_groups` in the output of `fallow schema`.
+  Use `boundaries` to set one severity for all three boundary rules.
+  For separate severities, set `boundary-violation` for imports,
+  `boundary-call-violation` for calls and `boundary-coverage` for files outside all zones.
+  The migration copies the v3 `boundary-violations` severity to all three rules.
+
+  An unknown key in either rule map stops the run with exit code 2.
+  For a rule that requires a newer release, set `minimumVersion` to that release.
+  Fallow checks the version before it checks the rule names.
 - **Unknown config keys and version skew**: an unrecognized key fails the run with exit 2, so a plausible-but-wrong `ignorePaths` cannot silently do nothing where `ignorePatterns` was meant. That strictness makes a NEW config field a coordinated upgrade: a runner on an older version fails on the commit that adds the field, not on the upgrade that would explain it. `minimumVersion` names the floor a config is written for, as `MAJOR.MINOR.PATCH`. A binary below it stops with a message naming both versions and the upgrade, before reporting any field it does not recognize, so the shared-config case reads as version skew rather than as a typo. It is inherited through `extends`, so a monorepo base config can declare the floor once. At or above the floor an unknown key still fails: there the key really is a typo. The field is optional and changes nothing when absent.
 - **Config file syntax**: both `.fallowrc.json` and `.fallowrc.jsonc` are read as JSONC, so comments and trailing commas are accepted in either file. The published config schema (`schema.json`) states that with the `allowComments` and `allowTrailingCommas` keywords the JSON language service defines, so editors validate the same dialect the loader accepts. They are annotations: fallow never reads them back, and a validator running in a strict mode that rejects unknown keywords should be configured to allow them. Loose JSONC extensions (unquoted keys, single-quoted strings, missing commas, hexadecimal numbers, unary plus) stay rejected so config files remain portable to other JSONC tooling.
 - **Inline suppression comment syntax**: `fallow-ignore-next-line`, `fallow-ignore-file`, and the `code-duplication` range pair `fallow-ignore-start` / `fallow-ignore-end`
 
 ### JSON output schema
+
+Use the [output schema](output-schema.json) for v4 field names and report shapes.
+In v4, read `findings[].rule` in a full dead-code report.
+The compatibility notes below also record v3 changes.
+References to `check`, arrays such as `unused_exports[]` and earlier schema
+versions describe those releases.
 
 - **React hook and prop weight removed from cognitive complexity** ([#6653](https://github.com/fallow-rs/fallow/issues/6653)): `FunctionComplexity::cognitive` no longer adds weight for React hook calls (`hook-density`) or destructured prop count (`prop-count`). Cognitive complexity scores only stay equal or go down, so existing complexity findings on React components can disappear. A saved health baseline can keep entries that no longer match any reported finding until you refresh or prune the baseline. `react_hook_count`, `react_hook_profile`, `react_prop_count`, and `react_jsx_max_depth` remain as descriptive fields, and the `hook-density` and `prop-count` kinds remain in `ComplexityContributionKind` for schema compatibility. `HEALTH_SCORE_FORMULA_VERSION` moves from 3 to 4 so score trends do not emit a delta across this change; raw metric trends remain available. `react_hook_profile` adds the additive optional `builtin` count (omitted when zero) for built-in React hooks such as `useRef`, `useContext`, and `useId`; `useReducer` counts under `state`, and `useLayoutEffect` and `useInsertionEffect` count under `effect`. No `schema_version` moves.
 
@@ -1220,13 +1239,12 @@ These interfaces are covered by semver. Breaking changes require a major version
   `CodeClimateOutput` has a separate root branch because GitLab Code Quality
   requires an array. Check the root type to identify it.
 
-  The default `fallow project info` report has `kind: "project-info"`. A
-  selection that includes boundaries has `kind: "list-boundaries"`, even
-  when it also includes files, entry points or plugins.
+  `fallow project info` returns `kind: "project-info"`.
+  Run `fallow project boundaries` separately for `kind: "list-boundaries"`.
 
   The `FallowOutput` contract excludes `fallow config show`, SARIF,
-  CodeClimate, telemetry, baseline files and config files. The maintenance reports for `audit-cache remove`,
-  `audit-cache prune` and `baselines-prune` have their own `kind` and
+  CodeClimate, telemetry, baseline files and config files. The maintenance reports for `config cache clear`,
+  `config cache prune` and `config baselines prune` have their own `kind` and
   `schema_version`. The same rules for additive changes apply to them.
 - **Security rule severities in `config.rules` are top-level values**: in the `security` envelope, `config.rules.security_client_server_leak` and `config.rules.security_sink` report the `configured` and `effective` severity of the top-level `rules` only. A matching `overrides[].rules` entry can set another severity for a path. An `off` override drops the candidates in that path. An `error` override makes the run exit 1 when a candidate in that path stays, also when `effective` is `warn`. The fields keep their shape and meaning, so `schema_version` does not change.
 - **Security survivor schema**: `security-survivors` uses schema version `2`; `summary.unverdicted` is required and reports candidates without matching verifier verdicts.
@@ -1328,27 +1346,146 @@ type, for example `UnusedExportFinding`.
 
 ### CLI interface
 
-In v4, use `schema config|plugin|rule-pack`, `trace error`, `cache status|prune|clear`,
-`audit --brief`, `dead-code` and `--format`. Use `health` for health options and
-`duplication` for duplication options. Hotspots, change coupling and change dispersion
-use 12 months of history by default. Set `workspaces.patterns` and use `warn`
-or `off` for rule severity. Plural rule keys remain valid aliases.
+See the [v3 to v4 command table](#cli-command-paths-in-v4-2026-12-16)
+for replacements. Hotspots, change coupling and change dispersion use
+12 months of history by default. Set workspace patterns in `workspaces.patterns`.
 
-- **Subcommands**: `dead-code`, `architecture`, `guard`, `duplication`, `health`, `flags`, `audit`, `security`, `similar-code`, `mutation`, `explain`, `fix`, `watch`, `doctor`, `init`, `hooks`, `agent`, `migrate`, `list`, `inspect`, `trace`, `decision-surface`, `workspaces`, `suppressions`, `impact`, `viz`, `report`, `ci-template`, `recommend`, `cache`, `baselines`, `rule-pack`, `plugin-check`, `type-aware`, `telemetry`, `schema`, `config`, `coverage`, `license`, `ci`. The table in `crates/types/src/command_surfaces.rs` lists the analysis subcommands with their JSON kinds, and a test fails when a visible subcommand is missing from it. `security` is opt-in (the `security-client-server-leak` rule defaults to `off`); its findings never appear under bare `fallow` or `audit`.
-- **`coverage` subcommands**: `setup`, `analyze`, `upload-source-maps`, `upload-inventory`. `analyze` accepts `--runtime-coverage <path>` for local mode and `--cloud` / `--runtime-coverage-cloud` (or `FALLOW_RUNTIME_COVERAGE_SOURCE=cloud`) for explicit cloud-pull; `FALLOW_API_KEY` alone never selects cloud mode.
-- **`license` subcommands**: `activate`, `status`, `refresh`, `deactivate`, `trial`. JWT verification is offline-only; `activate` and `refresh` are the only network-touching operations.
-- **Default behavior**: bare `fallow` (no subcommand) runs dead-code + duplication + health combined
-- **Exit codes**: 0 (no enforced gate failed), 1 (an enforced gate failed), 2 (invalid input, execution error or incomplete required comparison), 3 (a requested resource is unavailable because `config --path` found no config or a license is unavailable or invalid), 4 (the runtime coverage sidecar is unavailable, unverifiable, protocol-incompatible, or terminated unexpectedly), 5 (runtime coverage input could not be prepared or parsed), 6 (the runtime coverage sidecar reported an internal error), and 7 (network or cloud request failed). `coverage upload-inventory` and `coverage upload-static-findings` use 10 for invalid input or project state, 11 for an oversized payload, 12 for rejected authentication or authorization, and 13 for a server error (5xx), a timeout (408), a rate limit (429), or a response that fallow cannot read. `coverage upload-source-maps` retains the general 1, 2, and 7 meanings. `fallow audit` defaults to `--gate new-only`, so inherited error-severity findings in changed files can be reported with exit 0; use `--gate all` to fail on every finding in changed files. `fallow security --gate new` and `fallow security --gate newly-reachable` add exit code **8**, dedicated to a security candidate matching the selected gate mode (changed-line candidate or newly entry-reachable candidate). A gate that cannot compute its required diff or base tree exits 2, not 8. These codes are stable so pipelines can pin them (for example GitLab `allow_failure: exit_codes: [8]`). The official GitHub Action exposes the same gate through `security-gate`, and the GitLab template exposes it through `FALLOW_SECURITY_GATE`.
-- **Global flags**: `--report-only`, `--format`, `--config`, `--workspace`, `--production`, `--no-production` (force production mode off, overriding a project config's `production: true`; conflicts with `--production`), `--no-type-aware` (force a syntactic run even when the config or `FALLOW_TYPE_AWARE` enables type-aware analysis; conflicts with `--type-aware`), `--no-package-baselines` (ignore `workspaces.changedSince` for this run, so every workspace package is in full scope; `security` and `doctor` reject it), `--baseline`, `--save-baseline`, `--baseline-mode` (health baseline matching: `count` per file and category, the default, or `identity` per function identity for strict regression gates; an identity comparison requires a baseline saved with `--baseline-mode identity`; a save that omits the flag refuses to overwrite a baseline carrying identity buckets, and an explicit `--baseline-mode count` downgrades it on purpose), `--no-cache`, `--threads`, `--changed-since` (alias: `--base`; on `list --entry-weight` it adds `entry_weight.base_comparison`, which compares the eager closure of each runtime entry with the ref; `list --affected-tests` requires it and selects the tests for the files changed since the ref; `list` without one of these two flags ignores it with a warning), `--performance`, `--explain`, `--lean` (the opt-in lean JSON profile, see the JSON output schema section; requires JSON output), `--full-tables` (with `--lean`, keep every health table row), `--ci`, `--fail-on-findings`, `--no-findings-gate`, `--sarif-file`, `--output-file` (alias: `-o`; write the report to a file instead of stdout, for any `--format`), `--fail-on-regression`, `--fail-on-stale-baseline` (exit 1 when a loaded `--baseline` has entries matching nothing this run; stricter than the advisory staleness warning, applies in every `--format` including the bare combined run, inert without a baseline, on scope-narrowed runs including production mode, under `health --report-only`, and on `fallow audit`, which only ever analyzes changed files; an inert run says so on stderr rather than passing quietly, and the exit code and stderr line are the only things the flag changes: report envelopes are byte-identical with and without it), `--fail-on-baseline-growth` (exit 1 when a loaded baseline has a key that the same file at the base ref does not have, which makes a committed baseline shrink-only; it lists each new key on stderr and publishes `gate_outcomes["baseline-growth"]` with `observed` set to the number of new keys and `threshold` set to 0; a baseline that the base ref does not have passes with a note; a base ref that git cannot resolve exits 2; it applies to `dead-code`, `duplication`, `health`, the bare run and the three `fallow audit` baselines; `health --report-only` and the review brief stand down with a note; a command that loads no baseline rejects it), `--baseline-base <ref>` (the base ref of `--fail-on-baseline-growth`; the default is the `fallow audit` base resolution; needs `--fail-on-baseline-growth`), `--tolerance`, `--regression-baseline`, `--save-regression-baseline` (the regression flags work with bare `fallow` when the run includes dead-code, `dead-code`, `architecture`, `flags --retirement` and `list --entry-weight`; `flags` without `--retirement`, `list` and `workspaces` ignore them; each other command exits 2 when one of them is set), `--summary`, `--group-by` (owner, directory, package, section), `--include-entry-exports`, `--show-cascade` (report the export and member findings of unused files; by default the report hides them and counts them in `cascade_hidden`), `--max-file-size` (skip source files larger than N megabytes at discovery, default 5, `0` disables; declaration files are always analyzed)
+- **Top-level commands**. Use `dead-code`, `architecture`, `duplication`,
+  `health`, `flags`, `audit`, `security`, `similar-code`, `mutation`, `guard`,
+  `explain`, `fix`, `watch`, `doctor`, `init`, `migrate`, `inspect`, `trace`,
+  `viz`, `report`, `schema`, `setup`, `config` and `project`.
+  The CLI also offers `coverage`, `license`, `ci`, `cloud`, `feedback` and `telemetry`.
+  `crates/types/src/command_surfaces.rs` lists analysis commands and their JSON kinds.
+- **Command groups**. `setup` contains `hooks`, `agent`, `ci-template`,
+  `recommend` and `type-aware`. `config` contains `show`, `plugins`, `rule-pack`,
+  `baselines` and `cache`. `project` contains `info`, `boundaries`, `workspaces`,
+  `suppressions` and `impact`. Use `audit --decisions` for the decision report.
+- **Default behavior**. Bare `fallow` runs dead code, architecture, duplication and health.
+  The combined JSON report has `dead_code`, `architecture`, `duplication` and `health` sections.
+  Run `fallow security` separately. The `client-server-leak` rule defaults to `warn`.
+  Neither bare `fallow` nor `fallow audit` includes security findings.
+- **Coverage**. The subcommands are `setup`, `analyze`, `upload-source-maps`,
+  `upload-inventory`, `upload-static-findings`, `review-packet` and `deployment-changes`.
+  Use `--runtime-coverage <path>` with `analyze` for local data.
+  Select cloud data with `--cloud`, `--runtime-coverage-cloud` or `FALLOW_RUNTIME_COVERAGE_SOURCE=cloud`.
+  `FALLOW_API_KEY` alone does not select cloud data.
+- **License**. The subcommands are `activate`, `status`, `refresh` and `deactivate`.
+  Use `license activate --trial` for a trial. Fallow verifies the JWT offline.
+  Only `activate` and `refresh` use the network.
+- **Exit codes**. Read `exit_codes` in the output of `fallow schema`.
+  - 0 means no enforced gate failed. An enforced analysis gate failure returns 1.
+    Invalid input, execution errors and incomplete required comparisons return 2.
+    A missing resource returns 3. For example, `fallow config show --path` found
+    no config, or a license was missing or invalid.
+  - Runtime coverage returns 4 for an unavailable, unverified or incompatible sidecar or an unexpected exit.
+    Input preparation or parse errors return 5. Internal sidecar errors return 6.
+    Network and cloud request failures return 7.
+  - `coverage upload-inventory` and `coverage upload-static-findings` return
+    10 for invalid input or project state, 11 for oversized data and 12 for authentication or authorization failures.
+    They return 13 for a server error (5xx), timeout (408), rate limit (429) or unreadable response.
+    `coverage upload-source-maps` keeps the general meanings of 1, 2 and 7.
+  - `fallow audit` defaults to `--gate new-only`. Inherited errors in changed
+    files can appear in the report with exit code 0.
+    Use `--gate all` to include inherited findings in the verdict.
+  - `fallow security --gate new` returns 8 for a candidate on a changed line.
+    `fallow security --gate newly-reachable` returns 8 for a candidate that an entry point can now reach.
+    A missing required diff or base tree returns 2.
+    GitLab jobs can use `allow_failure: exit_codes: [8]`.
+    The GitHub Action uses `security-gate` and the GitLab template uses `FALLOW_SECURITY_GATE`.
+- **Global flags**: `--report-only`, `--format`, `--config`, `--workspace`, `--production`, `--no-production` (force production mode off, overriding a project config's `production: true`; conflicts with `--production`), `--no-type-aware` (force a syntactic run even when the config or `FALLOW_TYPE_AWARE` enables type-aware analysis; conflicts with `--type-aware`), `--no-package-baselines` (ignore `workspaces.changedSince` for this run, so every workspace package is in full scope; `security` and `doctor` reject it), `--baseline`, `--save-baseline`, `--baseline-mode` (health baseline matching: `count` per file and category, the default, or `identity` per function identity for strict regression gates; an identity comparison requires a baseline saved with `--baseline-mode identity`; a save that omits the flag refuses to overwrite a baseline carrying identity buckets, and an explicit `--baseline-mode count` downgrades it on purpose), `--no-cache`, `--threads`, `--changed-since` (alias: `--base`; on `project info --entry-weight` it adds `entry_weight.base_comparison`, which compares the eager closure of each runtime entry with the ref; `project info --affected-tests` requires it and selects the tests for the files changed since the ref; `project info` without one of these two flags ignores it with a warning), `--performance`, `--explain`, `--lean` (the opt-in lean JSON profile, see the JSON output schema section; requires JSON output), `--full-tables` (with `--lean`, keep every health table row), `--ci`, `--fail-on-findings`, `--no-findings-gate`, `--sarif-file`, `--output-file` (alias: `-o`; write the report to a file instead of stdout, for any `--format`), `--fail-on-regression`, `--fail-on-stale-baseline` (exit 1 when a loaded `--baseline` has entries matching nothing this run; stricter than the advisory staleness warning, applies in every `--format` including the bare combined run, inert without a baseline, on scope-narrowed runs including production mode, under `health --report-only`, and on `fallow audit`, which only ever analyzes changed files; an inert run says so on stderr rather than passing quietly, and the exit code and stderr line are the only things the flag changes: report envelopes are byte-identical with and without it), `--fail-on-baseline-growth` (exit 1 when a loaded baseline has a key that the same file at the base ref does not have, which makes a committed baseline shrink-only; it lists each new key on stderr and publishes `gate_outcomes["baseline-growth"]` with `observed` set to the number of new keys and `threshold` set to 0; a baseline that the base ref does not have passes with a note; a base ref that git cannot resolve exits 2; it applies to `dead-code`, `duplication`, `health`, the bare run and the three `fallow audit` baselines; `health --report-only` and the review brief stand down with a note; a command that loads no baseline rejects it), `--baseline-base <ref>` (the base ref of `--fail-on-baseline-growth`; the default is the `fallow audit` base resolution; needs `--fail-on-baseline-growth`), `--tolerance`, `--regression-baseline`, `--save-regression-baseline` (the regression flags work with bare `fallow` when the run includes dead-code, `dead-code`, `architecture`, `flags --retirement` and `project info --entry-weight`; `flags` without `--retirement`, `project info` and `project workspaces` ignore them; each other command exits 2 when one of them is set), `--summary`, `--group-by` (owner, directory, package, section), `--include-entry-exports`, `--show-cascade` (report the export and member findings of unused files; by default the report hides them and counts them in `cascade_hidden`), `--max-file-size` (skip source files larger than N megabytes at discovery, default 5, `0` disables; declaration files are always analyzed)
 - **Per-analysis production flags**: `--production-dead-code`, `--production-health`, `--production-duplication` (bare combined mode and `fallow audit`)
 - **Bare command flags**: `--only-analyses`, `--skip-analyses` (select which analyses to run)
 - **Health flags**: `--score` (project health score 0-100 with letter grade), `--min-score` (CI quality gate), `--max-cyclomatic` / `--max-cognitive` / `--max-crap` (per-function complexity thresholds; CRAP combines complexity with coverage), `--targets` (refactoring recommendations), `--effort` (filter targets by effort level: low/medium/high), `--coverage-gaps` (static test coverage gaps), `--coverage` (Istanbul coverage data for accurate CRAP scores), `--coverage-root` (absolute coverage-data prefix for CI rebasing), `--save-snapshot` (saves vital signs snapshot for trend tracking), `--trend` (compare against most recent snapshot)
 - **Audit flags**: `--gate <new-only|all>` (controls whether only introduced findings or all findings affect the verdict), `--max-crap` (forwarded to the health sub-analysis; mirrors `health.maxCrap` in config), `--coverage` (Istanbul coverage data for accurate CRAP scores; falls back to `FALLOW_COVERAGE`, then `health.coverage`), `--coverage-root` (absolute coverage-data prefix for CI rebasing; falls back to `FALLOW_COVERAGE_ROOT`, then `health.coverageRoot`), `--only-analyses` / `--skip-analyses` (choose the sub-analyses with the bare `fallow --only-analyses` / `--skip-analyses` values; mirror `audit.deadCode`, `audit.health` and `audit.duplication`; the JSON report omits the block of a skipped sub-analysis and sets the additive `summary.dead_code_skipped`, `complexity_skipped` or `duplication_skipped`), `--no-css` (disable audit styling analytics), `--css-deep` (force deep styling analytics on when config disables it), `--no-css-deep` (skip project-wide styling reachability while keeping local styling checks)
 - **Security flags and subcommands**: `--gate <new|newly-reachable>` (security candidate regression gate, exit code 8 on a matching candidate), `--surface` (include attack-surface inventory), `--file <path>` (candidate scope, also accepted after `security blind-spots`), `--runtime-coverage <path>` (runtime ranking signal), `--min-invocations-hot <n>` (runtime hot-path threshold), `security survivors --candidates <file> --verdicts <file> --require-verdict-for-each-candidate` (render verifier-retained survivor candidates, with optional complete-verdict gate), `security blind-spots` (group unresolved callee blind spots)
 - **Init flags**: `--toml`, `--hooks` (scaffold pre-commit git hook)
-- **Hooks command**: `hooks install|uninstall --target <git|agent>` manages Git pre-commit hooks and agent gates. `hooks status --format json` reports the surfaces `git`, `claude`, `codex` (the `AGENTS.md` routing block), `codex_gate` (the `.codex/hooks.json` PreToolUse gate), and `grok` (the Grok Build (formerly Cursor) `beforeShellExecution` gate). `setup agent install` reports `written` for new or updated Grok Build hook files and `unchanged` on a repeat install. `setup agent status` reports `installed` when both the handler and script are present. `codex_gate` is an additive field; the other surfaces keep their shape. `agent install`, `agent uninstall`, and `agent status` add rows for `.codex/hooks.json` and `.codex/hooks/fallow-gate.sh` under `schema_version` 2, and the `AGENTS.md` row detail reads `routing block`. `--user` for Codex now writes `~/.codex/hooks.json` instead of a `skipped` step with `user_scope_unsupported`; the reason value stays in the contract for other steps.
-- **Doctor command**: `doctor` performs deterministic, local, read-only readiness checks without analysis, cache writes, telemetry, network access, dependency installation, third-party execution, or report-file writes. It checks `root`, `config`, `workspaces`, `plugins`, `type-aware`, `dependencies`, `cache`, `graph-cache`, and `mutation-runner` in that stable order; each new check is appended, so the earlier checks keep their positions. Human and JSON output are supported on stdout; `--output-file` is rejected to keep diagnosis inputs immutable. The JSON envelope has `kind: "doctor"`, `schema_version: 2`, `root: "."`, aggregate `status`, summary counts, and typed `checks[]`; remediation commands carry `cwd: "."` and declare whether they are `mutating`. A safe project-relative explicit config is retained in remediation commands. For an external or unsafe-to-render config path, Doctor omits the command and instructs the caller to reuse the same private `--config` value. Pass and advisory warning outcomes exit 0. A failed required check still emits the complete envelope and exits 2. Analysis and gate flags are rejected instead of being silently ignored. `schema_version` moved to 2 for the `dependencies`, `cache`, and `graph-cache` checks. All three are advisory (`required: false`) and none can fail: `dependencies` warns when the project has no `node_modules` directory and is not a Deno project that runs without one, `cache` warns when a persisted extraction cache exists but would not be reused, and `graph-cache` warns when a persisted module graph exists but could not be loaded. Both cache checks name the reason and the on-disk size. The two caches are reported separately because a run reuses them independently: an extraction cache can be perfectly reusable while the whole graph is rebuilt every run, and the graph blob is the larger of the two on a real project. A project with no cache yet passes. A project without installed dependencies therefore reports the aggregate `warn` where it previously reported `pass`, still exiting 0. The `mutation-runner` check is advisory (`required: false`), uses the `companion` category, and never fails. It reads the `package.json` of the installed Vitest. It warns when the version is outside the supported range of the mutation runner or when Vitest is not installed, passes for a supported version, and is skipped when the project declares no Vitest or selects the `node-test` or `bun-test` runner. The check is an additive `id` value, so `schema_version` stays 2. `dependencies` reuses the existing `project` category; `cache` and `graph-cache` introduce a new `checks[].category` value, `cache`, so a consumer pinning the exact category set should widen it by one.
-- **Agent command**: `agent install|status|uninstall` is the one-pass onboarding for Claude Code, Codex, Grok Build, OpenCode, Gemini CLI, and GitHub Copilot (`AGENTS.md` guide plus `CLAUDE.md` and `GEMINI.md` imports, the `fallow` and `fallow-setup` skills, MCP server registration, and the agent gate). Adding `opencode`, `gemini`, and `copilot` to the required `Harness` enum in `evidence[].harness` bumped the shared `agent-install`, `agent-uninstall`, and `agent-status` `schema_version` from 2 to 3. OpenCode registers `mcp.servers.fallow` (`type: "local"`, array `command`, optional `environment`) in `opencode.json` (or `$XDG_CONFIG_HOME/opencode/opencode.json` / `~/.config/opencode/opencode.json` under `--user`), migrates a fallow-shaped legacy `mcp.fallow` entry, and returns `manual_command` when only `opencode.jsonc` exists so comments stay intact. Gemini CLI writes a managed `@AGENTS.md` import in `GEMINI.md` and registers `mcpServers.fallow` in `.gemini/settings.json` (or `~/.gemini/settings.json` under `--user`). GitHub Copilot shares project `.mcp.json` (`mcpServers.fallow`, `type: "stdio"`) with Claude Code (deduplicated when both install, and preserved on selective uninstall while the sibling harness remains detected) and writes `$COPILOT_HOME/mcp-config.json` (or `~/.copilot/mcp-config.json`) under `--user`. Selective `--harness` uninstall also preserves shared `AGENTS.md`, `.agents/skills/`, and `.mcp.json` while another harness in the same scope (project markers for project scope, home markers for `--user`) still relies on them. `steps[]` and `surfaces[]` have one `skill` row for each released skill at each harness location, so each location has two `skill` rows. `path` tells the rows apart; there is no separate skill name field. It composes `init --agents` and `hooks install --target agent`, which stay supported as the single-piece commands. Every file or block it writes carries a versioned `fallow:agent-install` marker; `--dry-run`, `--force`, `--user`, `--approve`, `--strict`, `--no-strict`, and `--without <guide|skill|mcp|hooks>` are stable flags, and the JSON envelope (`kind` of `agent-install`, `agent-uninstall`, or `agent-status`, `schema_version` 3, `fallow_version`, `root`, `steps[]` with `status`, `scope`, `path`, `reason`, `next_actions[]` with a `mutating` flag) is versioned. The step `reason` values (`skill_name_taken`, `skill_not_embedded`, `mcp_entry_unavailable`, `mcp_entry_foreign`, `machine_local_launcher`, `approval_not_requested`, `settings_local_tracked`, `manual_command`, `unsupported_harness`, `user_scope_unsupported`, `user_edited`, `invalid_json`, `invalid_toml`, `not_an_object`, `managed_block_malformed`, `symlinked_path`) are part of that contract. In project scope a step refuses a path when the path, or a directory between the project root and the path, is a symlink that resolves outside the canonical project root, or a dangling link: the row is `skipped` with `symlinked_path`, its `path` stays the file that the step manages, its `detail` names the symlink, and fallow does not write, back up, or delete through it. A link that resolves inside the project root, such as `CLAUDE.md -> AGENTS.md`, is followed. `symlinked_path` is additive. `--user` targets in the home directory still follow symlinks, so linked dotfiles keep working. The project `.gitignore` that `--gitignore-claude` edits gets the check under `--user` too. `hooks install --target agent` exits 2 with an error for the same project paths, and so do `init` and `hooks install --target git` for the config file, `AGENTS.md` and `.husky/pre-commit`, `migrate` and `rule-pack init` for the file they write, `coverage setup` for its state files under `.fallow` and the coverage recipe it writes, `rule-pack init` for the discovered config file that it edits (it prints the manual snippet instead), and `ci-template gitlab --vendor <dir>` for each file below `<dir>`; `init` skips a `.gitignore` update with a warning. `.git/hooks` is not checked. A `fallow` MCP entry is treated as fallow-managed only when its command matches a launcher fallow writes; other entries are refused (`mcp_entry_foreign`) unless `--force`, and `--force` on an unparsable config file saves the old bytes next to it as `<file>.fallow-bak` before rewriting. `schema_version` moved to 2 because `agent status` now reports two gate failure modes it previously rendered as `installed`. A `hooks` surface whose gate script was written by an older fallow reports `stale`, the comparison `skill` surfaces already made; and an installed gate whose run-time prerequisites are missing reports `stale` too, with the reason in `detail` and a matching entry in `next_actions[]`. The two new `next_actions[].id` values are `gate-requires-jq` (the script exits 0 after one stderr line when `jq` is absent, which a Claude Code PreToolUse hook never surfaces) and `gate-path-version` (the project has no `node_modules/.bin/fallow`, so the gate runs the `fallow` that PATH resolves, not the build that installed it). Three more `next_actions[].id` values are additive and apply to a gate that reads JSON with fallow itself (`# Native JSON protocol: fallow-gate-json-v1`): `gate-json-reader` (no current fallow on PATH or in the project and no `jq`, so the gate cannot read the tool input), `gate-reader-unverified` (a project launcher or package manager can supply the reader, but status does not execute project code to verify it), and `gate-script-refresh` (the installed gate differs from the managed template; the `Installer version:` comment line and the `GATE_STRICT` line that `--strict` or `--no-strict` writes do not count as a difference, and CRLF line endings do, because bash cannot run the script with them). The three envelopes share one constant, so `agent-install` and `agent-uninstall` move to 2 with no other change. When the schema moved to version 2, no field was added, removed, or retyped, and `state` gained no value: a consumer keyed on `installed` versus `stale` now sees `stale` on a machine where the gate would not have gated. A `--dry-run` of `agent install` that plans at least one write puts `agent-install-apply` first in `next_actions[]`. Its `command` repeats the flags that change the plan and drops `--dry-run`. This id is additive. When stale or foreign surfaces live in the user home directory, `agent status` emits `agent-install-user` (`fallow setup agent install --user --dry-run`) and `agent-install-user-force` (`fallow setup agent install --user --force`) for user-scope updates without mixing them into the project-scope commands (`agent-install`, `agent-install-force`); these ids are additive.
+- **Hooks**. Use `setup hooks install` or `setup hooks uninstall` with
+  `--target git` for Git hooks or `--target agent` for agent gates.
+  `fallow setup hooks status --format json` returns a single `hooks` object.
+  Its keys are `git`, `claude`, `codex`, `codex_gate` and `grok`.
+  `codex` describes the routing block in `AGENTS.md`.
+  `codex_gate` describes the gate in `.codex/hooks.json`.
+  This report has no `protocol_version` or `schema_version`.
+  `setup agent install` reports `written` for new or updated Grok Build hooks and `unchanged` on a repeat install.
+  `setup agent status` checks both the handler and the script.
+- **Doctor**. `fallow doctor` runs local, read-only checks.
+  It does not run analysis, write caches or reports, send telemetry,
+  use the network, install dependencies or execute third-party code.
+  It accepts human or JSON output on stdout and rejects `--output-file`,
+  analysis flags and gate flags.
+  - The JSON report has `kind: "doctor"`, `protocol_version: 1`,
+    `schema_version: 1`, `root: "."`, `status`, `summary` and `checks[]`.
+    Success and advisory warnings return 0.
+    A required check that fails returns 2 with the complete report.
+  - Remediation commands specify `cwd: "."` and a `mutating` flag.
+    They retain a safe project-relative `--config` path.
+    For external or unsafe paths, Fallow omits the command and asks the caller to reuse the private path.
+  - Fallow checks `root`, `config`, `workspaces`, `plugins`, `type-aware`,
+    `dependencies`, `cache`, `graph-cache` and `mutation-runner` in that order.
+    New checks follow the existing checks. The last four checks are advisory.
+  - `dependencies` (category `project`) warns when `node_modules` is absent,
+    except for Deno projects that run without it.
+    `cache` and `graph-cache` (category `cache`) check extraction and graph data separately.
+    Each check reports the reason and size if Fallow cannot reuse the data.
+    An absent cache passes.
+  - `mutation-runner` (category `companion`) checks the installed Vitest version in `package.json`.
+    It warns if Vitest is missing or unsupported and passes for a supported version.
+    It skips projects that do not declare Vitest or select `node-test` or `bun-test`.
+- **Agent setup**. Use `setup agent install`, `setup agent status` and `setup agent uninstall`
+  for Claude Code, Codex, Grok Build, OpenCode, Gemini CLI and GitHub Copilot.
+  For individual steps, use `init --agents` for the guide or `setup hooks install --target agent` for the gate.
+  Fallow marks managed content with a versioned `fallow:agent-install` marker.
+  Stable options include `--dry-run`, `--force`, `--user`, `--approve`,
+  `--strict`, `--no-strict` and `--without <guide|skill|mcp|hooks>`.
+  - OpenCode uses `mcp.servers.fallow` in `opencode.json` with `type: "local"`,
+    a `command` array and optional `environment`.
+    User scope uses `$XDG_CONFIG_HOME/opencode/opencode.json` or `~/.config/opencode/opencode.json`.
+    Fallow migrates a matching legacy `mcp.fallow` entry.
+    If only `opencode.jsonc` exists, Fallow returns `manual_command` to preserve comments.
+  - Gemini CLI uses an `@AGENTS.md` import in `GEMINI.md` and
+    `mcpServers.fallow` in `.gemini/settings.json` or `~/.gemini/settings.json` for user scope.
+  - GitHub Copilot and Claude Code share one `mcpServers.fallow` entry with
+    `type: "stdio"` in the project file `.mcp.json`.
+    Copilot uses `$COPILOT_HOME/mcp-config.json` or `~/.copilot/mcp-config.json` for user scope.
+    A selective uninstall with `--harness` keeps shared files when another harness in that scope needs them.
+    This includes `AGENTS.md`, `.agents/skills/` and `.mcp.json`.
+
+  The `agent-install`, `agent-uninstall` and `agent-status` reports use
+  `protocol_version: 1` and `schema_version: 1`.
+  Each includes `fallow_version`, `root`, `evidence[]` and `next_actions[]`.
+  Install and uninstall report `steps[]`. Status reports `surfaces[]`.
+  Each skill location has a `skill` row for each of `fallow` and `fallow-setup`.
+  Use `path` to identify the skill. Each step reports its `status` and `scope`.
+  The `next_actions[]` entries include a `mutating` flag.
+
+  The contract includes these step `reason` values:
+  `skill_name_taken`, `skill_not_embedded`, `mcp_entry_unavailable`, `mcp_entry_foreign`,
+  `machine_local_launcher`, `approval_not_requested`, `settings_local_tracked`,
+  `manual_command`, `unsupported_harness`, `user_scope_unsupported`, `user_edited`,
+  `invalid_json`, `invalid_toml`, `not_an_object`, `managed_block_malformed` and `symlinked_path`.
+
+  In project scope, Fallow checks the target and its parent directories for symlinks.
+  It skips dangling links and links outside the canonical project root.
+  The step reports `skipped` with `symlinked_path`. The `path` field names the target and `detail` names the link.
+  Fallow does not write, back up or delete through these links.
+  It follows links inside the project, such as `CLAUDE.md -> AGENTS.md`.
+
+  User scope follows links in the home directory.
+  The project `.gitignore` check still applies to `--gitignore-claude`.
+  The same project path restrictions cause these commands to exit 2:
+
+  - `setup hooks install --target agent` for agent files
+  - `init` and `setup hooks install --target git` for config files, `AGENTS.md` and `.husky/pre-commit` as applicable
+  - `migrate` and `config rule-pack init` for output files
+  - `coverage setup` for state files under `.fallow` and the coverage recipe
+  - `setup ci-template gitlab --vendor <dir>` for each file under `<dir>`
+
+  For a discovered config that it cannot edit, `config rule-pack init` prints a manual snippet.
+  `init` skips a `.gitignore` update with a warning. Fallow does not check `.git/hooks`.
+
+  Fallow manages a `fallow` MCP entry only if its command matches a launcher that Fallow writes.
+  It rejects other entries with `mcp_entry_foreign` unless you pass `--force`.
+  If Fallow cannot parse a config, `--force` saves the original as `<file>.fallow-bak` before replacement.
 - **Environment variables**: `FALLOW_FORMAT`, `FALLOW_QUIET`, `FALLOW_TIMEOUT_SECS`, `FALLOW_MCP_MAX_OUTPUT_BYTES` (MCP server response cap in bytes; default `1000000`, at most 16 MiB), `FALLOW_MCP_ALLOW_ANY_ROOT` (MCP server: accept any tool-call `root`), `FALLOW_EXTENDS_TIMEOUT_SECS`, `FALLOW_COVERAGE`, `FALLOW_COVERAGE_ROOT`, `FALLOW_CACHE_DIR`, `FALLOW_CACHE_MAX_SIZE` (extraction cache size cap in megabytes; wins over `cache.maxSizeMb`), `FALLOW_PACKAGE_BASELINES` (set to `false`/`0`/`no`/`off` to ignore `workspaces.changedSince` for every run of the process), `FALLOW_API_URL`, `FALLOW_API_KEY`, `FALLOW_CA_BUNDLE`, `FALLOW_PRODUCTION`, `FALLOW_PRODUCTION_DEAD_CODE`, `FALLOW_PRODUCTION_HEALTH`, `FALLOW_PRODUCTION_DUPLICATION`, `FALLOW_REVIEW_GUIDANCE`, `FALLOW_REVIEW_ID`, `FALLOW_SUMMARY_SCOPE`, `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS`, `FALLOW_AUDIT_CACHE_MAX_SIZE_MB`, `FALLOW_UPDATE_CHECK`, `FALLOW_CLAUDE_CODE_HINT` (set to `off`/`0`/`false`/`no`/`disabled` to suppress the Claude Code plugin hint on stderr), `FALLOW_MAX_FILE_SIZE` (per-file size limit in megabytes, mirrors `--max-file-size`; `0` disables), `FALLOW_SUGGESTIONS` (set to `off`/`0`/`false`/`no`/`disabled` to suppress the `next_steps[]` array in JSON output and the human `Next:` line; default on)
 - **CI comment formats**: `pr-comment-github`, `pr-comment-gitlab`, `review-github`, and `review-gitlab` are stable machine-oriented markdown/envelope formats for bundled CI integrations. Wording, grouping, and markdown presentation can improve in minor releases, but marker comments, review fingerprints, and documented control variables such as `FALLOW_SUMMARY_SCOPE`, `FALLOW_REVIEW_GUIDANCE`, `FALLOW_REVIEW_ID`, `FALLOW_BOT_LOGIN`, and `FALLOW_MAX_COMMENTS` remain compatible. Scoped envelopes carry `meta.review_id`, and generated summary, inline, and resolution bodies repeat the exact scope marker so reconciliation cannot cross review jobs; unscoped jobs see only unscoped bodies.
 
@@ -1365,7 +1502,7 @@ or `off` for rule severity. Plural rule keys remain valid aliases.
 - **Generated hook-script env vars**: `FALLOW_GATE_MIN_VERSION` (consumed by
   the generated `fallow-gate.sh` in the target project's Claude hooks
   directory; written by `fallow setup hooks install --target agent` or
-  `fallow setup-hooks`; controls the minimum fallow version the gate accepts;
+  `fallow setup agent install`; controls the minimum fallow version the gate accepts;
   the default is hand-bumped each release, with the generated
   `crates/cli/src/setup_hooks/fallow-gate.sh` as the source of truth; empty
   string disables), `FALLOW_GATE_DEBUG` (any
@@ -1738,6 +1875,37 @@ and its history for a changed-file analysis. Run a whole-project baseline
 gate at the scope of the saved baseline. A valid empty diff still exits 0.
 
 ## Notable behavior changes within v3
+
+**V3 schema history**. The following versions and paths apply to v3 only.
+See the [CLI interface](#cli-interface) for the v4 reports.
+
+- V3 `doctor` moved to schema 2 for the `dependencies`, `cache` and `graph-cache` checks.
+  The later `mutation-runner` check kept schema 2.
+- V3 `hooks status` added `codex_gate` without a schema version.
+  V3 `agent install`, `agent uninstall` and `agent status` added rows for
+  `.codex/hooks.json` and `.codex/hooks/fallow-gate.sh` under schema 2.
+  The `AGENTS.md` row used the detail `routing block`.
+  `--user` wrote `~/.codex/hooks.json` instead of a `user_scope_unsupported` step.
+- V3 added `opencode`, `gemini` and `copilot` to the required `evidence[].harness` enum.
+  This moved all three agent reports from schema 2 to schema 3.
+- **V3 agent gate status**. Schema 2 changed how `agent status` classified installed gates.
+  It kept the fields, types and `state` values. The install and uninstall reports
+  shared the version number and had no other change.
+  Status reported `stale` instead of `installed` for older gate scripts and missing prerequisites.
+  The `detail` field gave the reason and `next_actions[]` gave the remedy.
+  - `gate-requires-jq` identified a script that exited 0 without `jq`.
+    Claude Code did not show its stderr warning.
+  - `gate-path-version` identified a missing `node_modules/.bin/fallow`.
+    The script used the version on `PATH` instead.
+  - For `fallow-gate-json-v1`, `gate-json-reader` meant that neither a current Fallow binary nor `jq` was available.
+    `gate-reader-unverified` identified a possible reader that required project code to verify.
+  - `gate-script-refresh` identified a script that differed from the managed template.
+    The comparison ignored the installer version and `GATE_STRICT` lines but included CRLF differences.
+- A v3 `agent install` preview with planned writes put `agent-install-apply` first in `next_actions[]`.
+  Its command kept the options that affected the plan and omitted `--dry-run`.
+  For stale or foreign files in the home directory, `agent status` offered
+  `agent-install-user` and `agent-install-user-force` separately from
+  `agent-install` and `agent-install-force`.
 
 These are documented for the rare CI script that depended on the old behavior. None require a config migration, except the two glob entries that follow (a single `*` within one path segment). These two ship in a minor release because, for the entry, ignore and suppression fields, the old rule only gave fewer findings, and fallow prints a warning for each affected pattern.
 

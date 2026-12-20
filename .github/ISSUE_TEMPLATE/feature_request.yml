@@ -43,6 +43,6 @@ body:
     attributes:
       label: Agent behavior
       description: If a coding agent ran fallow, what did the agent expect, and what did it do? Include the command it ran.
-      placeholder: "The agent ran `fallow dead-code --format json` and read `unused_exports` as a list of files."
+      placeholder: "The agent ran `fallow dead-code --format json`. It treated every entry in `findings[]` as an unused export and ignored `findings[].rule`."
     validations:
       required: false
