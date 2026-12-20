@@ -1826,8 +1826,8 @@ opt-level = "z"
 
 # Report assembly and configuration. The JavaScript and CSS parsers,
 # module graph, analysis engine and fallow-types retain the release
-# optimization level. The session code calls the sorts and copies of
-# fallow-types for each file and finding, so `z` makes warm runs slower.
+# optimization level. fallow-types holds the result types with their sorts
+# and clones, and a warm run spends a measurable part of its work there.
 [profile.release.package.fallow-similar]
 opt-level = "z"
 [profile.release.package.fallow-type-aware]
