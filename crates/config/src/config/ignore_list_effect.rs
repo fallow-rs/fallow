@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use rustc_hash::FxHashMap;
+
 use crate::PathMatcher;
 
 use super::{EntryEffectRecord, ResolvedConfig};
@@ -113,18 +115,31 @@ impl ResolvedConfig {
         lists: &[&[String]],
         paths: impl IntoIterator<Item = &'p Path>,
     ) -> Vec<Vec<bool>> {
-        let globs: Vec<Vec<Option<PathMatcher>>> = lists.iter().map(|list| compile(list)).collect();
-        let mut hits: Vec<Vec<bool>> = globs.iter().map(|list| initial_hits(list)).collect();
+        let mut hits: Vec<Vec<bool>> = lists.iter().map(|list| vec![false; list.len()]).collect();
+        let unique = compile_unique(lists, &mut hits);
+        let mut remaining: Vec<usize> = (0..unique.len()).collect();
+        if remaining.is_empty() {
+            return hits;
+        }
         for path in paths {
-            mark_matches(&globs, &self.relative(path), &mut hits);
+            let rel = path.strip_prefix(&self.root).unwrap_or(path);
+            let lossy = rel.to_string_lossy();
+            let normalized = crate::normalize_match_path(Path::new(lossy.as_ref()));
+            mark_remaining(&unique, &normalized, &mut remaining, &mut hits);
+            if remaining.is_empty() {
+                return hits;
+            }
         }
-        if any_unmatched(&hits) {
-            self.mark_project_files(&globs, &mut hits);
-        }
+        self.mark_project_files(&unique, &mut remaining, &mut hits);
         hits
     }
 
-    fn mark_project_files(&self, globs: &[Vec<Option<PathMatcher>>], hits: &mut [Vec<bool>]) {
+    fn mark_project_files(
+        &self,
+        unique: &[UniqueGlob],
+        remaining: &mut Vec<usize>,
+        hits: &mut [Vec<bool>],
+    ) {
         let builder = crate::source_walk_builder(&self.root, |entry| {
             entry
                 .file_name()
@@ -135,50 +150,166 @@ impl ResolvedConfig {
             if entry.file_type().is_none_or(|kind| kind.is_dir()) {
                 continue;
             }
-            mark_matches(globs, &self.relative(entry.path()), hits);
-            if !any_unmatched(hits) {
+            let rel = entry
+                .path()
+                .strip_prefix(&self.root)
+                .unwrap_or_else(|_| entry.path());
+            let lossy = rel.to_string_lossy();
+            let normalized = crate::normalize_match_path(Path::new(lossy.as_ref()));
+            mark_remaining(unique, &normalized, remaining, hits);
+            if remaining.is_empty() {
                 return;
             }
         }
     }
-
-    fn relative(&self, path: &Path) -> String {
-        path.strip_prefix(&self.root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
-    }
 }
 
-fn any_unmatched(hits: &[Vec<bool>]) -> bool {
-    hits.iter().any(|list| list.contains(&false))
+struct UniqueGlob {
+    matcher: PathMatcher,
+    targets: Vec<(usize, usize)>,
 }
 
-fn mark_matches(globs: &[Vec<Option<PathMatcher>>], relative: &str, hits: &mut [Vec<bool>]) {
-    for (list_hits, list_globs) in hits.iter_mut().zip(globs) {
-        for (hit, glob) in list_hits.iter_mut().zip(list_globs) {
-            if glob.as_ref().is_some_and(|glob| glob.is_match(relative)) {
-                *hit = true;
+fn mark_remaining(
+    unique: &[UniqueGlob],
+    normalized_relative: &[u8],
+    remaining: &mut Vec<usize>,
+    hits: &mut [Vec<bool>],
+) {
+    remaining.retain(|&index| {
+        if unique[index]
+            .matcher
+            .is_match_normalized(normalized_relative)
+        {
+            for &(list_index, glob_index) in &unique[index].targets {
+                hits[list_index][glob_index] = true;
+            }
+            false
+        } else {
+            true
+        }
+    });
+}
+
+/// Compile each unique glob across `lists` once.
+///
+/// Config validation rejects a glob that does not compile; any pattern that
+/// fails to compile here starts as matched in `hits` so the check reports
+/// nothing for it.
+fn compile_unique(lists: &[&[String]], hits: &mut [Vec<bool>]) -> Vec<UniqueGlob> {
+    let mut seen: FxHashMap<&str, Option<usize>> = FxHashMap::default();
+    let mut unique: Vec<UniqueGlob> = Vec::new();
+    for (list_index, list) in lists.iter().enumerate() {
+        for (glob_index, pattern) in list.iter().enumerate() {
+            match seen.get(pattern.as_str()).copied() {
+                Some(Some(unique_index)) => {
+                    unique[unique_index].targets.push((list_index, glob_index));
+                }
+                Some(None) => {
+                    hits[list_index][glob_index] = true;
+                }
+                None => {
+                    let compiled = crate::compile_path_glob(pattern)
+                        .ok()
+                        .and_then(|glob| crate::try_compile_matcher(&glob).ok());
+                    if let Some(matcher) = compiled {
+                        let unique_index = unique.len();
+                        unique.push(UniqueGlob {
+                            matcher,
+                            targets: vec![(list_index, glob_index)],
+                        });
+                        seen.insert(pattern.as_str(), Some(unique_index));
+                    } else {
+                        hits[list_index][glob_index] = true;
+                        seen.insert(pattern.as_str(), None);
+                    }
+                }
             }
         }
     }
+    unique
 }
 
-/// Compile the globs of one config list. Config validation rejects a glob
-/// that does not compile, so `None` does not occur in a loaded config.
-fn compile(patterns: &[String]) -> Vec<Option<PathMatcher>> {
-    patterns
-        .iter()
-        .map(|pattern| {
-            crate::compile_path_glob(pattern)
-                .ok()
-                .and_then(|glob| crate::try_compile_matcher(&glob).ok())
-        })
-        .collect()
-}
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
 
-/// One flag per glob. A glob without a matcher starts as matched, so the
-/// check reports nothing for it.
-fn initial_hits(globs: &[Option<PathMatcher>]) -> Vec<bool> {
-    globs.iter().map(Option::is_none).collect()
+    use crate::{FallowConfig, OutputFormat};
+
+    #[test]
+    fn path_glob_effect_deduplicates_patterns_and_walks_only_unmatched() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::create_dir_all(dir.path().join("docs")).expect("create docs");
+        fs::write(dir.path().join("docs/guide.md"), "# Guide\n").expect("write md");
+        fs::create_dir_all(dir.path().join("node_modules/pkg")).expect("create node_modules");
+        fs::write(dir.path().join("node_modules/pkg/ignored.md"), "").expect("write ignored");
+
+        let config = FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let module_path: PathBuf = dir.path().join("src/index.ts");
+        let list_a = vec![
+            "src/**/*.ts".to_owned(),
+            "docs/**/*.md".to_owned(),
+            "**/__mocks__/**".to_owned(),
+            "[invalid".to_owned(),
+        ];
+        let list_b = vec![
+            "src/**/*.ts".to_owned(),
+            "docs/**/*.md".to_owned(),
+            "node_modules/**".to_owned(),
+            "[invalid".to_owned(),
+        ];
+
+        let hits = config.path_glob_effect(&[&list_a, &list_b], [module_path.as_path()]);
+        assert_eq!(
+            hits,
+            vec![vec![true, true, false, true], vec![true, true, false, true]]
+        );
+    }
+
+    #[test]
+    fn path_glob_effect_returns_empty_lists_without_scanning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let empty: Vec<String> = Vec::new();
+        let panic_iter = std::iter::from_fn::<&std::path::Path, _>(|| {
+            panic!("paths iterator must not be polled when no globs remain");
+        });
+        let hits = config.path_glob_effect(&[&empty, &empty], panic_iter);
+        assert_eq!(hits, vec![Vec::<bool>::new(), Vec::<bool>::new()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_glob_effect_matches_lossy_utf8_like_rule_consumers() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = FallowConfig::default().resolve(
+            dir.path().to_path_buf(),
+            OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let non_utf8 = dir.path().join(OsStr::from_bytes(b"src/\xff.ts"));
+        let list = vec!["src/???.ts".to_owned()];
+        let hits = config.path_glob_effect(&[&list], [non_utf8.as_path()]);
+        assert_eq!(hits, vec![vec![true]]);
+    }
 }
