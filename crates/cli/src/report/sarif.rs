@@ -574,6 +574,15 @@ fn saved_audit_sarif(
         .ok()
         .flatten();
     let clone_grades = audit_clone_sarif_grades_of(envelope);
+    let selected_runs = saved_audit_selected_runs(
+        envelope,
+        fallow_output::audit_output::AuditSarifSelectedRuns {
+            dead_code: dead_code.is_some(),
+            duplication: duplication.is_some(),
+            health: health.is_some(),
+        },
+        diff_risk.as_ref().is_some_and(|report| !report.is_empty()),
+    );
     Some(fallow_output::audit_output::build_audit_sarif(
         fallow_output::audit_output::AuditSarifOutputInput {
             dead_code: dead_code.as_ref(),
@@ -585,8 +594,81 @@ fn saved_audit_sarif(
                 }),
             health: health.as_ref(),
             diff_risk: diff_risk.as_ref(),
+            selected_runs,
         },
     ))
+}
+
+/// Determine which sub-analyses belong in the SARIF runs of a saved audit.
+///
+/// A skipped comparison never synthesizes clean runs. When any analysis or
+/// diff-risk section is present, only the present sections contribute runs.
+/// When all sections are absent, the envelope must prove a clean zero-file
+/// comparison before fallback runs are added.
+fn saved_audit_selected_runs(
+    envelope: &serde_json::Value,
+    present: fallow_output::audit_output::AuditSarifSelectedRuns,
+    has_diff_risk: bool,
+) -> fallow_output::audit_output::AuditSarifSelectedRuns {
+    if envelope
+        .pointer("/gate_outcomes/audit-verdict/status")
+        .and_then(serde_json::Value::as_str)
+        == Some("skipped")
+    {
+        return fallow_output::audit_output::AuditSarifSelectedRuns::default();
+    }
+    if present.dead_code || present.duplication || present.health || has_diff_risk {
+        return present;
+    }
+    saved_empty_audit_selected_runs(envelope).unwrap_or_default()
+}
+
+fn saved_empty_audit_selected_runs(
+    envelope: &serde_json::Value,
+) -> Option<fallow_output::audit_output::AuditSarifSelectedRuns> {
+    if envelope.get("changed_files_count")?.as_u64() != Some(0) {
+        return None;
+    }
+    if envelope.get("verdict")?.as_str() != Some("pass") {
+        return None;
+    }
+    if let Some(gate) = envelope.pointer("/gate_outcomes/audit-verdict")
+        && gate.get("status").and_then(serde_json::Value::as_str) != Some("pass")
+    {
+        return None;
+    }
+    let summary = envelope.get("summary")?.as_object()?;
+    for required_zero in [
+        "dead_code_findings",
+        "complexity_findings",
+        "duplication_clone_groups",
+    ] {
+        if summary.get(required_zero)?.as_u64() != Some(0) {
+            return None;
+        }
+    }
+    if summary.get("dead_code_has_errors")?.as_bool() != Some(false) {
+        return None;
+    }
+    for optional_zero in [
+        "invalid_suppression_marker_findings",
+        "invalid_threshold_override_findings",
+    ] {
+        if let Some(value) = summary.get(optional_zero)
+            && value.as_u64() != Some(0)
+        {
+            return None;
+        }
+    }
+    let optional_bool = |field: &str| match summary.get(field) {
+        None => Some(false),
+        Some(value) => value.as_bool(),
+    };
+    Some(fallow_output::audit_output::AuditSarifSelectedRuns {
+        dead_code: !optional_bool("dead_code_skipped")?,
+        duplication: !optional_bool("duplication_skipped")?,
+        health: !optional_bool("complexity_skipped")?,
+    })
 }
 
 fn saved_combined_sarif(
@@ -1415,5 +1497,163 @@ mod tests {
                     .is_empty()
             );
         }
+    }
+
+    #[test]
+    fn saved_audit_sarif_emits_zero_result_runs_for_empty_audit_summary() {
+        let root = tempfile::tempdir().expect("root");
+        let empty_all = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "summary": {
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let sarif = saved_audit_sarif(&empty_all, root.path(), ConfigFlags::default())
+            .expect("empty audit SARIF");
+        let ids: Vec<&str> = sarif["runs"]
+            .as_array()
+            .expect("runs")
+            .iter()
+            .map(|run| {
+                assert_eq!(run["tool"]["driver"]["name"], "fallow");
+                assert_eq!(run["results"], serde_json::json!([]));
+                run["automationDetails"]["id"].as_str().expect("id")
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                fallow_output::SARIF_CATEGORY_AUDIT_DEAD_CODE,
+                fallow_output::SARIF_CATEGORY_AUDIT_DUPLICATION,
+                fallow_output::SARIF_CATEGORY_AUDIT_HEALTH,
+            ]
+        );
+
+        let empty_duplication_only = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "summary": {
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "dead_code_skipped": true,
+                "complexity_skipped": true,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let dup_only =
+            saved_audit_sarif(&empty_duplication_only, root.path(), ConfigFlags::default())
+                .expect("duplication-only empty audit SARIF");
+        let runs = dup_only["runs"].as_array().expect("runs");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            runs[0]["automationDetails"]["id"],
+            fallow_output::SARIF_CATEGORY_AUDIT_DUPLICATION
+        );
+        assert_eq!(runs[0]["results"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn saved_audit_sarif_rejects_skipped_inconsistent_or_malformed_empty_fallback() {
+        let root = tempfile::tempdir().expect("root");
+        let base_summary = || {
+            serde_json::json!({
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            })
+        };
+
+        // Skipped shallow-clone comparison must not synthesize clean runs.
+        let skipped = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "gate_outcomes": {
+                "audit-verdict": { "status": "skipped", "enforced": true }
+            },
+            "summary": base_summary(),
+        });
+        let sarif = saved_audit_sarif(&skipped, root.path(), ConfigFlags::default())
+            .expect("skipped audit SARIF");
+        assert!(
+            sarif["runs"].as_array().expect("runs").is_empty(),
+            "{sarif}"
+        );
+
+        // Failed or non-zero-file envelope missing sections must not synthesize clean runs.
+        let inconsistent = serde_json::json!({
+            "command": "audit",
+            "verdict": "fail",
+            "changed_files_count": 1,
+            "summary": {
+                "dead_code_findings": 1,
+                "dead_code_has_errors": true,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let sarif = saved_audit_sarif(&inconsistent, root.path(), ConfigFlags::default())
+            .expect("inconsistent audit SARIF");
+        assert!(
+            sarif["runs"].as_array().expect("runs").is_empty(),
+            "{sarif}"
+        );
+
+        // Malformed skip flag string must not coerce to false and fabricate a clean run.
+        let malformed_skip = serde_json::json!({
+            "command": "audit",
+            "verdict": "pass",
+            "changed_files_count": 0,
+            "summary": {
+                "dead_code_findings": 0,
+                "dead_code_has_errors": false,
+                "dead_code_skipped": "true",
+                "duplication_skipped": true,
+                "complexity_findings": 0,
+                "duplication_clone_groups": 0,
+            }
+        });
+        let sarif = saved_audit_sarif(&malformed_skip, root.path(), ConfigFlags::default())
+            .expect("malformed skip audit SARIF");
+        assert!(
+            sarif["runs"].as_array().expect("runs").is_empty(),
+            "{sarif}"
+        );
+
+        // Legacy diff-risk-only report keeps its diff-risk run without adding other categories.
+        let diff_risk_only = serde_json::json!({
+            "command": "audit",
+            "verdict": "warn",
+            "changed_files_count": 1,
+            "summary": base_summary(),
+            "diff_risk": {
+                "findings": [{
+                    "rule": "weakened-test",
+                    "severity": "warn",
+                    "path": "src/index.test.ts",
+                    "line": 3,
+                    "message": "Test weakened",
+                    "evidence": "xit",
+                    "introduced": true,
+                    "actions": []
+                }]
+            }
+        });
+        let sarif = saved_audit_sarif(&diff_risk_only, root.path(), ConfigFlags::default())
+            .expect("diff-risk-only audit SARIF");
+        let runs = sarif["runs"].as_array().expect("runs");
+        assert_eq!(runs.len(), 1, "{sarif}");
+        assert_eq!(
+            runs[0]["automationDetails"]["id"],
+            fallow_output::SARIF_CATEGORY_AUDIT_DIFF_RISK
+        );
     }
 }

@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use crate::report::colorize::Colorize;
 use fallow_config::{AuditGate, OutputFormat, Severity};
 use fallow_output::audit_output::{
-    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput,
+    AuditJsonHeaderInput, AuditJsonOutputInput, AuditSarifOutputInput, AuditSarifSelectedRuns,
 };
 use fallow_output::duplication_output::DuplicationReportPayload;
 use fallow_output::{
@@ -1528,7 +1528,7 @@ fn audit_clone_sarif_grades(
     )
 }
 
-fn print_audit_sarif(result: &AuditResult) -> ExitCode {
+fn build_audit_sarif_output(result: &AuditResult) -> serde_json::Value {
     let check_sarif = result.check.as_ref().map(|check| {
         let mut sarif =
             report::api_sarif_document(&check.results, &check.config.root, &check.config.rules);
@@ -1545,7 +1545,12 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         .as_ref()
         .map(|duplication| audit_clone_sarif_grades(result, duplication))
         .unwrap_or_default();
-    let combined = fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
+    let selected_runs = if result.shallow_clone_without_base {
+        AuditSarifSelectedRuns::default()
+    } else {
+        AuditSarifSelectedRuns::from_summary(&result.summary)
+    };
+    fallow_output::audit_output::build_audit_sarif(AuditSarifOutputInput {
         dead_code: check_sarif.as_ref(),
         duplication: result.duplication.as_ref().map(|duplication| {
             fallow_output::DuplicationSarifInput {
@@ -1555,8 +1560,12 @@ fn print_audit_sarif(result: &AuditResult) -> ExitCode {
         }),
         health: health_sarif.as_ref(),
         diff_risk: Some(&result.diff_risk),
-    });
+        selected_runs,
+    })
+}
 
+fn print_audit_sarif(result: &AuditResult) -> ExitCode {
+    let combined = build_audit_sarif_output(result);
     report::emit_json(&combined, "SARIF audit")
 }
 
@@ -1573,8 +1582,9 @@ mod tests {
 
     use super::{
         audit_decision_conclusion, build_audit_codeclimate, build_audit_json_output,
-        build_status_parts, build_vital_sign_parts, diff_risk_lines, format_scope_line_parts,
-        print_audit_result, short_base_ref, styling_finding_audit_context_label,
+        build_audit_sarif_output, build_status_parts, build_vital_sign_parts, diff_risk_lines,
+        format_scope_line_parts, print_audit_result, short_base_ref,
+        styling_finding_audit_context_label,
     };
 
     #[test]
@@ -1861,9 +1871,15 @@ mod tests {
 
     #[test]
     fn print_audit_result_renders_sarif_skeleton_without_findings() {
-        let result = audit_result(AuditVerdict::Pass, OutputFormat::Sarif);
-
+        let mut result = audit_result(AuditVerdict::Pass, OutputFormat::Sarif);
+        let sarif = build_audit_sarif_output(&result);
+        assert_eq!(sarif["version"], "2.1.0");
+        assert_eq!(sarif["runs"].as_array().expect("runs").len(), 3);
         assert_eq!(print_audit_result(&result, true, false), ExitCode::SUCCESS);
+
+        result.shallow_clone_without_base = true;
+        let skipped = build_audit_sarif_output(&result);
+        assert!(skipped["runs"].as_array().expect("runs").is_empty());
     }
 
     #[test]
