@@ -301,3 +301,107 @@ jq -e '.changed_files_count == 6' "$repeat_real/.reports/step4/fallow-results.js
 test -f "$repeat_real/.reports/step4/fallow-results.sarif"
 grep -Fq '{"manualSarif":true}' "$repeat_real/.reports/step4/fallow-results.sarif"
 ! grep -Eq '^sarif=' "$repeat_real_tmp/step-output"
+
+# Nested root SARIF rebasing: Action SARIF URIs resolve to checkout files while
+# standalone CLI SARIF keeps analysis-root-relative URIs.
+nested_repo="$work/nested-repo"
+nested_app="$nested_repo/nested/my app"
+mkdir -p "$nested_app/src"
+cat > "$nested_app/package.json" <<'JSON'
+{"name":"nested-app","main":"src/index.ts"}
+JSON
+cat > "$nested_app/src/index.ts" <<'TS'
+import { first } from "./copy a";
+import { second } from "./copy b";
+export const total = first([]) + second([]);
+TS
+cat > "$nested_app/src/orphan file.ts" <<'TS'
+export const orphanValue = 1;
+TS
+cat > "$nested_app/src/branch-100%25.ts" <<'TS'
+export const literalPercent = 1;
+TS
+cat > "$nested_app/src/branch-100%.ts" <<'TS'
+export const singlePercent = 1;
+TS
+cat > "$nested_app/src/copy a.ts" <<'TS'
+export function first(items: number[]): number {
+  let total = 0;
+  if (items[0] > 0) total += items[0] * 1;
+  if (items[1] > 1) total += items[1] * 2;
+  if (items[2] > 2) total += items[2] * 3;
+  if (items[3] > 3) total += items[3] * 4;
+  if (items[4] > 4) total += items[4] * 5;
+  if (items[5] > 5) total += items[5] * 6;
+  if (items[6] > 6) total += items[6] * 7;
+  if (items[7] > 7) total += items[7] * 8;
+  if (items[8] > 8) total += items[8] * 9;
+  if (items[9] > 9) total += items[9] * 10;
+  if (items[10] > 10) total += items[10] * 11;
+  if (items[11] > 11) total += items[11] * 12;
+  if (items[12] > 12) total += items[12] * 13;
+  if (items[13] > 13) total += items[13] * 14;
+  if (items[14] > 14) total += items[14] * 15;
+  if (items[15] > 15) total += items[15] * 16;
+  if (items[16] > 16) total += items[16] * 17;
+  if (items[17] > 17) total += items[17] * 18;
+  if (items[18] > 18) total += items[18] * 19;
+  if (items[19] > 19) total += items[19] * 20;
+  if (items[20] > 20) total += items[20] * 21;
+  if (items[21] > 21) total += items[21] * 22;
+  return total;
+}
+TS
+sed 's/export function first/export function second/' "$nested_app/src/copy a.ts" > "$nested_app/src/copy b.ts"
+git -C "$nested_repo" init -q -b main
+git -C "$nested_repo" add .
+git -C "$nested_repo" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm init
+
+# Standalone CLI keeps analysis-root-relative URIs.
+cli_sarif="$work/standalone.sarif"
+fallow dead-code --root "$nested_app" --quiet --no-cache --report-only --format sarif > "$cli_sarif"
+jq -e '
+  .runs[0].results | length > 0 and all(.[];
+    (.locations[0].physicalLocation.artifactLocation.uri | startswith("src/")))
+' "$cli_sarif" >/dev/null
+
+# Action SARIF rebases locations and relatedLocations onto the checkout root.
+for cmd in dead-code duplication health ''; do
+  key=${cmd:-combined}
+  (
+    cd "$nested_repo"
+    GITHUB_WORKSPACE="$nested_repo" INPUT_COMMAND="$cmd" INPUT_ROOT="nested/my app" \
+      INPUT_FORMAT=sarif INPUT_AUTO_CHANGED_SINCE=false INPUT_REPORT_ONLY=true \
+      INPUT_ARTIFACTS_DIR=".fallow-nested-$key" FALLOW_ARTIFACTS_DIR=".fallow-nested-$key" bash "$analyze"
+  )
+  sarif="$nested_repo/.fallow-nested-$key/fallow-results.sarif"
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [repo, sarifFile] = process.argv.slice(1);
+    const doc = JSON.parse(fs.readFileSync(sarifFile, "utf8"));
+    const uris = [];
+    for (const run of doc.runs) {
+      for (const result of run.results || []) {
+        for (const loc of result.locations || []) {
+          const u = loc?.physicalLocation?.artifactLocation?.uri;
+          if (u) uris.push(u);
+        }
+        for (const loc of result.relatedLocations || []) {
+          const u = loc?.physicalLocation?.artifactLocation?.uri;
+          if (u) uris.push(u);
+        }
+      }
+    }
+    if (uris.length === 0) throw new Error("no URIs in " + sarifFile);
+    for (const uri of uris) {
+      if (!uri.startsWith("nested/my%20app/")) {
+        throw new Error("URI missing nested prefix: " + uri);
+      }
+      const decoded = decodeURIComponent(new URL(uri, "https://example.invalid/").pathname.slice(1));
+      if (!fs.statSync(path.join(repo, decoded)).isFile()) {
+        throw new Error("missing checkout file for " + uri + " (" + decoded + ")");
+      }
+    }
+  ' "$nested_repo" "$sarif"
+done

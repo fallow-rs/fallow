@@ -236,6 +236,12 @@ else
   fail "install: binary verification is supervised" "regression test failed"
 fi
 
+if node --test "$DIR/rebase-sarif.test.mjs"; then
+  pass "sarif: nested root URIs rebase onto the repository checkout"
+else
+  fail "sarif: nested root URIs rebase onto the repository checkout" "regression test failed"
+fi
+
 INSTALL_TMP=$(mktemp -d)
 trap 'rm -rf "$INSTALL_TMP"' EXIT
 mkdir -p "$INSTALL_TMP/pinned" "$INSTALL_TMP/range" "$INSTALL_TMP/unsafe" "$INSTALL_TMP/empty"
