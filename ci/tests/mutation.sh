@@ -485,8 +485,8 @@ mut_line() {
 }
 SCOPE_LINE=$(mut_line 'fallow-scope/mr.diff')
 MUT_LINE=$(mut_line 'bash /tmp/fallow-scripts/mutation.sh')
-COPY_LINE=$(mut_line '" fallow-mr.diff')
-ANALYSIS_LINE=$(mut_line 'fallow "${RUN_ARGS[@]}" > "$RESULTS_FILE"')
+COPY_LINE=$(mut_line '/fallow-mr.diff"')
+ANALYSIS_LINE=$(mut_line 'fallow "${RUN_ARGS[@]}"')
 if [ -n "$SCOPE_LINE" ] && [ -n "$MUT_LINE" ] && [ -n "$COPY_LINE" ] && [ -n "$ANALYSIS_LINE" ] \
     && [ "$SCOPE_LINE" -lt "$MUT_LINE" ] && [ "$MUT_LINE" -lt "$COPY_LINE" ] && [ "$COPY_LINE" -lt "$ANALYSIS_LINE" ]; then
   pass "gitlab template: the scope block, the mutation run, the diff copy and the analysis run in this order"

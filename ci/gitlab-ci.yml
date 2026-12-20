@@ -601,10 +601,32 @@ variables:
       # The project directory keeps a copy under the file name of older
       # templates. The copy comes after the mutation run, which refuses a
       # dirty worktree.
+      #
+      # `fallow audit` counts an untracked file in the checkout as a changed
+      # file. So the output of this job stays in a staging directory outside
+      # the checkout while fallow runs. The exit trap publishes it also when
+      # the job fails.
+      STAGING_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fallow-output.XXXXXX") || exit 2
+      publish_staged_output() {
+        local file failed=0
+        [ -n "$STAGING_DIR" ] || return 0
+        for file in "$STAGING_DIR"/*; do
+          [ -f "$file" ] || continue
+          mv -f -- "$file" "./${file##*/}" || failed=1
+        done
+        rm -rf -- "$STAGING_DIR"
+        STAGING_DIR=""
+        return "$failed"
+      }
+      trap 'publish_staged_output || true' EXIT
       if [ -n "$SCOPE_DIFF" ]; then
-        cp "$SCOPE_DIFF" fallow-mr.diff
+        cp "$SCOPE_DIFF" "$STAGING_DIR/fallow-mr.diff"
       fi
-
+      if [ "${FALLOW_MUTATION:-false}" = "true" ]; then
+        for name in "${FALLOW_MUTATION_ARTIFACTS[@]}"; do
+          [ ! -f "$name" ] || mv -- "$name" "$STAGING_DIR/$name"
+        done
+      fi
 
       ARGS=()
       [ -n "$FALLOW_COMMAND" ] && ARGS+=("$FALLOW_COMMAND")
@@ -749,10 +771,17 @@ variables:
         fi
       fi
       RESULTS_FILE=fallow-results.json
-      if ! FALLOW_CI_FINDINGS="${FALLOW_FINDINGS_GATE:-true}" \
+      ANALYSIS_FAILED=false
+      FALLOW_CI_FINDINGS="${FALLOW_FINDINGS_GATE:-true}" \
         FALLOW_CI_BASELINE="$CI_BASELINE" \
         FALLOW_CI_EMPTY_ANALYSIS="${FALLOW_FAIL_ON_EMPTY_ANALYSIS:-false}" \
-        fallow "${RUN_ARGS[@]}" > "$RESULTS_FILE" 2> fallow-stderr.log && [ ! -s "$RESULTS_FILE" ]; then
+        fallow "${RUN_ARGS[@]}" \
+        > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_FAILED=true
+      if ! publish_staged_output; then
+        echo "ERROR: Fallow could not write its output files to the project directory."
+        exit 2
+      fi
+      if [ "$ANALYSIS_FAILED" = true ] && [ ! -s "$RESULTS_FILE" ]; then
         cat fallow-stderr.log
         exit 2
       fi
@@ -859,19 +888,33 @@ variables:
         AUDIT_GATE=$(jq -r '.attribution.gate // ""' fallow-results.json)
       fi
 
-      # An audit with no changed file judges nothing, so its pass verdict is
-      # no evidence. A pipeline outside a merge request causes this: without a
-      # base, the CLI compares HEAD with the default branch, which can be HEAD
-      # itself. The base ref comes from the repository, so a line break in it
-      # becomes a space and cannot start a log line of its own.
-      if [ "$FALLOW_COMMAND" = "audit" ] \
-        && [ "$(jq -r '.changed_files_count | numbers | tostring' fallow-results.json 2> /dev/null)" = "0" ]; then
-        AUDIT_BASE_REF=$(jq -r '.base_ref // "its base" | tostring | gsub("[\r\n]"; " ")' fallow-results.json)
-        AUDIT_EMPTY_HINT="The merge request base and HEAD have no file difference."
-        if [ -z "$FALLOW_CHANGED_SINCE" ]; then
-          AUDIT_EMPTY_HINT="This pipeline has no merge request base. Run the audit in merge request pipelines, or set FALLOW_CHANGED_SINCE to the ref to compare with."
+      # A pipeline outside a merge request has no base commit. On the default
+      # branch, the base that the CLI detects is HEAD itself, and the audit
+      # checks no commit. The base ref comes from the repository, so a line
+      # break in it becomes a space and cannot start a log line of its own.
+      if [ "$FALLOW_COMMAND" = "audit" ]; then
+        AUDIT_CHANGED=$(jq -r '.changed_files_count | numbers' fallow-results.json)
+        # base_description is null when the user selected the base.
+        AUDIT_DETECTED_BASE=$(jq -r 'if .base_description then .base_ref else "" end' fallow-results.json)
+        HEAD_SHA=$(git -C "$FALLOW_ROOT" rev-parse HEAD 2> /dev/null || true)
+        if [ -z "${FALLOW_CHANGED_SINCE}${FALLOW_AUDIT_BASE:-}${CI_MERGE_REQUEST_IID:-}${CI_EXTERNAL_PULL_REQUEST_IID:-}" ] \
+          && [ -n "$HEAD_SHA" ] && [ "$AUDIT_DETECTED_BASE" = "$HEAD_SHA" ]; then
+          AUDIT_CHECKED="checked nothing"
+          if [ "${AUDIT_CHANGED:-0}" != 0 ]; then
+            AUDIT_CHECKED="checked only ${AUDIT_CHANGED} uncommitted file(s) in the checkout, and no commit"
+          fi
+          echo "WARNING: Fallow audit ${AUDIT_CHECKED}. This pipeline has no merge request base and FALLOW_CHANGED_SINCE is not set, so the audit compared HEAD with itself. Run the audit in merge request pipelines, or set FALLOW_CHANGED_SINCE. For a push, you can use \$CI_COMMIT_BEFORE_SHA with the full clone of this template (GIT_DEPTH 0). That value is all zeros on the first push of a branch and in a scheduled or manual pipeline, and the audit then exits with code 2."
+          # In a shallow clone, the CLI skips the verdict gate and exits with
+          # code 2. This pipeline cannot supply the base that the gate needs,
+          # so the skipped gate alone does not fail the job. A second skipped
+          # gate does.
+          if [ "$REPORT_EXIT" = 2 ] && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+            REPORT_EXIT=0
+          fi
+        elif [ "$AUDIT_CHANGED" = 0 ]; then
+          AUDIT_BASE_REF=$(jq -r '.base_ref // "its base" | tostring | gsub("[\r\n]"; " ")' fallow-results.json)
+          echo "WARNING: Fallow audit compared no changed files against ${AUDIT_BASE_REF}, so its ${VERDICT:-pass} verdict checked nothing. The base and HEAD have no file difference."
         fi
-        echo "WARNING: Fallow audit compared no changed files against ${AUDIT_BASE_REF}, so its ${VERDICT:-pass} verdict checked nothing. ${AUDIT_EMPTY_HINT}"
       fi
 
       if [ "$FALLOW_CODEQUALITY" = "true" ] && [ "$FALLOW_COMMAND" != "fix" ] && [ "$FALLOW_COMMAND" != "security" ]; then

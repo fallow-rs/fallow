@@ -466,6 +466,52 @@ run_generated_gitlab_fixture() {
 }
 
 
+# --- Audit in a pipeline without a merge request base ---
+
+AUDIT_WORK="$INSTALL_TMP/audit-event"
+mkdir -p "$AUDIT_WORK/bin"
+git init -q "$AUDIT_WORK/checkout"
+git -C "$AUDIT_WORK/checkout" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false \
+  commit -q --allow-empty -m first
+AUDIT_HEAD=$(git -C "$AUDIT_WORK/checkout" rev-parse HEAD)
+# The stub records the files that the analysis sees as untracked.
+cat > "$AUDIT_WORK/bin/fallow" <<'SH'
+#!/usr/bin/env bash
+[ "$1" != report ] || { echo '[]'; exit 0; }
+git status --porcelain > "$AUDIT_SEEN"
+printf '%s\n' "$AUDIT_REPORT"
+exit "$(jq -r .exit_code <<< "$AUDIT_REPORT")"
+SH
+chmod +x "$AUDIT_WORK/bin/fallow"
+audit_report() {
+  jq -nc --arg base "$AUDIT_HEAD" --argjson gates "$1" '{kind: "audit", protocol_version: 1, exit_code: 2,
+    verdict: "pass", summary: {total_findings: 0}, base_ref: $base, base_description: "merge-base with origin/main",
+    changed_files_count: 0, gate_outcomes: $gates}'
+}
+run_audit_event() {
+  rm -f "$AUDIT_WORK/checkout"/fallow-* "$AUDIT_WORK/checkout"/gl-*
+  run_generated_gitlab_fixture "$AUDIT_WORK/checkout" PATH="$AUDIT_WORK/bin:$PATH" FALLOW_ROOT=. \
+    FALLOW_COMMAND=audit AUDIT_SEEN="$AUDIT_WORK/seen" AUDIT_REPORT="$AUDIT_REPORT" "$@"
+}
+SKIPPED_VERDICT='{"audit-verdict":{"status":"skipped","enforced":true}}'
+AUDIT_REPORT=$(audit_report "$SKIPPED_VERDICT")
+out=$(run_audit_event); status=$?
+assert_contains "exit $status, $out" "exit 0, " "audit without a merge request base passes"
+assert_contains "$out" "WARNING: Fallow audit checked nothing." "audit without a merge request base says that it checked nothing"
+if [ ! -s "$AUDIT_WORK/seen" ] && [ -s "$AUDIT_WORK/checkout/fallow-results.json" ] \
+  && [ -f "$AUDIT_WORK/checkout/fallow-stderr.log" ]; then
+  pass "audit does not see the output files of the job, and the job publishes them"
+else
+  fail "audit does not see the output files of the job, and the job publishes them" "seen: $(cat "$AUDIT_WORK/seen")"
+fi
+for setting in CI_MERGE_REQUEST_IID=1 FALLOW_CHANGED_SINCE=HEAD; do
+  out=$(run_audit_event "$setting"); status=$?
+  assert_contains "exit $status, $out" "exit 2, " "audit with $setting keeps exit code 2"
+done
+AUDIT_REPORT=$(audit_report "${SKIPPED_VERDICT%?},\"stale-baseline\":{\"status\":\"skipped\",\"enforced\":true}}")
+out=$(run_audit_event); status=$?
+assert_contains "exit $status, $out" "exit 2, " "a second skipped gate keeps exit code 2"
+
 while read -r old replacement; do
   rm -f "$RUNNER_TMP/argv"
   out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND="$old")

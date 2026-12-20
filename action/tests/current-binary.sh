@@ -117,3 +117,55 @@ fallow health --root "$work/project" --save-baseline "$baseline" \
 INPUT_COMMAND="" INPUT_ROOT="$work/project" INPUT_BASELINE="$baseline" \
   bash action/scripts/analyze.sh
 jq -e '.baseline_staleness.health.matched_entries > 0' "$file" >/dev/null
+
+# An audit of an event without a base commit. actions/checkout makes a clone
+# of depth 1 and lets the branch track its remote, so the detected base is HEAD.
+analyze="$PWD/action/scripts/analyze.sh"
+origin="$work/origin"
+git init -q -b main "$origin"
+mkdir "$origin/src"
+echo '{"name":"event","main":"src/index.ts"}' > "$origin/package.json"
+echo 'console.log(1);' > "$origin/src/index.ts"
+git -C "$origin" add .
+git -C "$origin" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm first
+
+# audit_event <clone depth> <event> <expected exit code> <expected changed files>
+audit_event() {
+  local depth=$1 event=$2 expected=$3 changed=$4 status=0
+  rm -rf "$work/checkout"
+  git init -q -b main "$work/checkout"
+  git -C "$work/checkout" remote add origin "file://$origin"
+  git -C "$work/checkout" fetch -q --depth="$depth" origin '+refs/heads/main:refs/remotes/origin/main'
+  git -C "$work/checkout" checkout -q --force -B main refs/remotes/origin/main
+  [ -z "${EVENT_FILE:-}" ] || echo "${EVENT_TEXT:-}" > "$work/checkout/$EVENT_FILE"
+  (
+    cd "$work/checkout"
+    EVENT_NAME="$event" INPUT_COMMAND=audit INPUT_ROOT=. INPUT_CHANGED_SINCE="" \
+      INPUT_AUTO_CHANGED_SINCE=true INPUT_ARTIFACTS_DIR=. bash "$analyze"
+  ) > "$work/event.log" 2>&1 || status=$?
+  if [ "$status" != "$expected" ]; then
+    cat "$work/event.log"
+    echo "audit on $event at depth $depth: exit $status, expected $expected"
+    return 1
+  fi
+  jq -e --argjson changed "$changed" '.changed_files_count == $changed' \
+    "$work/checkout/fallow-results.json" >/dev/null
+  test -f "$work/checkout/fallow-stderr.log"
+}
+
+export INPUT_REPORT_ONLY=false
+for event in push schedule workflow_dispatch; do
+  for depth in 1 9; do
+    audit_event "$depth" "$event" 0 0
+    grep -F "::warning::Fallow audit checked nothing. The $event event has no base commit" "$work/event.log"
+  done
+done
+INPUT_REPORT_ONLY=true audit_event 1 push 0 0
+# These events have a base, so a missing base still fails the step.
+audit_event 1 pull_request 2 0
+audit_event 1 merge_group 2 0
+# An untracked source file is a change of the checkout.
+EVENT_FILE=src/new.ts EVENT_TEXT='export const unused = 1;' audit_event 1 push 1 1
+grep -F "checked only 1 uncommitted file(s)" "$work/event.log"
+# A failure of the analysis keeps its exit code, and the step keeps its files.
+EVENT_FILE=.fallowrc.json EVENT_TEXT='{,}' audit_event 1 push 2 null
