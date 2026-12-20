@@ -185,6 +185,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [peterssonjonas](https://github.com/peterssonjonas)
 - [pierre-H](https://github.com/pierre-H)
 - [pippenz](https://github.com/pippenz)
+- [pocroianu](https://github.com/pocroianu)
 - [ppwasin](https://github.com/ppwasin)
 - [PrinceD96](https://github.com/PrinceD96)
 - [prisis](https://github.com/prisis)
