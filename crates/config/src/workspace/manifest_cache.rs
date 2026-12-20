@@ -4,12 +4,34 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::PackageJson;
 use super::deno_json::{DENO_JSON_NAMES, load_member_package_manifest_in};
 
-/// The outcome of one member manifest load: the name, the manifest and the
-/// dependency names, `None` for a directory with no manifest, or the error.
-type ManifestOutcome = Result<Option<(String, PackageJson, Vec<String>)>, String>;
+/// The parts of a member manifest that workspace discovery uses. The parsed
+/// [`PackageJson`](super::PackageJson) is large, so the memo does not keep it.
+#[derive(Debug)]
+pub(super) struct MemberManifest {
+    pub(super) name: String,
+    pub(super) dep_names: Vec<String>,
+    /// The targets of the `link:` and `file:` dependencies, as written.
+    pub(super) link_targets: Vec<String>,
+}
+
+/// The outcome of one member manifest load: the manifest, `None` for a
+/// directory with no manifest, or the error.
+type ManifestOutcome = Result<Option<MemberManifest>, String>;
+
+fn load_member_manifest(scope: Option<&Path>, dir: &Path) -> ManifestOutcome {
+    let loaded = load_member_package_manifest_in(scope, dir)?;
+    Ok(loaded.map(|(name, pkg, dep_names)| MemberManifest {
+        name,
+        dep_names,
+        link_targets: pkg
+            .local_link_dependencies()
+            .into_iter()
+            .map(|(_name, target)| target)
+            .collect(),
+    }))
+}
 
 /// Memoized member manifest outcomes for one discovery run.
 ///
@@ -25,7 +47,10 @@ type ManifestOutcome = Result<Option<(String, PackageJson, Vec<String>)>, String
 #[derive(Debug, Default)]
 pub(super) struct ManifestCache {
     scope: Option<PathBuf>,
-    outcomes: FxHashMap<PathBuf, ManifestOutcome>,
+    /// The position in `outcomes` of each loaded directory. A position is a
+    /// copy, so a lookup of a loaded directory needs one hash and no owned key.
+    positions: FxHashMap<PathBuf, usize>,
+    outcomes: Vec<ManifestOutcome>,
 }
 
 impl ManifestCache {
@@ -33,7 +58,7 @@ impl ManifestCache {
     pub(super) fn new(root: &Path) -> Self {
         Self {
             scope: Some(crate::project_scope_base(root)),
-            outcomes: FxHashMap::default(),
+            ..Self::default()
         }
     }
 
@@ -56,20 +81,26 @@ impl ManifestCache {
         let mut seen: FxHashSet<&Path> = FxHashSet::default();
         let missing: Vec<&Path> = dirs
             .into_iter()
-            .filter(|dir| !self.outcomes.contains_key(*dir) && seen.insert(*dir))
+            .filter(|dir| !self.positions.contains_key(*dir) && seen.insert(*dir))
             .collect();
         let scope = self.scope.as_deref();
         let loaded: Vec<(PathBuf, ManifestOutcome)> = missing
             .par_iter()
             .filter(|dir| !has_linked_manifest(dir))
-            .map(|dir| {
-                (
-                    dir.to_path_buf(),
-                    load_member_package_manifest_in(scope, dir),
-                )
-            })
+            .map(|dir| (dir.to_path_buf(), load_member_manifest(scope, dir)))
             .collect();
-        self.outcomes.extend(loaded);
+        for (dir, outcome) in loaded {
+            self.insert(dir, outcome);
+        }
+    }
+
+    /// Store the outcome of a directory that the memo does not hold yet, and
+    /// return its position.
+    fn insert(&mut self, dir: PathBuf, outcome: ManifestOutcome) -> usize {
+        let position = self.outcomes.len();
+        self.outcomes.push(outcome);
+        self.positions.insert(dir, position);
+        position
     }
 }
 
@@ -85,18 +116,20 @@ fn has_linked_manifest(dir: &Path) -> bool {
         })
 }
 
-/// Load a member manifest through the per-discovery memo, preserving the
-/// exact per-call outcome (including errors) on repeat visits.
-pub(super) fn load_member_package_manifest_cached(
+/// Load a member manifest through the per-discovery memo. A repeat visit gets
+/// the outcome of the first load, also when it is an error.
+pub(super) fn load_member_package_manifest_cached<'c>(
     dir: &Path,
-    cache: &mut ManifestCache,
-) -> ManifestOutcome {
-    if let Some(cached) = cache.outcomes.get(dir) {
-        return cached.clone();
-    }
-    let outcome = load_member_package_manifest_in(cache.scope.as_deref(), dir);
-    cache.outcomes.insert(dir.to_path_buf(), outcome.clone());
-    outcome
+    cache: &'c mut ManifestCache,
+) -> &'c ManifestOutcome {
+    let position = match cache.positions.get(dir) {
+        Some(&position) => position,
+        None => {
+            let outcome = load_member_manifest(cache.scope.as_deref(), dir);
+            cache.insert(dir.to_path_buf(), outcome)
+        }
+    };
+    &cache.outcomes[position]
 }
 
 #[cfg(test)]
@@ -122,14 +155,17 @@ mod tests {
 
         let mut cache = ManifestCache::default();
         let first = load_member_package_manifest_cached(&member, &mut cache)
-            .expect_err("a malformed member manifest is an Err");
+            .as_ref()
+            .expect_err("a malformed member manifest is an Err")
+            .clone();
         assert_eq!(cache.len(), 1, "the outcome is memoized: {cache:?}");
 
         std::fs::remove_file(member.join("package.json")).unwrap();
         let replayed = load_member_package_manifest_cached(&member, &mut cache)
+            .as_ref()
             .expect_err("the memoized Err replays instead of re-reading the directory");
         assert_eq!(
-            replayed, first,
+            *replayed, first,
             "the replayed outcome is byte-identical to the first, so both \
              workspace sources diagnose the same member the same way"
         );
@@ -161,7 +197,7 @@ mod tests {
         );
         let mut single = ManifestCache::new(dir.path());
         for member in [&good, &bad, &empty] {
-            // `PackageJson` has no `PartialEq`, so the debug forms compare.
+            // `MemberManifest` has no `PartialEq`, so the debug forms compare.
             assert_eq!(
                 format!(
                     "{:?}",

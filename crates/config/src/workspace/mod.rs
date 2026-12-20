@@ -35,7 +35,7 @@ pub use ignore_filter::{
     refresh_ignore_workspaces_snapshot,
 };
 use link_dependencies::collect_link_dependency_workspaces;
-use manifest_cache::{ManifestCache, load_member_package_manifest_cached};
+use manifest_cache::{ManifestCache, MemberManifest, load_member_package_manifest_cached};
 use missing_pattern_dirs::missing_dir_patterns;
 pub use missing_pattern_dirs::{has_missing_workspace_pattern_dirs, nested_member_dirs_missing};
 use nested_project::collect_nested_project_workspaces;
@@ -510,24 +510,21 @@ fn register_matched_workspace(
     manifest_cache: &mut ManifestCache,
 ) {
     match load_member_package_manifest_cached(&dir, manifest_cache) {
-        Ok(Some((name, _pkg, dep_names))) => {
+        Ok(Some(manifest)) => {
             workspaces.push((
                 WorkspaceInfo {
                     root: dir,
-                    name,
+                    name: manifest.name.clone(),
                     is_internal_dependency: false,
                 },
-                dep_names,
+                manifest.dep_names.clone(),
             ));
         }
         Ok(None) => {}
         Err(error) => {
-            let diag = WorkspaceDiagnostic::new(
-                root,
-                dir,
-                WorkspaceDiagnosticKind::MalformedPackageJson { error },
-            );
-            diagnostics.push(diag);
+            let error = error.clone();
+            let kind = WorkspaceDiagnosticKind::MalformedPackageJson { error };
+            diagnostics.push(WorkspaceDiagnostic::new(root, dir, kind));
         }
     }
 }
@@ -586,15 +583,14 @@ fn load_tsconfig_workspace_package(
     manifest_cache: &mut ManifestCache,
 ) -> (String, Vec<String>) {
     match load_member_package_manifest_cached(dir, manifest_cache) {
-        Ok(Some((name, _pkg, deps))) => (name, deps),
+        Ok(Some(MemberManifest {
+            name, dep_names, ..
+        })) => (name.clone(), dep_names.clone()),
         Ok(None) => (dir_name(dir), Vec::new()),
         Err(error) => {
-            let diag = WorkspaceDiagnostic::new(
-                root,
-                dir.to_path_buf(),
-                WorkspaceDiagnosticKind::MalformedPackageJson { error },
-            );
-            diagnostics.push(diag);
+            let error = error.clone();
+            let kind = WorkspaceDiagnosticKind::MalformedPackageJson { error };
+            diagnostics.push(WorkspaceDiagnostic::new(root, dir.to_path_buf(), kind));
             (dir_name(dir), Vec::new())
         }
     }
@@ -664,19 +660,17 @@ fn collect_shallow_workspace_candidate(
         return;
     }
 
-    let Ok(Some((name, _pkg, dep_names))) =
-        load_member_package_manifest_cached(dir, manifest_cache)
-    else {
+    let Ok(Some(manifest)) = load_member_package_manifest_cached(dir, manifest_cache) else {
         return;
     };
 
     workspaces.push((
         WorkspaceInfo {
             root: dir.to_path_buf(),
-            name,
+            name: manifest.name.clone(),
             is_internal_dependency: false,
         },
-        dep_names,
+        manifest.dep_names.clone(),
     ));
 }
 

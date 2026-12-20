@@ -50,14 +50,8 @@ pub(super) fn collect_link_dependency_workspaces(
         );
     }
     for dir in member_dirs {
-        if let Ok(Some((_name, pkg, _deps))) =
-            load_member_package_manifest_cached(dir, manifest_cache)
-        {
-            link_targets.extend(
-                pkg.local_link_dependencies()
-                    .into_iter()
-                    .map(|(_name, target)| dir.join(target)),
-            );
+        if let Ok(Some(manifest)) = load_member_package_manifest_cached(dir, manifest_cache) {
+            link_targets.extend(manifest.link_targets.iter().map(|target| dir.join(target)));
         }
     }
 

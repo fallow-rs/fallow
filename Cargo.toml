@@ -1825,12 +1825,12 @@ opt-level = "z"
 opt-level = "z"
 
 # Report assembly and configuration. The JavaScript and CSS parsers,
-# module graph and analysis engine retain the release optimization level.
+# module graph, analysis engine and fallow-types retain the release
+# optimization level. fallow-types holds the result types with their sorts
+# and clones, and a warm run spends a measurable part of its work there.
 [profile.release.package.fallow-similar]
 opt-level = "z"
 [profile.release.package.fallow-type-aware]
-opt-level = "z"
-[profile.release.package.fallow-types]
 opt-level = "z"
 [profile.release.package.fallow-config]
 opt-level = "z"
