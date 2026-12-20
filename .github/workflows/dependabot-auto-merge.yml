@@ -9,8 +9,13 @@ name: Dependabot auto-merge
 # request fails, the job uses GITHUB_TOKEN. See
 # docs/development/dependency-updates.md.
 
+# This runs on `pull_request`, not `pull_request_target`, which GitHub blocks
+# on a public repository by default. A Dependabot run of `pull_request` gets a
+# read-only GITHUB_TOKEN and only Dependabot secrets, so the job asks for its
+# permissions and uses the App token below when it can.
+
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
 
 permissions: {}
