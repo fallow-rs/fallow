@@ -53,6 +53,9 @@ pub fn config_pattern_diagnostics(
     config: &ResolvedConfig,
     reports_dependencies: bool,
 ) -> Vec<WorkspaceDiagnostic> {
+    if config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base {
+        return Vec::new();
+    }
     let dependencies_reported = reports_dependencies && dependency_rules_on(&config.rules);
     let dependency_globs = if dependencies_reported {
         config.ignore_dependencies.unmatched_globs()

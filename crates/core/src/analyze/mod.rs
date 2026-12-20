@@ -654,7 +654,7 @@ pub(crate) fn find_dead_code_full(
     // The config pattern records restart here for the same reason: a long-lived
     // process keeps one resolved config, and their diagnostics describe this
     // pass only. The engine reads `ignoreFindings` right after this pass.
-    ignore_list_effect::begin_pass(graph, config, workspaces);
+    config.begin_dead_code_pass(workspaces);
     fallow_config::record_workspace_diagnostics(
         config,
         production_excluded_imports::diagnostics(config, resolved_modules, workspaces, excluded),
@@ -679,14 +679,20 @@ pub(crate) fn find_dead_code_full(
         collect_usages,
         excluded,
     };
-    // The override read parses the lockfile, which can take tens of
-    // milliseconds, so a pool worker runs it beside the detectors. The
+    // The override read and ignore-list checks can walk disk or parse a
+    // lockfile, so pool workers run them beside the detectors. Base snapshots
+    // compare finding keys only, so they skip the ignore-list check. The
     // detectors stay on this thread, as they record diagnostics.
     let mut override_read = None;
     let mut results = rayon::in_place_scope(|scope| {
         scope.spawn(|_| {
             override_read = unused_overrides::read_override_state_if_needed(config, workspaces);
         });
+        if config.analysis_snapshot != fallow_config::AnalysisSnapshot::Base {
+            scope.spawn(|_| {
+                ignore_list_effect::record(graph, config);
+            });
+        }
         run_setup_and_detect(&detect_input)
     });
 
