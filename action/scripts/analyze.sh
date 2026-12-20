@@ -89,15 +89,37 @@ STDERR_FILE=$(artifact_path fallow-stderr.log)
 CHANGED_FILES_FILE=$(artifact_path fallow-changed-files.json)
 PR_DIFF_ARTIFACT=$(artifact_path fallow-pr.diff)
 
-# Keep the scope files under their artifact names. The copy happens after the
-# mutation run, because the mutation run refuses a dirty worktree.
 rm -f "$CHANGED_FILES_FILE" "$PR_DIFF_ARTIFACT" "$SARIF_FILE"
+
+# `fallow audit` counts an untracked file in the checkout as a changed file. So
+# the output of this job stays in a staging directory outside the checkout
+# while fallow runs. The exit trap publishes it also when the step fails.
+STAGING_DIR=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-output.XXXXXX") || exit 2
+publish_staged_output() {
+  local file failed=0
+  [ -n "$STAGING_DIR" ] || return 0
+  for file in "$STAGING_DIR"/*; do
+    [ -f "$file" ] || continue
+    mv -f -- "$file" "$(artifact_path "${file##*/}")" || failed=1
+  done
+  rm -rf -- "$STAGING_DIR"
+  STAGING_DIR=""
+  return "$failed"
+}
+trap 'publish_staged_output || true' EXIT
 if [ -n "$INPUT_CHANGED_SINCE" ] && [ -n "${FALLOW_CHANGED_FILES_FILE:-}" ] && \
    [ -s "$FALLOW_CHANGED_FILES_FILE" ]; then
-  cp "$FALLOW_CHANGED_FILES_FILE" "$CHANGED_FILES_FILE"
+  cp "$FALLOW_CHANGED_FILES_FILE" "$STAGING_DIR/fallow-changed-files.json"
 fi
 if [ "${FALLOW_DIFF_FILE:-}" = "$SCOPE_DIFF_FILE" ]; then
-  cp "$SCOPE_DIFF_FILE" "$PR_DIFF_ARTIFACT"
+  cp "$SCOPE_DIFF_FILE" "$STAGING_DIR/fallow-pr.diff"
+fi
+# The mutation step set this variable after it wrote its files for this job.
+if [ -n "${FALLOW_MUTATION_STATUS_FILE:-}" ]; then
+  for name in "${FALLOW_MUTATION_ARTIFACTS[@]}"; do
+    file=$(artifact_path "$name")
+    [ ! -f "$file" ] || mv -- "$file" "$STAGING_DIR/$name"
+  done
 fi
 
 if [ -n "${GITHUB_ENV:-}" ]; then
@@ -287,15 +309,20 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     "FALLOW_RENDER_PATH_PREFIX_SET=$FALLOW_RENDER_PATH_PREFIX_SET" \
     "FALLOW_RENDER_PATH_PREFIX=$FALLOW_RENDER_PATH_PREFIX" >> "$GITHUB_ENV"
 fi
+ANALYSIS_STATUS=0
 FALLOW_CI_FINDINGS="${INPUT_FINDINGS_GATE:-true}" \
   FALLOW_CI_BASELINE="$CI_BASELINE" \
   FALLOW_CI_EMPTY_ANALYSIS="${INPUT_FAIL_ON_EMPTY_ANALYSIS:-false}" \
-  fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" > "$RESULTS_FILE" 2> "$STDERR_FILE" || {
-  if [ ! -s "$RESULTS_FILE" ]; then
-    replay_without_commands "$STDERR_FILE"
-    exit 2
-  fi
-}
+  fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" \
+  > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_STATUS=$?
+if ! publish_staged_output; then
+  echo "::error::Fallow could not write its output files to the artifacts directory."
+  exit 2
+fi
+if [ "$ANALYSIS_STATUS" != 0 ] && [ ! -s "$RESULTS_FILE" ]; then
+  replay_without_commands "$STDERR_FILE"
+  exit 2
+fi
 if ! jq -se 'length == 1 and (.[0] | .protocol_version == 1
     and (.exit_code | type == "number" and floor == . and . >= 0 and . <= 255)
     and (.error == true or (.summary.total_findings | type == "number" and floor == . and . >= 0)))' "$RESULTS_FILE" >/dev/null; then
@@ -420,19 +447,39 @@ if [ -s "$STDERR_FILE" ]; then
 fi
 
 VERDICT=$(jq -r '.verdict // ""' "$RESULTS_FILE")
-# An audit with no changed file judges nothing, so its pass verdict is no
-# evidence. A push to the default branch causes this: without a pull request
-# base, the CLI compares HEAD with the default branch, which is HEAD itself.
-if [ "$INPUT_COMMAND" = "audit" ] \
-  && [ "$(jq -r '.changed_files_count | numbers | tostring' "$RESULTS_FILE")" = "0" ]; then
-  AUDIT_BASE_REF=$(jq -r '.base_ref // "its base" | tostring' "$RESULTS_FILE")
-  AUDIT_EMPTY_HINT="The pull request base and HEAD have no file difference."
-  if [ -z "${INPUT_CHANGED_SINCE:-}" ]; then
-    AUDIT_EMPTY_HINT="This run has no pull request base. Run the audit on pull_request events, or set changed-since to the ref to compare with."
+# An event such as push, schedule or workflow_dispatch has no base commit.
+# actions/checkout makes the branch track its remote, so the base that the CLI
+# detects is HEAD itself, and the audit checks no commit.
+event_has_no_base() {
+  [ -z "${INPUT_CHANGED_SINCE:-}${FALLOW_AUDIT_BASE:-}${PR_BASE_SHA:-}${MERGE_GROUP_BASE_SHA:-}" ] || return 1
+  case "${EVENT_NAME:-}" in
+    ""|pull_request*|merge_group) return 1 ;;
+  esac
+}
+if [ "$INPUT_COMMAND" = "audit" ]; then
+  AUDIT_CHANGED=$(jq -r '.changed_files_count | numbers' "$RESULTS_FILE")
+  # base_description is null when the user selected the base.
+  AUDIT_DETECTED_BASE=$(jq -r 'if .base_description then .base_ref else "" end' "$RESULTS_FILE")
+  HEAD_SHA=$(git -C "$INPUT_ROOT" rev-parse HEAD 2>/dev/null || true)
+  if event_has_no_base && [ -n "$HEAD_SHA" ] && [ "$AUDIT_DETECTED_BASE" = "$HEAD_SHA" ]; then
+    AUDIT_CHECKED="checked nothing"
+    if [ "${AUDIT_CHANGED:-0}" != 0 ]; then
+      AUDIT_CHECKED="checked only ${AUDIT_CHANGED} uncommitted file(s) in the checkout, and no commit"
+    fi
+    echo "::warning::Fallow audit ${AUDIT_CHECKED}. The $(escape_command_data "$EVENT_NAME") event has no base commit and changed-since is not set, so the audit compared HEAD with itself. Run the audit on pull_request events, or set changed-since. For a push, you can use \${{ github.event.before }}. On the first push of a branch that value is all zeros, and the audit exits with code 2."
+    # In a shallow clone, the CLI skips the verdict gate and exits with code 2.
+    # This event cannot supply the base that the gate needs, so the skipped
+    # gate alone does not fail the step. A second skipped gate does. So does a
+    # process that crashed after it wrote the report, and a shallow tag.
+    if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] && [ "${GITHUB_REF_TYPE:-}" != tag ] && \
+       [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+      REPORT_EXIT=0
+    fi
+  elif [ "$AUDIT_CHANGED" = 0 ]; then
+    AUDIT_BASE_REF=$(jq -r '.base_ref // "its base" | tostring' "$RESULTS_FILE")
+    echo "::warning::Fallow audit compared no changed files against $(escape_command_data "$AUDIT_BASE_REF"), so its $(escape_command_data "${VERDICT:-pass}") verdict checked nothing. The base and HEAD have no file difference."
   fi
-  echo "::warning::Fallow audit compared no changed files against $(escape_command_data "$AUDIT_BASE_REF"), so its $(escape_command_data "${VERDICT:-pass}") verdict checked nothing. ${AUDIT_EMPTY_HINT}"
 fi
-
 
 {
   printf '%s\n' \

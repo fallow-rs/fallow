@@ -295,6 +295,21 @@ The fingerprint of a finding stays the same. A v4 job matches only
 `fallow-fingerprint:v4:` markers. It can post a comment once more for a
 finding that has only a v3 thread. Close old threads manually.
 
+An audit on an event without a base commit, such as `push`, `schedule` or
+`workflow_dispatch`, compares `HEAD` with itself. The Action and the template
+exit with code 0 and warn that the audit checked nothing. In a shallow clone,
+`fallow audit` itself exits with code 2, and the saved report keeps
+`exit_code: 2`. To check the commits, run the audit on pull or merge requests,
+or set `changed-since` (`FALLOW_CHANGED_SINCE`). For a push,
+`${{ github.event.before }}` or `$CI_COMMIT_BEFORE_SHA` is the previous commit.
+That value is all zeros on the first push of a branch, and the audit then exits
+with code 2. In a shallow clone, these also exit with code 2: a pull request,
+merge group or merge request without its base, a tag, and a GitLab branch that
+is not the default branch. In a full clone, `fallow audit` can detect a base.
+
+Both integrations write their output files after the analysis. The audit no
+longer counts `fallow-results.json` and `fallow-stderr.log` as changed files.
+
 ### GitHub Action
 
 Use `fallow-rs/fallow@v4` with fallow 4. The `version` input defaults to `^4`.
