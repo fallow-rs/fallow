@@ -429,6 +429,9 @@ jobs:
           root: tests/fixtures/basic-project
           format: json
           findings-gate: false
+          # The check below needs findings. With the pull request scope, the
+          # unchanged fixture has none.
+          auto-changed-since: false
 
       - name: Verify rule selection produces valid output
         env:
