@@ -714,7 +714,6 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
   const actionFilter = listedPaths(indentedBlock(changesJob, "action-current", 12));
   const actionJob = indentedBlock(workflow, "action-current", 2);
   const aggregateJob = indentedBlock(workflow, "ci-ok", 2);
-  const publishedCompatibilityWorkflow = readWorkflow(".github/workflows/test-action.yml");
 
   assert.match(actionJob, /needs: changes/);
   assert.match(actionJob, /if: needs\.changes\.outputs\.action-current == 'true'/);
@@ -744,17 +743,83 @@ test("CI runs the checked-in Action against the current Rust binary", () => {
   ]) {
     assert.ok(actionFilter.includes(path), `current-binary Action filter is missing ${path}`);
   }
+});
 
-  assert.match(publishedCompatibilityWorkflow, /uses: \.\//);
-  assert.match(publishedCompatibilityWorkflow, /FALLOW_SKIP_BINARY_VERIFY: "1"/);
+test("Action smoke tests select the candidate only for v4 before cutover or the v4 branch", (t) => {
+  const workflow = readWorkflow(".github/workflows/test-action.yml");
+  const job = indentedBlock(workflow, "test-action-scripts", 2);
+  const script = stepScript(job, "Select the CLI");
+  const cwd = mkdtempSync(join(tmpdir(), "action-candidate-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, "action/scripts"), { recursive: true });
+  for (const file of ["action/scripts/install.sh", "action/scripts/workflow-command.sh"]) {
+    copyFileSync(file, join(cwd, file));
+  }
+  const output = join(cwd, "output");
+  for (const [head, version, request, expected] of [
+    ["fix/example", "3.59.1", "", true],
+    ["", "3.59.1", "4.*", true],
+    ["fix/example", "3.59.1", "^4", true],
+    ["fix/example", "3.59.1", "^3", false],
+    ["fix/example", "4.0.0", "", false],
+    ["fix/example", "4.1.0", "^4", false],
+    ["v4", "4.0.0", "^4", true],
+  ]) {
+    writeFileSync(join(cwd, "Cargo.toml"), `[workspace.package]\nversion = "${version}"\n`);
+    writeFileSync(
+      join(cwd, "action.yml"),
+      request ? `inputs:\n  version:\n    default: '${request}'\n` : readWorkflow("action.yml"),
+    );
+    writeFileSync(output, "");
+    const result = runProcess("bash", ["-e", "-c", script], {
+      cwd,
+      env: { ...process.env, GITHUB_HEAD_REF: head, GITHUB_OUTPUT: output },
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(output, "utf8").trim(),
+      `use-candidate=${expected}`,
+      `${head} ${version} ${request}`,
+    );
+  }
+});
+
+test("Action smoke jobs use npm unless the producer selects the candidate", () => {
+  const workflow = readWorkflow(".github/workflows/test-action.yml");
+  const { "test-action-scripts": producer, ...consumers } = workflowJobs(workflow);
+  assert.match(producer, /id: candidate-mode\n/u);
   assert.match(
-    publishedCompatibilityWorkflow,
-    /if: github\.head_ref == 'v4'\n\s+run: cargo build --bin fallow/,
+    producer,
+    /use-candidate: \$\{\{ steps\.candidate-mode\.outputs\.use-candidate \}\}/u,
+  );
+  const steps = workflowSteps(producer);
+  for (const token of ["setup-rust", "cargo build --bin fallow", "actions/upload-artifact@"]) {
+    const step = steps.find((text) => text.includes(token));
+    assert.ok(step, token);
+    assert.match(step, /^ +if: steps\.candidate-mode\.outputs\.use-candidate == 'true'$/mu);
+  }
+  assert.match(producer, /name: fallow-cli\n +path: target\/debug\/fallow/u);
+  assert.match(
+    workflow,
+    /&download-cli\n +uses: actions\/download-artifact@.*\n +if: needs\.test-action-scripts\.outputs\.use-candidate == 'true'\n +with:\n +name: fallow-cli/u,
   );
   assert.match(
-    publishedCompatibilityWorkflow,
-    /if: github\.head_ref == 'v4'\n\s+run: \|[^]*?FALLOW_INSTALL_DRY_RUN=true/,
+    workflow,
+    /&use-cli\n +name: .*\n +if: needs\.test-action-scripts\.outputs\.use-candidate == 'true'\n +run: \|\n[^]*?FALLOW_INSTALL_DRY_RUN=true/u,
   );
+  assert.doesNotMatch(workflow, /^ +FALLOW_INSTALL_DRY_RUN:/mu);
+  assert.equal(workflow.match(/FALLOW_INSTALL_DRY_RUN=/gu)?.length, 1);
+  assert.ok(Object.keys(consumers).length > 0);
+  assert.doesNotMatch(workflow, /^    if: .*use-candidate/mu);
+  for (const [name, job] of Object.entries(consumers)) {
+    assert.match(job, /needs: test-action-scripts/u, name);
+    assert.match(job, /- [*&]download-cli[^]*?- [*&]use-cli[^]*?uses: \.\/$/mu, name);
+    assert.match(job, /FALLOW_SKIP_BINARY_VERIFY: "1"/u, name);
+    assert.doesNotMatch(job, /^ +version:/mu, name);
+    const action = workflowSteps(job).find((step) => step.includes("uses: ./\n"));
+    assert.doesNotMatch(action, /^ +if:/mu, name);
+  }
 });
 
 test("Action PR comment smoke verifies the author that the broker outcome implies", () => {
@@ -2165,6 +2230,7 @@ test("publication runs the Action on Linux with binary verification on", () => {
   // The job exists to run the verifier. A skip, or a pinned CLI version,
   // makes it pass on a release that is broken for users.
   assert.doesNotMatch(job, /FALLOW_SKIP_BINARY_VERIFY/u);
+  assert.doesNotMatch(workflow, /FALLOW_INSTALL_DRY_RUN|use-candidate|fallow-cli/u);
   assert.doesNotMatch(job, /^\s+version:/mu);
   const runBlocks = job
     .split(/^\s+run: \|?$/mu)
