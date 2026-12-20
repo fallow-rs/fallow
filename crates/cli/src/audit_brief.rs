@@ -143,14 +143,13 @@ fn print_brief_json(
 ) -> ExitCode {
     match build_brief_json(result, diff_index) {
         Ok(output) => {
-            let Ok(output) = fallow_output::serialize_review_brief_json_output(
+            let type_aware = result.type_aware_meta();
+            let report = fallow_output::serialize_review_brief_json_output(
                 output,
-                result.type_aware_meta(),
+                type_aware,
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-            ) else {
-                return ExitCode::SUCCESS;
-            };
-            crate::report::emit_report_json(&output, "audit-brief", json_style)
+            );
+            crate::audit::emit_advisory_json(report, "audit-brief", json_style, type_aware)
         }
         Err(_) => ExitCode::SUCCESS,
     }
@@ -1257,7 +1256,8 @@ pub fn print_brief_result(
 
 /// Render the SEPARABLE decision-surface envelope (the `decision_surface` MCP
 /// tool's output + `fallow audit --decisions`). Emits ONLY the ranked, capped
-/// decisions with structured `actions[]`, never the full brief. Always exit 0.
+/// decisions with structured `actions[]`, never the full brief. Only an unmet
+/// `--type-aware-require` fails it.
 ///
 /// JSON renders the typed decision-surface envelope (`kind:
 /// "decision-surface"`); human / compact / markdown render the apex header.
@@ -1270,21 +1270,21 @@ pub fn print_decision_surface_result(
     match result.output {
         OutputFormat::Json => {
             let output = fallow_output::build_decision_surface_output(&surface);
-            if let Ok(value) = fallow_output::serialize_decision_surface_json_output(
+            let type_aware = result.type_aware_meta();
+            let report = fallow_output::serialize_decision_surface_json_output(
                 output,
-                result.type_aware_meta(),
+                type_aware,
                 crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-            ) {
-                let _ = crate::report::emit_report_json(&value, "decision-surface", json_style);
-            }
+            );
+            crate::audit::emit_advisory_json(report, "decision-surface", json_style, type_aware)
         }
         _ => {
             if !quiet {
                 print_decision_surface_human(&surface);
             }
+            ExitCode::SUCCESS
         }
     }
-    ExitCode::SUCCESS
 }
 
 /// Render the agent-contract WALKTHROUGH GUIDE: the digest (brief +
@@ -1292,7 +1292,7 @@ pub fn print_decision_surface_result(
 /// and the deterministic graph-snapshot pin. JSON renders the typed guide
 /// envelope (`kind: "review-walkthrough-guide"`). Every format emits the guide
 /// as JSON: the guide is an agent-facing contract, not a human walkthrough.
-/// Always exit 0.
+/// Only an unmet `--type-aware-require` fails it.
 pub fn print_walkthrough_guide_result(
     result: &AuditResult,
     json_style: crate::json_style::JsonStyle,
@@ -1306,21 +1306,19 @@ fn print_walkthrough_guide(
     type_aware: Option<&fallow_types::envelope::TypeAwareMeta>,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if let Ok(value) = fallow_output::serialize_walkthrough_guide_json_output(
+    let report = fallow_output::serialize_walkthrough_guide_json_output(
         guide,
         type_aware,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    ) {
-        let _ = crate::report::emit_report_json(&value, "review-walkthrough-guide", json_style);
-    }
-    ExitCode::SUCCESS
+    );
+    crate::audit::emit_advisory_json(report, "review-walkthrough-guide", json_style, type_aware)
 }
 
 /// Ingest the agent's judgment JSON from `path` and POST-VALIDATE it against
 /// the live graph: reject unanchored signal_ids (anti-hallucination), refuse the
 /// whole payload when the echoed graph-snapshot hash is stale (the tree moved).
 /// JSON renders the typed walkthrough-validation envelope (`kind:
-/// "review-walkthrough-validation"`). Always exit 0 (advisory).
+/// "review-walkthrough-validation"`). Only an unmet `--type-aware-require` fails it.
 ///
 /// A path that cannot be read yields an empty agent payload (default `""` hash),
 /// which never matches the current hash, so it is refused as stale, the safe
@@ -1350,15 +1348,14 @@ pub fn print_walkthrough_file_result(
         &change_anchor_ids,
         &current_hash,
     );
-    if let Ok(value) = fallow_output::serialize_walkthrough_validation_json_output(
+    let type_aware = result.type_aware_meta();
+    let report = fallow_output::serialize_walkthrough_validation_json_output(
         validation,
-        result.type_aware_meta(),
+        type_aware,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    ) {
-        let _ =
-            crate::report::emit_report_json(&value, "review-walkthrough-validation", json_style);
-    }
-    ExitCode::SUCCESS
+    );
+    let kind = "review-walkthrough-validation";
+    crate::audit::emit_advisory_json(report, kind, json_style, type_aware)
 }
 
 /// Render the EXISTING walkthrough guide as a HUMAN terminal tour (or markdown

@@ -23,6 +23,7 @@ pub use crate::base_worktree_registration::*;
 use crate::base_worktree_registration::{
     register_no_checkout_worktree, remove_registered_worktree,
 };
+pub use crate::resolved_audit_base::ResolvedAuditBase;
 
 const CONTEXT_SYMLINK_STATE: &str = "symlink";
 const CONTEXT_SPECIAL_FILE_STATE: &str = "not_regular_file";
@@ -48,19 +49,6 @@ const UNIX_CONTEXT_OPEN_FLAGS: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
 const WINDOWS_FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 #[cfg(windows)]
 const WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-
-/// Resolved base ref for changed-code audit.
-#[derive(Debug, Clone)]
-pub struct ResolvedAuditBase {
-    /// Git ref or SHA used for comparison.
-    pub git_ref: String,
-    /// Human-readable source of the resolved ref.
-    pub description: Option<String>,
-    /// Commits of the remote default branch that the change merged after
-    /// `git_ref`. A finding that one of them has is inherited, not
-    /// introduced. Only an auto-detected base has them.
-    pub inherited_refs: Vec<String>,
-}
 
 /// Temporary detached snapshot for comparing audit results against a base ref.
 /// [`Self::create`] deregisters it from Git, and `Drop` removes the directory.
@@ -876,12 +864,14 @@ fn detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
                 git_ref: sha,
                 description: Some(format!("merge-base with {upstream}")),
                 inherited_refs: Vec::new(),
+                detected: true,
             });
         }
         return Some(ResolvedAuditBase {
             description: Some(format!("{upstream} (tip)")),
             git_ref: upstream,
             inherited_refs: Vec::new(),
+            detected: true,
         });
     }
 
@@ -891,12 +881,14 @@ fn detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
                 git_ref: sha,
                 description: Some(format!("merge-base with {remote_ref}")),
                 inherited_refs: Vec::new(),
+                detected: true,
             });
         }
         return Some(ResolvedAuditBase {
             description: Some(format!("{remote_ref} (tip)")),
             git_ref: remote_ref,
             inherited_refs: Vec::new(),
+            detected: true,
         });
     }
 
@@ -906,6 +898,7 @@ fn detect_audit_base_ref(root: &Path) -> Option<ResolvedAuditBase> {
                 git_ref: candidate.to_string(),
                 description: Some(format!("local {candidate}")),
                 inherited_refs: Vec::new(),
+                detected: true,
             });
         }
     }

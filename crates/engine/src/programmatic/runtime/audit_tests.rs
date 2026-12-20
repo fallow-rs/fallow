@@ -513,10 +513,12 @@ fn empty_audit_output_uses_resolved_root_for_head_sha() {
             git_ref: "HEAD".to_string(),
             description: None,
             inherited_refs: Vec::new(),
+            detected: false,
         },
         project.path(),
         0,
         std::time::Duration::ZERO,
+        StaleBaselineGate::NotNeeded,
     );
 
     assert!(output.head_sha.is_some());

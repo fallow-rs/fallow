@@ -55,6 +55,7 @@ pub(super) fn print_combined_report(
         opts.output,
     )?;
     print_section_ignore_list_notes(opts, check_result, duplication_result, health_result);
+    record_unjudged_baselines(opts, check_result, duplication_result, health_result);
     crate::json_file::write(|style| {
         let sections = CombinedSections {
             check: check_result,
@@ -89,6 +90,26 @@ pub(super) fn print_combined_report(
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
         },
     ))
+}
+
+/// Record each baseline that `--fail-on-stale-baseline` cannot judge in this
+/// run, before the first report renders.
+fn record_unjudged_baselines(
+    opts: &CombinedOptions<'_>,
+    check_result: Option<&CheckResult>,
+    duplication_result: Option<&DuplicationResult>,
+    health_result: Option<&HealthResult>,
+) {
+    let enabled = opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE);
+    for loaded in [
+        check_result.and_then(|result| result.baseline_staleness.as_ref()),
+        duplication_result.and_then(|result| result.baseline_staleness.as_ref()),
+    ] {
+        crate::baseline_gate::record_unjudged(loaded, enabled);
+    }
+    if let Some(result) = health_result.filter(|_| opts.health_baseline.is_some()) {
+        crate::baseline_gate::record_unjudged_health(result, enabled);
+    }
 }
 
 /// Print the notes that only the duplication or health section states, for

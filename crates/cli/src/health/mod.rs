@@ -656,6 +656,15 @@ pub struct HealthPrintOptions<'a> {
 }
 
 pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_>) -> ExitCode {
+    if options.baseline_path.is_some() {
+        crate::baseline_gate::record_unjudged_health(
+            result,
+            options
+                .gates
+                .flags
+                .contains(HealthGateFlags::FAIL_ON_STALE_BASELINE),
+        );
+    }
     let mut ctx = health_report_context(result, options);
     report::write_json_file(&mut ctx, |ctx| {
         report::print_health_report(

@@ -39,7 +39,7 @@ pub fn serialize_combined_programmatic_json(
 ) -> ProgrammaticResult<serde_json::Value> {
     let CombinedProgrammaticOutput {
         gate_outcomes: gates,
-        exit_code: _,
+        exit_code,
         dead_code,
         duplication,
         health,
@@ -115,14 +115,13 @@ pub fn serialize_combined_programmatic_json(
             .with_context("combined")
     })
     .map(fallow_output::wire::into_report)
-    .map(with_regression_status)
+    .map(|report| with_exit_code(report, exit_code))
 }
 
-/// A scoped regression comparison is incomplete even if every other gate passes.
-pub(super) fn with_regression_status(mut report: serde_json::Value) -> serde_json::Value {
-    if report["gate_outcomes"]["regression"]["status"] == "skipped" {
-        report["exit_code"] = 2.into();
-    }
+/// Write the exit code of the typed run into its report. The gate entries
+/// alone do not show a required comparison that could not run.
+fn with_exit_code(mut report: serde_json::Value, exit_code: u8) -> serde_json::Value {
+    report["exit_code"] = exit_code.into();
     report
 }
 
@@ -169,6 +168,7 @@ pub fn serialize_decision_surface_programmatic_json(
 ) -> ProgrammaticResult<serde_json::Value> {
     let DecisionSurfaceProgrammaticOutput {
         surface,
+        exit_code,
         elapsed: _,
         telemetry_analysis_run_id,
     } = output;
@@ -180,7 +180,7 @@ pub fn serialize_decision_surface_programmatic_json(
                 .with_code("FALLOW_SERIALIZE_DECISION_SURFACE")
                 .with_context("decision-surface")
         })
-        .map(fallow_output::wire::into_report)
+        .map(|report| with_exit_code(fallow_output::wire::into_report(report), exit_code))
 }
 
 /// Serialize typed audit output into the stable JSON compatibility contract.
@@ -197,6 +197,7 @@ pub fn serialize_audit_programmatic_json(
         complexity,
     } = audit_sections(&output)?;
     let gates = output.gate_outcomes;
+    let exit_code = output.exit_code;
     fallow_output::audit_output::audit_render_model(
         fallow_output::audit_output::AuditJsonOutputInput {
             gate_outcomes: gates,
@@ -258,6 +259,7 @@ pub fn serialize_audit_programmatic_json(
             .with_context("audit")
     })
     .map(fallow_output::wire::into_report)
+    .map(|report| with_exit_code(report, exit_code))
 }
 
 /// Serialize the audit envelope's dead-code sub-result.
@@ -404,7 +406,7 @@ pub fn serialize_dead_code_programmatic_json(
 ) -> ProgrammaticResult<serde_json::Value> {
     let DeadCodeProgrammaticOutput {
         grouping,
-        exit_code: _,
+        exit_code,
         output,
         root,
         config_fixable: _,
@@ -417,7 +419,8 @@ pub fn serialize_dead_code_programmatic_json(
             fallow_output::CheckEnvelope::DeadCode,
             &grouping,
             telemetry_analysis_run_id.as_deref(),
-        );
+        )
+        .map(|report| with_exit_code(report, exit_code));
     }
     serialize_check_programmatic_output(
         output,
@@ -427,6 +430,7 @@ pub fn serialize_dead_code_programmatic_json(
         "FALLOW_SERIALIZE_DEAD_CODE_REPORT",
     )
     .map(fallow_output::wire::into_report)
+    .map(|report| with_exit_code(report, exit_code))
 }
 
 /// Serialize typed circular-dependency output into the JSON compatibility contract.
@@ -463,7 +467,7 @@ pub fn serialize_architecture_programmatic_json(
 ) -> ProgrammaticResult<serde_json::Value> {
     let ArchitectureProgrammaticOutput {
         grouping,
-        exit_code: _,
+        exit_code,
         output,
         root,
         telemetry_analysis_run_id,
@@ -475,7 +479,8 @@ pub fn serialize_architecture_programmatic_json(
             fallow_output::CheckEnvelope::Architecture,
             &grouping,
             telemetry_analysis_run_id.as_deref(),
-        );
+        )
+        .map(|report| with_exit_code(report, exit_code));
     }
     let mut json = serialize_architecture_json_output(output, telemetry_analysis_run_id.as_deref())
         .map_err(|err| {
@@ -485,7 +490,10 @@ pub fn serialize_architecture_programmatic_json(
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    Ok(fallow_output::wire::into_report(json))
+    Ok(with_exit_code(
+        fallow_output::wire::into_report(json),
+        exit_code,
+    ))
 }
 
 /// Serialize typed boundary-family output into the JSON compatibility contract.
@@ -526,7 +534,7 @@ fn serialize_check_programmatic_output(
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    Ok(with_regression_status(json))
+    Ok(json)
 }
 
 /// Serialize typed duplication output into the JSON compatibility contract.
@@ -538,7 +546,7 @@ pub fn serialize_duplication_programmatic_json(
     output: DuplicationProgrammaticOutput<EngineCloneMetadata>,
 ) -> ProgrammaticResult<serde_json::Value> {
     let DuplicationProgrammaticOutput {
-        exit_code: _,
+        exit_code,
         default_ignore_skips: _,
         output,
         root,
@@ -554,7 +562,10 @@ pub fn serialize_duplication_programmatic_json(
         })?;
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
-    Ok(fallow_output::wire::into_report(json))
+    Ok(with_exit_code(
+        fallow_output::wire::into_report(json),
+        exit_code,
+    ))
 }
 
 /// Serialize typed feature-flag output into the JSON compatibility contract.
@@ -702,7 +713,7 @@ pub fn serialize_health_programmatic_json(
     let HealthProgrammaticOutput {
         type_aware,
         gate_outcomes,
-        exit_code: _,
+        exit_code,
         report,
         grouping,
         root,
@@ -742,6 +753,7 @@ pub fn serialize_health_programmatic_json(
             .with_context("health")
     })
     .map(fallow_output::wire::into_report)
+    .map(|report| with_exit_code(report, exit_code))
 }
 
 pub(super) fn group_by_mode_from_label(label: &str) -> Option<GroupByMode> {
@@ -785,6 +797,7 @@ pub(super) fn render_brief(
     output: AuditProgrammaticOutput<EngineCloneMetadata>,
     brief: fallow_output::StandardReviewBriefOutput,
 ) -> ProgrammaticResult<serde_json::Value> {
+    let exit_code = super::runtime::brief_exit_code(&output);
     let sections = audit_sections(&output)?;
     let header = fallow_output::audit_output::AuditJsonHeaderInput {
         schema_version: SchemaVersion(AUDIT_SCHEMA_VERSION),
@@ -808,7 +821,10 @@ pub(super) fn render_brief(
         .and_then(|meta| meta.type_aware.as_ref());
     document = fallow_output::serialize_review_brief_json_output(document, type_aware, None)
         .map_err(err)?;
-    Ok(fallow_output::wire::into_report(document))
+    Ok(with_exit_code(
+        fallow_output::wire::into_report(document),
+        exit_code,
+    ))
 }
 
 #[cfg(test)]

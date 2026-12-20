@@ -146,6 +146,8 @@ mod base_worktree_registration;
 #[path = "git_env.rs"]
 mod git_process;
 mod git_snapshot;
+#[cfg(feature = "analysis")]
+mod resolved_audit_base;
 /// Git commands with repository hooks disabled, also available without analysis.
 pub mod git_env {
     pub use super::git_process::git_command;

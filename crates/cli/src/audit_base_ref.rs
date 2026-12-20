@@ -1,13 +1,10 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use fallow_engine::programmatic::audit_base::{
-    AuditBaseError, AuditBaseOrigin, audit_base_override,
-};
+use fallow_engine::programmatic::audit_base::{AuditBaseError, AuditBaseOrigin};
 
 use rustc_hash::FxHashSet;
 
-use crate::base_worktree::git_rev_parse;
 use crate::error::emit_input_error;
 
 use super::AuditOptions;
@@ -56,27 +53,6 @@ pub(super) fn audit_changed_files(
             opts.output,
         )
     })
-}
-
-/// Whether an audit with no changed file compared HEAD with itself because a
-/// shallow clone gave it no base. True when the base was auto-detected (no
-/// `--base` and no `FALLOW_AUDIT_BASE`), the repository is a shallow clone,
-/// and `base_ref` names the HEAD commit. A CI checkout with `fetch-depth: 1`
-/// has this shape: the only commit that the clone has is HEAD, so every
-/// detected base is HEAD.
-pub fn shallow_clone_base_is_head(
-    root: &std::path::Path,
-    explicit: Option<&str>,
-    base_ref: &str,
-) -> bool {
-    if explicit.is_some() || audit_base_override().is_some() {
-        return false;
-    }
-    if git_rev_parse(root, "--is-shallow-repository").as_deref() != Some("true") {
-        return false;
-    }
-    let base_commit = git_rev_parse(root, &format!("{base_ref}^{{commit}}"));
-    base_commit.is_some() && base_commit == git_rev_parse(root, "HEAD")
 }
 
 pub fn format_explicit_null_oid_error(value: &str, reason: &str) -> String {

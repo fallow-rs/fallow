@@ -128,15 +128,20 @@ fn audit_in_context(
     // changeset, so a key that names a missing file fails an empty changeset
     // too.
     load_audit_baselines(resolved, &run, options)?;
-
-    if changed_files.is_empty() {
-        return Ok(empty_audit_output(
+    let stale_gate = StaleBaselineGate::of_audit(options, resolved, &run);
+    let empty_output = |base| {
+        empty_audit_output(
             options,
-            resolved_base,
+            base,
             resolved.root(),
             changed_files_count,
             start.elapsed(),
-        ));
+            stale_gate,
+        )
+    };
+
+    if changed_files.is_empty() {
+        return Ok(empty_output(resolved_base));
     }
 
     if !type_aware_config::resolves_refinement(analysis) {
@@ -164,22 +169,13 @@ fn audit_in_context(
         changed_files,
         include_base_sha: false,
         retain_modules: false,
-        compare_line_counts: config.health.file_lines_check_enabled()
-            || resolved
-                .baseline(crate::baseline::BaselineKind::Health)
-                .is_some(),
+        compare_line_counts: compares_line_counts(config, resolved),
     })?;
     let Some(AuditRun {
         analyses, outcome, ..
     }) = audit.comparison
     else {
-        return Ok(empty_audit_output(
-            options,
-            resolved_base,
-            resolved.root(),
-            changed_files_count,
-            start.elapsed(),
-        ));
+        return Ok(empty_output(resolved_base));
     };
 
     let mut head = analyses.subanalyses;
@@ -217,16 +213,104 @@ fn audit_in_context(
         next_steps,
         telemetry_analysis_run_id: None,
     };
-    Ok(finish_audit(options, output))
+    Ok(finish_audit(
+        options,
+        output,
+        stale_gate,
+        AuditBase::Compared,
+    ))
+}
+
+/// The base needs its line counts for the file-size check and for a health
+/// baseline.
+fn compares_line_counts(config: &ResolvedConfig, resolved: &ProgrammaticAnalysisContext) -> bool {
+    config.health.file_lines_check_enabled()
+        || resolved
+            .baseline(crate::baseline::BaselineKind::Health)
+            .is_some()
+}
+
+/// Whether `--fail-on-stale-baseline` can decide in an audit. An audit reads
+/// only the changed files, so it cannot judge a whole-project baseline.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StaleBaselineGate {
+    /// The gate is off, or no analysis of the audit reads a baseline.
+    NotNeeded,
+    /// The gate is on and the audit loaded a baseline.
+    CannotJudge,
+}
+
+impl StaleBaselineGate {
+    fn of_audit(
+        options: &AuditOptions,
+        resolved: &ProgrammaticAnalysisContext,
+        run: &ResolvedRun,
+    ) -> Self {
+        use crate::baseline::BaselineKind;
+        let reads_baseline = [
+            (PlannedAnalysis::DeadCode, BaselineKind::DeadCode),
+            (PlannedAnalysis::Health, BaselineKind::Health),
+            (PlannedAnalysis::Duplication, BaselineKind::Duplication),
+        ]
+        .into_iter()
+        .any(|(analysis, kind)| {
+            matches!(run.analysis(analysis), AnalysisSlot::Runs(_))
+                && resolved.baseline(kind).is_some()
+        });
+        if options.analysis.gates.fail_on_stale_baseline && reads_baseline {
+            Self::CannotJudge
+        } else {
+            Self::NotNeeded
+        }
+    }
+}
+
+/// The base side of an audit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AuditBase {
+    /// The audit has a base, also when no file changed.
+    Compared,
+    /// A shallow clone gave no base, so the audit judged nothing.
+    Missing,
 }
 
 fn finish_audit(
     options: &AuditOptions,
     mut output: AuditProgrammaticOutput<EngineCloneMetadata>,
+    stale_gate: StaleBaselineGate,
+    base: AuditBase,
 ) -> AuditProgrammaticOutput<EngineCloneMetadata> {
-    output.gate_outcomes = super::gates::aggregate::audit_gates(&options.analysis.gates, &output);
-    output.exit_code = super::gates::exit_code(output.gate_outcomes.as_ref());
+    output.gate_outcomes =
+        super::gates::aggregate::audit_gates(&options.analysis.gates, &output, base);
+    output.exit_code = if stale_gate == StaleBaselineGate::CannotJudge || base == AuditBase::Missing
+    {
+        fallow_output::exit_code::EXIT_INVALID_INPUT
+    } else {
+        super::gates::exit_code(output.gate_outcomes.as_ref())
+    };
     output
+}
+
+fn gate(
+    output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+    name: fallow_output::GateName,
+) -> Option<&fallow_output::GateOutcome> {
+    output.gate_outcomes.as_ref()?.get(&name)
+}
+
+/// The exit code of the advisory brief. A failed audit verdict does not fail
+/// it. An incomplete required comparison or type-aware analysis does.
+pub(in crate::programmatic) fn brief_exit_code(
+    output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+) -> u8 {
+    use fallow_output::{GateName, exit_code::EXIT_INVALID_INPUT};
+    if output.exit_code == EXIT_INVALID_INPUT {
+        return EXIT_INVALID_INPUT;
+    }
+    if gate(output, GateName::TypeAwareRequire).is_some_and(fallow_output::GateOutcome::fails_run) {
+        return GateName::TypeAwareRequire.failure_code();
+    }
+    fallow_output::exit_code::EXIT_OK
 }
 
 /// The typed runners of the programmatic audit.
@@ -600,7 +684,13 @@ fn empty_audit_output(
     root: &Path,
     changed_files_count: usize,
     elapsed: std::time::Duration,
+    stale_gate: StaleBaselineGate,
 ) -> AuditProgrammaticOutput<EngineCloneMetadata> {
+    let side = if base.is_head_of_shallow_clone(root) {
+        AuditBase::Missing
+    } else {
+        AuditBase::Compared
+    };
     let output = AuditProgrammaticOutput {
         gate_outcomes: None,
         exit_code: 0,
@@ -638,7 +728,7 @@ fn empty_audit_output(
         next_steps: Vec::new(),
         telemetry_analysis_run_id: None,
     };
-    finish_audit(options, output)
+    finish_audit(options, output, stale_gate, side)
 }
 
 struct AuditSubanalyses {

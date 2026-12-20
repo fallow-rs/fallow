@@ -49,6 +49,7 @@ pub mod suppressions;
 mod trace;
 mod type_aware_config;
 
+pub(in crate::programmatic) use audit::brief_exit_code;
 pub use audit::run_audit;
 pub use audit::{
     AuditComparisonRun, AuditFiles, AuditHost, AuditPass, AuditRequest, PreparedAudit,

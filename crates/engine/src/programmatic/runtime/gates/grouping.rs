@@ -306,7 +306,7 @@ pub(crate) fn serialize_grouped(
     grouping: &fallow_output::runtime_output::CheckGrouping,
     telemetry_analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, ProgrammaticError> {
-    let report = fallow_output::json_output::serialize_grouped_check_json(
+    fallow_output::json_output::serialize_grouped_check_json(
         fallow_output::json_output::GroupedCheckJsonOutputInput {
             envelope,
             package_baselines: output.package_baselines,
@@ -326,10 +326,7 @@ pub(crate) fn serialize_grouped(
             telemetry_analysis_run_id,
         },
     )
-    .map_err(|error| ProgrammaticError::new(error.to_string(), 2).with_context("group_by"))?;
-    Ok(crate::programmatic::runtime_json::with_regression_status(
-        report,
-    ))
+    .map_err(|error| ProgrammaticError::new(error.to_string(), 2).with_context("group_by"))
 }
 
 #[cfg(test)]

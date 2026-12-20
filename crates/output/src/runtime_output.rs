@@ -611,6 +611,8 @@ pub struct AuditProgrammaticKeySnapshot {
 pub struct DecisionSurfaceProgrammaticOutput {
     /// Typed decision surface produced by the run.
     pub surface: crate::DecisionSurface,
+    /// Exit code of the run: 2 when a shallow clone gave no base.
+    pub exit_code: u8,
     /// Analysis wall time, emitted as `elapsed_ms` when serialized.
     pub elapsed: std::time::Duration,
     /// Analysis run id stamped into telemetry metadata when present.

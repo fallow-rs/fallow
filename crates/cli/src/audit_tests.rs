@@ -4411,7 +4411,7 @@ fn audit_envelope_states_a_failed_type_aware_completeness_gate() {
         .expect("audit runs the dead-code pass")
         .type_aware_meta = Some(meta);
     assert!(
-        audit_type_aware_completeness_failed(&result),
+        type_aware_meta_completeness_failed(result.type_aware_meta()),
         "the fixture must fail the completeness gate"
     );
 

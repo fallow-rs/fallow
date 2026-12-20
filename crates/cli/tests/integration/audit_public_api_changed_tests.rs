@@ -901,7 +901,10 @@ fn decision_surface_fails_the_type_aware_require_gate_like_the_brief() {
         run_fallow_raw_with_type_aware_sidecar(&args)
     };
 
-    let brief = run(&["audit", "--brief"]);
+    let reports = TempDir::new().expect("temp dir should be created");
+    let saved = reports.path().join("saved.json");
+    let saved_arg = saved.to_str().expect("path should be utf-8");
+    let brief = run(&["audit", "--brief", "--json-file", saved_arg]);
     let surface = run(&["audit", "--decisions"]);
 
     assert_eq!(
@@ -913,5 +916,15 @@ fn decision_surface_fails_the_type_aware_require_gate_like_the_brief() {
         surface.code, brief.code,
         "decision-surface fails the same gate: {}\n{}",
         surface.stdout, surface.stderr
+    );
+    parse_json(&surface);
+
+    let printed = parse_json(&brief);
+    assert_eq!(printed["kind"], "audit-brief");
+    assert_eq!(printed["exit_code"], 1);
+    assert_eq!(
+        fs::read_to_string(&saved).expect("the brief is saved"),
+        brief.stdout,
+        "the file holds the complete brief"
     );
 }

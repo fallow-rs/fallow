@@ -161,7 +161,11 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
     {
         return code;
     }
-    let passed = result.summary.passed;
+    let code = if result.summary.passed || crate::gates::report_only() {
+        crate::exit_codes::EXIT_OK
+    } else {
+        crate::exit_codes::EXIT_GATE_FAILED
+    };
     if matches!(output, OutputFormat::Json) {
         let emitted = serialize_mutation_verify_tests_json_output(result)
             .map_err(|error| {
@@ -170,7 +174,10 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
                     INPUT_EXIT_CODE,
                 )
             })
-            .and_then(|value| emit_json(&value, style));
+            .and_then(|mut value| {
+                value["exit_code"] = code.into();
+                emit_json(&value, style)
+            });
         if let Err(error) = emitted {
             return crate::error::emit_programmatic_error(&error, output, style);
         }
@@ -184,9 +191,5 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
     {
         return code;
     }
-    if passed || crate::gates::report_only() {
-        ExitCode::SUCCESS
-    } else {
-        crate::exit_codes::exit_gate_failed()
-    }
+    ExitCode::from(code)
 }

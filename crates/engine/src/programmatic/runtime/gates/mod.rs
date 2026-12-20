@@ -912,15 +912,24 @@ pub(super) fn apply_regression(
 pub const SCOPED_REGRESSION: &str = "--changed-since or --workspace is active; regression check skipped \
                       (counts not comparable to full-project baseline)";
 
+/// Whether the run cannot judge the loaded baseline. An armed stale-baseline
+/// gate then fails the run with exit code 2, because the required comparison
+/// did not happen. A file of another command is judged at any scope.
+#[must_use]
+pub const fn baseline_unjudged(
+    baseline: &fallow_output::BaselineStaleness,
+    less_complete: bool,
+) -> bool {
+    !baseline.unrecognised_format
+        && (less_complete || (baseline.change_scoped && baseline.baseline_entries > 0))
+}
+
 pub(super) fn status_with_baseline(
     gates: Option<&GateOutcomes>,
     baseline: Option<&fallow_output::BaselineStaleness>,
     enforce: bool,
 ) -> u8 {
-    if enforce
-        && baseline
-            .is_some_and(|b| b.change_scoped && b.baseline_entries > 0 && !b.unrecognised_format)
-    {
+    if enforce && baseline.is_some_and(|baseline| baseline_unjudged(baseline, false)) {
         return 2;
     }
     exit_code(gates)

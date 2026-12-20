@@ -1629,9 +1629,33 @@ The migration keeps `coverage-gaps` in saved suppression keys and changes
 `server-leaks`, and `weakened-tests` to `weakened-test`. A target contributes
 to the hash in `finding_id`. Read the new ID from a fresh report.
 
-Each JSON report has an integer `exit_code`. Dead-code and architecture
-findings use `error` and `warn` for severity. Per-file rules take precedence
-over project defaults. Health and security retain their own priority levels.
+The JSON report of an analysis run has an integer `exit_code`. It is equal to
+the exit code of that run, on stdout and in the file of `--json-file`. This
+applies to bare `fallow`, `dead-code`, `architecture`, `duplication`, `health`,
+`security`, `flags` and `audit`. It also applies to `config cache clear`,
+`setup agent install`, `setup agent uninstall`, `coverage setup --cloud --wait`
+and `mutation verify-tests`.
+
+These reports have a different meaning of `exit_code`:
+
+- `fallow report --from` keeps the `exit_code` of the saved run. The process
+  exits 0 when the render succeeds.
+- A `review-github` or `review-gitlab` envelope always has 0, because a render
+  of a saved report gives the same envelope.
+- `audit --brief`, `audit --decisions` and the walkthrough are advisory. A
+  `fail` verdict does not change their `exit_code` or the process exit code.
+  An incomplete required comparison gives 2, and an unmet
+  `--type-aware-require` gives 1.
+
+If Fallow cannot write a report file, the process exits 2 after the analysis.
+Findings and completeness answer different questions. Thus `exit_code` can be
+2 when the audit `verdict` is `pass` or a gate has a different status. A CI
+job must use the `exit_code` at the root of the report.
+
+Dead-code and
+architecture findings use `error` and `warn` for severity. Per-file rules take
+precedence over project defaults. Health and security retain their own priority
+levels.
 
 Replace `fallow fix --yes` in scripts. Both `--yes` and its alias `--force`
 require `--plan`, even when a tool supplies a pseudo-terminal. Without a

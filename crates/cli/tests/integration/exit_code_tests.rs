@@ -2151,3 +2151,146 @@ fn optional_commands_explain_how_to_rebuild_before_any_io() {
         );
     }
 }
+
+/// A Git project with a dead-code baseline that holds one unused export and
+/// one unused file.
+fn write_project_with_dead_code_baseline() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dir.path();
+    crate::common::git(root, &["init", "-b", "main"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for (file, source) in [
+        (
+            "package.json",
+            r#"{"name":"stand-down","main":"src/index.ts"}"#,
+        ),
+        (
+            "src/index.ts",
+            "import { a } from \"./a\";\nconsole.log(a);\n",
+        ),
+        (
+            "src/a.ts",
+            "export const a = 1;\nexport const unused = 2;\n",
+        ),
+        ("src/dead.ts", "export const x = 1;\n"),
+    ] {
+        std::fs::write(root.join(file), source).unwrap();
+    }
+    crate::common::commit_all(root, "initial");
+    let saved = crate::common::run_fallow_raw_in_dir(
+        root,
+        &[
+            "dead-code",
+            "--save-baseline",
+            "baseline.json",
+            "--no-findings-gate",
+            "--quiet",
+        ],
+    );
+    assert_eq!(saved.code, 0, "{}", saved.stderr);
+    dir
+}
+
+/// CI integrations fail a job from `exit_code` in the report. An armed
+/// `--fail-on-stale-baseline` that cannot judge its baseline exits 2, so the
+/// report must say 2 as well.
+#[test]
+fn a_stale_baseline_gate_that_cannot_run_reports_the_process_exit_code() {
+    let dir = write_project_with_dead_code_baseline();
+    let dead_code = ["dead-code", "--baseline", "baseline.json"];
+    let audit = [
+        "audit",
+        "--base",
+        "HEAD",
+        "--dead-code-baseline",
+        "baseline.json",
+    ];
+    let cases = [
+        [&dead_code[..], &["--changed-since", "HEAD"]].concat(),
+        [&dead_code[..], &["--only-rules", "unused-export"]].concat(),
+        [&dead_code[..], &["--skip-rules", "unused-file"]].concat(),
+        audit.to_vec(),
+        [&audit[..], &["--brief"]].concat(),
+        vec!["--baseline", "baseline.json", "--changed-since", "HEAD"],
+    ];
+    for case in &cases {
+        let args = [
+            case.as_slice(),
+            &["--fail-on-stale-baseline", "--quiet", "--format", "json"],
+            &["--json-file", "saved.json"],
+        ]
+        .concat();
+        let output = crate::common::run_fallow_raw_in_dir(dir.path(), &args);
+        assert_eq!(output.code, 2, "{args:?}: {}", output.stderr);
+        let report: serde_json::Value =
+            serde_json::from_str(&output.stdout).expect("one JSON document");
+        assert_eq!(report["exit_code"], output.code, "{args:?}: {report}");
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("saved.json")).unwrap())
+                .expect("one JSON document");
+        assert_eq!(saved["exit_code"], output.code, "{args:?}: {saved}");
+    }
+}
+
+/// The typed runs write the exit code that they return into their JSON.
+#[test]
+fn typed_reports_carry_the_exit_code_of_a_skipped_stale_baseline_gate() {
+    use fallow_engine::programmatic::{
+        AnalysisOptions, AuditOptions, DeadCodeOptions, run_audit, run_audit_brief, run_dead_code,
+        serialize_audit_programmatic_json, serialize_dead_code_programmatic_json,
+    };
+    let dir = write_project_with_dead_code_baseline();
+    let mut analysis = AnalysisOptions {
+        root: Some(dir.path().to_path_buf()),
+        changed_since: Some("HEAD".to_owned()),
+        ..AnalysisOptions::default()
+    };
+    analysis.gates.baselines.dead_code = Some(dir.path().join("baseline.json"));
+    analysis.gates.fail_on_stale_baseline = true;
+    let run = run_dead_code(&DeadCodeOptions {
+        analysis: analysis.clone(),
+        ..DeadCodeOptions::default()
+    })
+    .expect("typed dead-code run");
+    assert_eq!(run.exit_code, 2);
+    let report = serialize_dead_code_programmatic_json(run).expect("dead-code JSON");
+    assert_eq!(report["exit_code"], 2);
+
+    analysis.changed_since = None;
+    let options = AuditOptions {
+        analysis,
+        base: Some("HEAD".to_owned()),
+        ..AuditOptions::default()
+    };
+    // The baseline is a changed file first. After the commit no file changed,
+    // and the audit has no section that could report the baseline.
+    for state in ["changed", "clean"] {
+        if state == "clean" {
+            crate::common::commit_all(dir.path(), "baseline");
+        }
+        let command = crate::common::run_fallow_raw_in_dir(
+            dir.path(),
+            &[
+                "audit",
+                "--base",
+                "HEAD",
+                "--dead-code-baseline",
+                "baseline.json",
+                "--fail-on-stale-baseline",
+                "--quiet",
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(command.code, 2, "{state}: {}", command.stderr);
+        let printed = parse_json(&command);
+
+        let run = run_audit(&options).expect("typed audit run");
+        assert_eq!(i32::from(run.exit_code), command.code, "{state}");
+        let report = serialize_audit_programmatic_json(run).expect("audit JSON");
+        assert_eq!(report["exit_code"], command.code, "{state}");
+        assert_eq!(report["gate_outcomes"], printed["gate_outcomes"], "{state}");
+        let brief = run_audit_brief(options.clone()).expect("typed brief run");
+        assert_eq!(brief["exit_code"], command.code, "{state}");
+    }
+}

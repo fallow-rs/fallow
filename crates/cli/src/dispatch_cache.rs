@@ -5,7 +5,6 @@ use std::process::ExitCode;
 
 use crate::cli_args::CacheCli;
 use crate::error::emit_input_error;
-use crate::exit_codes::exit_invalid_input;
 use crate::{DispatchContext, audit_cache_prune, base_worktree, report};
 
 pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> ExitCode {
@@ -20,6 +19,11 @@ pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> Exit
             }
             match base_worktree::remove_reusable_audit_caches(dispatch.root, *dry_run) {
                 Ok(report) => {
+                    let code = if report.skipped == 0 {
+                        crate::exit_codes::EXIT_OK
+                    } else {
+                        crate::exit_codes::EXIT_INVALID_INPUT
+                    };
                     let action = if *dry_run { "would remove" } else { "removed" };
                     if matches!(dispatch.output, fallow_config::OutputFormat::Json) {
                         let value = serde_json::json!({
@@ -34,14 +38,12 @@ pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> Exit
                             "skipped": report.skipped,
                             "complete": report.skipped == 0,
                         });
-                        let output_code = report::emit_report_json(
-                            &value,
+                        return report::emit_report_json_with_exit(
+                            value,
                             "audit cache removal",
                             dispatch.json_style,
+                            code,
                         );
-                        if output_code != ExitCode::SUCCESS {
-                            return output_code;
-                        }
                     } else if !dispatch.quiet {
                         println!(
                             "audit cache: {action} {}, skipped {} for {}",
@@ -54,11 +56,7 @@ pub(super) fn run(dispatch: &DispatchContext<'_>, subcommand: &CacheCli) -> Exit
                             dispatch.root.display(),
                         );
                     }
-                    if report.skipped == 0 {
-                        ExitCode::SUCCESS
-                    } else {
-                        exit_invalid_input()
-                    }
+                    ExitCode::from(code)
                 }
                 Err(error) => emit_input_error(
                     &format!(

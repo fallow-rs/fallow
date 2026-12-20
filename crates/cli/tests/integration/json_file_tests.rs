@@ -106,6 +106,28 @@ fn format_json_and_json_file_write_the_same_document() {
     assert_eq!(read(&file), result.stdout);
 }
 
+/// Only `fallow health` has a badge. The other commands fail with exit code
+/// 2, so the file must not hold a report with another exit code.
+#[test]
+fn a_command_without_a_badge_writes_no_report() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("report.json");
+    for command in ["dead-code", "architecture", "duplication", "audit"] {
+        let result = run_fallow(
+            command,
+            FIXTURE,
+            &["--format", "badge", "--json-file", arg(&file)],
+        );
+        assert_eq!(result.code, 2, "{command}: {}", result.stderr);
+        assert!(
+            result.stderr.contains("badge format is"),
+            "{command}: {}",
+            result.stderr
+        );
+        assert!(!file.exists(), "{command} created the file");
+    }
+}
+
 /// `fallow report --from` refuses a lean document, so the file is always
 /// the full document.
 #[test]

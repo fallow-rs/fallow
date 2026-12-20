@@ -630,11 +630,11 @@ struct DuplicationResultGroupingInput<'a> {
 
 fn print_duplication_result_with_grouping(input: DuplicationResultGroupingInput<'_>) -> ExitCode {
     let result = input.result;
-    let baseline_staleness = result
-        .baseline_staleness
-        .as_ref()
-        .map(|loaded| loaded.to_envelope(0));
     let flags = &result.flags;
+    let baseline_staleness = crate::baseline_gate::record_unjudged(
+        result.baseline_staleness.as_ref(),
+        flags.contains(DuplicationResultFlags::FAIL_ON_STALE_BASELINE),
+    );
     let gate_outcomes =
         crate::gates::duplication_gate_outcomes(&crate::gates::DuplicationGateInputs {
             clones: result.clones,
