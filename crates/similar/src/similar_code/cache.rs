@@ -277,7 +277,7 @@ impl VectorCache {
 /// Keep the permanent lock files in place so concurrent writers always
 /// contend on the same inode, even after the vectors are gone.
 pub(super) fn clear(provider_cache_dir: &Path, project_root: &Path) -> Result<bool, String> {
-    let scope = trusted_scope(provider_cache_dir, project_root)?;
+    let scope = checked_cache_scope(provider_cache_dir, project_root)?;
     let mut stores = Vec::new();
     for layout in [VectorLayout::V3, VectorLayout::V4] {
         let base = layout.base(&scope.root);
@@ -447,7 +447,10 @@ struct CacheScope {
     repository: Option<String>,
 }
 
-fn trusted_scope(provider_cache_dir: &Path, project_root: &Path) -> Result<CacheScope, String> {
+fn checked_cache_scope(
+    provider_cache_dir: &Path,
+    project_root: &Path,
+) -> Result<CacheScope, String> {
     if !provider_cache_dir.is_absolute() {
         return Err("similar-code vector persistence requires an absolute user cache".to_owned());
     }
@@ -501,7 +504,7 @@ fn trusted_location_for(
     project_root: &Path,
     layout: VectorLayout,
 ) -> Result<CacheLocation, String> {
-    let scope = trusted_scope(provider_cache_dir, project_root)?;
+    let scope = checked_cache_scope(provider_cache_dir, project_root)?;
     let wire = layout
         .base(&scope.root)
         .join(format!("v{WIRE_PROTOCOL_VERSION}"));
