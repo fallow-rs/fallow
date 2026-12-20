@@ -188,9 +188,11 @@ fn plan_without_config(
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
-        let pinned =
-            config::upgrade_duplication(&mut defaults, &Value::Null, preserve, &mut plan.notes)?;
+        let pinned = config::upgrade_duplication(&mut defaults, &Value::Null, preserve)?;
         plan.notes.extend(config::test_patterns_note(&pinned));
+        if defaults.pointer("/duplication/tests/ignore").is_some() {
+            plan.note_v4_only_key("duplication.tests.ignore");
+        }
         let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     } else {
@@ -334,6 +336,7 @@ fn plan(
         }
         let original = merged.clone();
         config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
+        config::apply_upgraded_duplication(&after, &mut merged);
     }
     if !preserve {
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
@@ -361,6 +364,9 @@ fn plan(
     // A change of the recorded file set makes the saved baseline incompatible.
     health_gates.duplication.settled |= saved.ignore.is_some();
     plan.notes.extend(config::test_patterns_note(&pinned));
+    if after.pointer("/duplication/tests/ignore").is_some() {
+        plan.note_v4_only_key("duplication.tests.ignore");
+    }
     if before != after {
         file.after = render_config_edits(
             &file.before,

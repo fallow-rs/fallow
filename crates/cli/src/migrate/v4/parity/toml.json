@@ -46,7 +46,7 @@
         }
       ],
       "notes": [
-        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
         "Removed top-level rules.coverage-gap set to off so --coverage-gaps still reports gaps at warn. Path overrides stay in effect.",
         "Kept rules.private-type-leak off for --type-aware. In v4 this also disables the rule when explicitly selected.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",

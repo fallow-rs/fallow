@@ -1553,14 +1553,19 @@ In v3, duplication analysis skipped only `**/*.test.*`, `**/*.spec.*`,
 `**/__tests__/**` and `**/__mocks__/**`. In v4, `duplication.tests.ignore`
 defaults to `true` and excludes all detected test files (including `**/test/**`,
 `**/tests/**`, `**/*.stories.*` and `**/*.e2e.*`), even when `ignoreDefaults`
-is `false`. To keep the exact v3 file set, the migration sets
-`duplication.tests.ignore` to `false` and adds those four patterns to
-`duplication.ignore` when the config has a `threshold`, a duplication baseline
-or `ignoredClones`, and always with `--preserve-v3-defaults`. Remove those
-settings to use the v4 default. When a v3 config sets `ignoreDefaults: false`
-without `tests.ignore: true`, the migration sets `duplication.tests.ignore` to
-`false` without adding the four patterns. Ungated configs without
-`--preserve-v3-defaults` inherit `duplication.tests.ignore: true`.
+is `false`.
+
+To keep the exact v3 file set, `migrate v4` writes `duplication.tests.ignore`
+set to `false` and adds those four patterns to `duplication.ignore` when the
+config has a `threshold`, a duplication baseline or `ignoredClones`, and always
+with `--preserve-v3-defaults`. Remove those settings to use the v4 default.
+
+When a v3 config sets `ignoreDefaults: false` or configures `tests.minTokens`
+or `tests.minLines` without setting `tests.ignore`, `migrate v4` sets
+`duplication.tests.ignore` to `false` without adding the four patterns. Other
+ungated configs without `--preserve-v3-defaults` inherit
+`duplication.tests.ignore: true`. Configs that receive `duplication.tests.ignore`
+require Fallow 4.0 or later because Fallow 3.59 rejects that field.
 
 When only a script or a CI file sets a duplication threshold, the migration
 does not change the config. It prints the `duplication.tests.ignore` and

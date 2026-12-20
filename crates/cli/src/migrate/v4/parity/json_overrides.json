@@ -85,7 +85,7 @@
         }
       ],
       "notes": [
-        "fallow 3.59 and later read the upgraded files. Earlier versions do not.",
+        "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
         "Removed top-level rules.security-sink: \"off\". In v3, `fallow security` promotes top-level \"off\" to \"warn\", while v4 keeps \"off\" disabled. Removing it restores the command default; use `overrides[].rules.security-sinks: \"off\"` to disable specific paths.",
         "Removed top-level rules.absent-component-props set to off so --only-rules absent-component-prop still runs it. Path overrides stay in effect.",
         "Removed top-level rules.constant-parameters set to off so --only-rules constant-parameter still runs it. Path overrides stay in effect.",

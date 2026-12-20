@@ -2215,3 +2215,56 @@ fn migrate_v4_preserves_duplication_test_file_matrix_for_gates_and_baselines() {
         assert_eq!(clone_count(&run) > 0, expect_detected, "baseline {files:?}");
     }
 }
+
+#[test]
+fn migrate_v4_inherited_exact_mode_keeps_child_tests_ignore_false_in_converted_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join("base.json"),
+        r#"{"duplication":{"mode":"exact","ignoreSymlinks":false}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends":["./base.json"],"duplicates":{"ignoreDefaults":false},"baselines":{"dupes":"dup.json"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("dup.json"), r#"{"clone_groups":[]}"#).unwrap();
+
+    let mig = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(mig.code, 0, "{} {}", mig.stdout, mig.stderr);
+
+    let baseline: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("dup.json")).unwrap()).unwrap();
+    assert_eq!(
+        baseline["duplication"]["settings"]["thresholds"]["tests"]["ignore"],
+        false
+    );
+
+    let run = run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}

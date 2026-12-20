@@ -2,7 +2,10 @@
 
 Finds code duplication and clones across the project.
 
-By default, `fallow duplication` skips generated framework and tool output matching `**/.next/**`, `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`, `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`, and `**/storybook-static/**`, and test and mock files matching `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, and `**/__mocks__/**`. These defaults merge with `duplication.ignore`. Set `duplication.ignoreDefaults = false` to opt out and use only your configured ignore list. If the reported duplication percentage drops after upgrading, these default ignores are the expected reason.
+By default, `fallow duplication` excludes two independent groups of files before clone detection:
+
+- Generated framework and tool output (`**/.next/**`, `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`, `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`, and `**/storybook-static/**`). These defaults merge with `duplication.ignore`. Set `duplication.ignoreDefaults = false` to disable only these generated-output ignores.
+- Detected test files (`**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**`, `**/__mocks__/**`, and patterns in `duplication.tests.patterns`), even when `duplication.ignoreDefaults` is `false`. Set `duplication.tests.ignore = false` to analyze test files.
 
 ## Flags
 
