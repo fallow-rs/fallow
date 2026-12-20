@@ -52,6 +52,7 @@ mod cli_impact;
 mod cli_production;
 mod cli_report;
 mod cli_startup;
+mod cli_startup_hints;
 mod config_baselines;
 pub use fallow_engine::codeowners;
 mod combined;
@@ -867,9 +868,7 @@ fn badge_refusal(command: Option<&Command>) -> Option<&'static str> {
         Command::Check(_) | Command::Architecture(_) | Command::Duplication(_) => {
             Some("badge format is only supported for the health command")
         }
-        Command::Audit(args) if !args.brief => {
-            Some("badge format is not supported for the audit command")
-        }
+        Command::Audit(_) => Some("badge format is not supported for the audit command"),
         _ => None,
     }
 }
@@ -901,6 +900,11 @@ fn dispatch_and_finalize(
         ));
     }
 
+    if matches!(output, fallow_config::OutputFormat::Badge)
+        && let Some(message) = badge_refusal(command.as_ref())
+    {
+        return Err(emit_input_error(message, output));
+    }
     // Set up the report-file sink before dispatch so rendering lands in the file;
     // progress and the confirmation stay on stderr. `fallow mutation` opens the
     // file itself after the run, so the file never makes the worktree dirty.
@@ -913,12 +917,6 @@ fn dispatch_and_finalize(
         && let Err(code) = redirect_report_to_file(path, output)
     {
         return Err(code);
-    }
-    if cli.json_file.is_some()
-        && matches!(output, fallow_config::OutputFormat::Badge)
-        && let Some(message) = badge_refusal(command.as_ref())
-    {
-        return Err(emit_input_error(message, output));
     }
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)

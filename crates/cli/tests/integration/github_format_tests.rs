@@ -898,7 +898,7 @@ fn annotations_stale_suppression_unknown_kind_branch() {
     let rendered = render_annotations(EnvelopeKind::DeadCode, &check_envelope(), &plain_options());
     assert!(
         rendered.contains(
-            "title=Unknown suppression kind::Unknown suppression rule 'not-a-kind'. Did you mean"
+            "title=Unknown suppression kind::Unknown suppression rule 'not-a-kind'. Other tokens on this line still apply."
         ),
         "{rendered}"
     );

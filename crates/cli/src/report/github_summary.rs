@@ -667,20 +667,7 @@ fn package_row(it: &Value) -> String {
 }
 
 fn stale_suppression_description(it: &Value) -> String {
-    let origin = &it["origin"];
-    if s(origin, "type") == "jsdoc_tag" {
-        return format!("`@expected-unused` on {}", code_cell(origin, "export_name"));
-    }
-    match origin["finding_kind"].as_str() {
-        Some(kind) if origin["kind_known"] == false => {
-            let cell = markdown_table_code_span(kind);
-            let hint = fallow_types::suppress::suppression_suggestion(kind);
-            let code = markdown_table_code_span(hint.as_deref().unwrap_or_default());
-            format!("unknown kind {cell}. Did you mean {code}?")
-        }
-        Some(kind) => markdown_table_code_span(kind),
-        None => "blanket".to_owned(),
-    }
+    check_sections::stale_suppression_description(it)
 }
 
 fn check_tips(env: &Value) -> String {
