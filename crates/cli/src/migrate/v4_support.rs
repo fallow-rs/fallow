@@ -162,30 +162,20 @@ pub(super) fn add_baselines(
         let Some(path) = configured_baseline(&plan.root, kind, keys) else {
             continue;
         };
-        let mut edit = Edit::read(&plan.root, &path)?;
-        let mut source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
+        let edit = Edit::read(&plan.root, &path)?;
+        let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
         let upgrade = if source.get("version").is_some() {
-            if matches!(kind, BaselineKind::Duplication) {
-                let section = source
-                    .get("duplication")
-                    .unwrap_or_else(|| &source["dupes"]);
-                let thresholds = &section["settings"]["thresholds"];
-                saved.ignore_symlinks = thresholds
-                    .get("ignore_symlinks")
-                    .or_else(|| thresholds.get("ignoreSymlinks"))
-                    .and_then(Value::as_bool);
-                saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
-            }
+            record_v4_duplication_scope(kind, &source, &mut saved);
             BaselineFile::migrate_keys(source)?
         } else {
-            if matches!(kind, BaselineKind::Duplication) && source.is_object() {
-                let keys = clones.baseline(&source, config)?;
-                if !keys.is_empty() {
-                    source["normalized_clone_fingerprints"] = json!(keys);
-                }
-            }
-            Some(super::baseline::convert(source, config)?)
+            let Some(converted) =
+                upgrade_legacy_baseline(plan, config, clones, kind, &edit.path, source)?
+            else {
+                continue;
+            };
+            Some(converted)
         };
+        let mut edit = edit;
         let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))?;
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
@@ -205,4 +195,105 @@ pub(super) fn add_baselines(
         }
     }
     Ok(saved)
+}
+
+fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut SavedDuplication) {
+    if !matches!(kind, BaselineKind::Duplication) {
+        return;
+    }
+    let section = source
+        .get("duplication")
+        .unwrap_or_else(|| &source["dupes"]);
+    let thresholds = &section["settings"]["thresholds"];
+    saved.ignore_symlinks = thresholds
+        .get("ignore_symlinks")
+        .or_else(|| thresholds.get("ignoreSymlinks"))
+        .and_then(Value::as_bool);
+    saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
+}
+
+fn upgrade_legacy_baseline(
+    plan: &mut Plan,
+    config: &FallowConfig,
+    clones: &mut CloneKeys<'_>,
+    kind: BaselineKind,
+    relative_path: &Path,
+    mut source: Value,
+) -> Result<Option<String>, String> {
+    let display_path = relative_path.to_string_lossy().replace('\\', "/");
+    let mut dropped_clones = Vec::new();
+    if matches!(kind, BaselineKind::Duplication) && is_legacy_duplication_baseline(&source) {
+        let clone_upgrade = clones.baseline(&source, config)?;
+        dropped_clones = clone_upgrade.dropped;
+        if let Some(fields) = source.as_object_mut() {
+            fields.remove("clone_groups");
+            fields.remove("clone_fingerprints");
+            fields.insert(
+                "normalized_clone_fingerprints".into(),
+                json!(clone_upgrade.upgraded),
+            );
+        }
+    }
+    match super::baseline::convert_for_migration(source, config, Some(&display_path)) {
+        Ok(converted) => {
+            if !dropped_clones.is_empty() {
+                plan.notes
+                    .push(dropped_clones_note(&display_path, &dropped_clones));
+            }
+            Ok(Some(converted))
+        }
+        Err(super::baseline::ConvertError::HealthMissingIdentities)
+            if matches!(kind, BaselineKind::Health) =>
+        {
+            plan.note_baseline(relative_path.to_path_buf());
+            plan.notes.push(format!(
+                "{display_path} is a v3 health baseline without function identities. The migration left it unchanged. After upgrading, run `fallow health --save-baseline {display_path}`, or pass `--no-baseline` until you save it."
+            ));
+            Ok(None)
+        }
+        Err(super::baseline::ConvertError::HealthAmbiguousCategories)
+            if matches!(kind, BaselineKind::Health) =>
+        {
+            plan.note_baseline(relative_path.to_path_buf());
+            plan.notes.push(format!(
+                "{display_path} is a v3 health baseline with ambiguous health categories. The migration left it unchanged. After upgrading, run `fallow health --save-baseline {display_path}`, or pass `--no-baseline` until you save it."
+            ));
+            Ok(None)
+        }
+        Err(error) => Err(error.into_message(Some(&display_path))),
+    }
+}
+
+fn is_legacy_duplication_baseline(source: &Value) -> bool {
+    let Some(fields) = source.as_object() else {
+        return false;
+    };
+    matches!(
+        fields.get("kind").and_then(Value::as_str),
+        Some("dupes" | "duplication")
+    ) || fields.contains_key("clone_groups")
+        || fields.contains_key("clone_fingerprints")
+        || fields.contains_key("normalized_clone_fingerprints")
+}
+
+fn dropped_clones_note(display_path: &str, dropped: &[String]) -> String {
+    const SAMPLE_LIMIT: usize = 5;
+    let sample = if dropped.len() <= SAMPLE_LIMIT {
+        dropped.join(", ")
+    } else {
+        format!(
+            "{}, and {} more",
+            dropped[..SAMPLE_LIMIT].join(", "),
+            dropped.len() - SAMPLE_LIMIT
+        )
+    };
+    let noun = if dropped.len() == 1 {
+        "clone key"
+    } else {
+        "clone keys"
+    };
+    format!(
+        "{display_path}: dropped {} unmatched {noun} during v4 upgrade ({sample}). Review the file or refresh it with `fallow duplication --save-baseline {display_path}`.",
+        dropped.len()
+    )
 }

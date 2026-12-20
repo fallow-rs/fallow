@@ -35,7 +35,7 @@ pub(super) fn save_health_baseline(input: &HealthBaselineSaveInput<'_>) -> Resul
         quiet,
         ref settings,
     } = *input;
-    let mut file = BaselineFile::for_update(config_root, save_path)
+    let mut file = BaselineFile::for_update(config_root, save_path, BaselineKind::Health)
         .map_err(|error| HealthError::message(error, 2))?;
     let mut baseline = HealthBaselineData::from_findings(
         findings,

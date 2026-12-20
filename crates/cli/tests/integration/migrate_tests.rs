@@ -1782,3 +1782,202 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         assert!(output.stdout.contains("base.json"), "{}", output.stdout);
     }
 }
+
+#[test]
+fn migrate_v4_leaves_legacy_health_baseline_without_identities_and_allows_resave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"audit":{"healthBaseline":"fallow-baselines/health.json"},"duplicates":{"minTokens":50}}"#,
+    )
+    .unwrap();
+    let legacy_health = r#"{"finding_counts":{"src/index.ts":{"complexity_high":{"count":1}}},"runtime_coverage_findings":[],"target_keys":[]}"#;
+    fs::write(root.join("fallow-baselines/health.json"), legacy_health).unwrap();
+
+    let first = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let notes: Vec<&str> = first_json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        notes.iter().any(|note| {
+            note.contains("fallow health --save-baseline fallow-baselines/health.json")
+                && note.contains("--no-baseline")
+        }),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("<path>")),
+        "{notes:#?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("fallow-baselines/health.json")).unwrap(),
+        legacy_health
+    );
+
+    let second = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    let resave = run_fallow_raw(&[
+        "health",
+        "--root",
+        root.to_str().unwrap(),
+        "--save-baseline",
+        root.join("fallow-baselines/health.json").to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(resave.code, 0, "{} {}", resave.stdout, resave.stderr);
+    let saved: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("fallow-baselines/health.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["version"], 4);
+    assert!(saved["health"].is_object());
+
+    let check = run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert!(
+        check.code == 0 || check.code == 1,
+        "code {}: {} {}",
+        check.code,
+        check.stdout,
+        check.stderr
+    );
+}
+
+#[test]
+fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        r#"export const start = () => import("./impl");"#,
+    )
+    .unwrap();
+    let sample = "export const surplus = 1;\nexport function process(input: string) {\n  let total = 0;\n  if (input.length > 10) {\n    total += input.length;\n  } else if (input === \"one\") {\n    total += 1;\n  }\n  return total;\n}\n";
+    for file in ["src/impl.ts", "src/more.ts"] {
+        fs::write(root.join(file), sample).unwrap();
+    }
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"duplicates":{"mode":"weak","minTokens":10,"minLines":3},"baselines":{"dupes":".fallow-baselines/dupes.json"}}"#,
+    )
+    .unwrap();
+    let dupes_path = root.join(".fallow-baselines/dupes.json");
+    fs::write(
+        &dupes_path,
+        r#"{"normalized_clone_fingerprints":["dup:6b4b42b6:2","dup:deadbeef:3"]}"#,
+    )
+    .unwrap();
+
+    let migrate = || {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ])
+    };
+    let first = migrate();
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let notes: Vec<&str> = first_json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        notes.iter().any(|note| {
+            note.contains(".fallow-baselines/dupes.json")
+                && note.contains("dup:deadbeef:3")
+                && note.contains("fallow duplication --save-baseline .fallow-baselines/dupes.json")
+        }),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("<path>")),
+        "{notes:#?}"
+    );
+
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 4);
+    let keys = upgraded["duplication"]["normalized_clone_fingerprints"]
+        .as_array()
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].as_str().unwrap().ends_with("6b4b42b6:2"));
+
+    let second = migrate();
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Saving over a legacy v3 dupes.json directly also succeeds.
+    fs::write(
+        &dupes_path,
+        r#"{"clone_groups":["src/stale.ts:1-10|src/other.ts:1-10"]}"#,
+    )
+    .unwrap();
+    let resave = run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--save-baseline",
+        dupes_path.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(resave.code, 0, "{} {}", resave.stdout, resave.stderr);
+    let resaved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(resaved["version"], 4);
+    assert!(resaved["duplication"].is_object());
+}

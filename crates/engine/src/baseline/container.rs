@@ -325,7 +325,9 @@ impl BaselineFile {
     }
 
     /// Read the destination before a save. Missing files and output streams start empty.
-    pub fn for_update(root: &Path, path: &Path) -> Result<Self, String> {
+    /// A legacy v3 health or duplication baseline of the matching kind starts empty so
+    /// `--save-baseline` can replace an un-upgradable file after migration.
+    pub fn for_update(root: &Path, path: &Path, kind: BaselineKind) -> Result<Self, String> {
         // A pipe or device has no saved sections. A read can block the writer.
         if crate::write_guard::is_null_device(path) || crate::write_guard::is_stream_target(path) {
             return Ok(Self::default());
@@ -336,7 +338,13 @@ impl BaselineFile {
             Ok(_) => {
                 let content = crate::saved_file::read_saved_file(root, path)
                     .map_err(|error| format!("cannot read baseline {}: {error}", path.display()))?;
-                Self::parse(&content)
+                Self::parse(&content).or_else(|error| {
+                    if is_legacy_single_analysis_baseline(&content, kind) {
+                        Ok(Self::default())
+                    } else {
+                        Err(error)
+                    }
+                })
             }
         }
     }
@@ -360,5 +368,67 @@ impl BaselineFile {
             return Err(Self::missing(kind));
         }
         Ok(value)
+    }
+}
+
+/// True when `content` is a legacy v3 single-analysis baseline for `kind`.
+/// Legacy v3 files contain only one analysis, so replacing them on save cannot
+/// drop another analysis section.
+fn is_legacy_single_analysis_baseline(content: &str, kind: BaselineKind) -> bool {
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(content) else {
+        return false;
+    };
+    if map.contains_key("version") {
+        return false;
+    }
+    let file_kind = map.get("kind").and_then(Value::as_str);
+    let has_dead_code = file_kind == Some("dead-code") || map.contains_key("unused_files");
+    let has_duplication = matches!(file_kind, Some("dupes" | "duplication"))
+        || map.contains_key("clone_groups")
+        || map.contains_key("clone_fingerprints")
+        || map.contains_key("normalized_clone_fingerprints");
+    let has_health = file_kind == Some("health")
+        || map.contains_key("finding_counts")
+        || map.contains_key("identity_finding_counts")
+        || map.contains_key("findings")
+        || map.contains_key("runtime_coverage_findings")
+        || map.contains_key("target_keys");
+    match kind {
+        BaselineKind::Health => has_health && !has_dead_code && !has_duplication,
+        BaselineKind::Duplication => has_duplication && !has_dead_code && !has_health,
+        BaselineKind::DeadCode => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn for_update_allows_overwriting_matching_legacy_health_and_duplication_baselines() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let health = root.join("health.json");
+        std::fs::write(
+            &health,
+            r#"{"finding_counts":{"a.ts":{"complexity_high":{"count":1}}},"target_keys":[]}"#,
+        )
+        .unwrap();
+        assert!(BaselineFile::for_update(root, &health, BaselineKind::Health).is_ok());
+        assert!(BaselineFile::for_update(root, &health, BaselineKind::Duplication).is_err());
+
+        let dupes = root.join("dupes.json");
+        std::fs::write(&dupes, r#"{"clone_groups":["a.ts:1-9|b.ts:1-9"]}"#).unwrap();
+        assert!(BaselineFile::for_update(root, &dupes, BaselineKind::Duplication).is_ok());
+        assert!(BaselineFile::for_update(root, &dupes, BaselineKind::Health).is_err());
+
+        let dead = root.join("dead.json");
+        std::fs::write(&dead, r#"{"unused_files":["a.ts"]}"#).unwrap();
+        assert!(BaselineFile::for_update(root, &dead, BaselineKind::DeadCode).is_err());
+
+        let unrelated = root.join("package.json");
+        std::fs::write(&unrelated, r#"{"name":"app"}"#).unwrap();
+        assert!(BaselineFile::for_update(root, &unrelated, BaselineKind::Health).is_err());
+        assert!(BaselineFile::for_update(root, &unrelated, BaselineKind::Duplication).is_err());
     }
 }

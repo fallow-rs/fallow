@@ -8,7 +8,7 @@ use fallow_types::identity::{IdentifiedFinding, IdentityPaths};
 use crate::duplication::DuplicationReport;
 
 mod upgrade_clones;
-pub use upgrade_clones::CloneKeys;
+pub use upgrade_clones::{BaselineCloneUpgrade, CloneKeys};
 
 /// Strip the project root from a path to produce a portable relative key.
 ///

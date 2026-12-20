@@ -191,9 +191,12 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
     }
     // Combined saves through its dead-code sub-pass, which is the last step of a
     // full three-analysis run.
-    if let Some(code) =
-        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline, opts.output)
-    {
+    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
+        opts.root,
+        opts.save_baseline,
+        fallow_engine::baseline::BaselineKind::DeadCode,
+        opts.output,
+    ) {
         return code;
     }
     let start = Instant::now();

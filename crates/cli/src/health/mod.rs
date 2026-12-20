@@ -195,9 +195,12 @@ pub fn load_health_config_in(
     opts: &HealthOptions<'_>,
     run: Runnable<'_>,
 ) -> Result<(fallow_config::ResolvedConfig, f64), ExitCode> {
-    if let Some(code) =
-        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline, opts.output)
-    {
+    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
+        opts.root,
+        opts.save_baseline,
+        fallow_engine::baseline::BaselineKind::Health,
+        opts.output,
+    ) {
         return Err(code);
     }
     fallow_engine::health::validate_coverage_root_absolute(opts.coverage_inputs.coverage_root)

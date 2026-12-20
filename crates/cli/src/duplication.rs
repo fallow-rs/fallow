@@ -8,9 +8,11 @@ use fallow_types::duplication::{DefaultIgnoreSkips, DuplicationReport};
 
 use self::baseline_file::apply_duplication_baseline;
 use crate::baseline::DuplicationBaselineData;
+use crate::baseline_gate::refuse_save_before_analysis;
 use crate::check::resolve_workspace_scope;
 use crate::report::{self, ReportContextFlags};
 use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
+use fallow_engine::baseline::{BaselineFile, BaselineKind, BaselineSettings};
 use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -447,13 +449,10 @@ fn save_duplication_baseline(
         return Ok(());
     };
 
-    let mut file = fallow_engine::baseline::BaselineFile::for_update(&config.root, path)
+    let mut file = BaselineFile::for_update(&config.root, path, BaselineKind::Duplication)
         .map_err(|message| emit_input_error(&message, opts.output))?;
     let mut data = DuplicationBaselineData::from_report(report, &config.root);
-    data.settings = fallow_engine::baseline::BaselineSettings::duplication(
-        &config.duplication,
-        config.production(),
-    );
+    data.settings = BaselineSettings::duplication(&config.duplication, config.production());
     file.duplication = Some(data);
     let json = serde_json::to_string_pretty(&file).map_err(|error| {
         emit_input_error(
@@ -521,8 +520,9 @@ fn print_scoped_duplication_result(
 }
 
 pub fn run_duplication(opts: &DuplicationOptions<'_>) -> ExitCode {
+    let kind = BaselineKind::Duplication;
     if let Some(code) =
-        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline_path, opts.output)
+        refuse_save_before_analysis(opts.root, opts.save_baseline_path, kind, opts.output)
     {
         return code;
     }

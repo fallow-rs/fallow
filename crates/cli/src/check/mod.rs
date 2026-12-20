@@ -1418,9 +1418,12 @@ fn print_finding_id_query_note(result: &CheckResult, quiet: bool) {
 }
 
 pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
-    if let Some(code) =
-        crate::baseline_gate::refuse_save_before_analysis(opts.save_baseline, opts.output)
-    {
+    if let Some(code) = crate::baseline_gate::refuse_save_before_analysis(
+        opts.root,
+        opts.save_baseline,
+        fallow_engine::baseline::BaselineKind::DeadCode,
+        opts.output,
+    ) {
         return code;
     }
     let _probes =

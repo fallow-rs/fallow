@@ -79,7 +79,10 @@ pub(super) fn note_unconverted<'a>(
             let Some(file) = found.and_then(|path| Edit::read(&root, &path).ok()) else {
                 continue;
             };
-            if plan.has(&file.path) || !seen.insert(file.path.clone()) {
+            if plan.has(&file.path)
+                || plan.is_noted_baseline(&file.path)
+                || !seen.insert(file.path.clone())
+            {
                 continue;
             }
             let Some((key, command)) = version_three(&file.before) else {
