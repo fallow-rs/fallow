@@ -61,7 +61,7 @@ then returns unverified semantic candidates from the pinned local model. It
 never downloads the model. Run `fallow similar-code setup --local` separately
 after explicit user confirmation.
 
-Enum-like option values use lowercase CLI-style strings such as `"mild"`, `"cyclomatic"`, `"handle"`, and `"low"`.
+Enum-like option values use lowercase CLI-style strings such as `"exact"`, `"cyclomatic"`, `"handle"`, and `"low"`.
 
 Pass `onlyRules: ["unused-file", "unused-deps"]` with `kind: "dead-code"` to select
 checks. Use `skipRules: ["unused-file"]` to omit a check from the default report.

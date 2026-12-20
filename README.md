@@ -195,21 +195,23 @@ permissions:
   checks: write
 ```
 
-Exit code 0 means no error-severity findings, or an audit result of pass or warn. Exit code 1 means error-severity findings, or an audit result of fail. In CI, exit code 1 fails the job, and that is the gate. The rule severity in the config (`error`, `warn`, `off`) sets which findings count. To fail an audit also on new `warn` findings, pass `--fail-on-findings` or set `audit.failOnFindings: true`. Exit code 2 means invalid input or an execution error. A script that reads the JSON output can treat 0 and 1 as a completed run, but must not hide exit code 2 with `|| true`.
+Fallow enforces the same analysis gates in every output format. Exit code 0 means no enforced gate failed. Exit code 1 means the analysis completed and an enforced gate failed. For example, `fallow health --score --min-score 95` exits 1 for a score below 95, even without health findings.
+
+In JSON, check `gate_outcomes` for a gate with `status: "fail"` and `enforced: true`. Use `--report-only` to keep the verdicts without enforcement. To fail an audit on new warnings too, pass `--fail-on-findings` or set `audit.failOnFindings: true`. Check for exit code 2 even if Fallow returns a report.
 
 <details>
 <summary>All exit codes and the JSON error format</summary>
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Clean, or audit result pass or warn |
-| 1 | Findings, or audit result fail (a normal outcome) |
-| 2 | Validation or runtime error (JSON error on stdout with `--format json`) |
-| 3 | A requested resource is unavailable, for example when `config --path` finds no config |
-| 8 | Security gate hit (`fallow security --gate`) |
+| 0 | No enforced gate failed |
+| 1 | An enforced analysis gate failed |
+| 2 | Invalid input, an execution error or an incomplete required comparison |
+| 3 | A requested resource is unavailable, for example when `fallow config show --path` finds no config |
+| 8 | A security candidate matched `--gate new` or `--gate newly-reachable` on `fallow security` |
 | 4 to 7, 10 to 13 | Runtime coverage, license, network, and upload errors |
 
-With `--format json`, an error arrives on stdout as `{"error": true, "message": "...", "exit_code": 2}`, not as a stack trace.
+With `--format json`, Fallow writes errors to stdout with fields such as `{"error": true, "message": "...", "exit_code": 2}`. An incomplete comparison can return a report with a skipped gate instead.
 
 </details>
 
