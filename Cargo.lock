@@ -760,7 +760,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1158,7 +1158,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
- "similar 3.2.1",
+ "similar 3.3.0",
  "syn 3.0.10",
  "tempfile",
  "toml",
@@ -1596,7 +1596,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "similar 3.2.1",
+ "similar 3.3.0",
  "tempfile",
 ]
 
@@ -4427,9 +4427,9 @@ checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
 
 [[package]]
 name = "similar"
-version = "3.2.1"
+version = "3.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2f8bec09ae8fae0f4f265a4559a9334be3929d8504e9b536df0a41302bd1733"
+checksum = "2bfe70f49889649adf3570fc2c89c7c8a858f05539d5b5befe3707c66483f24e"
 
 [[package]]
 name = "siphasher"
