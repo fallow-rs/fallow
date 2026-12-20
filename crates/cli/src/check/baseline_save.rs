@@ -8,9 +8,12 @@ pub(super) fn save_baseline_file(
     baseline_path: &std::path::Path,
     io: &BaselineIo<'_>,
 ) -> Result<(), ExitCode> {
-    let mut file =
-        fallow_engine::baseline::BaselineFile::for_update(&io.config.root, baseline_path)
-            .map_err(|message| emit_input_error(&message, io.output))?;
+    let mut file = fallow_engine::baseline::BaselineFile::for_update(
+        &io.config.root,
+        baseline_path,
+        fallow_engine::baseline::BaselineKind::DeadCode,
+    )
+    .map_err(|message| emit_input_error(&message, io.output))?;
     let mut baseline_data = BaselineData::from_results_with_identity(
         results,
         &io.config.root,

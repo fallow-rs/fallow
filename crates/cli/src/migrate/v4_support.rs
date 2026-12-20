@@ -162,31 +162,23 @@ pub(super) fn add_baselines(
         let Some(path) = configured_baseline(&plan.root, kind, keys) else {
             continue;
         };
-        let mut edit = Edit::read(&plan.root, &path)?;
-        let mut source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
+        let edit = Edit::read(&plan.root, &path)?;
+        let source: Value = serde_json::from_str(&edit.before).map_err(|e| e.to_string())?;
         let upgrade = if source.get("version").is_some() {
-            if matches!(kind, BaselineKind::Duplication) {
-                let section = source
-                    .get("duplication")
-                    .unwrap_or_else(|| &source["dupes"]);
-                let thresholds = &section["settings"]["thresholds"];
-                saved.ignore_symlinks = thresholds
-                    .get("ignore_symlinks")
-                    .or_else(|| thresholds.get("ignoreSymlinks"))
-                    .and_then(Value::as_bool);
-                saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
-            }
+            record_v4_duplication_scope(kind, &source, &mut saved);
             BaselineFile::migrate_keys(source)?
         } else {
-            if matches!(kind, BaselineKind::Duplication) && source.is_object() {
-                let keys = clones.baseline(&source, config)?;
-                if !keys.is_empty() {
-                    source["normalized_clone_fingerprints"] = json!(keys);
-                }
-            }
-            Some(super::baseline::convert(source, config)?)
+            let Some(converted) =
+                upgrade_legacy_baseline(plan, config, clones, kind, &edit.path, source)?
+            else {
+                continue;
+            };
+            Some(converted)
         };
-        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))?;
+        let mut edit = edit;
+        let display_path = edit.path.to_string_lossy().replace('\\', "/");
+        let file = BaselineFile::parse(upgrade.as_deref().unwrap_or(&edit.before))
+            .map_err(|error| replace_path_placeholder(error, &display_path))?;
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
             BaselineKind::Health => file.health.is_some(),
@@ -205,4 +197,127 @@ pub(super) fn add_baselines(
         }
     }
     Ok(saved)
+}
+
+fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut SavedDuplication) {
+    if !matches!(kind, BaselineKind::Duplication) {
+        return;
+    }
+    let section = source
+        .get("duplication")
+        .unwrap_or_else(|| &source["dupes"]);
+    let thresholds = &section["settings"]["thresholds"];
+    saved.ignore_symlinks = thresholds
+        .get("ignore_symlinks")
+        .or_else(|| thresholds.get("ignoreSymlinks"))
+        .and_then(Value::as_bool);
+    saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
+}
+
+fn upgrade_legacy_baseline(
+    plan: &mut Plan,
+    config: &FallowConfig,
+    clones: &mut CloneKeys<'_>,
+    kind: BaselineKind,
+    relative_path: &Path,
+    mut source: Value,
+) -> Result<Option<String>, String> {
+    let display_path = relative_path.to_string_lossy().replace('\\', "/");
+    let mut dropped_clones = Vec::new();
+    if matches!(kind, BaselineKind::Duplication)
+        && BaselineFile::is_legacy_single_analysis_baseline(&source, BaselineKind::Duplication)
+    {
+        let clone_upgrade = clones.baseline(&source, config)?;
+        dropped_clones = clone_upgrade.dropped;
+        if let Some(fields) = source.as_object_mut() {
+            fields.remove("clone_groups");
+            fields.remove("clone_fingerprints");
+            fields.insert(
+                "normalized_clone_fingerprints".into(),
+                json!(clone_upgrade.upgraded),
+            );
+        }
+    }
+    match super::baseline::convert_for_migration(source, config, Some(&display_path)) {
+        Ok(converted) => {
+            if !dropped_clones.is_empty() {
+                plan.notes
+                    .push(dropped_clones_note(&display_path, &dropped_clones));
+            }
+            Ok(Some(converted))
+        }
+        Err(super::baseline::ConvertError::HealthMissingIdentities)
+            if matches!(kind, BaselineKind::Health) =>
+        {
+            plan.note_baseline(relative_path.to_path_buf());
+            plan.notes.push(unupgradable_health_note(
+                &display_path,
+                "without function identities",
+            ));
+            Ok(None)
+        }
+        Err(super::baseline::ConvertError::HealthAmbiguousCategories)
+            if matches!(kind, BaselineKind::Health) =>
+        {
+            plan.note_baseline(relative_path.to_path_buf());
+            plan.notes.push(unupgradable_health_note(
+                &display_path,
+                "with ambiguous health categories",
+            ));
+            Ok(None)
+        }
+        Err(error) => Err(error.into_message(Some(&display_path))),
+    }
+}
+
+fn unupgradable_health_note(display_path: &str, reason: &str) -> String {
+    match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!(
+            "{display_path} is a v3 health baseline {reason}. The migration left it unchanged. From the project root, run `fallow health --save-baseline {arg}` after upgrading, or pass `--no-baseline` until you save it."
+        ),
+        None => format!(
+            "{display_path} is a v3 health baseline {reason}. The migration left it unchanged. After upgrading, save a new health baseline from the project root, or pass `--no-baseline` until you save it."
+        ),
+    }
+}
+
+fn replace_path_placeholder(error: String, display_path: &str) -> String {
+    if !error.contains("<path>") {
+        return error;
+    }
+    match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => error.replace("<path>", &arg),
+        None => error.replace(
+            " To create a new baseline, run `fallow duplication --save-baseline <path>`.",
+            "",
+        ),
+    }
+}
+
+fn dropped_clones_note(display_path: &str, dropped: &[String]) -> String {
+    const SAMPLE_LIMIT: usize = 5;
+    let sample = if dropped.len() <= SAMPLE_LIMIT {
+        dropped.join(", ")
+    } else {
+        format!(
+            "{}, and {} more",
+            dropped[..SAMPLE_LIMIT].join(", "),
+            dropped.len() - SAMPLE_LIMIT
+        )
+    };
+    let noun = if dropped.len() == 1 {
+        "clone key"
+    } else {
+        "clone keys"
+    };
+    match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!(
+            "{display_path}: omits {} {noun} without a unique match during v4 upgrade ({sample}). Review the file, or from the project root run `fallow duplication --save-baseline {arg}` to refresh it.",
+            dropped.len()
+        ),
+        None => format!(
+            "{display_path}: omits {} {noun} without a unique match during v4 upgrade ({sample}). Review the file or refresh the duplication baseline from the project root.",
+            dropped.len()
+        ),
+    }
 }

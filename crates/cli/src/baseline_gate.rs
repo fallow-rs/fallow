@@ -197,11 +197,13 @@ pub fn health_gate_failed(
 /// Reject invalid save targets before analysis starts.
 #[must_use]
 pub fn refuse_save_before_analysis(
+    root: &Path,
     save_path: Option<&Path>,
+    kind: BaselineKind,
     output: fallow_config::OutputFormat,
 ) -> Option<std::process::ExitCode> {
     let refusal =
-        fallow_engine::baseline::BaselineFile::for_update(Path::new("."), save_path?).err()?;
+        fallow_engine::baseline::BaselineFile::for_update(root, save_path?, kind).err()?;
     Some(crate::error::emit_input_error(&refusal, output))
 }
 

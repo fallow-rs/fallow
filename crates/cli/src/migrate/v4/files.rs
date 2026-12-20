@@ -61,6 +61,7 @@ pub(in crate::migrate) struct Plan {
     pub root: PathBuf,
     pub notes: Vec<String>,
     edits: Vec<Edit>,
+    noted_baselines: rustc_hash::FxHashSet<PathBuf>,
     pub(super) shared: super::config_paths::SharedConfigs,
 }
 
@@ -72,6 +73,7 @@ impl Plan {
                 "fallow 3.59 and later read the upgraded files. Earlier versions do not.".into(),
             ],
             edits: Vec::new(),
+            noted_baselines: rustc_hash::FxHashSet::default(),
             shared: super::config_paths::SharedConfigs::default(),
         }
     }
@@ -88,6 +90,14 @@ impl Plan {
 
     pub(super) fn has(&self, path: &Path) -> bool {
         self.edits.iter().any(|e| e.path == path)
+    }
+
+    pub(in crate::migrate) fn note_baseline(&mut self, path: PathBuf) {
+        self.noted_baselines.insert(path);
+    }
+
+    pub(super) fn is_noted_baseline(&self, path: &Path) -> bool {
+        self.noted_baselines.contains(path)
     }
 
     /// Whether an edit adds `text` to a file that did not contain it.

@@ -4,8 +4,9 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{parse_json, run_fallow_raw};
+use crate::common::{fallow_bin, parse_json, run_fallow_raw};
 use std::fs;
+use std::process::Command;
 
 /// Create a temp dir with a knip config for migration testing.
 fn migrate_temp_dir(suffix: &str, config_name: &str, config_content: &str) -> std::path::PathBuf {
@@ -1781,4 +1782,325 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
         assert_eq!(output.code, 2, "{base}: {}", output.stdout);
         assert!(output.stdout.contains("base.json"), "{}", output.stdout);
     }
+}
+
+fn run_migrate_v4_write(root: &std::path::Path) -> crate::common::CommandOutput {
+    run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ])
+}
+
+#[test]
+fn migrate_v4_leaves_legacy_health_baseline_without_identities_and_allows_resave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"audit":{"healthBaseline":"fallow-baselines/health.json"},"duplicates":{"minTokens":50}}"#,
+    )
+    .unwrap();
+    let legacy_health = r#"{"finding_counts":{"src/index.ts":{"complexity_high":{"count":1}}},"runtime_coverage_findings":[],"target_keys":[]}"#;
+    fs::write(root.join("fallow-baselines/health.json"), legacy_health).unwrap();
+
+    let first = run_migrate_v4_write(root);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let notes: Vec<&str> = first_json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    let health_notes: Vec<&&str> = notes
+        .iter()
+        .filter(|note| {
+            note.contains("fallow-baselines/health.json")
+                && (note.contains("v3 health baseline")
+                    || note.contains("left it unchanged")
+                    || note.contains("unconverted"))
+        })
+        .collect();
+    assert_eq!(health_notes.len(), 1, "{notes:#?}");
+    assert!(
+        health_notes[0].contains("From the project root, run `fallow health --save-baseline fallow-baselines/health.json`")
+            && health_notes[0].contains("--no-baseline"),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("<path>")),
+        "{notes:#?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("fallow-baselines/health.json")).unwrap(),
+        legacy_health
+    );
+
+    let second = run_migrate_v4_write(root);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Execute the printed recovery command from the project root without rewriting its path.
+    let resave = Command::new(fallow_bin())
+        .current_dir(root)
+        .args([
+            "health",
+            "--save-baseline",
+            "fallow-baselines/health.json",
+            "--quiet",
+        ])
+        .env("RUST_LOG", "")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        resave.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&resave.stdout),
+        String::from_utf8_lossy(&resave.stderr)
+    );
+    let saved: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("fallow-baselines/health.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["version"], 4);
+    assert!(saved["health"].is_object());
+
+    let check = run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert!(
+        check.code == 0 || check.code == 1,
+        "code {}: {} {}",
+        check.code,
+        check.stdout,
+        check.stderr
+    );
+}
+
+#[test]
+fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        r#"export const start = () => import("./impl");"#,
+    )
+    .unwrap();
+    let sample = "export const surplus = 1;\nexport function process(input: string) {\n  let total = 0;\n  if (input.length > 10) {\n    total += input.length;\n  } else if (input === \"one\") {\n    total += 1;\n  }\n  return total;\n}\n";
+    for file in ["src/impl.ts", "src/more.ts"] {
+        fs::write(root.join(file), sample).unwrap();
+    }
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"duplicates":{"mode":"weak","minTokens":10,"minLines":3},"baselines":{"dupes":".fallow-baselines/dupes.json"}}"#,
+    )
+    .unwrap();
+    let dupes_path = root.join(".fallow-baselines/dupes.json");
+    fs::write(
+        &dupes_path,
+        r#"{"normalized_clone_fingerprints":["dup:6b4b42b6:2","dup:deadbeef:3"]}"#,
+    )
+    .unwrap();
+
+    let migrate = || {
+        run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ])
+    };
+    let first = migrate();
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let first_json = parse_json(&first);
+    let notes: Vec<&str> = first_json["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        notes.iter().any(|note| {
+            note.contains(".fallow-baselines/dupes.json")
+                && note.contains("dup:deadbeef:3")
+                && note.contains("fallow duplication --save-baseline .fallow-baselines/dupes.json")
+        }),
+        "{notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("<path>")),
+        "{notes:#?}"
+    );
+
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 4);
+    let keys = upgraded["duplication"]["normalized_clone_fingerprints"]
+        .as_array()
+        .unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys[0].as_str().unwrap().ends_with("6b4b42b6:2"));
+
+    let second = migrate();
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Saving over a legacy v3 dupes.json directly also succeeds.
+    fs::write(
+        &dupes_path,
+        r#"{"clone_groups":["src/stale.ts:1-10|src/other.ts:1-10"]}"#,
+    )
+    .unwrap();
+    let resave = run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--save-baseline",
+        dupes_path.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(resave.code, 0, "{} {}", resave.stdout, resave.stderr);
+    let resaved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(resaved["version"], 4);
+    assert!(resaved["duplication"].is_object());
+}
+
+#[test]
+fn migrate_v4_omits_unparsed_collision_clone_keys_and_refuses_ambiguous_legacy_shapes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join(".fallow-baselines")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const answer = 42;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"baselines":{"dupes":".fallow-baselines/dupes.json"}}"#,
+    )
+    .unwrap();
+    let dupes_path = root.join(".fallow-baselines/dupes.json");
+    fs::write(
+        &dupes_path,
+        r#"{"normalized_clone_fingerprints":["dup:c77b3abb6f87acd9-r1:2"]}"#,
+    )
+    .unwrap();
+
+    let first = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(first.code, 0, "{} {}", first.stdout, first.stderr);
+    let upgraded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
+    assert_eq!(upgraded["version"], 4);
+    assert_eq!(
+        upgraded["duplication"]["normalized_clone_fingerprints"],
+        serde_json::json!([])
+    );
+
+    // An all-dropped upgraded baseline loads cleanly during duplication analysis.
+    let dup_run = Command::new(fallow_bin())
+        .current_dir(root)
+        .args(["duplication", "--format", "json", "--quiet"])
+        .env("RUST_LOG", "")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        dup_run.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&dup_run.stdout),
+        String::from_utf8_lossy(&dup_run.stderr)
+    );
+
+    let second = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);
+    assert_eq!(parse_json(&second)["changes"], serde_json::json!([]));
+
+    // Mixed-kind payloads configured as dupes must be refused without overwriting.
+    let mixed_dir = tempfile::tempdir().unwrap();
+    let mixed_root = mixed_dir.path();
+    fs::create_dir_all(mixed_root.join("src")).unwrap();
+    fs::write(
+        mixed_root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(mixed_root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        mixed_root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"baselines":{"dupes":"ambiguous.json"}}"#,
+    )
+    .unwrap();
+    let ambiguous_body = r#"{"kind":"health","finding_counts":{},"clone_groups":["stale"]}"#;
+    fs::write(mixed_root.join("ambiguous.json"), ambiguous_body).unwrap();
+    let mixed_run = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        mixed_root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(
+        mixed_run.code, 2,
+        "{} {}",
+        mixed_run.stdout, mixed_run.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(mixed_root.join("ambiguous.json")).unwrap(),
+        ambiguous_body
+    );
 }

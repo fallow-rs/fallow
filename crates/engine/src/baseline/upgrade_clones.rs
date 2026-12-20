@@ -59,6 +59,15 @@ impl Matches {
     }
 }
 
+/// Result of upgrading saved duplication baseline keys against the current sources.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BaselineCloneUpgrade {
+    /// Full v4 clone keys recovered or kept from the saved baseline.
+    pub upgraded: Vec<String>,
+    /// Legacy or invalid keys that did not match a single current clone group.
+    pub dropped: Vec<String>,
+}
+
 /// One migration can need the same detection pass for ignored clones and a baseline.
 pub struct CloneKeys<'a> {
     root: &'a Path,
@@ -113,11 +122,7 @@ impl<'a> CloneKeys<'a> {
     ) -> Result<Vec<String>, String> {
         keys.iter()
             .map(|key| {
-                if key
-                    .strip_prefix("dup:")
-                    .and_then(|s| s.split_once(':'))
-                    .is_some_and(|(digest, _)| digest.len() == 8)
-                {
+                if is_short_clone_key(key) {
                     recover(&self.lookup(config, production)?.normalized, key)
                 } else if fallow_config::is_valid_ignored_clone_key(key) {
                     Ok(key.clone())
@@ -132,14 +137,19 @@ impl<'a> CloneKeys<'a> {
 
     /// Upgrade v3 baseline keys in the production scope of the saved run.
     ///
+    /// Uniquely matched keys upgrade to their v4 form. Stale, ambiguous, or
+    /// malformed keys are returned in `dropped` so migration does not abort on
+    /// baseline drift.
+    ///
     /// # Errors
     ///
-    /// Reject malformed keys and keys without exactly one matching group.
+    /// Returns an error if the legacy payload cannot be deserialized or clone
+    /// detection fails.
     pub fn baseline(
         &mut self,
         source: &serde_json::Value,
         config: &FallowConfig,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<BaselineCloneUpgrade, String> {
         #[derive(Default, serde::Deserialize)]
         #[serde(default)]
         struct Legacy {
@@ -151,10 +161,32 @@ impl<'a> CloneKeys<'a> {
         let data = Legacy::deserialize(source).map_err(|e| e.to_string())?;
         let production =
             fallow_output::BaselineMode::from_saved_names(&data.scope_reasons).production;
+        let mut upgrade = BaselineCloneUpgrade::default();
         if !data.normalized_clone_fingerprints.is_empty()
             || (data.clone_fingerprints.is_empty() && data.clone_groups.is_empty())
         {
-            return self.normalized(&data.normalized_clone_fingerprints, config, production);
+            for key in &data.normalized_clone_fingerprints {
+                if is_short_clone_key(key) {
+                    if let Some(full) = self
+                        .lookup(config, production)?
+                        .normalized
+                        .get(key)
+                        .cloned()
+                        .flatten()
+                    {
+                        upgrade.upgraded.push(full);
+                    } else {
+                        upgrade.dropped.push(key.clone());
+                    }
+                } else if fallow_config::is_valid_ignored_clone_key(key)
+                    && !crate::duplication::is_unparsed_collision_key(key)
+                {
+                    upgrade.upgraded.push(key.clone());
+                } else {
+                    upgrade.dropped.push(key.clone());
+                }
+            }
+            return Ok(upgrade);
         }
         let matches = self.lookup(config, production)?;
         let (keys, lookup) = if data.clone_fingerprints.is_empty() {
@@ -162,14 +194,29 @@ impl<'a> CloneKeys<'a> {
         } else {
             (&data.clone_fingerprints, &matches.raw)
         };
-        keys.iter().map(|key| recover(lookup, key)).collect()
+        for key in keys {
+            if let Some(full) = lookup.get(key).cloned().flatten() {
+                upgrade.upgraded.push(full);
+            } else {
+                upgrade.dropped.push(key.clone());
+            }
+        }
+        Ok(upgrade)
     }
 }
 
+fn is_short_clone_key(key: &str) -> bool {
+    key.strip_prefix("dup:")
+        .and_then(|s| s.split_once(':'))
+        .is_some_and(|(digest, _)| digest.len() == 8)
+}
+
 fn recover(lookup: &Lookup, key: &str) -> Result<String, String> {
-    lookup.get(key).cloned().flatten().ok_or_else(|| format!(
-        "Cannot match clone key {key:?} to one group. Migrate on the original revision or review ignoredClones and run fallow duplication --save-baseline <path>."
-    ))
+    lookup.get(key).cloned().flatten().ok_or_else(|| {
+        format!(
+            "Cannot match clone key {key:?} to one group. Migrate on the original revision or review duplication.ignoredClones."
+        )
+    })
 }
 
 /// Generate a stable key for a clone group based on its instance locations.

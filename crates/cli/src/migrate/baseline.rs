@@ -7,6 +7,52 @@ use fallow_engine::baseline::{BASELINE_KEY_SCHEME, BaselineFile, BaselineSetting
 use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
 use serde_json::{Value, json};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ConvertError {
+    /// Legacy v3 health baseline lacks per-function identities.
+    HealthMissingIdentities,
+    /// Legacy v3 health baseline has ambiguous file-lines categories.
+    HealthAmbiguousCategories,
+    /// Other conversion error.
+    Message(String),
+}
+
+pub(super) fn shell_baseline_arg(display_path: &str) -> Option<String> {
+    let guarded = if display_path.starts_with('-') {
+        format!("./{display_path}")
+    } else {
+        display_path.to_string()
+    };
+    fallow_types::display_text::shell_word(&guarded).map(std::borrow::Cow::into_owned)
+}
+
+impl ConvertError {
+    pub(super) fn into_message(self, display_path: Option<&str>) -> String {
+        let save_cmd = |command: &str| match display_path {
+            Some(path) => match shell_baseline_arg(path) {
+                Some(arg) => format!("From the project root, run `{command} {arg}`"),
+                None => format!("From the project root, save a new baseline for {path}"),
+            },
+            None => format!("Run `{command} <path>`"),
+        };
+        match self {
+            Self::HealthMissingIdentities => {
+                format!(
+                    "missing function identities. {}",
+                    save_cmd("fallow health --save-baseline")
+                )
+            }
+            Self::HealthAmbiguousCategories => {
+                format!(
+                    "ambiguous health categories. {}",
+                    save_cmd("fallow health --save-baseline")
+                )
+            }
+            Self::Message(message) => message,
+        }
+    }
+}
+
 pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
     let source = fallow_engine::saved_file::read_saved_file(root, path).ok()?;
     let data: Value = serde_json::from_str(&source).ok()?;
@@ -27,23 +73,37 @@ pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, Strin
     {
         return None;
     }
-    Some(convert(data, &fallow_config::FallowConfig::default()))
+    let shown = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    Some(
+        convert_for_migration(data, &fallow_config::FallowConfig::default(), Some(&shown))
+            .map_err(|error| error.into_message(Some(&shown))),
+    )
 }
 
-pub(super) fn convert(
+#[cfg(test)]
+pub(super) fn convert(data: Value, config: &fallow_config::FallowConfig) -> Result<String, String> {
+    convert_for_migration(data, config, None).map_err(|error| error.into_message(None))
+}
+
+pub(super) fn convert_for_migration(
     mut data: Value,
     config: &fallow_config::FallowConfig,
-) -> Result<String, String> {
+    display_path: Option<&str>,
+) -> Result<String, ConvertError> {
     let reasons: Vec<String> = serde_json::from_value(
         data.get("scope_reasons")
             .cloned()
             .unwrap_or_else(|| json!([])),
     )
-    .map_err(|_| "invalid baseline scope")?;
+    .map_err(|_| ConvertError::Message("invalid baseline scope".into()))?;
     let mode = fallow_output::BaselineMode::from_saved_names(&reasons);
     let kind = data["kind"].as_str();
     let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
-        convert_dead_code(&mut data, mode)?;
+        convert_dead_code(&mut data, mode, display_path).map_err(ConvertError::Message)?;
         BaselineFile::migrate_suppression_targets(&mut data);
         json!({"version":4,"dead_code":data})
     } else if matches!(kind, Some("dupes" | "duplication"))
@@ -51,80 +111,117 @@ pub(super) fn convert(
         || data.get("normalized_clone_fingerprints").is_some()
         || data.get("clone_fingerprints").is_some()
     {
-        let keys = data
-            .get("normalized_clone_fingerprints")
-            .and_then(Value::as_array);
-        if keys.is_none_or(Vec::is_empty)
-            && ["clone_groups", "clone_fingerprints"].iter().any(|key| {
-                data[*key]
-                    .as_array()
-                    .is_some_and(|entries| !entries.is_empty())
-            })
-        {
-            return Err(
-                "missing normalized clone identities. Run fallow duplication --save-baseline <path>"
-                    .into(),
-            );
-        }
-        let settings = BaselineSettings::duplication(&config.duplication, mode.production);
-        json!({"version":4,"duplication":{"settings":settings,"normalized_clone_fingerprints":keys.map_or(&[][..], Vec::as_slice)}})
+        convert_duplication(&data, config, mode, display_path)?
     } else {
-        if kind != Some("health")
-            && !["identity_finding_counts", "finding_counts", "findings"]
-                .iter()
-                .any(|key| data.get(*key).is_some())
-        {
-            return Err("Expected a Fallow baseline".into());
-        }
-        let fields = data.as_object_mut().ok_or("invalid health baseline")?;
-        let missing = fields
-            .get("identity_finding_counts")
-            .and_then(Value::as_object)
-            .is_none_or(serde_json::Map::is_empty);
-        if missing
-            && (fields
-                .get("finding_counts")
-                .is_some_and(|v| v != &json!({}))
-                || fields.get("findings").is_some_and(|v| v != &json!([])))
-        {
-            return Err(
-                "missing function identities. Run fallow health --save-baseline <path>".into(),
-            );
-        }
-        if !missing && fields.get("file_lines_categories") != Some(&Value::Bool(true)) {
-            return Err(
-                "ambiguous health categories. Run fallow health --save-baseline <path>".into(),
-            );
-        }
-        for field in [
-            "kind",
-            "scope_reasons",
-            "findings",
-            "finding_counts",
-            "file_lines_categories",
-        ] {
-            fields.remove(field);
-        }
-        fields
-            .entry("identity_finding_counts")
-            .or_insert_with(|| json!({}));
-        let mut identity = fallow_types::semantic::SemanticAnalysisIdentity::syntactic();
-        if config.type_aware.enabled {
-            identity.mode = fallow_types::semantic::SemanticAnalysisMode::TypeAware;
-        }
-        data["settings"] = json!(BaselineSettings::health(
-            &config.health,
-            fallow_engine::health::HealthThresholdOverrides::default(),
-            mode.production,
-            &identity
-        ));
-        json!({"version":4,"health":data})
+        let is_health_kind = kind == Some("health");
+        convert_health(data, config, mode, is_health_kind)?
     };
-    let checked = BaselineFile::parse(&file.to_string())?;
-    serde_json::to_string_pretty(&checked).map_err(|error| error.to_string())
+    let checked = BaselineFile::parse(&file.to_string()).map_err(ConvertError::Message)?;
+    serde_json::to_string_pretty(&checked).map_err(|error| ConvertError::Message(error.to_string()))
 }
 
-fn convert_dead_code(data: &mut Value, mode: fallow_output::BaselineMode) -> Result<(), String> {
+fn convert_duplication(
+    data: &Value,
+    config: &fallow_config::FallowConfig,
+    mode: fallow_output::BaselineMode,
+    display_path: Option<&str>,
+) -> Result<Value, ConvertError> {
+    let keys = data
+        .get("normalized_clone_fingerprints")
+        .and_then(Value::as_array);
+    if keys.is_none_or(Vec::is_empty)
+        && ["clone_groups", "clone_fingerprints"].iter().any(|key| {
+            data[*key]
+                .as_array()
+                .is_some_and(|entries| !entries.is_empty())
+        })
+    {
+        let guidance = match display_path {
+            Some(path) => match shell_baseline_arg(path) {
+                Some(arg) => {
+                    format!("From the project root, run `fallow duplication --save-baseline {arg}`")
+                }
+                None => {
+                    format!("From the project root, save a new duplication baseline for {path}")
+                }
+            },
+            None => "Run `fallow duplication --save-baseline <path>`".into(),
+        };
+        return Err(ConvertError::Message(format!(
+            "missing normalized clone identities. {guidance}"
+        )));
+    }
+    let settings = BaselineSettings::duplication(&config.duplication, mode.production);
+    Ok(json!({
+        "version": 4,
+        "duplication": {
+            "settings": settings,
+            "normalized_clone_fingerprints": keys.map_or(&[][..], Vec::as_slice)
+        }
+    }))
+}
+
+fn convert_health(
+    mut data: Value,
+    config: &fallow_config::FallowConfig,
+    mode: fallow_output::BaselineMode,
+    is_health_kind: bool,
+) -> Result<Value, ConvertError> {
+    if !is_health_kind
+        && !["identity_finding_counts", "finding_counts", "findings"]
+            .iter()
+            .any(|key| data.get(*key).is_some())
+    {
+        return Err(ConvertError::Message("Expected a Fallow baseline".into()));
+    }
+    let fields = data
+        .as_object_mut()
+        .ok_or_else(|| ConvertError::Message("invalid health baseline".into()))?;
+    let missing = fields
+        .get("identity_finding_counts")
+        .and_then(Value::as_object)
+        .is_none_or(serde_json::Map::is_empty);
+    if missing
+        && (fields
+            .get("finding_counts")
+            .is_some_and(|v| v != &json!({}))
+            || fields.get("findings").is_some_and(|v| v != &json!([])))
+    {
+        return Err(ConvertError::HealthMissingIdentities);
+    }
+    if !missing && fields.get("file_lines_categories") != Some(&Value::Bool(true)) {
+        return Err(ConvertError::HealthAmbiguousCategories);
+    }
+    for field in [
+        "kind",
+        "scope_reasons",
+        "findings",
+        "finding_counts",
+        "file_lines_categories",
+    ] {
+        fields.remove(field);
+    }
+    fields
+        .entry("identity_finding_counts")
+        .or_insert_with(|| json!({}));
+    let mut identity = fallow_types::semantic::SemanticAnalysisIdentity::syntactic();
+    if config.type_aware.enabled {
+        identity.mode = fallow_types::semantic::SemanticAnalysisMode::TypeAware;
+    }
+    data["settings"] = json!(BaselineSettings::health(
+        &config.health,
+        fallow_engine::health::HealthThresholdOverrides::default(),
+        mode.production,
+        &identity
+    ));
+    Ok(json!({"version":4,"health":data}))
+}
+
+fn convert_dead_code(
+    data: &mut Value,
+    mode: fallow_output::BaselineMode,
+    display_path: Option<&str>,
+) -> Result<(), String> {
     let fields = data.as_object_mut().ok_or("invalid dead-code baseline")?;
     fields.remove("kind");
     if !fields.contains_key("identity") {
@@ -140,10 +237,18 @@ fn convert_dead_code(data: &mut Value, mode: fallow_output::BaselineMode) -> Res
                     .as_str()
                     .and_then(|key| canonical_from_legacy(category, key))
                     .ok_or_else(|| {
-                        format!(
-                            "cannot convert {category} without source information. \
-                             Run fallow dead-code --save-baseline <path>"
-                        )
+                        let guidance = match display_path {
+                            Some(path) => match shell_baseline_arg(path) {
+                                Some(arg) => format!(
+                                    "Remove or move {path} first, then from the project root run `fallow dead-code --save-baseline {arg}`, or save to a new path."
+                                ),
+                                None => format!(
+                                    "Remove or move {path} first, then save a new dead-code baseline from the project root."
+                                ),
+                            },
+                            None => "Remove or move the legacy file first, or save to a new path with `fallow dead-code --save-baseline <path>`.".into(),
+                        };
+                        format!("cannot convert {category} without source information. {guidance}")
                     })?;
                 *entry = Value::String(key);
             }
@@ -359,5 +464,57 @@ mod tests {
         assert_eq!(file["health"]["identity_finding_counts"], keys);
         assert!(file["health"].get("finding_counts").is_none());
         Ok(())
+    }
+
+    #[test]
+    fn from_file_errors_name_actual_relative_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sub = root.join(".fallow-baselines");
+        std::fs::create_dir_all(&sub).unwrap();
+        let health = sub.join("health.json");
+        std::fs::write(
+            &health,
+            r#"{"kind":"health","finding_counts":{"a.ts":{"complexity_high":{"count":1}}}}"#,
+        )
+        .unwrap();
+        let err = from_file(root, &health).unwrap().unwrap_err();
+        assert!(
+            err.contains("fallow health --save-baseline .fallow-baselines/health.json"),
+            "{err}"
+        );
+        assert!(!err.contains("<path>"), "{err}");
+
+        let spaced_dir = root.join("my baselines");
+        std::fs::create_dir_all(&spaced_dir).unwrap();
+        let spaced = spaced_dir.join("health.json");
+        std::fs::write(
+            &spaced,
+            r#"{"kind":"health","finding_counts":{"a.ts":{"complexity_high":{"count":1}}}}"#,
+        )
+        .unwrap();
+        let spaced_err = from_file(root, &spaced).unwrap().unwrap_err();
+        assert!(
+            spaced_err.contains("fallow health --save-baseline 'my baselines/health.json'"),
+            "{spaced_err}"
+        );
+
+        assert_eq!(
+            shell_baseline_arg("-dash.json").as_deref(),
+            Some("./-dash.json")
+        );
+
+        let dead = sub.join("dead-code.json");
+        std::fs::write(
+            &dead,
+            r#"{"kind":"dead-code","stale_suppressions":["old"]}"#,
+        )
+        .unwrap();
+        let dead_err = from_file(root, &dead).unwrap().unwrap_err();
+        assert!(
+            dead_err.contains("Remove or move .fallow-baselines/dead-code.json first"),
+            "{dead_err}"
+        );
+        assert!(!dead_err.contains("<path>"), "{dead_err}");
     }
 }
