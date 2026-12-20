@@ -2,9 +2,9 @@
 # Run from the repository root with the current build on PATH.
 set -euo pipefail
 
-# The Action can leave an empty scope in GITHUB_ENV. Each test must resolve
-# its own scope and artifact directory from its inputs.
-unset FALLOW_SCOPE_CHANGED_SINCE
+# The Action can leave an empty scope or artifact manifest in GITHUB_ENV.
+# Each test must resolve its own scope and artifact directory from its inputs.
+unset FALLOW_SCOPE_CHANGED_SINCE FALLOW_ACTION_ARTIFACTS_MANIFEST
 
 work=$(mktemp -d)
 export GITHUB_OUTPUT="$work/output" GITHUB_ENV="$work/env" RUNNER_TEMP="$work"
@@ -196,7 +196,7 @@ run_action_audit_step() {
   load_github_env
   (
     cd "$checkout"
-    env ${env_exports[@]+"${env_exports[@]}"} \
+    env -u FALLOW_ACTION_ARTIFACTS_MANIFEST ${env_exports[@]+"${env_exports[@]}"} \
       GITHUB_ENV="$env_file" GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary_file" \
       RUNNER_TEMP="$runner_tmp" GITHUB_WORKSPACE="$checkout" \
       INPUT_ROOT=. INPUT_AUTO_CHANGED_SINCE=false INPUT_COMMAND=audit INPUT_DIFF_FILE="" \
@@ -206,7 +206,7 @@ run_action_audit_step() {
   load_github_env
   (
     cd "$checkout"
-    env ${env_exports[@]+"${env_exports[@]}"} \
+    env -u FALLOW_ACTION_ARTIFACTS_MANIFEST ${env_exports[@]+"${env_exports[@]}"} \
       GITHUB_ENV="$env_file" GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary_file" \
       RUNNER_TEMP="$runner_tmp" GITHUB_WORKSPACE="$checkout" \
       INPUT_ROOT=. INPUT_AUTO_CHANGED_SINCE=false INPUT_COMMAND=audit \
@@ -224,7 +224,7 @@ run_action_audit_step() {
   [ -n "$artifacts_dir" ] || artifacts_dir=.
   (
     cd "$checkout"
-    env ${env_exports[@]+"${env_exports[@]}"} \
+    env -u FALLOW_ACTION_ARTIFACTS_MANIFEST ${env_exports[@]+"${env_exports[@]}"} \
       GITHUB_ENV="$env_file" GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary_file" \
       RUNNER_TEMP="$runner_tmp" GITHUB_WORKSPACE="$checkout" \
       FALLOW_COMMAND=audit CHANGED_SINCE="$changed_since" INPUT_ROOT=. \

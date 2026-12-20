@@ -9,6 +9,7 @@ FIXTURES="$DIR/fixtures"
 # The scope step writes to $RUNNER_TEMP/fallow-scope. A private directory
 # keeps two runs of this suite on one machine apart.
 RUN_SH_RUNNER_TEMP=$(mktemp -d)
+unset FALLOW_ACTION_ARTIFACTS_MANIFEST
 export RUNNER_TEMP="$RUN_SH_RUNNER_TEMP"
 PASSED=0
 FAILED=0

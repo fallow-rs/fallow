@@ -83,7 +83,7 @@ sc_run_scope() {
   mkdir -p "$work.runner"
   (
     cd "$work" || exit 1
-    env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE \
+    env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u FALLOW_ACTION_ARTIFACTS_MANIFEST \
       PATH="$SC_BIN:$PATH" \
       RUNNER_TEMP="$work.runner" \
       GITHUB_ENV="$work.env" \
@@ -107,7 +107,7 @@ sc_run_analyze() {
   fi
   (
     cd "$work" || exit 1
-    env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE \
+    env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u FALLOW_ACTION_ARTIFACTS_MANIFEST \
       PATH="$SC_BIN:$PATH" \
       RUNNER_TEMP="$work.runner" \
       ${env_lines[@]+"${env_lines[@]}"} \
