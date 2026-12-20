@@ -159,7 +159,7 @@ fn cloud_login_with_a_secret_service_stores_the_key_in_the_keyring() {
 /// Run `cloud logout` with a fake `secret-tool` whose body is `script`, a
 /// D-Bus address, and a credentials file that holds a key for the endpoint.
 /// Returns the output and the text of the credentials file after the logout.
-fn logout_with_fake_secret_tool(script: &str) -> (CommandOutput, String) {
+fn logout_with_fake_keyring(script: &str) -> (CommandOutput, String) {
     let (dir, home) = project();
     let bin = home.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -196,7 +196,7 @@ fn logout_with_fake_secret_tool(script: &str) -> (CommandOutput, String) {
 
 #[test]
 fn cloud_logout_reports_a_keychain_that_keeps_the_key() {
-    let (logout, left) = logout_with_fake_secret_tool(&format!(
+    let (logout, left) = logout_with_fake_keyring(&format!(
         "if [ \"$1\" = lookup ]; then echo {ISSUED_KEY}; exit 0; fi\nexit 1"
     ));
 
@@ -221,7 +221,7 @@ fn cloud_logout_reports_a_keychain_that_keeps_the_key() {
 
 #[test]
 fn cloud_logout_without_a_secret_service_uses_only_the_file() {
-    let (logout, left) = logout_with_fake_secret_tool("exit 1");
+    let (logout, left) = logout_with_fake_keyring("exit 1");
 
     assert_eq!(
         logout.code, 0,
