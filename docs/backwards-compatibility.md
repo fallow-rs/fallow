@@ -1553,6 +1553,13 @@ has `ignoreDefaults: false`. Remove the patterns to include tests.
 When only a script or a CI file sets a duplication threshold, the migration
 does not change the config. It prints the patterns as a manual step with the
 file and line.
+V3 ignored `--threshold 0`, and v4 fails on any duplication above 0%. The
+migration tells you to remove the option. It also names `--dupes-threshold`,
+which v4 does not have.
+
+If a config sets `ignoreDefaults: false` and extends a config that now has the
+patterns, the migration prints the `duplication.ignore` value that keeps the
+test files.
 
 The migration of Fallow 3.59 does not add the patterns. If you already ran it,
 run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add the patterns.

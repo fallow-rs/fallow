@@ -1,11 +1,22 @@
 //! The manual step for a duplication threshold outside the config. The config
 //! upgrade cannot see these calls, so it does not keep the v3 test patterns.
 
-use super::super::{config::script_threshold_note, health_gates::HealthGateOptions};
-use super::{CommandMode, arms_threshold, dynamic_value, gates_duplication, key_line};
+use super::super::health_gates::HealthGateOptions;
+use super::super::invocations::{Threshold, arms_threshold, duplication_threshold};
+use super::{CommandMode, dynamic_value, key_line};
 
 pub(super) fn script_threshold(command: &str, gates: HealthGateOptions) -> Option<String> {
-    (!gates.skips_test_files && gates_duplication(command)).then(script_threshold_note)
+    let files = gates.duplication;
+    match duplication_threshold(command)? {
+        Threshold::Set if files.settled => None,
+        Threshold::Set | Threshold::OtherConfig => Some(files.advice()),
+        Threshold::Zero => Some(
+            "V3 ignored a duplication threshold of 0. V4 fails the run on any duplication above 0%. Remove `--threshold 0` to keep the v3 result.".to_owned(),
+        ),
+        Threshold::Removed => Some(
+            "V4 has no `--dupes-threshold` option. Set `duplication.threshold` in the config and repeat the migration, which then keeps the v3 file set.".to_owned(),
+        ),
+    }
 }
 
 impl CommandMode {
@@ -34,22 +45,64 @@ impl CommandMode {
         if !combined && !matches!(name, "dupes" | "duplication") {
             return;
         }
-        let gate = keys().find(|(_, key)| {
-            (key.key == threshold && arms_threshold(key.value))
-                || (key.key == args
-                    && (gates_duplication(&format!("fallow dupes {}", key.value))
-                        || (combined && gates_duplication(&format!("fallow {}", key.value)))))
-        });
-        if let Some((line, _)) = gate.filter(|_| !self.health_gates.skips_test_files) {
-            self.notices.push((line, script_threshold_note()));
-        }
+        let notes: Vec<_> = keys()
+            .filter_map(|(line, key)| {
+                let note = if key.key == threshold {
+                    (arms_threshold(key.value) && !key.value.is_empty())
+                        .then(|| script_threshold("fallow dupes --threshold 1", self.health_gates))
+                        .flatten()
+                } else if key.key == args {
+                    let value = block_text(lines, line - 1, key.value);
+                    let run = if name.is_empty() {
+                        "fallow"
+                    } else {
+                        "fallow dupes"
+                    };
+                    script_threshold(&format!("{run} {value}"), self.health_gates)
+                } else {
+                    None
+                };
+                Some((line, note?))
+            })
+            .collect();
+        self.notices.extend(notes);
     }
+}
+
+/// The value of a key, or the lines of its block scalar.
+fn block_text(lines: &[String], at: usize, value: &str) -> String {
+    if !value.starts_with(['>', '|']) {
+        return value.to_owned();
+    }
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let parent = indent(&lines[at]);
+    let block: Vec<&str> = lines[at + 1..]
+        .iter()
+        .take_while(|line| line.trim().is_empty() || indent(line) > parent)
+        .map(|line| line.trim())
+        .collect();
+    block.join(" ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::{Note, script_files::old_selection_lines, tests::gitlab, workflow};
     use super::*;
+
+    #[test]
+    fn the_advice_follows_the_config_of_the_run() {
+        let advice = |command: &str, config: serde_json::Value| {
+            script_threshold(command, HealthGateOptions::from_config(false, &config))
+        };
+        let run = "fallow dupes --threshold 5";
+        let links = "ignoreSymlinks";
+        assert!(advice(run, serde_json::json!({})).unwrap().contains(links));
+        let config = serde_json::json!({"duplication": {"ignoreSymlinks": true}});
+        assert!(!advice(run, config).unwrap().contains(links));
+        let config = serde_json::json!({"duplication": {"ignoreDefaults": false}});
+        assert!(advice(run, config.clone()).is_none());
+        assert!(advice("fallow dupes -c local.json --threshold 5", config).is_some());
+    }
 
     #[test]
     fn a_threshold_outside_the_config_gets_a_manual_step() {
@@ -75,7 +128,8 @@ jobs:
       - uses: fallow-rs/fallow@v3
         with:
           command: dupes
-          args: --threshold 5
+          args: >-
+            --threshold 5
       - run: fallow dupes --threshold 0
       - run: fallow dupes
       - run: fallow health --threshold 5
@@ -95,11 +149,10 @@ jobs:
                 &mut job,
             );
             let script = old_selection_lines("fallow dupes \\\n  --threshold 5\n", gates);
-            let step = script_threshold_note();
             let lines = |notes: &[Note]| {
                 let mut lines: Vec<usize> = notes
                     .iter()
-                    .filter(|(_, note)| note.contains(&step))
+                    .filter(|(_, note)| note.contains("threshold"))
                     .map(|(line, _)| *line)
                     .collect();
                 lines.sort_unstable();
@@ -107,7 +160,7 @@ jobs:
             };
             [lines(&mode.notices), lines(&job.notices), lines(&script)]
         };
-        let expected = [vec![4, 6, 8, 12, 16], vec![4], vec![1]];
+        let expected = [vec![4, 6, 8, 12, 16, 18], vec![4], vec![1]];
         assert_eq!(notes(serde_json::json!({})), expected);
         for section in [
             serde_json::json!({"ignoreDefaults": false}),
@@ -116,7 +169,7 @@ jobs:
         ] {
             assert_eq!(
                 notes(serde_json::json!({"duplication": section})),
-                [const { Vec::<usize>::new() }; 3]
+                [vec![8, 18], vec![], vec![]]
             );
         }
     }

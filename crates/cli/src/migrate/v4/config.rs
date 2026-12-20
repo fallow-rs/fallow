@@ -70,6 +70,7 @@ pub(super) fn upgrade(
         .as_object_mut()
         .ok_or("Expected a config object")?
         .remove("regression");
+    notes.extend(inherited_patterns_note(config, effective));
     upgrade_duplication(config, effective, preserve)
 }
 
@@ -143,28 +144,77 @@ pub(super) fn test_patterns_note(added: &[&str]) -> Option<String> {
     })
 }
 
-/// Whether the duplication settings already exclude the test files of v3, or
-/// the project turned the built-in ignores off.
-pub(super) fn skips_test_files(config: &Value) -> bool {
-    let section = config
-        .get("duplication")
-        .unwrap_or_else(|| &config["duplicates"]);
-    section["ignoreDefaults"] == false
-        || section.pointer("/tests/ignore") == Some(&true.into())
-        || section["ignore"]
-            .as_array()
-            .is_some_and(|list| V3_TEST_PATTERNS.iter().all(|p| list.iter().any(|v| v == p)))
+/// What the config says about the files that v3 did not analyze.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct DuplicationFiles {
+    /// The config excludes the v3 test patterns, or the project turned the
+    /// built-in ignores off.
+    pub settled: bool,
+    pub sets_symlinks: bool,
 }
 
-/// The manual step for a threshold outside the config. The scan finds it after
-/// the upgrade wrote the config, so the user adds the settings.
-pub(super) fn script_threshold_note() -> String {
-    format!(
-        "This duplication threshold can fail in v4. V3 skipped test files, and v4 analyzes them by default. To keep the v3 result, set `duplication.ignoreSymlinks` to `false` and add {} to `duplication.ignore` in the config.",
-        V3_TEST_PATTERNS
-            .map(|pattern| format!("`{pattern}`"))
-            .join(", ")
-    )
+impl DuplicationFiles {
+    pub(super) fn from_config(config: &Value) -> Self {
+        let section = config
+            .get("duplication")
+            .unwrap_or_else(|| &config["duplicates"]);
+        Self {
+            settled: section["ignoreDefaults"] == false
+                || section.pointer("/tests/ignore") == Some(&true.into())
+                || has_test_patterns(&section["ignore"]),
+            sets_symlinks: !section["ignoreSymlinks"].is_null(),
+        }
+    }
+
+    /// The manual step for a threshold outside the config. The scan finds it
+    /// after the upgrade wrote the config, so the user adds the settings.
+    pub(super) fn advice(self) -> String {
+        let symlinks = if self.sets_symlinks {
+            ""
+        } else {
+            "set `duplication.ignoreSymlinks` to `false` and "
+        };
+        format!(
+            "This duplication threshold can fail in v4. V3 skipped test files, and v4 analyzes them by default. To keep the v3 result, {symlinks}add {} to `duplication.ignore` in the config.",
+            V3_TEST_PATTERNS
+                .map(|pattern| format!("`{pattern}`"))
+                .join(", ")
+        )
+    }
+}
+
+fn has_test_patterns(ignore: &Value) -> bool {
+    let list = ignore.as_array().map_or(&[][..], Vec::as_slice);
+    V3_TEST_PATTERNS
+        .iter()
+        .all(|pattern| list.iter().any(|known| known == pattern))
+}
+
+/// V3 analyzed the test files of a config with `ignoreDefaults: false`. The
+/// migration of its parent can add the test patterns, and the config inherits
+/// them.
+fn inherited_patterns_note(config: &Value, effective: &Value) -> Option<String> {
+    let get = |value: &Value, key: &str| {
+        let section = ["duplication", "duplicates"];
+        section
+            .iter()
+            .find_map(|name| value.get(name)?.get(key))
+            .cloned()
+    };
+    let inherited = get(effective, "ignore")?;
+    if get(config, "ignoreDefaults") != Some(false.into())
+        || get(config, "ignore").is_some()
+        || !has_test_patterns(&inherited)
+    {
+        return None;
+    }
+    let mut rest = inherited;
+    if let Some(list) = rest.as_array_mut() {
+        list.retain(|known| V3_TEST_PATTERNS.iter().all(|pattern| known != pattern));
+    }
+    Some(format!(
+        "The config sets duplication.ignoreDefaults to false and inherits a duplication.ignore list with test patterns. If the migration added these patterns to the extended config, set duplication.ignore to {rest} in this config. Without this change, v4 skips test files that v3 analyzed."
+    ))
 }
 
 /// A v4 container records the file set. Keep it when the config leaves the
@@ -214,7 +264,9 @@ pub(super) fn upgrade_duplication(
         let mode = section["mode"].as_str()?;
         V4_MODES.into_iter().find(|name| *name == mode)
     };
-    let upgraded = v4_mode(&config["duplication"]).is_some();
+    // 3.59 also reads the v4 modes. A section with the v3 name is not upgraded.
+    let upgraded =
+        v4_mode(&config["duplication"]).is_some() && effective.get("duplicates").is_none();
     if upgraded && !preserve {
         return Ok(Vec::new());
     }
@@ -399,6 +451,11 @@ mod tests {
                 "**/__mocks__/**"
             ])
         );
+        // 3.59 reads the v4 mode names too.
+        let mut value = json!({"duplication":{"mode":"exact","threshold":5}});
+        let v3 = json!({"duplicates":{"mode":"exact","threshold":5}});
+        let added = upgrade_duplication(&mut value, &v3, false).unwrap();
+        assert_eq!(added, V3_TEST_PATTERNS);
         for value in [
             json!({"duplication":{"threshold":5,"ignoreDefaults":false}}),
             json!({"duplication":{"mode":"mild"}}),
@@ -432,6 +489,21 @@ mod tests {
         ] {
             assert_eq!(upgrade(json!({}), merged)["ignoreSymlinks"], false);
         }
+    }
+
+    #[test]
+    fn a_child_without_default_ignores_hears_about_the_added_patterns() {
+        let child = json!({"duplication":{"ignoreDefaults":false}});
+        let mut patterns = vec!["gen/**"];
+        patterns.extend(V3_TEST_PATTERNS);
+        let merged = json!({"duplication":{"ignoreDefaults":false,"ignore":patterns}});
+        let note = inherited_patterns_note(&child, &merged).unwrap();
+        assert!(
+            note.contains(r#"duplication.ignore to ["gen/**"]"#),
+            "{note}"
+        );
+        assert!(inherited_patterns_note(&merged, &merged).is_none());
+        assert!(inherited_patterns_note(&json!({}), &merged).is_none());
     }
 
     #[test]

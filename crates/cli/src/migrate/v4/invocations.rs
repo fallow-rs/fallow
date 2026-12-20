@@ -582,47 +582,67 @@ pub(super) fn project_paths(script: &str) -> Vec<(String, Option<String>)> {
 }
 
 fn requests(script: &str, selected: impl Fn(&[Token<'_>]) -> bool) -> bool {
+    find_request(script, |args| selected(args).then_some(())).is_some()
+}
+
+fn find_request<T>(script: &str, find: impl Fn(&[Token<'_>]) -> Option<T>) -> Option<T> {
     let script = script.replace("\\\r\n", "").replace("\\\n", "");
-    script.lines().any(|line| {
-        commands(line).into_iter().any(|tokens| {
-            let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
-                return false;
-            };
-            if !command_position(&tokens[..start]) {
-                return false;
-            }
-            selected(options_part(&tokens[start + 1..]))
+    script.lines().find_map(|line| {
+        commands(line).into_iter().find_map(|tokens| {
+            let start = tokens.iter().position(|token| is_fallow(token.text))?;
+            command_position(&tokens[..start])
+                .then(|| find(options_part(&tokens[start + 1..])))
+                .flatten()
         })
     })
 }
 
-/// Whether a command starts a duplication run with a threshold above zero.
-pub(super) fn gates_duplication(script: &str) -> bool {
-    script.contains("threshold")
-        && requests(script, |args| {
-            let flag = match first_subcommand(args).map(|at| args[at].text) {
-                Some("dupes" | "duplication") => "--threshold",
-                None => "--dupes-threshold",
-                Some(_) => return false,
-            };
-            args.iter().enumerate().any(|(i, token)| {
-                let value = if token.text == flag {
-                    args.get(i + 1).map(|next| next.text)
-                } else {
-                    token
-                        .text
-                        .strip_prefix(flag)
-                        .and_then(|v| v.strip_prefix('='))
-                };
-                value.is_some_and(arms_threshold)
+/// The duplication threshold option of a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Threshold {
+    /// The run uses the project config.
+    Set,
+    /// The run selects its own config file.
+    OtherConfig,
+    /// `--threshold 0` turned the gate off in v3.
+    Zero,
+    /// `--dupes-threshold` of a bare run. V4 has no such option.
+    Removed,
+}
+
+pub(super) fn duplication_threshold(script: &str) -> Option<Threshold> {
+    if !script.contains("threshold") {
+        return None;
+    }
+    find_request(script, |args| {
+        let option = |names: &[&str]| {
+            args.iter().enumerate().find_map(|(index, token)| {
+                let (name, value) = token.text.split_once('=').unzip();
+                names
+                    .contains(&name.unwrap_or(token.text))
+                    .then(|| value.or_else(|| args.get(index + 1).map(|next| next.text)))
+                    .flatten()
             })
-        })
+        };
+        match first_subcommand(args).map(|at| args[at].text) {
+            None => option(&["--dupes-threshold"]).map(|_| Threshold::Removed),
+            Some("dupes" | "duplication") => option(&["--threshold"]).map(|value| {
+                if !arms_threshold(value) {
+                    Threshold::Zero
+                } else if option(&["--config", "-c"]).is_some() {
+                    Threshold::OtherConfig
+                } else {
+                    Threshold::Set
+                }
+            }),
+            Some(_) => None,
+        }
+    })
 }
 
 /// Whether a threshold value gates the run. A variable can hold a number.
 pub(super) fn arms_threshold(value: &str) -> bool {
-    let value = value.trim_matches(['"', '\'']);
-    !value.is_empty() && value.parse() != Ok(0.0)
+    value.trim_matches(['"', '\'']).parse() != Ok(0.0)
 }
 
 pub(super) fn selects_coverage(script: &str) -> bool {

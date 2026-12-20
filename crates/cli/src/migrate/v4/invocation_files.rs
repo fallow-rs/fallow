@@ -23,8 +23,8 @@ use super::health_gates::{
     classify_gitlab_variables,
 };
 use super::invocations::{
-    Command, arms_threshold, gates_duplication, private_leak_list, rewrite_command_for_migration,
-    rule_list, selects_coverage, selects_private_leak,
+    Command, private_leak_list, rewrite_command_for_migration, rule_list, selects_coverage,
+    selects_private_leak,
 };
 use super::yaml_commands::{Found, command_spans};
 

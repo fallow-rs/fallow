@@ -343,7 +343,7 @@ fn plan(
         .ok_or("Expected a config object")?
         .remove("extends");
     let private_leak_off = promoted::private_leak_off(&merged);
-    let health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
+    let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
     config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(merged)?;
     let mut clones = support::CloneKeys::new(&root);
@@ -357,6 +357,8 @@ fn plan(
     }
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &saved, &mut added);
+    // A change of the recorded file set makes the saved baseline incompatible.
+    health_gates.duplication.settled |= saved.ignore.is_some();
     plan.notes.extend(config::test_patterns_note(&added));
     if before != after {
         file.after = render_config_edits(
