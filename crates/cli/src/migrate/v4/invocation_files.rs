@@ -23,8 +23,8 @@ use super::health_gates::{
     classify_gitlab_variables,
 };
 use super::invocations::{
-    Command, private_leak_list, rewrite_command_for_migration, rule_list, selects_coverage,
-    selects_private_leak,
+    Command, command_notes, private_leak_list, rewrite_command_for_migration, rule_list,
+    selects_coverage, selects_private_leak,
 };
 use super::yaml_commands::{Found, command_spans};
 
@@ -529,6 +529,9 @@ fn package_json(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> 
         };
         let line = line_of(source, start);
         let rewrite = mode.rewrite(&script, line);
+        let changed = command_notes::script_notes(&script);
+        mode.notices
+            .extend(changed.into_iter().map(|note| (line, note)));
         notes.extend(
             rewrite
                 .skipped
@@ -1009,6 +1012,8 @@ fn workflow(source: &str, notes: &mut Vec<Note>, mode: &mut CommandMode) -> Stri
     let Some(document) = yaml_document(source, notes) else {
         return source.to_owned();
     };
+    mode.notices
+        .extend(command_notes::workflow_notes(source, document.root()));
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     let shared = anchored_lines(&lines, notes);
     let (mut groups, after) = action_inputs(source, document.root(), &shared, notes);
@@ -1210,6 +1215,8 @@ fn gitlab_document(
     notes: &mut Vec<Note>,
     mode: &mut CommandMode,
 ) -> String {
+    mode.notices
+        .extend(command_notes::gitlab_notes(source, root));
     let mut lines: Vec<String> = source.split_inclusive('\n').map(str::to_owned).collect();
     let mut groups = gitlab_variables(source, root, mode.gitlab_include);
     let anchored = anchored_lines(&lines, notes);
@@ -1847,6 +1854,11 @@ variables:
         assert_eq!(
             found,
             vec![
+                (
+                    root.join(".husky/pre-commit"),
+                    1,
+                    command_notes::script_notes("npx fallow dead-code").remove(0)
+                ),
                 (
                     root.join("Makefile"),
                     2,

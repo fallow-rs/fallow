@@ -404,14 +404,17 @@ fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: 
 }
 
 /// Whether the words before `fallow` start it as a command: nothing, a
-/// variable assignment, or a package runner such as `npx`, `pnpm exec`,
-/// `yarn dlx` or `bunx`, with its options.
+/// variable assignment, a shell word such as `exec` or `if`, or a package
+/// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
 fn command_position(prefix: &[Token<'_>]) -> bool {
     let words: Vec<&str> = prefix
         .iter()
         .map(|token| token.text)
         .skip_while(|word| {
-            word.split_once('=').is_some_and(|(name, _)| {
+            matches!(
+                *word,
+                "exec" | "command" | "time" | "if" | "then" | "else" | "do" | "!"
+            ) || word.split_once('=').is_some_and(|(name, _)| {
                 !name.is_empty()
                     && name
                         .chars()
@@ -1416,6 +1419,9 @@ fn check_invocation(
 
 #[path = "unread_args.rs"]
 pub mod unread_args;
+
+#[path = "command_notes.rs"]
+pub(super) mod command_notes;
 
 fn invocation_launcher(
     line: &str,

@@ -2,7 +2,7 @@
 //! shell scripts, Makefiles and other CI configurations.
 
 use super::super::health_gates::HealthGateOptions;
-use super::super::invocations::rewrite_command_for_migration;
+use super::super::invocations::{command_notes, rewrite_command_for_migration};
 use super::threshold_notes::script_threshold;
 use super::{Disabled, Requests, manual_note, manual_replacements};
 
@@ -51,10 +51,30 @@ pub(super) fn other_files(
             for (line, suggestion) in old_selection_lines(&source, gates) {
                 found.push((path.clone(), line, suggestion));
             }
+            // A document explains a command and does not gate a build.
+            if !path
+                .extension()
+                .is_some_and(|ext| ext == "md" || ext == "mdx")
+            {
+                let notes = command_notes::file_notes(&source, has_blocks(&path));
+                found.extend(
+                    notes
+                        .into_iter()
+                        .map(|(line, note)| (path.clone(), line, note)),
+                );
+            }
         }
     }
     found.sort();
     Ok(found)
+}
+
+fn has_blocks(path: &std::path::Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("makefile") || name.eq_ignore_ascii_case("gnumakefile")
+    }) || path
+        .extension()
+        .is_some_and(|ext| ext == "mk" || ext == "yml" || ext == "yaml")
 }
 
 /// Project files can run Fallow from scripts with any name or extension.

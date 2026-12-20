@@ -62,6 +62,7 @@
         "ci/dynamic.yml:9: left unchanged. Check the value of FALLOW_FAIL_ON_ISSUES and use FALLOW_FINDINGS_GATE.",
         "ci/dynamic.yml:13: left unchanged. Check the value of FALLOW_ONLY and use FALLOW_ONLY_ANALYSES. On a bare run include architecture wherever the list names dead-code.",
         "ci/dynamic.yml:17: left unchanged. Check the value of FALLOW_SKIP and use FALLOW_SKIP_ANALYSES. On a bare run include architecture wherever the list names dead-code.",
+        "ci/inherited.yml:2: V4 moved cycles, boundary violations and policy violations out of `dead-code`. To keep these checks, add a job with `FALLOW_COMMAND: architecture`.",
         "ci/mixed.yml:4: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
         "ci/mixed.yml:9: The v3 GitLab template failed on any clone group. In v4 a clone group fails the run when `code-duplication` is `error`. Set `rules.code-duplication: error` or `FALLOW_FAIL_ON_FINDINGS: \"true\"` to keep that behavior.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
@@ -133,6 +134,7 @@
         "ci/dynamic.yml:9: left unchanged. Check the value of FALLOW_FAIL_ON_ISSUES and use FALLOW_FINDINGS_GATE.",
         "ci/dynamic.yml:13: left unchanged. Check the value of FALLOW_ONLY and use FALLOW_ONLY_ANALYSES. On a bare run include architecture wherever the list names dead-code.",
         "ci/dynamic.yml:17: left unchanged. Check the value of FALLOW_SKIP and use FALLOW_SKIP_ANALYSES. On a bare run include architecture wherever the list names dead-code.",
+        "ci/inherited.yml:2: V4 moved cycles, boundary violations and policy violations out of `dead-code`. To keep these checks, add a job with `FALLOW_COMMAND: architecture`.",
         "ci/mixed.yml:4: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
         "ci/mixed.yml:9: Added `FALLOW_FAIL_ON_FINDINGS: \"true\"` to fail on any clone group. This also promotes `invalid-suppression-marker` and `stale-suppression` warnings to errors.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
