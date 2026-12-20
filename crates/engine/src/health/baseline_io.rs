@@ -104,7 +104,9 @@ pub(super) fn load_health_baseline(
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
     let baseline = BaselineFile::parse(&json)
         .map_err(|error| {
-            HealthError::message(format!("failed to parse health baseline: {error}"), 2)
+            let detail = unupgradable_legacy_health_error(&json, baseline_path, root)
+                .unwrap_or_else(|| format!("failed to parse health baseline: {error}"));
+            HealthError::message(detail, 2)
         })?
         .health
         .ok_or_else(|| HealthError::message(BaselineFile::missing(BaselineKind::Health), 2))?;
@@ -168,6 +170,72 @@ pub(super) fn load_health_baseline(
         data: baseline,
         staleness,
     })
+}
+
+/// Detect a legacy v3 health baseline that `fallow migrate v4` intentionally
+/// leaves untouched (count-only or missing `file_lines_categories`) and return
+/// direct recovery guidance instead of looping back to `fallow migrate v4`.
+fn unupgradable_legacy_health_error(
+    json: &str,
+    baseline_path: &std::path::Path,
+    root: &std::path::Path,
+) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    if !BaselineFile::is_legacy_single_analysis_baseline(&value, BaselineKind::Health) {
+        return None;
+    }
+    let fields = value.as_object()?;
+    let missing_identities = fields
+        .get("identity_finding_counts")
+        .and_then(serde_json::Value::as_object)
+        .is_none_or(serde_json::Map::is_empty);
+    let reason = if missing_identities
+        && (fields
+            .get("finding_counts")
+            .is_some_and(|v| v != &serde_json::json!({}))
+            || fields
+                .get("findings")
+                .is_some_and(|v| v != &serde_json::json!([])))
+    {
+        "v3 count health baselines lack function identities and cannot be upgraded automatically"
+    } else if !missing_identities
+        && fields.get("file_lines_categories") != Some(&serde_json::Value::Bool(true))
+    {
+        "v3 health baselines without `file_lines_categories` have ambiguous categories and cannot be upgraded automatically"
+    } else {
+        return None;
+    };
+    let canonical_baseline = dunce::canonicalize(baseline_path).ok();
+    let stripped = baseline_path.strip_prefix(root).ok().or_else(|| {
+        canonical_baseline
+            .as_deref()
+            .and_then(|path| path.strip_prefix(root).ok())
+    });
+    let from_root = stripped.is_some();
+    let raw_rel = stripped.unwrap_or(baseline_path).to_string_lossy();
+    let rel = if std::path::MAIN_SEPARATOR == '\\' {
+        raw_rel.replace('\\', "/")
+    } else {
+        raw_rel.into_owned()
+    };
+    let guarded = if rel.starts_with('-') {
+        format!("./{rel}")
+    } else {
+        rel
+    };
+    let prefix = if from_root {
+        "From the project root, save"
+    } else {
+        "Save"
+    };
+    match fallow_types::display_text::shell_word(&guarded) {
+        Some(arg) => Some(format!(
+            "failed to parse health baseline: {reason}. {prefix} a v4 identity baseline with `fallow health --save-baseline {arg}`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
+        )),
+        None => Some(format!(
+            "failed to parse health baseline: {reason}. {prefix} a new v4 identity baseline with `fallow health --save-baseline <path>`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
+        )),
+    }
 }
 
 /// The shared staleness decision for this run's counts.

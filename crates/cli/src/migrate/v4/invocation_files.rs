@@ -198,7 +198,9 @@ pub(super) fn add(
         if !meta.is_file() {
             continue;
         }
-        let edit = Edit::read(&root, &path)?;
+        let Some(edit) = plan.read_optional(&path)? else {
+            continue;
+        };
         if disabled.needs_check() {
             disabled.check(&edit.path, selections(&edit.before, kind))?;
         }

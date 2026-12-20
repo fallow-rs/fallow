@@ -1886,7 +1886,7 @@ fn health_requires_identity_buckets_and_refuses_a_count_downgrade() {
     let output = run_health_with_baseline(dir.path(), &["--baseline", name]);
     assert_eq!(output.code, 2);
     assert!(
-        output.stdout.contains("fallow migrate"),
+        output.stdout.contains("--save-baseline health.json"),
         "{}",
         output.stdout
     );

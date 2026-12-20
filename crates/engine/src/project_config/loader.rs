@@ -165,6 +165,17 @@ pub fn find_config_file(root: &Path) -> Option<PathBuf> {
     FallowConfig::find_config_path(root)
 }
 
+/// Find the config file from `root` up to the repository root without loading
+/// it, returning an error when a discovered config entry is a refused symlink.
+///
+/// # Errors
+///
+/// Returns an error if a discovered config entry is a refused symlink.
+pub fn try_find_config_file(root: &Path) -> Result<Option<PathBuf>, String> {
+    register_tracked_link_probe();
+    FallowConfig::try_find_config_path(root)
+}
+
 /// Give config discovery the git probe for a config file link out of the
 /// project: discovery allows such a link when git does not track it. A
 /// host calls it at startup, so that each config discovery, also one

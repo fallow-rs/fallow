@@ -3,7 +3,12 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use fallow_io::path_guard::{is_protected_link_target, outside_link};
-use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_inside};
+use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_bytes_inside, read_to_string_inside};
+
+pub(in crate::migrate) enum OptionalEdit {
+    Text(Edit),
+    NonUtf8(PathBuf),
+}
 
 pub(in crate::migrate) struct Edit {
     pub path: PathBuf,
@@ -31,6 +36,36 @@ impl Edit {
             before,
             after: String::new(),
         })
+    }
+
+    /// Read an optional migration scan target, keeping all path and I/O guards
+    /// strict while returning [`OptionalEdit::NonUtf8`] for non-UTF-8 text so
+    /// optional scans preserve the bytes and record a manual-review note.
+    pub(in crate::migrate) fn read_optional(
+        root: &Path,
+        path: &Path,
+    ) -> Result<OptionalEdit, String> {
+        if outside_link(root, path).is_some() {
+            return Err(format!("Unsafe migration path: {}", path.display()));
+        }
+        let target = dunce::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !target.starts_with(root) || is_protected_link_target(root, &target) {
+            return Err(format!("Protected migration path: {}", path.display()));
+        }
+        let bytes =
+            read_bytes_inside(root, &target, DEFAULT_MAX_READ_BYTES).map_err(|e| e.to_string())?;
+        let rel = target
+            .strip_prefix(root)
+            .map_err(|e| e.to_string())?
+            .to_owned();
+        match String::from_utf8(bytes) {
+            Ok(before) => Ok(OptionalEdit::Text(Self {
+                path: rel,
+                before,
+                after: String::new(),
+            })),
+            Err(_) => Ok(OptionalEdit::NonUtf8(rel)),
+        }
     }
 
     fn check(&self, root: &Path) -> Result<(), String> {
@@ -138,6 +173,25 @@ impl Plan {
         self.edits
             .iter()
             .any(|edit| edit.after.contains(text) && !edit.before.contains(text))
+    }
+
+    pub(in crate::migrate) fn read_optional(
+        &mut self,
+        path: &Path,
+    ) -> Result<Option<Edit>, String> {
+        match Edit::read_optional(&self.root, path)? {
+            OptionalEdit::Text(edit) => Ok(Some(edit)),
+            OptionalEdit::NonUtf8(rel_path) => {
+                let display = rel_path.to_string_lossy().replace('\\', "/");
+                let note = format!(
+                    "{display}: left unchanged. File is not valid UTF-8. Check it by hand."
+                );
+                if !self.notes.iter().any(|existing| existing == &note) {
+                    self.notes.push(note);
+                }
+                Ok(None)
+            }
+        }
     }
 
     pub(in crate::migrate) fn add(&mut self, edit: Edit) -> Result<(), String> {
