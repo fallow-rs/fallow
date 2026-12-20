@@ -223,13 +223,13 @@ inputs:
     required: false
     default: ''
   coverage:
-    description: 'Path to Istanbul coverage-final.json data for accurate CRAP scoring (health, audit, and bare command).'
+    description: 'Use command: health or command: audit. Specify the path to an Istanbul coverage-final.json file for CRAP scores.'
     required: false
   runtime-coverage:
     description: 'Path to paid runtime coverage input for the health command: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json'
     required: false
   coverage-root:
-    description: 'Rebase Istanbul file paths before matching coverage or runtime coverage input (health and audit commands)'
+    description: 'Use command: health or command: audit. Specify the absolute path prefix to remove from coverage or runtime coverage paths.'
     required: false
   min-invocations-hot:
     description: 'Fallow v4 removed min-invocations-hot. Use args --min-invocations-hot.'
@@ -287,7 +287,7 @@ inputs:
     required: false
     default: ''
   score:
-    description: 'Compute health score (0-100 with letter grade). Enables the health delta header in PR comments. The health command and the combined run (empty command) use this input.'
+    description: 'Use command: health to show the health score (0-100) and letter grade.'
     required: false
     default: 'false'
   min-severity:
@@ -301,10 +301,10 @@ inputs:
     required: false
     default: 'false'
   save-snapshot:
-    description: 'Save vital signs snapshot to .fallow/snapshots/ for trend tracking. Use actions/cache to persist across runs. Provide a path or leave empty for default. Works with health and bare command.'
+    description: 'Use command: health. Set this input to true to save a snapshot in .fallow/snapshots/ or specify a file path. Use actions/cache to keep snapshots across runs.'
     required: false
   trend:
-    description: 'Compare current metrics against the most recent saved snapshot and show per-metric deltas. Requires a previous snapshot from save-snapshot. Works with health and bare command.'
+    description: 'Use command: health to compare each metric with the latest snapshot from save-snapshot.'
     required: false
   only-rules:
     description: 'Include rule codes or groups for dead-code or architecture. Leave skip-rules empty.'

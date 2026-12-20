@@ -163,6 +163,16 @@ if [ "$INPUT_COMMAND" != health ] && [ -n "${INPUT_MIN_SCORE:-}${INPUT_MIN_SEVER
   echo "::error::Use min-score and min-severity with command: health."
   exit 2
 fi
+if [ -z "$INPUT_COMMAND" ]; then
+  if [ "${INPUT_SCORE:-}" = true ] || [ "${INPUT_TREND:-}" = true ] || [ -n "${INPUT_SAVE_SNAPSHOT:-}" ]; then
+    echo "::error::Use score, trend and save-snapshot with command: health."
+    exit 2
+  fi
+  if [ -n "${INPUT_COVERAGE:-}${INPUT_COVERAGE_ROOT:-}" ]; then
+    echo "::error::Use coverage and coverage-root with command: health or command: audit."
+    exit 2
+  fi
+fi
 
 
 ARGS=()
@@ -217,6 +227,13 @@ case "$INPUT_COMMAND" in
     [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE")
     [ -n "${INPUT_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
     [ -n "${INPUT_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_PRODUCTION_COVERAGE")
+    [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
+    [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
+    case "${INPUT_SAVE_SNAPSHOT:-}" in
+      "") ;;
+      true) ARGS+=(--save-snapshot) ;;
+      *) ARGS+=(--save-snapshot "$INPUT_SAVE_SNAPSHOT") ;;
+    esac
     ;;
   fix)
     ARGS+=(--dry-run)
@@ -231,20 +248,11 @@ case "$INPUT_COMMAND" in
     ;;
 esac
 case "$INPUT_COMMAND" in
-  ""|health|audit)
+  health|audit)
     [ -n "${INPUT_COVERAGE:-}" ] && ARGS+=(--coverage "$INPUT_COVERAGE")
     [ -n "${INPUT_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$INPUT_COVERAGE_ROOT")
     ;;
 esac
-if [ -z "$INPUT_COMMAND" ] || [ "$INPUT_COMMAND" = health ]; then
-  [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
-  [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
-  case "${INPUT_SAVE_SNAPSHOT:-}" in
-    "") ;;
-    true) ARGS+=(--save-snapshot) ;;
-    *) ARGS+=(--save-snapshot "$INPUT_SAVE_SNAPSHOT") ;;
-  esac
-fi
 
 EXTRA_ARGS=()
 if [ -n "${INPUT_ARGS:-}" ]; then
