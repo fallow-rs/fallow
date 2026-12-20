@@ -216,7 +216,9 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 
 Each section (`dead_code`, `architecture`, `duplication`, `health`) carries the `schema_version` of its standalone envelope. The root `schema_version` changes only when a root field changes.
 
-Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
+Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them.
+
+For a combined run, set `FALLOW_COVERAGE` to the path of the Istanbul or raw V8 coverage data. If the checkout path differs, set `FALLOW_COVERAGE_ROOT` to the original absolute path. Only `fallow health` and `fallow audit` accept `--coverage` and `--coverage-root`.
 
 Only `fallow health` accepts `--score`, `--trend` and `--save-snapshot`. A combined run rejects these flags with exit code 2.
 
