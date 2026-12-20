@@ -4,15 +4,31 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/results-file.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/render-common.sh"
 
+# Format a short Git ref as a safe Markdown code span even when it contains
+# backticks.
+markdown_code_span() {
+  local value=$1 fence='`'
+  while [[ "$value" == *"$fence"* ]]; do
+    fence="${fence}\`"
+  done
+  if [[ "$value" == \`* ]] || [[ "$value" == *\` ]]; then
+    printf '%s %s %s' "$fence" "$value" "$fence"
+  else
+    printf '%s%s%s' "$fence" "$value" "$fence"
+  fi
+}
+
 # The changed-files disclaimer appended when results were scoped to a diff.
 scoping_footnote() {
-  local commit_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/commit/${CHANGED_SINCE}"
-  local health=""
-  # Only a run with health metrics has a whole-project part to name.
-  case "${FALLOW_COMMAND:-}" in
-    ""|health) health=" Health metrics cover the whole project." ;;
-  esac
-  printf '%s' "*Issue counts cover the files changed since [\`${CHANGED_SINCE:0:7}\`](${commit_url}).${health}*"
+  local ref_label
+  ref_label=$(markdown_code_span "${CHANGED_SINCE:0:7}")
+  if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    local encoded_ref
+    encoded_ref=$(jq -rn --arg ref "$CHANGED_SINCE" '$ref | @uri')
+    local commit_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/commit/${encoded_ref}"
+    ref_label="[${ref_label}](${commit_url})"
+  fi
+  printf '%s' "*Scoped to files changed since ${ref_label}.*"
 }
 
 emit_summary() {
