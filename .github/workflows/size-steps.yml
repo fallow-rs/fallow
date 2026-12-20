@@ -1,0 +1,77 @@
+name: Size probe
+on:
+  push:
+    branches: [test/size-steps]
+permissions: {}
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  measure:
+    name: ${{ matrix.name }} ${{ matrix.build }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {name: tip2, ref: a7c0599d8fb40b60f4cad08b7df4e11455f40b78, build: minimal}
+          - {name: tip2, ref: a7c0599d8fb40b60f4cad08b7df4e11455f40b78, build: default}
+          - {name: never, ref: f46798ee29fe6d32bbf9ffab760618462aee4a4a, build: minimal}
+          - {name: never, ref: f46798ee29fe6d32bbf9ffab760618462aee4a4a, build: default}
+          - {name: u32, ref: 381161be1732e711b9053d4021b73c942f29b548, build: minimal}
+          - {name: u32, ref: 381161be1732e711b9053d4021b73c942f29b548, build: default}
+          - {name: revert, ref: 80147cba828807730f336812bb85d322f436b8d5, build: minimal}
+          - {name: revert, ref: 80147cba828807730f336812bb85d322f436b8d5, build: default}
+    defaults:
+      run:
+        shell: bash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: _probe
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: x86_64-unknown-linux-musl
+          cache-key: binary-size-${{ matrix.build }}
+          save-if: 'false'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Install size tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools binutils time
+          cargo install cargo-bloat --version 0.12.1 --locked
+      - name: Add swap for the linker
+        run: |
+          sudo fallocate -l 20G /swap-ledger
+          sudo chmod 600 /swap-ledger
+          sudo mkswap /swap-ledger
+          sudo swapon /swap-ledger
+      - name: Build without debug information
+        run: |
+          sed -i '/^\[profile.release-debug\]$/,/^$/s/^debug = "full"$/debug = false/' Cargo.toml
+          git diff --exit-code Cargo.toml && exit 1 || true
+          grep -A4 '^.profile.release-debug.$' Cargo.toml
+      - name: Measure
+        env:
+          CARGO_HOME: /tmp/ledger-cargo
+          BUILD: ${{ matrix.build }}
+        run: |
+          /usr/bin/time -v node _probe/binary-size-ledger.mjs --measure "$BUILD" --symbols 10000000
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.name }}-${{ matrix.build }}
+          path: ${{ matrix.build }}.json
+          if-no-files-found: error
+          retention-days: 3
