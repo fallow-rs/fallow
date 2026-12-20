@@ -23,9 +23,9 @@ pub const LEAN_PROFILE_KINDS: &[&str] = &["dead-code", "dead-code-grouped", "hea
 /// The body is the envelope of the same `kind`, with these changes:
 ///
 /// - Arrays that are empty are left out: at the root, in each `groups[]`
-///   entry, and in each combined section (`check`, `duplication`, `health`).
+///   entry, and in each combined section (`dead_code`, `duplication`, `health`).
 /// - Dead-code `summary` counts that are zero are left out (the dead-code
-///   root and the combined `check` section).
+///   root and the combined `dead_code` section).
 /// - `workspace_diagnostics` holds one entry per `kind`: the first
 ///   diagnostic of the kind plus `count` when the kind has more than one.
 /// - The health tables `hotspots`, `file_scores` and `large_functions` keep

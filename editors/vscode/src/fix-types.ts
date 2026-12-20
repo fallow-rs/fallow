@@ -59,7 +59,7 @@ export interface FixAction {
    *   endings; not self-healing, normalize with `dos2unix` first).
    * - `low_confidence_off_graph` (#602: export lives in a test, mock, or
    *   fixture directory whose consumers fallow's graph cannot see;
-   *   removal withheld. Still reported by `fallow check`).
+   *   removal withheld. Still reported by `fallow dead-code`).
    * - `low_confidence_unresolved_imports` (#602: the file has an
    *   unresolved import, so its usage graph is incomplete; export removal
    *   withheld).
@@ -161,7 +161,7 @@ export interface FallowFixResult {
    * an unresolved import. Always present; defaults to 0. Unlike the two
    * counters above, a non-zero value does NOT change the exit code (it
    * is an intentional, conservative skip). The exports stay reported by
-   * `fallow check`; the per-entry `skip_reason` distinguishes the three
+   * `fallow dead-code`; the per-entry `skip_reason` distinguishes the three
    * `low_confidence_*` causes, the third being a finding whose verdict
    * rests on a source file the run did not fully analyze.
    */

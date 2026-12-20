@@ -116,8 +116,8 @@ fn run_trace_export_absent_name_errors_with_export_or_member() {
         .as_deref()
         .expect("not-found error should carry help");
     assert!(
-        help.contains("trace_file") && help.contains("project_info"),
-        "help should point at discovery tools: {help}"
+        help.contains("fallow dead-code --trace-file <file>"),
+        "help should name the command that lists the exports: {help}"
     );
 }
 
@@ -140,8 +140,8 @@ fn run_trace_file_missing_file_errors_with_help() {
         .as_deref()
         .expect("not-found error should carry help");
     assert!(
-        help.contains("project_info"),
-        "help should point at project_info: {help}"
+        help.contains("fallow project info --files"),
+        "help should name the command that lists the files: {help}"
     );
 }
 

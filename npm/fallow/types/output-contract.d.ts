@@ -5524,7 +5524,7 @@ description?: (string | null)
 docs?: (string | null)
 }
 /**
- * Envelope emitted by `fallow dead-code --format json` (plus the `check`
+ * Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`
  * block inside the combined and audit envelopes).
  *
  * The body is the full `AnalysisResults` flattened into the envelope so
@@ -9865,7 +9865,7 @@ similarity?: number
 location?: CloneLocation
 /**
  * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
- * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * the MCP `trace` tool with `kind: "clone"`) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
 fingerprint: string
@@ -10268,7 +10268,7 @@ similarity?: number
 location?: CloneLocation
 /**
  * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
- * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * the MCP `trace` tool with `kind: "clone"`) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
 fingerprint: string
@@ -16594,7 +16594,7 @@ unused_in?: string[]
 type_only_in?: string[]
 /**
  * How the code uses each imported name of the dependency. Present on
- * `fallow trace --dependency`, and on the MCP `trace_dependency` tool
+ * `fallow trace --dependency`, and on the MCP `trace` tool with `kind: "dependency"`
  * when a usage parameter is set. Absent on
  * `fallow dead-code --trace-dependency`. The object has its own
  * `schema_version`.
@@ -21715,7 +21715,7 @@ path: string
 sampled_count: number
 }
 /**
- * Envelope emitted by `fallow dead-code --format json` (plus the `check`
+ * Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`
  * block inside the combined and audit envelopes).
  *
  * The body is the full `AnalysisResults` flattened into the envelope so
@@ -22621,7 +22621,7 @@ gate_outcomes?: (GateOutcomes | null)
  */
 request_outcomes?: (RequestOutcomes | null)
 /**
- * Applied package Git refs of the `check` and `duplication` sections. The map
+ * Applied package Git refs of the `dead_code` and `duplication` sections. The map
  * does not narrow the `health` section.
  */
 package_baselines?: PackageBaselineStatus[]
@@ -24822,8 +24822,8 @@ exit_code: number
 /**
  * The separable `decision-surface` envelope: the single call that puts taste-
  * decisions in front of a human, callable without the full pipeline (the
- * `decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus
- * structured `actions[]` per decision.
+ * output of the MCP `audit` tool with `kind: "decision-surface"`). Carries
+ * `kind`/`schema_version` plus structured `actions[]` per decision.
  */
 export interface DecisionSurfaceOutput {
 schema_version: DecisionSurfaceSchemaVersion

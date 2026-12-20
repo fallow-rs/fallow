@@ -68,7 +68,7 @@ inputs:
     description: 'Security rejects this input. Path to a v4 baseline container. The selected analyses read their sections.'
     required: false
   save-baseline:
-    description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow dupes --save-baseline dupes-baseline.json`. The fix, audit and security commands reject it with exit 2.'
+    description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow duplication --save-baseline duplication-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
     description: 'Security rejects true. Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'

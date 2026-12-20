@@ -189,8 +189,8 @@ pub struct DecisionWithActions {
 
 /// The separable `decision-surface` envelope: the single call that puts taste-
 /// decisions in front of a human, callable without the full pipeline (the
-/// `decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus
-/// structured `actions[]` per decision.
+/// output of the MCP `audit` tool with `kind: "decision-surface"`). Carries
+/// `kind`/`schema_version` plus structured `actions[]` per decision.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(

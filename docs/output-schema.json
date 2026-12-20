@@ -55,7 +55,7 @@
           "items": {
             "$ref": "#/definitions/PackageBaselineStatus"
           },
-          "description": "Applied package Git refs of the `check` and `duplication` sections. The map\ndoes not narrow the `health` section."
+          "description": "Applied package Git refs of the `dead_code` and `duplication` sections. The map\ndoes not narrow the `health` section."
         },
         "_meta": {
           "anyOf": [
@@ -1033,7 +1033,7 @@
         "type_aware",
         "exit_code"
       ],
-      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery finding array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
+      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery finding array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
       "title": "fallow dead-code --format json"
     },
     "CheckGroupedOutput": {
@@ -13463,7 +13463,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and\nthe MCP `trace` tool with `kind: \"clone\"`) to deep-dive this group; shown alongside\neach group in the human listing."
         },
         "spread": {
           "type": "integer",
@@ -22534,7 +22534,7 @@
         "exit_code"
       ],
       "title": "fallow audit --decisions --format json",
-      "description": "The separable `decision-surface` envelope: the single call that puts taste-\ndecisions in front of a human, callable without the full pipeline (the\n`decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus\nstructured `actions[]` per decision."
+      "description": "The separable `decision-surface` envelope: the single call that puts taste-\ndecisions in front of a human, callable without the full pipeline (the\noutput of the MCP `audit` tool with `kind: \"decision-surface\"`). Carries\n`kind`/`schema_version` plus structured `actions[]` per decision."
     },
     "DecisionSurfaceSchemaVersion": {
       "type": "integer",
@@ -27526,7 +27526,7 @@
               "type": "null"
             }
           ],
-          "description": "How the code uses each imported name of the dependency. Present on\n`fallow trace --dependency`, and on the MCP `trace_dependency` tool\nwhen a usage parameter is set. Absent on\n`fallow dead-code --trace-dependency`. The object has its own\n`schema_version`."
+          "description": "How the code uses each imported name of the dependency. Present on\n`fallow trace --dependency`, and on the MCP `trace` tool with `kind: \"dependency\"`\nwhen a usage parameter is set. Absent on\n`fallow dead-code --trace-dependency`. The object has its own\n`schema_version`."
         },
         "kind": {
           "type": "string",
@@ -38327,7 +38327,7 @@
         "exit_code"
       ],
       "title": "fallow --format json --lean",
-      "description": "Root of a `--format json --lean` document.\n\nThe body is the envelope of the same `kind`, with these changes:\n\n- Arrays that are empty are left out: at the root, in each `groups[]`\n  entry, and in each combined section (`check`, `duplication`, `health`).\n- Dead-code `summary` counts that are zero are left out (the dead-code\n  root and the combined `check` section).\n- `workspace_diagnostics` holds one entry per `kind`: the first\n  diagnostic of the kind plus `count` when the kind has more than one.\n- The health tables `hotspots`, `file_scores` and `large_functions` keep\n  their first rows (10 by default, the `--top` value when given, all rows\n  with `--full-tables`). `<table>_omitted` counts the rows left out. With\n  `fallow health --top`, the analysis cuts the tables first, so a table\n  that `--top` cut has no `<table>_omitted` count.\n- Repeated action text is in `_meta.actions`. An action without a text\n  field reads it from `_meta.actions[<type>].<field>`.\n\n`schema_version` is the version of the full envelope of the same `kind`."
+      "description": "Root of a `--format json --lean` document.\n\nThe body is the envelope of the same `kind`, with these changes:\n\n- Arrays that are empty are left out: at the root, in each `groups[]`\n  entry, and in each combined section (`dead_code`, `duplication`, `health`).\n- Dead-code `summary` counts that are zero are left out (the dead-code\n  root and the combined `dead_code` section).\n- `workspace_diagnostics` holds one entry per `kind`: the first\n  diagnostic of the kind plus `count` when the kind has more than one.\n- The health tables `hotspots`, `file_scores` and `large_functions` keep\n  their first rows (10 by default, the `--top` value when given, all rows\n  with `--full-tables`). `<table>_omitted` counts the rows left out. With\n  `fallow health --top`, the analysis cuts the tables first, so a table\n  that `--top` cut has no `<table>_omitted` count.\n- Repeated action text is in `_meta.actions`. An action without a text\n  field reads it from `_meta.actions[<type>].<field>`.\n\n`schema_version` is the version of the full envelope of the same `kind`."
     },
     "LeanOutputKind": {
       "oneOf": [
@@ -41009,7 +41009,7 @@
         {
           "type": "string",
           "const": "dead-code",
-          "description": "The dead-code analysis: the `check` section."
+          "description": "The dead-code analysis: the `dead_code` section."
         },
         {
           "type": "string",
@@ -55864,7 +55864,7 @@
         },
         "fingerprint": {
           "type": "string",
-          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and\nthe `trace_clone` MCP tool) to deep-dive this group; shown alongside\neach group in the human listing."
+          "description": "Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and\nthe MCP `trace` tool with `kind: \"clone\"`) to deep-dive this group; shown alongside\neach group in the human listing."
         },
         "spread": {
           "type": "integer",
@@ -56871,7 +56871,7 @@
         "summary",
         "findings"
       ],
-      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `check`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery finding array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
+      "description": "Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`\nblock inside the combined and audit envelopes).\n\nThe body is the full `AnalysisResults` flattened into the envelope so\nevery finding array (`unused_files`, `unused_exports`, ...) lives at the\ntop level, matching the existing wire shape. `entry_points` lifts the\notherwise `#[serde(skip)]`'d `AnalysisResults::entry_point_summary` back\ninto the JSON output. `summary` carries the per-category counts the\nJSON layer always emits.",
       "title": "fallow dead-code --format json"
     },
     "ImpactReportPayload": {

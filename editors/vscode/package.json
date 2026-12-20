@@ -834,7 +834,7 @@
             "on",
             "off"
           ],
-          "description": "Production mode for the sidebar tree and the editor diagnostics (they stay in sync). Production mode excludes test/dev files and only counts production scripts. Editor-only: CI and `fallow check` always report every finding.",
+          "description": "Production mode for the sidebar tree and the editor diagnostics (they stay in sync). Production mode excludes test/dev files and only counts production scripts. Editor-only: CI and `fallow dead-code` always report every finding.",
           "enumDescriptions": [
             "Defer to the project config (.fallowrc.json); the editor does not override it (default)",
             "Force production mode on",
@@ -971,7 +971,7 @@
             "Render Fallow diagnostics as information.",
             "Render Fallow diagnostics as hints, which VS Code shows without squiggles."
           ],
-          "markdownDescription": "Render Fallow editor diagnostics at the selected VS Code severity. `hint` keeps findings available without squiggles. Editor-only; CI and `fallow check` still report every finding."
+          "markdownDescription": "Render Fallow editor diagnostics at the selected VS Code severity. `hint` keeps findings available without squiggles. Editor-only; CI and `fallow dead-code` still report every finding."
         },
         "fallow.diagnostics.mutedCategories": {
           "type": "array",
@@ -980,7 +980,7 @@
           },
           "default": [],
           "scope": "resource",
-          "markdownDescription": "Team-shareable baseline of Fallow diagnostic categories to hide in the editor, such as `code-duplication` or `stale-suppression`. Commit this in `.vscode/settings.json` to give everyone the same quiet starting point. Per-machine mutes can still hide more or show a baseline-hidden category locally. Editor-only; CI and `fallow check` still report every finding."
+          "markdownDescription": "Team-shareable baseline of Fallow diagnostic categories to hide in the editor, such as `code-duplication` or `stale-suppression`. Commit this in `.vscode/settings.json` to give everyone the same quiet starting point. Per-machine mutes can still hide more or show a baseline-hidden category locally. Editor-only; CI and `fallow dead-code` still report every finding."
         },
         "fallow.trace.server": {
           "type": "string",

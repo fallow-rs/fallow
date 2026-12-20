@@ -898,7 +898,7 @@ pub struct DependencyTrace {
     )]
     pub type_only_in: Vec<PathBuf>,
     /// How the code uses each imported name of the dependency. Present on
-    /// `fallow trace --dependency`, and on the MCP `trace_dependency` tool
+    /// `fallow trace --dependency`, and on the MCP `trace` tool with `kind: "dependency"`
     /// when a usage parameter is set. Absent on
     /// `fallow dead-code --trace-dependency`. The object has its own
     /// `schema_version`.

@@ -1894,7 +1894,7 @@ jobs:
           retention-days: 7
           include-hidden-files: false
 
-      # The rolling v1/v3 action tags are pushed by the maintainer's release
+      # The rolling major action tags are pushed by the maintainer's release
       # workflow, not from here: GITHUB_TOKEN can never update a ref whose diff
       # touches .github/workflows/ (GitHub requires the workflows permission,
       # which GITHUB_TOKEN cannot be granted), so the in-workflow push failed
@@ -1902,7 +1902,7 @@ jobs:
 
   # The Dockerfile pins ARG FALLOW_VERSION plus two per-arch sha256 digests by
   # hand. These are refreshed by the maintainer's release workflow, not from
-  # here. Like the crates/napi lockfile catch-up and the rolling v1/v3 tags,
+  # here. Like the crates/napi lockfile catch-up and the rolling major tags,
   # the pin depends on the musl
   # binaries the `build` matrix compiles and `release-assets` stages, which only exist
   # after the publish this workflow performs. The maintainer workflow downloads

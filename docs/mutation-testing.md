@@ -3124,7 +3124,7 @@ wrapper with the scope of the mutation step:
 ```yaml
 # GitHub Actions
 - run: npm ci
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     mutation: true
     mutation-test-command: npx vitest run

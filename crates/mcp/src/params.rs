@@ -525,7 +525,7 @@ pub struct FindDuplicationParams {
 
     /// Show a per-pattern breakdown for default duplicate ignores. `duplication`
     /// prints only that breakdown; the built-in discovery ignores are reported
-    /// by `check`, `dead-code`, `audit` and the default run.
+    /// by `dead-code`, `audit` and the default run.
     /// Human-format only (human/markdown CLI output); MCP JSON responses suppress the note.
     pub explain_skipped: Option<bool>,
 

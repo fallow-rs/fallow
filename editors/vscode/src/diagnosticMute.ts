@@ -45,7 +45,7 @@ const muteScopeTooltip = (filter: DiagnosticFilter): vscode.MarkdownString => {
     lines.push("All Fallow findings visible.");
   }
   lines.push("");
-  lines.push("Local view filter only. CI and `fallow check` still report every finding.");
+  lines.push("Local view filter only. CI and `fallow dead-code` still report every finding.");
   lines.push("To disable a rule project-wide, edit your fallow config.");
   const md = new vscode.MarkdownString(lines.join("\n"));
   md.isTrusted = false;

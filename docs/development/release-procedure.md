@@ -609,8 +609,28 @@ invariants in this file.
     fails, repair and rerun it without burning a tag. If release creation fails
     after tag push, keep the signed tag, remove only an incomplete draft if one
     exists, and retry release creation. Never recreate or move the signed tag.
-    Update the rolling Action tags from maintainer credentials only after the
-    immutable release is published.
+
+    Then move the rolling Action tag with maintainer credentials. First make
+    sure that the `release-published.yml` run of this release is green.
+
+    - The rolling tag is `v<major>` of the released version. For `v4.0.0` it
+      is `v4`. The first release of a major creates the tag.
+    - A tag of an older major never moves. `v1` and `v3` stay at `v3.59.1`.
+
+    ```bash
+    gh run list --repo fallow-rs/fallow --workflow release-published.yml --limit 1
+
+    git ls-remote --tags origin v1 v2 v3
+
+    git tag -f v4 v4.0.0
+    git push origin refs/tags/v4 --force
+
+    git ls-remote --tags origin v1 v2 v3
+    ```
+
+    Use the major and the version of the release in the two middle commands.
+    The two `git ls-remote` commands must print the same commits. If they do
+    not, an older tag moved: push it back to its old commit.
 
 ## Type-aware bundles
 

@@ -47,6 +47,11 @@ fn absent_component_props_cli_selection_and_saved_native_formats() {
             "live report omitted candidate in {format}: {}",
             rendered.stdout
         );
+        assert!(
+            format != "human" || rendered.stdout.contains("\n    Inspected callers: "),
+            "{}",
+            rendered.stdout
+        );
     }
     for format in [
         "github-summary",

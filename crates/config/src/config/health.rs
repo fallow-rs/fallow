@@ -415,7 +415,7 @@ pub struct HealthConfig {
     /// `--coverage` on the CLI for a file outside the project. Both
     /// `--coverage` and `FALLOW_COVERAGE` override this setting. Read by
     /// `fallow health`, bare `fallow`, `fallow audit`, `fallow viz`, and the
-    /// MCP `audit` and `check_health` tools.
+    /// MCP `audit` and `analyze` tools.
     #[serde(default)]
     pub coverage: Option<PathBuf>,
 
@@ -425,7 +425,7 @@ pub struct HealthConfig {
     /// Use this when coverage was generated under a different checkout path in
     /// CI or Docker. Both `--coverage-root` and `FALLOW_COVERAGE_ROOT` override
     /// this setting. Read by `fallow health`, bare `fallow`, `fallow audit`,
-    /// `fallow viz`, and the MCP `audit` and `check_health` tools.
+    /// `fallow viz`, and the MCP `audit` and `analyze` tools.
     #[serde(default)]
     pub coverage_root: Option<PathBuf>,
 

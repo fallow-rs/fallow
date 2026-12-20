@@ -38,7 +38,7 @@ vim.lsp.config("fallow", {
 		-- Every rule is enabled by default. List only the ones you
 		-- want to turn off; any key you omit stays enabled.
 		rules = {
-			["circular-dependencies"] = false,
+			["circular-dependency"] = false,
 		},
 	},
 })

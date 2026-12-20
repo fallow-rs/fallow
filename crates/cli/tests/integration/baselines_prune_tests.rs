@@ -324,6 +324,12 @@ fn prune_skips_a_baseline_with_shared_clone_keys() {
     let duplication = file_status(&json, "duplication");
     assert_eq!(duplication["status"], "refused");
     assert_eq!(duplication["reason_code"], "parse-error");
+    let human = run_fallow_raw(&["config", "baselines", "prune", "--root", root_arg(&dir)]);
+    assert!(
+        human.stderr.contains("`. Save it again with: "),
+        "{}",
+        human.stderr
+    );
     assert_eq!(
         std::fs::read_to_string(dir.path().join("baselines/duplication.json")).unwrap(),
         legacy

@@ -73,7 +73,7 @@ fallow runs in four places with the same config and the same findings:
 | Where | Start with |
 |---|---|
 | [Your terminal](#in-your-terminal) | `npx fallow` |
-| [Pull requests](#in-pull-requests) | `uses: fallow-rs/fallow@v3` |
+| [Pull requests](#in-pull-requests) | `uses: fallow-rs/fallow@v4` |
 | [Your editor](#editors-and-integrations) | The VS Code extension or `fallow-lsp` |
 | [Coding agents](#with-coding-agents) | `npx fallow setup agent install` |
 
@@ -164,7 +164,7 @@ GitHub Actions:
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: audit
 ```

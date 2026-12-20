@@ -390,7 +390,7 @@ const workspaceHoverLine = (workspace: WorkspaceSummary): string | null => {
 
 const findingsHoverLine = (findings: FindingsVisibility): string => {
   if (findings.mutedAll) {
-    return "$(eye-closed) Findings in the editor: hidden. CI and `fallow check` still report every finding.";
+    return "$(eye-closed) Findings in the editor: hidden. CI and `fallow dead-code` still report every finding.";
   }
   if (findings.mutedCategoryCount > 0) {
     return `$(eye) Findings in the editor: visible (${plural(findings.mutedCategoryCount, "category", "categories")} hidden).`;
