@@ -314,3 +314,50 @@ test("an empty version ignores a project dependency with workflow commands", (t)
   assert.doesNotMatch(result.stdout, /injected/);
   assert.match(result.stdout, /fallow@\^4/);
 });
+
+test("scope and analysis refuse unsafe action artifacts manifests", (t) => {
+  const { root, work, run } = fixture(t);
+  const runnerTemp = join(root, "runner-temp");
+  const scopeDir = join(runnerTemp, "fallow-scope");
+  mkdirSync(scopeDir, { recursive: true });
+
+  const sentinel = join(root, "sentinel");
+  const manifestLink = join(scopeDir, "action-artifacts.link");
+  const outsideRegular = join(work, "README.md");
+  const symlinkedParent = join(root, "scope-link");
+  const validManifest = join(scopeDir, "action-artifacts.real");
+  writeFileSync(sentinel, "keep manifest target\n");
+  writeFileSync(outsideRegular, "keep readme\n");
+  writeFileSync(validManifest, "");
+  symlinkSync(sentinel, manifestLink);
+  symlinkSync(scopeDir, symlinkedParent);
+
+  for (const [label, candidate, targetFile, expectedContent] of [
+    ["symlink manifest inside scope dir", manifestLink, sentinel, "keep manifest target\n"],
+    ["regular file outside scope dir", outsideRegular, outsideRegular, "keep readme\n"],
+    [
+      "manifest via symlinked parent",
+      join(symlinkedParent, "action-artifacts.real"),
+      validManifest,
+      "",
+    ],
+  ]) {
+    for (const [script, extra] of [
+      ["scope.sh", { RUNNER_TEMP: runnerTemp, FALLOW_ACTION_ARTIFACTS_MANIFEST: candidate }],
+      [
+        "analyze.sh",
+        {
+          RUNNER_TEMP: runnerTemp,
+          FALLOW_SCOPE_CHANGED_SINCE: "",
+          FALLOW_ARTIFACTS_DIR: ".",
+          FALLOW_ACTION_ARTIFACTS_MANIFEST: candidate,
+        },
+      ],
+    ]) {
+      const result = run(script, extra);
+      assert.equal(result.status, 2, `${label} (${script}): ${result.stdout}${result.stderr}`);
+      assert.match(result.stdout + result.stderr, /Invalid FALLOW_ACTION_ARTIFACTS_MANIFEST/);
+      assert.equal(readFileSync(targetFile, "utf8"), expectedContent, `${label} (${script})`);
+    }
+  }
+});

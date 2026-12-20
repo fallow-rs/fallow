@@ -892,6 +892,14 @@ fn dispatch_and_finalize(
             findings: findings != "false",
             empty_analysis: std::env::var("FALLOW_CI_EMPTY_ANALYSIS").as_deref() == Ok("true"),
         });
+        if let Some(manifest) = std::env::var_os("FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE")
+            && !manifest.is_empty()
+        {
+            let excluded = fallow_engine::changed_files::load_excluded_untracked_paths(
+                std::path::Path::new(&manifest),
+            );
+            fallow_engine::changed_files::set_excluded_untracked_paths(excluded);
+        }
     }
     if gates::findings_gate_disabled() && dispatch.fail_on_findings {
         return Err(emit_input_error(

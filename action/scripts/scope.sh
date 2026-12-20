@@ -26,6 +26,8 @@
 # MERGE_GROUP_BASE_SHA, PR_NUMBER, EVENT_NAME, GH_REPO, GH_TOKEN,
 # GITHUB_WORKSPACE.
 
+# shellcheck source=artifacts.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/artifacts.sh"
 # shellcheck source=workflow-command.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/workflow-command.sh"
 
@@ -361,6 +363,13 @@ fallow_scope_validate_inputs() {
     printf '%s\n' "::error::diff-file must not contain ASCII control characters"
     return 1
   fi
+  if [ -n "${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" ]; then
+    if ! valid_action_artifacts_manifest "$FALLOW_ACTION_ARTIFACTS_MANIFEST" \
+       || [ ! -w "$FALLOW_ACTION_ARTIFACTS_MANIFEST" ]; then
+      printf '%s\n' "::error::Invalid FALLOW_ACTION_ARTIFACTS_MANIFEST."
+      return 1
+    fi
+  fi
 }
 
 # --- Make a merge base available on shallow clones ---
@@ -637,6 +646,8 @@ fallow_scope_main() {
   else
     unset FALLOW_CHANGED_FILES_FILE
   fi
+
+  ensure_action_artifacts_manifest "$scope_dir" || exit 2
 
   # Later composite steps see only $GITHUB_ENV, not exported shell variables.
   if [ -n "${GITHUB_ENV:-}" ]; then

@@ -2,9 +2,9 @@
 # Run from the repository root with the current build on PATH.
 set -euo pipefail
 
-# The Action can leave an empty scope in GITHUB_ENV. Each test must resolve
-# its own scope and artifact directory from its inputs.
-unset FALLOW_SCOPE_CHANGED_SINCE
+# The Action can leave an empty scope or artifact manifest in GITHUB_ENV.
+# Each test must resolve its own scope and artifact directory from its inputs.
+unset FALLOW_SCOPE_CHANGED_SINCE FALLOW_ACTION_ARTIFACTS_MANIFEST
 
 work=$(mktemp -d)
 export GITHUB_OUTPUT="$work/output" GITHUB_ENV="$work/env" RUNNER_TEMP="$work"
@@ -170,3 +170,134 @@ EVENT_FILE=src/new.ts EVENT_TEXT='export const unused = 1;' audit_event 1 push 1
 grep -F "checked only 1 uncommitted file(s)" "$work/event.log"
 # A failure of the analysis keeps its exit code, and the step keeps its files.
 EVENT_FILE=.fallowrc.json EVENT_TEXT='{,}' audit_event 1 push 2 null
+
+# Consecutive Action audit steps in one checkout must not count earlier Action
+# output artifacts as changed files, while keeping untracked user files and
+# tracked modifications counted.
+scope_script="$PWD/action/scripts/scope.sh"
+summary_script="$PWD/action/scripts/summary.sh"
+
+run_action_audit_step() {
+  local checkout=$1 env_file=$2 runner_tmp=$3 log_file=$4
+  shift 4
+  local out_file="$runner_tmp/step-output" summary_file="$runner_tmp/step-summary.md"
+  : > "$out_file"
+  : > "$summary_file"
+  local -a env_exports=()
+  load_github_env() {
+    env_exports=()
+    if [ -s "$env_file" ]; then
+      while IFS= read -r line; do
+        [ -n "$line" ] && env_exports+=("$line")
+      done < "$env_file"
+    fi
+  }
+
+  load_github_env
+  (
+    cd "$checkout"
+    env -u FALLOW_ACTION_ARTIFACTS_MANIFEST ${env_exports[@]+"${env_exports[@]}"} \
+      GITHUB_ENV="$env_file" GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary_file" \
+      RUNNER_TEMP="$runner_tmp" GITHUB_WORKSPACE="$checkout" \
+      INPUT_ROOT=. INPUT_AUTO_CHANGED_SINCE=false INPUT_COMMAND=audit INPUT_DIFF_FILE="" \
+      "$@" bash "$scope_script"
+  ) >> "$log_file" 2>&1
+
+  load_github_env
+  (
+    cd "$checkout"
+    env -u FALLOW_ACTION_ARTIFACTS_MANIFEST ${env_exports[@]+"${env_exports[@]}"} \
+      GITHUB_ENV="$env_file" GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary_file" \
+      RUNNER_TEMP="$runner_tmp" GITHUB_WORKSPACE="$checkout" \
+      INPUT_ROOT=. INPUT_AUTO_CHANGED_SINCE=false INPUT_COMMAND=audit \
+      INPUT_REPORT_ONLY=true INPUT_FINDINGS_GATE=true \
+      INPUT_ONLY_ANALYSES=dead-code,architecture,health,duplication \
+      FALLOW_DIFF_FILE="" \
+      "$@" bash "$analyze"
+  ) >> "$log_file" 2>&1
+
+  load_github_env
+  local results_file changed_since artifacts_dir
+  results_file=$(grep '^results=' "$out_file" | tail -1 | cut -d= -f2-)
+  changed_since=$(grep '^changed_since=' "$out_file" | tail -1 | cut -d= -f2-)
+  artifacts_dir=$(grep '^FALLOW_ARTIFACTS_DIR=' "$env_file" | tail -1 | cut -d= -f2-)
+  [ -n "$artifacts_dir" ] || artifacts_dir=.
+  (
+    cd "$checkout"
+    env -u FALLOW_ACTION_ARTIFACTS_MANIFEST ${env_exports[@]+"${env_exports[@]}"} \
+      GITHUB_ENV="$env_file" GITHUB_OUTPUT="$out_file" GITHUB_STEP_SUMMARY="$summary_file" \
+      RUNNER_TEMP="$runner_tmp" GITHUB_WORKSPACE="$checkout" \
+      FALLOW_COMMAND=audit CHANGED_SINCE="$changed_since" INPUT_ROOT=. \
+      FALLOW_RESULTS_FILE="$results_file" \
+      FALLOW_SCOPED_RESULTS_FILE="$artifacts_dir/fallow-results-scoped.json" \
+      FALLOW_CHANGED_FILES_FILE="$artifacts_dir/fallow-changed-files.json" \
+      bash "$summary_script"
+  ) >> "$log_file" 2>&1
+}
+
+# Repeat zero-diff audit with default artifacts-dir (`.`).
+repeat_zero="$work/repeat-zero"
+repeat_zero_tmp="$work/repeat-zero-tmp"
+mkdir -p "$repeat_zero/src" "$repeat_zero_tmp"
+: > "$repeat_zero_tmp/env"
+git init -q -b main "$repeat_zero"
+echo '{"name":"repeat-zero","main":"src/index.ts"}' > "$repeat_zero/package.json"
+echo 'export const used = 1; console.log(used);' > "$repeat_zero/src/index.ts"
+git -C "$repeat_zero" add .
+git -C "$repeat_zero" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm base
+
+for run_n in 1 2; do
+  run_action_audit_step "$repeat_zero" "$repeat_zero_tmp/env" "$repeat_zero_tmp" "$repeat_zero_tmp/run${run_n}.log" \
+    INPUT_CHANGED_SINCE=HEAD INPUT_FORMAT=json INPUT_ARTIFACTS_DIR=.
+  jq -e '.changed_files_count == 0 and .verdict == "pass" and .exit_code == 0' \
+    "$repeat_zero/fallow-results.json" >/dev/null
+  grep -Fq "::warning::Fallow audit compared no changed files against HEAD, so its pass verdict checked nothing." \
+    "$repeat_zero_tmp/run${run_n}.log"
+  test -f "$repeat_zero/fallow-results-scoped.json"
+  test -f "$repeat_zero/fallow-stderr.log"
+  git -C "$repeat_zero" diff --quiet HEAD
+done
+
+# Repeat 1-file real source change across three distinct artifact directories.
+repeat_real="$work/repeat-real"
+repeat_real_tmp="$work/repeat-real-tmp"
+mkdir -p "$repeat_real/src" "$repeat_real_tmp"
+: > "$repeat_real_tmp/env"
+git init -q -b main "$repeat_real"
+echo '{"name":"repeat-real","main":"src/index.ts"}' > "$repeat_real/package.json"
+echo 'export const used = 1; console.log(used);' > "$repeat_real/src/index.ts"
+echo '{"tracked":true}' > "$repeat_real/fallow-results.json"
+git -C "$repeat_real" add .
+git -C "$repeat_real" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm base
+echo 'export const orphan = 2;' > "$repeat_real/src/orphan.ts"
+git -C "$repeat_real" add src/orphan.ts
+git -C "$repeat_real" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm orphan
+
+for step in 1 2 3; do
+  run_action_audit_step "$repeat_real" "$repeat_real_tmp/env" "$repeat_real_tmp" "$repeat_real_tmp/step${step}.log" \
+    INPUT_CHANGED_SINCE="HEAD~1" INPUT_FORMAT=sarif INPUT_ARTIFACTS_DIR=".reports/step${step}"
+  jq -e '.changed_files_count == 1 and .verdict == "fail" and .summary.by_rule["unused-file"] == 1' \
+    "$repeat_real/.reports/step${step}/fallow-results.json" >/dev/null
+  test -f "$repeat_real/.reports/step${step}/fallow-results.sarif"
+done
+# Earlier step outputs stay intact on disk.
+for step in 1 2 3; do
+  test -f "$repeat_real/.reports/step${step}/fallow-results.json"
+  test -f "$repeat_real/.reports/step${step}/fallow-results-scoped.json"
+  test -f "$repeat_real/.reports/step${step}/fallow-stderr.log"
+done
+git -C "$repeat_real" diff --quiet HEAD
+
+# Untracked user files and tracked edits stay counted alongside Action artifacts.
+mkdir -p "$repeat_real/.reports/manual" "$repeat_real/.reports/step4"
+echo 'export const extra = 3;' > "$repeat_real/src/untracked.ts"
+echo '{"note":true}' > "$repeat_real/.reports/step1/user-note.json"
+echo '{"manual":true}' > "$repeat_real/.reports/manual/fallow-results.json"
+echo '{"manualSarif":true}' > "$repeat_real/.reports/step4/fallow-results.sarif"
+echo '{"tracked":false}' > "$repeat_real/fallow-results.json"
+run_action_audit_step "$repeat_real" "$repeat_real_tmp/env" "$repeat_real_tmp" "$repeat_real_tmp/step4.log" \
+  INPUT_CHANGED_SINCE="HEAD~1" INPUT_FORMAT=json INPUT_ARTIFACTS_DIR=".reports/step4"
+jq -e '.changed_files_count == 6' "$repeat_real/.reports/step4/fallow-results.json" >/dev/null
+test -f "$repeat_real/.reports/step4/fallow-results.sarif"
+grep -Fq '{"manualSarif":true}' "$repeat_real/.reports/step4/fallow-results.sarif"
+! grep -Eq '^sarif=' "$repeat_real_tmp/step-output"
