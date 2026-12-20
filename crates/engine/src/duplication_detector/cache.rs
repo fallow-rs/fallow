@@ -15,8 +15,10 @@ use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::normalize::{HashedToken, NormalizationPlan};
-use super::token_stream::{PackedKind, TokenStream};
+use super::shared_parse::tokenized_file_from_entry;
+use super::token_stream::{ExactTokens, PackedKind, PackedSpan, TokenStream};
 use super::tokenize::{FileTokens, TypeStripping};
+use super::{TokenDetail, TokenizeOutcome, TokenizedFile};
 use crate::suppress::{Rule, Suppression};
 use fallow_extract::cache::DUPLICATION_CACHE_VERSION;
 
@@ -31,13 +33,15 @@ pub(super) struct TokenPayload<'a> {
 }
 
 #[derive(Debug, Encode, Decode)]
-struct CacheStore {
+struct CacheStore<'a> {
     version: u32,
-    entries: FxHashMap<String, CachedTokenFile>,
+    entries: FxHashMap<String, CachedTokenFile<'a>>,
 }
 
+/// The tokens of one file. The texts borrow from the bytes of the cache file
+/// or from the tokens of this run, so the store holds no second copy of them.
 #[derive(Debug, Clone, Encode, Decode)]
-struct CachedTokenFile {
+pub(super) struct CachedTokenFile<'a> {
     mtime_ns: u64,
     /// Inode change time, or `0` where the platform reports none (always the
     /// case on Windows). Paired with `mtime_ns` so a same-length rewrite with
@@ -51,14 +55,14 @@ struct CachedTokenFile {
     /// The hash of each token, in token order.
     token_hashes: Vec<u64>,
     token_kinds: Vec<PackedKind>,
-    token_spans: Vec<CachedSpan>,
+    token_spans: Vec<PackedSpan>,
     /// The texts of the identifiers and literals, see [`TokenStream`].
-    token_text: String,
+    token_text: &'a str,
     token_text_ends: Vec<u32>,
     function_spans: Vec<CachedSpan>,
     atomic_invocation_spans: Vec<CachedSpan>,
     literal_argument_spans: Vec<CachedSpan>,
-    source: String,
+    source: &'a str,
     line_count: u64,
     suppressions: Vec<CachedSuppression>,
     range_problems: Vec<CachedRangeMarkerProblem>,
@@ -71,7 +75,7 @@ struct CachedRangeMarkerProblem {
     token: Option<String>,
 }
 
-impl CachedTokenFile {
+impl CachedTokenFile<'_> {
     fn source_fingerprint(&self) -> SourceFingerprint {
         SourceFingerprint::with_ctime(self.mtime_ns, self.ctime_ns, self.file_size)
     }
@@ -83,13 +87,13 @@ impl CachedTokenFile {
         TokenStream::parts_agree(
             &self.token_kinds,
             tokens,
-            &self.token_text,
+            self.token_text,
             &self.token_text_ends,
         ) && self.token_hashes.len() == tokens
     }
 }
 
-impl CacheStore {
+impl CacheStore<'_> {
     /// True when every entry passes [`CachedTokenFile::is_well_formed`]. A
     /// cache directory is a path in the checkout, so the loader drops a store
     /// that fails the check and the run tokenizes the files again.
@@ -123,14 +127,31 @@ pub(super) struct TokenCacheEntry {
     pub range_problems: Vec<RangeMarkerProblem>,
 }
 
+/// The bytes of the cache file. A [`TokenCache`] borrows its texts from them.
 #[derive(Debug)]
-pub(super) struct TokenCache {
+pub(super) struct TokenCacheFile {
     dir: PathBuf,
     /// The directory that the writes must stay in, from
     /// `fallow_io::path_guard::cache_write_base`.
     write_base: PathBuf,
-    store: CacheStore,
+    data: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub(super) struct TokenCache<'a> {
+    file: &'a TokenCacheFile,
+    store: CacheStore<'a>,
     dirty: bool,
+}
+
+/// The entries of a consumed [`TokenCache`].
+pub(super) struct TokenCacheEntries<'a>(FxHashMap<String, CachedTokenFile<'a>>);
+
+impl<'a> TokenCacheEntries<'a> {
+    /// Move the tokens of `path` out of the entries.
+    pub(super) fn take(&mut self, path: &Path) -> Option<CachedTokenFile<'a>> {
+        self.0.remove(&cache_key(path))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -158,26 +179,44 @@ impl TokenCacheMode {
     }
 }
 
-impl TokenCache {
+impl TokenCacheFile {
+    /// Read the cache file below `cache_root`. A file that does not exist, or
+    /// that the guard refuses, gives no bytes and so an empty cache.
     #[must_use]
-    pub(super) fn load(cache_root: &Path, write_base: &Path) -> Self {
+    pub(super) fn read(cache_root: &Path, write_base: &Path) -> Self {
         let dir = cache_root
             .join("cache")
             .join(format!("duplication-tokens-v{DUPLICATION_CACHE_VERSION}"));
-        let store = CacheTarget::inside(write_base)
+        let data = CacheTarget::inside(write_base)
             .with_dir(&dir)
             .read_file("cache.bin", MAX_DUPLICATION_CACHE_SIZE)
-            .ok()
-            .and_then(|data| bitcode::decode::<CacheStore>(&data).ok())
-            .filter(|store| store.version == DUPLICATION_CACHE_VERSION && store.is_well_formed())
-            .unwrap_or_else(CacheStore::new);
-
+            .unwrap_or_default();
         Self {
             dir,
             write_base: write_base.to_path_buf(),
+            data,
+        }
+    }
+}
+
+impl<'a> TokenCache<'a> {
+    #[must_use]
+    pub(super) fn decode(file: &'a TokenCacheFile) -> Self {
+        let store = bitcode::decode::<CacheStore<'a>>(&file.data)
+            .ok()
+            .filter(|store| store.version == DUPLICATION_CACHE_VERSION && store.is_well_formed())
+            .unwrap_or_else(CacheStore::new);
+        Self {
+            file,
             store,
             dirty: false,
         }
+    }
+
+    /// The stored tokens. This consumes the cache, so no save can follow that
+    /// writes a cache with missing entries.
+    pub(super) fn into_entries(self) -> TokenCacheEntries<'a> {
+        TokenCacheEntries(self.store.entries)
     }
 
     #[must_use]
@@ -186,7 +225,7 @@ impl TokenCache {
         path: &Path,
         metadata: &std::fs::Metadata,
         mode: TokenCacheMode,
-    ) -> Option<TokenCacheEntry> {
+    ) -> Option<&CachedTokenFile<'a>> {
         self.get_by_fingerprint(path, SourceFingerprint::from_metadata(metadata), mode)
     }
 
@@ -213,7 +252,7 @@ impl TokenCache {
         path: &Path,
         fingerprint: SourceFingerprint,
         mode: TokenCacheMode,
-    ) -> Option<TokenCacheEntry> {
+    ) -> Option<&CachedTokenFile<'a>> {
         let entry = self.store.entries.get(&cache_key(path))?;
         if entry.normalization_hash != mode.hash {
             return None;
@@ -228,14 +267,14 @@ impl TokenCache {
         // so a size-preserving edit with a restored mtime still misses.
         if fingerprint.is_trustworthy_without_content() && entry.source_fingerprint() == fingerprint
         {
-            return Some(entry.to_entry());
+            return Some(entry);
         }
         let content = std::fs::read_to_string(path).ok()?;
         let content = super::without_byte_order_mark(&content);
         if xxh3_64(content.as_bytes()) != xxh3_64(entry.source.as_bytes()) {
             return None;
         }
-        Some(entry.to_entry())
+        Some(entry)
     }
 
     /// Store the tokens of `path`. `read_started_ns` is the time before the
@@ -248,7 +287,7 @@ impl TokenCache {
         metadata: &std::fs::Metadata,
         read_started_ns: u64,
         mode: TokenCacheMode,
-        payload: &TokenPayload<'_>,
+        payload: &TokenPayload<'a>,
     ) {
         let fingerprint =
             SourceFingerprint::from_metadata(metadata).for_content_read_at(read_started_ns);
@@ -302,20 +341,23 @@ impl TokenCache {
 
     pub(super) fn save_if_dirty(&self) -> Result<bool, String> {
         for name in [".gitignore", "cache.bin"] {
-            fallow_io::path_guard::ensure_no_outside_link(&self.write_base, &self.dir.join(name))
-                .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
+            fallow_io::path_guard::ensure_no_outside_link(
+                &self.file.write_base,
+                &self.file.dir.join(name),
+            )
+            .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
         }
-        ensure_cache_gitignore(&self.dir)?;
+        ensure_cache_gitignore(&self.file.dir)?;
         if !self.dirty {
             return Ok(false);
         }
 
         let data = bitcode::encode(&self.store);
-        let mut tmp = NamedTempFile::new_in(&self.dir)
+        let mut tmp = NamedTempFile::new_in(&self.file.dir)
             .map_err(|e| format!("Failed to create duplication cache temp file: {e}"))?;
         std::io::Write::write_all(&mut tmp, &data)
             .map_err(|e| format!("Failed to write duplication cache temp file: {e}"))?;
-        tmp.persist(self.dir.join("cache.bin"))
+        tmp.persist(self.file.dir.join("cache.bin"))
             .map_err(|e| format!("Failed to persist duplication cache: {}", e.error))?;
         Ok(true)
     }
@@ -337,7 +379,7 @@ fn ensure_cache_gitignore(cache_dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("Failed to write duplication cache .gitignore: {e}"))
 }
 
-impl CacheStore {
+impl CacheStore<'_> {
     fn new() -> Self {
         Self {
             version: DUPLICATION_CACHE_VERSION,
@@ -346,12 +388,12 @@ impl CacheStore {
     }
 }
 
-impl CachedTokenFile {
+impl<'a> CachedTokenFile<'a> {
     fn from_tokens(
         fingerprint: SourceFingerprint,
         normalization_hash: u64,
         hashed_tokens: &[HashedToken],
-        file_tokens: &FileTokens,
+        file_tokens: &'a FileTokens,
         suppressions: &[Suppression],
         range_problems: &[RangeMarkerProblem],
     ) -> Self {
@@ -363,11 +405,8 @@ impl CachedTokenFile {
             normalization_hash,
             token_hashes: hashed_tokens.iter().map(|token| token.hash).collect(),
             token_kinds,
-            token_spans: token_spans
-                .into_iter()
-                .map(|(start, end)| CachedSpan { start, end })
-                .collect(),
-            token_text: token_text.to_owned(),
+            token_spans,
+            token_text,
             token_text_ends: token_text_ends.to_vec(),
             function_spans: file_tokens
                 .function_spans
@@ -384,7 +423,7 @@ impl CachedTokenFile {
                 .iter()
                 .map(|span| cached_span(*span))
                 .collect(),
-            source: file_tokens.source.clone(),
+            source: &file_tokens.source,
             line_count: file_tokens.line_count as u64,
             suppressions: suppressions.iter().map(cached_suppression).collect(),
             range_problems: range_problems
@@ -398,40 +437,80 @@ impl CachedTokenFile {
         }
     }
 
-    fn to_entry(&self) -> TokenCacheEntry {
+    /// The file for clone detection. With `compact`, a file without markers
+    /// keeps only the token data that exact detection reads.
+    pub(super) fn into_outcome(
+        self,
+        path: &Path,
+        min_tokens: usize,
+        compact: bool,
+    ) -> Option<TokenizeOutcome> {
+        if !compact
+            || !self.suppressions.is_empty()
+            || self.token_spans.is_empty()
+            || self.token_hashes.len() < min_tokens
+        {
+            return tokenized_file_from_entry(path, self.into_entry(), None, min_tokens);
+        }
+        Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
+            path: path.to_path_buf(),
+            file_tokens: FileTokens {
+                tokens: TokenStream::default(),
+                function_spans: Vec::new(),
+                atomic_invocation_spans: spans(&self.atomic_invocation_spans),
+                literal_argument_spans: spans(&self.literal_argument_spans),
+                source: self.source.to_owned(),
+                line_count: self.line_count(),
+            },
+            range_problems: self.range_problems(),
+            detail: TokenDetail::Exact(ExactTokens {
+                kinds: self
+                    .token_kinds
+                    .iter()
+                    .map(|kind| kind.exact_kind())
+                    .collect(),
+                spans: self.token_spans,
+            }),
+            hashed_tokens: hashed_tokens(self.token_hashes),
+            metadata: None,
+            suppressions: Vec::new(),
+            file_suppressed: false,
+            source_digest: None,
+        })))
+    }
+
+    fn line_count(&self) -> usize {
+        usize::try_from(self.line_count).unwrap_or(usize::MAX)
+    }
+
+    fn range_problems(&self) -> Vec<RangeMarkerProblem> {
+        self.range_problems
+            .iter()
+            .filter_map(|problem| {
+                Some(RangeMarkerProblem {
+                    line: problem.line,
+                    kind: RangeMarkerProblemKind::from_code(problem.kind)?,
+                    token: problem.token.clone(),
+                })
+            })
+            .collect()
+    }
+
+    fn into_entry(self) -> TokenCacheEntry {
         let file_tokens = FileTokens {
             tokens: TokenStream::from_parts(
                 &self.token_kinds,
-                self.token_spans
-                    .iter()
-                    .map(|span| Span::new(span.start, span.end)),
-                self.token_text.clone(),
+                self.token_spans.iter().map(|&span| span.into()),
+                self.token_text.to_owned(),
                 self.token_text_ends.clone(),
             )
             .unwrap_or_default(),
-            function_spans: self
-                .function_spans
-                .iter()
-                .map(|span| Span::new(span.start, span.end))
-                .collect(),
-            atomic_invocation_spans: self
-                .atomic_invocation_spans
-                .iter()
-                .map(|span| Span::new(span.start, span.end))
-                .collect(),
-            literal_argument_spans: self
-                .literal_argument_spans
-                .iter()
-                .map(|span| Span::new(span.start, span.end))
-                .collect(),
-            source: self.source.clone(),
-            line_count: usize::try_from(self.line_count).unwrap_or(usize::MAX),
+            function_spans: spans(&self.function_spans),
+            atomic_invocation_spans: spans(&self.atomic_invocation_spans),
+            literal_argument_spans: spans(&self.literal_argument_spans),
+            source: self.source.to_owned(),
+            line_count: self.line_count(),
         };
-        let hashed_tokens = self
-            .token_hashes
-            .iter()
-            .map(|&hash| HashedToken { hash })
-            .collect();
         let suppressions = self
             .suppressions
             .iter()
@@ -464,24 +543,29 @@ impl CachedTokenFile {
                 }
             })
             .collect();
-        let range_problems = self
-            .range_problems
-            .iter()
-            .filter_map(|problem| {
-                Some(RangeMarkerProblem {
-                    line: problem.line,
-                    kind: RangeMarkerProblemKind::from_code(problem.kind)?,
-                    token: problem.token.clone(),
-                })
-            })
-            .collect();
+        let range_problems = self.range_problems();
         TokenCacheEntry {
-            hashed_tokens,
+            hashed_tokens: hashed_tokens(self.token_hashes),
             file_tokens,
             suppressions,
             range_problems,
         }
     }
+}
+
+/// The stored hashes as detection tokens. The conversion keeps the allocation.
+fn hashed_tokens(hashes: Vec<u64>) -> Vec<HashedToken> {
+    hashes
+        .into_iter()
+        .map(|hash| HashedToken { hash })
+        .collect()
+}
+
+fn spans(cached: &[CachedSpan]) -> Vec<Span> {
+    cached
+        .iter()
+        .map(|span| Span::new(span.start, span.end))
+        .collect()
 }
 
 /// Convert an oxc [`Span`] into its cache-serializable form.
@@ -560,12 +644,12 @@ mod tests {
         }
     }
 
-    fn insert_entry(
-        cache: &mut TokenCache,
+    fn insert_entry<'a>(
+        cache: &mut TokenCache<'a>,
         file: &Path,
         metadata: &std::fs::Metadata,
         mode: TokenCacheMode,
-        entry: &TokenCacheEntry,
+        entry: &'a TokenCacheEntry,
     ) {
         cache.insert(
             file,
@@ -588,15 +672,19 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
         cache.save().expect("save cache");
 
-        let loaded = TokenCache::load(dir.path(), dir.path());
+        let loaded_file = TokenCacheFile::read(dir.path(), dir.path());
+        let loaded = TokenCache::decode(&loaded_file);
         let hit = loaded
             .get(&file, &metadata, mode())
-            .expect("cache should hit");
+            .expect("cache should hit")
+            .clone()
+            .into_entry();
         assert_eq!(hit.hashed_tokens[0].hash, 42);
         assert_eq!(hit.file_tokens.source, "const value = 1;\n");
         let token = hit.file_tokens.tokens.get(0).expect("one token");
@@ -618,7 +706,8 @@ mod tests {
     #[test]
     fn token_cache_save_writes_gitignore() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let cache = TokenCache::decode(&cache_file);
         cache.save().expect("save cache");
 
         let gitignore = dir
@@ -641,7 +730,8 @@ mod tests {
         std::fs::create_dir_all(&root).expect("root");
         std::fs::create_dir_all(&outside).expect("outside");
         std::os::unix::fs::symlink(&outside, root.join(".fallow")).expect("link");
-        let cache = TokenCache::load(&root.join(".fallow"), &root);
+        let cache_file = TokenCacheFile::read(&root.join(".fallow"), &root);
+        let cache = TokenCache::decode(&cache_file);
         assert!(cache.save().is_err());
         assert_eq!(std::fs::read_dir(&outside).expect("outside").count(), 0);
     }
@@ -656,24 +746,21 @@ mod tests {
         let file = root.join("src.ts");
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
-        let mut cache = TokenCache::load(&outside, &outside);
-        insert_entry(
-            &mut cache,
-            &file,
-            &metadata,
-            mode(),
-            &entry("const value = 1;\n"),
-        );
+        let cache_file = TokenCacheFile::read(&outside, &outside);
+        let mut cache = TokenCache::decode(&cache_file);
+        let entry = entry("const value = 1;\n");
+        insert_entry(&mut cache, &file, &metadata, mode(), &entry);
         cache.save().expect("save cache");
 
         let linked = root
             .join(".fallow")
-            .join(cache.dir.strip_prefix(&outside).expect("rel"));
+            .join(cache.file.dir.strip_prefix(&outside).expect("rel"));
         std::fs::create_dir_all(&linked).expect("cache dir");
-        std::os::unix::fs::symlink(cache.dir.join("cache.bin"), linked.join("cache.bin"))
+        std::os::unix::fs::symlink(cache.file.dir.join("cache.bin"), linked.join("cache.bin"))
             .expect("link");
 
-        let loaded = TokenCache::load(&root.join(".fallow"), &root);
+        let loaded_file = TokenCacheFile::read(&root.join(".fallow"), &root);
+        let loaded = TokenCache::decode(&loaded_file);
         assert!(loaded.get(&file, &metadata, mode()).is_none());
     }
 
@@ -694,11 +781,13 @@ mod tests {
             entry
         };
         for bad in [more, fewer] {
-            let mut cache = TokenCache::load(dir.path(), dir.path());
+            let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+            let mut cache = TokenCache::decode(&cache_file);
             insert_entry(&mut cache, &file, &metadata, mode(), &bad);
             cache.save().expect("save cache");
 
-            let loaded = TokenCache::load(dir.path(), dir.path());
+            let loaded_file = TokenCacheFile::read(dir.path(), dir.path());
+            let loaded = TokenCache::decode(&loaded_file);
             assert!(loaded.get(&file, &metadata, mode()).is_none());
         }
     }
@@ -710,14 +799,16 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
         cache.save().expect("save cache");
 
         std::fs::write(&file, "const value = 12345;\n").expect("rewrite source");
         let changed_metadata = std::fs::metadata(&file).expect("metadata");
-        let loaded = TokenCache::load(dir.path(), dir.path());
+        let loaded_file = TokenCacheFile::read(dir.path(), dir.path());
+        let loaded = TokenCache::decode(&loaded_file);
         assert!(loaded.get(&file, &changed_metadata, mode()).is_none());
     }
 
@@ -728,7 +819,8 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
         cache.save().expect("save cache");
@@ -741,7 +833,8 @@ mod tests {
             TypeStripping::None,
             false,
         );
-        let loaded = TokenCache::load(dir.path(), dir.path());
+        let loaded_file = TokenCacheFile::read(dir.path(), dir.path());
+        let loaded = TokenCache::decode(&loaded_file);
         assert!(loaded.get(&file, &metadata, changed_mode).is_none());
     }
 
@@ -810,7 +903,8 @@ mod tests {
         );
         std::fs::write(cache_dir.join("cache.bin"), bitcode::encode(&store)).expect("write cache");
 
-        let loaded = TokenCache::load(dir.path(), dir.path());
+        let loaded_file = TokenCacheFile::read(dir.path(), dir.path());
+        let loaded = TokenCache::decode(&loaded_file);
         assert!(loaded.get(&file, &metadata, mode()).is_none());
     }
 
@@ -884,6 +978,71 @@ mod tests {
         );
     }
 
+    /// A warm run moves the cached tokens into its result. The cache that it
+    /// saves after a change must still hold the files that did not change.
+    #[test]
+    fn a_warm_run_after_a_change_saves_every_entry() {
+        use crate::discover::{DiscoveredFile, FileId};
+        use crate::duplication::DuplicationConfig;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let source = |index: u32, value: &str| {
+            format!(
+                "export function total{index}(items: number[]) {{\n  let sum = {value};\n  for (const item of items) {{\n    if (item > 10) {{\n      sum += item * 2;\n    }} else {{\n      sum -= item;\n    }}\n  }}\n  return sum;\n}}\n"
+            )
+        };
+        let write = |index: u32, value: &str| {
+            let path = dir.path().join(format!("file{index}.ts"));
+            let content = source(index, value);
+            std::fs::write(&path, &content).expect("write source");
+            DiscoveredFile {
+                id: FileId(index),
+                path,
+                size_bytes: content.len() as u64,
+            }
+        };
+        let mut files: Vec<DiscoveredFile> = (0..5).map(|index| write(index, "0")).collect();
+        let config = DuplicationConfig {
+            min_tokens: 20,
+            min_lines: 3,
+            min_corpus_size_for_token_cache: 0,
+            ..DuplicationConfig::default()
+        };
+        let run = |files: &[DiscoveredFile], cache_root: &Path| {
+            let report = super::super::detect_duplication(
+                dir.path(),
+                files,
+                &config,
+                None,
+                Some(cache_root),
+            )
+            .report;
+            assert!(!report.clone_groups.is_empty(), "the copies are clones");
+            let file = TokenCacheFile::read(cache_root, cache_root);
+            let mut tokens: Vec<(String, Vec<u64>, String)> = TokenCache::decode(&file)
+                .store
+                .entries
+                .into_iter()
+                .map(|(path, entry)| (path, entry.token_hashes, entry.source.to_owned()))
+                .collect();
+            tokens.sort();
+            (
+                serde_json::to_string(&report).expect("serialize report"),
+                tokens,
+            )
+        };
+
+        let kept = tempfile::tempdir().expect("cache root");
+        run(&files, kept.path());
+        let unchanged = run(&files, kept.path());
+        assert_eq!(unchanged.1.len(), files.len());
+        files[2] = write(2, "12345");
+        let changed = run(&files, kept.path());
+        let fresh = tempfile::tempdir().expect("cache root");
+        assert_eq!(changed, run(&files, fresh.path()));
+        assert_eq!(changed, run(&files, kept.path()), "the next run agrees");
+    }
+
     #[test]
     fn token_cache_still_hits_when_only_the_timestamps_moved() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -891,7 +1050,8 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
         let cached = cache
@@ -914,7 +1074,8 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
         let cached = cache
@@ -977,7 +1138,8 @@ mod tests {
         let accessed = metadata.accessed().unwrap_or(modified);
         let ctime_before = SourceFingerprint::from_metadata(&metadata).ctime_ns;
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
 
@@ -1000,7 +1162,8 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
 
@@ -1026,7 +1189,8 @@ mod tests {
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         let stale_fingerprint = SourceFingerprint::new(1, metadata.len());
         cache.store.entries.insert(
@@ -1050,6 +1214,7 @@ mod tests {
             .expect(
                 "content fallback should hit when ctime is unavailable and content is unchanged",
             );
+        let hit = hit.clone().into_entry();
         assert_eq!(hit.hashed_tokens[0].hash, 42);
         assert_eq!(hit.file_tokens.source, "const value = 1;\n");
     }
@@ -1063,7 +1228,8 @@ mod tests {
         std::fs::write(&file, "\u{feff}const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         cache.store.entries.insert(
             cache_key(&file),
@@ -1099,7 +1265,8 @@ mod tests {
         let accessed = metadata.accessed().unwrap_or(modified);
         let real_mtime_ns = SourceFingerprint::from_metadata(&metadata).mtime_ns;
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         let no_ctime_fingerprint = SourceFingerprint::new(real_mtime_ns, metadata.len());
         cache.store.entries.insert(
@@ -1154,7 +1321,8 @@ mod tests {
         // the same tick as the read: all three values match the live file.
         let same_tick = std::fs::metadata(&file).expect("metadata after rewrite");
 
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         cache.insert(
             &file,
             &same_tick,
@@ -1180,7 +1348,8 @@ mod tests {
         let file = dir.path().join("src.ts");
         std::fs::write(&file, "const value = 1;\n").expect("write source");
         let metadata = std::fs::metadata(&file).expect("metadata");
-        let mut cache = TokenCache::load(dir.path(), dir.path());
+        let cache_file = TokenCacheFile::read(dir.path(), dir.path());
+        let mut cache = TokenCache::decode(&cache_file);
         let entry = entry("const value = 1;\n");
         cache.insert(
             &file,

@@ -63,7 +63,7 @@ impl FileData {
 
     fn span(&self, index: usize) -> Option<oxc_span::Span> {
         match &self.exact {
-            Some(tokens) => tokens.spans.get(index).copied(),
+            Some(tokens) => tokens.spans.get(index).map(|&span| span.into()),
             None => self.file_tokens.tokens.span_at(index),
         }
     }

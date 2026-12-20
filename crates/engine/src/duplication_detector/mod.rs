@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use globset::{GlobSet, GlobSetBuilder};
 use rustc_hash::FxHashSet;
 
-use cache::{TokenCache, TokenCacheEntry, TokenCacheMode};
+use cache::{TokenCacheEntry, TokenCacheFile, TokenCacheMode};
 pub use deepdive::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
     clone_fingerprints, dominant_identifier, group_refactoring_suggestion,
@@ -104,7 +104,6 @@ pub(super) struct TokenizedFile {
     hashed_tokens: Vec<normalize::HashedToken>,
     file_tokens: tokenize::FileTokens,
     metadata: Option<std::fs::Metadata>,
-    cache_hit: bool,
     suppressions: Vec<Suppression>,
     range_problems: Vec<fallow_types::suppress::RangeMarkerProblem>,
     /// A `fallow-ignore-file` marker hides the file from clone detection.
@@ -173,7 +172,8 @@ struct DuplicationTokenizeContext<'a> {
     config: &'a DuplicationConfig,
     extra_ignores: Option<&'a IgnoreSet>,
     default_skip_counts: &'a [AtomicUsize],
-    token_cache: Option<&'a TokenCache>,
+    /// The run stores the tokens in the token cache.
+    fills_token_cache: bool,
     token_cache_mode: TokenCacheMode,
     normalization: NormalizationPlan,
     type_stripping: TypeStripping,
@@ -244,8 +244,8 @@ fn tokenize_corpus_for_duplication_with_plan(
     let cache_root = input
         .cache_root
         .filter(|_| files.len() >= config.min_corpus_size_for_token_cache);
-    let token_cache = cache_root.map(|cache_root| {
-        TokenCache::load(
+    let token_cache_file = cache_root.map(|cache_root| {
+        TokenCacheFile::read(
             cache_root,
             &fallow_io::path_guard::cache_write_base(input.root, cache_root),
         )
@@ -263,7 +263,7 @@ fn tokenize_corpus_for_duplication_with_plan(
         config,
         extra_ignores: input.extra_ignores,
         default_skip_counts: input.default_skip_counts,
-        token_cache: token_cache.as_ref(),
+        fills_token_cache: cache_root.is_some(),
         token_cache_mode,
         normalization,
         type_stripping,
@@ -281,34 +281,11 @@ fn tokenize_corpus_for_duplication_with_plan(
         return corpus;
     }
 
-    let (mut file_data, small_files) = focused_stream::tokenize_duplication_files(&input, &ctx);
-
-    if let (Some(cache_root), Some(cache)) = (cache_root, token_cache) {
-        save_duplication_token_cache(
-            cache_root,
-            cache,
-            files,
-            &file_data,
-            TokenCacheWrite {
-                mode: token_cache_mode,
-                read_started_ns,
-            },
-        );
-        if input.focus_files.is_none()
-            && !input.retain_full_corpus
-            && !config.near
-            && consistency_scope_for_plan(normalization) == ConsistencyScope::Disabled
-        {
-            use rayon::prelude::*;
-            file_data.par_iter_mut().for_each(|file| {
-                if file.suppressions.is_empty() && matches!(file.detail, TokenDetail::Full) {
-                    let tokens = std::mem::take(&mut file.file_tokens.tokens);
-                    file.detail = TokenDetail::Exact(tokens.into_exact());
-                    file.file_tokens.function_spans = Vec::new();
-                }
-            });
-        }
-    }
+    let (file_data, small_files) = focused_stream::tokenize_duplication_files(
+        &input,
+        &ctx,
+        token_cache_file.map(|file| (file, read_started_ns)),
+    );
 
     tracing::info!(
         files = file_data.len(),
@@ -693,19 +670,16 @@ fn tokenize_duplication_file(
     if should_skip_duplicate_file(file, ctx) {
         return None;
     }
+    tokenize_uncached_file(file, ctx, None)
+}
 
-    let metadata = if ctx.token_cache.is_some() {
-        Some(std::fs::metadata(&file.path).ok()?)
-    } else {
-        None
-    };
-    let cached_entry = ctx
-        .token_cache
-        .and_then(|cache| cache.get(&file.path, metadata.as_ref()?, ctx.token_cache_mode));
-    let cache_hit = cached_entry.is_some();
-    if cached_entry.is_none()
-        && let Some(shared) = ctx.shared_parse.and_then(|s| s.take(&file.path))
-    {
+/// Tokenize a file that the token cache does not hold.
+fn tokenize_uncached_file(
+    file: &DiscoveredFile,
+    ctx: &DuplicationTokenizeContext<'_>,
+    metadata: Option<std::fs::Metadata>,
+) -> Option<TokenizeOutcome> {
+    if let Some(shared) = ctx.shared_parse.and_then(|s| s.take(&file.path)) {
         return shared_parse::tokenized_file_from_shared(
             &file.path,
             shared,
@@ -713,14 +687,8 @@ fn tokenize_duplication_file(
             ctx.config.min_tokens,
         );
     }
-    let entry = focused_stream::duplication_token_cache_entry(file, ctx, cached_entry)?;
-    shared_parse::tokenized_file_from_entry(
-        &file.path,
-        entry,
-        metadata,
-        cache_hit,
-        ctx.config.min_tokens,
-    )
+    let entry = focused_stream::read_token_cache_entry(file, ctx)?;
+    shared_parse::tokenized_file_from_entry(&file.path, entry, metadata, ctx.config.min_tokens)
 }
 
 fn should_skip_duplicate_file(file: &DiscoveredFile, ctx: &DuplicationTokenizeContext<'_>) -> bool {
@@ -785,8 +753,8 @@ fn tokenize_duplication_source(
     ctx: &DuplicationTokenizeContext<'_>,
     source: &str,
 ) -> tokenize::FileTokens {
-    let track_roles = ctx.token_cache.is_some()
-        || ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
+    let track_roles =
+        ctx.fills_token_cache || ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
     tokenize::tokenize_file_with_role_tracking(
         &file.path,
         source,
@@ -794,54 +762,6 @@ fn tokenize_duplication_source(
         ctx.skip_imports,
         track_roles,
     )
-}
-
-/// How the token cache stores the tokens of one run.
-#[derive(Clone, Copy)]
-struct TokenCacheWrite {
-    mode: TokenCacheMode,
-    /// The time before the run took file metadata and read sources.
-    read_started_ns: u64,
-}
-
-fn save_duplication_token_cache(
-    cache_root: &Path,
-    mut cache: TokenCache,
-    files: &[DiscoveredFile],
-    file_data: &[TokenizedFile],
-    write: TokenCacheWrite,
-) {
-    for file in file_data {
-        let Some(metadata) = &file.metadata else {
-            continue;
-        };
-        if file.cache_hit {
-            cache.refresh_fingerprint(&file.path, metadata, write.read_started_ns);
-        } else {
-            cache.insert(
-                &file.path,
-                metadata,
-                write.read_started_ns,
-                write.mode,
-                &cache::TokenPayload {
-                    hashed_tokens: &file.hashed_tokens,
-                    file_tokens: &file.file_tokens,
-                    suppressions: &file.suppressions,
-                    range_problems: &file.range_problems,
-                },
-            );
-        }
-    }
-    cache.retain_paths(files);
-    match cache.save_if_dirty() {
-        Ok(true) => {
-            tracing::debug!(cache_root = %cache_root.display(), "saved duplication token cache");
-        }
-        Ok(false) => {
-            tracing::debug!(cache_root = %cache_root.display(), "duplication token cache unchanged");
-        }
-        Err(err) => tracing::warn!("Failed to save duplication token cache: {err}"),
-    }
 }
 
 /// Drop clone groups with fewer than `min` instances and record the count on
