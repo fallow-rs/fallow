@@ -244,7 +244,7 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
                 if result.exit_code != 0 {
                     envelope["exit_code"] = fallow_output::exit_code::EXIT_INVALID_INPUT.into();
                 }
-                match opts.json_style.serialize(&envelope) {
+                match opts.json_style.serialize_report(envelope) {
                     Ok(json) => crate::report::sink::stdoutln!("{json}"),
                     Err(e) => {
                         eprintln!("Error: failed to serialize fix output: {e}");

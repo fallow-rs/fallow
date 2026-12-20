@@ -94,7 +94,7 @@ fn emit_trace_path(trace: ImportPathTrace, opts: &TracePathOptions<'_>) -> ExitC
                     );
                 }
             };
-            report::emit_report_json(&value, "trace", opts.json_style)
+            report::emit_report_json(value, "trace", opts.json_style)
         }
         OutputFormat::Human => {
             print_human(&trace, opts.quiet, opts.eager_only);

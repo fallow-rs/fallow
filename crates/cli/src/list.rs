@@ -625,7 +625,7 @@ fn render_list_json(input: &ListJsonInput<'_>) -> Result<String, String> {
     input
         .opts
         .json_style
-        .serialize(&output)
+        .serialize_report(output)
         .map_err(|err| err.to_string())
 }
 

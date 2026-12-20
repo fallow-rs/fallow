@@ -25,7 +25,7 @@ pub fn run(ctx: &RulePackContext<'_>) -> ExitCode {
 
 fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) -> ExitCode {
     super::emit_json(
-        &json!({
+        json!({
             "kind": "rule-pack-list",
             "packs": config.rule_packs.iter().enumerate().map(|(index, pack)| {
                 json!({

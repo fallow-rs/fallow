@@ -139,7 +139,7 @@ pub fn run(args: &FeedbackArgs, output: OutputFormat, json_style: JsonStyle) -> 
     };
     if matches!(output, OutputFormat::Json) {
         let value = to_json(&issue, &outcome, diagnostics);
-        let emitted = fallow_output::host::emit_report_json(&value, "feedback", json_style);
+        let emitted = fallow_output::host::emit_report_json(value, "feedback", json_style);
         return if emitted == ExitCode::SUCCESS {
             code
         } else {

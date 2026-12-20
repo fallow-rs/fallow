@@ -198,7 +198,7 @@ pub fn run_resolved_view(
     let notes = crate::cli_format::selected_output(dispatch.cli);
     crate::report::notices::print_run_notices(run.notices(), notes, dispatch.quiet);
     relativize_paths(&mut view, run.root().value());
-    match dispatch.json_style.serialize(&view) {
+    match dispatch.json_style.serialize_report(view) {
         Ok(json) => {
             crate::report::sink::stdoutln!("{json}");
             ExitCode::SUCCESS

@@ -563,7 +563,7 @@ fn print_status_json(status: &TelemetryStatus, json_style: JsonStyle) -> ExitCod
             "docs": "https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md"
         }
     });
-    fallow_output::host::emit_report_json(&value, "telemetry status", json_style)
+    fallow_output::host::emit_report_json(value, "telemetry status", json_style)
 }
 
 fn print_status_human(status: TelemetryStatus) -> ExitCode {
@@ -640,7 +640,7 @@ fn set_enabled(enabled: bool, output: OutputFormat, json_style: JsonStyle) -> Ex
                     "config_path": path.display().to_string()
                 }
             });
-            fallow_output::host::emit_report_json(&value, "telemetry config", json_style)
+            fallow_output::host::emit_report_json(value, "telemetry config", json_style)
         }
         _ => {
             println!(
@@ -665,7 +665,7 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
                     }
                 });
                 return fallow_output::host::emit_report_json(
-                    &value,
+                    value,
                     "telemetry inspect",
                     json_style,
                 );
@@ -694,7 +694,7 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
                     .map(|(header, purpose)| serde_json::json!({ "header": header, "purpose": purpose }))
                     .collect::<Vec<_>>(),
             });
-            fallow_output::host::emit_report_json(&value, "telemetry inspect", json_style)
+            fallow_output::host::emit_report_json(value, "telemetry inspect", json_style)
         }
         _ => {
             println!(

@@ -166,7 +166,7 @@ pub fn benchmark_local_json(
     let output =
         runtime_json_output(&report, result.elapsed, false).map_err(|_| exit_invalid_input())?;
     let rendered = crate::json_style::JsonStyle::Compact
-        .serialize(&output)
+        .serialize_report(output)
         .map_err(|_| exit_invalid_input())?;
     Ok((
         report.findings.len(),
@@ -1426,7 +1426,7 @@ fn print_runtime_json(
             return exit_invalid_input();
         }
     };
-    crate::report::emit_report_json(&output, "runtime coverage JSON", json_style)
+    crate::report::emit_report_json(output, "runtime coverage JSON", json_style)
 }
 
 fn runtime_json_output(

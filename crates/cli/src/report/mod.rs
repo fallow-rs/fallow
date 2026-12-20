@@ -1434,7 +1434,7 @@ pub(crate) fn print_symbol_report(
                 );
             }
         };
-        let exit = emit_report_json(&value, "symbol", json_style);
+        let exit = emit_report_json(value, "symbol", json_style);
         if exit != ExitCode::SUCCESS {
             return exit;
         }

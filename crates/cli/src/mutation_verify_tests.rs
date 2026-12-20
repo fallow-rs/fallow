@@ -176,7 +176,7 @@ pub(super) fn run_verify_tests(input: &MutationCliInput<'_>) -> ExitCode {
             })
             .and_then(|mut value| {
                 value["exit_code"] = code.into();
-                emit_json(&value, style)
+                emit_json(value, style)
             });
         if let Err(error) = emitted {
             return crate::error::emit_programmatic_error(&error, output, style);

@@ -75,7 +75,7 @@ fn render_guard_json(
     report: &GuardReport,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(&programmatic::serialize_guard_programmatic_json(report)?)
+    json_style.serialize_report(programmatic::serialize_guard_programmatic_json(report)?)
 }
 
 fn emit_human(report: &GuardReport) {

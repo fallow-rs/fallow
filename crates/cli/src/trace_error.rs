@@ -161,7 +161,7 @@ fn emit_trace_error(trace: ErrorTrace, opts: &TraceErrorOptions<'_>) -> ExitCode
                     );
                 }
             };
-            report::emit_report_json(&value, "trace-error", opts.json_style)
+            report::emit_report_json(value, "trace-error", opts.json_style)
         }
         OutputFormat::Human => {
             print_human(&trace, opts.quiet);

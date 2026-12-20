@@ -590,7 +590,7 @@ fn render_json_with_style(
         output.clone(),
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
-    .and_then(|value| json_style.serialize(&value))
+    .and_then(|value| json_style.serialize_report(value))
     .map_err(|err| format!("failed to serialize security output: {err}"))
 }
 
@@ -607,7 +607,7 @@ fn render_json_summary_with_style(
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, String> {
     fallow_output::serialize_security_summary_json_output(output, None)
-        .and_then(|value| json_style.serialize(&value))
+        .and_then(|value| json_style.serialize_report(value))
         .map_err(|err| format!("failed to serialize security summary output: {err}"))
 }
 
@@ -634,7 +634,7 @@ fn render_survivors_json_with_style(
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, String> {
     fallow_output::serialize_security_survivors_json_output(output.clone())
-        .and_then(|value| json_style.serialize(&value))
+        .and_then(|value| json_style.serialize_report(value))
         .map_err(|err| format!("failed to serialize security survivors output: {err}"))
 }
 
@@ -696,7 +696,7 @@ fn render_blind_spots_json_with_style(
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, String> {
     fallow_output::serialize_security_blind_spots_json_output(output.clone())
-        .and_then(|value| json_style.serialize(&value))
+        .and_then(|value| json_style.serialize_report(value))
         .map_err(|err| format!("failed to serialize security blind-spots output: {err}"))
 }
 

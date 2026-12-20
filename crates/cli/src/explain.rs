@@ -69,7 +69,7 @@ fn render_explain_json(
         explanation,
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
     )
-    .and_then(|value| json_style.serialize(&value))
+    .and_then(|value| json_style.serialize_report(value))
     .map_err(|error| {
         fallow_output::ProgrammaticError::new(format!("JSON serialization error: {error}"), 2)
             .with_code("json_serialization")

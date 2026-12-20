@@ -83,7 +83,7 @@ pub fn emit_ci_command_json<T: Serialize + ?Sized>(
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     match serde_json::to_value(value) {
-        Ok(value) => fallow_output::host::emit_report_json(&value, kind, json_style),
+        Ok(value) => fallow_output::host::emit_report_json(value, kind, json_style),
         Err(e) => emit_input_error_with_style(
             &format!("JSON serialization error: {e}"),
             output,

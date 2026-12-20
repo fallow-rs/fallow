@@ -283,7 +283,7 @@ fn emit_json_result(result: &InitResult, json_style: crate::json_style::JsonStyl
         | ConfigUpdateResult::Error(_) => (false, None),
     };
     super::emit_json(
-        &json!({
+        json!({
             "kind": "rule-pack-init",
             "pack_path": result.pack_path,
             "template": result.template,

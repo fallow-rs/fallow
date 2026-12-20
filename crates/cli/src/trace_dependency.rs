@@ -134,7 +134,7 @@ fn emit(trace: &DependencyTrace, opts: &TraceDependencyOptions<'_>) -> ExitCode 
                     );
                 }
             };
-            report::emit_report_json(&value, "trace", opts.json_style)
+            report::emit_report_json(value, "trace", opts.json_style)
         }
         OutputFormat::Human => {
             report::print_dependency_usage_trace_human(trace, opts.quiet);

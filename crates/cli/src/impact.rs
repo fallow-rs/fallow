@@ -1953,7 +1953,7 @@ pub fn render_json_with_style(
     )
     .unwrap_or_else(|_| serde_json::json!({"error":"failed to serialize impact report"}));
     json_style
-        .serialize(&value)
+        .serialize_report(value)
         .unwrap_or_else(|_| "{\"error\":\"failed to serialize impact report\"}".to_owned())
 }
 
@@ -2100,7 +2100,7 @@ pub fn render_cross_repo_json_with_style(
     .unwrap_or_else(
         |_| serde_json::json!({"error":"failed to serialize cross-repo impact report"}),
     );
-    json_style.serialize(&value).unwrap_or_else(|_| {
+    json_style.serialize_report(value).unwrap_or_else(|_| {
         "{\"error\":\"failed to serialize cross-repo impact report\"}".to_owned()
     })
 }

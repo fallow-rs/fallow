@@ -211,7 +211,7 @@ fn render_hooks_status_json(
     report: &HooksStatusReport,
     json_style: crate::json_style::JsonStyle,
 ) -> Result<String, serde_json::Error> {
-    json_style.serialize(&serde_json::json!({ "hooks": report }))
+    json_style.serialize_report(serde_json::json!({ "hooks": report }))
 }
 
 #[derive(Debug, Default)]

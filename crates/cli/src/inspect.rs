@@ -213,7 +213,7 @@ fn emit_inspect_bundle(bundle: InspectOutput, opts: &InspectOptions<'_>) -> Exit
                     );
                 }
             };
-            report::emit_report_json(&value, "inspect", opts.json_style)
+            report::emit_report_json(value, "inspect", opts.json_style)
         }
         OutputFormat::Human => {
             print_human(&bundle, opts.flags.contains(InspectFlags::QUIET));

@@ -518,7 +518,7 @@ fn report_login(
             "store": store,
             "key_out": key_out,
         });
-        return fallow_output::host::emit_report_json(&value, "cloud-login", json_style);
+        return fallow_output::host::emit_report_json(value, "cloud-login", json_style);
     }
     let prefix = shown_prefix(issued, key_type);
     let described = key_type.described();
@@ -564,7 +564,7 @@ fn run_logout(api_url: Option<&str>, output: OutputFormat, json_style: JsonStyle
             "removed_from_keychain": from_keychain,
             "removed_from_credentials_file": removed.file,
         });
-        return fallow_output::host::emit_report_json(&value, "cloud-logout", json_style);
+        return fallow_output::host::emit_report_json(value, "cloud-logout", json_style);
     }
     if from_keychain || removed.file {
         eprintln!("Logged out. Removed the stored API key for {base_url}.");

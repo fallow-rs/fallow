@@ -161,7 +161,7 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
             counts["survived"]
         );
     } else {
-        match input.json_style.serialize(&value) {
+        match input.json_style.serialize_report(value) {
             Ok(json) => crate::report::sink::outln!("{json}"),
             Err(error) => {
                 return crate::error::emit_programmatic_error(

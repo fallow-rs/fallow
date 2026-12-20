@@ -123,7 +123,7 @@ struct FunctionTarget {
 /// Run `fallow coverage review-packet`.
 pub fn run_review_packet(args: &ReviewPacketArgs, ctx: &RunContext<'_>) -> ExitCode {
     match review_packet(args, ctx.root) {
-        Ok(value) => crate::report::emit_report_json(&value, "review packet JSON", ctx.json_style),
+        Ok(value) => crate::report::emit_report_json(value, "review packet JSON", ctx.json_style),
         Err(err) => emit_cloud_error(&err, OutputFormat::Json),
     }
 }
@@ -132,7 +132,7 @@ pub fn run_review_packet(args: &ReviewPacketArgs, ctx: &RunContext<'_>) -> ExitC
 pub fn run_deployment_changes(args: &DeploymentChangesArgs, ctx: &RunContext<'_>) -> ExitCode {
     match deployment_changes(args, ctx.root) {
         Ok(value) => {
-            crate::report::emit_report_json(&value, "deployment changes JSON", ctx.json_style)
+            crate::report::emit_report_json(value, "deployment changes JSON", ctx.json_style)
         }
         Err(err) => emit_cloud_error(&err, OutputFormat::Json),
     }

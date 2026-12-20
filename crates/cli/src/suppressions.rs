@@ -387,7 +387,7 @@ fn print_suppressions_json(
     println!(
         "{}",
         json_style
-            .serialize(&value)
+            .serialize_report(value)
             .expect("JSON serialization should not fail")
     );
 }

@@ -173,7 +173,7 @@ pub(super) fn run_laws(input: &MutationCliInput<'_>, path: &Path) -> ExitCode {
                     INPUT_EXIT_CODE,
                 )
             })
-            .and_then(|value| emit_json(&value, style));
+            .and_then(|value| emit_json(value, style));
         if let Err(error) = emitted {
             return crate::error::emit_programmatic_error(&error, output, style);
         }

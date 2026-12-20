@@ -1434,7 +1434,7 @@ fn print_flags_json(input: FlagsJsonInput<'_>, json_style: crate::json_style::Js
     outln!(
         "{}",
         json_style
-            .serialize(&output)
+            .serialize_report(output)
             .expect("JSON serialization should not fail")
     );
 }
