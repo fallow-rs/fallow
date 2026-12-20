@@ -58,7 +58,7 @@
   },
   "devDependencies": {
     "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@commitlint/config-conventional": "21.3.0",
     "@noble/post-quantum": "0.7.1",
     "@resvg/resvg-js": "2.6.2",
     "@tanstack/intent": "0.5.7",
