@@ -81,8 +81,8 @@ pub fn run_trace_export(
             .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
             .with_help(
                 "The name is neither a top-level export nor a class / enum / store member of this \
-                 file. Run trace_file on the file to list its exports, or project_info for the \
-                 project symbol set; confirm the file path is project-relative.",
+                 file. Run `fallow dead-code --trace-file <file>` to list its exports; confirm \
+                 the file path is project-relative.",
             )
             .with_context("trace_export"));
         };
@@ -113,7 +113,7 @@ pub fn run_trace_file(
                 )
                 .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
                 .with_help(
-                    "The file is not in the analyzed module graph. Run project_info to list \
+                    "The file is not in the analyzed module graph. Run `fallow project info --files` to list \
                          discovered files; the path must be project-relative and not excluded by \
                          ignore patterns or outside the analyzed roots.",
                 )
@@ -167,13 +167,13 @@ pub fn run_trace_import_path(
             if endpoint.is_ambiguous() {
                 return ProgrammaticError::new(format!("'{value}' ({label}) matches multiple modules"), 2)
                     .with_code("FALLOW_TRACE_TARGET_AMBIGUOUS")
-                    .with_help("Use the full project-relative path; run project_info to list discovered files.")
+                    .with_help("Use the full project-relative path; run `fallow project info --files` to list discovered files.")
                     .with_context("trace_import_path");
             }
             ProgrammaticError::new(format!("'{value}' ({label}) not found in module graph"), 2)
                 .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
                 .with_help(
-                    "The module is not in the analyzed module graph. Run project_info to list \
+                    "The module is not in the analyzed module graph. Run `fallow project info --files` to list \
                  discovered files; both paths must be project-relative and not excluded by \
                  ignore patterns or outside the analyzed roots.",
                 )
@@ -205,7 +205,7 @@ pub fn run_trace_error(
             .with_code("FALLOW_INVALID_TRACE_OPTIONS")
             .with_help(
                 "Paste the stack trace text into `trace`, as your runtime printed it. \
-                 trace_error resolves frames against the project graph, so it has nothing \
+                 Fallow resolves frames against the project graph, so it has nothing \
                  to resolve without them.",
             )
             .with_context("trace_error"));
@@ -347,9 +347,10 @@ pub fn run_trace_clone(
             return Err(ProgrammaticError::new(not_found, 2)
                 .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
                 .with_help(
-                    "No clone matched. Run find_duplication to list clone groups and their fingerprints; \
-                     a location must fall inside a reported clone instance, and a fingerprint must \
-                     be a find_duplication clone_groups[].fingerprint (a dup:<id> value).",
+                    "No clone matched. Run `fallow duplication --format json` to list clone groups and \
+                     their fingerprints; a location must fall inside a reported clone instance, and \
+                     a fingerprint must be a clone_groups[].fingerprint of that report (a dup:<id> \
+                     value).",
                 )
                 .with_context("trace_clone"));
         }

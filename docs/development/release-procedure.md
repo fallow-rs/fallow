@@ -609,8 +609,72 @@ invariants in this file.
     fails, repair and rerun it without burning a tag. If release creation fails
     after tag push, keep the signed tag, remove only an incomplete draft if one
     exists, and retry release creation. Never recreate or move the signed tag.
-    Update the rolling Action tags from maintainer credentials only after the
-    immutable release is published.
+
+    Then move the rolling Action tag with maintainer credentials.
+
+    - The rolling tag is `v<major>` of the released version. For `v4.0.0` it
+      is `v4`. The first release of a major creates the tag.
+    - A tag of an older major never moves. `v1` and `v3` stay at `v3.59.1`.
+      At the next major, add `refs/tags/v4` to `OLDER_TAGS`.
+    - A branch `v4` can exist next to the tag `v4`. Each command names the
+      full ref, so that it never reads or writes the branch.
+
+    The block uses `VERSION`, `TAG` and `RELEASE_COMMIT` of this release. It
+    stops before the push in these cases:
+
+    - the `release-published.yml` run of this tag and commit is not complete
+      and green;
+    - the commit of the current rolling tag is not an ancestor of
+      `RELEASE_COMMIT`, for example on a retry after a newer release.
+
+    ```bash
+    set -euo pipefail
+    MAJOR_REF="refs/tags/v${VERSION%%.*}"
+    OLDER_TAGS=(refs/tags/v1 refs/tags/v2 refs/tags/v3)
+
+    PUBLISHED_RUN="$(gh run list --repo fallow-rs/fallow \
+      --workflow release-published.yml --event release \
+      --branch "$TAG" --commit "$RELEASE_COMMIT" \
+      --json status,conclusion --jq '.[0] | "\(.status) \(.conclusion)"')"
+    if [ "$PUBLISHED_RUN" != "completed success" ]; then
+      echo "release-published.yml is not green for ${TAG}: ${PUBLISHED_RUN}" >&2
+      exit 1
+    fi
+
+    RELEASE_OBJECT="$(git rev-parse --verify "refs/tags/${TAG}")"
+    OLDER_BEFORE="$(git ls-remote origin "${OLDER_TAGS[@]}")"
+    PREVIOUS_OBJECT="$(git ls-remote origin "$MAJOR_REF" | cut -f1)"
+
+    if [ -z "$PREVIOUS_OBJECT" ]; then
+      # The first release of a major. Without force, the push fails when the
+      # tag exists.
+      git push origin "refs/tags/${TAG}:${MAJOR_REF}"
+    elif [ "$PREVIOUS_OBJECT" != "$RELEASE_OBJECT" ]; then
+      git fetch --no-tags origin "$MAJOR_REF"
+      if ! git merge-base --is-ancestor "${PREVIOUS_OBJECT}^{commit}" "$RELEASE_COMMIT"; then
+        echo "${MAJOR_REF} is not older than ${TAG}; do not move it" >&2
+        exit 1
+      fi
+      # The lease rejects the push when the tag moved after the read above.
+      git push origin "refs/tags/${TAG}:${MAJOR_REF}" \
+        "--force-with-lease=${MAJOR_REF}:${PREVIOUS_OBJECT}"
+    fi
+
+    REMOTE_OBJECT="$(git ls-remote origin "$MAJOR_REF" | cut -f1)"
+    REMOTE_COMMIT="$(git ls-remote origin "${MAJOR_REF}^{}" | cut -f1)"
+    OLDER_AFTER="$(git ls-remote origin "${OLDER_TAGS[@]}")"
+    if [ "$REMOTE_OBJECT" != "$RELEASE_OBJECT" ] || [ "$REMOTE_COMMIT" != "$RELEASE_COMMIT" ]; then
+      echo "${MAJOR_REF} does not point to the signed tag ${TAG}" >&2
+      exit 1
+    fi
+    if [ "$OLDER_AFTER" != "$OLDER_BEFORE" ]; then
+      echo "a rolling tag of an older major changed" >&2
+      exit 1
+    fi
+    ```
+
+    When the block stops after the push, do not push again. First find who
+    changed the tag.
 
 ## Type-aware bundles
 

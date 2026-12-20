@@ -1,4 +1,4 @@
-//! Parameters of the `check_health` MCP tool.
+//! Parameters of the MCP tool `analyze` with kind `health`.
 
 use super::*;
 
@@ -94,7 +94,7 @@ pub struct HealthParams {
 
     /// Add the `shallow_directories` section: directories whose interface is
     /// as large as what they hide. Advisory: no health score weight, never
-    /// gates. The `fallow://tools/check_health` guide explains the section.
+    /// gates. The `fallow://tools/analyze` guide explains the section.
     pub shallow_directories: Option<bool>,
 
     /// Show only the project health score (0–100) with letter grade (A/B/C/D/F).

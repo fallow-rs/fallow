@@ -91,6 +91,14 @@ fn constant_parameters_render_in_each_format() {
         human.stdout
     );
     assert!(human.stdout.contains("format(locale): no call passes it"));
+    assert!(
+        human
+            .stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with("Callers: ")),
+        "{}",
+        human.stdout
+    );
     let compact = run_fallow_in_root(
         "dead-code",
         root,

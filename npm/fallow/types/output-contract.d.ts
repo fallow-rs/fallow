@@ -5524,7 +5524,7 @@ description?: (string | null)
 docs?: (string | null)
 }
 /**
- * Envelope emitted by `fallow dead-code --format json` (plus the `check`
+ * Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`
  * block inside the combined and audit envelopes).
  *
  * The body is the full `AnalysisResults` flattened into the envelope so
@@ -6196,8 +6196,8 @@ remaining_findings?: (number | null)
  * the file used production mode. On `duplication` and `health` this is true when
  * the run analyzed only part of the project, and production mode always
  * counts. The channels differ per command and include a diff, a base ref,
- * `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
- * `--file`, a rule filter, and production mode. Both `stale` and
+ * `--changed-since`, `--workspace`, `--changed-workspaces`, a
+ * positional `[PATH]`, `--file`, a rule filter, and production mode. Both `stale` and
  * `gate_trips` are false whenever this is true.
  */
 change_scoped: boolean
@@ -9865,7 +9865,7 @@ similarity?: number
 location?: CloneLocation
 /**
  * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
- * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * the MCP `trace` tool with `kind: "clone"`) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
 fingerprint: string
@@ -9934,9 +9934,10 @@ end_col: number
  * The actual source code fragment.
  *
  * Omitted from JSON when the caller asked for a location-only payload
- * (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
- * five location fields above address the same text, so a consumer that
- * wants the source reads it from the file.
+ * (`fallow duplication --no-fragments`, and the default of the MCP tool
+ * `analyze` with kind `duplication`). The five location fields above
+ * address the same text, so a consumer that wants the source reads it
+ * from the file.
  */
 fragment?: string
 /**
@@ -10268,7 +10269,7 @@ similarity?: number
 location?: CloneLocation
 /**
  * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
- * the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+ * the MCP `trace` tool with `kind: "clone"`) to deep-dive this group; shown alongside
  * each group in the human listing.
  */
 fingerprint: string
@@ -16316,8 +16317,9 @@ reason: SignatureBackingReason
  * fallback when `NAME` is not a top-level export but a member declared on one
  * (issue #1744). The trace runs on the module graph only, so it reports the
  * owning export's reachability and usage (the gating precondition for
- * member-level crediting) plus a pointer to the right `--unused-*-members`
- * command, rather than per-member crediting provenance.
+ * member-level crediting) plus a pointer to the right
+ * `--only-rules` command (for example with `unused-class-member`), rather than
+ * per-member crediting provenance.
  */
 export interface ClassMemberTrace {
 /**
@@ -16594,7 +16596,7 @@ unused_in?: string[]
 type_only_in?: string[]
 /**
  * How the code uses each imported name of the dependency. Present on
- * `fallow trace --dependency`, and on the MCP `trace_dependency` tool
+ * `fallow trace --dependency`, and on the MCP `trace` tool with `kind: "dependency"`
  * when a usage parameter is set. Absent on
  * `fallow dead-code --trace-dependency`. The object has its own
  * `schema_version`.
@@ -19062,7 +19064,7 @@ hotspot_count: number
 coverage_source_consistency?: (CoverageSourceConsistency | null)
 /**
  * Per-group vital signs recomputed from the files in this group. Absent
- * when --score-only suppressed top-level vital signs.
+ * when `fallow health --score` suppressed top-level vital signs.
  */
 vital_signs?: (VitalSigns | null)
 /**
@@ -19538,9 +19540,10 @@ end_col: number
  * The actual source code fragment.
  *
  * Omitted from JSON when the caller asked for a location-only payload
- * (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
- * five location fields above address the same text, so a consumer that
- * wants the source reads it from the file.
+ * (`fallow duplication --no-fragments`, and the default of the MCP tool
+ * `analyze` with kind `duplication`). The five location fields above
+ * address the same text, so a consumer that wants the source reads it
+ * from the file.
  */
 fragment?: string
 /**
@@ -21715,7 +21718,7 @@ path: string
 sampled_count: number
 }
 /**
- * Envelope emitted by `fallow dead-code --format json` (plus the `check`
+ * Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`
  * block inside the combined and audit envelopes).
  *
  * The body is the full `AnalysisResults` flattened into the envelope so
@@ -22621,7 +22624,7 @@ gate_outcomes?: (GateOutcomes | null)
  */
 request_outcomes?: (RequestOutcomes | null)
 /**
- * Applied package Git refs of the `check` and `duplication` sections. The map
+ * Applied package Git refs of the `dead_code` and `duplication` sections. The map
  * does not narrow the `health` section.
  */
 package_baselines?: PackageBaselineStatus[]
@@ -24822,8 +24825,8 @@ exit_code: number
 /**
  * The separable `decision-surface` envelope: the single call that puts taste-
  * decisions in front of a human, callable without the full pipeline (the
- * `decision_surface` MCP tool's output). Carries `kind`/`schema_version` plus
- * structured `actions[]` per decision.
+ * output of the MCP `audit` tool with `kind: "decision-surface"`). Carries
+ * `kind`/`schema_version` plus structured `actions[]` per decision.
  */
 export interface DecisionSurfaceOutput {
 schema_version: DecisionSurfaceSchemaVersion

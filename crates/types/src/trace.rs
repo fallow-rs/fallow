@@ -90,8 +90,9 @@ pub struct ExportTrace {
 /// fallback when `NAME` is not a top-level export but a member declared on one
 /// (issue #1744). The trace runs on the module graph only, so it reports the
 /// owning export's reachability and usage (the gating precondition for
-/// member-level crediting) plus a pointer to the right `--unused-*-members`
-/// command, rather than per-member crediting provenance.
+/// member-level crediting) plus a pointer to the right
+/// `--only-rules` command (for example with `unused-class-member`), rather than
+/// per-member crediting provenance.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClassMemberTrace {
@@ -898,7 +899,7 @@ pub struct DependencyTrace {
     )]
     pub type_only_in: Vec<PathBuf>,
     /// How the code uses each imported name of the dependency. Present on
-    /// `fallow trace --dependency`, and on the MCP `trace_dependency` tool
+    /// `fallow trace --dependency`, and on the MCP `trace` tool with `kind: "dependency"`
     /// when a usage parameter is set. Absent on
     /// `fallow dead-code --trace-dependency`. The object has its own
     /// `schema_version`.

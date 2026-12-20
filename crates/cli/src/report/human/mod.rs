@@ -644,7 +644,6 @@ fn push_section_footer_impl(
 struct GroupedByFileInput<'out, 'items, T, P, F>
 where
     P: Fn(&'items T) -> &'items Path,
-    F: Fn(&T) -> String,
 {
     lines: &'out mut Vec<String>,
     items: &'items [T],
@@ -655,10 +654,11 @@ where
     max_items_per_file: usize,
 }
 
-fn build_grouped_by_file<'out, 'items, T, P, F>(input: GroupedByFileInput<'out, 'items, T, P, F>)
+fn build_grouped_by_file<'out, 'items, T, P, F, D>(input: GroupedByFileInput<'out, 'items, T, P, F>)
 where
     P: Fn(&'items T) -> &'items Path,
-    F: Fn(&T) -> String,
+    F: Fn(&T) -> D,
+    D: Into<DetailLines>,
 {
     let GroupedByFileInput {
         lines,
@@ -732,8 +732,18 @@ where
     file_groups
 }
 
+/// The report lines of one grouped item. Each line is a report entry of its
+/// own, because [`report_line`] escapes a line break inside an entry.
+struct DetailLines(Vec<String>);
+
+impl From<String> for DetailLines {
+    fn from(line: String) -> Self {
+        Self(vec![line])
+    }
+}
+
 /// Render one file's header and its (truncated) per-item detail lines.
-fn push_grouped_file_lines<T, F>(
+fn push_grouped_file_lines<T, F, D>(
     lines: &mut Vec<String>,
     file_str: &str,
     indices: &[usize],
@@ -741,7 +751,8 @@ fn push_grouped_file_lines<T, F>(
     format_detail: &F,
     max_items_per_file: usize,
 ) where
-    F: Fn(&T) -> String,
+    F: Fn(&T) -> D,
+    D: Into<DetailLines>,
 {
     let count_tag = if indices.len() > 1 {
         format!(" ({})", indices.len()).dimmed().to_string()
@@ -752,7 +763,8 @@ fn push_grouped_file_lines<T, F>(
 
     let shown_items = indices.len().min(max_items_per_file);
     for &i in &indices[..shown_items] {
-        lines.push(format!("    {}", format_detail(&items[i])));
+        let DetailLines(detail) = format_detail(&items[i]).into();
+        lines.extend(detail.into_iter().map(|line| format!("    {line}")));
     }
     if indices.len() > max_items_per_file {
         lines.push(format!(

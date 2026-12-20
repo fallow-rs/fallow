@@ -83,7 +83,7 @@ Fallow currently reads rule toggles from LSP initialization options:
 }
 ```
 
-`rules` uses Fallow config keys, which are plural for many rules. To give
+`rules` uses the rule names of the Fallow config, such as `unused-export`. To give
 the whole team the same quieter editor baseline, commit exact LSP diagnostic
 codes in `.zed/settings.json` instead:
 

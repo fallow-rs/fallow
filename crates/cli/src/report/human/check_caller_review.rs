@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::report::Level;
+use crate::report::human::DetailLines;
 use fallow_types::results::ConstantParameterFinding;
 use std::fmt::Write as _;
 
@@ -13,46 +14,68 @@ pub(super) fn push_caller_review_sections(
     results: &AnalysisResults,
     root: &Path,
 ) {
-    build_human_grouped_section(GroupedSectionInput {
+    let props = &results.absent_component_props;
+    push_caller_review_section(
         lines,
-        items: &results.absent_component_props,
-        title: "Absent optional component props",
-        level: if results
-            .absent_component_props
-            .iter()
-            .any(|finding| finding.effective_severity == Some(EffectiveSeverity::Error))
-        {
-            crate::report::Level::Error
-        } else {
-            crate::report::Level::Warn
-        },
         root,
-        max_files: MAX_FLAT_ITEMS,
-        get_path: |finding: &AbsentComponentPropFinding| finding.prop.path.as_path(),
-        format_detail: &|finding: &AbsentComponentPropFinding| {
-            let prop = &finding.prop;
-            let callers = prop
-                .inspected_call_sites
-                .iter()
-                .map(|site| format!("{}:{}", format_display_path(&site.path, root), site.line))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                ":{} {}.{} (default: {})\n    {}\n    Inspected callers: {}",
-                prop.line,
-                prop.component_name,
-                prop.prop_name,
-                if prop.has_default {
-                    "present"
-                } else {
-                    "absent"
-                },
-                prop.explanation,
-                callers
-            )
-        },
-    });
+        (
+            "Absent optional component props",
+            caller_review_level(props.iter().map(|finding| finding.effective_severity)),
+        ),
+        props,
+        |finding| finding.prop.path.as_path(),
+        |finding| format_absent_component_prop(finding, root),
+    );
     push_constant_parameter_section(lines, results, root);
+}
+
+/// Append a non-empty section in which each finding takes more than one line.
+fn push_caller_review_section<T>(
+    lines: &mut Vec<String>,
+    root: &Path,
+    (title, level): (&str, Level),
+    items: &[T],
+    get_path: impl Fn(&T) -> &Path,
+    format_detail: impl Fn(&T) -> DetailLines,
+) {
+    if items.is_empty() {
+        return;
+    }
+    lines.push(build_section_header(title, items.len(), level));
+    build_grouped_by_file(GroupedByFileInput {
+        lines,
+        items,
+        root,
+        get_path,
+        format_detail: &format_detail,
+        max_files: MAX_FLAT_ITEMS,
+        max_items_per_file: MAX_ITEMS_PER_FILE,
+    });
+    push_section_footer_with_count(lines, title, items.len());
+    lines.push(String::new());
+}
+
+fn format_absent_component_prop(finding: &AbsentComponentPropFinding, root: &Path) -> DetailLines {
+    let prop = &finding.prop;
+    let callers = prop
+        .inspected_call_sites
+        .iter()
+        .map(|site| format!("{}:{}", format_display_path(&site.path, root), site.line))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let default = if prop.has_default {
+        "present"
+    } else {
+        "absent"
+    };
+    DetailLines(vec![
+        format!(
+            ":{} {}.{} (default: {default})",
+            prop.line, prop.component_name, prop.prop_name
+        ),
+        prop.explanation.clone(),
+        format!("Inspected callers: {callers}"),
+    ])
 }
 
 fn caller_review_level(severities: impl Iterator<Item = Option<EffectiveSeverity>>) -> Level {
@@ -84,21 +107,20 @@ fn push_constant_parameter_section(
             .then(a.parameter.path.cmp(&b.parameter.path))
             .then(a.parameter.line.cmp(&b.parameter.line))
     });
-    build_human_grouped_section(GroupedSectionInput {
+    push_caller_review_section(
         lines,
-        items: &items,
-        title: "Constant parameters",
-        level: caller_review_level(items.iter().map(|finding| finding.effective_severity)),
         root,
-        max_files: MAX_FLAT_ITEMS,
-        get_path: |finding: &ConstantParameterFinding| finding.parameter.path.as_path(),
-        format_detail: &|finding: &ConstantParameterFinding| {
-            format_constant_parameter(finding, root)
-        },
-    });
+        (
+            "Constant parameters",
+            caller_review_level(items.iter().map(|finding| finding.effective_severity)),
+        ),
+        &items,
+        |finding| finding.parameter.path.as_path(),
+        |finding| format_constant_parameter(finding, root),
+    );
 }
 
-fn format_constant_parameter(finding: &ConstantParameterFinding, root: &Path) -> String {
+fn format_constant_parameter(finding: &ConstantParameterFinding, root: &Path) -> DetailLines {
     let parameter = &finding.parameter;
     let reads = match parameter.condition_reads {
         0 => String::new(),
@@ -117,13 +139,15 @@ fn format_constant_parameter(finding: &ConstantParameterFinding, root: &Path) ->
     if more > 0 {
         let _ = write!(callers, " (+{more} more)");
     }
-    format!(
-        ":{} {}({}): {} ({} calls{reads})\n    Callers: {}",
-        parameter.line,
-        parameter.function_name,
-        parameter.label(),
-        parameter.summary(),
-        parameter.call_site_count,
-        callers
-    )
+    DetailLines(vec![
+        format!(
+            ":{} {}({}): {} ({} calls{reads})",
+            parameter.line,
+            parameter.function_name,
+            parameter.label(),
+            parameter.summary(),
+            parameter.call_site_count,
+        ),
+        format!("Callers: {callers}"),
+    ])
 }

@@ -1028,12 +1028,12 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
                 };
                 eprintln!(
                     "Skipped the {kind} baseline {path}: {}. {remedy}",
-                    outcome.reason.as_deref().unwrap_or_default(),
+                    reason_clause(outcome),
                 );
             }
             Status::Error => eprintln!(
                 "Error: {kind} baseline {path}: {}. To save it: {}",
-                outcome.reason.as_deref().unwrap_or_default(),
+                reason_clause(outcome),
                 save_command(outcome, root, opts.mode_flags)
             ),
         }
@@ -1060,6 +1060,13 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
             rerun_prune_command(opts)
         );
     }
+}
+
+/// The reason of `outcome` without its final period, because the message that
+/// prints it adds one.
+fn reason_clause(outcome: &FileOutcome) -> &str {
+    let reason = outcome.reason.as_deref().unwrap_or_default();
+    reason.strip_suffix('.').unwrap_or(reason)
 }
 
 fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {

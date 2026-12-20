@@ -17,12 +17,12 @@ Start with the changed-code gate. `fallow audit` uses `--gate new-only` by defau
 - uses: actions/checkout@v4
   with:
     fetch-depth: 0
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: audit
 ```
 
-The Action installs the Fallow version that `package.json` names. To start in report-only mode, add `report-only: true`. Remove it when the team accepts the gate.
+The `version` input of the Action defaults to `^4`. The version in `package.json` does not select the CLI version. To start in report-only mode, add `report-only: true`. Remove it when the team accepts the gate.
 
 ## GitLab CI
 

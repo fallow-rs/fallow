@@ -112,7 +112,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 ### GitHub Actions: Using the Official Action
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: dead-code
     findings-gate: true
@@ -124,7 +124,7 @@ Parse the JSON to list reported files and exports. This command does not disting
 Fail a PR only when it introduces new security candidates (or makes existing ones newly reachable). Gated failures exit with code 8; the `findings` output counts only matching gate candidates. PR comment and review renderers skip security envelopes.
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: security
     security-gate: new   # or newly-reachable (needs a base ref via changed-since or PR auto-scoping)
@@ -135,7 +135,7 @@ GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new
 ### GitHub Actions: With Health Score
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     score: true
     changed-since: main
@@ -146,19 +146,19 @@ Computes a health score (0-100 with letter grade) in combined mode and enables t
 ### GitHub Actions: Severity-Aware PR Quality Gate (Audit)
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: audit
     gate: new-only        # default; fails only on findings introduced by this PR
     findings-gate: true
 ```
 
-Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-export: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail on every finding in changed files.
+Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-export: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail also on the error-severity findings in changed files that the PR did not introduce. Under both gates, a warning fails the job only with `fail-on-findings: true`.
 
-The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.findings` holds the introduced count under `gate: new-only` and the total count under `gate: all`.
+The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.findings` holds the total count under both gates, with inherited findings and warnings. With `gate: new-only`, the `attribution` object in the JSON report gives the introduced and the inherited counts when fallow compared the run with the base. With `gate: all`, fallow does not make this comparison, and these counts are 0.
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   id: fallow
   with:
     command: audit
@@ -175,7 +175,7 @@ Three additional outputs surface silent failures in the action's PR comment / re
 The official action supports inline PR annotations via GitHub workflow commands. This does not require Advanced Security (unlike SARIF upload) and works on any GitHub plan.
 
 ```yaml
-- uses: fallow-rs/fallow@v3
+- uses: fallow-rs/fallow@v4
   with:
     command: dead-code
     changed-since: main

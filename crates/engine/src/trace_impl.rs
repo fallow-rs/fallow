@@ -515,7 +515,7 @@ pub fn semantic_symbol_for_exact_class_method(
 /// a top-level export but a member declared on one (issue #1744). Runs on the
 /// graph only, so it reports the OWNING export's reachability and usage (the
 /// gating precondition for member crediting) plus a pointer to the right
-/// `--unused-*-members` command, not per-member crediting provenance.
+/// `--only-rules` command, not per-member crediting provenance.
 #[must_use]
 pub fn trace_class_member(
     graph: &ModuleGraph,

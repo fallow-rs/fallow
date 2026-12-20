@@ -216,7 +216,7 @@
       }
     },
     "mutation": {
-      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `check`, `health`, or `duplication`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
+      "description": "Configuration for the opt-in `fallow mutation` workflow: `runner` (`auto`, `vitest`, `node-test`, or `bun-test`), `include` and `ignore` (project-root-relative globs scoping mutation runs without affecting `dead-code`, `health`, or `duplication`), `operators` (kebab-case operator names, defaulting to the standard set), `minScore` (`0` to `100`; a lower score exits with code 1), `minCoverage` (`0` to `100`; lower mutant coverage exits with code 1), `ignoreStatic` (default `false`; skip covered module-load mutants without running tests), and `concurrency` (one worker per usable core up to 4, then half of remaining cores). Setting keys here never starts a mutation run, and the side-effect override is available only as a CLI flag.",
       "$ref": "#/$defs/MutationConfig"
     },
     "health": {
@@ -1346,7 +1346,7 @@
           "default": []
         },
         "ignore": {
-          "description": "Project-root-relative glob patterns for files to exclude from mutation\ntesting without affecting `check`, `health`, or `duplication`. Applies to\n`--all`, changed-code, and explicit positional CLI path runs. Global\n`ignorePatterns` still apply first, and `mutation.ignore` takes\nprecedence over `mutation.include` and explicit positional CLI paths.\n\nA single `*` matches within one path segment; use `**` to match across\ndirectories.",
+          "description": "Project-root-relative glob patterns for files to exclude from mutation\ntesting without affecting `dead-code`, `health`, or `duplication`. Applies to\n`--all`, changed-code, and explicit positional CLI path runs. Global\n`ignorePatterns` still apply first, and `mutation.ignore` takes\nprecedence over `mutation.include` and explicit positional CLI paths.\n\nA single `*` matches within one path segment; use `**` to match across\ndirectories.",
           "type": "array",
           "items": {
             "type": "string"
@@ -1715,7 +1715,7 @@
           "minimum": 0
         },
         "coverage": {
-          "description": "Path to Istanbul coverage data (`coverage-final.json`) or raw V8\ncoverage (a `NODE_V8_COVERAGE` directory or single V8 JSON file) for\nexact per-function CRAP scores.\n\nRelative paths resolve from the project root, and configured paths must\nstay inside the project scope base (the git top level); pass\n`--coverage` on the CLI for a file outside the project. Both\n`--coverage` and `FALLOW_COVERAGE` override this setting. Read by\n`fallow health`, bare `fallow`, `fallow audit`, `fallow viz`, and the\nMCP `audit` and `check_health` tools.",
+          "description": "Path to Istanbul coverage data (`coverage-final.json`) or raw V8\ncoverage (a `NODE_V8_COVERAGE` directory or single V8 JSON file) for\nexact per-function CRAP scores.\n\nRelative paths resolve from the project root, and configured paths must\nstay inside the project scope base (the git top level); pass\n`--coverage` on the CLI for a file outside the project. Both\n`--coverage` and `FALLOW_COVERAGE` override this setting. Read by\n`fallow health`, bare `fallow`, `fallow audit`, `fallow viz`, and the\nMCP `audit` and `analyze` tools.",
           "type": [
             "string",
             "null"
@@ -1723,7 +1723,7 @@
           "default": null
         },
         "coverageRoot": {
-          "description": "Absolute path prefix to strip from Istanbul or V8 coverage file paths\nbefore matching them to project files for CRAP scoring.\n\nUse this when coverage was generated under a different checkout path in\nCI or Docker. Both `--coverage-root` and `FALLOW_COVERAGE_ROOT` override\nthis setting. Read by `fallow health`, bare `fallow`, `fallow audit`,\n`fallow viz`, and the MCP `audit` and `check_health` tools.",
+          "description": "Absolute path prefix to strip from Istanbul or V8 coverage file paths\nbefore matching them to project files for CRAP scoring.\n\nUse this when coverage was generated under a different checkout path in\nCI or Docker. Both `--coverage-root` and `FALLOW_COVERAGE_ROOT` override\nthis setting. Read by `fallow health`, bare `fallow`, `fallow audit`,\n`fallow viz`, and the MCP `audit` and `analyze` tools.",
           "type": [
             "string",
             "null"

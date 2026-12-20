@@ -48,7 +48,7 @@ pub enum ScopeReason {
     Workspace,
     /// `--changed-workspaces`.
     ChangedWorkspaces,
-    /// `--scope`.
+    /// Positional `[PATH]`.
     Scope,
     /// One or more `--file`.
     File,
@@ -429,8 +429,8 @@ pub struct BaselineStaleness {
     /// the file used production mode. On `duplication` and `health` this is true when
     /// the run analyzed only part of the project, and production mode always
     /// counts. The channels differ per command and include a diff, a base ref,
-    /// `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
-    /// `--file`, a rule filter, and production mode. Both `stale` and
+    /// `--changed-since`, `--workspace`, `--changed-workspaces`, a
+    /// positional `[PATH]`, `--file`, a rule filter, and production mode. Both `stale` and
     /// `gate_trips` are false whenever this is true.
     pub change_scoped: bool,
     /// True exactly when the advisory stderr warning fired: not change-scoped,

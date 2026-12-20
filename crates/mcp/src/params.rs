@@ -312,7 +312,7 @@ pub struct ArchitectureParams {
     pub threads: Option<usize>,
 }
 
-/// Parameters for the `security_candidates` tool.
+/// Parameters for the `security` tool.
 ///
 /// Security analysis can exceed the default MCP subprocess timeout on large
 /// repos. Raise `FALLOW_TIMEOUT_SECS` in the server environment when needed.
@@ -525,7 +525,7 @@ pub struct FindDuplicationParams {
 
     /// Show a per-pattern breakdown for default duplicate ignores. `duplication`
     /// prints only that breakdown; the built-in discovery ignores are reported
-    /// by `check`, `dead-code`, `audit` and the default run.
+    /// by `dead-code`, `audit` and the default run.
     /// Human-format only (human/markdown CLI output); MCP JSON responses suppress the note.
     pub explain_skipped: Option<bool>,
 
@@ -570,7 +570,7 @@ pub struct FindDuplicationParams {
     pub group_by: Option<String>,
 }
 
-/// Parameters for `submit_feedback`.
+/// Parameters for `feedback`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct SubmitFeedbackParams {
     /// Short note; the first line is the issue title.
@@ -672,7 +672,7 @@ pub struct ProjectInfoParams {
     pub threads: Option<usize>,
 }
 
-/// Parameters for the `inspect_target` tool.
+/// Parameters for `inspect` with kind `target`.
 ///
 /// The tool composes several existing read-only analyses into one evidence
 /// bundle. Large repositories can exceed the default MCP subprocess timeout;
@@ -752,7 +752,7 @@ pub struct InspectTargetParams {
     pub max_output_bytes: Option<usize>,
 }
 
-/// Response format of the `inspect_target` tool.
+/// Response format of `inspect` with kind `target`.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InspectFormatParam {
@@ -1238,8 +1238,8 @@ pub use health_params::*;
 mod mutation_params;
 pub use mutation_params::*;
 
-/// Parameters for `check_runtime_coverage`, the focused runtime-coverage
-/// entry point. A thin wrapper around `fallow health --runtime-coverage
+/// Parameters for `coverage` with a local kind such as `summary`, the focused
+/// runtime-coverage entry point. A thin wrapper around `fallow health --runtime-coverage
 /// <path>` with a narrow surface area so agents can pick the right tool
 /// by name and pass exactly the knobs that apply to runtime coverage. A
 /// single local capture is free and runs without a license; continuous or
@@ -1315,8 +1315,8 @@ pub struct CheckRuntimeCoverageParams {
     pub max_output_bytes: Option<usize>,
 }
 
-/// Parameters for `get_cloud_runtime_context`, the cloud-backed sibling of
-/// `check_runtime_coverage`. There is no `coverage` path because the runtime
+/// Parameters for `coverage` with kind `cloud-context`, the cloud-backed sibling
+/// of the local kinds. There is no `coverage` path because the runtime
 /// facts come from Fallow Cloud, and no API-key field because the key does not
 /// cross the wire on every call. The CLI reads `FALLOW_API_KEY` in the server
 /// environment, else the key that `fallow cloud login` stored.
@@ -1373,7 +1373,7 @@ pub struct CloudRuntimeContextParams {
     pub max_output_bytes: Option<usize>,
 }
 
-/// One function target of `get_cloud_review_packet`.
+/// One function target of `coverage` with kind `cloud-review-packet`.
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct CloudFunctionTarget {
     /// Repo-relative file.
@@ -1386,7 +1386,7 @@ pub struct CloudFunctionTarget {
     pub line: Option<u32>,
 }
 
-/// Parameters for `get_cloud_review_packet`. The API key comes from
+/// Parameters for `coverage` with kind `cloud-review-packet`. The API key comes from
 /// `FALLOW_API_KEY` in the server environment, else from `fallow cloud login`.
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct CloudReviewPacketParams {
@@ -1419,7 +1419,7 @@ pub struct CloudReviewPacketParams {
     pub max_output_bytes: Option<usize>,
 }
 
-/// Parameters for `get_cloud_deployment_changes`. The API key comes from
+/// Parameters for `coverage` with kind `cloud-deployment-changes`. The API key comes from
 /// `FALLOW_API_KEY` in the server environment, else from `fallow cloud login`.
 #[derive(Default, Deserialize, JsonSchema)]
 pub struct CloudDeploymentChangesParams {
@@ -1577,7 +1577,7 @@ pub struct AuditParams {
 
     /// Maximum CRAP score threshold (default 30.0). Functions meeting or
     /// exceeding this score cause audit to fail. Pair with `coverage` on
-    /// `check_health` for accurate per-function CRAP; without Istanbul data
+    /// this call for accurate per-function CRAP; without Istanbul data
     /// fallow estimates coverage from the module graph. Passed through to
     /// the CLI's `--max-crap` flag.
     pub max_crap: Option<f64>,
@@ -1610,8 +1610,8 @@ pub struct AuditParams {
     /// Runtime coverage input (V8 directory, V8 JSON, or Istanbul coverage
     /// map JSON). When set, audit adds runtime-coverage findings to the same
     /// call: agents get the `hot-path-touched` verdict next to dead-code and
-    /// complexity in one MCP call, without a second `check_runtime_coverage`
-    /// step. The verdict is informational. A single local capture is free.
+    /// complexity in one MCP call, without a second call of the
+    /// `coverage` tool. The verdict is informational. A single local capture is free.
     /// Continuous or multi-capture monitoring needs a license. Passed
     /// through to the CLI's `--runtime-coverage` flag.
     pub runtime_coverage: Option<String>,
@@ -1629,7 +1629,7 @@ pub struct ExplainParams {
     pub rule: String,
 }
 
-/// Parameters for `list_boundaries`.
+/// Parameters for `project` with kind `boundaries`.
 #[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct ListBoundariesParams {
     /// Project root; defaults to the working directory.
@@ -1714,7 +1714,7 @@ pub struct FeatureFlagsParams {
     pub flag_age: Option<String>,
 }
 
-/// Parameters for the `list_suppressions` governance inventory tool. Wraps
+/// Parameters for `project` with kind `suppressions`, the governance inventory. Wraps
 /// `fallow project suppressions --format json`, returning the `suppression-inventory`
 /// envelope verbatim. `--changed-workspaces` is deliberately not forwarded in
 /// v1 (niche; `workspace` plus `changed_since` cover the agent use cases).

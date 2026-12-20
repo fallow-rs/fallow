@@ -137,7 +137,7 @@ describe("package.json view title menus", () => {
     expect(setting?.default).toEqual([]);
     expect(setting?.scope).toBe("resource");
     expect(setting?.markdownDescription).toContain(".vscode/settings.json");
-    expect(setting?.markdownDescription).toContain("CI and `fallow check` still report");
+    expect(setting?.markdownDescription).toContain("CI and `fallow dead-code` still report");
   });
 });
 

@@ -348,7 +348,7 @@ pub struct CloneGroupFinding<M: CloneMetadata> {
     #[serde(flatten)]
     pub group: M::Group,
     /// Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
-    /// the `trace_clone` MCP tool) to deep-dive this group; shown alongside
+    /// the MCP `trace` tool with `kind: "clone"`) to deep-dive this group; shown alongside
     /// each group in the human listing.
     pub fingerprint: String,
     /// Maximum directory-tree or same-file line distance between instances.

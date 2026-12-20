@@ -49,7 +49,7 @@ pub struct ArchitectureSchemaVersion(u32);
 /// string off the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CheckEnvelope {
-    /// `fallow dead-code`, and every embedded `check` section.
+    /// `fallow dead-code`, and every embedded `dead_code` section.
     #[default]
     DeadCode,
     /// `fallow architecture`.
@@ -102,7 +102,7 @@ pub const fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
-/// Envelope emitted by `fallow dead-code --format json` (plus the `check`
+/// Envelope emitted by `fallow dead-code --format json` (plus the `dead_code`
 /// block inside the combined and audit envelopes).
 ///
 /// The body is the full `AnalysisResults` flattened into the envelope so
