@@ -69,8 +69,8 @@ fn clone_source() -> String {
 }
 
 /// The files of each clone group that the editor session reports for a
-/// project with `production` set to `production`. Production mode leaves the
-/// `tests/` directory out, and the default duplication ignores do not.
+/// project with `production` set to `production`. With `duplication.tests.ignore`
+/// set to `false`, production mode leaves the `tests/` directory out.
 fn clone_files(production: &str) -> Vec<Vec<String>> {
     let dir = tempfile::tempdir().expect("temp dir");
     // The resolver gives the canonical root, as the server does.
@@ -79,7 +79,7 @@ fn clone_files(production: &str) -> Vec<Vec<String>> {
     std::fs::write(root.join("package.json"), "{}").expect("write package");
     std::fs::write(
         root.join(".fallowrc.json"),
-        format!(r#"{{"production":{production}}}"#),
+        format!(r#"{{"production":{production},"duplication":{{"tests":{{"ignore":false}}}}}}"#),
     )
     .expect("write config");
     std::fs::create_dir_all(root.join("tests")).expect("create tests dir");
