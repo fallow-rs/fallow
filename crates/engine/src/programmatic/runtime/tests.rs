@@ -575,7 +575,7 @@ fn combined_sections_follow_config_production_modes() {
         std::fs::write(
             root.join(".fallowrc.json"),
             format!(
-                r#"{{"duplication":{{"minTokens":10,"minLines":2,"ignoreDefaults":false}},"health":{{"maxCyclomatic":2,"maxCognitive":2}},"production":{{"deadCode":{dead_code},"health":{health},"duplication":{duplication}}}}}"#
+                r#"{{"duplication":{{"minTokens":10,"minLines":2,"ignoreDefaults":false,"tests":{{"ignore":false}}}},"health":{{"maxCyclomatic":2,"maxCognitive":2}},"production":{{"deadCode":{dead_code},"health":{health},"duplication":{duplication}}}}}"#
             ),
         )
         .expect("write config");

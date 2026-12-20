@@ -44,7 +44,7 @@ fn combined_sections_follow_the_production_overrides() {
         write(
             root,
             ".fallowrc.json",
-            r#"{"duplication":{"minTokens":10,"minLines":2,"ignoreDefaults":false},"health":{"maxCyclomatic":2,"maxCognitive":2}}"#,
+            r#"{"duplication":{"minTokens":10,"minLines":2,"ignoreDefaults":false,"tests":{"ignore":false}},"health":{"maxCyclomatic":2,"maxCognitive":2}}"#,
         );
         write(root, "src/index.ts", "export const entry = true;\n");
         write(root, "src/mode-sentinel.test.ts", SENTINEL);

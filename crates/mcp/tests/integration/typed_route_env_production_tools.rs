@@ -596,6 +596,11 @@ fn find_duplication_typed_route_reads_fallow_production_duplication() {
         "package.json",
         r#"{"name":"production-duplication","private":true,"main":"src/index.ts"}"#,
     );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"duplication":{"tests":{"ignore":false}}}"#,
+    );
     write(root, "src/index.ts", "export const used = 1;\n");
     write(root, "src/one.stories.ts", CLONE_BODY);
     write(root, "src/two.stories.ts", CLONE_BODY);
@@ -629,6 +634,11 @@ fn trace_clone_typed_route_reads_fallow_production_duplication() {
         root,
         "package.json",
         r#"{"name":"production-clone","private":true,"main":"src/index.ts"}"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"duplication":{"tests":{"ignore":false}}}"#,
     );
     write(root, "src/index.ts", "export const used = 1;\n");
     write(root, "src/one.ts", CLONE_BODY);

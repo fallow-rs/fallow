@@ -1410,7 +1410,7 @@ fn editor_session_split_production_runs_duplication_in_duplication_mode() {
     std::fs::write(root.join("package.json"), "{}").expect("package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":true,"duplication":false}}"#,
+        r#"{"production":{"deadCode":true,"duplication":false},"duplication":{"tests":{"ignore":false}}}"#,
     )
     .expect("config");
     let mut repeated =
