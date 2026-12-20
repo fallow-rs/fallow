@@ -1,4 +1,4 @@
-name: Lookup size fix probe
+name: Workspace filter instruction probe
 on:
   push:
     branches: [test/lookup-fix]
@@ -6,16 +6,52 @@ permissions: {}
 env:
   CARGO_TERM_COLOR: never
 jobs:
-  bench:
-    name: bench ${{ matrix.target }} part ${{ matrix.part }}
+  build:
+    name: build ${{ matrix.name }}
+    strategy:
+      matrix:
+        include:
+          - {name: base, sha: e018a8a3e9444c9482c8be0868255cf5b8bb6095}
+          - {name: head, sha: 9834f47df4cf4f9deabcf758723c53a440056850}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - env:
+          NAME: ${{ matrix.name }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          sudo fallocate -l 20G /swap-ledger
+          sudo chmod 600 /swap-ledger
+          sudo mkswap /swap-ledger
+          sudo swapon /swap-ledger
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --locked --release -p fallow-cli --bin fallow --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/fallow "/tmp/$NAME"
+          echo "SIZE $NAME $(git rev-parse HEAD) $(stat -c %s "/tmp/$NAME")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bin-${{ matrix.name }}
+          path: /tmp/${{ matrix.name }}
+          retention-days: 3
+  count:
+    name: count ${{ matrix.project }}
+    needs: build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {package: fallow-benchmarks, target: component_engine, only: 'css_health_many_files', shard: 0/1, runs: 15, part: 1}
-          - {package: fallow-benchmarks, target: component_engine, only: 'css_health_many_files', shard: 0/1, runs: 15, part: 2}
+          - {project: next.js, package: next, url: 'https://github.com/vercel/next.js', sha: ed7d2cef246dcb3e2955c018fd8b2027e0ff8eed}
+          - {project: backstage, package: '@backstage/core-components', url: 'https://github.com/backstage/backstage', sha: 9f116ddce0acc8defc8ae6aa399e6861d4c08663}
     runs-on: ubuntu-24.04
-    timeout-minutes: 340
+    timeout-minutes: 180
     permissions:
       contents: read
     steps:
@@ -23,21 +59,21 @@ jobs:
         with:
           path: probe
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          ref: a7c0599d8fb40b60f4cad08b7df4e11455f40b78
-          path: src
-          persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
-      - name: Count the instructions of each call
-        working-directory: src
-        env:
+          pattern: bin-*
+          merge-multiple: true
+          path: /tmp/bin
+      - env:
+          PROJECT: ${{ matrix.project }}
           PACKAGE: ${{ matrix.package }}
-          TARGET: ${{ matrix.target }}
-          ONLY: ${{ matrix.only }}
-          SHARD: ${{ matrix.shard }}
-          RUNS: ${{ matrix.runs }}
-          ROUNDS: '15'
+          URL: ${{ matrix.url }}
+          SHA: ${{ matrix.sha }}
+          ROUNDS: '5'
         run: |
-          git fetch -q origin test/size-variant-never
-          python3 ../probe/benches.py
+          sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+          chmod +x /tmp/bin/*
+          git init -q /tmp/p
+          git -C /tmp/p fetch -q --depth 1 "$URL" "$SHA"
+          git -C /tmp/p checkout -q FETCH_HEAD
+          python3 probe/scope.py
