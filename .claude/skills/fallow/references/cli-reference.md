@@ -89,7 +89,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `config rule-pack` | Manage declarative rule packs (policy-as-code) |  |
 | `config show` | Show the loaded config path and resolved config (verifies which `.fallowrc.json` is in effect); `--resolved` shows each decision of a run and its cause | `--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-duplication` |
 | `config cache` | Inspect, prune or clear reusable audit base snapshots |  |
-| `config baselines` | Maintain committed baselines: `baselines prune` removes the entries of fixed findings and never adds one | `prune --check`, `prune --only-analyses`, `prune --dead-code-baseline`, `prune --health-baseline`, `prune --duplication-baseline`, `prune --production`, `prune --include-entry-exports` |
+| `config baselines` | `config baselines prune --only-analyses dead-code` removes fixed findings from the dead-code baseline and adds no entries | `prune --check`, `prune --only-analyses dead-code`, `prune --dead-code-baseline`, `prune --health-baseline`, `prune --duplication-baseline`, `prune --production`, `prune --include-entry-exports` |
 | `project` | Inspect project files, workspaces, boundaries, suppressions and impact |  |
 | `project info` | Inspect project structure | `--files`, `--entry-points`, `--plugins`, `--entry-weight`, `--affected-tests`, `--committed-only` |
 | `project boundaries` | Inspect boundary zones and rules | (no flags) |

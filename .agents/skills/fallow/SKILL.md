@@ -124,7 +124,7 @@ Full command catalogue, one row per command: **[references/cli-reference.md](ref
 | Analyses on the bare run, `audit` and `config show --resolved` | `--only-analyses` | `--skip-analyses` |
 | Rules on `dead-code` and `architecture` | `--only-rules` | `--skip-rules` |
 
-Use one option from a row. Repeat the option or separate names with commas. Use `baselines prune --only-analyses` for a subset of baselines. Do not pass rule lists to a bare run or to `audit`.
+Use one option from a row. Repeat the option or separate names with commas. Use `config baselines prune --only-analyses dead-code` to prune only the dead-code baseline. Do not pass rule lists to a bare run or to `audit`.
 
 Copy the exact code from `findings[].rule`, for example `--only-rules unused-export`. For a group, use `unused-deps`, `misplaced-deps` or `suppressions` on `dead-code`, and `cycles` or `boundaries` on `architecture`. Use `complexity` and `coverage-gaps` on `health`, and `security-sinks` and `server-leaks` on `security`. Groups also work in `rules` and `overrides[].rules`. A code beats a group within one object. Use `--only-rules unused-deps,misplaced-deps` for the v3 dependency selection. An empty `--only-rules=` reports nothing. An empty `--skip-rules=` excludes nothing. A positive request can enable an opt-in rule. Exclusions leave the other rules at their configured settings.
 
