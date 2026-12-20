@@ -213,10 +213,11 @@ fn unupgradable_legacy_health_error(
     });
     let from_root = stripped.is_some();
     let raw_rel = stripped.unwrap_or(baseline_path).to_string_lossy();
-    #[cfg(windows)]
-    let rel = raw_rel.replace('\\', "/");
-    #[cfg(not(windows))]
-    let rel = raw_rel.into_owned();
+    let rel = if std::path::MAIN_SEPARATOR == '\\' {
+        raw_rel.replace('\\', "/")
+    } else {
+        raw_rel.into_owned()
+    };
     let guarded = if rel.starts_with('-') {
         format!("./{rel}")
     } else {
