@@ -575,7 +575,7 @@ pub(super) fn project_paths(script: &str) -> Vec<(String, Option<String>)> {
             let value = value.map(|s| s.trim_matches(['\'', '"']).to_owned());
             match flag {
                 "--root" => root = value,
-                "--config" => config = value,
+                "--config" | "-c" => config = value,
                 _ => {}
             }
         }

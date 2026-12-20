@@ -41,6 +41,7 @@
         "package.json:27: left unchanged. `fallow security --summary --format \"$REPORT\"` uses a variable. Check the output format. With `--summary`, v4 exits 2 for formats other than human and JSON, including SARIF, CodeClimate, GitHub annotations, GitHub summary and review formats. Keep the flag for security in human or JSON output and for other human analyses except flags and audit.",
         "package.json:3: left unchanged. `fallow --summary --group-by directory` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/test.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
       "exit_code": 0,
@@ -91,6 +92,7 @@
         "package.json:27: left unchanged. `fallow security --summary --format \"$REPORT\"` uses a variable. Check the output format. With `--summary`, v4 exits 2 for formats other than human and JSON, including SARIF, CodeClimate, GitHub annotations, GitHub summary and review formats. Keep the flag for security in human or JSON output and for other human analyses except flags and audit.",
         "package.json:3: left unchanged. `fallow --summary --group-by directory` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings.",
         ".gitlab-ci.yml: variables set in the GitLab project or group settings are not visible here. Use FALLOW_ONLY_RULES for FALLOW_ISSUE_TYPES, FALLOW_ONLY_ANALYSES for FALLOW_ONLY, FALLOW_SKIP_ANALYSES for FALLOW_SKIP and FALLOW_FINDINGS_GATE for FALLOW_FAIL_ON_ISSUES.",
+        ".github/workflows/test.yml:4: Action uses `fallow-rs/fallow@v3`. Update the action ref to `fallow-rs/fallow@v4` when upgrading to v4.",
         "The rewritten scripts, workflows and CI variables need fallow 3.59 or newer, and work on v4."
       ],
       "exit_code": 0,

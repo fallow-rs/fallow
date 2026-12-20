@@ -394,6 +394,15 @@ fn resolve_npm_package(
     specifier: &str,
     source_config: &Path,
 ) -> Result<PathBuf, miette::Report> {
+    resolve_npm_package_in(config_dir, specifier, source_config, None)
+}
+
+fn resolve_npm_package_in(
+    config_dir: &Path,
+    specifier: &str,
+    source_config: &Path,
+    confined_root: Option<&Path>,
+) -> Result<PathBuf, miette::Report> {
     let specifier = specifier.trim();
     if specifier.is_empty() {
         return Err(miette::miette!(
@@ -407,8 +416,30 @@ fn resolve_npm_package(
 
     let mut dir = Some(config_dir);
     while let Some(d) = dir {
+        if let Some(confined) = confined_root {
+            let canonical_dir = dunce::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+            if !canonical_dir.starts_with(confined) {
+                return Err(miette::miette!(
+                    "Cannot migrate a config with an extends source outside the project"
+                ));
+            }
+        }
         let candidate = d.join("node_modules").join(package_name);
         if candidate.is_dir() {
+            if let Some(confined) = confined_root {
+                let canonical_candidate = dunce::canonicalize(&candidate).map_err(|e| {
+                    miette::miette!(
+                        "Config file not found or unresolvable: {}: {}",
+                        candidate.display(),
+                        e
+                    )
+                })?;
+                if !canonical_candidate.starts_with(confined) {
+                    return Err(miette::miette!(
+                        "Cannot migrate a config with an extends source outside the project"
+                    ));
+                }
+            }
             return if let Some(sub) = subpath {
                 let file = candidate.join(sub);
                 if file.exists() {
@@ -590,6 +621,12 @@ struct ExtendsResolver {
     /// Each local file of the walk with its own value, and whether it is
     /// inside `scope`.
     local_values: Vec<super::outside_root::LocalValue>,
+    /// Canonical local files in post-order (parents before children).
+    local_topo: Vec<PathBuf>,
+    /// Optional in-memory replacements keyed by canonical file path.
+    overrides: FxHashMap<PathBuf, serde_json::Value>,
+    /// When set, refuse any `extends` target outside this canonical root before reading it.
+    confined_root: Option<PathBuf>,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -638,7 +675,20 @@ impl ExtendsResolver {
             record_merge_order: false,
             scope: None,
             local_values: Vec::new(),
+            local_topo: Vec::new(),
+            overrides: FxHashMap::default(),
+            confined_root: None,
         }
+    }
+
+    fn with_overrides(mut self, overrides: FxHashMap<PathBuf, serde_json::Value>) -> Self {
+        self.overrides = overrides;
+        self
+    }
+
+    fn with_confined_root(mut self, root: PathBuf) -> Self {
+        self.confined_root = Some(root);
+        self
     }
 
     /// Record the merge order of the walk. A normal load does not need it.
@@ -694,6 +744,14 @@ impl ExtendsResolver {
                 e
             )
         })?;
+        if let Some(confined) = &self.confined_root
+            && depth > 0
+            && !canonical.starts_with(confined)
+        {
+            return Err(miette::miette!(
+                "Cannot migrate a config with an extends source outside the project"
+            ));
+        }
         let identity = ConfigResourceId::Local(canonical.clone());
         // The first file is the config of the project, and it can be a link
         // to a file elsewhere. The scope comes from the directory that holds
@@ -727,6 +785,7 @@ impl ExtendsResolver {
         let order = self.close_order_frame(&identity, result.is_ok());
         if let Ok(value) = &result {
             self.remember_resolved(identity, value, order);
+            self.local_topo.push(canonical);
         }
         result
     }
@@ -765,12 +824,19 @@ impl ExtendsResolver {
         depth: usize,
         inside: bool,
     ) -> Result<serde_json::Value, miette::Report> {
-        let mut value = parse_config_to_value_in(path, inside)?;
+        let mut value = if let Some(overridden) = self.overrides.get(path) {
+            overridden.clone()
+        } else {
+            parse_config_to_value_in(path, inside)?
+        };
         let extends = extract_extends(&mut value, &path.display().to_string())?;
         self.local_values
             .push(super::outside_root::LocalValue::new(path, inside, &value));
         super::banned_dependencies::canonicalize_local_value(&mut value, path, inside)?;
         super::rule_groups::prepare(&mut value, self.migrating)?;
+        if self.migrating {
+            migration::canonicalize_source_aliases(&mut value);
+        }
         if extends.is_empty() {
             return Ok(value);
         }
@@ -789,6 +855,7 @@ impl ExtendsResolver {
             }
         };
         let extends = keep_last_entries(extends, Clone::clone);
+        let confined_root = self.confined_root.as_deref();
         let targets = extends
             .iter()
             .map(|entry| {
@@ -798,6 +865,7 @@ impl ExtendsResolver {
                     entry,
                     sealed,
                     sealed_dir_canonical: sealed_dir_canonical.as_deref(),
+                    confined_root,
                 })
             })
             .collect::<Result<Vec<_>, _>>()
@@ -1240,26 +1308,6 @@ const OLD_DUPLICATION_KEYS: [(&str, &str); 4] = [
     ("/baselines", "dupes"),
 ];
 
-fn uses_v3_config_names(value: &serde_json::Value) -> bool {
-    let unknown = |item: &serde_json::Value| {
-        item.get("rules")
-            .is_some_and(|rules| !super::rules::find_unknown_rule_keys(rules, "rules").is_empty())
-    };
-    OLD_DUPLICATION_KEYS.iter().any(|&(pointer, old)| {
-        value
-            .pointer(pointer)
-            .and_then(|section| section.get(old))
-            .is_some()
-    }) || value.pointer("/baselines/deadCode").is_some()
-        || value.pointer("/audit/failOnWarnings").is_some()
-        || value.pointer("/workspaces/packages").is_some()
-        || value.pointer("/security/categories").is_some()
-        || unknown(value)
-        || value["overrides"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(unknown))
-}
-
 impl FallowConfig {
     /// Load config from a fallow config file (TOML or JSON/JSONC).
     ///
@@ -1341,100 +1389,6 @@ impl FallowConfig {
         config.paths = paths;
         config.check_merged_values()?;
         Ok(config)
-    }
-
-    /// Return the merged keys before typed deserialization for config upgrades.
-    /// Keep authored rule aliases and mode names that the current binary cannot load.
-    /// Return the package sources that need an upstream config upgrade alongside the keys.
-    ///
-    /// # Errors
-    ///
-    /// Refuse remote and outside sources. A migration can write settings from
-    /// the merged document to disk, so each source must be in the project.
-    pub fn migration_input(
-        root: &Path,
-        path: &Path,
-        mut check_inherited: impl FnMut(
-            &serde_json::Value,
-            &serde_json::Value,
-            &Path,
-        ) -> Result<(), String>,
-    ) -> Result<(serde_json::Value, Vec<PathBuf>), miette::Report> {
-        let mut packages = Vec::new();
-        let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false));
-        resolver.migrating = true;
-        let mut merged = resolver.resolve_local(path, 0)?;
-        // A v3 child can override individual fields of a migrated parent.
-        // Reject unmigrated parents below. The CLI checks conflicts in the child.
-        for (pointer, old) in OLD_DUPLICATION_KEYS {
-            if let Some(section) = merged
-                .pointer_mut(pointer)
-                .and_then(serde_json::Value::as_object_mut)
-                && let Some(value) = section.remove(old)
-            {
-                deep_merge_json(
-                    section
-                        .entry("duplication")
-                        .or_insert(serde_json::Value::Null),
-                    value,
-                );
-            }
-        }
-        for source in resolver.local_values.iter().skip(1) {
-            if !source.path.starts_with(root) {
-                return Err(miette::miette!(
-                    "Cannot migrate a config with an extends source outside the project"
-                ));
-            }
-            let value = &source.value;
-            if let Some(local) = resolver.local_values.first() {
-                check_inherited(&local.value, value, &source.path)
-                    .map_err(|message| miette::miette!("{message}"))?;
-            }
-            let threshold = value["duplication"]["threshold"].as_f64();
-            if threshold == Some(0.0)
-                || (threshold.is_some() && merged["duplication"]["threshold"].as_f64() == Some(0.0))
-            {
-                return Err(miette::miette!(
-                    "Remove the inherited duplication.threshold before migrating a disabled v3 gate"
-                ));
-            }
-            let old_paths = ["deadCodeBaseline", "healthBaseline", "dupesBaseline"]
-                .iter()
-                .any(|key| value["audit"].get(key).is_some());
-            let inherited_clones = value.pointer("/duplication/ignoredClones");
-            let needs_clone_keys = inherited_clones == merged.pointer("/duplication/ignoredClones")
-                && inherited_clones
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|keys| {
-                        keys.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .any(|key| !super::is_valid_ignored_clone_key(key))
-                    });
-            let needs_upgrade = old_paths
-                || needs_clone_keys
-                || value.get("regression").is_some()
-                || uses_v3_config_names(value);
-            if !needs_upgrade {
-                continue;
-            }
-            if !old_paths
-                && !needs_clone_keys
-                && value.get("regression").is_none()
-                && source
-                    .path
-                    .components()
-                    .any(|part| part.as_os_str() == "node_modules")
-            {
-                packages.push(source.path.clone());
-            } else {
-                return Err(miette::miette!(
-                    "Migrate the extended config {} first with fallow migrate v4 --write --config <path>",
-                    source.path.display()
-                ));
-            }
-        }
-        Ok((merged, packages))
     }
 
     /// The local files that a load of the config file at `path` reads.
@@ -1965,6 +1919,9 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
         .map(|known| format!(" (did you mean `{known}`?)"))
         .unwrap_or_default()
 }
+
+#[path = "parsing_migration.rs"]
+mod migration;
 
 #[cfg(test)]
 #[path = "parsing_tests.rs"]

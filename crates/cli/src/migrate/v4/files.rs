@@ -62,6 +62,7 @@ pub(in crate::migrate) struct Plan {
     pub notes: Vec<String>,
     edits: Vec<Edit>,
     noted_baselines: rustc_hash::FxHashSet<PathBuf>,
+    regression_source: Option<PathBuf>,
     pub(super) shared: super::config_paths::SharedConfigs,
 }
 
@@ -74,8 +75,27 @@ impl Plan {
             ],
             edits: Vec::new(),
             noted_baselines: rustc_hash::FxHashSet::default(),
+            regression_source: None,
             shared: super::config_paths::SharedConfigs::default(),
         }
+    }
+
+    pub(super) fn claim_regression_source(&mut self, path: &Path) -> Result<(), String> {
+        let display = |p: &Path| {
+            p.strip_prefix(&self.root)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+        if let Some(prior) = &self.regression_source {
+            return Err(format!(
+                "Multiple configs define regression.baseline ({} and {}), which both target fallow-regression.json. Remove one embedded regression baseline before migration.",
+                display(prior),
+                display(path)
+            ));
+        }
+        self.regression_source = Some(path.to_path_buf());
+        Ok(())
     }
 
     pub(super) fn note_v4_only_key(&mut self, key: &str) {

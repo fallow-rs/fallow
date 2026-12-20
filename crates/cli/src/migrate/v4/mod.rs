@@ -2,8 +2,10 @@ mod action_outputs;
 mod analysis_selection;
 mod baseline_files;
 mod config;
+mod config_hints;
 mod config_names;
 mod config_paths;
+mod extends_upgrade;
 pub(super) mod files;
 mod gitlab_includes;
 mod health_gates;
@@ -116,10 +118,9 @@ fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<()
 }
 
 fn config_format(path: &Path) -> ConfigFormat {
-    if path.extension().is_some_and(|ext| ext == "toml") {
-        ConfigFormat::Toml
-    } else {
-        ConfigFormat::Json
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("json" | "jsonc") => ConfigFormat::Json,
+        _ => ConfigFormat::Toml,
     }
 }
 
@@ -139,13 +140,17 @@ fn effective_config(
     plan: &mut Plan,
     path: &Path,
     before: &Value,
+    overrides: &rustc_hash::FxHashMap<PathBuf, Value>,
 ) -> Result<(Value, Option<String>), String> {
     if before.get("extends").is_none() {
         return Ok((before.clone(), None));
     }
     let mut disabled_in = Vec::new();
-    let (merged, packages) =
-        support::effective_migration_input(&plan.root, path, |local, parent, source| {
+    let (merged, packages) = support::effective_migration_input_with_overrides(
+        &plan.root,
+        path,
+        overrides,
+        |local, parent, source| {
             promoted::check_inherited(local, parent)?;
             if parent["rules"]["coverage-gaps"] == "off" {
                 disabled_in.push(
@@ -157,7 +162,8 @@ fn effective_config(
                 );
             }
             Ok(())
-        })?;
+        },
+    )?;
     let coverage_parent = (!disabled_in.is_empty()
         && merged["rules"]["coverage-gaps"] == "off"
         && before["rules"]["coverage-gaps"].is_null())
@@ -205,6 +211,7 @@ fn plan_without_config(
         &invocation_files::Disabled::default(),
         health_gates::HealthGateOptions::from_config(preserve, &defaults),
     )?;
+    config_hints::add(&mut plan, &rustc_hash::FxHashSet::default());
     suppressions::add_edits(&mut plan, &FallowConfig::default())?;
     Ok(plan)
 }
@@ -306,26 +313,21 @@ fn plan(
     let mut file = Edit::read(&root, &path)?;
     let format = config_format(&path);
     let before = parse(&file.before, format)?;
-    let (effective, coverage_parent) = effective_config(&mut plan, &path, &before)?;
+    let local_extends = extends_upgrade::upgrade_local_extends(&mut plan, &path, &before)?;
+    let (effective, coverage_parent) =
+        effective_config(&mut plan, &path, &before, &local_extends.overrides)?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
     let mut pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
-    if let Some(value) = before
-        .pointer("/regression/baseline")
-        .filter(|v| !v.is_null())
+    if !local_extends.overrides.is_empty()
+        && let Ok(canonical) = dunce::canonicalize(&path)
+        && let Some(pre_upgrade) = local_extends.pre_upgrade_merged.get(&canonical)
     {
-        let baseline = config::embedded_baseline(value.clone())?;
-        // The embedded format has no timestamp. Use the config modification
-        // time so a preview and a write produce the same file.
-        let modified = path
-            .metadata()
-            .and_then(|m| m.modified())
-            .map_err(|e| e.to_string())?;
-        let content = crate::regression::external_baseline(&baseline, modified)?;
-        plan.create(PathBuf::from(REGRESSION_FILE), content)?;
+        config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
     }
+    extract_embedded_regression(&mut plan, &path, &before)?;
     add_regressions(&mut plan, regression)?;
     let mut merged = effective;
     if merged == before {
@@ -347,6 +349,7 @@ fn plan(
         .ok_or("Expected a config object")?
         .remove("extends");
     let private_leak_off = promoted::private_leak_off(&merged);
+    let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
     let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
     config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(merged)?;
@@ -364,7 +367,7 @@ fn plan(
     // A change of the recorded file set makes the saved baseline incompatible.
     health_gates.duplication.settled |= saved.ignore.is_some();
     plan.notes.extend(config::test_patterns_note(&pinned));
-    if after.pointer("/duplication/tests/ignore").is_some() {
+    if inherited_tests_ignore || after.pointer("/duplication/tests/ignore").is_some() {
         plan.note_v4_only_key("duplication.tests.ignore");
     }
     if before != after {
@@ -395,8 +398,28 @@ fn plan(
         coverage_parent,
     };
     invocation_files::add(&mut plan, patterns, &disabled, health_gates)?;
+    config_hints::add(&mut plan, &local_extends.handled);
     suppressions::add_edits(&mut plan, &settings)?;
     Ok(plan)
+}
+
+fn extract_embedded_regression(plan: &mut Plan, path: &Path, before: &Value) -> Result<(), String> {
+    let Some(value) = before
+        .pointer("/regression/baseline")
+        .filter(|v| !v.is_null())
+    else {
+        return Ok(());
+    };
+    let baseline = config::embedded_baseline(value.clone())?;
+    // The embedded format has no timestamp. Use the config modification
+    // time so a preview and a write produce the same file.
+    let modified = path
+        .metadata()
+        .and_then(|m| m.modified())
+        .map_err(|e| e.to_string())?;
+    let content = crate::regression::external_baseline(&baseline, modified)?;
+    plan.claim_regression_source(path)?;
+    plan.create(PathBuf::from(REGRESSION_FILE), content)
 }
 
 fn add_regressions(plan: &mut Plan, named: Option<&Path>) -> Result<(), String> {

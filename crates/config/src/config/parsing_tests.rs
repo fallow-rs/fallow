@@ -3090,3 +3090,29 @@ fn validate_resolved_boundaries_flags_a_public_file_glob_that_repeats_the_root()
         "got: {rendered:?}"
     );
 }
+
+#[test]
+fn migration_input_error_quotes_real_relative_path_instead_of_placeholder() {
+    let dir = test_dir("migration-input-extends-path");
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join(".config")).unwrap();
+    std::fs::write(
+        root.join(".config/base config.json"),
+        r#"{"rules":{"unused-exports":"off"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends":"./.config/base config.json"}"#,
+    )
+    .unwrap();
+
+    let err = FallowConfig::migration_input(&root, &root.join(".fallowrc.json"), |_, _, _| Ok(()))
+        .unwrap_err()
+        .to_string();
+    assert!(!err.contains("<path>"), "got: {err}");
+    assert!(
+        err.contains("--config '.config/base config.json'"),
+        "got: {err}"
+    );
+}
