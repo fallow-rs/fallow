@@ -153,9 +153,9 @@ Computes a health score (0-100 with letter grade) in combined mode and enables t
     findings-gate: true
 ```
 
-Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-export: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail on every finding in changed files.
+Runs `fallow audit` to combine dead-code + complexity + duplication scoped to changed files. The gate respects rule severity from `.fallowrc.json`, so `unused-export: warn` projects do not fail when a PR touches a file with pre-existing warn-tier findings. Use `gate: all` to fail also on the error-severity findings in changed files that the PR did not introduce. Under both gates, a warning fails the job only with `fail-on-findings: true`.
 
-The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.findings` holds the total count under both gates, with inherited findings and warnings. The `attribution` object in the JSON report gives the introduced and the inherited counts.
+The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` for downstream conditionals; `outputs.findings` holds the total count under both gates, with inherited findings and warnings. With `gate: new-only`, the `attribution` object in the JSON report gives the introduced and the inherited counts when fallow compared the run with the base. With `gate: all`, fallow does not make this comparison, and these counts are 0.
 
 ```yaml
 - uses: fallow-rs/fallow@v4

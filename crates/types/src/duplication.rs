@@ -28,9 +28,10 @@ pub struct CloneInstance {
     /// The actual source code fragment.
     ///
     /// Omitted from JSON when the caller asked for a location-only payload
-    /// (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
-    /// five location fields above address the same text, so a consumer that
-    /// wants the source reads it from the file.
+    /// (`fallow duplication --no-fragments`, and the default of the MCP tool
+    /// `analyze` with kind `duplication`). The five location fields above
+    /// address the same text, so a consumer that wants the source reads it
+    /// from the file.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fragment: String,
     /// Whether the file path is a symlink, or lies under a symlinked

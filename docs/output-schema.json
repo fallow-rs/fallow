@@ -1706,7 +1706,7 @@
               "type": "null"
             }
           ],
-          "description": "Per-group vital signs recomputed from the files in this group. Absent\nwhen --score-only suppressed top-level vital signs."
+          "description": "Per-group vital signs recomputed from the files in this group. Absent\nwhen `fallow health --score` suppressed top-level vital signs."
         },
         "health_score": {
           "anyOf": [
@@ -5971,7 +5971,7 @@
         },
         "fragment": {
           "type": "string",
-          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The\nfive location fields above address the same text, so a consumer that\nwants the source reads it from the file."
+          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow duplication --no-fragments`, and the default of the MCP tool\n`analyze` with kind `duplication`). The five location fields above\naddress the same text, so a consumer that wants the source reads it\nfrom the file."
         },
         "is_symlink": {
           "type": "boolean",
@@ -11110,7 +11110,7 @@
         },
         "fragment": {
           "type": "string",
-          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The\nfive location fields above address the same text, so a consumer that\nwants the source reads it from the file."
+          "description": "The actual source code fragment.\n\nOmitted from JSON when the caller asked for a location-only payload\n(`fallow duplication --no-fragments`, and the default of the MCP tool\n`analyze` with kind `duplication`). The five location fields above\naddress the same text, so a consumer that wants the source reads it\nfrom the file."
         },
         "is_symlink": {
           "type": "boolean",
@@ -27266,7 +27266,7 @@
         "type_aware",
         "exit_code"
       ],
-      "description": "Result of tracing a class / enum / store member: the `--trace FILE:NAME`\nfallback when `NAME` is not a top-level export but a member declared on one\n(issue #1744). The trace runs on the module graph only, so it reports the\nowning export's reachability and usage (the gating precondition for\nmember-level crediting) plus a pointer to the right `--unused-*-members`\ncommand, rather than per-member crediting provenance."
+      "description": "Result of tracing a class / enum / store member: the `--trace FILE:NAME`\nfallback when `NAME` is not a top-level export but a member declared on one\n(issue #1744). The trace runs on the module graph only, so it reports the\nowning export's reachability and usage (the gating precondition for\nmember-level crediting) plus a pointer to the right\n`--only-rules` command (for example with `unused-class-member`), rather than\nper-member crediting provenance."
     },
     "FileTrace": {
       "type": "object",
@@ -31208,7 +31208,7 @@
         },
         "change_scoped": {
           "type": "boolean",
-          "description": "True when this run cannot judge the loaded baseline, because its scope\ndiffers from the scope the file records. `scope_reasons` names each\nchannel that differs, so on `dead-code` production can appear when only\nthe file used production mode. On `duplication` and `health` this is true when\nthe run analyzed only part of the project, and production mode always\ncounts. The channels differ per command and include a diff, a base ref,\n`--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,\n`--file`, a rule filter, and production mode. Both `stale` and\n`gate_trips` are false whenever this is true."
+          "description": "True when this run cannot judge the loaded baseline, because its scope\ndiffers from the scope the file records. `scope_reasons` names each\nchannel that differs, so on `dead-code` production can appear when only\nthe file used production mode. On `duplication` and `health` this is true when\nthe run analyzed only part of the project, and production mode always\ncounts. The channels differ per command and include a diff, a base ref,\n`--changed-since`, `--workspace`, `--changed-workspaces`, a\npositional `[PATH]`, `--file`, a rule filter, and production mode. Both `stale` and\n`gate_trips` are false whenever this is true."
         },
         "stale": {
           "type": "boolean",
@@ -31635,7 +31635,7 @@
         {
           "type": "string",
           "const": "scope",
-          "description": "`--scope`."
+          "description": "Positional `[PATH]`."
         },
         {
           "type": "string",

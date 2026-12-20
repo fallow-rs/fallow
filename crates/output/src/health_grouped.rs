@@ -78,7 +78,7 @@ pub struct HealthGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_source_consistency: Option<CoverageSourceConsistency>,
     /// Per-group vital signs recomputed from the files in this group. Absent
-    /// when --score-only suppressed top-level vital signs.
+    /// when `fallow health --score` suppressed top-level vital signs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vital_signs: Option<VitalSigns>,
     /// Per-group health score recomputed from the per-group vital signs. Absent

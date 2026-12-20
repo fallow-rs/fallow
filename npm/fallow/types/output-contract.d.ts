@@ -6196,8 +6196,8 @@ remaining_findings?: (number | null)
  * the file used production mode. On `duplication` and `health` this is true when
  * the run analyzed only part of the project, and production mode always
  * counts. The channels differ per command and include a diff, a base ref,
- * `--changed-since`, `--workspace`, `--changed-workspaces`, `--scope`,
- * `--file`, a rule filter, and production mode. Both `stale` and
+ * `--changed-since`, `--workspace`, `--changed-workspaces`, a
+ * positional `[PATH]`, `--file`, a rule filter, and production mode. Both `stale` and
  * `gate_trips` are false whenever this is true.
  */
 change_scoped: boolean
@@ -9934,9 +9934,10 @@ end_col: number
  * The actual source code fragment.
  *
  * Omitted from JSON when the caller asked for a location-only payload
- * (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
- * five location fields above address the same text, so a consumer that
- * wants the source reads it from the file.
+ * (`fallow duplication --no-fragments`, and the default of the MCP tool
+ * `analyze` with kind `duplication`). The five location fields above
+ * address the same text, so a consumer that wants the source reads it
+ * from the file.
  */
 fragment?: string
 /**
@@ -16316,8 +16317,9 @@ reason: SignatureBackingReason
  * fallback when `NAME` is not a top-level export but a member declared on one
  * (issue #1744). The trace runs on the module graph only, so it reports the
  * owning export's reachability and usage (the gating precondition for
- * member-level crediting) plus a pointer to the right `--unused-*-members`
- * command, rather than per-member crediting provenance.
+ * member-level crediting) plus a pointer to the right
+ * `--only-rules` command (for example with `unused-class-member`), rather than
+ * per-member crediting provenance.
  */
 export interface ClassMemberTrace {
 /**
@@ -19062,7 +19064,7 @@ hotspot_count: number
 coverage_source_consistency?: (CoverageSourceConsistency | null)
 /**
  * Per-group vital signs recomputed from the files in this group. Absent
- * when --score-only suppressed top-level vital signs.
+ * when `fallow health --score` suppressed top-level vital signs.
  */
 vital_signs?: (VitalSigns | null)
 /**
@@ -19538,9 +19540,10 @@ end_col: number
  * The actual source code fragment.
  *
  * Omitted from JSON when the caller asked for a location-only payload
- * (`fallow duplication --no-fragments`, and the MCP `find_duplication` default). The
- * five location fields above address the same text, so a consumer that
- * wants the source reads it from the file.
+ * (`fallow duplication --no-fragments`, and the default of the MCP tool
+ * `analyze` with kind `duplication`). The five location fields above
+ * address the same text, so a consumer that wants the source reads it
+ * from the file.
  */
 fragment?: string
 /**

@@ -90,8 +90,9 @@ pub struct ExportTrace {
 /// fallback when `NAME` is not a top-level export but a member declared on one
 /// (issue #1744). The trace runs on the module graph only, so it reports the
 /// owning export's reachability and usage (the gating precondition for
-/// member-level crediting) plus a pointer to the right `--unused-*-members`
-/// command, rather than per-member crediting provenance.
+/// member-level crediting) plus a pointer to the right
+/// `--only-rules` command (for example with `unused-class-member`), rather than
+/// per-member crediting provenance.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ClassMemberTrace {

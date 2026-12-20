@@ -1,5 +1,5 @@
 //! End-to-end coverage for the `run_trace_export` class-member fallback that
-//! gives the MCP `trace_export` tool and Code Mode parity with the CLI's
+//! gives the MCP tool `inspect` (kind `export`) and Code Mode parity with the CLI's
 //! `--trace FILE:MEMBER` behavior. See issue #1744.
 
 #![expect(
@@ -167,7 +167,7 @@ fn run_trace_clone_missing_fingerprint_errors_with_help() {
         .as_deref()
         .expect("not-found error should carry help");
     assert!(
-        help.contains("find_duplication"),
-        "help should point at find_duplication: {help}"
+        help.contains("fallow duplication --format json"),
+        "help should name the command that lists the clone groups: {help}"
     );
 }

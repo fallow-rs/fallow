@@ -162,7 +162,7 @@ build.
   and framework-config rules. A sink in a component template does not run when
   the module loads, so it does not prune the top-level mutants.
 - `mutation.include` and `mutation.ignore` filter source files for mutation
-  planning without changing discovery for `check`, `health`, or `duplication`. Both
+  planning without changing discovery for `dead-code`, `health`, or `duplication`. Both
   keys accept project-root-relative globs validated with the shared path-glob
   rules (a single `*` stays within one path segment; `**` crosses directories).
   - Top-level `ignorePatterns` and built-in ignores run first during discovery.
@@ -508,7 +508,8 @@ or relational mutant, so it adds little test-strength signal for its run time.
 ## Safety boundary
 
 - Only `fallow mutation` without `--plan` runs code. Project config cannot
-  start a run. The MCP server exposes the plan and inspect only.
+  start a run. The MCP tool `mutation` has the kinds `plan`, `inspect` and
+  `tasks` only. None of them starts a run.
 - The run refuses a dirty git worktree unless `--allow-dirty` is set. After the
   run, it compares the worktree with the start state and reports each changed
   path.
@@ -5038,7 +5039,7 @@ for each task:
 
 The header says that one test can cover several items, and that an item that
 no input can detect can be skipped. The markdown output puts the two lines in
-a fenced block. The MCP tool `mutation_tasks` returns the JSON batch. It runs
+a fenced block. The MCP tool `mutation` with kind `tasks` returns the JSON batch. It runs
 no mutants.
 
 ### Witnesses
@@ -5066,8 +5067,8 @@ contract). A stale task, and a task whose cache entry expired, keeps the
 reference and the command, but no value. A saved witness with a verdict
 that the reader does not know reads as absent. The human output shows the input and both results. The markdown
 output can go into a PR comment, so it shows only that a recorded input
-shows a difference, and the command. The MCP tool `mutation_tasks` gives
-the JSON packets, and its guide `fallow://tools/mutation_tasks` explains
+shows a difference, and the command. The MCP tool `mutation` with kind
+`tasks` gives the JSON packets, and its guide `fallow://tools/mutation` explains
 the field. A verdict other than `witness` never means that the mutant is
 equivalent.
 
@@ -5521,7 +5522,7 @@ reads files only. It runs no test.
     [Baseline failures](#baseline-failures)).
 - `mutantsPerLine` and `functionScope` are config keys of the shared API, so
   the CLI and the MCP tools select the same mutants for one project. The
-  `mutation_plan` tool also takes `mutants_per_line` and `function_scope`.
+  MCP tool `mutation` with kind `plan` also takes `mutants_per_line` and `function_scope`.
   The score ignores a `pending` mutant, so `--min-score` judges only the
   mutants that the run executed. A run of
   selected mutant ids (`--recheck`) never samples and never widens, whatever
@@ -5548,7 +5549,7 @@ reads files only. It runs no test.
   Defaults to `false`. `--ignore-static` and `--no-ignore-static` override it.
   `--recheck` ignores it, and `--plan` refuses both flags.
 - `include` and `ignore` are project-root-relative glob lists that narrow
-  mutation runs without changing `check`, `health`, or `duplication`. `include`
+  mutation runs without changing `dead-code`, `health`, or `duplication`. `include`
   filters `--all` and changed-code runs when non-empty; explicit positional
   CLI paths override `include`. `ignore` excludes matching files from `--all`,
   changed-code, and explicit path runs and takes precedence over `include`.
@@ -6233,7 +6234,7 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Inspect and tasks | `crates/mutation-runner/src/runtime/mutation_report.rs`, `crates/mutation-runner/src/mutation_inspect.rs`, `crates/mutation-runner/src/mutation_tasks.rs` |
 | CLI adapter and human output | `crates/cli/src/mutation_cli.rs`, `mutation_human.rs`, `mutation_tasks.rs` |
 | Health join | `crates/cli/src/health/mutation_report.rs`, `crates/output/src/health_mutation.rs` |
-| MCP plan and inspect tools | `crates/mcp/src/tools/mutation.rs` |
+| MCP tool `mutation` | `crates/mcp/src/tools/mutation.rs` |
 | Node companion and runner adapters | `tools/mutation-runner` |
 | Runner selection | `crates/mutation-runner/src/mutation/runner_select.rs` |
 | Score gate entry | `crates/cli/src/gates.rs` (`mutation_gate_outcomes`) |

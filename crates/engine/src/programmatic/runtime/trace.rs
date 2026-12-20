@@ -347,9 +347,10 @@ pub fn run_trace_clone(
             return Err(ProgrammaticError::new(not_found, 2)
                 .with_code("FALLOW_TRACE_TARGET_NOT_FOUND")
                 .with_help(
-                    "No clone matched. Run find_duplication to list clone groups and their fingerprints; \
-                     a location must fall inside a reported clone instance, and a fingerprint must \
-                     be a find_duplication clone_groups[].fingerprint (a dup:<id> value).",
+                    "No clone matched. Run `fallow duplication --format json` to list clone groups and \
+                     their fingerprints; a location must fall inside a reported clone instance, and \
+                     a fingerprint must be a clone_groups[].fingerprint of that report (a dup:<id> \
+                     value).",
                 )
                 .with_context("trace_clone"));
         }
