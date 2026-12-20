@@ -82,21 +82,33 @@ const waitForLine = (root, pattern) =>
   );
 
 /**
+ * Read the process status string, or `null` when the process has already been
+ * reaped.
+ */
+const readProcessStat = (pid) => {
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2);
+    } catch (error) {
+      if (error?.code === "ENOENT") return null;
+      return "";
+    }
+  }
+  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+  if (ps.status !== 0) return null;
+  const stat = ps.stdout.trim();
+  return stat === "" ? null : stat;
+};
+
+/**
  * An exited process that its parent has not reaped yet is a zombie, and
  * `kill(pid, 0)` still succeeds for it. A killed backend whose parent exited
  * stays a zombie until init reaps it, so a zombie counts as not alive.
  */
 const isZombie = (pid) => {
-  if (process.platform === "linux") {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
-    } catch {
-      return false;
-    }
-  }
-  const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
-  return ps.stdout.trim().startsWith("Z");
+  const stat = readProcessStat(pid);
+  return stat !== null && stat.startsWith("Z");
 };
 
 const isAlive = (pid) => {
@@ -105,7 +117,17 @@ const isAlive = (pid) => {
   } catch {
     return false;
   }
-  return !isZombie(pid);
+  const stat = readProcessStat(pid);
+  return stat !== null && !stat.startsWith("Z");
+};
+
+const killIfAlive = (pid) => {
+  if (!Number.isInteger(pid) || !isAlive(pid)) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error?.code !== "ESRCH") throw error;
+  }
 };
 
 /** Start an API on a backend stub and close it when the stub is ready. */
@@ -229,7 +251,7 @@ test(
       assert.ok(elapsedMs >= 4_000, `the kill came after ${Math.round(elapsedMs)} ms`);
     } finally {
       // A live stub holds the stderr of the test process open.
-      if (Number.isInteger(pid) && isAlive(pid)) process.kill(pid, "SIGKILL");
+      killIfAlive(pid);
       rmSync(root, { recursive: true, force: true });
     }
   },
