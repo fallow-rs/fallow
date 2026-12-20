@@ -32,6 +32,7 @@ impl WorkspaceOwners {
 
     /// The owner of the deepest root that is `path` or an ancestor of `path`.
     #[must_use]
+    #[inline(never)]
     pub fn owner_of(&self, path: &Path) -> Option<usize> {
         path.ancestors()
             .find_map(|dir| self.index_by_root.get(dir).copied())
