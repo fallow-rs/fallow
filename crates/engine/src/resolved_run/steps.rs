@@ -287,18 +287,19 @@ fn with_undeclared_workspace_diagnostics(
             dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone())
         })
         .collect();
-    for diagnostic in fallow_config::find_undeclared_workspaces_with_workspace_ignores(
+    let mut undeclared = fallow_config::find_undeclared_workspaces_with_workspace_ignores(
         &config.root,
         workspaces,
         &config.ignore_patterns,
         &config.ignore_workspaces,
-    ) {
-        let canonical =
-            dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone());
-        if existing.insert(canonical) {
-            diagnostics.push(diagnostic);
-        }
-    }
+    );
+    undeclared.retain(|diagnostic| {
+        existing.insert(
+            dunce::canonicalize(&diagnostic.path).unwrap_or_else(|_| diagnostic.path.clone()),
+        )
+    });
+    fallow_config::sort_undeclared_workspaces(&mut undeclared);
+    diagnostics.extend(undeclared);
     diagnostics
 }
 

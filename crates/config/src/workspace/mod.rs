@@ -57,7 +57,7 @@ pub use pnpm_workspace::*;
 pub use tsconfig::*;
 pub use undeclared::{
     find_undeclared_workspaces, find_undeclared_workspaces_with_ignores,
-    find_undeclared_workspaces_with_workspace_ignores,
+    find_undeclared_workspaces_with_workspace_ignores, sort_undeclared_workspaces,
 };
 pub use workspace_config::{WorkspaceConfig, WorkspaceSettings};
 
