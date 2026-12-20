@@ -446,6 +446,14 @@ valid_sarif() {
   ' "$1" > /dev/null 2>&1
 }
 
+rebase_sarif_file() {
+  FALLOW_SARIF_ROOT="${INPUT_ROOT:-.}" \
+    FALLOW_SARIF_PREFIX_SET="${FALLOW_RENDER_PATH_PREFIX_SET:-0}" \
+    FALLOW_SARIF_PREFIX="${FALLOW_RENDER_PATH_PREFIX:-}" \
+    FALLOW_SARIF_RESULTS_FILE="${RESULTS_FILE:-}" \
+    node "$(dirname -- "${BASH_SOURCE[0]}")/rebase-sarif.mjs" "$1"
+}
+
 SARIF_WRITTEN=false
 if { [ "${INPUT_FORMAT:-}" = "sarif" ] || [ "${INPUT_SARIF:-}" = "true" ]; } && \
    [ "$INPUT_COMMAND" != "fix" ]; then
@@ -454,7 +462,10 @@ if { [ "${INPUT_FORMAT:-}" = "sarif" ] || [ "${INPUT_SARIF:-}" = "true" ]; } && 
   rm -f "$SARIF_FILE"
   REPORT_ARGS=(report --from "$RESULTS_FILE" --root "$INPUT_ROOT" --quiet --format sarif)
   [ -n "${INPUT_CONFIG:-}" ] && REPORT_ARGS+=(--config "$INPUT_CONFIG")
-  if ! fallow "${REPORT_ARGS[@]}" > "$SARIF_FILE" 2>> "$STDERR_FILE" || ! valid_sarif "$SARIF_FILE"; then
+  if ! fallow "${REPORT_ARGS[@]}" > "$SARIF_FILE" 2>> "$STDERR_FILE" \
+     || ! valid_sarif "$SARIF_FILE" \
+     || ! rebase_sarif_file "$SARIF_FILE" 2>> "$STDERR_FILE" \
+     || ! valid_sarif "$SARIF_FILE"; then
     echo "::warning::Fallow could not render SARIF."
     rm -f "$SARIF_FILE"
   else
