@@ -618,7 +618,8 @@ fn audit_workspace_modes_fixture(extra_config: &str) -> tempfile::TempDir {
   "duplication": {{
 "minTokens": 10,
 "minLines": 2,
-"ignoreDefaults": false
+"ignoreDefaults": false,
+"tests": {{ "ignore": false }}
   }},
   "health": {{
 "maxCyclomatic": 2,

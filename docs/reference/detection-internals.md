@@ -2395,9 +2395,11 @@ as the duplication pass, and `fallow duplication` does not run it.
   human output prints a note.
 - A test minimum at or below the global minimum has no effect: the detector
   does not find groups below `minTokens` and `minLines`.
-- `DUPLICATION_DEFAULT_IGNORES` removes `*.test.*`, `*.spec.*`, `__tests__` and
-  `__mocks__` files before detection. With the defaults on, a `test` group
-  comes from the other test patterns or from `duplication.tests.patterns`.
+- `duplication.tests.ignore` defaults to `true`, excluding all files matched by
+  `test_file_patterns()` or `duplication.tests.patterns` before tokenization.
+  Set `duplication.tests.ignore` to `false` to analyze test files and tag `test`
+  and `mixed` clone groups. `DUPLICATION_DEFAULT_IGNORES` covers generated build
+  output only.
 - A file outside the root is never a test file, so a `test` directory above
   the root does not tag a group.
 - The token cache does not store the location, so a change of

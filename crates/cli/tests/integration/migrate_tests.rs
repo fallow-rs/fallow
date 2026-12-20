@@ -2104,3 +2104,167 @@ fn migrate_v4_omits_unparsed_collision_clone_keys_and_refuses_ambiguous_legacy_s
         ambiguous_body
     );
 }
+
+fn setup_duplication_matrix_project(
+    files: [&str; 2],
+    config: &serde_json::Value,
+    baseline: Option<&str>,
+) -> tempfile::TempDir {
+    let clone_code = "\
+export function computeScore(items: number[]): number {
+  let total = 0;
+  for (const item of items) {
+    if (item > 10) {
+      total += item * 2;
+    } else if (item > 0) {
+      total += item;
+    } else {
+      total -= 1;
+    }
+  }
+  return total;
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"matrix"}"#).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("tests")).unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    for file in files {
+        fs::write(root.join(file), clone_code).unwrap();
+    }
+    fs::write(root.join(".fallowrc.json"), config.to_string()).unwrap();
+    if let Some(body) = baseline {
+        fs::write(root.join("dup.json"), body).unwrap();
+    }
+    dir
+}
+
+/// Matrix: (`tests/` vs `*.test.ts`) x (default `ignoreDefaults` vs `ignoreDefaults: false`),
+/// verifying both threshold gates and converted duplication baselines preserve v3 semantics.
+#[test]
+fn migrate_v4_preserves_duplication_test_file_matrix_for_gates_and_baselines() {
+    let run_dupes = |root: &std::path::Path| {
+        run_fallow_raw(&[
+            "duplication",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ])
+    };
+    let clone_count = |run: &crate::common::CommandOutput| {
+        let report = parse_json(run);
+        report["stats"]["clone_groups"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("missing stats.clone_groups (code={}): {report}", run.code))
+    };
+
+    for (files, ignore_defaults_false, expect_detected) in [
+        (["tests/a.ts", "tests/b.ts"], false, true),
+        (["src/a.test.ts", "src/b.test.ts"], false, false),
+        (["tests/a.ts", "tests/b.ts"], true, true),
+        (["src/a.test.ts", "src/b.test.ts"], true, true),
+    ] {
+        // 1. Threshold gate case
+        let mut dup_cfg = serde_json::json!({ "minTokens": 10, "minLines": 3, "threshold": 1.0 });
+        if ignore_defaults_false {
+            dup_cfg["ignoreDefaults"] = serde_json::json!(false);
+        }
+        let dir = setup_duplication_matrix_project(
+            files,
+            &serde_json::json!({ "duplicates": dup_cfg }),
+            None,
+        );
+        let root = dir.path();
+        let mig = run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+        assert_eq!(mig.code, 0, "{files:?}: {}", mig.stderr);
+
+        let run = run_dupes(root);
+        let groups = clone_count(&run);
+        assert_eq!(
+            groups > 0,
+            expect_detected,
+            "{files:?} ignoreDefaults={ignore_defaults_false}"
+        );
+        assert_eq!(
+            run.code,
+            i32::from(expect_detected),
+            "{files:?} threshold gate"
+        );
+
+        // 2. Converted duplication baseline case (no settings mismatch on subsequent run)
+        let mut dup_cfg = serde_json::json!({ "minTokens": 10, "minLines": 3 });
+        if ignore_defaults_false {
+            dup_cfg["ignoreDefaults"] = serde_json::json!(false);
+        }
+        let dir = setup_duplication_matrix_project(
+            files,
+            &serde_json::json!({ "duplicates": dup_cfg, "baselines": { "dupes": "dup.json" } }),
+            Some(r#"{"clone_groups":[]}"#),
+        );
+        let root = dir.path();
+        let mig = run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+        assert_eq!(mig.code, 0, "baseline {files:?}: {}", mig.stderr);
+
+        let run = run_dupes(root);
+        assert_ne!(run.code, 2, "baseline {files:?}: {}", run.stderr);
+        assert_eq!(clone_count(&run) > 0, expect_detected, "baseline {files:?}");
+    }
+}
+
+#[test]
+fn migrate_v4_inherited_exact_mode_keeps_child_tests_ignore_false_in_converted_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    fs::write(
+        root.join("base.json"),
+        r#"{"duplication":{"mode":"exact","ignoreSymlinks":false}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"extends":["./base.json"],"duplicates":{"ignoreDefaults":false},"baselines":{"dupes":"dup.json"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("dup.json"), r#"{"clone_groups":[]}"#).unwrap();
+
+    let mig = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(mig.code, 0, "{} {}", mig.stdout, mig.stderr);
+
+    let baseline: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("dup.json")).unwrap()).unwrap();
+    assert_eq!(
+        baseline["duplication"]["settings"]["thresholds"]["tests"]["ignore"],
+        false
+    );
+
+    let run = run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}

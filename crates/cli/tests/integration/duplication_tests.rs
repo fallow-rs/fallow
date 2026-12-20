@@ -2037,7 +2037,7 @@ fn duplication_tag_clone_group_location() {
     write_location_fixture(root);
     write_tests_config(
         root,
-        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
+        &serde_json::json!({ "ignore": false, "patterns": ["src/**/*.test-prop.ts"] }),
     );
 
     let json = parse_analysis(&run_fallow_in_root(
@@ -2106,7 +2106,7 @@ fn duplication_test_minimum_drops_only_test_groups() {
     write_location_fixture(root);
     write_tests_config(
         root,
-        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
+        &serde_json::json!({ "ignore": false, "patterns": ["src/**/*.test-prop.ts"] }),
     );
     let before = parse_analysis(&run_fallow_in_root(
         "duplication",
@@ -2116,7 +2116,7 @@ fn duplication_test_minimum_drops_only_test_groups() {
 
     write_tests_config(
         root,
-        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"], "minTokens": 1000 }),
+        &serde_json::json!({ "ignore": false, "patterns": ["src/**/*.test-prop.ts"], "minTokens": 1000 }),
     );
     let raised = parse_analysis(&run_fallow_in_root(
         "duplication",
@@ -2149,4 +2149,23 @@ fn duplication_test_minimum_drops_only_test_groups() {
         "human output names the hidden test group: {}",
         human.stderr
     );
+}
+
+/// Detected test files are excluded by default (`duplication.tests.ignore: true`).
+#[test]
+fn duplication_excludes_test_files_by_default() {
+    let dir = tempdir().expect("temp dir");
+    let root = dir.path();
+    write_location_fixture(root);
+    write_tests_config(
+        root,
+        &serde_json::json!({ "patterns": ["src/**/*.test-prop.ts"] }),
+    );
+
+    let json = parse_analysis(&run_fallow_in_root(
+        "duplication",
+        root,
+        &location_args("json"),
+    ));
+    assert_eq!(clone_group_locations(&json), [pair("src/a.ts", "source")]);
 }

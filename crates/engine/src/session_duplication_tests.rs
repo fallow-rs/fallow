@@ -1,9 +1,10 @@
 //! Duplication runs on the files of its own production mode, as the CLI
 //! `fallow duplication` does, also when the session holds the dead-code mode.
 //!
-//! The fixtures put the test file under `tests/`. Production mode leaves that
-//! directory out, and the default duplication ignores do not, so only the
-//! production mode decides whether duplication reads the file.
+//! The fixtures put the test file under `tests/` and set
+//! `duplication.tests.ignore` to `false`. Production mode leaves that
+//! directory out, so only the production mode decides whether duplication
+//! reads the file.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ fn write_project(root: &Path, production: &str) {
     std::fs::write(root.join("package.json"), "{}").expect("package.json");
     std::fs::write(
         root.join(".fallowrc.json"),
-        format!(r#"{{"production":{production}}}"#),
+        format!(r#"{{"duplication":{{"tests":{{"ignore":false}}}},"production":{production}}}"#),
     )
     .expect("config");
     std::fs::write(root.join("tests/a.ts"), clone_source()).expect("test file");

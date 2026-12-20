@@ -78,6 +78,19 @@ impl Plan {
         }
     }
 
+    pub(super) fn note_v4_only_key(&mut self, key: &str) {
+        let replacement = format!(
+            "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept {key}."
+        );
+        if let Some(first) = self.notes.first_mut()
+            && first.starts_with("fallow 3.59 and later read the upgraded files.")
+        {
+            *first = replacement;
+        } else if !self.notes.iter().any(|note| note == &replacement) {
+            self.notes.insert(0, replacement);
+        }
+    }
+
     pub(super) fn create(&mut self, path: PathBuf, after: String) -> Result<(), String> {
         let edit = Edit {
             path,

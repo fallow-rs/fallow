@@ -99,9 +99,17 @@ mod tests {
         assert!(advice(run, serde_json::json!({})).unwrap().contains(links));
         let config = serde_json::json!({"duplication": {"ignoreSymlinks": true}});
         assert!(!advice(run, config).unwrap().contains(links));
-        let config = serde_json::json!({"duplication": {"ignoreDefaults": false}});
+        let config = serde_json::json!({"duplication": {"ignoreDefaults": false, "tests": {"ignore": false}}});
         assert!(advice(run, config.clone()).is_none());
         assert!(advice("fallow dupes -c local.json --threshold 5", config).is_some());
+        let patterns_only = serde_json::json!({"duplication": {
+            "ignoreSymlinks": false,
+            "ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]
+        }});
+        let note = advice(run, patterns_only).unwrap();
+        assert!(note.contains("duplication.tests.ignore"), "{note}");
+        assert!(!note.contains("duplication.ignore"), "{note}");
+        assert!(!note.contains("ignoreSymlinks"), "{note}");
     }
 
     #[test]
@@ -163,14 +171,24 @@ jobs:
         let expected = [vec![4, 6, 8, 12, 16, 18], vec![4], vec![1]];
         assert_eq!(notes(serde_json::json!({})), expected);
         for section in [
-            serde_json::json!({"ignoreDefaults": false}),
+            serde_json::json!({"ignoreDefaults": false, "tests": {"ignore": false}}),
             serde_json::json!({"tests": {"ignore": true}}),
-            serde_json::json!({"ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]}),
+            serde_json::json!({
+                "tests": {"ignore": false},
+                "ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]
+            }),
         ] {
             assert_eq!(
                 notes(serde_json::json!({"duplication": section})),
                 [vec![8, 18], vec![], vec![]]
             );
+        }
+        // Without tests.ignore: false, four patterns or ignoreDefaults: false alone do not settle tests/.
+        for section in [
+            serde_json::json!({"ignoreDefaults": false}),
+            serde_json::json!({"ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]}),
+        ] {
+            assert_eq!(notes(serde_json::json!({"duplication": section})), expected);
         }
     }
 }

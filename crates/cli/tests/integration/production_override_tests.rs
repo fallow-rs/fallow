@@ -301,7 +301,7 @@ fn viz_duplication_uses_the_duplication_mode() {
     .unwrap();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production":{"deadCode":false,"duplication":true}}"#,
+        r#"{"duplication":{"tests":{"ignore":false}},"production":{"deadCode":false,"duplication":true}}"#,
     )
     .unwrap();
     std::fs::write(root.join("src/index.ts"), "export const main = 1;\n").unwrap();
@@ -332,7 +332,11 @@ fn viz_duplication_uses_the_duplication_mode() {
     assert_eq!(viz_dup_lines(&page, "tests/a.ts"), 0);
 
     // Without production mode, duplication finds the clone.
-    std::fs::write(root.join(".fallowrc.json"), r#"{"production":false}"#).unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"duplication":{"tests":{"ignore":false}},"production":false}"#,
+    )
+    .unwrap();
     let output = run(
         root,
         &[

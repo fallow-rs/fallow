@@ -1136,6 +1136,10 @@ mod tests {
     fn build_ignore_set_empty() {
         let config = DuplicationConfig {
             ignore_defaults: false,
+            tests: fallow_config::DuplicationTestsConfig {
+                ignore: false,
+                ..Default::default()
+            },
             ..DuplicationConfig::default()
         };
         assert!(build_ignore_set(&config).is_none());
@@ -1145,6 +1149,10 @@ mod tests {
     fn build_ignore_set_single_star_stays_within_one_segment() {
         let config = DuplicationConfig {
             ignore_defaults: false,
+            tests: fallow_config::DuplicationTestsConfig {
+                ignore: false,
+                ..Default::default()
+            },
             ignore: vec!["src/gen/*.ts".to_string()],
             ..DuplicationConfig::default()
         };
@@ -1161,10 +1169,11 @@ mod tests {
         };
         let set = build_ignore_set(&config).expect("ignore set");
         assert!(ignore_set_matches(&set, ".next/static/chunks/app.js"));
-        assert!(!ignore_set_matches(&set, "src/foo.test.ts"));
-        assert!(!ignore_set_matches(&set, "src/foo.spec.tsx"));
-        assert!(!ignore_set_matches(&set, "src/__tests__/foo.ts"));
-        assert!(!ignore_set_matches(&set, "src/__mocks__/foo.ts"));
+        assert!(ignore_set_matches(&set, "src/foo.test.ts"));
+        assert!(ignore_set_matches(&set, "src/foo.spec.tsx"));
+        assert!(ignore_set_matches(&set, "src/__tests__/foo.ts"));
+        assert!(ignore_set_matches(&set, "src/__mocks__/foo.ts"));
+        assert!(ignore_set_matches(&set, "tests/helper.ts"));
         assert!(ignore_set_matches(&set, "src/foo/generated.js"));
     }
 
@@ -1172,6 +1181,10 @@ mod tests {
     fn build_ignore_set_ignore_defaults_false_uses_only_user_patterns() {
         let config = DuplicationConfig {
             ignore_defaults: false,
+            tests: fallow_config::DuplicationTestsConfig {
+                ignore: false,
+                ..Default::default()
+            },
             ignore: vec!["**/foo/**".to_string()],
             ..DuplicationConfig::default()
         };
@@ -1184,94 +1197,68 @@ mod tests {
         assert!(ignore_set_matches(&set, "src/foo/generated.js"));
     }
 
-    #[test]
-    fn test_exclusion_skips_duplicate_test_files() {
+    fn duplicate_test_fixture() -> (tempfile::TempDir, Vec<DiscoveredFile>) {
         let dir = tempfile::tempdir().expect("create temp dir");
         let tests_dir = dir.path().join("src").join("__tests__");
         std::fs::create_dir_all(&tests_dir).expect("create tests dir");
+        let code = "\nexport function repeatedTestHelper(input: string): string {\n    const trimmed = input.trim();\n    const lowered = trimmed.toLowerCase();\n    const compact = lowered.replaceAll(\" \", \"-\");\n    return compact;\n}\n";
+        let files = ["first.test.ts", "second.test.ts"]
+            .into_iter()
+            .enumerate()
+            .map(|(idx, name)| {
+                let path = tests_dir.join(name);
+                std::fs::write(&path, code).expect("write test fixture");
+                DiscoveredFile {
+                    id: FileId(idx as u32),
+                    path,
+                    size_bytes: code.len() as u64,
+                }
+            })
+            .collect();
+        (dir, files)
+    }
 
-        let code = r#"
-export function repeatedTestHelper(input: string): string {
-    const trimmed = input.trim();
-    const lowered = trimmed.toLowerCase();
-    const compact = lowered.replaceAll(" ", "-");
-    return compact;
-}
-"#;
-        let first = tests_dir.join("first.test.ts");
-        let second = tests_dir.join("second.test.ts");
-        std::fs::write(&first, code).expect("write first");
-        std::fs::write(&second, code).expect("write second");
-
-        let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: first,
-                size_bytes: code.len() as u64,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: second,
-                size_bytes: code.len() as u64,
-            },
-        ];
+    #[test]
+    fn test_exclusion_skips_duplicate_test_files() {
+        let (dir, files) = duplicate_test_fixture();
         let config = DuplicationConfig {
-            tests: fallow_config::DuplicationTestsConfig {
-                ignore: true,
-                ..Default::default()
-            },
             min_tokens: 5,
             min_lines: 2,
             ..DuplicationConfig::default()
         };
-
         let run = detect_duplication(dir.path(), &files, &config, None, None);
-
         assert!(run.report.clone_groups.is_empty());
         assert_eq!(run.default_ignore_skips.total, 0);
     }
 
     #[test]
-    fn ignore_defaults_false_restores_duplicate_test_files() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        let tests_dir = dir.path().join("src").join("__tests__");
-        std::fs::create_dir_all(&tests_dir).expect("create tests dir");
-
-        let code = r#"
-export function repeatedTestHelper(input: string): string {
-    const trimmed = input.trim();
-    const lowered = trimmed.toLowerCase();
-    const compact = lowered.replaceAll(" ", "-");
-    return compact;
-}
-"#;
-        let first = tests_dir.join("first.test.ts");
-        let second = tests_dir.join("second.test.ts");
-        std::fs::write(&first, code).expect("write first");
-        std::fs::write(&second, code).expect("write second");
-
-        let files = vec![
-            DiscoveredFile {
-                id: FileId(0),
-                path: first,
-                size_bytes: code.len() as u64,
-            },
-            DiscoveredFile {
-                id: FileId(1),
-                path: second,
-                size_bytes: code.len() as u64,
-            },
-        ];
-        let config = DuplicationConfig {
+    fn tests_ignore_false_restores_duplicate_test_files() {
+        let (dir, files) = duplicate_test_fixture();
+        let ignore_defaults_off = DuplicationConfig {
             min_tokens: 5,
             min_lines: 2,
             ignore_defaults: false,
             ..DuplicationConfig::default()
         };
-
-        let report = find_duplication(dir.path(), &files, &config);
-
-        assert!(!report.clone_groups.is_empty());
+        assert!(
+            find_duplication(dir.path(), &files, &ignore_defaults_off)
+                .clone_groups
+                .is_empty()
+        );
+        let config = DuplicationConfig {
+            min_tokens: 5,
+            min_lines: 2,
+            tests: fallow_config::DuplicationTestsConfig {
+                ignore: false,
+                ..Default::default()
+            },
+            ..DuplicationConfig::default()
+        };
+        assert!(
+            !find_duplication(dir.path(), &files, &config)
+                .clone_groups
+                .is_empty()
+        );
     }
 
     #[test]

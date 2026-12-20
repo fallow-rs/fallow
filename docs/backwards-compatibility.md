@@ -1549,16 +1549,27 @@ preview the edits. Review the diff and the notes, then run
 `--preserve-v3-defaults` to both commands. On 3.59,
 `fallow migrate v4 --format json` uses the v3 report envelope.
 
-In v3, duplication analysis skipped `**/*.test.*`, `**/*.spec.*`,
-`**/__tests__/**` and `**/__mocks__/**`. In v4 it includes test files. The
-migration adds these patterns to `duplication.ignore` when the config has a
-`threshold`, a duplication baseline or `ignoredClones`. With
-`--preserve-v3-defaults`, it always adds them. It adds nothing when the config
-has `ignoreDefaults: false`. Remove the patterns to include tests.
+In v3, duplication analysis skipped only `**/*.test.*`, `**/*.spec.*`,
+`**/__tests__/**` and `**/__mocks__/**`. In v4, `duplication.tests.ignore`
+defaults to `true` and excludes all detected test files (including `**/test/**`,
+`**/tests/**`, `**/*.stories.*` and `**/*.e2e.*`), even when `ignoreDefaults`
+is `false`.
+
+To keep the exact v3 file set, `migrate v4` writes `duplication.tests.ignore`
+set to `false` and adds those four patterns to `duplication.ignore` when the
+config has a `threshold`, a duplication baseline or `ignoredClones`, and always
+with `--preserve-v3-defaults`. Remove those settings to use the v4 default.
+
+When a v3 config sets `ignoreDefaults: false` or configures `tests.minTokens`
+or `tests.minLines` without setting `tests.ignore`, `migrate v4` sets
+`duplication.tests.ignore` to `false` without adding the four patterns. Other
+ungated configs without `--preserve-v3-defaults` inherit
+`duplication.tests.ignore: true`. Configs that receive `duplication.tests.ignore`
+require Fallow 4.0 or later because Fallow 3.59 rejects that field.
 
 When only a script or a CI file sets a duplication threshold, the migration
-does not change the config. It prints the patterns as a manual step with the
-file and line.
+does not change the config. It prints the `duplication.tests.ignore` and
+`duplication.ignore` settings as a manual step with the file and line.
 V3 ignored `--threshold 0`, and v4 fails on any duplication above 0%. The
 migration tells you to remove the option. It also names `--dupes-threshold`,
 which v4 does not have.
@@ -1567,8 +1578,9 @@ If a config sets `ignoreDefaults: false` and extends a config that now has the
 patterns, the migration prints the `duplication.ignore` value that keeps the
 test files.
 
-The migration of Fallow 3.59 does not add the patterns. If you already ran it,
-run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add the patterns.
+The migration of Fallow 3.59 does not add the v3 file-set settings. If you
+already ran it, run `npx fallow@4 migrate v4 --preserve-v3-defaults`, or add
+them manually.
 
 In v4 a written `off` wins even when `--only-rules` names the rule. The
 report lists a disabled rule in `workspace_diagnostics` when you name its

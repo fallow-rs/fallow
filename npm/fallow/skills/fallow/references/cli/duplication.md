@@ -2,7 +2,10 @@
 
 Finds code duplication and clones across the project.
 
-By default, `fallow duplication` skips generated framework and tool output matching `**/.next/**`, `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`, `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`, and `**/storybook-static/**`, and test and mock files matching `**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, and `**/__mocks__/**`. These defaults merge with `duplication.ignore`. Set `duplication.ignoreDefaults = false` to opt out and use only your configured ignore list. If the reported duplication percentage drops after upgrading, these default ignores are the expected reason.
+By default, `fallow duplication` excludes two independent groups of files before clone detection:
+
+- Generated framework and tool output (`**/.next/**`, `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`, `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`, and `**/storybook-static/**`). These defaults merge with `duplication.ignore`. Set `duplication.ignoreDefaults = false` to disable only these generated-output ignores.
+- Detected test files (`**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**`, `**/__mocks__/**`, and patterns in `duplication.tests.patterns`), even when `duplication.ignoreDefaults` is `false`. Set `duplication.tests.ignore = false` to analyze test files.
 
 ## Flags
 
@@ -48,12 +51,12 @@ Fallow ignores symlinks by default. Use `--no-ignore-symlinks` to include linked
 
 ## Test Clone Groups
 
-Each clone group has a `location`: `source` (no instance in a test file), `test` (every instance in a test file), or `mixed`. A test file matches a `duplication.tests.patterns` glob or a built-in pattern: `**/*.test.*`, `**/*.spec.*`, `**/*.e2e.*`, `**/*.e2e-spec.*`, `**/*.bench.*`, `**/*.fixture.*`, `**/*.stories.*`, `**/*.story.*`, `**/__tests__/**`, `**/__mocks__/**`, `**/__snapshots__/**`, `**/__fixtures__/**`, `**/test-d/**`, `**/test/**` or `**/tests/**`. Set `duplication.tests.ignore` to `true` to exclude all test files before detection. The test-runner plugins do not add test patterns: add a project-specific name such as `*.test-prop.ts` to `duplication.tests.patterns`. JSON shows `location` on each group, SARIF on `properties.location`, compact output adds `location=test` or `location=mixed`, and human and markdown output label `test` and `mixed` groups.
+Test files are excluded before detection by default (`duplication.tests.ignore: true`). A test file matches a `duplication.tests.patterns` glob or a built-in pattern: `**/*.test.*`, `**/*.spec.*`, `**/*.e2e.*`, `**/*.e2e-spec.*`, `**/*.bench.*`, `**/*.fixture.*`, `**/*.stories.*`, `**/*.story.*`, `**/__tests__/**`, `**/__mocks__/**`, `**/__snapshots__/**`, `**/__fixtures__/**`, `**/test-d/**`, `**/test/**` or `**/tests/**`. Set `duplication.tests.ignore` to `false` to analyze test files. When test files are included, each clone group has a `location`: `source` (no instance in a test file), `test` (every instance in a test file), or `mixed`. The test-runner plugins do not add test patterns: add a project-specific name such as `*.test-prop.ts` to `duplication.tests.patterns`. JSON shows `location` on each group, SARIF on `properties.location`, compact output adds `location=test` or `location=mixed`, and human and markdown output label `test` and `mixed` groups.
 
-`duplication.tests.minTokens` and `duplication.tests.minLines` set a larger minimum size for `test` groups only. Without them, `test` groups use `minTokens` and `minLines`. A `test` group below the minimum is not reported and does not count in the stats; `stats.clone_groups_below_test_minimum` gives the number of hidden groups.
+`duplication.tests.minTokens` and `duplication.tests.minLines` set a larger minimum size for `test` groups only (when `duplication.tests.ignore` is `false`). Without them, `test` groups use `minTokens` and `minLines`. A `test` group below the minimum is not reported and does not count in the stats; `stats.clone_groups_below_test_minimum` gives the number of hidden groups.
 
 ```json
-{ "duplication": { "tests": { "patterns": ["src/**/*.test-prop.ts"], "minTokens": 120 } } }
+{ "duplication": { "tests": { "ignore": false, "patterns": ["src/**/*.test-prop.ts"], "minTokens": 120 } } }
 ```
 
 ## Examples

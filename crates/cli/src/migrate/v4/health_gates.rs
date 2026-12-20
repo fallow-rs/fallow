@@ -636,6 +636,7 @@ mod tests {
         duplication: crate::migrate::v4::config::DuplicationFiles {
             settled: false,
             sets_symlinks: false,
+            test_files: crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
         },
     };
     const PRESERVE_OPTS: HealthGateOptions = HealthGateOptions {
@@ -644,6 +645,7 @@ mod tests {
         duplication: crate::migrate::v4::config::DuplicationFiles {
             settled: false,
             sets_symlinks: false,
+            test_files: crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
         },
     };
 
@@ -824,7 +826,9 @@ mod tests {
                     all_complexity_rules_error: true,
                     duplication: crate::migrate::v4::config::DuplicationFiles {
                         settled: false,
-                        sets_symlinks: false
+                        sets_symlinks: false,
+                        test_files:
+                            crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
                     },
                 },
             ),
