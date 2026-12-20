@@ -664,6 +664,11 @@ fn duplication_project() -> TempDir {
     );
     write(dir.path(), "src/a.js", &clone_source("a"));
     write(dir.path(), "src/a.stories.js", &clone_source("b"));
+    write(
+        dir.path(),
+        ".fallowrc.json",
+        r#"{"duplication":{"tests":{"ignore":false}}}"#,
+    );
     dir
 }
 

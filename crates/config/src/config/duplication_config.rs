@@ -192,10 +192,12 @@ pub struct DuplicationConfig {
     )]
     pub ignored_clones: Vec<String>,
 
-    /// Test-file settings for clone groups. Each clone group has a
-    /// `location`: `source`, `test` (every instance is in a test file) or
-    /// `mixed`. The minimums apply only to `test` groups.
-    #[serde(default)]
+    /// Test-file settings for clone groups. Test files are excluded by default
+    /// (`ignore: true`). Set `tests.ignore` to `false` to analyze test files.
+    /// When included, each clone group has a `location`: `source`, `test`
+    /// (every instance is in a test file) or `mixed`. The minimums apply only
+    /// to `test` groups.
+    #[serde(default, skip_serializing_if = "DuplicationTestsConfig::is_default")]
     pub tests: DuplicationTestsConfig,
 
     /// Merge built-in ignore patterns with `ignore` (default: `true`).
@@ -203,7 +205,8 @@ pub struct DuplicationConfig {
     /// Built-in patterns exclude generated build output (`**/.next/**`,
     /// `**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,
     /// `**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,
-    /// `**/storybook-static/**`). Use `tests.ignore` to exclude tests.
+    /// `**/storybook-static/**`). Test files are controlled separately by
+    /// `tests.ignore` (default: `true`).
     #[serde(default = "default_true")]
     pub ignore_defaults: bool,
 
@@ -342,14 +345,16 @@ impl Default for DuplicationConfig {
 ///
 /// A file is a test file when a built-in test pattern (`**/*.test.*`,
 /// `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and
-/// others) or a glob in `patterns` matches its path. A clone group is `test`
-/// when every instance is in a test file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// others) or a glob in `patterns` matches its path. Test files are excluded
+/// by default (`ignore: true`). Set `ignore` to `false` to analyze test files;
+/// a clone group is `test` when every instance is in a test file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DuplicationTestsConfig {
-    /// Exclude all test files, including those matched by patterns, before detection.
-    #[serde(default)]
+    /// Exclude all detected test files, including those matched by `patterns`,
+    /// before detection (default: `true`). Set to `false` to analyze test files.
+    #[serde(default = "default_true")]
     pub ignore: bool,
 
     /// More glob patterns for test files, relative to the project root (for
@@ -367,6 +372,28 @@ pub struct DuplicationTestsConfig {
     /// of `minLines`). A value at or below `minLines` has no effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_lines: Option<usize>,
+}
+
+impl Default for DuplicationTestsConfig {
+    fn default() -> Self {
+        Self {
+            ignore: true,
+            patterns: Vec::new(),
+            min_tokens: None,
+            min_lines: None,
+        }
+    }
+}
+
+impl DuplicationTestsConfig {
+    /// Whether all fields hold their default values.
+    #[must_use]
+    pub const fn is_default(&self) -> bool {
+        self.ignore
+            && self.patterns.is_empty()
+            && self.min_tokens.is_none()
+            && self.min_lines.is_none()
+    }
 }
 
 /// Fine-grained token normalization overrides.
@@ -522,6 +549,8 @@ mod tests {
         assert_eq!(config.threshold, None);
         assert!(config.ignore.is_empty());
         assert!(config.ignore_defaults);
+        assert!(config.tests.ignore);
+        assert!(config.tests.is_default());
         assert!(!config.skip_local);
         assert!(config.ignore_symlinks);
         assert!(!config.cross_language);
@@ -844,6 +873,29 @@ mod tests {
         let json = r#"{"minOccurrences": 5}"#;
         let config: DuplicationConfig = serde_json::from_str(json).unwrap();
         assert_eq!(config.min_occurrences, 5);
+    }
+
+    #[test]
+    fn tests_ignore_defaults_true_and_omits_default_tests_section() {
+        let empty: DuplicationConfig = serde_json::from_str("{}").unwrap();
+        assert!(empty.tests.ignore);
+        let serialized = serde_json::to_string(&empty).unwrap();
+        assert!(
+            !serialized.contains("\"tests\""),
+            "default tests section should be omitted: {serialized}"
+        );
+
+        let partial: DuplicationConfig =
+            serde_json::from_str(r#"{"tests": {"patterns": ["src/**/*.test-prop.ts"]}}"#).unwrap();
+        assert!(partial.tests.ignore);
+        assert!(!partial.tests.is_default());
+
+        let opt_in: DuplicationConfig =
+            serde_json::from_str(r#"{"tests": {"ignore": false}}"#).unwrap();
+        assert!(!opt_in.tests.ignore);
+        assert!(!opt_in.tests.is_default());
+        let opt_in_json = serde_json::to_string(&opt_in).unwrap();
+        assert!(opt_in_json.contains("\"tests\":{\"ignore\":false}"));
     }
 
     #[test]

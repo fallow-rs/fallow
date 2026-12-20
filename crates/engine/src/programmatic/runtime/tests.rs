@@ -520,7 +520,7 @@ fn run_duplication_follows_the_config_duplication_production_mode() {
         std::fs::write(
             root.join(".fallowrc.json"),
             format!(
-                r#"{{"duplication":{{"minTokens":10,"minLines":2,"ignoreDefaults":false}},"production":{{"deadCode":{dead_code},"health":false,"duplication":{duplication}}}}}"#
+                r#"{{"duplication":{{"minTokens":10,"minLines":2,"ignoreDefaults":false,"tests":{{"ignore":false}}}},"production":{{"deadCode":{dead_code},"health":false,"duplication":{duplication}}}}}"#
             ),
         )
         .expect("write config");

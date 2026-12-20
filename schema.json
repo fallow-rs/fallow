@@ -182,7 +182,7 @@
       "default": []
     },
     "duplication": {
-      "description": "Configuration for code duplication detection (`fallow duplication`, bare `fallow`, `fallow audit`, and the health score).\n\nThe default mode matches exact AST tokens. Structural mode permits local\nrenames. Loose mode also normalizes API names and literals. The minimum\nis 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do\nnot count toward the optional percentage threshold.\nGenerated output, symlinked paths and imports are excluded by default.\nUse duplication.tests.ignore to exclude test files.",
+      "description": "Configuration for code duplication detection (`fallow duplication`, bare `fallow`, `fallow audit`, and the health score).\n\nThe default mode matches exact AST tokens. Structural mode permits local\nrenames. Loose mode also normalizes API names and literals. The minimum\nis 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do\nnot count toward the optional percentage threshold.\nGenerated output, symlinked paths, imports and test files are excluded by default.\nSet duplication.tests.ignore to false to analyze test files.",
       "$ref": "#/$defs/DuplicationConfig",
       "default": {
         "enabled": true,
@@ -193,9 +193,6 @@
         "minOccurrences": 2,
         "ignore": [],
         "ignoredClones": [],
-        "tests": {
-          "ignore": false
-        },
         "ignoreDefaults": true,
         "skipLocal": false,
         "ignoreSymlinks": true,
@@ -1173,14 +1170,11 @@
           "default": []
         },
         "tests": {
-          "description": "Test-file settings for clone groups. Each clone group has a\n`location`: `source`, `test` (every instance is in a test file) or\n`mixed`. The minimums apply only to `test` groups.",
-          "$ref": "#/$defs/DuplicationTestsConfig",
-          "default": {
-            "ignore": false
-          }
+          "description": "Test-file settings for clone groups. Test files are excluded by default\n(`ignore: true`). Set `tests.ignore` to `false` to analyze test files.\nWhen included, each clone group has a `location`: `source`, `test`\n(every instance is in a test file) or `mixed`. The minimums apply only\nto `test` groups.",
+          "$ref": "#/$defs/DuplicationTestsConfig"
         },
         "ignoreDefaults": {
-          "description": "Merge built-in ignore patterns with `ignore` (default: `true`).\n\nBuilt-in patterns exclude generated build output (`**/.next/**`,\n`**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,\n`**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,\n`**/storybook-static/**`). Use `tests.ignore` to exclude tests.",
+          "description": "Merge built-in ignore patterns with `ignore` (default: `true`).\n\nBuilt-in patterns exclude generated build output (`**/.next/**`,\n`**/.nuxt/**`, `**/.svelte-kit/**`, `**/.turbo/**`,\n`**/.parcel-cache/**`, `**/.vite/**`, `**/.cache/**`, `**/out/**`,\n`**/storybook-static/**`). Test files are controlled separately by\n`tests.ignore` (default: `true`).",
           "type": "boolean",
           "default": true
         },
@@ -1227,13 +1221,13 @@
       "additionalProperties": false
     },
     "DuplicationTestsConfig": {
-      "description": "Test-file settings for duplication detection (`duplication.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. A clone group is `test`\nwhen every instance is in a test file.",
+      "description": "Test-file settings for duplication detection (`duplication.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. Test files are excluded\nby default (`ignore: true`). Set `ignore` to `false` to analyze test files;\na clone group is `test` when every instance is in a test file.",
       "type": "object",
       "properties": {
         "ignore": {
-          "description": "Exclude all test files, including those matched by patterns, before detection.",
+          "description": "Exclude all detected test files, including those matched by `patterns`,\nbefore detection (default: `true`). Set to `false` to analyze test files.",
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "patterns": {
           "description": "More glob patterns for test files, relative to the project root (for\nexample `src/**/*.test-prop.ts`). A single `*` matches within one path\nsegment; use `**` to match across directories.",

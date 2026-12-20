@@ -143,6 +143,7 @@ pub(super) fn recover_ignored(
 pub(super) struct SavedDuplication {
     pub ignore_symlinks: Option<bool>,
     pub ignore: Option<Vec<String>>,
+    pub tests_ignore: Option<bool>,
 }
 
 pub(super) fn add_baselines(
@@ -212,6 +213,7 @@ fn record_v4_duplication_scope(kind: BaselineKind, source: &Value, saved: &mut S
         .or_else(|| thresholds.get("ignoreSymlinks"))
         .and_then(Value::as_bool);
     saved.ignore = serde_json::from_value(thresholds["ignore"].clone()).ok();
+    saved.tests_ignore = thresholds.pointer("/tests/ignore").and_then(Value::as_bool);
 }
 
 fn upgrade_legacy_baseline(

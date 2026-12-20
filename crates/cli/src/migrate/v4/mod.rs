@@ -188,8 +188,9 @@ fn plan_without_config(
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
-        let added = config::upgrade_duplication(&mut defaults, &Value::Null, preserve)?;
-        plan.notes.extend(config::test_patterns_note(&added));
+        let pinned =
+            config::upgrade_duplication(&mut defaults, &Value::Null, preserve, &mut plan.notes)?;
+        plan.notes.extend(config::test_patterns_note(&pinned));
         let content = serde_json::to_string_pretty(&defaults).map_err(|e| e.to_string())?;
         plan.create(PathBuf::from(".fallowrc.json"), format!("{content}\n"))?;
     } else {
@@ -308,7 +309,7 @@ fn plan(
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
     let ignored = take_ignored_clones(&mut after)?;
-    let mut added = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    let mut pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
     if let Some(value) = before
         .pointer("/regression/baseline")
         .filter(|v| !v.is_null())
@@ -356,10 +357,10 @@ fn plan(
         after["duplication"]["ignoredClones"] = json!(full);
     }
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
-    config::keep_recorded_files(&before, &mut after, &saved, &mut added);
+    config::keep_recorded_files(&before, &mut after, &saved, &mut pinned);
     // A change of the recorded file set makes the saved baseline incompatible.
     health_gates.duplication.settled |= saved.ignore.is_some();
-    plan.notes.extend(config::test_patterns_note(&added));
+    plan.notes.extend(config::test_patterns_note(&pinned));
     if before != after {
         file.after = render_config_edits(
             &file.before,

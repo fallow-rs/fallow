@@ -684,8 +684,8 @@ pub struct FallowConfig {
     /// renames. Loose mode also normalizes API names and literals. The minimum
     /// is 50 tokens, 5 lines and 2 instances. Near matches are opt-in and do
     /// not count toward the optional percentage threshold.
-    /// Generated output, symlinked paths and imports are excluded by default.
-    /// Use duplication.tests.ignore to exclude test files.
+    /// Generated output, symlinked paths, imports and test files are excluded by default.
+    /// Set duplication.tests.ignore to false to analyze test files.
     #[serde(default)]
     pub duplication: DuplicationConfig,
 
