@@ -118,3 +118,27 @@ fn jsx_retry_keeps_top_level_return_valid_in_js_file() {
     );
     assert_eq!(info.exports.len(), 1, "the export must be extracted");
 }
+
+#[test]
+fn jsx_retry_accepts_clean_js_file_without_module_edges() {
+    let source = "const el = <div>hi</div>;\n";
+    let info = parse_source_to_module(FileId(0), Path::new("index.js"), source, 0, false);
+    assert_eq!(
+        info.parse_error_count, 0,
+        "a valid JSX-only .js file with no imports or exports must parse cleanly"
+    );
+    assert!(
+        !info.parse_panicked(),
+        "a valid JSX-only .js file must not set parse_panicked"
+    );
+}
+
+#[test]
+fn jsx_retry_preserves_diagnostic_for_malformed_jsx_without_module_edges() {
+    let source = "const el = <div>hi</span>;\n";
+    let info = parse_source_to_module(FileId(0), Path::new("index.js"), source, 0, false);
+    assert!(
+        info.parse_error_count > 0,
+        "malformed JSX in a .js file must still report a parse diagnostic"
+    );
+}

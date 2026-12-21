@@ -234,6 +234,7 @@ impl ModuleInfoExtractor {
                     is_protected: false,
                     is_static: false,
                     pairs_with_symbol_dispose: false,
+                    is_declaration_only: false,
                 })
             })
             .collect();
@@ -395,6 +396,7 @@ impl ModuleInfoExtractor {
             is_protected: false,
             is_static: false,
             pairs_with_symbol_dispose: false,
+            is_declaration_only: false,
         });
     }
 

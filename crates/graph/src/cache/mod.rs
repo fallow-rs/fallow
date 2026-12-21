@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4007;
+pub const GRAPH_CACHE_VERSION: u32 = 4008;
 
 /// Cached form of a resolved target.
 ///
@@ -856,6 +856,8 @@ pub(crate) mod member_serde {
         is_static: bool,
         #[serde(default)]
         pairs_with_symbol_dispose: bool,
+        #[serde(default)]
+        is_declaration_only: bool,
     }
 
     impl From<&MemberInfo> for CachedMemberInfo {
@@ -872,6 +874,7 @@ pub(crate) mod member_serde {
                 is_protected: member.is_protected,
                 is_static: member.is_static,
                 pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
+                is_declaration_only: member.is_declaration_only,
             }
         }
     }
@@ -890,6 +893,7 @@ pub(crate) mod member_serde {
                 is_protected: cached.is_protected,
                 is_static: cached.is_static,
                 pairs_with_symbol_dispose: cached.pairs_with_symbol_dispose,
+                is_declaration_only: cached.is_declaration_only,
             }
         }
     }

@@ -689,6 +689,7 @@ fn module_to_cached_roundtrip_members() {
                     is_protected: false,
                     is_static: false,
                     pairs_with_symbol_dispose: false,
+                    is_declaration_only: false,
                 },
                 MemberInfo {
                     name: "greet".to_string(),
@@ -702,6 +703,7 @@ fn module_to_cached_roundtrip_members() {
                     is_protected: false,
                     is_static: false,
                     pairs_with_symbol_dispose: false,
+                    is_declaration_only: false,
                 },
                 MemberInfo {
                     name: "name".to_string(),
@@ -715,6 +717,7 @@ fn module_to_cached_roundtrip_members() {
                     is_protected: false,
                     is_static: false,
                     pairs_with_symbol_dispose: false,
+                    is_declaration_only: false,
                 },
             ]);
             export_info

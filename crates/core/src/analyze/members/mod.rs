@@ -1034,8 +1034,9 @@ impl MemberReportContext<'_, '_> {
         let file_self_accesses = self.prepared.self_accessed_members.get(&module.file_id);
         let is_public_api_class_export =
             is_entry_point_public_class_export(module, export, &self.prepared.public_class_exports);
-        let namespace_members_exempt = crate::graph::is_declaration_file_path(&module.path)
-            || self.prepared.public_class_exports.contains(export_key);
+        let is_declaration_file = crate::graph::is_declaration_file_path(&module.path);
+        let namespace_members_exempt =
+            is_declaration_file || self.prepared.public_class_exports.contains(export_key);
         let (super_class, implemented_interfaces) = self
             .prepared
             .heritage_context
@@ -1045,30 +1046,31 @@ impl MemberReportContext<'_, '_> {
                 (super_class.as_deref(), interfaces.as_slice())
             });
 
+        let skip_context = MemberSkipContext {
+            export_key,
+            accessed_members: &self.prepared.accessed_members,
+            file_self_accesses,
+            ignore_decorators: self.ignore_decorators,
+            error_subclass_keys: &self.prepared.error_subclass_keys,
+            thenable_class_keys: &self.prepared.thenable_class_keys,
+            ol_interaction_subclass_keys: &self.prepared.ol_interaction_subclass_keys,
+            cloudflare_runtime_handlers: &self.prepared.cloudflare_runtime_handlers,
+            allowlist: self.allowlist,
+            semantic_framework_candidates: self.semantic_framework_candidates,
+            super_class,
+            implemented_interfaces,
+            ancestor_heritage: self.prepared.ancestor_heritage.get(export_key),
+            is_public_api_class_export,
+            namespace_members_exempt,
+            lit_active: self.input.lit_active,
+        };
         for member in export.members() {
-            self.collect_member(
-                target,
-                member,
-                &MemberSkipContext {
-                    export_key,
-                    accessed_members: &self.prepared.accessed_members,
-                    file_self_accesses,
-                    ignore_decorators: self.ignore_decorators,
-                    error_subclass_keys: &self.prepared.error_subclass_keys,
-                    thenable_class_keys: &self.prepared.thenable_class_keys,
-                    ol_interaction_subclass_keys: &self.prepared.ol_interaction_subclass_keys,
-                    cloudflare_runtime_handlers: &self.prepared.cloudflare_runtime_handlers,
-                    allowlist: self.allowlist,
-                    semantic_framework_candidates: self.semantic_framework_candidates,
-                    super_class,
-                    implemented_interfaces,
-                    ancestor_heritage: self.prepared.ancestor_heritage.get(export_key),
-                    is_public_api_class_export,
-                    namespace_members_exempt,
-                    lit_active: self.input.lit_active,
-                },
-                buckets,
-            );
+            if is_class_member_kind(member.kind)
+                && (member.is_declaration_only || is_declaration_file)
+            {
+                continue;
+            }
+            self.collect_member(target, member, &skip_context, buckets);
         }
     }
 

@@ -769,7 +769,10 @@ impl ModuleInfoExtractor {
             Expression::AwaitExpression(await_expr) => &await_expr.argument,
             _ => init,
         };
-        if Self::bare_call_callee_name(self.class_carrying_init(call)).is_some() {
+        if self
+            .factory_call_callee_name(self.class_carrying_init(call))
+            .is_some()
+        {
             self.mark_this_result_local_rebound(name);
         }
     }

@@ -485,6 +485,14 @@ struct FactoryReturnCandidate {
     property_path: Option<String>,
 }
 
+/// Lexical-scope factory binding (`const s = z.string()`) tracked per active
+/// block or function frame so reads in sibling scopes never leak across frames.
+#[derive(Debug, Clone)]
+struct ScopedFactoryLocal {
+    callee_name: String,
+    awaited: bool,
+}
+
 /// An unresolved object-literal property value captured while visiting a factory
 /// function's `return { ... }`. Resolved to a terminal class local name at finalize
 /// time (after `binding_target_names` / `local_class_exports` are populated). See #1858.
@@ -1068,7 +1076,18 @@ pub(crate) struct ModuleInfoExtractor {
     /// `(callee, member, awaited)` for a factory result read without being named:
     /// `f().member`, `const { member } = await f()`.
     factory_unnamed_result_accesses: Vec<(String, String, bool)>,
+    /// `(callee, property_path, member)` captured in lexical scope for object-factory
+    /// locals (`const ui = ns.createUi(); ui.orders.member`).
+    factory_scoped_object_property_accesses: Vec<(String, String, String)>,
     factory_return_candidates: Vec<FactoryReturnCandidate>,
+    /// Module-scope factory locals (`const s = callee()`).
+    module_factory_return_locals: FxHashMap<String, ScopedFactoryLocal>,
+    /// Per `nested_declaration_stack` frame: lexical factory locals declared in
+    /// that frame so sibling scopes never share bindings.
+    scoped_factory_return_locals: Vec<FxHashMap<String, ScopedFactoryLocal>>,
+    /// Active enclosing TypeScript type parameter scopes (`type T<A> = ...`,
+    /// `interface I<A> {}`, generic classes/functions/signatures).
+    active_type_param_scopes: Vec<Vec<String>>,
     /// How many binding identifiers in the module declare each name. A
     /// destructured factory property credits only through a local name that
     /// the module binds once, because the member accesses are not scoped

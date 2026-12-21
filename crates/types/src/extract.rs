@@ -785,6 +785,11 @@ pub struct MemberInfo {
     /// True for `dispose` when the class declares `[Symbol.dispose]` or `[Symbol.asyncDispose]`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pairs_with_symbol_dispose: bool,
+    /// True for declaration-only class members (`declare class` members, `abstract`
+    /// methods/properties, and bodyless method signatures with no implementation).
+    /// These declare type or subclass contracts rather than concrete implementations.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_declaration_only: bool,
 }
 
 /// The kind of member.
