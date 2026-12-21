@@ -1197,6 +1197,9 @@ pub(crate) struct ModuleInfoExtractor {
     client_only_dynamic_import_spans: Vec<u32>,
     /// The non-public env reads, for the `client-server-leak` rule.
     env_reads: Vec<fallow_types::extract::EnvRead>,
+    /// Span of the active `Object.prototype` method callee on `process.env` or
+    /// `import.meta.env`, skipped during member-expression traversal.
+    skipped_env_callee_span: Option<oxc_span::Span>,
     /// Captured security sink sites (category-blind). Consumed by the
     /// catalogue-driven `tainted_sink` detector.
     security_sinks: Vec<SinkSite>,

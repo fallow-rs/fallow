@@ -13,19 +13,38 @@
 //! as `import.meta.env.DEV`) gives no read.
 
 use oxc_ast::ast::{
-    BindingPattern, ComputedMemberExpression, Expression, StaticMemberExpression,
-    VariableDeclarator,
+    BindingPattern, CallExpression, ChainElement, ComputedMemberExpression, Expression,
+    StaticMemberExpression, VariableDeclarator,
 };
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 
 use fallow_types::extract::{EnvRead, EnvReadForm, is_public_env_read};
 
 use super::super::super::ModuleInfoExtractor;
 use crate::js_text::JsText;
 
+/// `Object.prototype` methods that do not read an environment variable when
+/// called directly on `process.env` or `import.meta.env`.
+const OBJECT_PROTOTYPE_METHODS: &[&str] = &[
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+];
+
+fn is_object_prototype_method(name: &str) -> bool {
+    OBJECT_PROTOTYPE_METHODS.contains(&name)
+}
+
 /// `process.env` or `import.meta.env` when `object` is one of them.
 fn env_object(object: &Expression<'_>) -> Option<&'static str> {
-    let Expression::StaticMemberExpression(env) = object.without_parentheses() else {
+    let Expression::StaticMemberExpression(env) = object.get_inner_expression() else {
         return None;
     };
     if env.property.name != "env" {
@@ -39,6 +58,35 @@ fn env_object(object: &Expression<'_>) -> Option<&'static str> {
 }
 
 impl ModuleInfoExtractor {
+    /// Return the callee span when a call invokes an `Object.prototype` method
+    /// directly on `process.env` or `import.meta.env`.
+    pub(crate) fn env_method_callee_span(expr: &CallExpression<'_>) -> Option<Span> {
+        match expr.callee.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => (env_object(&member.object).is_some()
+                && is_object_prototype_method(member.property.name.as_str()))
+            .then_some(member.span),
+            Expression::ComputedMemberExpression(member) => (env_object(&member.object).is_some()
+                && member
+                    .static_property_name()
+                    .is_some_and(|key| is_object_prototype_method(&key.text())))
+            .then_some(member.span),
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::StaticMemberExpression(member) => (env_object(&member.object)
+                    .is_some()
+                    && is_object_prototype_method(member.property.name.as_str()))
+                .then_some(member.span),
+                ChainElement::ComputedMemberExpression(member) => (env_object(&member.object)
+                    .is_some()
+                    && member
+                        .static_property_name()
+                        .is_some_and(|key| is_object_prototype_method(&key.text())))
+                .then_some(member.span),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn push_env_read(&mut self, object: &str, var: &str, span_start: u32, form: EnvReadForm) {
         if is_public_env_read(object, var) {
             return;
@@ -52,6 +100,9 @@ impl ModuleInfoExtractor {
 
     /// Record `process.env.X` and `import.meta.env.X`.
     pub(crate) fn record_dotted_env_read(&mut self, expr: &StaticMemberExpression<'_>) {
+        if self.skipped_env_callee_span == Some(expr.span) {
+            return;
+        }
         if let Some(object) = env_object(&expr.object) {
             self.push_env_read(
                 object,
@@ -64,6 +115,9 @@ impl ModuleInfoExtractor {
 
     /// Record `process.env['X']` with a static key.
     pub(crate) fn record_computed_env_read(&mut self, expr: &ComputedMemberExpression<'_>) {
+        if self.skipped_env_callee_span == Some(expr.span) {
+            return;
+        }
         let Some(object) = env_object(&expr.object) else {
             return;
         };

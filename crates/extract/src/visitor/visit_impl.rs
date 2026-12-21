@@ -1188,7 +1188,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_call_expression(&mut self, expr: &CallExpression<'a>) {
         self.record_call_expression_facts(expr);
+        let prev_skipped_env_callee = Self::env_method_callee_span(expr)
+            .map(|span| self.skipped_env_callee_span.replace(span));
         walk::walk_call_expression(self, expr);
+        if let Some(prev) = prev_skipped_env_callee {
+            self.skipped_env_callee_span = prev;
+        }
         self.react_record_memo_comparator(expr);
     }
 

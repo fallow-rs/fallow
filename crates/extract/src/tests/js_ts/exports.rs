@@ -236,3 +236,61 @@ fn unions_emit_one_shared_name() {
         ]
     );
 }
+
+#[test]
+fn merged_interface_and_class_export_assigns_members_only_to_value_export() {
+    for source in [
+        "export interface NodeRouter { (): void }\nexport class NodeRouter { delete(): void {} }",
+        "export class NodeRouter { delete(): void {} }\nexport interface NodeRouter { (): void }",
+        "export interface NodeRouter { (): void }\nclass NodeRouter { delete(): void {} }\nexport { NodeRouter };",
+    ] {
+        let info = parse_source(source);
+        let matching: Vec<_> = info
+            .exports
+            .iter()
+            .filter(|export| export.name == ExportName::Named("NodeRouter".to_string()))
+            .collect();
+        assert_eq!(matching.len(), 2, "source:\n{source}");
+
+        let type_export = matching
+            .iter()
+            .find(|export| export.is_type_only())
+            .expect("interface export");
+        let value_export = matching
+            .iter()
+            .find(|export| !export.is_type_only())
+            .expect("class export");
+
+        assert!(
+            type_export.members().is_empty(),
+            "merged interface export must not duplicate class members:\n{source}"
+        );
+        let value_member_names: Vec<&str> = value_export
+            .members()
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect();
+        assert_eq!(value_member_names, ["delete"], "source:\n{source}");
+    }
+}
+
+#[test]
+fn local_class_value_aliases_keep_members() {
+    let source = "class Service { run(): void {} }\nexport { Service as ApiService };\nexport default Service;";
+    let info = parse_source(source);
+    let alias = info
+        .exports
+        .iter()
+        .find(|export| export.name == ExportName::Named("ApiService".to_string()))
+        .expect("named alias");
+    let default = info
+        .exports
+        .iter()
+        .find(|export| export.name == ExportName::Default)
+        .expect("default alias");
+
+    assert_eq!(alias.members().len(), 1);
+    assert_eq!(alias.members()[0].name, "run");
+    assert_eq!(default.members().len(), 1);
+    assert_eq!(default.members()[0].name, "run");
+}
