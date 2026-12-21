@@ -36,6 +36,8 @@ pub struct ImportBinding {
     pub end: u32,
     /// The form of the binding.
     pub kind: ImportBindingKind,
+    /// True when the declaration or this specifier carries the `type` modifier.
+    pub is_type_only: bool,
 }
 
 /// One top-level import declaration with at least one binding.
@@ -45,6 +47,14 @@ pub(crate) struct ImportDeclarationBindings {
     pub start: u32,
     /// The byte offset after the end of the declaration.
     pub end: u32,
+    /// True for `import type ... from '...'`.
+    pub is_type_only: bool,
+    /// The byte offset of the opening quote of the module specifier.
+    pub source_start: u32,
+    /// The byte offset after the closing quote of the module specifier.
+    pub source_end: u32,
+    /// The byte offset after the `with` or `assert` clause, if present.
+    pub with_clause_end: Option<u32>,
     /// The bindings, in source order.
     pub bindings: Vec<ImportBinding>,
 }
@@ -52,6 +62,8 @@ pub(crate) struct ImportDeclarationBindings {
 /// The import declarations of a file and the references to their names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileImportBindings {
+    /// True when the file uses TypeScript syntax.
+    pub(crate) is_typescript: bool,
     /// The import declarations with bindings, in source order.
     pub(crate) declarations: Vec<ImportDeclarationBindings>,
     /// For each imported local name, the number of identifier references
@@ -94,7 +106,10 @@ pub(crate) fn import_bindings(path: &Path, source: &str) -> Option<FileImportBin
         return None;
     }
     let source_type = SourceType::from_path(path).ok()?;
-    parse_program(source, source_type, collect)
+    let is_typescript = source_type.is_typescript();
+    parse_program(source, source_type, move |program| {
+        collect(program, is_typescript)
+    })
 }
 
 /// One top-level static module request of a file: an `import` or an
@@ -214,7 +229,7 @@ fn collect_module_requests(program: &Program<'_>, is_ts: bool) -> Vec<(u32, Stri
     requests
 }
 
-fn collect(program: &Program<'_>) -> FileImportBindings {
+fn collect(program: &Program<'_>, is_typescript: bool) -> FileImportBindings {
     let declarations: Vec<ImportDeclarationBindings> = program
         .body
         .iter()
@@ -222,33 +237,48 @@ fn collect(program: &Program<'_>) -> FileImportBindings {
             let Statement::ImportDeclaration(import) = statement else {
                 return None;
             };
+            let declaration_is_type = import.import_kind.is_type();
             let bindings: Vec<ImportBinding> = import
                 .specifiers
                 .as_ref()?
                 .iter()
                 .map(|specifier| {
-                    let (local, span, kind) = match specifier {
-                        ImportDeclarationSpecifier::ImportSpecifier(it) => {
-                            (&it.local, it.span, ImportBindingKind::Named)
-                        }
-                        ImportDeclarationSpecifier::ImportDefaultSpecifier(it) => {
-                            (&it.local, it.span, ImportBindingKind::Default)
-                        }
-                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(it) => {
-                            (&it.local, it.span, ImportBindingKind::Namespace)
-                        }
+                    let (local, span, kind, is_type_only) = match specifier {
+                        ImportDeclarationSpecifier::ImportSpecifier(it) => (
+                            &it.local,
+                            it.span,
+                            ImportBindingKind::Named,
+                            declaration_is_type || it.import_kind.is_type(),
+                        ),
+                        ImportDeclarationSpecifier::ImportDefaultSpecifier(it) => (
+                            &it.local,
+                            it.span,
+                            ImportBindingKind::Default,
+                            declaration_is_type,
+                        ),
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(it) => (
+                            &it.local,
+                            it.span,
+                            ImportBindingKind::Namespace,
+                            declaration_is_type,
+                        ),
                     };
                     ImportBinding {
                         local: local.name.to_string(),
                         start: span.start,
                         end: span.end,
                         kind,
+                        is_type_only,
                     }
                 })
                 .collect();
             (!bindings.is_empty()).then_some(ImportDeclarationBindings {
                 start: import.span.start,
                 end: import.span.end,
+                is_type_only: declaration_is_type,
+                source_start: import.source.span.start,
+                source_end: import.source.span.end,
+                with_clause_end: import.with_clause.as_ref().map(|clause| clause.span.end),
                 bindings,
             })
         })
@@ -265,6 +295,7 @@ fn collect(program: &Program<'_>) -> FileImportBindings {
         counter.visit_program(program);
     }
     FileImportBindings {
+        is_typescript,
         declarations,
         reference_counts,
     }
@@ -374,5 +405,40 @@ mod tests {
     #[test]
     fn module_requests_are_empty_for_a_parse_error() {
         assert!(requests("a.ts", "import './a';\nimport { from;").is_empty());
+    }
+
+    #[test]
+    fn records_source_span_type_flags_and_attributes() {
+        let ts_source = "import type { A } from './a';\nimport { type B, c } from './b';\nimport d from \"./data.json\" with { type: 'json' };\n";
+        let ts = import_bindings(Path::new("mod.ts"), ts_source).unwrap();
+        assert!(ts.is_typescript);
+        assert_eq!(ts.declarations.len(), 3);
+
+        let first = &ts.declarations[0];
+        assert!(first.is_type_only);
+        assert!(first.bindings[0].is_type_only);
+        assert_eq!(
+            &ts_source[first.source_start as usize..first.source_end as usize],
+            "'./a'"
+        );
+        assert_eq!(first.with_clause_end, None);
+
+        let second = &ts.declarations[1];
+        assert!(!second.is_type_only);
+        assert!(second.bindings[0].is_type_only);
+        assert!(!second.bindings[1].is_type_only);
+
+        let third = &ts.declarations[2];
+        assert!(!third.is_type_only);
+        assert!(!third.bindings[0].is_type_only);
+        let with_end = third.with_clause_end.unwrap() as usize;
+        assert_eq!(
+            &ts_source[third.source_start as usize..with_end],
+            "\"./data.json\" with { type: 'json' }"
+        );
+
+        let js = import_bindings(Path::new("mod.js"), "import { x } from './x.js';\n").unwrap();
+        assert!(!js.is_typescript);
+        assert!(!js.declarations[0].is_type_only);
     }
 }

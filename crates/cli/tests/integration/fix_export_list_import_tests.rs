@@ -64,13 +64,13 @@ fn two_fix_runs_remove_the_import_of_a_removed_list_name() {
     apply(root);
     assert_eq!(
         read(root, "src/barrel.ts"),
-        "import { used } from './used';\n\nexport { used };\n"
+        "import './a';\nimport { used } from './used';\n\nexport { used };\n"
     );
 
     apply(root);
     assert_eq!(
         read(root, "src/barrel.ts"),
-        "import { used } from './used';\n\nexport { used };\n"
+        "import './a';\nimport { used } from './used';\n\nexport { used };\n"
     );
     assert_eq!(
         read(root, "src/a.ts"),

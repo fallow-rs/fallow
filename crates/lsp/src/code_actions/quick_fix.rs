@@ -2,7 +2,9 @@ use crate::diagnostics::FIRST_LINE_RANGE;
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_engine::fix_plan::catalog::CatalogTarget;
 use fallow_engine::fix_plan::exports::ExportKind;
-use fallow_engine::fix_plan::{AppliedFix, EditPlan, FixSelection, PlanRequest, plan_at};
+use fallow_engine::fix_plan::{
+    AppliedFix, EditPlan, FixSelection, GraphFacts, PlanRequest, plan_at,
+};
 use ls_types::*;
 use std::path::Path;
 
@@ -16,6 +18,8 @@ pub struct RemoveExportActionInput<'a> {
     pub cursor_range: &'a Range,
     /// The live text of the document.
     pub source: &'a str,
+    /// Module graph facts used to withhold exports that other files import.
+    pub graph: Option<&'a GraphFacts>,
 }
 
 impl<'a> RemoveExportActionInput<'a> {
@@ -34,13 +38,23 @@ impl<'a> RemoveExportActionInput<'a> {
             uri,
             cursor_range,
             source,
+            graph: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_graph(mut self, graph: &'a GraphFacts) -> Self {
+        self.graph = Some(graph);
+        self
     }
 }
 
 fn selected(input: RemoveExportActionInput<'_>, root: &Path, kind: FixSelection<'_>) -> EditPlan {
     let reader = |_: &Path| Ok(input.source.as_bytes().to_vec());
-    let request = PlanRequest::document(root, input.results, &reader, kind);
+    let mut request = PlanRequest::document(root, input.results, &reader, kind);
+    if let Some(graph) = input.graph {
+        request = request.with_graph(graph);
+    }
     let cursor = input.cursor_range;
     plan_at(
         &request,
@@ -1682,6 +1696,36 @@ mod tests {
         assert!(
             actions.is_empty(),
             "expected zero actions on re-export blocks (action's output would be a syntax error)",
+        );
+    }
+
+    #[test]
+    fn build_remove_export_actions_withholds_export_with_retained_unread_import() {
+        let root = test_root();
+        let file = root.join("src/lib.ts");
+        let importer = root.join("src/index.ts");
+        let uri = Uri::from_file_path(&file).unwrap();
+        let mut results = AnalysisResults::default();
+        results
+            .unused_exports
+            .push(make_unused_export(&file, "ghost", 1, 13));
+        let graph = GraphFacts {
+            re_exports: Vec::new(),
+            imports: vec![fallow_engine::module_graph::NamedImport {
+                path: importer,
+                source_path: file.clone(),
+                imported_name: "ghost".to_string(),
+                local_name: "ghost".to_string(),
+            }],
+        };
+        let source = "export const ghost = 1;\n";
+        let range = make_range(0, 0);
+        let input =
+            RemoveExportActionInput::new(&results, &file, &uri, &range, source).with_graph(&graph);
+        let actions = build_remove_export_actions(input);
+        assert!(
+            actions.is_empty(),
+            "quick fix must be withheld while another file imports `ghost`"
         );
     }
 }
