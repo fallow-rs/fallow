@@ -34,6 +34,22 @@ where
     Ok(value)
 }
 
+fn deserialize_threshold<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<f64>::deserialize(deserializer)?;
+    match value {
+        Some(v) if !v.is_finite() || !(0.0..=100.0).contains(&v) => Err(serde::de::Error::custom(
+            crate::parse_error::own_message(format!(
+                "duplication.threshold must be a finite number between 0 and 100 (got {v})"
+            )),
+        )),
+        Some(0.0) => Ok(Some(0.0)),
+        other => Ok(other),
+    }
+}
+
 fn deserialize_ignored_clones<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -167,9 +183,14 @@ pub struct DuplicationConfig {
     #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
     pub min_occurrences: usize,
 
-    /// Maximum duplication percentage. Omit or set to null to disable the gate.
-    /// Zero fails the gate for any positive percentage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Maximum duplication percentage (0 to 100). Omit or set to null to
+    /// disable the gate. Zero fails the gate for any positive percentage.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_threshold"
+    )]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 100.0)))]
     pub threshold: Option<f64>,
 
     /// Additional glob patterns to exclude from duplication analysis. A single
@@ -903,5 +924,58 @@ mod tests {
         let json = r#"{"minOccurrences": 1}"#;
         let err = serde_json::from_str::<DuplicationConfig>(json).unwrap_err();
         assert!(err.to_string().contains("at least 2"));
+    }
+
+    #[test]
+    fn threshold_validates_finite_percentage_bounds() {
+        let omitted: DuplicationConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.threshold, None);
+
+        let null_val: DuplicationConfig = serde_json::from_str(r#"{"threshold": null}"#).unwrap();
+        assert_eq!(null_val.threshold, None);
+
+        let zero: DuplicationConfig = serde_json::from_str(r#"{"threshold": 0}"#).unwrap();
+        assert_eq!(zero.threshold, Some(0.0));
+        assert!(!zero.threshold.unwrap().is_sign_negative());
+
+        let neg_zero: DuplicationConfig = serde_json::from_str(r#"{"threshold": -0.0}"#).unwrap();
+        assert_eq!(neg_zero.threshold, Some(0.0));
+        assert!(
+            !neg_zero.threshold.unwrap().is_sign_negative(),
+            "-0.0 must normalize to 0.0"
+        );
+
+        let hundred: DuplicationConfig = serde_json::from_str(r#"{"threshold": 100}"#).unwrap();
+        assert_eq!(hundred.threshold, Some(100.0));
+
+        for invalid in [r#"{"threshold": -1}"#, r#"{"threshold": 101}"#] {
+            let err = serde_json::from_str::<DuplicationConfig>(invalid)
+                .expect_err(&format!("{invalid} must be rejected"));
+            assert!(
+                err.to_string().contains("between 0 and 100"),
+                "unexpected error for {invalid}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn load_toml_rejects_non_finite_and_out_of_range_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in ["nan", "inf", "-inf", "-1", "101"] {
+            let cfg_path = dir.path().join("fallow.toml");
+            std::fs::write(&cfg_path, format!("[duplication]\nthreshold = {bad}\n")).unwrap();
+            let err = crate::FallowConfig::load(&cfg_path)
+                .expect_err(&format!("TOML threshold = {bad} must fail"));
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains("duplication.threshold") || msg.contains("between 0 and 100"),
+                "unexpected error for TOML threshold = {bad}: {msg}"
+            );
+        }
+
+        let cfg_path = dir.path().join("fallow.toml");
+        std::fs::write(&cfg_path, "[duplication]\nthreshold = 0\n").unwrap();
+        let loaded = crate::FallowConfig::load(&cfg_path).expect("threshold = 0 must succeed");
+        assert_eq!(loaded.duplication.threshold, Some(0.0));
     }
 }

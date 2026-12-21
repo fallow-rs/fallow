@@ -168,6 +168,7 @@ impl DuplicationRequest for CrossReferenceDuplication<'_> {
 fn run_typed_duplication(
     options: &DuplicationOptions,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
+    crate::programmatic::validate_duplication_threshold(options.threshold)?;
     if options.top.is_some() && options.analysis.gates.group_by.is_some() {
         return Err(fallow_output::ProgrammaticError::new(
             "--top and --group-by cannot be combined on duplication",
@@ -237,7 +238,7 @@ pub(super) fn run_duplication_with_session(
     start: Instant,
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     resolved.ensure_not_cancelled("duplication detection")?;
-    let duplication_config = build_duplication_config(options, &session.config().duplication);
+    let duplication_config = build_duplication_config(options, &session.config().duplication)?;
     let changed_files = changed_files_for_run(resolved)?;
     let global_files = changed_files.as_ref();
     let change_scope =
@@ -297,7 +298,7 @@ pub(super) fn run_duplication_report_with_session(
 ) -> ProgrammaticResult<DuplicationProgrammaticOutput<EngineCloneMetadata>> {
     let mut report = run_report.report;
     // Compare all detected groups before severity, scope and display filters.
-    let duplication_config = build_duplication_config(options, &session.config().duplication);
+    let duplication_config = build_duplication_config(options, &session.config().duplication)?;
     let baseline_staleness = apply_run_duplication_baseline(
         &mut report,
         resolved,
@@ -497,7 +498,7 @@ pub(super) fn load_duplication_session(
         duplication: Some(build_duplication_config(
             options,
             &duplication.config().duplication,
-        )),
+        )?),
         ..Default::default()
     });
     Ok(super::dead_code::attach_cancellation(session, resolved))
@@ -508,19 +509,22 @@ pub(super) fn load_duplication_session(
 pub(super) fn build_duplication_config(
     options: &DuplicationOptions,
     config: &DuplicationConfig,
-) -> DuplicationConfig {
-    config.merged_for_selected_run(&fallow_config::DuplicationInputs {
-        mode: options.mode,
-        near: options.near,
-        min_tokens: options.min_tokens,
-        min_lines: options.min_lines,
-        min_occurrences: options.min_occurrences,
-        threshold: options.threshold,
-        skip_local: options.skip_local,
-        cross_language: options.cross_language,
-        ignore_imports: options.ignore_imports,
-        ignore_symlinks: options.ignore_symlinks,
-    })
+) -> ProgrammaticResult<DuplicationConfig> {
+    let threshold = crate::programmatic::validate_duplication_threshold(options.threshold)?;
+    Ok(
+        config.merged_for_selected_run(&fallow_config::DuplicationInputs {
+            mode: options.mode,
+            near: options.near,
+            min_tokens: options.min_tokens,
+            min_lines: options.min_lines,
+            min_occurrences: options.min_occurrences,
+            threshold,
+            skip_local: options.skip_local,
+            cross_language: options.cross_language,
+            ignore_imports: options.ignore_imports,
+            ignore_symlinks: options.ignore_symlinks,
+        }),
+    )
 }
 
 fn duplication_groups(
@@ -619,9 +623,100 @@ mod tests {
             ..DuplicationOptions::default()
         };
 
-        let merged = build_duplication_config(&options, &config);
+        let merged = build_duplication_config(&options, &config).expect("valid config");
 
         assert!(!merged.near);
         assert_eq!(merged.ignored_clones, config.ignored_clones);
+    }
+
+    #[test]
+    fn programmatic_duplication_rejects_invalid_threshold_and_normalizes_neg_zero() {
+        let project = tempfile::tempdir().expect("project");
+        std::fs::write(
+            project.path().join("a.ts"),
+            "export function ok() { return 1; }\n",
+        )
+        .expect("write");
+
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 101.0] {
+            let options = DuplicationOptions {
+                analysis: crate::programmatic::AnalysisOptions {
+                    root: Some(project.path().to_owned()),
+                    ..Default::default()
+                },
+                threshold: Some(invalid),
+                ..Default::default()
+            };
+            let err =
+                run_duplication(&options).expect_err(&format!("threshold {invalid:?} must fail"));
+            assert_eq!(err.exit_code, 2, "threshold {invalid:?}: {err:?}");
+
+            let combined = crate::programmatic::CombinedOptions {
+                analysis: crate::programmatic::AnalysisOptions {
+                    root: Some(project.path().to_owned()),
+                    ..Default::default()
+                },
+                duplication_options: DuplicationOptions {
+                    threshold: Some(invalid),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let combined_err = crate::programmatic::run_combined(&combined)
+                .expect_err(&format!("combined threshold {invalid:?} must fail"));
+            assert_eq!(
+                combined_err.exit_code, 2,
+                "combined threshold {invalid:?}: {combined_err:?}"
+            );
+
+            let trace = crate::programmatic::TraceCloneOptions {
+                duplication: DuplicationOptions {
+                    analysis: crate::programmatic::AnalysisOptions {
+                        root: Some(project.path().to_owned()),
+                        ..Default::default()
+                    },
+                    threshold: Some(invalid),
+                    ..Default::default()
+                },
+                target: crate::programmatic::TraceCloneTarget::Location {
+                    file: "a.ts".to_owned(),
+                    line: 1,
+                },
+            };
+            let trace_err = crate::programmatic::run_trace_clone(&trace)
+                .expect_err(&format!("trace_clone threshold {invalid:?} must fail"));
+            assert_eq!(
+                trace_err.exit_code, 2,
+                "trace_clone threshold {invalid:?}: {trace_err:?}"
+            );
+        }
+
+        for valid in [0.0, -0.0, 100.0] {
+            let options = DuplicationOptions {
+                analysis: crate::programmatic::AnalysisOptions {
+                    root: Some(project.path().to_owned()),
+                    ..Default::default()
+                },
+                threshold: Some(valid),
+                ..Default::default()
+            };
+            let output = run_duplication(&options)
+                .unwrap_or_else(|err| panic!("threshold {valid:?} must succeed: {err:?}"));
+            let gate = output
+                .output
+                .gate_outcomes
+                .as_ref()
+                .expect("gate outcomes")
+                .get(&fallow_output::GateName::DuplicationThreshold)
+                .expect("duplication-threshold gate");
+            let expected = if valid == 0.0 { 0.0 } else { valid };
+            assert_eq!(gate.threshold, Some(expected));
+            if valid == 0.0 {
+                assert!(
+                    !gate.threshold.unwrap().is_sign_negative(),
+                    "-0.0 must normalize to 0.0"
+                );
+            }
+        }
     }
 }

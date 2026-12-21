@@ -401,7 +401,11 @@ pub struct DuplicationArgs {
 
     /// Fail if duplication exceeds this percentage. Zero permits no duplication.
     /// The gate is off when neither the command nor the config sets a limit.
-    #[arg(long, help_heading = "Gates")]
+    #[arg(
+        long,
+        value_parser = parse_duplication_threshold,
+        help_heading = "Gates"
+    )]
     pub threshold: Option<f64>,
 
     /// Limit reported findings to this file or directory (default: whole project).
@@ -531,4 +535,15 @@ pub struct SecurityArgs {
     /// Fallow still builds the full project graph and narrows only the reported findings.
     #[arg(value_name = "PATH")]
     pub path: Option<PathBuf>,
+}
+
+/// Parse `--threshold` and reject non-finite values or values outside `0..=100`.
+fn parse_duplication_threshold(s: &str) -> Result<f64, String> {
+    let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+        return Err(format!(
+            "must be a finite number between 0 and 100 (got `{s}`)"
+        ));
+    }
+    Ok(if value == 0.0 { 0.0 } else { value })
 }

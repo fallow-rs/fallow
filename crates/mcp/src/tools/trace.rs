@@ -382,7 +382,7 @@ pub(super) fn trace_clone_options_from_params(
             min_tokens: params.min_tokens.map(|value| value as usize),
             min_lines: params.min_lines.map(|value| value as usize),
             min_occurrences: min_occurrences_from_param(params.min_occurrences)?,
-            threshold: params.threshold,
+            threshold: super::duplication_threshold_from_param(params.threshold)?,
             skip_local: params.skip_local,
             ignore_symlinks: params.ignore_symlinks,
             cross_language: params.cross_language,

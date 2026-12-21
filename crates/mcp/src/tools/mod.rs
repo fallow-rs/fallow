@@ -221,6 +221,11 @@ fn min_occurrences_from_param(value: Option<u32>) -> Result<Option<usize>, Strin
     }
 }
 
+fn duplication_threshold_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
+    fallow_engine::programmatic::validate_duplication_threshold(value)
+        .map_err(|err| validation_error_body(err.message))
+}
+
 /// Reject an empty or whitespace-only required string. The error is the plain
 /// message; the caller picks the response body.
 fn require_non_empty(field: &str, value: &str) -> Result<(), String> {

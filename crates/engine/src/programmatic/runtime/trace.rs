@@ -314,6 +314,7 @@ pub fn run_trace_clone(
     options: &TraceCloneOptions,
 ) -> ProgrammaticResult<TraceCloneProgrammaticOutput> {
     validate_trace_clone_target(&options.target)?;
+    crate::programmatic::validate_duplication_threshold(options.duplication.threshold)?;
     let resolved = resolve_programmatic_analysis_context(&options.duplication.analysis)?;
     resolved.install(|| {
         resolved.ensure_not_cancelled("config load and file discovery")?;
@@ -324,8 +325,10 @@ pub fn run_trace_clone(
         let session = duplication::load_duplication_session(&options.duplication, &resolved, &run)?;
         validate_workspace_selection(&resolved, &session)?;
         resolved.ensure_not_cancelled("duplication detection")?;
-        let duplication_config =
-            duplication::build_duplication_config(&options.duplication, &session.config().duplication);
+        let duplication_config = duplication::build_duplication_config(
+            &options.duplication,
+            &session.config().duplication,
+        )?;
         let cache_dir = (!resolved.no_cache()).then_some(session.config().cache_dir.as_path());
         let report = session
             .find_duplication_with_defaults(&duplication_config, cache_dir)

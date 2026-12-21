@@ -572,7 +572,8 @@ impl ToApiOptions for DuplicationOptions {
                 Some(n) => Some(n as usize),
                 None => None,
             },
-            threshold: value.threshold,
+            threshold: api::validate_duplication_threshold(value.threshold)
+                .map_err(|err| napi::Error::new(Status::InvalidArg, err.message))?,
             skip_local: value.skip_local,
             ignore_symlinks: value.ignore_symlinks,
             cross_language: value.cross_language,
@@ -1623,6 +1624,26 @@ mod tests {
         assert_eq!(options.cross_language, Some(true));
         assert_eq!(options.ignore_imports, Some(true));
         assert_eq!(options.top, Some(7));
+    }
+
+    #[test]
+    fn duplication_options_reject_invalid_threshold_and_normalize_neg_zero() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 101.0] {
+            let err = to_api(DuplicationOptions {
+                threshold: Some(invalid),
+                ..DuplicationOptions::default()
+            })
+            .expect_err(&format!("threshold {invalid:?} must fail"));
+            assert_eq!(err.status, Status::InvalidArg);
+        }
+
+        let neg_zero = to_api(DuplicationOptions {
+            threshold: Some(-0.0),
+            ..DuplicationOptions::default()
+        })
+        .expect("-0.0 must succeed");
+        assert_eq!(neg_zero.threshold, Some(0.0));
+        assert!(!neg_zero.threshold.unwrap().is_sign_negative());
     }
 
     #[test]
