@@ -125,6 +125,25 @@ approved to `fallow fix --plan -`.
 | `fallow.typeAware.timeoutSeconds` | `0` | Wall clock in seconds allowed for one semantic request when `fallow.typeAware.enabled` is on, forwarded to the CLI as `FALLOW_TYPE_AWARE_TIMEOUT_SECS`. A semantic query scans the whole TypeScript program, so a very large program can need more than the 120-second default. `0` keeps the CLI default and any value already set in the environment. |
 | `fallow.trace.server` | `"off"` | LSP trace level: `off`, `messages`, or `verbose`. |
 
+### Upgrade from version 3
+
+Version 4 renames one setting and one command:
+
+| Version 3 | Version 4 |
+|-----------|-----------|
+| `fallow.issueTypes` setting | `fallow.rules` setting |
+| `fallow.toggleMuteDuplicates` command | `fallow.toggleMuteDuplication` command |
+
+To update the setting, do these steps:
+
+1. Open your user `settings.json` and the `.vscode/settings.json` file of the project.
+2. Rename `fallow.issueTypes` to `fallow.rules`.
+3. Change each key to its rule code. For example, change `unused-exports` to `unused-export`.
+
+Until you rename the setting, the extension shows one warning per session and applies the old values. When `fallow.rules` is set, the extension ignores `fallow.issueTypes`.
+
+If `keybindings.json` contains `fallow.toggleMuteDuplicates`, change it to `fallow.toggleMuteDuplication`. The old command no longer exists.
+
 ## Binary resolution
 
 The extension requires **Fallow 4.0.0 or newer** for both the CLI and the language server. At activation it checks each selected executable before starting analysis. A project that pins an older version can update it with `npm install -D fallow@latest`. For a custom installation, update both binaries or change `fallow.lspPath`. Reload the VS Code window after updating.
