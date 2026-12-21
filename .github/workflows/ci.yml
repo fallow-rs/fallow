@@ -195,6 +195,7 @@ jobs:
               - 'crates/core/tests/integration_test/workspace_hoisted_package_imports.rs'
               - 'crates/core/tests/integration_test/workspace_cross_imports.rs'
               - 'crates/core/tests/integration_test/workspaces.rs'
+              - 'crates/cli/src/init_git_hook_location.rs'
               - 'crates/cli/src/mutation_test_run.rs'
               - 'crates/cli/src/setup_hooks_render.rs'
               - 'crates/cli/src/setup_hooks_script.rs'
