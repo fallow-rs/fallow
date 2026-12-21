@@ -315,6 +315,7 @@ fn run_typed_combined(
     options: &CombinedOptions,
 ) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
     validate_combined_selection(options)?;
+    crate::programmatic::validate_duplication_threshold(options.duplication_options.threshold)?;
     let start = Instant::now();
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
@@ -782,7 +783,7 @@ fn analyze_project_artifacts_for_combined(
     let duplication_config = super::duplication::build_duplication_config(
         &run.prepared.duplication,
         &run.session.config().duplication,
-    );
+    )?;
     run_combined(SessionProject {
         session: run.session,
         duplication: Some(&duplication_config),

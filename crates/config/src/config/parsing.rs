@@ -174,6 +174,16 @@ fn parse_config_to_value_in(
                 };
                 miette::miette!("Failed to parse config file {}: {reason}", path.display())
             })?;
+            // Reject non-finite TOML floats before converting to JSON:
+            // `serde_json::to_value` silently turns `nan`, `inf`, and `-inf` into `null`.
+            reject_non_finite_toml_floats(&toml_value, &mut Vec::new()).map_err(|reason| {
+                let detail = if inside {
+                    reason
+                } else {
+                    "non-finite float is not allowed".to_owned()
+                };
+                miette::miette!("Failed to parse config file {}: {detail}", path.display())
+            })?;
             serde_json::to_value(toml_value).map_err(|e| {
                 miette::miette!(
                     "Failed to convert TOML to JSON for {}: {}",
@@ -190,6 +200,41 @@ fn parse_config_to_value_in(
             };
             miette::miette!("Failed to parse config file {}: {reason}", path.display())
         }),
+    }
+}
+
+fn reject_non_finite_toml_floats(
+    value: &toml::Value,
+    path: &mut Vec<String>,
+) -> Result<(), String> {
+    match value {
+        toml::Value::Float(f) if !f.is_finite() => {
+            let location = if path.is_empty() {
+                "root".to_owned()
+            } else {
+                path.join(".")
+            };
+            Err(format!(
+                "non-finite float `{f}` at `{location}` is not allowed"
+            ))
+        }
+        toml::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                path.push(format!("[{index}]"));
+                reject_non_finite_toml_floats(item, path)?;
+                path.pop();
+            }
+            Ok(())
+        }
+        toml::Value::Table(table) => {
+            for (key, item) in table {
+                path.push(key.clone());
+                reject_non_finite_toml_floats(item, path)?;
+                path.pop();
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 

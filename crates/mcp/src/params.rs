@@ -208,6 +208,7 @@ pub struct CombinedParams {
     pub duplication_min_occurrences: Option<u32>,
 
     /// Fail if duplication exceeds this percentage in the duplication section. Zero permits no duplication.
+    #[schemars(range(min = 0.0, max = 100.0))]
     pub duplication_threshold: Option<f64>,
 
     /// Report only the clone groups with instances in two or more directories in the duplication section.
@@ -507,6 +508,7 @@ pub struct FindDuplicationParams {
 
     /// Fail if duplication exceeds this percentage. Defaults to the project
     /// config. Zero permits no duplication. The gate is off if unset.
+    #[schemars(range(min = 0.0, max = 100.0))]
     pub threshold: Option<f64>,
 
     /// Report only the clone groups with instances in two or more directories.
@@ -1208,6 +1210,7 @@ pub struct TraceCloneParams {
 
     /// Fail if duplication exceeds this percentage. Defaults to the project
     /// config. Zero permits no duplication. The gate is off if unset.
+    #[schemars(range(min = 0.0, max = 100.0))]
     pub threshold: Option<f64>,
 
     /// Report only the clone groups with instances in two or more directories.

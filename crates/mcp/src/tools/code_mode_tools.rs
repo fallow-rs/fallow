@@ -25,6 +25,7 @@ use super::super::{
         non_empty_path, non_empty_string, programmatic_error_body, resolve_typed_coverage_inputs,
         shared_params, typed_api_value, typed_type_aware, workspace_patterns_from_param,
     },
+    duplication_threshold_from_param,
     flags::run_feature_flags_api_value,
     list_boundaries::run_list_boundaries_api_value,
     project_info::run_project_info_api_value,
@@ -672,7 +673,7 @@ fn combined_options_from_params(
             min_occurrences: params
                 .duplication_min_occurrences
                 .map(|value| value as usize),
-            threshold: params.duplication_threshold,
+            threshold: duplication_threshold_from_param(params.duplication_threshold)?,
             skip_local: params.duplication_skip_local,
             ignore_symlinks: params.duplication_ignore_symlinks,
             cross_language: params.duplication_cross_language,

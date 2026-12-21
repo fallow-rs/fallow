@@ -1145,12 +1145,14 @@
           "default": 2
         },
         "threshold": {
-          "description": "Maximum duplication percentage. Omit or set to null to disable the gate.\nZero fails the gate for any positive percentage.",
+          "description": "Maximum duplication percentage (0 to 100). Omit or set to null to\ndisable the gate. Zero fails the gate for any positive percentage.",
           "type": [
             "number",
             "null"
           ],
-          "format": "double"
+          "format": "double",
+          "minimum": 0.0,
+          "maximum": 100.0
         },
         "ignore": {
           "description": "Additional glob patterns to exclude from duplication analysis. A single\n`*` matches within one path segment; use `**` to match across\ndirectories.",

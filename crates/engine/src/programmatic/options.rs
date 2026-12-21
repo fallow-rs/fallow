@@ -276,8 +276,9 @@ pub struct DuplicationOptions {
     /// Minimum number of occurrences before a clone group is reported.
     /// Values below 2 are silently treated as 2 by the engine-facing adapter.
     pub min_occurrences: Option<usize>,
-    /// Maximum allowed duplication percentage before the gate fails; 0 means
-    /// no limit. `None` defers to the project config.
+    /// Maximum allowed duplication percentage (0 to 100) before the gate fails.
+    /// Zero fails the gate for any positive percentage. `None` defers to the
+    /// project config.
     pub threshold: Option<f64>,
     /// Report only the clone groups with instances in two or more directories. `None` defers to the project
     /// config.
@@ -733,6 +734,34 @@ pub fn derive_complexity_run_options(options: &ComplexityOptions) -> ComplexityR
             coverage_root: options.coverage_root.as_deref(),
             coverage_relocated: options.flags.contains(ComplexityFlags::COVERAGE_RELOCATED),
         },
+    }
+}
+
+/// Validate a duplication `threshold` percentage at the programmatic boundary.
+///
+/// Rejects non-finite values and values outside `0.0..=100.0`, and normalizes
+/// `-0.0` to `0.0`.
+///
+/// # Errors
+///
+/// Returns a structured programmatic error with exit code 2 when `threshold` is
+/// non-finite or outside `0.0..=100.0`.
+pub fn validate_duplication_threshold(
+    threshold: Option<f64>,
+) -> Result<Option<f64>, ProgrammaticError> {
+    match threshold {
+        Some(value) if !value.is_finite() || !(0.0..=100.0).contains(&value) => {
+            Err(ProgrammaticError::new(
+                format!(
+                    "Invalid duplication threshold: must be a finite number between 0 and 100 (got {value})"
+                ),
+                2,
+            )
+            .with_code("FALLOW_INVALID_THRESHOLD")
+            .with_context("duplication.threshold"))
+        }
+        Some(0.0) => Ok(Some(0.0)),
+        other => Ok(other),
     }
 }
 

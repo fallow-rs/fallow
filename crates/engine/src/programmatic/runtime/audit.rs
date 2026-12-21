@@ -1025,7 +1025,7 @@ fn run_dead_code_and_duplication_with_project_artifacts(
     let duplication_config = super::duplication::build_duplication_config(
         input.duplication_options,
         &input.session.config().duplication,
-    );
+    )?;
     let section_start = Instant::now();
     let project = input
         .session
