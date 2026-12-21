@@ -7,13 +7,33 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const resolveNpmInvocation = (args) => {
+  const npmExecPath = process.env.npm_execpath;
+  if (npmExecPath && /\.[cm]?js$/i.test(npmExecPath) && existsSync(npmExecPath)) {
+    return { command: process.execPath, args: [npmExecPath, ...args] };
+  }
+  if (process.platform === "win32") {
+    const bundledNpmCli = join(
+      dirname(process.execPath),
+      "node_modules",
+      "npm",
+      "bin",
+      "npm-cli.js",
+    );
+    if (existsSync(bundledNpmCli)) {
+      return { command: process.execPath, args: [bundledNpmCli, ...args] };
+    }
+  }
+  return { command: "npm", args };
+};
+
 const napiRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(dirname(napiRoot));
 const scratch = mkdtempSync(join(tmpdir(), "fallow-napi-pack-"));
 
 try {
   const stagedNapi = join(scratch, "crates", "napi");
-  const stagedOutDir = join(scratch, "pack-out");
+  const stagedOutDir = join(scratch, "pack out");
   const stagedContractDir = join(scratch, "npm", "fallow", "types");
   mkdirSync(join(stagedNapi, "types"), { recursive: true });
   mkdirSync(stagedOutDir, { recursive: true });
@@ -43,16 +63,21 @@ try {
     "fresh copy must not contain pre-generated types/output-contract.d.ts",
   );
 
-  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-  const stdout = execFileSync(
-    npmCmd,
-    ["pack", "--ignore-scripts=false", "--json", "--pack-destination", stagedOutDir],
-    {
-      cwd: stagedNapi,
-      encoding: "utf8",
-      shell: process.platform === "win32",
-    },
-  );
+  const childEnv = { ...process.env };
+  delete childEnv.FALLOW_GENERATION_OUTPUT_ROOT;
+
+  const { command, args } = resolveNpmInvocation([
+    "pack",
+    "--ignore-scripts=false",
+    "--json",
+    "--pack-destination",
+    stagedOutDir,
+  ]);
+  const stdout = execFileSync(command, args, {
+    cwd: stagedNapi,
+    encoding: "utf8",
+    env: childEnv,
+  });
 
   const jsonMatch = stdout.match(/^[{[]/m);
   assert.ok(
