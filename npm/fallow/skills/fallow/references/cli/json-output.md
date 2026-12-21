@@ -201,6 +201,15 @@ The `mirrored_directories` array lists directory pairs whose same-named files ar
     ],
     "files": [
       {
+        "path": "package.json",
+        "resolved_path": "package.json",
+        "content_hash": "8a3c4f9b7e2d1a0c5b6e7f8a9d0c1b2a3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b",
+        "result_hash": "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+        "edits": [
+          { "start": 48, "end": 73, "text": "" }
+        ]
+      },
+      {
         "path": "src/utils.ts",
         "resolved_path": "src/utils.ts",
         "content_hash": "f419f0aefbc5e8012cf7440f87312993b9ee2275722e2a7b0e5edabc258e6332",
