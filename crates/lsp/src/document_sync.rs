@@ -4,6 +4,7 @@
 //! the last run. See "Document identity" and "Document staleness" in
 //! `docs/reference/lsp-internals.md`.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use ls_types::{Diagnostic, Uri};
@@ -13,6 +14,22 @@ use crate::FallowLspServer;
 use crate::document_state::{self, RunEvidence, StartSnapshot};
 
 impl FallowLspServer {
+    /// Convert a client URI to the canonical physical document key used across
+    /// all server maps (`documents`, `cached_diagnostics`, `RunEvidence`,
+    /// `previous_diagnostic_uris`, and `client_spellings`).
+    pub(super) async fn document_key(&self, uri: &Uri) -> Uri {
+        let alias = self.root_alias.read().await;
+        document_state::document_key_with_alias(uri, alias.as_ref())
+    }
+
+    /// Record the resolved physical workspace root together with the client's
+    /// logical spelling when they differ.
+    pub(super) async fn set_workspace_root(&self, logical: Option<PathBuf>, physical: PathBuf) {
+        *self.root_alias.write().await = logical
+            .and_then(|spelled| document_state::WorkspaceRootAlias::new(spelled, physical.clone()));
+        *self.root.write().await = Some(physical);
+    }
+
     /// Whether the last run read the content with the hash `buffer` for the
     /// document `key`.
     pub(super) async fn last_run_read(&self, key: &Uri, buffer: u64) -> bool {

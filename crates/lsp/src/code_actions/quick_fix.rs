@@ -205,7 +205,7 @@ pub(super) fn catalog_actions(
         .chain(groups)
         .filter_map(|target| {
             let (path, line) = target.location();
-            if Uri::from_file_path(root.join(path))? != *input.uri {
+            if root.join(path) != input.file_path {
                 return None;
             }
             let plan = selected(input, root, FixSelection::Catalog(target));

@@ -178,7 +178,8 @@ use diagnostic_filter::{attach_changed_since_data, attach_package_changed_since_
 #[cfg(test)]
 use document_state::partition_document_snapshot;
 use document_state::{
-    DocumentState, Documents, RunEvidence, RunStart, document_key, file_path as document_path,
+    DocumentState, Documents, RunEvidence, RunStart, WorkspaceRootAlias, document_key_with_alias,
+    file_path as document_path,
 };
 #[cfg(test)]
 use fallow_config::DetectionMode;
@@ -305,6 +306,7 @@ struct RootProblem {
 struct FallowLspServer {
     client: Client,
     root: Arc<RwLock<Option<PathBuf>>>,
+    root_alias: Arc<RwLock<Option<WorkspaceRootAlias>>>,
     /// The spelling of a workspace folder that did not exist at initialize.
     /// The first analysis after the folder appears validates and resolves
     /// it. See `analysis_root`.
@@ -454,7 +456,7 @@ impl LanguageServer for FallowLspServer {
                     .and_then(|u| u.to_file_path().map(|path| path.into_owned()))
             });
         match root.as_deref().map(path_utils::resolve_folder) {
-            Some(path_utils::FolderRoot::Valid(path)) => *self.root.write().await = Some(path),
+            Some(path_utils::FolderRoot::Valid(path)) => self.set_workspace_root(root, path).await,
             Some(path_utils::FolderRoot::Absent) => *self.pending_root.write().await = root,
             Some(path_utils::FolderRoot::Refused(message)) => {
                 let message = format!("fallow does not analyze this workspace: {message}");
@@ -595,7 +597,7 @@ impl LanguageServer for FallowLspServer {
         &self,
         params: DocumentDiagnosticParams,
     ) -> Result<DocumentDiagnosticReportResult> {
-        let key = document_key(&params.text_document.uri);
+        let key = self.document_key(&params.text_document.uri).await;
 
         // The first pull request proves this client genuinely consumes pull
         // diagnostics. On that transition, clear any push-model
@@ -643,7 +645,7 @@ impl LanguageServer for FallowLspServer {
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        let key = document_key(&params.text_document.uri);
+        let key = self.document_key(&params.text_document.uri).await;
         self.mark_document_saved(&key).await;
         if let Some(path) = document_path(&key) {
             // A save always starts a run. The record lets the watched-file
@@ -679,21 +681,26 @@ impl LanguageServer for FallowLspServer {
         if changes.is_empty() {
             return;
         }
-        self.mark_documents_changed_on_disk(changes.iter().map(|change| document_key(&change.uri)))
+        let alias = self.root_alias.read().await.clone();
+        let keys: Vec<Uri> = changes
+            .iter()
+            .map(|change| document_key_with_alias(&change.uri, alias.as_ref()))
+            .collect();
+        self.mark_documents_changed_on_disk(keys.iter().cloned())
             .await;
         {
             let mut pending = self
                 .pending_type_aware_changes
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            for change in changes {
-                let Some(path) = change.uri.to_file_path() else {
+            for (change, key) in changes.into_iter().zip(keys) {
+                let Some(path) = document_path(&key) else {
                     continue;
                 };
                 if session_input_file(&path) {
                     self.lock_sessions().mark_stale();
                 }
-                record_type_aware_file_change(&mut pending, path.into_owned(), change.typ);
+                record_type_aware_file_change(&mut pending, path, change.typ);
             }
         }
         self.note_workspace_event();
@@ -703,7 +710,7 @@ impl LanguageServer for FallowLspServer {
         let TextDocumentItem {
             uri, version, text, ..
         } = params.text_document;
-        let key = document_key(&uri);
+        let key = self.document_key(&uri).await;
         let document = DocumentState::new(version, text);
         let buffer = document.content_hash;
         self.documents.write().await.insert(key.clone(), document);
@@ -729,7 +736,7 @@ impl LanguageServer for FallowLspServer {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Some(change) = params.content_changes.into_iter().last() {
-            let key = document_key(&params.text_document.uri);
+            let key = self.document_key(&params.text_document.uri).await;
             let document = DocumentState::new(params.text_document.version, change.text);
             let buffer = document.content_hash;
             self.documents.write().await.insert(key.clone(), document);
@@ -747,7 +754,7 @@ impl LanguageServer for FallowLspServer {
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let key = document_key(&params.text_document.uri);
+        let key = self.document_key(&params.text_document.uri).await;
         self.documents.write().await.remove(&key);
         self.forget_unused_spelling(&key).await;
         // For a pull client, `didOpen` and the first pull cleared the push
@@ -769,7 +776,7 @@ impl LanguageServer for FallowLspServer {
         // The client spelling goes into the edits. The key gives the path as
         // the analysis reports it.
         let uri = &params.text_document.uri;
-        let key = document_key(uri);
+        let key = self.document_key(uri).await;
         let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
@@ -818,7 +825,7 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         };
 
-        let key = document_key(&params.text_document.uri);
+        let key = self.document_key(&params.text_document.uri).await;
         let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
@@ -851,7 +858,9 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         };
 
-        let key = document_key(&params.text_document_position_params.text_document.uri);
+        let key = self
+            .document_key(&params.text_document_position_params.text_document.uri)
+            .await;
         let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
@@ -876,6 +885,7 @@ impl FallowLspServer {
         Self {
             client,
             root: Arc::new(RwLock::new(None)),
+            root_alias: Arc::new(RwLock::new(None)),
             pending_root: Arc::new(RwLock::new(None)),
             refused_root: Arc::new(RwLock::new(None)),
             reported_root_problem: Arc::new(std::sync::Mutex::new(None)),
@@ -1161,7 +1171,7 @@ impl FallowLspServer {
             match path_utils::resolve_folder(&spelled) {
                 path_utils::FolderRoot::Absent => return Ok(None),
                 path_utils::FolderRoot::Valid(root) => {
-                    *self.root.write().await = Some(root.clone());
+                    self.set_workspace_root(Some(spelled), root.clone()).await;
                     *self.pending_root.write().await = None;
                     self.clear_root_problem();
                     return Ok(Some(root));
@@ -1171,6 +1181,7 @@ impl FallowLspServer {
                         message: format!("fallow does not analyze this workspace: {message}"),
                         show: true,
                     };
+                    *self.root_alias.write().await = None;
                     *self.root.write().await = None;
                     *self.pending_root.write().await = None;
                     *self.refused_root.write().await = Some(problem.clone());
@@ -1485,6 +1496,7 @@ impl FallowLspServer {
     /// deleted file, and a file that the server cannot read, always count.
     async fn changed_content_events(&self, events: Vec<FileEvent>) -> Vec<FileEvent> {
         let compare = events.len() <= disk_fingerprints::MAX_COMPARED_EVENTS;
+        let alias = self.root_alias.read().await.clone();
         let mut compared = Vec::new();
         {
             let mut store = self
@@ -1493,7 +1505,8 @@ impl FallowLspServer {
                 .unwrap_or_else(|error| error.into_inner());
             if compare {
                 for (index, event) in events.iter().enumerate() {
-                    let Some(path) = event.uri.to_file_path() else {
+                    let key = document_key_with_alias(&event.uri, alias.as_ref());
+                    let Some(path) = document_path(&key) else {
                         continue;
                     };
                     // A created file always counts, and its content is the
@@ -1502,7 +1515,7 @@ impl FallowLspServer {
                         store.forget(&path);
                     }
                     if event.typ != FileChangeType::DELETED {
-                        compared.push((index, path.into_owned()));
+                        compared.push((index, path));
                     }
                 }
             } else {
@@ -1533,17 +1546,21 @@ impl FallowLspServer {
     async fn log_watched_events(&self, changed: &[FileEvent], unchanged: usize) {
         const NAMED_FILES: usize = 3;
         let root = self.root.read().await.clone();
+        let alias = self.root_alias.read().await.clone();
         let names: Vec<String> = changed
             .iter()
             .take(NAMED_FILES)
-            .map(|event| match event.uri.to_file_path() {
-                Some(path) => root
-                    .as_deref()
-                    .and_then(|root| path.strip_prefix(root).ok())
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string(),
-                None => event.uri.as_str().to_string(),
+            .map(|event| {
+                let key = document_key_with_alias(&event.uri, alias.as_ref());
+                match document_path(&key) {
+                    Some(path) => root
+                        .as_deref()
+                        .and_then(|root| path.strip_prefix(root).ok())
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string(),
+                    None => event.uri.as_str().to_string(),
+                }
             })
             .collect();
         let mut parts = Vec::new();
@@ -1968,6 +1985,10 @@ mod document_staleness_tests;
 #[cfg(test)]
 #[path = "tests_require_config.rs"]
 mod require_config_tests;
+
+#[cfg(test)]
+#[path = "tests_symlink_workspace.rs"]
+mod symlink_workspace_tests;
 
 #[cfg(test)]
 mod lifecycle_tests;
