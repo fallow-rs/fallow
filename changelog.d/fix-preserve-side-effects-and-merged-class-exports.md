@@ -1,0 +1,4 @@
+### Fixed
+
+- **`fallow fix` preserves module side effects when removing unread import bindings.** JavaScript value imports whose bindings are all removed now rewrite to bare side-effect imports that keep their original position, quote style, and import attributes. Explicit `import type` and all-inline-`type` declarations still delete cleanly, while ambiguous unread TypeScript value imports are withheld so compiler import elision semantics do not change.
+- **`fallow fix` keeps merged declarations exported while any merged namespace stays in use.** Both the batch fixer and single-document actions now require unused-export evidence for every merged namespace (for example, both an interface and its merged class in either order) before stripping `export`. Independent declarations such as a type alias and a constant of the same name stay separate.

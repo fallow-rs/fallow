@@ -22,10 +22,10 @@
 use std::path::Path;
 
 use oxc_ast::ast::{
-    BinaryExpression, BinaryOperator, Class, ClassElement, ExportDefaultDeclarationKind,
-    Expression, MethodDefinitionKind, Program, PropertyKey, Statement, TSEnumDeclaration,
-    TSEnumMemberName, TSExternalModuleDeclaration, TSGlobalDeclaration, TSModuleReference,
-    TSNamespaceDeclaration, UnaryOperator,
+    BinaryExpression, BinaryOperator, Class, ClassElement, Declaration,
+    ExportDefaultDeclarationKind, Expression, MethodDefinitionKind, Program, PropertyKey,
+    Statement, TSEnumDeclaration, TSEnumMemberName, TSExternalModuleDeclaration,
+    TSGlobalDeclaration, TSModuleReference, TSNamespaceDeclaration, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
@@ -163,6 +163,10 @@ pub struct SourceFacts {
     /// The classes and enums of each kind and name, in source order.
     containers: FxHashMap<ContainerKey, Vec<Container>>,
     exports: FxHashSet<String>,
+    /// Exported names that provide a runtime value or namespace binding.
+    value_exports: FxHashSet<String>,
+    /// Exported names that provide a type-only declaration (interface or type alias).
+    type_exports: FxHashSet<String>,
     unresolved: FxHashSet<String>,
     /// The number of references of each top-level import binding.
     import_uses: FxHashMap<String, usize>,
@@ -357,6 +361,24 @@ impl SourceFacts {
         edits: &[SpanEdit],
         removable: impl Fn(&str) -> bool,
     ) -> Result<Option<SpanEdit>, PostEditViolation> {
+        self.check_edits_keeping_module_for_namespaces(path, source, edits, &removable, &removable)
+    }
+
+    /// Check the edits against the original source facts, distinguishing value
+    /// exports from type-only exports so a merged value declaration cannot be
+    /// unexported under type-only evidence.
+    ///
+    /// # Errors
+    ///
+    /// The first violation that the check finds.
+    pub(crate) fn check_edits_keeping_module_for_namespaces(
+        &self,
+        path: &Path,
+        source: &str,
+        edits: &[SpanEdit],
+        removable_value: impl Fn(&str) -> bool,
+        removable_type: impl Fn(&str) -> bool,
+    ) -> Result<Option<SpanEdit>, PostEditViolation> {
         let after = apply(source, edits).ok_or(PostEditViolation::DoesNotParse)?;
         let deleted: Vec<(u32, u32)> = edits
             .iter()
@@ -364,9 +386,29 @@ impl SourceFacts {
             .map(|edit| (edit.start, edit.end))
             .collect();
         let facts = self.check(path, &after, &deleted)?;
+        let mut removed_values: Vec<&String> = self
+            .value_exports
+            .difference(&facts.value_exports)
+            .collect();
+        removed_values.sort();
+        if let Some(name) = removed_values
+            .into_iter()
+            .find(|name| !removable_value(name))
+        {
+            return Err(PostEditViolation::ExportInUse { name: name.clone() });
+        }
+        let mut removed_types: Vec<&String> =
+            self.type_exports.difference(&facts.type_exports).collect();
+        removed_types.sort();
+        if let Some(name) = removed_types.into_iter().find(|name| !removable_type(name)) {
+            return Err(PostEditViolation::ExportInUse { name: name.clone() });
+        }
         let mut removed: Vec<&String> = self.exports.difference(&facts.exports).collect();
         removed.sort();
-        if let Some(name) = removed.into_iter().find(|name| !removable(name)) {
+        if let Some(name) = removed
+            .into_iter()
+            .find(|name| !removable_value(name) && !removable_type(name))
+        {
             return Err(PostEditViolation::ExportInUse { name: name.clone() });
         }
         if !self.is_module || facts.is_module {
@@ -563,6 +605,22 @@ fn statement_is_module_syntax(statement: &Statement<'_>) -> bool {
     }
 }
 
+fn declaration_is_type_only(declaration: &Declaration<'_>) -> bool {
+    matches!(
+        declaration,
+        Declaration::TSInterfaceDeclaration(_) | Declaration::TSTypeAliasDeclaration(_)
+    )
+}
+
+fn record_export_name(facts: &mut SourceFacts, name: String, is_type_only: bool) {
+    if is_type_only {
+        facts.type_exports.insert(name.clone());
+    } else {
+        facts.value_exports.insert(name.clone());
+    }
+    facts.exports.insert(name);
+}
+
 /// Record the exports and the merge kinds of one top-level statement.
 fn record_statement(statement: &Statement<'_>, is_declaration_file: bool, facts: &mut SourceFacts) {
     match statement {
@@ -573,18 +631,26 @@ fn record_statement(statement: &Statement<'_>, is_declaration_file: bool, facts:
                         add_merge(&mut facts.exported_declarations, name, kind);
                     }
                 }
-                facts.exports.extend(names);
+                let is_type_only = declaration_is_type_only(&export.declaration);
+                for name in names {
+                    record_export_name(facts, name, is_type_only);
+                }
             }
         }
         Statement::ExportDefaultDeclaration(export) => {
-            facts.exports.insert("default".to_owned());
+            let is_type_only = matches!(
+                export.declaration,
+                ExportDefaultDeclarationKind::TSInterfaceDeclaration(_)
+            );
+            record_export_name(facts, "default".to_owned(), is_type_only);
             if let Some((name, kind)) = named_default(&export.declaration) {
                 add_merge(&mut facts.exported_declarations, name, kind);
             }
         }
         Statement::ExportNamedDeclaration(export) => {
             for specifier in &export.specifiers {
-                facts.exports.insert(specifier.exported.name().to_string());
+                let is_type_only = export.export_kind.is_type() || specifier.export_kind.is_type();
+                record_export_name(facts, specifier.exported.name().to_string(), is_type_only);
                 facts
                     .listed_locals
                     .insert(specifier.local.name().to_string());
@@ -592,12 +658,17 @@ fn record_statement(statement: &Statement<'_>, is_declaration_file: bool, facts:
         }
         Statement::ExportFromDeclaration(export) => {
             for specifier in &export.specifiers {
-                facts.exports.insert(specifier.exported.name().to_string());
+                let is_type_only = export.export_kind.is_type() || specifier.export_kind.is_type();
+                record_export_name(facts, specifier.exported.name().to_string(), is_type_only);
             }
         }
         Statement::ExportAllDeclaration(export) => {
             if let Some(exported) = &export.exported {
-                facts.exports.insert(exported.name().to_string());
+                record_export_name(
+                    facts,
+                    exported.name().to_string(),
+                    export.export_kind.is_type(),
+                );
             }
         }
         other => {
@@ -952,3 +1023,72 @@ fn to_int32(value: f64) -> i32 {
 #[cfg(test)]
 #[path = "post_edit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod namespace_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unexporting_merged_class_under_type_only_evidence() {
+        let source = "export interface Thing { a: number }\nexport class Thing { b = 1; }\n";
+        let path = Path::new("lib.ts");
+        let facts = SourceFacts::collect(path, source).expect("parses");
+        let edits = [
+            SpanEdit {
+                start: 0,
+                end: 7,
+                replacement: String::new(),
+            },
+            SpanEdit {
+                start: 37,
+                end: 44,
+                replacement: String::new(),
+            },
+        ];
+        assert_eq!(
+            facts.check_edits_keeping_module_for_namespaces(
+                path,
+                source,
+                &edits,
+                |_| false,
+                |name| name == "Thing",
+            ),
+            Err(PostEditViolation::ExportInUse {
+                name: "Thing".to_owned(),
+            })
+        );
+        assert!(
+            facts
+                .check_edits_keeping_module_for_namespaces(
+                    path,
+                    source,
+                    &edits,
+                    |name| name == "Thing",
+                    |name| name == "Thing",
+                )
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn allows_unexporting_independent_type_while_value_stays_exported() {
+        let source = "export type Thing = number;\nexport const Thing = 1;\n";
+        let path = Path::new("lib.ts");
+        let facts = SourceFacts::collect(path, source).expect("parses");
+        let edits = [SpanEdit {
+            start: 0,
+            end: 7,
+            replacement: String::new(),
+        }];
+        assert_eq!(
+            facts.check_edits_keeping_module_for_namespaces(
+                path,
+                source,
+                &edits,
+                |_| false,
+                |name| name == "Thing",
+            ),
+            Ok(None)
+        );
+    }
+}

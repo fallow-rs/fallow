@@ -6,7 +6,7 @@ use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat, TestI
 use fallow_types::results::{AnalysisResults, UnusedExport};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::source_edits::SpanEdit;
+use crate::source_edits::{MergeKind, SpanEdit};
 
 /// A test import protects one name. A caveat also protects other names in a batch.
 struct ExportEvidence<'a> {
@@ -214,11 +214,41 @@ pub(super) fn document_edits(
         if shared_declaration_in_use(statement, removable) {
             continue;
         }
+        let in_group_lines = |line: u32| {
+            let line_idx = line.saturating_sub(1) as usize;
+            same_name_statements(&index, statement).any(|member| {
+                let (m_first, m_last) = index.line_range(member.start, member.end);
+                (m_first..=m_last).contains(&line_idx)
+            })
+        };
+        let removable_value = |name: &str| {
+            unused.iter().any(|(finding, finding_kind)| {
+                matches!(finding_kind, ExportKind::Value)
+                    && finding.export_name == name
+                    && in_group_lines(finding.line)
+            })
+        };
+        let removable_type = |name: &str| {
+            unused.iter().any(|(finding, finding_kind)| {
+                matches!(finding_kind, ExportKind::Type)
+                    && finding.export_name == name
+                    && in_group_lines(finding.line)
+            })
+        };
+        if merged_declaration_in_use(&index, statement, removable_value, removable_type) {
+            continue;
+        }
         let group: Vec<_> = keyword_edits(&index, statement).collect();
         if group.is_empty() {
             continue;
         }
-        let Ok(marker) = facts.check_edits_keeping_module(path, source, &group, removable) else {
+        let Ok(marker) = facts.check_edits_keeping_module_for_namespaces(
+            path,
+            source,
+            &group,
+            removable_value,
+            removable_type,
+        ) else {
             continue;
         };
         if let Some(indices) = add_action(
@@ -276,6 +306,31 @@ pub(crate) fn resolve_export_statement<'a>(
 /// A batch must keep the keyword if it also exports a name outside the plan.
 fn shared_declaration_in_use(statement: &ExportStatement, planned: impl Fn(&str) -> bool) -> bool {
     statement.names.len() > 1 && statement.names.iter().any(|name| !planned(name))
+}
+
+/// True when `statement` merges with another declaration of the same name
+/// whose export namespace is not planned for removal. Independent declarations
+/// that do not merge (such as `export type Foo` and `export const Foo`) return
+/// false.
+fn merged_declaration_in_use(
+    index: &SourceEditIndex,
+    statement: &ExportStatement,
+    planned_value: impl Fn(&str) -> bool,
+    planned_type: impl Fn(&str) -> bool,
+) -> bool {
+    let [name] = statement.names.as_slice() else {
+        return false;
+    };
+    let mut group = same_name_statements(index, statement);
+    if group.next().is_none() || group.next().is_none() {
+        return false;
+    }
+    same_name_statements(index, statement).any(|member| match member.merge {
+        Some(MergeKind::Interface) => !planned_type(name),
+        Some(MergeKind::Class | MergeKind::Function | MergeKind::Enum) => !planned_value(name),
+        Some(MergeKind::Namespace) => !planned_value(name) && !planned_type(name),
+        None => false,
+    })
 }
 
 /// The byte edits for one keyword and its merged declarations.
@@ -491,6 +546,8 @@ struct FileExportPlan<'a> {
     /// parse.
     index: Option<SourceEditIndex>,
     fixes: Vec<ExportFix>,
+    /// `(0-based line, export_name)` entries whose finding came from `unused_types`.
+    type_only_fixes: FxHashSet<(usize, String)>,
     /// Removals withheld, with the reason of each.
     withheld: Vec<(ExportFix, SkipReason)>,
 }
@@ -641,6 +698,16 @@ fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_, '_>) -> Vec<FileExpo
         let mut lists = ExportListIndex::default();
         let index = SourceEditIndex::parse(path, &content);
         let mut fixes = collect_export_line_fixes(&lines, file_exports, &mut lists, index.as_ref());
+        let type_only_fixes: FxHashSet<(usize, String)> = file_exports
+            .iter()
+            .filter(|export| export.is_type_only)
+            .map(|export| {
+                (
+                    export.line.saturating_sub(1) as usize,
+                    export.export_name.clone(),
+                )
+            })
+            .collect();
         rewrite_list_statements(&lists, &mut fixes);
         drop(lines);
         if fixes.is_empty() {
@@ -654,6 +721,7 @@ fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_, '_>) -> Vec<FileExpo
             lists,
             index,
             fixes,
+            type_only_fixes,
             withheld: Vec::new(),
         });
     }
@@ -732,6 +800,21 @@ fn withhold_partial_shared_declarations(file_plan: &mut FileExportPlan<'_>) -> b
     };
     let fixes = std::mem::take(&mut file_plan.fixes);
     let planned: FxHashSet<&str> = fixes.iter().map(|fix| fix.export_name.as_str()).collect();
+    let is_type_only = |fix: &ExportFix| {
+        file_plan
+            .type_only_fixes
+            .contains(&(fix.line_idx, fix.export_name.clone()))
+    };
+    let planned_values: FxHashSet<&str> = fixes
+        .iter()
+        .filter(|fix| !is_type_only(fix))
+        .map(|fix| fix.export_name.as_str())
+        .collect();
+    let planned_types: FxHashSet<&str> = fixes
+        .iter()
+        .filter(|fix| is_type_only(fix))
+        .map(|fix| fix.export_name.as_str())
+        .collect();
     let partial: FxHashSet<u32> = fixes
         .iter()
         .filter_map(|fix| match fix.edit {
@@ -741,10 +824,18 @@ fn withhold_partial_shared_declarations(file_plan: &mut FileExportPlan<'_>) -> b
         .filter(|start| {
             index.statement_at(*start).is_some_and(|statement| {
                 shared_declaration_in_use(statement, |name| planned.contains(name))
+                    || merged_declaration_in_use(
+                        index,
+                        statement,
+                        |name| planned_values.contains(name),
+                        |name| planned_types.contains(name),
+                    )
             })
         })
         .collect();
     drop(planned);
+    drop(planned_values);
+    drop(planned_types);
     let (withheld, kept): (Vec<ExportFix>, Vec<ExportFix>) = fixes.into_iter().partition(
         |fix| matches!(fix.edit, ExportEdit::Keyword { start, .. } if partial.contains(&start)),
     );
@@ -1075,3 +1166,91 @@ mod syntax_tests;
 #[cfg(test)]
 #[path = "exports_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod merged_export_tests {
+    use super::*;
+    use crate::fix_plan::{FixSelection, PlanRequest};
+    use fallow_types::output_dead_code::UnusedTypeFinding;
+    use fallow_types::results::UnusedExport;
+
+    fn make_unused_type(path: &Path, name: &str, line: u32, col: u32) -> UnusedTypeFinding {
+        UnusedTypeFinding::with_actions(UnusedExport {
+            path: path.to_path_buf(),
+            export_name: name.to_owned(),
+            is_type_only: true,
+            line,
+            col,
+            span_start: 0,
+            is_re_export: false,
+            deprecated: false,
+            deprecated_reason: None,
+        })
+    }
+
+    fn no_read(_: &Path) -> std::io::Result<Vec<u8>> {
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+
+    #[test]
+    fn document_edits_withholds_merged_interface_when_class_is_live() {
+        let path = Path::new("src/lib.ts");
+        let source = "export interface Thing { a: number }\nexport class Thing { b = 1; }\n";
+        let mut results = AnalysisResults::default();
+        results
+            .unused_types
+            .push(make_unused_type(path, "Thing", 1, 17));
+        let request = PlanRequest::document(
+            Path::new("."),
+            &results,
+            &no_read,
+            FixSelection::ExportKeywords,
+        );
+        let mut fixes = Vec::new();
+        let edits = document_edits(&request, path, source, 0..2, &mut fixes);
+        assert!(edits.is_empty(), "expected no edits, got {edits:?}");
+        assert!(fixes.is_empty(), "expected no fixes");
+    }
+
+    #[test]
+    fn document_edits_withholds_merged_interface_after_live_class() {
+        let path = Path::new("src/lib.ts");
+        let source = "export class Thing { b = 1; }\nexport interface Thing { a: number }\n";
+        let mut results = AnalysisResults::default();
+        results
+            .unused_types
+            .push(make_unused_type(path, "Thing", 2, 17));
+        let request = PlanRequest::document(
+            Path::new("."),
+            &results,
+            &no_read,
+            FixSelection::ExportKeywords,
+        );
+        let mut fixes = Vec::new();
+        let edits = document_edits(&request, path, source, 0..2, &mut fixes);
+        assert!(edits.is_empty(), "expected no edits, got {edits:?}");
+        assert!(fixes.is_empty(), "expected no fixes");
+    }
+
+    #[test]
+    fn document_edits_allows_unexporting_independent_type_with_live_const() {
+        let path = Path::new("src/lib.ts");
+        let source = "export type Thing = number;\nexport const Thing = 1;\n";
+        let mut results = AnalysisResults::default();
+        results
+            .unused_types
+            .push(make_unused_type(path, "Thing", 1, 12));
+        let request = PlanRequest::document(
+            Path::new("."),
+            &results,
+            &no_read,
+            FixSelection::ExportKeywords,
+        );
+        let mut fixes = Vec::new();
+        let edits = document_edits(&request, path, source, 0..2, &mut fixes);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].start, 0);
+        assert_eq!(edits[0].end, 7);
+        assert_eq!(fixes.len(), 1);
+    }
+}

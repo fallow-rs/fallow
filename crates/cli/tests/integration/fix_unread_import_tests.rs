@@ -79,7 +79,7 @@ fn fix_removes_the_unread_import_binding_of_a_removed_export() {
 }
 
 #[test]
-fn fix_removes_an_import_declaration_without_a_read_binding() {
+fn fix_removes_an_explicit_type_import_declaration_without_a_read_binding() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write_project(
@@ -87,10 +87,13 @@ fn fix_removes_an_import_declaration_without_a_read_binding() {
         &[
             (
                 "src/index.ts",
-                "import { B } from './b';\nimport { A } from './lib';\n\nconsole.log(B);\n",
+                "import { B } from './b';\nimport type { A } from './lib';\nimport { type D } from './lib';\n\nconsole.log(B);\n",
             ),
             ("src/b.ts", "export const B = 2;\n"),
-            ("src/lib.ts", "export const A = 1;\nexport const C = 3;\n"),
+            (
+                "src/lib.ts",
+                "export type A = number;\nexport type D = string;\nexport const C = 3;\n",
+            ),
             (
                 "src/c.ts",
                 "import { C } from './lib';\n\nconsole.log(C);\n",
@@ -106,11 +109,157 @@ fn fix_removes_an_import_declaration_without_a_read_binding() {
     apply(root);
     assert_eq!(
         read(root, "src/lib.ts"),
-        "const A = 1;\nexport const C = 3;\n"
+        "type A = number;\ntype D = string;\nexport const C = 3;\n"
     );
     assert_eq!(
         read(root, "src/index.ts"),
         "import { B } from './b';\n\nconsole.log(B);\n"
+    );
+}
+
+#[test]
+fn fix_withholds_an_unread_typescript_value_import_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let index = "import { B } from './b';\nimport { A } from './lib';\n\nconsole.log(B);\n";
+    write_project(
+        root,
+        &[
+            ("src/index.ts", index),
+            ("src/b.ts", "export const B = 2;\n"),
+            ("src/lib.ts", "export const A = 1;\nexport const C = 3;\n"),
+            (
+                "src/c.ts",
+                "import { C } from './lib';\n\nconsole.log(C);\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "unread-import", "version": "1.0.0", "type": "module", "exports": { ".": "./src/index.ts", "./c": "./src/c.ts" } }"#,
+    )
+    .unwrap();
+
+    let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let envelope = parse_json(&output);
+    let entry = envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["type"] == "remove_export" && fix["name"] == "A")
+        .expect("an entry for A");
+    assert_eq!(entry["skipped"], true, "{entry}");
+    assert_eq!(entry["skip_reason"], "kept_import", "{entry}");
+
+    apply(root);
+    assert_eq!(read(root, "src/index.ts"), index);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "export const A = 1;\nexport const C = 3;\n"
+    );
+}
+
+#[test]
+fn fix_withholds_mixed_typescript_import_when_only_type_binding_would_remain() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let index = "import { type Used, ghost } from './lib';\nconst x: Used = 1;\nconsole.log(x);\n";
+    write_project(
+        root,
+        &[
+            ("src/index.ts", index),
+            (
+                "src/lib.ts",
+                "export type Used = number;\nexport const ghost = 1;\n",
+            ),
+        ],
+    );
+
+    apply(root);
+    assert_eq!(read(root, "src/index.ts"), index);
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "export type Used = number;\nexport const ghost = 1;\n"
+    );
+}
+
+#[test]
+fn fix_preserves_side_effects_for_javascript_value_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.js",
+                "import { ghost } from './lib.js';\nconsole.log('INDEX');\n",
+            ),
+            (
+                "src/lib.js",
+                "console.log('LIB SIDE EFFECT');\nexport const ghost = 1;\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "unread-import-js", "version": "1.0.0", "type": "module", "main": "src/index.js" }"#,
+    )
+    .unwrap();
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/index.js"),
+        "import './lib.js';\nconsole.log('INDEX');\n"
+    );
+    assert_eq!(
+        read(root, "src/lib.js"),
+        "console.log('LIB SIDE EFFECT');\nconst ghost = 1;\nexport {};\n"
+    );
+
+    let output = std::process::Command::new("node")
+        .arg("src/index.js")
+        .current_dir(root)
+        .output()
+        .expect("node executes src/index.js");
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "LIB SIDE EFFECT\nINDEX\n"
+    );
+}
+
+#[test]
+fn fix_preserves_import_attributes_for_javascript_value_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.js",
+                "import { ghost } from './lib.js' with { type: 'javascript' };\nconsole.log('INDEX');\n",
+            ),
+            (
+                "src/lib.js",
+                "console.log('ATTR EFFECT');\nexport const ghost = 1;\n",
+            ),
+        ],
+    );
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "unread-import-attr", "version": "1.0.0", "type": "module", "main": "src/index.js" }"#,
+    )
+    .unwrap();
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/index.js"),
+        "import './lib.js' with { type: 'javascript' };\nconsole.log('INDEX');\n"
     );
 }
 
