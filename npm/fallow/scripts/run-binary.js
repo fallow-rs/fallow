@@ -26,13 +26,93 @@ function detectLibcFamily() {
   }
 }
 
+// Root long options that consume the next argument when written without `=`.
+const ROOT_VALUE_OPTIONS = new Set([
+  "--root",
+  "--config",
+  "--format",
+  "--changed-since",
+  "--base",
+  "--diff-file",
+  "--max-file-size",
+  "--baseline",
+  "--baseline-mode",
+  "--parent-run",
+  "--save-baseline",
+  "--workspace",
+  "--changed-workspaces",
+  "--group-by",
+  "--group",
+  "--sarif-file",
+  "--json-file",
+  "--output-file",
+  "--report-path-prefix",
+  "--annotations-path-prefix",
+  "--baseline-base",
+  "--tolerance",
+  "--regression-baseline",
+  "--only-analyses",
+  "--skip-analyses",
+  "--type-aware-project",
+  "--type-aware-require",
+  "--threads",
+]);
+
+// Root short options that consume a value (either attached or as the next argument).
+const ROOT_SHORT_VALUE_OPTIONS = new Set(["r", "c", "f", "w", "o"]);
+
+// Root long options that accept an optional non-flag value.
+const ROOT_OPTIONAL_VALUE_OPTIONS = new Set(["--save-regression-baseline"]);
+
 function isVersionQuery(argv) {
-  // The root command answers all three version flags (--version, -V, and the
-  // TS/JS-toolchain-style -v), so the verified-status line must be appended for
-  // every one of them, not just --version / -V.
+  // The root command answers --version, -V, and -v, including after leading
+  // root flags or options such as --quiet or --root <dir>. Stop at `--`, help,
+  // or a subcommand or positional argument.
   const tail = argv.slice(2);
-  if (tail.length === 0) return false;
-  return tail[0] === "--version" || tail[0] === "-V" || tail[0] === "-v";
+  for (let i = 0; i < tail.length; i += 1) {
+    const arg = tail[i];
+    if (arg === "--version" || arg === "-V" || arg === "-v") {
+      return true;
+    }
+    if (arg === "--" || arg === "-h" || arg === "--help") {
+      return false;
+    }
+    if (!arg.startsWith("-") || arg === "-") {
+      return false;
+    }
+    if (arg.startsWith("--")) {
+      if (arg.includes("=")) {
+        continue;
+      }
+      if (ROOT_VALUE_OPTIONS.has(arg)) {
+        i += 1;
+        continue;
+      }
+      if (ROOT_OPTIONAL_VALUE_OPTIONS.has(arg)) {
+        if (i + 1 < tail.length && !tail[i + 1].startsWith("-")) {
+          i += 1;
+        }
+        continue;
+      }
+      continue;
+    }
+    for (let j = 1; j < arg.length; j += 1) {
+      const ch = arg[j];
+      if (ch === "v" || ch === "V") {
+        return true;
+      }
+      if (ch === "h") {
+        return false;
+      }
+      if (ROOT_SHORT_VALUE_OPTIONS.has(ch)) {
+        if (j === arg.length - 1) {
+          i += 1;
+        }
+        break;
+      }
+    }
+  }
+  return false;
 }
 
 // Signing status of the resolved CLI version, appended to the `verified:` line.

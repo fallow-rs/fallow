@@ -185,7 +185,7 @@ test("guardBrokenStdout rethrows non-EPIPE stdout errors (exit 1)", () => {
   assert.doesNotMatch(res.stderr, /is not a function/, "guard must be present, not absent");
 });
 
-test("isVersionQuery recognizes --version, -V, and -v as the first argument", () => {
+test("isVersionQuery recognizes --version, -V, and -v as the first argument or after root options", () => {
   const { isVersionQuery } = require(RUN_BINARY);
   assert.equal(isVersionQuery(["node", "fallow", "--version"]), true);
   assert.equal(isVersionQuery(["node", "fallow", "-V"]), true);
@@ -194,13 +194,61 @@ test("isVersionQuery recognizes --version, -V, and -v as the first argument", ()
     true,
     "-v must append the verified line too",
   );
+  assert.equal(isVersionQuery(["node", "fallow", "--quiet", "--version"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--quiet", "-v"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "-q", "-V"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "-qv"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--root", "/tmp/project", "--version"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--root=/tmp/project", "-V"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "-r", "/tmp/project", "-v"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--root", "/tmp/project", "--quiet", "-v"]), true);
   assert.equal(isVersionQuery(["node", "fallow"]), false);
   assert.equal(isVersionQuery(["node", "fallow", "dead-code"]), false);
   assert.equal(
     isVersionQuery(["node", "fallow", "dead-code", "-v"]),
     false,
-    "-v only counts as the first arg",
+    "-v after a subcommand is not a root version query",
   );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--root", "/tmp/project", "dead-code", "-v"]),
+    false,
+    "stops at subcommand after root options",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--root", "--version"]),
+    false,
+    "--version consumed as --root value is not a version query",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--", "--version"]),
+    false,
+    "stops at --",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--help", "--version"]),
+    false,
+    "help precedes version",
+  );
+});
+
+test("launcher prints verified status line when root flags precede version flag", (t) => {
+  const { env } = installFakeBinary(t, 'process.stdout.write("fallow 3.5.0\\n");\n');
+  for (const args of [
+    ["--quiet", "--version"],
+    ["--root", "/tmp/project", "-v"],
+    ["-q", "-V"],
+  ]) {
+    const result = spawnSync(process.execPath, [path.join(BIN_DIR, "fallow"), ...args], {
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stdout,
+      /verified: skipped \(FALLOW_SKIP_BINARY_VERIFY is set\)/,
+      `expected verified status line for args ${JSON.stringify(args)}, got:\n${result.stdout}`,
+    );
+  }
 });
 
 test("describeVerified annotates the resolved version's signing status", () => {

@@ -176,6 +176,8 @@ fn filter_health(value: &mut Value, scope: &ChangeScope) {
         "threshold_findings",
         "styling_findings",
         "prop_drilling_chains",
+        "refactoring_targets",
+        "targets",
     ] {
         if let Some(rows) = value.get_mut(key).and_then(Value::as_array_mut) {
             rows.retain(|row| {
@@ -260,6 +262,180 @@ mod tests {
         assert_eq!(
             health["summary"]["baseline_staleness"]["remaining_findings"],
             json!(0)
+        );
+    }
+
+    #[test]
+    fn filter_health_scopes_refactoring_targets_to_changed_files() {
+        let mut health = json!({
+            "findings": [
+                { "path": "src/changed.ts", "line": 1, "col": 0, "name": "a", "exceeded": "cyclomatic" },
+                { "path": "src/unchanged.ts", "line": 1, "col": 0, "name": "b", "exceeded": "cyclomatic" }
+            ],
+            "refactoring_targets": [
+                { "path": "src/changed.ts", "priority": 80.0, "effort": "low", "confidence": "high", "recommendation": "Split file" },
+                { "path": "src/unchanged.ts", "priority": 90.0, "effort": "high", "confidence": "high", "recommendation": "Leave out" }
+            ],
+            "targets": [
+                { "path": "src/changed.ts", "priority": 80.0, "effort": "low", "confidence": "high", "recommendation": "Split file" },
+                { "path": "src/unchanged.ts", "priority": 90.0, "effort": "high", "confidence": "high", "recommendation": "Leave out" }
+            ],
+            "summary": {
+                "functions_above_threshold": 2
+            }
+        });
+        let changed: FxHashSet<PathBuf> =
+            std::iter::once(PathBuf::from("src/changed.ts")).collect();
+        filter_health(&mut health, &ChangeScope::changed_files(&changed));
+
+        assert_eq!(health["findings"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            health["refactoring_targets"].as_array().map(|rows| rows
+                .iter()
+                .filter_map(|row| row["path"].as_str())
+                .collect::<Vec<_>>()),
+            Some(vec!["src/changed.ts"])
+        );
+        assert_eq!(
+            health["targets"].as_array().map(|rows| rows
+                .iter()
+                .filter_map(|row| row["path"].as_str())
+                .collect::<Vec<_>>()),
+            Some(vec!["src/changed.ts"])
+        );
+    }
+
+    fn sample_saved_combined_report() -> Value {
+        json!({
+            "protocol_version": fallow_output::wire::REPORT_PROTOCOL_VERSION,
+            "schema_version": 1,
+            "kind": "combined",
+            "exit_code": 1,
+            "type_aware": { "enabled": false, "version": null },
+            "summary": {
+                "by_rule": { "code-duplication": 2, "high-cyclomatic-complexity": 1 },
+                "total_findings": 3
+            },
+            "_meta": {},
+            "duplication": {
+                "schema_version": 1,
+                "findings": [
+                    {
+                        "rule": "code-duplication",
+                        "finding_id": "f1:code-duplication:0000000000000001",
+                        "severity": "warn",
+                        "location": { "path": "src/changed.ts", "line": 1, "col": 0 },
+                        "actions": [],
+                        "details": {
+                            "instances": [
+                                { "file": "src/changed.ts", "start_line": 1, "end_line": 10, "start_col": 0, "end_col": 1, "fragment": "a" },
+                                { "file": "src/partner.ts", "start_line": 1, "end_line": 10, "start_col": 0, "end_col": 1, "fragment": "a" }
+                            ],
+                            "token_count": 50,
+                            "line_count": 10
+                        }
+                    },
+                    {
+                        "rule": "code-duplication",
+                        "finding_id": "f1:code-duplication:0000000000000002",
+                        "severity": "warn",
+                        "location": { "path": "src/unchanged1.ts", "line": 1, "col": 0 },
+                        "actions": [],
+                        "details": {
+                            "instances": [
+                                { "file": "src/unchanged1.ts", "start_line": 1, "end_line": 10, "start_col": 0, "end_col": 1, "fragment": "b" },
+                                { "file": "src/unchanged2.ts", "start_line": 1, "end_line": 10, "start_col": 0, "end_col": 1, "fragment": "b" }
+                            ],
+                            "token_count": 50,
+                            "line_count": 10
+                        }
+                    }
+                ],
+                "clone_families": [],
+                "mirrored_directories": [],
+                "summary": { "by_rule": { "code-duplication": 2 }, "total_findings": 2 },
+                "stats": {
+                    "total_files": 4,
+                    "files_with_clones": 4,
+                    "total_lines": 40,
+                    "duplicated_lines": 40,
+                    "total_tokens": 200,
+                    "duplicated_tokens": 200,
+                    "clone_groups": 2,
+                    "clone_instances": 4,
+                    "clone_families": 0,
+                    "duplication_percentage": 100.0
+                }
+            },
+            "health": {
+                "schema_version": 1,
+                "findings": [
+                    {
+                        "rule": "high-cyclomatic-complexity",
+                        "finding_id": "f1:high-cyclomatic-complexity:0000000000000003",
+                        "severity": "high",
+                        "location": { "path": "src/unchanged1.ts", "line": 1, "col": 0 },
+                        "actions": [],
+                        "details": { "path": "src/unchanged1.ts", "line": 1, "col": 0, "name": "heavy", "exceeded": "cyclomatic" }
+                    }
+                ],
+                "refactoring_targets": [
+                    { "path": "src/unchanged1.ts", "priority": 90.0, "effort": "high", "confidence": "high", "recommendation": "Unchanged target" },
+                    { "path": "src/changed.ts", "priority": 70.0, "effort": "low", "confidence": "high", "recommendation": "Changed target" }
+                ],
+                "targets": [
+                    { "path": "src/unchanged1.ts", "priority": 90.0, "effort": "high", "confidence": "high", "recommendation": "Unchanged target" },
+                    { "path": "src/changed.ts", "priority": 70.0, "effort": "low", "confidence": "high", "recommendation": "Changed target" }
+                ],
+                "summary": {
+                    "functions_above_threshold": 1,
+                    "by_rule": { "high-cyclomatic-complexity": 1 },
+                    "total_findings": 1
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn scope_saved_combined_report_filters_targets_and_preserves_verdict_and_clone_groups() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let changed_file = dir.path().join("changed.json");
+        std::fs::write(&changed_file, r#"["src/changed.ts"]"#).expect("write changed list");
+
+        let scoped = scope(sample_saved_combined_report(), &changed_file, dir.path())
+            .expect("scope succeeds");
+        assert_eq!(scoped["exit_code"], json!(1));
+        assert_eq!(
+            scoped["duplication"]["findings"].as_array().map(Vec::len),
+            Some(1),
+            "qualifying clone group stays"
+        );
+        assert_eq!(
+            scoped["duplication"]["findings"][0]["details"]["instances"]
+                .as_array()
+                .map(Vec::len),
+            Some(2),
+            "qualifying clone group keeps all its instances"
+        );
+        assert_eq!(
+            scoped["health"]["findings"].as_array().map(Vec::len),
+            Some(0)
+        );
+        assert_eq!(
+            scoped["health"]["refactoring_targets"]
+                .as_array()
+                .map(|rows| rows
+                    .iter()
+                    .filter_map(|row| row["path"].as_str())
+                    .collect::<Vec<_>>()),
+            Some(vec!["src/changed.ts"])
+        );
+        assert_eq!(
+            scoped["health"]["targets"].as_array().map(|rows| rows
+                .iter()
+                .filter_map(|row| row["path"].as_str())
+                .collect::<Vec<_>>()),
+            Some(vec!["src/changed.ts"])
         );
     }
 }
