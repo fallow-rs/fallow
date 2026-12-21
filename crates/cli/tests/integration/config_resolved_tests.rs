@@ -489,3 +489,195 @@ fn resolved_view_shows_the_winning_project_list_relative_to_the_root() {
         })
     );
 }
+
+#[test]
+fn resolved_view_reports_default_production_when_config_omits_it() {
+    let default_source = serde_json::json!({ "kind": "default", "rule": "production-off" });
+
+    for (filename, content) in [
+        (".fallowrc.json", r#"{"rules":{"unused-export":"warn"}}"#),
+        ("fallow.toml", "entry = [\"src/index.ts\"]\n"),
+    ] {
+        let tmp = project(&[(filename, content)]);
+        let output = config(&tmp, &["--resolved"], &[]);
+        assert_eq!(
+            output.code, 0,
+            "{filename}\nstdout: {}\nstderr: {}",
+            output.stdout, output.stderr
+        );
+        let view = parse_json(&output);
+        for analysis in ["dead_code", "duplication", "health"] {
+            assert_eq!(
+                view["analyses"][analysis]["production"]["value"], false,
+                "{filename} {analysis}\n{view:#}"
+            );
+            assert_eq!(
+                view["analyses"][analysis]["production"]["source"], default_source,
+                "{filename} {analysis}\n{view:#}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resolved_view_cites_config_for_explicit_production_false_and_partial_object() {
+    let default_source = serde_json::json!({ "kind": "default", "rule": "production-off" });
+
+    let explicit_false = project(&[(".fallowrc.json", r#"{"production":false}"#)]);
+    let output = config(&explicit_false, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    let global_source = serde_json::json!({
+        "kind": "config-file",
+        "file": ".fallowrc.json",
+        "key": "production",
+    });
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], false);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], global_source,
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let partial = project(&[(".fallowrc.json", r#"{"production":{"health":true}}"#)]);
+    let output = config(&partial, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    assert_eq!(view["analyses"]["health"]["production"]["value"], true);
+    assert_eq!(
+        view["analyses"]["health"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": ".fallowrc.json",
+            "key": "production.health",
+        })
+    );
+    for analysis in ["dead_code", "duplication"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], false);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], default_source,
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let explicit_per_analysis_false =
+        project(&[(".fallowrc.json", r#"{"production":{"deadCode":false}}"#)]);
+    let output = config(&explicit_per_analysis_false, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    assert_eq!(view["analyses"]["dead_code"]["production"]["value"], false);
+    assert_eq!(
+        view["analyses"]["dead_code"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": ".fallowrc.json",
+            "key": "production.deadCode",
+        })
+    );
+    for analysis in ["duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], false);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], default_source,
+            "{analysis}\n{view:#}"
+        );
+    }
+}
+
+#[test]
+fn resolved_view_attributes_production_to_supplying_file_in_extends_chain() {
+    let default_source = serde_json::json!({ "kind": "default", "rule": "production-off" });
+
+    let inherited_global = project(&[
+        ("base.json", r#"{"production":true}"#),
+        (".fallowrc.json", r#"{"extends":"./base.json"}"#),
+    ]);
+    let output = config(&inherited_global, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    let base_global = serde_json::json!({
+        "kind": "config-file",
+        "file": "base.json",
+        "key": "production",
+    });
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], true);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], base_global,
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let split_extends = project(&[
+        ("base.json", r#"{"production":{"deadCode":true}}"#),
+        (
+            ".fallowrc.json",
+            r#"{"extends":"./base.json","production":{"health":true}}"#,
+        ),
+    ]);
+    let output = config(&split_extends, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    assert_eq!(view["analyses"]["dead_code"]["production"]["value"], true);
+    assert_eq!(
+        view["analyses"]["dead_code"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": "base.json",
+            "key": "production.deadCode",
+        })
+    );
+    assert_eq!(view["analyses"]["health"]["production"]["value"], true);
+    assert_eq!(
+        view["analyses"]["health"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": ".fallowrc.json",
+            "key": "production.health",
+        })
+    );
+    assert_eq!(
+        view["analyses"]["duplication"]["production"]["value"],
+        false
+    );
+    assert_eq!(
+        view["analyses"]["duplication"]["production"]["source"],
+        default_source
+    );
+}
+
+#[test]
+fn resolved_view_preserves_env_and_flag_production_precedence_with_config_file() {
+    let tmp = project(&[(".fallowrc.json", r#"{"production":false}"#)]);
+
+    let from_env = config(&tmp, &["--resolved"], &[("FALLOW_PRODUCTION", "true")]);
+    assert_eq!(from_env.code, 0, "{}", from_env.stderr);
+    let view = parse_json(&from_env);
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], true);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"],
+            serde_json::json!({ "kind": "environment", "name": "FALLOW_PRODUCTION" }),
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let from_flag = config(
+        &tmp,
+        &["--resolved", "--production"],
+        &[("FALLOW_PRODUCTION", "false")],
+    );
+    assert_eq!(from_flag.code, 0, "{}", from_flag.stderr);
+    let view = parse_json(&from_flag);
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], true);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"],
+            serde_json::json!({
+                "kind": "given",
+                "origin": { "kind": "flag", "name": "--production" }
+            }),
+            "{analysis}\n{view:#}"
+        );
+    }
+}

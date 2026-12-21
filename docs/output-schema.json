@@ -41362,7 +41362,7 @@
             },
             "file": {
               "type": "string",
-              "description": "The top config file."
+              "description": "The supplying config file (the top config file, or an extended base\nconfig when per-key provenance tracks inheritance)."
             },
             "key": {
               "type": "string",
@@ -41374,7 +41374,7 @@
             "file",
             "key"
           ],
-          "description": "A key of the config file. `file` is the top file of the `extends`\nchain, because the merge of the chain keeps no file per key."
+          "description": "A key of a config file. `file` is the supplying config file (the top\nconfig file, or an extended base config when per-key provenance tracks\ninheritance)."
         },
         {
           "type": "object",

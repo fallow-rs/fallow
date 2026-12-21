@@ -8,7 +8,7 @@ use std::path::Path;
 
 use fallow_config::{
     PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
-    ProductionAnalysis, ProductionConfig,
+    ProductionAnalysis, ProductionConfig, ProductionSources,
 };
 use fallow_types::sourced::{Given, Scope, Source, Sourced};
 
@@ -93,6 +93,7 @@ pub struct ProductionInputs {
 pub fn decide_production(
     inputs: &ProductionInputs,
     config: &ProductionConfig,
+    sources: &ProductionSources,
     file: Option<&Path>,
 ) -> PerAnalysis<Sourced<bool>> {
     let given = |value: Option<Given<bool>>, scope| {
@@ -108,7 +109,7 @@ pub fn decide_production(
     };
     PerAnalysis::from_fn(|analysis| {
         pick(
-            production_fallback(config, analysis),
+            production_fallback(config, file, analysis),
             [
                 given(*inputs.own_flag.get(analysis), Scope::Analysis),
                 given(inputs.global_flag, Scope::Global),
@@ -118,7 +119,7 @@ pub fn decide_production(
                     Scope::Analysis,
                 ),
                 environment(inputs.global_env, PRODUCTION_ENV, Scope::Global),
-                file.map(|file| production_config_value(config, file, analysis)),
+                file.and_then(|file| production_config_value(config, sources, file, analysis)),
             ],
         )
     })
@@ -140,28 +141,63 @@ const fn production_config_key(analysis: ProductionAnalysis) -> &'static str {
     }
 }
 
-/// The config candidate. The bool form applies to every analysis; each key
-/// of the object form applies to one analysis.
+/// The config candidate when a config file explicitly set `production` for
+/// `analysis`. The bool form applies to every analysis; each key of the object
+/// form applies to one analysis. When `sources` has no recorded origin (for
+/// example, a caller deserialized `FallowConfig` directly), a `true` value
+/// still cites `entry_file` so production mode is never silently dropped.
 fn production_config_value(
     config: &ProductionConfig,
-    file: &Path,
+    sources: &ProductionSources,
+    entry_file: &Path,
     analysis: ProductionAnalysis,
-) -> Sourced<bool> {
+) -> Option<Sourced<bool>> {
+    if let Some(source) = sources.for_analysis(analysis) {
+        let (key, scope) = if source.global {
+            ("production", Scope::Global)
+        } else {
+            (production_config_key(analysis), Scope::Analysis)
+        };
+        return Some(Sourced::new(
+            config.for_analysis(analysis),
+            Source::ConfigFile {
+                file: source.origin.to_path_buf(),
+                key,
+            },
+            scope,
+        ));
+    }
+    if !config.for_analysis(analysis) {
+        return None;
+    }
     let (key, scope) = match config {
         ProductionConfig::Global(_) => ("production", Scope::Global),
         ProductionConfig::PerAnalysis(_) => (production_config_key(analysis), Scope::Analysis),
     };
-    Sourced::new(
-        config.for_analysis(analysis),
+    Some(Sourced::new(
+        true,
         Source::ConfigFile {
-            file: file.to_path_buf(),
+            file: entry_file.to_path_buf(),
             key,
         },
         scope,
-    )
+    ))
 }
 
-fn production_fallback(config: &ProductionConfig, analysis: ProductionAnalysis) -> Sourced<bool> {
+fn production_fallback(
+    config: &ProductionConfig,
+    file: Option<&Path>,
+    analysis: ProductionAnalysis,
+) -> Sourced<bool> {
+    if file.is_some() {
+        return Sourced::new(
+            false,
+            Source::Default {
+                rule: PRODUCTION_DEFAULT,
+            },
+            Scope::Global,
+        );
+    }
     let source = if *config == ProductionConfig::default() {
         Source::Default {
             rule: PRODUCTION_DEFAULT,

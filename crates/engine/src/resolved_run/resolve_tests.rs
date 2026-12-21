@@ -859,3 +859,55 @@ fn a_relative_root_is_checked_from_the_spelled_current_directory() {
     let run = resolve_run(&from(base.join("outside"))).expect("the resolved spelling is allowed");
     assert_eq!(run.root().value(), &app);
 }
+
+#[test]
+fn production_provenance_tracks_absent_explicit_and_extended_keys() {
+    let (_dir, root) = project(&[
+        ("base.json", r#"{"production":{"deadCode":true}}"#),
+        (
+            ".fallowrc.json",
+            r#"{"extends":"./base.json","production":{"health":false}}"#,
+        ),
+    ]);
+    let run = resolve_run(&inputs(
+        &root,
+        Surface::Cli,
+        EnvSnapshot::none(),
+        CommandKind::Combined,
+        SelectionInput::Lists {
+            only: Vec::new(),
+            skip: Vec::new(),
+            origin: Origin::Flag("--only-analyses"),
+        },
+    ))
+    .expect("run resolves");
+
+    let dead = run.production(PlannedAnalysis::DeadCode);
+    assert!(*dead.value());
+    assert_eq!(
+        dead.source(),
+        &Source::ConfigFile {
+            file: root.join("base.json"),
+            key: "production.deadCode",
+        }
+    );
+
+    let health = run.production(PlannedAnalysis::Health);
+    assert!(!*health.value());
+    assert_eq!(
+        health.source(),
+        &Source::ConfigFile {
+            file: root.join(".fallowrc.json"),
+            key: "production.health",
+        }
+    );
+
+    let duplication = run.production(PlannedAnalysis::Duplication);
+    assert!(!*duplication.value());
+    assert_eq!(
+        duplication.source(),
+        &Source::Default {
+            rule: "production-off",
+        }
+    );
+}
