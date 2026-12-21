@@ -346,23 +346,11 @@ fn script_source_type(script_type: ScriptTypeAttr<'_>) -> Option<SourceType> {
 /// `speculationrules`.
 pub fn is_executable_script_attrs(attrs: &str) -> bool {
     let parsed = parse_script_attrs(attrs, 0, true);
-    match parsed.script_type {
-        ScriptTypeAttr::Absent => true,
-        ScriptTypeAttr::Truncated => false,
-        ScriptTypeAttr::Present(value) => {
-            let trimmed = value.trim();
-            if trimmed.is_empty()
-                || trimmed.eq_ignore_ascii_case(MODULE_SCRIPT_TYPE)
-                || trimmed.eq_ignore_ascii_case(PARTYTOWN_SCRIPT_TYPE)
-            {
-                return true;
-            }
-            let essence = trimmed.split(';').next().unwrap_or("").trim();
-            CLASSIC_SCRIPT_TYPES
-                .iter()
-                .any(|classic| essence.eq_ignore_ascii_case(classic))
-        }
-    }
+    script_source_type(parsed.script_type).is_some()
+        || matches!(
+            parsed.script_type,
+            ScriptTypeAttr::Present(value) if value.trim().eq_ignore_ascii_case(PARTYTOWN_SCRIPT_TYPE)
+        )
 }
 
 /// `true` when the page has an inline script with a body. A module script can

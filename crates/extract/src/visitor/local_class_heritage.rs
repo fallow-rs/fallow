@@ -32,15 +32,15 @@ impl ModuleInfoExtractor {
         // Skip type-only exports (for example a merged `export interface Foo`
         // beside `export class Foo`) when a value export with the same export
         // name and local class already owns the class members.
-        let value_exported_classes: FxHashSet<(ExportName, String)> = self
+        let value_exported_classes: Vec<(ExportName, &str)> = self
             .exports
             .iter()
             .filter(|export| !export.is_type_only())
             .filter_map(|export| {
                 let local_name = export.local_name()?;
                 self.local_class_exports
-                    .contains_key(local_name)
-                    .then(|| (export.name.clone(), local_name.to_string()))
+                    .get_key_value(local_name)
+                    .map(|(class_name, _)| (export.name.clone(), class_name.as_str()))
             })
             .collect();
 
@@ -60,7 +60,9 @@ impl ModuleInfoExtractor {
                 continue;
             };
             if export.is_type_only()
-                && value_exported_classes.contains(&(export.name.clone(), local_name.to_string()))
+                && value_exported_classes
+                    .iter()
+                    .any(|(name, local)| *local == class_name.as_str() && name == &export.name)
             {
                 continue;
             }

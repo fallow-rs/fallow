@@ -44,7 +44,7 @@ fn is_object_prototype_method(name: &str) -> bool {
 
 /// `process.env` or `import.meta.env` when `object` is one of them.
 fn env_object(object: &Expression<'_>) -> Option<&'static str> {
-    let Expression::StaticMemberExpression(env) = object.without_parentheses() else {
+    let Expression::StaticMemberExpression(env) = object.get_inner_expression() else {
         return None;
     };
     if env.property.name != "env" {
@@ -61,7 +61,7 @@ impl ModuleInfoExtractor {
     /// Return the callee span when a call invokes an `Object.prototype` method
     /// directly on `process.env` or `import.meta.env`.
     pub(crate) fn env_method_callee_span(expr: &CallExpression<'_>) -> Option<Span> {
-        match expr.callee.without_parentheses() {
+        match expr.callee.get_inner_expression() {
             Expression::StaticMemberExpression(member) => (env_object(&member.object).is_some()
                 && is_object_prototype_method(member.property.name.as_str()))
             .then_some(member.span),

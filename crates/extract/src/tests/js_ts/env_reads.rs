@@ -110,7 +110,10 @@ fn skips_object_prototype_methods_in_callee_position() {
          \tconst i = process.env.toLocaleString()\n\
          \tconst j = import.meta.env.hasOwnProperty('SECRET')\n\
          \tconst k = import.meta.env['toString']()\n\
-         \treturn [a, b, c, d, e, f, g, h, i, j, k]\n\
+         \tconst l = process.env.hasOwnProperty!('IS_RR_BUILD_REQUEST')\n\
+         \tconst m = (process.env.hasOwnProperty as any)('IS_RR_BUILD_REQUEST')\n\
+         \tconst n = (process.env.hasOwnProperty satisfies Function)('IS_RR_BUILD_REQUEST')\n\
+         \treturn [a, b, c, d, e, f, g, h, i, j, k, l, m, n]\n\
          }\n",
     );
     assert!(info.env_reads().is_empty(), "{:?}", info.env_reads());
@@ -122,8 +125,9 @@ fn keeps_real_env_reads_alongside_object_prototype_calls() {
         "export function read() {\n\
          \tconst a = process.env.hasOwnProperty('IS_RR_BUILD_REQUEST') && process.env.IS_RR_BUILD_REQUEST\n\
          \tconst b = process.env.hasOwnProperty(process.env.SECRET_KEY)\n\
-         \tconst c = process.env.hasOwnProperty\n\
-         \treturn [a, b, c]\n\
+         \tconst c = (process.env.hasOwnProperty as any)(process.env.WRAPPED_KEY)\n\
+         \tconst d = process.env.hasOwnProperty\n\
+         \treturn [a, b, c, d]\n\
          }\n",
     );
     let names: Vec<&str> = info
@@ -136,6 +140,7 @@ fn keeps_real_env_reads_alongside_object_prototype_calls() {
         [
             "process.env.IS_RR_BUILD_REQUEST",
             "process.env.SECRET_KEY",
+            "process.env.WRAPPED_KEY",
             "process.env.hasOwnProperty",
         ]
     );
