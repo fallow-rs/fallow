@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Read};
-use std::process::{ChildStdin, ChildStdout, ExitStatus, Stdio};
+use std::path::Path;
+use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -99,9 +101,25 @@ impl ExtensionClient {
         options: ClientOptions,
     ) -> Result<Self, ClientError> {
         let mut command = extension.command(args).map_err(ClientError::Trust)?;
+        command.current_dir(extension.root());
+        Self::spawn_command(command, options)
+    }
+
+    /// Start a provider bundled in the current executable with a clean filtered
+    /// environment, closed inherited file descriptors, and a bounded handshake.
+    pub fn spawn_bundled(
+        program: &Path,
+        args: &[OsString],
+        options: ClientOptions,
+    ) -> Result<Self, ClientError> {
+        let mut command = Command::new(program);
+        command.args(args).env_clear();
+        Self::spawn_command(command, options)
+    }
+
+    fn spawn_command(mut command: Command, options: ClientOptions) -> Result<Self, ClientError> {
         command
             .envs(options.env.into_vars())
-            .current_dir(extension.root())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -158,6 +176,17 @@ impl ExtensionClient {
         receive(&self.enqueue(frame)?, timeout)
     }
 
+    /// Wait for the writer to flush this frame before `deadline` or
+    /// cooperative `cancellation`.
+    pub fn send_until(
+        &mut self,
+        frame: Frame,
+        deadline: Instant,
+        cancellation: Option<&AtomicBool>,
+    ) -> io::Result<()> {
+        receive_until(&self.enqueue(frame)?, deadline, cancellation)
+    }
+
     fn enqueue(&self, frame: Frame) -> io::Result<Receiver<io::Result<()>>> {
         let (completion, result) = mpsc::sync_channel(1);
         self.outgoing
@@ -172,6 +201,15 @@ impl ExtensionClient {
     /// Wait for one complete frame. A timeout preserves partial input on the reader thread.
     pub fn receive(&mut self, timeout: Duration) -> io::Result<Frame> {
         receive(&self.incoming, timeout)
+    }
+
+    /// Wait for one complete frame before `deadline` or cooperative `cancellation`.
+    pub fn receive_until(
+        &mut self,
+        deadline: Instant,
+        cancellation: Option<&AtomicBool>,
+    ) -> io::Result<Frame> {
+        receive_until(&self.incoming, deadline, cancellation)
     }
 
     /// Ask the extension to stop. A blocked stdin cannot delay forced cleanup.
@@ -243,6 +281,31 @@ fn receive<T>(rx: &Receiver<io::Result<T>>, timeout: Duration) -> io::Result<T> 
         mpsc::RecvTimeoutError::Disconnected => missing_pipe(),
         mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut.into(),
     })?
+}
+
+fn receive_until<T>(
+    rx: &Receiver<io::Result<T>>,
+    deadline: Instant,
+    cancellation: Option<&AtomicBool>,
+) -> io::Result<T> {
+    const POLL: Duration = Duration::from_millis(50);
+    loop {
+        if cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Extension request cancelled",
+            ));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match rx.recv_timeout(remaining.min(POLL)) {
+            Ok(value) => return value,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(missing_pipe()),
+        }
+    }
 }
 
 fn write_pipe(stdin: ChildStdin, limit: u64) -> io::Result<SyncSender<Outgoing>> {

@@ -140,28 +140,45 @@ check_mcp_providers() {
     "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"coverage\",\"arguments\":{\"kind\":\"cloud-context\",\"root\":\"$project\",\"repo\":\"owner/repo\"}}}" \
     "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"coverage\",\"arguments\":{\"kind\":\"summary\",\"root\":\"$project\",\"coverage\":\"$capture\"}}}" \
     | FALLOW_MCP_ALLOW_ANY_ROOT=1 FALLOW_TELEMETRY_DISABLED=1 FALLOW_CREDENTIAL_STORE=none \
-      FALLOW_API_KEY= FALLOW_COV_BIN= FALLOW_COV_BINARY_PATH= NO_COLOR=1 \
+      FALLOW_API_KEY='' FALLOW_COV_BIN='' FALLOW_COV_BINARY_PATH='' NO_COLOR=1 \
       "$@" >"$responses" 2>"$stderr_log" || {
         cat "$stderr_log" "$responses" >&2
         fail "$label MCP smoke exited with an error"
       }
-  grep -q '"id":2' "$responses" || fail "$label missing feedback preview response"
-  grep -q 'status.*preview' "$responses" || {
+  resp2=$(grep '"id":2' "$responses" || true)
+  [ -n "$resp2" ] || fail "$label missing feedback preview response"
+  printf '%s\n' "$resp2" | grep -q 'status.*preview' || {
     cat "$responses" >&2
     fail "$label feedback preview did not return status=preview"
   }
-  grep -q 'call feedback without submit' "$responses" || {
+  resp3=$(grep '"id":3' "$responses" || true)
+  [ -n "$resp3" ] || fail "$label missing feedback confirmation response"
+  printf '%s\n' "$resp3" | grep -q 'call feedback without submit' || {
     cat "$responses" >&2
     fail "$label feedback confirmation error did not name feedback"
   }
-  grep -q 'cloud_api_key_missing' "$responses" || {
+  resp4=$(grep '"id":4' "$responses" || true)
+  [ -n "$resp4" ] || fail "$label missing coverage cloud-context response"
+  printf '%s\n' "$resp4" | grep -q 'cloud_api_key_missing' || {
     cat "$responses" >&2
     fail "$label coverage cloud-context did not reach bundled provider"
   }
-  grep -q '"id":5' "$responses" || fail "$label missing coverage summary response"
-  if grep -Eq 'FALLOW_EXTENSION|Invalid extension path' "$responses"; then
+  resp5=$(grep '"id":5' "$responses" || true)
+  [ -n "$resp5" ] || fail "$label missing coverage summary response"
+  printf '%s\n' "$resp5" | grep -q '"result":{' || {
     cat "$responses" >&2
-    fail "$label MCP provider failed extension discovery"
+    fail "$label coverage summary returned a JSON-RPC error"
+  }
+  if printf '%s\n' "$resp5" | grep -q '"isError":true'; then
+    if ! printf '%s\n' "$resp5" | grep -q 'FALLOW_RUNTIME_COVERAGE_SIDECAR' \
+      || ! printf '%s\n' "$resp5" | grep -q 'fallow-cov' \
+      || ! printf '%s\n' "$resp5" | grep -Eq '\\"exit_code\\":[[:space:]]*4([^0-9]|$)'; then
+      cat "$responses" >&2
+      fail "$label coverage summary returned unexpected error"
+    fi
+  elif ! printf '%s\n' "$resp5" | grep -Eq '\\"runtime_coverage\\":[[:space:]]*\{'; then
+    cat "$responses" >&2
+    fail "$label coverage summary returned neither report nor missing sidecar error"
   fi
   echo "$label MCP providers: feedback preview and coverage checks passed"
 }

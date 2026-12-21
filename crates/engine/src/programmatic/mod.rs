@@ -112,6 +112,7 @@ pub type SemanticRefinement =
 /// Optional host callback for local runtime coverage analysis.
 pub type RuntimeCoverageAnalyze = fn(
     &fallow_output::runtime_coverage_wire::RuntimeCoverageRequest,
+    Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<
     fallow_output::RuntimeCoverageReport,
     fallow_output::runtime_coverage_wire::RuntimeCoverageFailure,

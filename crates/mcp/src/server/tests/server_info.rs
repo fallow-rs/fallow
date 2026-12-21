@@ -90,10 +90,17 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
                 let sample = match *field {
                     "summary" => serde_json::json!(true),
                     "only_analyses" => serde_json::json!(["dead-code"]),
-                    "only_rules" => serde_json::json!(["unused-export"]),
+                    "only_rules" => {
+                        if *kind == "architecture" {
+                            serde_json::json!(["cycles"])
+                        } else {
+                            serde_json::json!(["unused-export"])
+                        }
+                    }
                     "files" => serde_json::json!(["src/index.ts"]),
                     "top" | "limit" | "min_lines" => serde_json::json!(5),
                     "kind" => serde_json::json!(kind),
+                    "change" => serde_json::json!("stopped"),
                     _ => serde_json::json!("sample"),
                 };
                 args.insert((*field).into(), sample);

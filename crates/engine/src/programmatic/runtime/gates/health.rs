@@ -130,10 +130,12 @@ fn run_health_report(
                 .transpose()?,
         };
         resolved.measure_changed_since_scope(prepared.files.iter().map(|file| file.path.as_path()));
-        let host_provider = options
-            .analysis
-            .runtime_coverage_provider
-            .map(programmatic::extensions::HostCoverageProvider);
+        let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
+            programmatic::extensions::HostCoverageProvider {
+                analyze,
+                cancellation: options.analysis.cancellation.as_deref(),
+            }
+        });
         let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
             Some(provider) => provider,
             None => &programmatic::extensions::ExtensionCoverageProvider,

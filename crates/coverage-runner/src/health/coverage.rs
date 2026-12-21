@@ -168,7 +168,7 @@ impl RemappedFunction {
 }
 
 fn failure(message: &str, code: ErrorExitCode) -> RuntimeCoverageFailure {
-    RuntimeCoverageFailure::new(message, code.get())
+    RuntimeCoverageFailure::from_exit_code(message, code.get())
 }
 
 pub fn analyze(

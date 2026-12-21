@@ -13,6 +13,7 @@ use fallow_process::extension::{
 };
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 /// A discovery or transport error returned to the calling host.
 pub type ExtensionError = ProgrammaticError;
@@ -132,15 +133,62 @@ fn interactive_environment(extension: &str) -> Result<ExtensionEnv, ExtensionErr
 
 /// Adapter that wraps a host-provided runtime coverage callback as a
 /// [`RuntimeCoverageProvider`].
-pub(crate) struct HostCoverageProvider(pub crate::programmatic::RuntimeCoverageAnalyze);
+pub(crate) struct HostCoverageProvider<'a> {
+    pub analyze: crate::programmatic::RuntimeCoverageAnalyze,
+    pub cancellation: Option<&'a AtomicBool>,
+}
 
-impl RuntimeCoverageProvider for HostCoverageProvider {
+impl RuntimeCoverageProvider for HostCoverageProvider<'_> {
     fn analyze(
         &self,
         request: &RuntimeCoverageRequest,
     ) -> Result<fallow_output::RuntimeCoverageReport, RuntimeCoverageFailure> {
-        (self.0)(request)
+        (self.analyze)(request, self.cancellation)
     }
+}
+
+/// Run local runtime coverage through an isolated bundled provider child using
+/// the framed Wire v1 protocol, filtered environment, closed inherited file
+/// descriptors, finite deadline, and cooperative cancellation.
+pub fn bundled_runtime_coverage_exchange(
+    program: &Path,
+    prefix_args: &[OsString],
+    request: &RuntimeCoverageRequest,
+    cancellation: Option<&AtomicBool>,
+) -> Result<fallow_output::RuntimeCoverageReport, RuntimeCoverageFailure> {
+    let reply: wire::RuntimeCoverageReply =
+        bundled_coverage_exchange(program, prefix_args, request, cancellation).map_err(|err| {
+            RuntimeCoverageFailure {
+                message: err.message,
+                exit_code: err.exit_code,
+                code: err.code,
+            }
+        })?;
+    reply.result
+}
+
+fn bundled_coverage_exchange(
+    program: &Path,
+    prefix_args: &[OsString],
+    request: &RuntimeCoverageRequest,
+    cancellation: Option<&AtomicBool>,
+) -> Result<wire::RuntimeCoverageReply, ExtensionError> {
+    if cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(ProgrammaticError::new(
+            "runtime coverage analysis was cancelled",
+            fallow_output::exit_code::EXIT_INVALID_INPUT,
+        )
+        .with_code("FALLOW_CANCELLED"));
+    }
+    let capability = wire::RUNTIME_COVERAGE_CAPABILITY;
+    let payload = serde_json::to_vec(request).map_err(failure)?;
+    let options = coverage_client_options(capability)?;
+    let mut args = prefix_args.to_vec();
+    args.push(OsString::from("--wire"));
+    let client = ExtensionClient::spawn_bundled(program, &args, options).map_err(failure)?;
+    let label = program.display().to_string();
+    let bytes = streamed_exchange(client, &label, capability, &payload, cancellation)?;
+    serde_json::from_slice(&bytes).map_err(failure)
 }
 
 /// Run the signed runtime coverage provider.
@@ -187,6 +235,23 @@ pub fn collect_cloud_section(
     reply.evidence
 }
 
+fn coverage_client_options(capability: &str) -> Result<ClientOptions, ExtensionError> {
+    Ok(ClientOptions {
+        env: coverage_environment(Some(capability))
+            .absolute_paths(&[
+                "FALLOW_COV_BIN",
+                "FALLOW_COV_BINARY_PATH",
+                "FALLOW_LICENSE_PATH",
+                "FALLOW_CA_BUNDLE",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+            ])
+            .map_err(failure)?,
+        max_stream_bytes: wire::MAX_STREAM_BYTES,
+        ..ClientOptions::default()
+    })
+}
+
 fn coverage_exchange<T: serde::de::DeserializeOwned>(
     capability: &str,
     request: &impl serde::Serialize,
@@ -196,20 +261,7 @@ fn coverage_exchange<T: serde::de::DeserializeOwned>(
         &extension,
         capability,
         &serde_json::to_vec(request).map_err(failure)?,
-        ClientOptions {
-            env: coverage_environment(Some(capability))
-                .absolute_paths(&[
-                    "FALLOW_COV_BIN",
-                    "FALLOW_COV_BINARY_PATH",
-                    "FALLOW_LICENSE_PATH",
-                    "FALLOW_CA_BUNDLE",
-                    "SSL_CERT_FILE",
-                    "SSL_CERT_DIR",
-                ])
-                .map_err(failure)?,
-            max_stream_bytes: wire::MAX_STREAM_BYTES,
-            ..ClientOptions::default()
-        },
+        coverage_client_options(capability)?,
     )?;
     serde_json::from_slice(&bytes).map_err(failure)
 }
@@ -362,64 +414,8 @@ pub fn provider_exchange(
     };
     let mut client = ExtensionClient::spawn(extension, &args, options).map_err(failure)?;
     if streamed {
-        use fallow_process::extension::stream;
-        let result = (|| -> std::io::Result<Vec<u8>> {
-            let deadline = std::time::Instant::now() + Duration::from_mins(30);
-            let remaining = || deadline.saturating_duration_since(std::time::Instant::now());
-            client.send(
-                Frame::Control(ControlFrame::Request {
-                    protocol_version: PROTOCOL_VERSION,
-                    request_id: 1,
-                    payload: serde_json::json!({"capability":capability}),
-                }),
-                remaining(),
-            )?;
-            stream::send(request, |frame| client.send(frame, remaining()))?;
-            match client.receive(remaining())? {
-                Frame::Control(ControlFrame::Response {
-                    request_id: 1,
-                    payload,
-                    ..
-                }) => {
-                    if payload["version"] != env!("CARGO_PKG_VERSION") {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            format!(
-                                "Coverage extension '{}' has version {}. Expected {}.",
-                                extension.binary_path().display(),
-                                payload["version"],
-                                env!("CARGO_PKG_VERSION")
-                            ),
-                        ));
-                    }
-                }
-                Frame::Control(ControlFrame::Error { message, .. }) => {
-                    return Err(std::io::Error::other(message));
-                }
-                _ => return Err(stream::invalid("Expected coverage response")),
-            }
-            stream::receive(|| client.receive(remaining()))?
-                .ok_or_else(|| stream::invalid("Coverage request cancelled"))
-        })();
-        let exit = client.cancel();
-        if let Ok(exit) = &exit
-            && !exit.stderr_tail.is_empty()
-        {
-            use std::io::Write as _;
-            let _ = std::io::stderr().write_all(&exit.stderr_tail);
-        }
-        let response = result.map_err(|err| {
-            if err.kind() == std::io::ErrorKind::TimedOut {
-                failure("Coverage extension exceeded the 30-minute receive timeout")
-            } else {
-                failure(err)
-            }
-        })?;
-        let exit = exit.map_err(failure)?;
-        if exit.forced || !exit.status.success() {
-            return Err(failure("Coverage extension did not exit cleanly"));
-        }
-        return Ok(response);
+        let label = extension.binary_path().display().to_string();
+        return streamed_exchange(client, &label, capability, request, None);
     }
     let payload = serde_json::from_slice(request).map_err(failure)?;
     let sent = client.send(
@@ -433,6 +429,82 @@ pub fn provider_exchange(
     let response = sent.map_err(failure).and_then(|()| receive(&mut client));
     let _ = client.cancel();
     response
+}
+
+fn streamed_exchange(
+    mut client: ExtensionClient,
+    label: &str,
+    capability: &str,
+    request: &[u8],
+    cancellation: Option<&AtomicBool>,
+) -> Result<Vec<u8>, ExtensionError> {
+    use fallow_process::extension::stream;
+    let result = (|| -> std::io::Result<Vec<u8>> {
+        let deadline = std::time::Instant::now() + Duration::from_mins(30);
+        client.send_until(
+            Frame::Control(ControlFrame::Request {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: 1,
+                payload: serde_json::json!({"capability": capability}),
+            }),
+            deadline,
+            cancellation,
+        )?;
+        stream::send(request, |frame| {
+            client.send_until(frame, deadline, cancellation)
+        })?;
+        match client.receive_until(deadline, cancellation)? {
+            Frame::Control(ControlFrame::Response {
+                request_id: 1,
+                payload,
+                ..
+            }) => {
+                if payload["version"] != env!("CARGO_PKG_VERSION") {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!(
+                            "Coverage extension '{label}' has version {}. Expected {}.",
+                            payload["version"],
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                    ));
+                }
+            }
+            Frame::Control(ControlFrame::Error { message, .. }) => {
+                return Err(std::io::Error::other(message));
+            }
+            _ => return Err(stream::invalid("Expected coverage response")),
+        }
+        stream::receive(|| client.receive_until(deadline, cancellation))?
+            .ok_or_else(|| stream::invalid("Coverage request cancelled"))
+    })();
+    let exit = client.cancel();
+    if let Ok(exit) = &exit
+        && !exit.stderr_tail.is_empty()
+    {
+        use std::io::Write as _;
+        let _ = std::io::stderr().write_all(&exit.stderr_tail);
+    }
+    let response = result.map_err(|err| {
+        if err.kind() == std::io::ErrorKind::Interrupted
+            && cancellation.is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            ProgrammaticError::new(
+                "runtime coverage analysis was cancelled",
+                fallow_output::exit_code::EXIT_INVALID_INPUT,
+            )
+            .with_code("FALLOW_CANCELLED")
+        } else if err.kind() == std::io::ErrorKind::TimedOut {
+            failure("Coverage extension exceeded the 30-minute receive timeout")
+        } else {
+            failure(err)
+        }
+    })?;
+    let exit = exit.map_err(failure)?;
+    if exit.forced || !exit.status.success() {
+        return Err(failure("Coverage extension did not exit cleanly"));
+    }
+    Ok(response)
 }
 
 fn receive(client: &mut ExtensionClient) -> Result<Vec<u8>, ExtensionError> {

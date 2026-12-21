@@ -346,10 +346,12 @@ fn run_programmatic_health_on_engine(
         loaded.workspaces(),
         &health.config().ignore_workspaces,
     )?;
-    let host_provider = options
-        .analysis
-        .runtime_coverage_provider
-        .map(crate::programmatic::extensions::HostCoverageProvider);
+    let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
+        crate::programmatic::extensions::HostCoverageProvider {
+            analyze,
+            cancellation: options.analysis.cancellation.as_deref(),
+        }
+    });
     let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
         Some(provider) => provider,
         None => &crate::programmatic::extensions::ExtensionCoverageProvider,
@@ -436,10 +438,12 @@ pub(super) fn run_health_with_session_artifacts(
     crate::programmatic::validate_complexity_options(options)?;
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let workspace_roots = workspace_roots_for_session(resolved, session)?;
-    let host_provider = options
-        .analysis
-        .runtime_coverage_provider
-        .map(crate::programmatic::extensions::HostCoverageProvider);
+    let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
+        crate::programmatic::extensions::HostCoverageProvider {
+            analyze,
+            cancellation: options.analysis.cancellation.as_deref(),
+        }
+    });
     let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
         Some(provider) => provider,
         None => &crate::programmatic::extensions::ExtensionCoverageProvider,

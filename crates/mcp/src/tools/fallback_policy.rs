@@ -33,6 +33,20 @@ pub fn bundled_provider_invocation(args: &[OsString]) -> Option<(&str, Vec<OsStr
 
 /// Run a bundled provider inside the isolated child process.
 pub fn run_bundled_provider(provider: &str, args: Vec<OsString>) -> ExitCode {
+    #[cfg(feature = "coverage")]
+    if provider == "fallow-coverage" && args.len() == 1 && args[0] == "--wire" {
+        return match fallow_coverage_runner::serve(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(), "{err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let host = std::env::var("FALLOW_HOST_CONTEXT")
         .ok()
         .and_then(|raw| serde_json::from_str::<HostContext>(&raw).ok());
@@ -78,7 +92,30 @@ pub(super) fn bundled_runtime_coverage_provider()
     if extensions::has_test_installation() {
         return None;
     }
-    Some(|request| fallow_coverage_runner::analyze_runtime(request).result)
+    Some(run_bundled_runtime_coverage)
+}
+
+#[cfg(feature = "coverage")]
+fn run_bundled_runtime_coverage(
+    request: &fallow_output::runtime_coverage_wire::RuntimeCoverageRequest,
+    cancellation: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<
+    fallow_output::RuntimeCoverageReport,
+    fallow_output::runtime_coverage_wire::RuntimeCoverageFailure,
+> {
+    let program = bundled_program().map_err(|err| {
+        fallow_output::runtime_coverage_wire::RuntimeCoverageFailure {
+            message: err.message,
+            exit_code: err.exit_code,
+            code: err.code,
+        }
+    })?;
+    let prefix = [
+        OsString::from(MCP_SERVER_SUBCOMMAND),
+        OsString::from(BUNDLED_PROVIDER_FLAG),
+        OsString::from("fallow-coverage"),
+    ];
+    extensions::bundled_runtime_coverage_exchange(&program, &prefix, request, cancellation)
 }
 
 #[cfg(not(feature = "coverage"))]
