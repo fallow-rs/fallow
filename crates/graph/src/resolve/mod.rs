@@ -25,6 +25,7 @@ pub(crate) mod fallbacks;
 mod file_attempt;
 mod inline_loaders;
 mod jsx_runtime;
+mod literal_question_mark;
 mod memo;
 mod output_entry;
 mod package_credit;
