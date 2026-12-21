@@ -9,7 +9,9 @@ use crate::editor::{
     EditorInlineComplexityFinding as InlineComplexityFinding,
 };
 
-use crate::document_state::{WorkspaceRootAlias, logical_uri_with_alias, outbound_uri};
+use crate::document_state::{
+    Documents, WorkspaceRootAlias, logical_uri_with_alias, navigation_uri,
+};
 use crate::position::PositionMapper;
 use crate::publish::ClientSpellings;
 
@@ -29,6 +31,7 @@ pub struct CodeLensInput<'a> {
     pub file_path: &'a Path,
     pub document_uri: &'a Uri,
     pub root_alias: Option<&'a WorkspaceRootAlias>,
+    pub open_documents: Option<&'a Documents>,
     pub client_spellings: Option<&'a ClientSpellings>,
 }
 
@@ -46,6 +49,7 @@ impl<'a> CodeLensInput<'a> {
             file_path,
             document_uri,
             root_alias: None,
+            open_documents: None,
             client_spellings: None,
         }
     }
@@ -54,9 +58,11 @@ impl<'a> CodeLensInput<'a> {
     pub const fn with_uri_mapping(
         mut self,
         root_alias: Option<&'a WorkspaceRootAlias>,
+        open_documents: &'a Documents,
         client_spellings: &'a ClientSpellings,
     ) -> Self {
         self.root_alias = root_alias;
+        self.open_documents = Some(open_documents);
         self.client_spellings = Some(client_spellings);
         self
     }
@@ -65,25 +71,18 @@ impl<'a> CodeLensInput<'a> {
 /// Build Code Lens items for a file. Each lens above an export declaration
 /// shows the number of files that import it.
 pub fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
-    let CodeLensInput {
-        results,
-        complexity,
-        file_path,
-        document_uri,
-        root_alias,
-        client_spellings,
-    } = input;
     let mut mapper = PositionMapper::default();
-    let mut lenses = export_usage_code_lenses(
-        results,
-        file_path,
-        document_uri,
-        root_alias,
-        client_spellings,
+    let mut lenses = export_usage_code_lenses(&input, &mut mapper);
+    lenses.extend(complexity_code_lenses(
+        input.complexity,
+        input.file_path,
         &mut mapper,
-    );
-    lenses.extend(complexity_code_lenses(complexity, file_path, &mut mapper));
-    lenses.extend(react_component_code_lenses(results, file_path, &mut mapper));
+    ));
+    lenses.extend(react_component_code_lenses(
+        input.results,
+        input.file_path,
+        &mut mapper,
+    ));
 
     lenses
 }
@@ -247,30 +246,23 @@ pub fn pluralize(count: u32, noun: &str) -> String {
 }
 
 fn export_usage_code_lenses(
-    results: &AnalysisResults,
-    file_path: &Path,
-    document_uri: &Uri,
-    root_alias: Option<&WorkspaceRootAlias>,
-    client_spellings: Option<&ClientSpellings>,
+    input: &CodeLensInput<'_>,
     mapper: &mut PositionMapper,
 ) -> Vec<CodeLens> {
-    results
+    input
+        .results
         .export_usages
         .iter()
         // An export without importers gets no lens: the unused-export
         // diagnostic already reports it, and a "0" lens repeats that finding.
-        .filter(|usage| usage.path == file_path && usage.reference_count > 0)
-        .map(|usage| {
-            export_usage_code_lens(usage, document_uri, root_alias, client_spellings, mapper)
-        })
+        .filter(|usage| usage.path == input.file_path && usage.reference_count > 0)
+        .map(|usage| export_usage_code_lens(usage, input, mapper))
         .collect()
 }
 
 fn export_usage_code_lens(
     usage: &crate::editor::editor_results::ExportUsage,
-    document_uri: &Uri,
-    root_alias: Option<&WorkspaceRootAlias>,
-    client_spellings: Option<&ClientSpellings>,
+    input: &CodeLensInput<'_>,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
     let line = usage.line.saturating_sub(1);
@@ -290,10 +282,10 @@ fn export_usage_code_lens(
     let ref_locations: Vec<ReferenceLocationPayload> = usage
         .reference_locations
         .iter()
-        .filter_map(|loc| reference_location_payload(loc, root_alias, client_spellings, mapper))
+        .filter_map(|loc| reference_location_payload(loc, input, mapper))
         .collect();
     let (command_name, arguments) =
-        reference_command(document_uri, export_position, &ref_locations);
+        reference_command(input.document_uri, export_position, &ref_locations);
 
     CodeLens {
         range: Range {
@@ -311,14 +303,15 @@ fn export_usage_code_lens(
 
 fn reference_location_payload(
     loc: &crate::editor::editor_results::ReferenceLocation,
-    root_alias: Option<&WorkspaceRootAlias>,
-    client_spellings: Option<&ClientSpellings>,
+    input: &CodeLensInput<'_>,
     mapper: &mut PositionMapper,
 ) -> Option<ReferenceLocationPayload> {
     let key = Uri::from_file_path(&loc.path)?;
-    let uri = match client_spellings {
-        Some(spellings) => outbound_uri(&key, spellings, root_alias),
-        None => logical_uri_with_alias(&key, root_alias),
+    let uri = match (input.open_documents, input.client_spellings) {
+        (Some(open_documents), Some(spellings)) => {
+            navigation_uri(&key, open_documents, spellings, input.root_alias)
+        }
+        _ => logical_uri_with_alias(&key, input.root_alias),
     };
     let ref_line = loc.line.saturating_sub(1);
     let position = ReferenceCommandPosition {

@@ -613,7 +613,11 @@ impl LanguageServer for FallowLspServer {
             }
         };
         Ok(DocumentDiagnosticReportResult::Report(match report {
-            PullReport::Full { result_id, items } => {
+            PullReport::Full {
+                result_id,
+                mut items,
+            } => {
+                self.remap_related_uris(&mut items).await;
                 DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
                     related_documents: None,
                     full_document_diagnostic_report: FullDocumentDiagnosticReport {
@@ -808,6 +812,7 @@ impl LanguageServer for FallowLspServer {
         }
 
         let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
         let lenses = code_lens::build_code_lenses(
             code_lens::CodeLensInput::new(
@@ -816,9 +821,10 @@ impl LanguageServer for FallowLspServer {
                 &file_path,
                 uri,
             )
-            .with_uri_mapping(alias.as_ref(), &spellings),
+            .with_uri_mapping(alias.as_ref(), &documents, &spellings),
         );
         drop(spellings);
+        drop(documents);
 
         if lenses.is_empty() {
             Ok(None)

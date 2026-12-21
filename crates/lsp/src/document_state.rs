@@ -122,6 +122,47 @@ pub fn outbound_uri(
         .unwrap_or_else(|| logical_uri_with_alias(key, alias))
 }
 
+/// Map a physical document key to the outbound URI for navigation targets
+/// (code-lens references and diagnostic `relatedInformation`).
+///
+/// Uses the client's active open-document URI spelling only while the document
+/// is open; closed documents always map to the pinned logical workspace root
+/// even when a previous spelling is still retained to clear published
+/// diagnostics.
+#[must_use]
+pub fn navigation_uri(
+    key: &Uri,
+    open_documents: &Documents,
+    spellings: &FxHashMap<Uri, Uri>,
+    alias: Option<&WorkspaceRootAlias>,
+) -> Uri {
+    if open_documents.contains_key(key)
+        && let Some(spelling) = spellings.get(key)
+    {
+        return spelling.clone();
+    }
+    logical_uri_with_alias(key, alias)
+}
+
+/// Remap `related_information[].location.uri` on every diagnostic in `items`
+/// using [`navigation_uri`].
+pub fn remap_related_information_uris(
+    items: &mut [ls_types::Diagnostic],
+    open_documents: &Documents,
+    spellings: &FxHashMap<Uri, Uri>,
+    alias: Option<&WorkspaceRootAlias>,
+) {
+    for diagnostic in items {
+        let Some(related) = diagnostic.related_information.as_mut() else {
+            continue;
+        };
+        for info in related {
+            info.location.uri =
+                navigation_uri(&info.location.uri, open_documents, spellings, alias);
+        }
+    }
+}
+
 fn normalize_path_spelling(path: PathBuf) -> PathBuf {
     Uri::from_file_path(&path)
         .and_then(|uri| file_path(&uri))

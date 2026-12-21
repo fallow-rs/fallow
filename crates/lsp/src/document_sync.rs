@@ -44,6 +44,18 @@ impl FallowLspServer {
                 Ok(()) => {
                     let reuse =
                         session_reuse_allowed(std::env::var(SESSION_REUSE_ENV).ok().as_deref());
+                    // Invalidate any pre-registration `known_clean` flags and bump
+                    // `disk_generation` before enabling watcher-dependent trust so
+                    // saves made before registration cannot suppress disk reads.
+                    let mut open_buffers = server.open_buffers.write().await;
+                    let mut documents = server.documents.write().await;
+                    server.disk_generation.fetch_add(1, Ordering::SeqCst);
+                    for state in open_buffers.values_mut() {
+                        state.known_clean = false;
+                    }
+                    for state in documents.values_mut() {
+                        state.known_clean = false;
+                    }
                     let (released, enabled) = {
                         let mut sessions = server.lock_sessions();
                         if server.cancellation.load(Ordering::SeqCst) {
@@ -58,6 +70,8 @@ impl FallowLspServer {
                             (released, true)
                         }
                     };
+                    drop(documents);
+                    drop(open_buffers);
                     analysis::flush_sessions(released);
                     if enabled
                         && server.prewarm.load(Ordering::SeqCst)
@@ -104,8 +118,9 @@ impl FallowLspServer {
             return;
         };
 
-        let mut documents = self.documents.write().await;
+        // Global lock order: open_buffers -> documents -> client_spellings.
         let open_buffers = self.open_buffers.read().await;
+        let mut documents = self.documents.write().await;
         let mut spellings = self.client_spellings.write().await;
 
         let previous_documents = std::mem::take(&mut *documents);
@@ -139,12 +154,18 @@ impl FallowLspServer {
                 affected_keys.insert(new_key);
             }
             for key in affected_keys {
-                sync_key_state(&key, &open_buffers, &mut documents, Some(&alias));
+                sync_key_state(
+                    &key,
+                    &open_buffers,
+                    &mut documents,
+                    &spellings,
+                    Some(&alias),
+                );
             }
         }
         drop(spellings);
-        drop(open_buffers);
         drop(documents);
+        drop(open_buffers);
     }
 
     /// Return a moved-root error message if a pinned logical workspace symlink
@@ -192,8 +213,16 @@ impl FallowLspServer {
         {
             let mut open_buffers = self.open_buffers.write().await;
             let mut documents = self.documents.write().await;
+            let spellings = self.client_spellings.read().await;
             open_buffers.insert(uri.clone(), document);
-            sync_key_state(&key, &open_buffers, &mut documents, alias.as_ref());
+            sync_key_state(
+                &key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
             drop(documents);
             drop(open_buffers);
         }
@@ -247,8 +276,16 @@ impl FallowLspServer {
         let remaining = {
             let mut open_buffers = self.open_buffers.write().await;
             let mut documents = self.documents.write().await;
+            let spellings = self.client_spellings.read().await;
             open_buffers.remove(uri);
-            let remaining = sync_key_state(&key, &open_buffers, &mut documents, alias.as_ref());
+            let remaining = sync_key_state(
+                &key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
             drop(documents);
             drop(open_buffers);
             remaining
@@ -303,12 +340,20 @@ impl FallowLspServer {
         let alias = self.root_alias.read().await.clone();
         let mut open_buffers = self.open_buffers.write().await;
         let mut documents = self.documents.write().await;
+        let spellings = self.client_spellings.read().await;
         if let Some(state) = open_buffers.get_mut(uri) {
             state.known_clean = true;
-            sync_key_state(key, &open_buffers, &mut documents, alias.as_ref());
+            sync_key_state(
+                key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
         } else if let Some(state) = documents.get_mut(key) {
             state.known_clean = true;
         }
+        drop(spellings);
         drop(documents);
         drop(open_buffers);
     }
@@ -372,17 +417,27 @@ impl FallowLspServer {
     /// its own spelling: at once when they belong to the content of the
     /// buffer, else from the next run.
     async fn adopt_client_spelling(&self, key: &Uri, uri: &Uri, version: i32, buffer: u64) {
-        let default_uri = {
-            let alias = self.root_alias.read().await;
-            document_state::logical_uri_with_alias(key, alias.as_ref())
-        };
+        let alias = self.root_alias.read().await.clone();
+        let default_uri = document_state::logical_uri_with_alias(key, alias.as_ref());
         let previous = {
+            let open_buffers = self.open_buffers.read().await;
+            let mut documents = self.documents.write().await;
             let mut spellings = self.client_spellings.write().await;
             let previous = spellings
                 .get(key)
                 .cloned()
                 .unwrap_or_else(|| default_uri.clone());
             if previous == *uri {
+                sync_key_state(
+                    key,
+                    &open_buffers,
+                    &mut documents,
+                    &spellings,
+                    alias.as_ref(),
+                );
+                drop(spellings);
+                drop(documents);
+                drop(open_buffers);
                 return;
             }
             if *uri == default_uri {
@@ -390,6 +445,16 @@ impl FallowLspServer {
             } else {
                 spellings.insert(key.clone(), uri.clone());
             }
+            sync_key_state(
+                key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
+            drop(documents);
+            drop(open_buffers);
             previous
         };
         let cached = {
@@ -406,13 +471,30 @@ impl FallowLspServer {
         self.client
             .publish_diagnostics(previous, vec![], None)
             .await;
-        if let Some(diagnostics) = cached
+        if let Some(mut diagnostics) = cached
             && !self.client_pulls.load(Ordering::SeqCst)
         {
+            self.remap_related_uris(&mut diagnostics).await;
             self.client
                 .publish_diagnostics(uri.clone(), diagnostics, Some(version))
                 .await;
         }
+    }
+
+    /// Remap `related_information[].location.uri` on delivered diagnostics
+    /// using live open spellings or the pinned logical workspace root.
+    pub(super) async fn remap_related_uris(&self, items: &mut [Diagnostic]) {
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
+        let spellings = self.client_spellings.read().await;
+        document_state::remap_related_information_uris(
+            items,
+            &documents,
+            &spellings,
+            alias.as_ref(),
+        );
+        drop(spellings);
+        drop(documents);
     }
 
     /// Send the diagnostics of the document `key` under the URI spelling of
@@ -424,17 +506,24 @@ impl FallowLspServer {
     pub(super) async fn publish_to_client(
         &self,
         key: &Uri,
-        diagnostics: Vec<Diagnostic>,
+        mut diagnostics: Vec<Diagnostic>,
         version: Option<i32>,
     ) {
-        let alias = self.root_alias.read().await;
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
         let uri = document_state::outbound_uri(key, &spellings, alias.as_ref());
+        document_state::remap_related_information_uris(
+            &mut diagnostics,
+            &documents,
+            &spellings,
+            alias.as_ref(),
+        );
+        drop(documents);
         self.client
             .publish_diagnostics(uri, diagnostics, version)
             .await;
         drop(spellings);
-        drop(alias);
     }
 
     /// Drop the spelling of a closed document without diagnostics: the
@@ -593,12 +682,15 @@ impl FallowLspServer {
 }
 
 /// Recompute the canonical `documents[key]` entry from all open client URI
-/// spellings that map to `key`. Returns one remaining open client URI when at
-/// least one spelling for `key` is still open.
+/// spellings that map to `key`, preferring the active outbound URI spelling so
+/// evidence, document version, and outbound URI always come from the same
+/// buffer. Returns one remaining open client URI when at least one spelling
+/// for `key` is still open.
 fn sync_key_state(
     key: &Uri,
     open_buffers: &FxHashMap<Uri, DocumentState>,
     documents: &mut Documents,
+    spellings: &crate::publish::ClientSpellings,
     alias: Option<&document_state::WorkspaceRootAlias>,
 ) -> Option<Uri> {
     let mut matching: Vec<(&Uri, &DocumentState)> = open_buffers
@@ -610,8 +702,14 @@ fn sync_key_state(
         return None;
     }
     matching.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
-    let first_uri = matching[0].0.clone();
-    let mut merged = matching[0].1.clone();
+    let active_uri = document_state::outbound_uri(key, spellings, alias);
+    let chosen = matching
+        .iter()
+        .find(|(uri, _)| **uri == active_uri)
+        .copied()
+        .unwrap_or(matching[0]);
+    let chosen_uri = chosen.0.clone();
+    let mut merged = chosen.1.clone();
     if matching.len() > 1 {
         let all_same_content = matching
             .iter()
@@ -620,5 +718,5 @@ fn sync_key_state(
             all_same_content && matching.iter().all(|(_, state)| state.known_clean);
     }
     documents.insert(key.clone(), merged);
-    Some(first_uri)
+    Some(chosen_uri)
 }
