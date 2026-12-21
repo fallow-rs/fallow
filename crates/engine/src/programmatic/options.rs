@@ -644,17 +644,16 @@ pub struct ComplexityRunOptions<'a> {
 }
 
 /// Build the process-global Rayon pool with the [`crate::thread_pool::WORKER_STACK_SIZE`] stack
-/// and `threads` workers. Zero threads selects the Rayon default count, which
-/// honors `RAYON_NUM_THREADS`.
+/// and `threads` workers, bounded by [`crate::thread_pool::MAX_THREADS`]. Zero threads selects
+/// the bounded host parallelism (`1..=MAX_THREADS`).
 ///
 /// A process that runs analysis outside
 /// [`super::ProgrammaticAnalysisContext::install`] calls this once at startup, before
-/// any parallel work. Returns `false` when the global pool already exists or
+/// any parallel work. Returns `false` when `threads` exceeds
+/// [`crate::thread_pool::MAX_THREADS`], when the global pool already exists, or
 /// when a worker thread cannot start. Rayon then keeps its default pool.
 pub fn configure_global_analysis_pool(threads: usize) -> bool {
-    crate::thread_pool::worker_pool_builder(threads)
-        .build_global()
-        .is_ok()
+    crate::thread_pool::try_init_rayon_pool(threads).is_ok()
 }
 
 /// Derive effective programmatic health / complexity section flags.
@@ -1103,5 +1102,12 @@ mod tests {
         assert!(derived.contains(crate::health::DerivedHealthSections::HOTSPOTS));
         assert!(derived.contains(crate::health::DerivedHealthSections::SCORE));
         assert!(derived.contains(crate::health::DerivedHealthSections::FORCE_FULL));
+    }
+
+    #[test]
+    fn configure_global_analysis_pool_rejects_threads_above_ceiling() {
+        assert!(!configure_global_analysis_pool(
+            crate::thread_pool::MAX_THREADS + 1
+        ));
     }
 }

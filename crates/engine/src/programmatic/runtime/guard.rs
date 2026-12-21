@@ -61,3 +61,27 @@ pub fn report(
     serialize_guard_programmatic_json(&report)
         .map_err(|error| ProgrammaticError::new(error.to_string(), 2))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::programmatic::AnalysisOptions;
+    use crate::thread_pool::MAX_THREADS;
+
+    #[test]
+    fn guard_report_rejects_threads_above_ceiling() {
+        let project = tempfile::tempdir().expect("temp project");
+        std::fs::write(project.path().join("package.json"), r#"{"name":"guard"}"#)
+            .expect("package.json");
+        let options = AnalysisOptions {
+            root: Some(project.path().to_path_buf()),
+            threads: Some(MAX_THREADS + 1),
+            ..AnalysisOptions::default()
+        };
+        let err = report(&options, &["src/a.ts".to_string()])
+            .expect_err("guard report must reject threads above MAX_THREADS");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_INVALID_THREADS"));
+        assert_eq!(err.context.as_deref(), Some("analysis.threads"));
+        assert_eq!(err.exit_code, 2);
+    }
+}

@@ -191,7 +191,19 @@ fn extension_args(args: &[String]) -> Result<(HostContext, Vec<OsString>), Progr
             "--root" => host.root = host.root.join(value()?),
             "--config" => host.config_path = Some(value()?.into()),
             "--no-cache" => host.no_cache = true,
-            "--threads" => host.threads = value()?.parse().map_err(extensions::failure)?,
+            "--threads" => {
+                let parsed: usize = value()?.parse().map_err(extensions::failure)?;
+                let max_threads = fallow_engine::thread_pool::MAX_THREADS;
+                if parsed == 0 || parsed > max_threads {
+                    return Err(ProgrammaticError::new(
+                        format!("threads must be between 1 and {max_threads}, got {parsed}"),
+                        2,
+                    )
+                    .with_code("FALLOW_INVALID_THREADS")
+                    .with_context("analysis.threads"));
+                }
+                host.threads = parsed;
+            }
             "--allow-remote-extends" => host.allow_remote_extends = true,
             // A filter value that starts with a dash still belongs to the filter.
             "--repo"
