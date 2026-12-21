@@ -10,7 +10,6 @@ use serde_json::Value;
 
 use crate::ci_input_file::{read_envelope, read_text_file};
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
-use crate::exit_codes::NETWORK_FAILURE;
 use crate::http::url_encode_path_segment;
 use crate::http::{
     RETRY_MAX_WAIT_SECONDS, ResponseBodyReader, SendCompactJson, sanitize_network_error,
@@ -32,7 +31,7 @@ mod review_post;
 use check_run::{PostCheckRunInput, post_check_run};
 use markers::{extract_fallow_fingerprint, parse_resolution_marker};
 use pr_comment_post::{PostPrCommentInput, post_pr_comment};
-use provider_state::{ProviderStateError, github_graphql_url, load_provider_state};
+use provider_state::{ProviderStateError, github_graphql_url, github_token, load_provider_state};
 use review_post::{PostReviewInput, post_review};
 
 pub enum CiCommand {
@@ -311,7 +310,7 @@ fn reconcile_review(
             return emit_coded_error_with_style(
                 e.message(),
                 e.code(),
-                NETWORK_FAILURE,
+                e.exit_code(),
                 output,
                 json_style,
             );
@@ -1646,12 +1645,6 @@ fn require_target<'a>(label: &str, target: Option<&'a str>) -> Result<&'a str, S
     target
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| format!("{label} id is required"))
-}
-
-fn github_token() -> Result<String, String> {
-    std::env::var("GH_TOKEN")
-        .or_else(|_| std::env::var("GITHUB_TOKEN"))
-        .map_err(|_| "GitHub reconciliation requires GH_TOKEN or GITHUB_TOKEN".to_owned())
 }
 
 fn process_env(name: &str) -> Option<String> {

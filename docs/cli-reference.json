@@ -18783,7 +18783,9 @@
               "global": false,
               "help_heading": null,
               "required": false,
-              "conflicts_with": [],
+              "conflicts_with": [
+                "JWT"
+              ],
               "negates": null,
               "negated_by": null
             },

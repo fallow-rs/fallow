@@ -475,23 +475,25 @@ fn to_json(issue: &Issue, outcome: &Outcome, diagnostics: bool) -> serde_json::V
 fn print_human(issue: &Issue, outcome: &Outcome) {
     match outcome {
         Outcome::Created { issue_url } => {
-            println!("Created issue: {issue_url}");
+            fallow_output::host::sink::outln!("Created issue: {issue_url}");
         }
         Outcome::Preview => {
-            println!(
+            fallow_output::host::sink::outln!(
                 "Feedback preview. Nothing was sent. The issue will be public on github.com/{FEEDBACK_REPOSITORY}.\n"
             );
             print_issue(issue);
-            println!(
+            fallow_output::host::sink::outln!(
                 "\nTo create the issue, run the same command with --yes (uses the GitHub CLI)."
             );
-            println!("Or open this link: {}", issue.url);
+            fallow_output::host::sink::outln!("Or open this link: {}", issue.url);
         }
         Outcome::Manual { reason } => {
-            eprintln!("The issue was not created: {reason}.");
-            println!("Open this link to file the issue: {}", issue.url);
+            crate::errln!("The issue was not created: {reason}.");
+            fallow_output::host::sink::outln!("Open this link to file the issue: {}", issue.url);
             if issue.url_truncated {
-                println!("The link holds a shortened report. The full report:\n");
+                fallow_output::host::sink::outln!(
+                    "The link holds a shortened report. The full report:\n"
+                );
                 print_issue(issue);
             }
         }
@@ -499,8 +501,8 @@ fn print_human(issue: &Issue, outcome: &Outcome) {
 }
 
 fn print_issue(issue: &Issue) {
-    println!("Title: {}\n", issue.title);
-    println!("{}", issue.body.trim_end());
+    fallow_output::host::sink::outln!("Title: {}\n", issue.title);
+    fallow_output::host::sink::outln!("{}", issue.body.trim_end());
 }
 
 #[cfg(test)]

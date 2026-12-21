@@ -7,7 +7,6 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
-use crate::exit_codes::NETWORK_FAILURE;
 use crate::http::try_api_agent;
 
 use super::{
@@ -82,7 +81,7 @@ pub(super) fn post_review(
             return emit_coded_error_with_style(
                 e.message(),
                 e.code(),
-                NETWORK_FAILURE,
+                e.exit_code(),
                 output,
                 json_style,
             );

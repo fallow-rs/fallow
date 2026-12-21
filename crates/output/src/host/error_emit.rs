@@ -121,13 +121,14 @@ pub fn requested_json_style() -> JsonStyle {
     }
 }
 
+/// Write one line to stderr without panicking when the reader closes the pipe.
+fn write_stderr_line(args: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr().lock(), "{args}");
+}
+
 /// Preserve the error code and remediation hint in JSON. In human output,
 /// print the hint on a separate line after the message.
-#[expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "structured error emission for CLI surfaces"
-)]
 pub fn emit_programmatic_error(
     error: &crate::ProgrammaticError,
     output: OutputFormat,
@@ -140,14 +141,14 @@ pub fn emit_programmatic_error(
                 .with_code(error.code.clone())
                 .with_help(error.help.clone());
             if let Ok(json) = json_style.serialize(&error_obj) {
-                println!("{json}");
+                super::sink::stdoutln!("{json}");
             }
         }
         ErrorTarget::Text => {
             if let Some(help) = &error.help {
-                eprintln!("Error: {}\n  hint: {help}", error.message);
+                write_stderr_line(format_args!("Error: {}\n  hint: {help}", error.message));
             } else {
-                eprintln!("Error: {}", error.message);
+                write_stderr_line(format_args!("Error: {}", error.message));
             }
         }
     }
@@ -160,11 +161,6 @@ pub fn emit_programmatic_error(
 /// have a hint in hand but no [`crate::ProgrammaticError`]: JSON callers
 /// read the remedy off `help`, human callers get it on its own `hint:` line
 /// instead of one long sentence that soft-wraps.
-#[expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "structured error emission for CLI surfaces"
-)]
 pub fn emit_error_with_hint(
     message: &str,
     hint: &str,
@@ -177,11 +173,11 @@ pub fn emit_error_with_hint(
             let error_obj =
                 crate::ErrorOutput::new(message, exit_code.get()).with_help(Some(hint.to_string()));
             if let Ok(json) = requested_json_style().serialize(&error_obj) {
-                println!("{json}");
+                super::sink::stdoutln!("{json}");
             }
         }
         ErrorTarget::Text => {
-            eprintln!("Error: {message}\n  hint: {hint}");
+            write_stderr_line(format_args!("Error: {message}\n  hint: {hint}"));
         }
     }
     ExitCode::from(exit_code)
@@ -199,11 +195,6 @@ pub fn emit_error_with_style(
 
 /// [`emit_error_with_style`] with the stable machine-readable `code` of the
 /// error document. Human output prints only the message.
-#[expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "structured error emission for CLI surfaces"
-)]
 pub fn emit_coded_error_with_style(
     message: &str,
     code: Option<&str>,
@@ -217,11 +208,11 @@ pub fn emit_coded_error_with_style(
             let error_obj = crate::ErrorOutput::new(message, exit_code.get())
                 .with_code(code.map(str::to_owned));
             if let Ok(json) = json_style.serialize(&error_obj) {
-                println!("{json}");
+                super::sink::stdoutln!("{json}");
             }
         }
         ErrorTarget::Text => {
-            eprintln!("Error: {message}");
+            write_stderr_line(format_args!("Error: {message}"));
         }
     }
     ExitCode::from(exit_code)

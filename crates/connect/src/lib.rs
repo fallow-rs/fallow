@@ -178,7 +178,7 @@ impl ConnectCommand {
                 ci::run(dispatch_ci::map_ci_subcommand(subcommand), output, style)
             }
             Self::Cloud { subcommand } => {
-                cloud_login::run(&map_cloud_subcommand(subcommand), output, style)
+                cloud_login::run(&map_cloud_subcommand(subcommand), output, style, host.quiet)
             }
             Self::Feedback(args) => feedback::run(&args, output, style),
             Self::Telemetry { subcommand } => telemetry::run(subcommand.into(), output, style),
@@ -279,6 +279,15 @@ fn print_notice(
 ) -> bool {
     (success && opt_in()) || (!cache_notice && (hint() || (success && update())))
 }
+
+/// Write one line to stderr without panicking when the reader closes the pipe.
+macro_rules! errln {
+    ($($arg:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
+    }};
+}
+pub(crate) use errln;
 
 #[cfg(test)]
 mod tests {
