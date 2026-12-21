@@ -776,6 +776,8 @@ pub struct PathRule {
     /// for workspaces because they intentionally operate on segment names rather
     /// than the full project-relative path.
     pub exclude_segment_regexes: Vec<String>,
+    /// Additional glob constraints that a path must also match (intersection).
+    pub required_globs: Vec<String>,
     /// Whether the leading `../` segments of `pattern` are relative to the
     /// plugin root, so the workspace prefix resolves them. Only the Module
     /// Federation reader sets it, for an `exposes` target in a sibling
@@ -808,6 +810,7 @@ impl PathRule {
             exclude_globs: Vec::new(),
             exclude_regexes: Vec::new(),
             exclude_segment_regexes: Vec::new(),
+            required_globs: Vec::new(),
             parent_relative: false,
             package_relative: false,
             fixture_like: false,
@@ -865,6 +868,12 @@ impl PathRule {
     }
 
     #[must_use]
+    fn with_required_glob(mut self, pattern: impl Into<String>) -> Self {
+        self.required_globs.push(pattern.into());
+        self
+    }
+
+    #[must_use]
     fn with_excluded_regexes<I, S>(mut self, patterns: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -910,6 +919,7 @@ impl PathRule {
                 .map(|pattern| prefix_workspace_regex(pattern, ws_prefix))
                 .collect(),
             exclude_segment_regexes: self.exclude_segment_regexes.clone(),
+            required_globs: self.required_globs.clone(),
             parent_relative: false,
             package_relative: false,
             fixture_like: self.fixture_like,
@@ -1435,9 +1445,7 @@ pub trait Plugin: Send + Sync {
         self.resolve_config(ast, root)
     }
 
-    /// Parse a config file that a package script passes with `--config` or
-    /// `-c`. The script runs the tool in `root`, also for a config in a
-    /// subdirectory. The default is [`Plugin::resolve_config_in_project`].
+    /// Parse a config file that a package script passes with `--config` or `-c`.
     fn resolve_script_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,
@@ -1445,6 +1453,16 @@ pub trait Plugin: Send + Sync {
         project_root: &Path,
     ) -> PluginResult {
         self.resolve_config_in_project(ast, root, project_root)
+    }
+
+    fn resolve_script_config_with_emit(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+        project_root: &Path,
+        _emit_override: crate::scripts::TscEmitOverride,
+    ) -> PluginResult {
+        self.resolve_script_config(ast, root, project_root)
     }
 
     #[cfg(test)]

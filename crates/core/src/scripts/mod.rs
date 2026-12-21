@@ -52,6 +52,7 @@ use std::{path::Path, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+pub use command_args::TscEmitOverride;
 #[cfg(test)]
 use command_args::extract_config_arg;
 pub use command_args::{IgnoredCommandEntries, script_externalizes_packages, script_program_files};
@@ -893,10 +894,6 @@ pub struct ScriptAnalysis {
 
 impl ScriptAnalysis {
     /// Drop repeated config and entry paths, keeping first-seen order.
-    ///
-    /// A body reached both as its own script and through package-manager
-    /// indirection is scanned more than once, and every consumer turns these
-    /// lists into patterns one by one.
     fn dedupe_paths(&mut self) {
         retain_first_seen(&mut self.config_files);
         retain_first_seen(&mut self.binary_config_files);
@@ -909,10 +906,9 @@ impl ScriptAnalysis {
 /// A config file argument and the binary that received it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BinaryConfigFile {
-    /// The binary name (e.g., "vitest").
     pub binary: String,
-    /// The config path as it appeared in the script, relative to the package.
     pub path: String,
+    pub tsc_emit_override: TscEmitOverride,
 }
 
 fn retain_first_seen<T: Clone + Eq + std::hash::Hash>(values: &mut Vec<T>) {
@@ -929,27 +925,19 @@ pub struct ScriptCommand {
     pub config_args: Vec<String>,
     /// File path arguments (positional args that look like file paths).
     pub file_args: Vec<String>,
-    /// The command that receives `file_args` and `config_args`. It differs
-    /// from `binary` for a command wrapper (`varlock run -- npx eslint`
-    /// records `eslint`) and for a Vite+ subcommand (`vp test` records
-    /// `vitest`). `ignoreCommandEntries` matches this name.
+    /// Command receiving `file_args` and `config_args` (after wrappers or `vp`).
     pub file_args_command: String,
-    /// Packages this command names through a flag value rather than by
-    /// importing them or invoking them as the binary.
+    /// Packages named through a flag value.
     pub flag_packages: Vec<String>,
-    /// `node_modules/.bin/<name>` paths passed in arguments, flag values,
-    /// environment assignments, or inline `sh -c` commands.
+    /// `node_modules/.bin/<name>` paths passed in arguments or inline `sh -c`.
     bin_path_args: Vec<String>,
     /// A package whose CLI subcommand runs the production application.
     pub production_runtime_host: Option<&'static str>,
-    /// The subset of `file_args` that `file_args_command` runs as tests with
-    /// the built-in test runner of a runtime (`node --test`, `bun test`,
-    /// `deno test`). These files are test entry points.
+    /// Subset of `file_args` run as tests (`node --test`, `bun test`, `deno test`).
     pub test_file_args: Vec<String>,
-    /// Whether `file_args_command` is a script runtime that runs `file_args`
-    /// as modules (`node scripts/build`). A module argument can name a
-    /// directory with an index file.
+    /// Whether `file_args_command` runs `file_args` as modules (`node scripts/build`).
     pub runs_modules: bool,
+    pub tsc_emit_override: TscEmitOverride,
 }
 
 impl ScriptCommand {
@@ -1230,11 +1218,19 @@ fn accumulate_parsed_commands(
         }
         bin_paths::extend_non_package_entries(&mut result.entry_files, cmd.entry_files(ignored));
         result.used_packages.extend(cmd.flag_packages);
+        if cmd.tsc_emit_override == TscEmitOverride::ImplicitNoEmit {
+            result.binary_config_files.push(BinaryConfigFile {
+                binary: cmd.file_args_command.clone(),
+                path: "tsconfig.json".to_owned(),
+                tsc_emit_override: TscEmitOverride::NoEmit,
+            });
+        }
         result
             .binary_config_files
             .extend(cmd.config_args.iter().map(|path| BinaryConfigFile {
                 binary: cmd.file_args_command.clone(),
                 path: path.clone(),
+                tsc_emit_override: cmd.tsc_emit_override,
             }));
         result.config_files.extend(cmd.config_args);
     }
@@ -2370,6 +2366,7 @@ fn parse_command_segment(
             flag_packages: wrapper_flag_packages,
             test_file_args: location.resolve_all(wrapped.test_file_args, catalog),
             runs_modules: wrapped.runs_modules,
+            tsc_emit_override: wrapped.tsc_emit_override,
             ..ScriptCommand::default()
         }));
         let Some(next) = shell::skip_initial_wrappers(seg.tokens, command_start) else {
@@ -2416,8 +2413,7 @@ fn push_leaf_outcomes(
         return;
     }
 
-    let (args_command, (file_args, config_args), runs_modules) =
-        command_path_args(&binary, seg, idx);
+    let path_args = command_path_args(&binary, seg, idx);
     let mut flag_packages = runner_packages;
     for pkg in flag_credits::flag_referenced_packages(&binary, &seg.tokens[idx + 1..]) {
         if !flag_packages.contains(&pkg) {
@@ -2425,17 +2421,19 @@ fn push_leaf_outcomes(
         }
     }
     let production_runtime_host = command_runtime_host(&binary, &seg.tokens[idx + 1..], location);
-    let test_file_args = node_test::test_file_args(&binary, &seg.tokens[idx + 1..], &file_args);
+    let test_file_args =
+        node_test::test_file_args(&binary, &seg.tokens[idx + 1..], &path_args.file_args);
     outcomes.push(SegmentOutcome::Command(ScriptCommand {
         test_file_args: location.resolve_all(test_file_args, catalog),
-        file_args_command: args_command,
+        file_args_command: path_args.command,
         binary,
-        config_args: location.resolve_all(config_args, catalog),
-        file_args: location.resolve_all(file_args, catalog),
+        config_args: location.resolve_all(path_args.config_args, catalog),
+        file_args: location.resolve_all(path_args.file_args, catalog),
         flag_packages,
         bin_path_args,
         production_runtime_host,
-        runs_modules,
+        runs_modules: path_args.runs_modules,
+        tsc_emit_override: path_args.tsc_emit_override,
     }));
 }
 

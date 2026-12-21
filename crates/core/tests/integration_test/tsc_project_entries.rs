@@ -477,3 +477,262 @@ fn production_mode_does_not_seed_compiler_selected_type_tests() {
         "cold and warm cache runs must produce identical unused-file results"
     );
 }
+
+#[test]
+fn root_no_emit_config_does_not_exempt_runtime_package_named_dts_test() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write_files(
+        tmp.path(),
+        &[
+            (
+                "package.json",
+                r#"{
+                    "name": "repo",
+                    "private": true,
+                    "main": "src/index.ts",
+                    "scripts": {
+                        "test:types": "tsc -p tsconfig.test.json --noEmit"
+                    },
+                    "devDependencies": {
+                        "typescript": "^5.0.0"
+                    }
+                }"#,
+            ),
+            (
+                "tsconfig.test.json",
+                r#"{
+                    "compilerOptions": { "noEmit": true },
+                    "include": [
+                        "packages/dts-test/src/**/*",
+                        "packages/public-pkg/dts-test/src/**/*"
+                    ]
+                }"#,
+            ),
+            (
+                "packages/dts-test/package.json",
+                r#"{ "name": "@acme/dts-test", "private": true, "main": "src/index.ts" }"#,
+            ),
+            ("packages/dts-test/src/index.ts", "export const ok = 1;\n"),
+            ("packages/dts-test/src/dead.ts", "export const dead = 2;\n"),
+            (
+                "packages/public-pkg/dts-test/package.json",
+                r#"{ "name": "public-dts-test", "private": false }"#,
+            ),
+            (
+                "packages/public-pkg/dts-test/src/dead.ts",
+                "export const deadPublic = 3;\n",
+            ),
+            ("src/index.ts", "export const root = 1;\n"),
+        ],
+    );
+
+    let config = create_config(tmp.path().to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let unused = sorted_unused_files(&results, &config.root);
+    assert!(
+        unused.contains(&"packages/dts-test/src/dead.ts".to_string()),
+        "a runtime package named dts-test must not have its dead source exempted by a root tsconfig: {unused:?}"
+    );
+    assert!(
+        unused.contains(&"packages/public-pkg/dts-test/src/dead.ts".to_string()),
+        "a non-private package named dts-test must not have its dead source exempted by a root tsconfig: {unused:?}"
+    );
+}
+
+#[test]
+fn cli_no_emit_override_seeds_root_test_types_despite_inherited_emit_options() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write_files(
+        tmp.path(),
+        &[
+            (
+                "package.json",
+                r#"{
+                    "name": "repo",
+                    "private": true,
+                    "main": "src/index.ts",
+                    "scripts": {
+                        "test:types": "tsc -p tsconfig.test.json --noEmit",
+                        "build:types": "tsc -p types --noEmit false"
+                    },
+                    "devDependencies": {
+                        "typescript": "^5.0.0"
+                    }
+                }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{
+                    "compilerOptions": { "outDir": "dist", "declaration": true },
+                    "include": ["src"]
+                }"#,
+            ),
+            (
+                "tsconfig.test.json",
+                r#"{
+                    "extends": "./tsconfig.json",
+                    "include": ["test/types/**/*"]
+                }"#,
+            ),
+            (
+                "types/tsconfig.json",
+                r#"{
+                    "compilerOptions": { "noEmit": true, "outDir": "dist" },
+                    "include": ["./*"]
+                }"#,
+            ),
+            ("types/built.ts", "export type Built = string;\n"),
+            ("src/index.ts", "export const app = 1;\n"),
+            ("src/dead.ts", "export const dead = 2;\n"),
+            ("test/types/check.ts", "export type Check = number;\n"),
+        ],
+    );
+
+    let config = create_config(tmp.path().to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert_eq!(
+        sorted_unused_files(&results, &config.root),
+        vec!["src/dead.ts", "types/built.ts"],
+        "CLI `--noEmit` must override inherited emit options, and `--noEmit false` must disable noEmit"
+    );
+}
+
+#[test]
+fn root_include_and_exclude_globs_preserve_compiler_selection() {
+    // 1. `test/*l.ts` does not match `test/val.test-d.ts` in tsc.
+    let tmp_mismatch = tempfile::tempdir().expect("tempdir");
+    write_files(
+        tmp_mismatch.path(),
+        &[
+            (
+                "package.json",
+                r#"{
+                    "name": "repo",
+                    "private": true,
+                    "main": "src/index.ts",
+                    "scripts": { "typecheck": "tsc --noEmit" },
+                    "devDependencies": { "typescript": "^5.0.0" }
+                }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "noEmit": true }, "include": ["test/*l.ts"] }"#,
+            ),
+            ("src/index.ts", "export const ok = 1;\n"),
+            ("test/val.test-d.ts", "export type Val = string;\n"),
+        ],
+    );
+    let cfg = create_config(tmp_mismatch.path().to_path_buf());
+    let res = crate::run(&cfg).expect("analysis should succeed");
+    assert_eq!(
+        sorted_unused_files(&res, &cfg.root),
+        vec!["test/val.test-d.ts"],
+        "`test/*l.ts` must not seed `test/val.test-d.ts`"
+    );
+
+    // 2. `test/*.ts*` matches `test/val.test-d.ts` and `test/val.test-d.tsx` in tsc.
+    let tmp_match = tempfile::tempdir().expect("tempdir");
+    write_files(
+        tmp_match.path(),
+        &[
+            (
+                "package.json",
+                r#"{
+                    "name": "repo",
+                    "private": true,
+                    "main": "src/index.ts",
+                    "scripts": { "typecheck": "tsc --noEmit" },
+                    "devDependencies": { "typescript": "^5.0.0" }
+                }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "noEmit": true }, "include": ["test/*.ts*"] }"#,
+            ),
+            ("src/index.ts", "export const ok = 1;\n"),
+            ("test/val.test-d.ts", "export type Val = string;\n"),
+            ("test/dead.ts", "export const dead = 1;\n"),
+        ],
+    );
+    let cfg = create_config(tmp_match.path().to_path_buf());
+    let res = crate::run(&cfg).expect("analysis should succeed");
+    assert_eq!(
+        sorted_unused_files(&res, &cfg.root),
+        vec!["test/dead.ts"],
+        "`test/*.ts*` must seed `test/val.test-d.ts` without exempting `test/dead.ts`"
+    );
+
+    // 3. `exclude: ["."]` excludes all files under root.
+    let tmp_exclude = tempfile::tempdir().expect("tempdir");
+    write_files(
+        tmp_exclude.path(),
+        &[
+            (
+                "package.json",
+                r#"{
+                    "name": "repo",
+                    "private": true,
+                    "main": "src/index.ts",
+                    "scripts": { "typecheck": "tsc --noEmit" },
+                    "devDependencies": { "typescript": "^5.0.0" }
+                }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "noEmit": true }, "include": ["test/**/*"], "exclude": ["."] }"#,
+            ),
+            ("src/index.ts", "export const ok = 1;\n"),
+            ("test/val.test-d.ts", "export type Val = string;\n"),
+        ],
+    );
+    let cfg = create_config(tmp_exclude.path().to_path_buf());
+    let res = crate::run(&cfg).expect("analysis should succeed");
+    assert_eq!(
+        sorted_unused_files(&res, &cfg.root),
+        vec!["test/val.test-d.ts"],
+        "`exclude: [\".\"]` must exclude root files"
+    );
+}
+
+#[test]
+fn informational_and_clean_tsc_commands_do_not_seed_entries() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    write_files(
+        tmp.path(),
+        &[
+            (
+                "package.json",
+                r#"{
+                    "name": "repo",
+                    "private": true,
+                    "main": "src/index.ts",
+                    "scripts": {
+                        "debug:config": "tsc -p tsconfig.test.json --showConfig",
+                        "debug:files": "tsc -p tsconfig.test.json --listFilesOnly",
+                        "clean:types": "tsc -b tsconfig.test.json --clean"
+                    },
+                    "devDependencies": {
+                        "typescript": "^5.0.0"
+                    }
+                }"#,
+            ),
+            (
+                "tsconfig.test.json",
+                r#"{
+                    "compilerOptions": { "noEmit": true },
+                    "include": ["test/types/**/*"]
+                }"#,
+            ),
+            ("src/index.ts", "export const ok = 1;\n"),
+            ("test/types/check.ts", "export type Check = string;\n"),
+        ],
+    );
+
+    let config = create_config(tmp.path().to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert_eq!(
+        sorted_unused_files(&results, &config.root),
+        vec!["test/types/check.ts"],
+        "informational (`--showConfig`, `--listFilesOnly`) and `--clean` tsc commands must not seed entry points"
+    );
+}

@@ -2671,10 +2671,12 @@ fn script_config_files_outside_the_project_root_are_not_read() {
         scripts::BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "../../../outside/vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: scripts::TscEmitOverride::None,
         },
         scripts::BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "../../shared/vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: scripts::TscEmitOverride::None,
         },
     ];
 
@@ -2725,6 +2727,7 @@ fn script_config_file_symlink_outside_the_project_root_is_not_read() {
     let config_files = [scripts::BinaryConfigFile {
         binary: "vitest".to_string(),
         path: "vitest.e2e.config.ts".to_string(),
+        tsc_emit_override: scripts::TscEmitOverride::None,
     }];
 
     let declared_deps = FxHashSet::default();

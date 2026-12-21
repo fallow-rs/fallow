@@ -50,6 +50,10 @@ use fallow_config::{MergedTsconfig, TsconfigFileSet};
 
 use super::config_parser::{lexical_normalize, path_to_config_string};
 use super::{PathRule, PluginResult};
+use crate::scripts::TscEmitOverride;
+
+/// Required suffix glob for `.test-d.*` TypeScript declaration tests.
+const TEST_D_REQUIRED_GLOB: &str = "**/*.test-d.{ts,tsx,mts,cts}";
 
 /// The binaries of the TypeScript compiler: `tsc`, the native preview
 /// `tsgo`, and the native port `tsrs`. A script that runs one of them names
@@ -84,7 +88,12 @@ const RUNTIME_MANIFEST_FIELDS: &[&str] = &["main", "module", "exports", "bin", "
 
 /// Add the files that the project of `merged` selects as entry patterns
 /// relative to `root`, the directory that the script runs in.
-pub(super) fn add_project_entries(merged: &MergedTsconfig, root: &Path, result: &mut PluginResult) {
+pub(super) fn add_project_entries(
+    merged: &MergedTsconfig,
+    root: &Path,
+    emit_override: TscEmitOverride,
+    result: &mut PluginResult,
+) {
     let root = lexical_normalize(root);
     let config_dir = lexical_normalize(merged.config_dir());
     if !config_dir.starts_with(&root) {
@@ -95,15 +104,17 @@ pub(super) fn add_project_entries(merged: &MergedTsconfig, root: &Path, result: 
         config_dir: &config_dir,
     };
     if config_dir == root {
-        if !builds_output(merged) && is_dedicated_type_test_package(&config_dir, &root) {
+        if !builds_output(merged, emit_override)
+            && is_dedicated_type_test_package(&config_dir, &root)
+        {
             add_nested_project_entries(merged, &scope, result);
         } else {
-            add_root_type_test_entries(merged, &scope, result);
+            add_root_type_test_entries(merged, &scope, emit_override, result);
         }
         return;
     }
     if (is_named_package(&config_dir, &root) && !is_dedicated_type_test_package(&config_dir, &root))
-        || builds_output(merged)
+        || builds_output(merged, emit_override)
     {
         return;
     }
@@ -162,29 +173,34 @@ fn add_nested_project_entries(
 fn add_root_type_test_entries(
     merged: &MergedTsconfig,
     scope: &ProjectScope<'_>,
+    emit_override: TscEmitOverride,
     result: &mut PluginResult,
 ) {
     let excludes = collect_excludes(merged, scope);
     let files = merged.file_set(TsconfigFileSet::Files);
     let includes = collect_includes(merged, scope.config_dir, files.is_some());
     let extensions = project_extensions(merged);
-    let allow_dedicated_dirs = !builds_output(merged);
+    let allow_dedicated_dirs = !builds_output(merged, emit_override);
 
     for (base, pattern) in &includes {
         let Some(glob) = scope.include_glob(base, pattern, &extensions) else {
             continue;
         };
-        let entry_glob = if is_explicit_test_d_glob(&glob)
-            || (allow_dedicated_dirs && is_dedicated_type_test_glob(&glob))
+        if is_explicit_test_d_glob(&glob)
+            || (allow_dedicated_dirs && is_dedicated_type_test_glob_in_scope(&glob, scope.root))
         {
-            Some(glob)
-        } else {
-            narrow_to_type_test_glob(&glob)
-        };
-        if let Some(entry_glob) = entry_glob {
             result.entry_patterns.push(
-                PathRule::new(entry_glob)
+                PathRule::new(glob)
                     .with_excluded_globs(excludes.iter().cloned())
+                    .into_fixture_like(),
+            );
+        } else if glob.contains(['*', '?', '{']) {
+            // Preserve the exact compiler include and exclude globs while
+            // intersecting with `*.test-d.{ts,tsx,mts,cts}`.
+            result.entry_patterns.push(
+                PathRule::new(glob)
+                    .with_excluded_globs(excludes.iter().cloned())
+                    .with_required_glob(TEST_D_REQUIRED_GLOB)
                     .into_fixture_like(),
             );
         }
@@ -199,7 +215,7 @@ fn add_root_type_test_entries(
                 continue;
             };
             if is_explicit_test_d_glob(&rel)
-                || (allow_dedicated_dirs && is_dedicated_type_test_glob(&rel))
+                || (allow_dedicated_dirs && is_dedicated_type_test_glob_in_scope(&rel, scope.root))
             {
                 result
                     .entry_patterns
@@ -289,16 +305,11 @@ fn is_explicit_test_d_glob(glob: &str) -> bool {
 }
 
 /// Whether `glob` targets a dedicated type-test directory such as
-/// `test/types/**/*`, `tests/types/**/*`, or `test-d/**/*`.
-fn is_dedicated_type_test_glob(glob: &str) -> bool {
+/// `test/types/**/*`, `tests/types/**/*`, or `test-d/**/*`, without matching
+/// a runtime or non-private package manifest at or below that directory.
+fn is_dedicated_type_test_glob_in_scope(glob: &str, root: &Path) -> bool {
     let segments: Vec<&str> = glob.split('/').collect();
-    if segments
-        .iter()
-        .any(|segment| is_type_test_dir_name(segment))
-    {
-        return true;
-    }
-    segments.windows(2).any(|pair| {
+    if let Some(pair_end) = segments.windows(2).position(|pair| {
         let first_is_test = matches!(
             pair[0].to_ascii_lowercase().as_str(),
             "test" | "tests" | "__tests__"
@@ -308,51 +319,86 @@ fn is_dedicated_type_test_glob(glob: &str) -> bool {
             "types" | "type" | "dts" | "typing" | "typings"
         );
         first_is_test && second_is_types
-    })
+    }) {
+        let matched_end = pair_end + 1;
+        return !has_non_type_test_package_manifest(&segments, matched_end, root);
+    }
+    if let Some(idx) = segments
+        .iter()
+        .position(|segment| is_type_test_dir_name(segment))
+    {
+        return !has_non_type_test_package_manifest(&segments, idx, root);
+    }
+    false
 }
 
-/// Narrow a general wildcard include glob (such as `test/**/*.{ts,tsx,mts,cts}`)
-/// to match only `.test-d.` TypeScript files under that scope.
-fn narrow_to_type_test_glob(glob: &str) -> Option<String> {
-    let (dir, last) = glob.rsplit_once('/').unwrap_or(("", glob));
-    let (stem, ext) = last.split_once('.')?;
-    if !stem.contains(['*', '?']) {
-        return None;
-    }
-    let narrowed_ext = if let Some(inner) = ext.strip_prefix('{').and_then(|s| s.strip_suffix('}'))
+/// Whether the matched type-test directory (or any concrete subdirectory after
+/// it in `segments`) contains a `package.json` that is not a private
+/// dedicated type-test package.
+fn has_non_type_test_package_manifest(segments: &[&str], matched_idx: usize, root: &Path) -> bool {
+    if segments[..=matched_idx]
+        .iter()
+        .any(|segment| segment.contains(['*', '?', '{']))
     {
-        let ts_exts: Vec<&str> = inner
-            .split(',')
-            .filter(|e| matches!(*e, "ts" | "tsx" | "mts" | "cts"))
-            .collect();
-        match ts_exts.as_slice() {
-            [] => return None,
-            [single] => (*single).to_owned(),
-            many => format!("{{{}}}", many.join(",")),
+        return false;
+    }
+    let mut dir = root.to_path_buf();
+    for segment in &segments[..=matched_idx] {
+        dir.push(segment);
+    }
+    if is_disallowed_package_manifest(&dir, root) {
+        return true;
+    }
+    for segment in &segments[matched_idx + 1..] {
+        if segment.contains(['*', '?', '{']) {
+            break;
         }
-    } else if matches!(ext, "ts" | "tsx" | "mts" | "cts") {
-        ext.to_owned()
-    } else {
-        return None;
+        dir.push(segment);
+        if is_disallowed_package_manifest(&dir, root) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `dir/package.json` declares a package (named, non-private, or with
+/// runtime entry fields) that does not qualify as a private dedicated
+/// type-test package.
+fn is_disallowed_package_manifest(dir: &Path, root: &Path) -> bool {
+    let Some(json) = read_package_manifest(dir, root) else {
+        return false;
     };
-    let narrowed_last = format!("{stem}.test-d.{narrowed_ext}");
-    Some(if dir.is_empty() {
-        narrowed_last
-    } else {
-        format!("{dir}/{narrowed_last}")
-    })
+    let has_name = json.get("name").is_some_and(serde_json::Value::is_string);
+    let has_runtime_entry = RUNTIME_MANIFEST_FIELDS
+        .iter()
+        .any(|field| json.get(*field).is_some());
+    let explicitly_public = json.get("private").and_then(serde_json::Value::as_bool) == Some(false);
+    if !has_name && !has_runtime_entry && !explicitly_public {
+        return false;
+    }
+    !is_dedicated_type_test_package(dir, root)
 }
 
 /// The compiler options that make a project a build of the package: an
 /// `outDir`, or declaration files for other projects to read.
 const BUILD_FLAGS: &[&str] = &["composite", "declaration", "emitDeclarationOnly"];
 
-/// Whether the project builds output for the package: it emits, and it sets
-/// an `outDir` or one of [`BUILD_FLAGS`].
-fn builds_output(merged: &MergedTsconfig) -> bool {
-    !compiler_flag(merged, "noEmit")
-        && (merged.path_option("outDir").is_some()
-            || BUILD_FLAGS.iter().any(|flag| compiler_flag(merged, flag)))
+/// Whether the project builds output for the package, honoring CLI emit
+/// overrides from the invoking script.
+fn builds_output(merged: &MergedTsconfig, emit_override: TscEmitOverride) -> bool {
+    match emit_override {
+        TscEmitOverride::NoEmit | TscEmitOverride::ImplicitNoEmit => false,
+        TscEmitOverride::BuildsOutput => true,
+        TscEmitOverride::AllowEmit => {
+            merged.path_option("outDir").is_some()
+                || BUILD_FLAGS.iter().any(|flag| compiler_flag(merged, flag))
+        }
+        TscEmitOverride::None => {
+            !compiler_flag(merged, "noEmit")
+                && (merged.path_option("outDir").is_some()
+                    || BUILD_FLAGS.iter().any(|flag| compiler_flag(merged, flag)))
+        }
+    }
 }
 
 /// Whether the project selects JavaScript files too.
@@ -417,7 +463,7 @@ impl ProjectScope<'_> {
         let path = lexical_normalize(&base.join(pattern));
         let glob = path_to_config_string(path.strip_prefix(self.root).ok()?);
         if glob.is_empty() {
-            return None;
+            return Some(["*".to_owned(), "**/*".to_owned()]);
         }
         let below = format!("{glob}/**");
         Some([glob, below])

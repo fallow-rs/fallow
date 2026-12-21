@@ -1213,17 +1213,19 @@ impl PluginRegistry {
         let matches = self.collect_script_config_matches(input, &mut aggregated);
         let files: Vec<_> = matches
             .iter()
-            .map(|(path, plugin, _)| (path.as_path(), *plugin))
+            .map(|(path, plugin, _, _)| (path.as_path(), *plugin))
             .collect();
+        let emit_overrides: Vec<_> = matches.iter().map(|(_, _, _, emit)| *emit).collect();
         let results = resolve_files(
             &files,
             input.package_root,
             input.project_root,
             ConfigMode::Script {
                 production_mode: input.production_mode,
+                emit_overrides: &emit_overrides,
             },
         );
-        for ((abs_path, plugin, rel_path), resolved) in matches.into_iter().zip(results) {
+        for ((abs_path, plugin, rel_path, _), resolved) in matches.into_iter().zip(results) {
             let Some(plugin_result) = resolved else {
                 continue;
             };
@@ -1259,7 +1261,7 @@ impl PluginRegistry {
         &'a self,
         input: &ScriptConfigResolveInput<'_>,
         aggregated: &mut AggregatedPluginResult,
-    ) -> Vec<(PathBuf, &'a dyn Plugin, String)> {
+    ) -> Vec<(PathBuf, &'a dyn Plugin, String, scripts::TscEmitOverride)> {
         let mut matches = Vec::new();
         for config_file in input.config_files {
             let Some(rel_path) =
@@ -1270,13 +1272,7 @@ impl PluginRegistry {
             let abs_path = input
                 .package_root
                 .join(config_file.path.trim_start_matches("./"));
-            // The normal plugin run reads a matched config with its own
-            // directory as the directory that the tool runs in. A script runs
-            // the tool in the package root, so a matched config below the
-            // package root is also read here, against the package root.
             let in_package_root = abs_path.parent() == Some(input.package_root);
-            // A script can run a binary by its path, such as
-            // `node_modules/.bin/playwright`.
             let binary = config_file
                 .binary
                 .rsplit('/')
@@ -1308,7 +1304,12 @@ impl PluginRegistry {
                 {
                     continue;
                 }
-                matches.push((abs_path.clone(), plugin, rel_path.clone()));
+                matches.push((
+                    abs_path.clone(),
+                    plugin,
+                    rel_path.clone(),
+                    config_file.tsc_emit_override,
+                ));
             }
         }
         matches

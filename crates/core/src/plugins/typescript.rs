@@ -102,11 +102,31 @@ impl Plugin for TypeScriptPlugin {
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
+        self.resolve_script_config_with_emit(
+            ast,
+            root,
+            project_root,
+            crate::scripts::TscEmitOverride::None,
+        )
+    }
+
+    fn resolve_script_config_with_emit(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+        project_root: &Path,
+        emit_override: crate::scripts::TscEmitOverride,
+    ) -> PluginResult {
         let config_path = ast.path;
         let source = ast.source;
         let mut result = self.resolve_config_in_project(ast, root, project_root);
         if let Some(merged) = fallow_config::MergedTsconfig::read_with_source(config_path, source) {
-            super::tsc_project_entries::add_project_entries(&merged, root, &mut result);
+            super::tsc_project_entries::add_project_entries(
+                &merged,
+                root,
+                emit_override,
+                &mut result,
+            );
         }
         result
     }
