@@ -2447,3 +2447,82 @@ fn github_summary_applies_report_path_prefix_to_visible_labels_without_double_pr
         empty_override.stdout
     );
 }
+
+#[test]
+fn fix_github_summary_applies_report_path_prefix_in_live_and_saved_runs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"fix-summary-prefix","main":"src/index.ts","dependencies":{"unused-dep":"1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { kept } from './utils';\nexport const entry = kept;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/utils.ts"),
+        "export const kept = 1;\nexport const unusedExport = 2;\n",
+    )
+    .unwrap();
+
+    let root_str = root.to_str().unwrap();
+    let live = crate::common::run_fallow_raw(&[
+        "fix",
+        "--dry-run",
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "apps/web",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(live.code, 0, "stderr: {}", live.stderr);
+    assert!(
+        live.stdout.contains("`apps/web/src/utils.ts:2`"),
+        "live fix summary must prefix export removal path:\n{}",
+        live.stdout
+    );
+    assert!(
+        live.stdout.contains("`apps/web/package.json`"),
+        "live fix summary must prefix dependency removal file:\n{}",
+        live.stdout
+    );
+
+    let json_run = crate::common::run_fallow_raw(&[
+        "fix",
+        "--dry-run",
+        "--root",
+        root_str,
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(json_run.code, 0, "stderr: {}", json_run.stderr);
+    let saved_path = root.join("fix.json");
+    std::fs::write(&saved_path, &json_run.stdout).unwrap();
+
+    let replayed = crate::common::run_fallow_raw(&[
+        "report",
+        "--from",
+        saved_path.to_str().unwrap(),
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "apps/web",
+        "--quiet",
+    ]);
+    assert_eq!(replayed.code, 0, "stderr: {}", replayed.stderr);
+    assert_eq!(
+        replayed.stdout, live.stdout,
+        "saved fix github-summary with --report-path-prefix must match live output byte-for-byte"
+    );
+}

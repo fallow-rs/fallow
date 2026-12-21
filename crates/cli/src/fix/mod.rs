@@ -238,7 +238,7 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
     ) {
         match report.into_envelope() {
             Ok(envelope) if matches!(opts.output, OutputFormat::GithubSummary) => {
-                let _ = crate::report::github_summary::print_fix_summary(&envelope);
+                let _ = crate::report::github_summary::print_fix_summary(&envelope, opts.root);
             }
             Ok(mut envelope) => {
                 if result.exit_code != 0 {

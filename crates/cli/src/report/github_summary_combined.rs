@@ -332,7 +332,11 @@ fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String 
     let safe_path =
         super::github_summary_audit_rows::display_summary_path_with_prefix(path, &links.prefix);
     let display = markdown_table_code_span(&format!("{safe_path}:{start}-{end}"));
-    if links.repo.is_empty() || links.sha.is_empty() {
+    if links.repo.is_empty()
+        || links.sha.is_empty()
+        || safe_path.is_empty()
+        || path_escapes_repo_root(&safe_path)
+    {
         display
     } else {
         format!(
@@ -342,6 +346,25 @@ fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String 
             encode_link_path(&safe_path),
         )
     }
+}
+
+/// Return `true` when normalizing `..` segments in `path` would climb above the
+/// repository root and strip the commit SHA from a GitHub blob URL.
+fn path_escapes_repo_root(path: &str) -> bool {
+    let mut depth = 0usize;
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            _ => depth += 1,
+        }
+    }
+    false
 }
 
 /// Percent-encode the characters that would break a Markdown link destination

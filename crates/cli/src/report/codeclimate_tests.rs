@@ -2862,3 +2862,131 @@ fn security_codeclimate_fingerprints_distinguish_same_line_columns() {
         "security CodeClimate fingerprints must stay deterministic across live and saved runs"
     );
 }
+
+#[test]
+fn security_codeclimate_fingerprints_preserve_legacy_evidence_distinction() {
+    use rustc_hash::FxHashSet;
+
+    let root = PathBuf::from("/project");
+    let legacy_envelope = serde_json::json!({
+        "security_findings": [
+            {
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "severity": "high",
+                "evidence": "import 'server-only-a'",
+                "candidate": { "sink": { "callee": "import" } }
+            },
+            {
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "severity": "high",
+                "evidence": "import 'server-only-b'",
+                "candidate": { "sink": { "callee": "import" } }
+            },
+            {
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "col": 0,
+                "severity": "high",
+                "evidence": "el.innerHTML = a",
+                "candidate": { "sink": { "callee": "innerHTML" } }
+            },
+            {
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "col": 0,
+                "severity": "high",
+                "evidence": "el.innerHTML = b",
+                "candidate": { "sink": { "callee": "innerHTML" } }
+            }
+        ],
+        "config": {
+            "rules": {},
+            "severity_overrides": {}
+        }
+    });
+    let legacy_findings = annotation_codeclimate_findings(
+        EnvelopeKind::Security,
+        &legacy_envelope,
+        &root,
+        ConfigFlags::default(),
+        None,
+    );
+    assert_eq!(legacy_findings.len(), 4);
+    let legacy_fps: FxHashSet<&str> = legacy_findings
+        .iter()
+        .map(|finding| finding.fingerprint.as_str())
+        .collect();
+    assert_eq!(
+        legacy_fps.len(),
+        4,
+        "legacy findings without finding_id must remain distinct by evidence and raw col: {legacy_findings:?}"
+    );
+}
+
+#[test]
+fn security_codeclimate_fingerprints_vary_independently_by_col_and_finding_id() {
+    use rustc_hash::FxHashSet;
+
+    let root = PathBuf::from("/project");
+    let current_envelope = serde_json::json!({
+        "security_findings": [
+            {
+                "finding_id": "sec:leak:a",
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "col": 10,
+                "severity": "high",
+                "evidence": "el.innerHTML = x",
+                "candidate": { "sink": { "callee": "innerHTML" } }
+            },
+            {
+                "finding_id": "sec:leak:a",
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "col": 25,
+                "severity": "high",
+                "evidence": "el.innerHTML = x",
+                "candidate": { "sink": { "callee": "innerHTML" } }
+            },
+            {
+                "finding_id": "sec:leak:b",
+                "kind": "client-server-leak",
+                "path": "src/app.ts",
+                "line": 1,
+                "col": 10,
+                "severity": "high",
+                "evidence": "el.innerHTML = x",
+                "candidate": { "sink": { "callee": "innerHTML" } }
+            }
+        ],
+        "config": {
+            "rules": {},
+            "severity_overrides": {}
+        }
+    });
+    let current_findings = annotation_codeclimate_findings(
+        EnvelopeKind::Security,
+        &current_envelope,
+        &root,
+        ConfigFlags::default(),
+        None,
+    );
+    assert_eq!(current_findings.len(), 3);
+    let current_fps: FxHashSet<&str> = current_findings
+        .iter()
+        .map(|finding| finding.fingerprint.as_str())
+        .collect();
+    assert_eq!(
+        current_fps.len(),
+        3,
+        "column and finding_id must independently distinguish security fingerprints: {current_findings:?}"
+    );
+}

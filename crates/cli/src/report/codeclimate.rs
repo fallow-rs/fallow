@@ -147,7 +147,7 @@ pub fn annotation_codeclimate_findings(
     resolver: Option<&OwnershipResolver>,
 ) -> Vec<CodeClimateFinding> {
     let options = resolve_render_options(root);
-    let security_finding_ids: Vec<Option<&str>> = if kind == EnvelopeKind::Security {
+    let security_identities: Vec<(Option<u64>, Option<&str>)> = if kind == EnvelopeKind::Security {
         envelope
             .get("security_findings")
             .and_then(serde_json::Value::as_array)
@@ -156,10 +156,12 @@ pub fn annotation_codeclimate_findings(
                     .iter()
                     .filter(|finding| fallow_output::wire::security_rule(finding).is_some())
                     .map(|finding| {
-                        finding
+                        let raw_col = finding.get("col").and_then(serde_json::Value::as_u64);
+                        let finding_id = finding
                             .get("finding_id")
                             .and_then(serde_json::Value::as_str)
-                            .filter(|id| !id.is_empty())
+                            .filter(|id| !id.is_empty());
+                        (raw_col, finding_id)
                     })
                     .collect()
             })
@@ -189,12 +191,13 @@ pub fn annotation_codeclimate_findings(
                 annotation_codeclimate_severity(annotation.level)
             };
             let fingerprint = if kind == EnvelopeKind::Security {
-                let finding_id = security_finding_ids.get(index).copied().flatten();
+                let (raw_col, finding_id) =
+                    security_identities.get(index).copied().unwrap_or_default();
                 security_envelope_fingerprint(
                     rule_id,
                     &path,
                     line,
-                    annotation.col,
+                    raw_col,
                     finding_id,
                     &annotation.message,
                 )
@@ -1064,21 +1067,21 @@ fn security_envelope_fingerprint(
     rule_id: &str,
     path: &str,
     line: u32,
-    col: Option<u64>,
+    raw_col: Option<u64>,
     finding_id: Option<&str>,
     message: &str,
 ) -> String {
     let line_text = line.to_string();
-    let col_text = col.map(|value| value.to_string());
+    let col_text = raw_col.map(|value| value.to_string());
     match (col_text.as_deref(), finding_id.filter(|id| !id.is_empty())) {
         (Some(col_text), Some(id)) => {
             codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text, id])
         }
-        (Some(col_text), None) => {
-            codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text])
-        }
         (None, Some(id)) => codeclimate_fingerprint_hash(&[rule_id, path, &line_text, id]),
-        (None, None) => envelope_fingerprint(rule_id, path, line, message),
+        (Some(col_text), None) => {
+            codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text, message])
+        }
+        (None, None) => codeclimate_fingerprint_hash(&[rule_id, path, &line_text, message]),
     }
 }
 

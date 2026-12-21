@@ -1166,3 +1166,95 @@ fn report_path_prefix_applies_once_to_visible_summary_paths_and_preserves_guards
         "empty prefix override must leave paths unprefixed: {unprefixed_out}"
     );
 }
+
+#[test]
+fn fix_summary_applies_report_path_prefix_to_export_and_dependency_paths() {
+    use super::render_summary;
+    use crate::report::github_annotations::EnvelopeKind;
+
+    let fix_env = serde_json::json!({
+        "dry_run": true,
+        "total_fixed": 0,
+        "fixes": [
+            { "type": "remove_export", "path": "src/utils.ts", "line": 3, "name": "unusedFn" },
+            { "type": "remove_dependency", "package": "left-pad", "location": "dependencies", "file": "package.json" }
+        ]
+    });
+    let links = LinkContext {
+        prefix: "apps/web/".to_owned(),
+        repo: String::new(),
+        sha: String::new(),
+    };
+    let out = render_summary(EnvelopeKind::Fix, &fix_env, &links);
+    assert!(out.contains("`apps/web/src/utils.ts:3`"), "{out}");
+    assert!(out.contains("`apps/web/package.json`"), "{out}");
+    assert!(
+        !out.contains("`src/utils.ts:3`") && !out.contains("in `package.json`"),
+        "fix summary paths must include prefix: {out}"
+    );
+}
+
+#[test]
+fn combined_blob_links_render_plain_text_when_path_escapes_repo_root() {
+    let combined_env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": {
+            "stats": {
+                "total_files": 3, "files_with_clones": 3, "clone_groups": 1,
+                "clone_instances": 3, "duplicated_lines": 15, "total_lines": 50,
+                "duplication_percentage": 30.0
+            },
+            "clone_groups": [{
+                "line_count": 5, "token_count": 40,
+                "instances": [
+                    { "file": "../shared/util.ts", "start_line": 1, "end_line": 5 },
+                    { "file": "../../../outside.ts", "start_line": 2, "end_line": 6 },
+                    { "file": "src/../../escape.ts", "start_line": 3, "end_line": 7 }
+                ]
+            }]
+        },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 0 },
+            "findings": []
+        }
+    });
+
+    let prefixed_links = LinkContext {
+        prefix: "packages/app/".to_owned(),
+        repo: "acme/monorepo".to_owned(),
+        sha: "deadbeef".to_owned(),
+    };
+    let prefixed_out = render_combined_summary(&combined_env, &prefixed_links);
+    assert!(
+        prefixed_out.contains(
+            "[`packages/shared/util.ts:1-5`](https://github.com/acme/monorepo/blob/deadbeef/packages/shared/util.ts#L1-L5)"
+        ),
+        "in-repo relative traversal absorbed by prefix stays linked: {prefixed_out}"
+    );
+    assert!(
+        prefixed_out.contains("`packages/app/../../../outside.ts:2-6`")
+            && !prefixed_out.contains(
+                "](https://github.com/acme/monorepo/blob/deadbeef/packages/app/../../../outside.ts"
+            ),
+        "repo-escaping path must render as plain text instead of a blob URL: {prefixed_out}"
+    );
+
+    let root_links = LinkContext {
+        prefix: String::new(),
+        repo: "acme/monorepo".to_owned(),
+        sha: "deadbeef".to_owned(),
+    };
+    let root_out = render_combined_summary(&combined_env, &root_links);
+    assert!(
+        root_out.contains("`../shared/util.ts:1-5`")
+            && !root_out
+                .contains("](https://github.com/acme/monorepo/blob/deadbeef/../shared/util.ts"),
+        "leading .. without prefix escapes repo root and must render plain text: {root_out}"
+    );
+    assert!(
+        root_out.contains("`src/../../escape.ts:3-7`")
+            && !root_out
+                .contains("](https://github.com/acme/monorepo/blob/deadbeef/src/../../escape.ts"),
+        "nested .. that climbs above repo root must render plain text: {root_out}"
+    );
+}

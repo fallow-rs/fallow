@@ -141,20 +141,17 @@ pub(crate) fn print_summary_with_mutation(
 /// envelope has no `kind` field; `fallow report --from` reaches the same
 /// renderer via [`EnvelopeKind::Fix`] (resolved by field detection), while the
 /// live `fallow fix` command calls this entry point.
-pub(crate) fn print_fix_summary(envelope: &Value) -> ExitCode {
-    outln!("{}", render_fix_summary(envelope));
+pub(crate) fn print_fix_summary(envelope: &Value, root: &Path) -> ExitCode {
+    let options = resolve_render_options(root);
+    let links = LinkContext::from_env(&options.rebase);
+    outln!("{}", render_summary(EnvelopeKind::Fix, envelope, &links));
     ExitCode::SUCCESS
 }
 
 /// Pure renderer, dispatching on the envelope family.
 #[must_use]
 pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext) -> String {
-    let prefix = if kind == EnvelopeKind::Fix {
-        ""
-    } else {
-        &links.prefix
-    };
-    with_summary_path_prefix(prefix, || match kind {
+    with_summary_path_prefix(&links.prefix, || match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => render_check_summary(envelope),
         EnvelopeKind::Duplication => render_duplication_summary(envelope),
         EnvelopeKind::Health => render_health_summary(envelope),
