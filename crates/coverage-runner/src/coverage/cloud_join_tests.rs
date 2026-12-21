@@ -502,3 +502,700 @@ fn cloud_join_counts_unmatched_hits_in_a_resolved_importer_file() {
         .expect("handler row");
     assert_eq!(blast.caller_count_weighted_by_traffic, Some(10_000));
 }
+
+#[test]
+fn cloud_join_deduplicates_never_called_and_untracked_column_variants() {
+    let mut info = static_info("apps/web/src/blog/posts.ts", "isOptionalDate", 52, 60);
+    info.static_used = true;
+    let static_index = static_index_with(vec![info]);
+
+    let mut col38 = cloud_function(
+        "apps/web/src/blog/posts.ts",
+        "isOptionalDate",
+        Some(52),
+        Some(52),
+        Some(60),
+    );
+    col38.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    col38.deployments_observed = 1;
+    col38
+        .extra
+        .insert("column_number".to_owned(), serde_json::json!(38));
+    col38
+        .extra
+        .insert("covered_by_test".to_owned(), serde_json::json!(false));
+    col38
+        .extra
+        .insert("test_hit_count".to_owned(), serde_json::json!(0));
+
+    let mut col79 = cloud_function(
+        "apps/web/src/blog/posts.ts",
+        "isOptionalDate",
+        Some(52),
+        Some(52),
+        Some(60),
+    );
+    col79.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    col79.deployments_observed = 3;
+    col79
+        .extra
+        .insert("column_number".to_owned(), serde_json::json!(79));
+    col79
+        .extra
+        .insert("covered_by_test".to_owned(), serde_json::json!(true));
+    col79
+        .extra
+        .insert("test_hit_count".to_owned(), serde_json::json!(5));
+
+    let mut untracked = cloud_function(
+        "apps/web/src/blog/posts.ts",
+        "isOptionalDate",
+        Some(52),
+        Some(52),
+        Some(60),
+    );
+    untracked.tracking_state = CloudTrackingState::Untracked;
+    untracked.hit_count = None;
+    untracked.deployments_observed = 0;
+    untracked.untracked_reason = Some("v8_lazy_parse".to_owned());
+    untracked
+        .extra
+        .insert("column_number".to_owned(), serde_json::Value::Null);
+    untracked
+        .extra
+        .insert("test_hit_count".to_owned(), serde_json::json!(2));
+
+    let mut snapshot = cloud_context(3, 1);
+    snapshot.functions = vec![col38, col79, untracked];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert_eq!(report.findings.len(), 1);
+    let finding = &report.findings[0];
+    assert_eq!(finding.verdict, RuntimeCoverageVerdict::ReviewRequired);
+    assert_eq!(finding.confidence, RuntimeCoverageConfidence::High);
+    assert_eq!(finding.invocations, Some(0));
+    assert_eq!(finding.evidence.v8_tracking, "tracked");
+    assert_eq!(finding.evidence.untracked_reason, None);
+    assert_eq!(finding.evidence.deployments_observed, 3);
+    assert_eq!(finding.evidence.test_coverage, "covered");
+    let ctx = finding
+        .cloud_context
+        .as_ref()
+        .expect("merged cloud_context");
+    assert_eq!(ctx.get("covered_by_test"), Some(&serde_json::json!(true)));
+    assert_eq!(ctx.get("test_hit_count"), Some(&serde_json::json!(7)));
+    assert_eq!(ctx.get("column_number"), None);
+}
+
+#[test]
+fn cloud_join_deduplicates_called_column_variants_into_single_hot_path_and_rows() {
+    let info = static_info(
+        "packages/ui/src/hooks/copy-to-clipboard.ts",
+        "clipboardWriter",
+        77,
+        90,
+    );
+    let static_index = static_index_with(vec![info]);
+
+    let mut col38 = cloud_function(
+        "packages/ui/src/hooks/copy-to-clipboard.ts",
+        "clipboardWriter",
+        Some(77),
+        Some(77),
+        Some(90),
+    );
+    col38.tracking_state = CloudTrackingState::Called;
+    col38.hit_count = Some(120);
+    col38.deployments_observed = 2;
+    col38
+        .extra
+        .insert("column_number".to_owned(), serde_json::json!(38));
+    col38.extra.insert(
+        "branches".to_owned(),
+        serde_json::json!({ "total": 4, "covered": 2 }),
+    );
+
+    let mut col28 = cloud_function(
+        "packages/ui/src/hooks/copy-to-clipboard.ts",
+        "clipboardWriter",
+        Some(77),
+        Some(77),
+        Some(90),
+    );
+    col28.tracking_state = CloudTrackingState::Called;
+    col28.hit_count = Some(300);
+    col28.deployments_observed = 1;
+    col28
+        .extra
+        .insert("column_number".to_owned(), serde_json::json!(28));
+    col28.extra.insert(
+        "branches".to_owned(),
+        serde_json::json!({ "total": 6, "covered": 5 }),
+    );
+
+    let mut snapshot = cloud_context(2, 0);
+    snapshot.functions = vec![col38, col28];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert!(report.findings.is_empty());
+    assert_eq!(report.hot_paths.len(), 1);
+    assert_eq!(report.hot_paths[0].invocations, 420);
+    let ctx = report.hot_paths[0]
+        .cloud_context
+        .as_ref()
+        .expect("hot path cloud_context");
+    assert_eq!(ctx["branches"]["total"], 6);
+    assert_eq!(ctx.get("column_number"), None);
+    assert_eq!(report.blast_radius.len(), 1);
+    assert_eq!(report.blast_radius[0].deploys_touched, Some(2));
+    assert_eq!(report.importance.len(), 1);
+    assert_eq!(report.importance[0].invocations, 420);
+}
+
+#[test]
+fn cloud_join_mixed_called_and_cold_variants_emit_no_finding() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "mixedFn", 10, 20)]);
+
+    let mut cold = cloud_function("src/a.ts", "mixedFn", Some(10), Some(10), Some(20));
+    cold.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+
+    let mut untracked = cloud_function("src/a.ts", "mixedFn", Some(10), Some(10), Some(20));
+    untracked.tracking_state = CloudTrackingState::Untracked;
+    untracked.hit_count = None;
+
+    let mut called = cloud_function("src/a.ts", "mixedFn", Some(10), Some(10), Some(20));
+    called.tracking_state = CloudTrackingState::Called;
+    called.hit_count = Some(150);
+
+    let mut snapshot = cloud_context(3, 1);
+    snapshot.functions = vec![cold, untracked, called];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert!(report.findings.is_empty());
+    assert_eq!(
+        report.verdict,
+        fallow_output::RuntimeCoverageReportVerdict::Clean
+    );
+    assert_eq!(report.hot_paths.len(), 1);
+    assert_eq!(report.hot_paths[0].invocations, 150);
+    assert_eq!(report.blast_radius.len(), 1);
+    assert_eq!(report.importance.len(), 1);
+}
+
+#[test]
+fn cloud_join_preserves_earlier_deployment_call_evidence_across_variants() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "coldFn", 10, 20)]);
+
+    // Case 1: period_tracking_state is called on a secondary variant.
+    let mut primary = cloud_function("src/a.ts", "coldFn", Some(10), Some(10), Some(20));
+    primary.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    primary.deployments_observed = 5;
+    primary.period_tracking_state = Some(CloudTrackingState::NeverCalled);
+
+    let mut secondary = cloud_function("src/a.ts", "coldFn", Some(10), Some(10), Some(20));
+    secondary.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    secondary.deployments_observed = 1;
+    secondary.period_tracking_state = Some(CloudTrackingState::Called);
+
+    let mut snapshot = cloud_context(2, 0);
+    snapshot.functions = vec![primary.clone(), secondary];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(
+        report.findings[0].verdict,
+        RuntimeCoverageVerdict::ReviewRequired
+    );
+    assert_eq!(
+        report.findings[0].confidence,
+        RuntimeCoverageConfidence::Low
+    );
+
+    // Case 2: unbounded previous_deployment_history call on a secondary variant
+    // while primary has period_tracking_state = never_called and no history.
+    let mut with_history = cloud_function("src/a.ts", "coldFn", Some(10), Some(10), Some(20));
+    with_history.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    with_history.deployments_observed = 1;
+    with_history.period_tracking_state = None;
+    with_history.extra.insert(
+        "previous_deployment_history".to_owned(),
+        serde_json::json!({ "deployments_observed": 10, "deployments_called": 2 }),
+    );
+
+    let mut history_snapshot = cloud_context(2, 0);
+    history_snapshot.functions = vec![primary, with_history];
+
+    let history_report = merge_cloud_snapshot(&history_snapshot, &static_index, 100).report;
+    assert_eq!(history_report.findings.len(), 1);
+    assert_eq!(
+        history_report.findings[0].verdict,
+        RuntimeCoverageVerdict::ReviewRequired
+    );
+    assert_eq!(
+        history_report.findings[0].confidence,
+        RuntimeCoverageConfidence::Low
+    );
+}
+
+#[test]
+fn cloud_rows_deduplicate_server_blast_radius_rows() {
+    let info = static_info("src/api.ts", "handler", 10, 22);
+    let stable_id = info.stable_id.clone();
+    let static_index = static_index_with(vec![info]);
+
+    let mut function = cloud_function("src/api.ts", "handler", Some(10), Some(10), Some(22));
+    function.tracking_state = CloudTrackingState::Called;
+    function.hit_count = Some(900);
+    function.stable_id = Some(stable_id.clone());
+
+    let mut snapshot = cloud_context(1, 0);
+    snapshot.functions = vec![function];
+    snapshot.blast_radius = vec![
+        crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+            id: "fallow:blast:same0001".to_owned(),
+            legacy_id: None,
+            stable_id: Some(stable_id.clone()),
+            file: "src/api.ts".to_owned(),
+            function: "handler".to_owned(),
+            line: 10,
+            caller_count: Some(2),
+            caller_count_weighted_by_traffic: Some(100),
+            deploys_touched: Some(1),
+            risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::Low,
+            extra: serde_json::Map::new(),
+        },
+        crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+            id: "fallow:blast:same0002".to_owned(),
+            legacy_id: None,
+            stable_id: Some(stable_id),
+            file: "src/api.ts".to_owned(),
+            function: "handler".to_owned(),
+            line: 10,
+            caller_count: Some(25),
+            caller_count_weighted_by_traffic: Some(5000),
+            deploys_touched: Some(4),
+            risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::High,
+            extra: serde_json::Map::new(),
+        },
+        crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+            id: "fallow:blast:legacy01".to_owned(),
+            legacy_id: None,
+            stable_id: None,
+            file: "src/other.ts".to_owned(),
+            function: "other".to_owned(),
+            line: 5,
+            caller_count: Some(0),
+            caller_count_weighted_by_traffic: None,
+            deploys_touched: Some(1),
+            risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::Unknown,
+            extra: serde_json::Map::new(),
+        },
+        crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+            id: "fallow:blast:legacy01".to_owned(),
+            legacy_id: None,
+            stable_id: None,
+            file: "src/other.ts".to_owned(),
+            function: "other".to_owned(),
+            line: 5,
+            caller_count: Some(7),
+            caller_count_weighted_by_traffic: Some(400),
+            deploys_touched: Some(2),
+            risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::Medium,
+            extra: serde_json::Map::new(),
+        },
+    ];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert_eq!(report.blast_radius.len(), 2);
+    assert_eq!(
+        report.blast_radius[0].risk_band,
+        RuntimeCoverageRiskBand::High
+    );
+    assert_eq!(report.blast_radius[0].caller_count, 25);
+    assert_eq!(
+        report.blast_radius[1].risk_band,
+        RuntimeCoverageRiskBand::Medium
+    );
+    assert_eq!(report.blast_radius[1].caller_count, 7);
+}
+
+#[test]
+fn cloud_rows_deduplicate_server_importance_rows() {
+    let info = static_info("src/api.ts", "handler", 10, 22);
+    let stable_id = info.stable_id.clone();
+    let static_index = static_index_with(vec![info]);
+
+    let mut function = cloud_function("src/api.ts", "handler", Some(10), Some(10), Some(22));
+    function.tracking_state = CloudTrackingState::Called;
+    function.hit_count = Some(900);
+    function.stable_id = Some(stable_id.clone());
+
+    let mut snapshot = cloud_context(1, 0);
+    snapshot.functions = vec![function];
+    snapshot.importance = vec![
+        crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+            id: "fallow:importance:same0001".to_owned(),
+            legacy_id: None,
+            stable_id: Some(stable_id.clone()),
+            file: "src/api.ts".to_owned(),
+            function: "handler".to_owned(),
+            line: 10,
+            invocations: 100,
+            cyclomatic: Some(3),
+            owner_count: Some(1),
+            importance_score: 15.0,
+            reason: "Low traffic".to_owned(),
+        },
+        crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+            id: "fallow:importance:same0002".to_owned(),
+            legacy_id: None,
+            stable_id: Some(stable_id),
+            file: "src/api.ts".to_owned(),
+            function: "handler".to_owned(),
+            line: 10,
+            invocations: 900,
+            cyclomatic: Some(8),
+            owner_count: Some(2),
+            importance_score: 75.0,
+            reason: "High traffic".to_owned(),
+        },
+        crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+            id: "fallow:importance:legacy01".to_owned(),
+            legacy_id: None,
+            stable_id: None,
+            file: "src/other.ts".to_owned(),
+            function: "other".to_owned(),
+            line: 5,
+            invocations: 50,
+            cyclomatic: None,
+            owner_count: None,
+            importance_score: 10.0,
+            reason: "Low traffic".to_owned(),
+        },
+        crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+            id: "fallow:importance:legacy01".to_owned(),
+            legacy_id: None,
+            stable_id: None,
+            file: "src/other.ts".to_owned(),
+            function: "other".to_owned(),
+            line: 5,
+            invocations: 500,
+            cyclomatic: Some(4),
+            owner_count: Some(1),
+            importance_score: 55.0,
+            reason: "Moderate traffic".to_owned(),
+        },
+    ];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert_eq!(report.importance.len(), 2);
+    assert_eq!(report.importance[0].invocations, 900);
+    assert!((report.importance[0].importance_score - 75.0).abs() < f64::EPSILON);
+    assert_eq!(report.importance[1].invocations, 500);
+    assert!((report.importance[1].importance_score - 55.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn cloud_join_completeness_does_not_count_duplicate_variants_as_extra_matches() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "oldFlow", 10, 20)]);
+    let mut functions = Vec::new();
+    for col in [10, 20, 30, 40] {
+        let mut variant = cloud_function("src/a.ts", "oldFlow", Some(10), Some(10), Some(20));
+        variant.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+        variant
+            .extra
+            .insert("column_number".to_owned(), serde_json::json!(col));
+        functions.push(variant);
+    }
+    functions.push(cloud_function(
+        "src/missing.ts",
+        "gone",
+        Some(1),
+        Some(1),
+        Some(3),
+    ));
+
+    let mut snapshot = cloud_context(5, 0);
+    snapshot.functions = functions;
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(
+        report.findings[0].verdict,
+        RuntimeCoverageVerdict::ReviewRequired
+    );
+    assert_eq!(
+        report.findings[0].confidence,
+        RuntimeCoverageConfidence::Medium
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "cloud_local_join_incomplete")
+    );
+}
+
+#[test]
+fn cloud_join_positive_hits_on_unknown_variant_prevents_safe_to_delete() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "activeFn", 10, 20)]);
+
+    let mut cold = cloud_function("src/a.ts", "activeFn", Some(10), Some(10), Some(20));
+    cold.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    cold.hit_count = Some(0);
+
+    let mut unknown_hits = cloud_function("src/a.ts", "activeFn", Some(10), Some(10), Some(20));
+    unknown_hits.tracking_state = CloudTrackingState::Unknown;
+    unknown_hits.hit_count = Some(65);
+
+    let mut snapshot = cloud_context(2, 0);
+    snapshot.functions = vec![cold, unknown_hits.clone()];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].verdict, RuntimeCoverageVerdict::Unknown);
+    assert_eq!(report.findings[0].invocations, Some(65));
+
+    let mut called = cloud_function("src/a.ts", "activeFn", Some(10), Some(10), Some(20));
+    called.tracking_state = CloudTrackingState::Called;
+    called.hit_count = Some(100);
+    snapshot.functions = vec![called, unknown_hits];
+
+    let called_report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+    assert!(called_report.findings.is_empty());
+    assert_eq!(called_report.hot_paths.len(), 1);
+    assert_eq!(called_report.hot_paths[0].invocations, 165);
+}
+
+#[test]
+fn cloud_rows_deduplicate_transitive_blast_radius_groups_order_independently() {
+    let info = static_info("src/api.ts", "handler", 10, 22);
+    let stable_id = info.stable_id.clone();
+    let static_index = static_index_with(vec![info]);
+    let mut function = cloud_function("src/api.ts", "handler", Some(10), Some(10), Some(22));
+    function.tracking_state = CloudTrackingState::Called;
+    function.hit_count = Some(500);
+    function.stable_id = Some(stable_id.clone());
+
+    let row_a = crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+        id: "a".to_owned(),
+        legacy_id: None,
+        stable_id: Some(stable_id.clone()),
+        file: "src/api.ts".to_owned(),
+        function: "handler".to_owned(),
+        line: 10,
+        caller_count: Some(1),
+        caller_count_weighted_by_traffic: Some(10),
+        deploys_touched: Some(1),
+        risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::Low,
+        extra: serde_json::Map::new(),
+    };
+    let row_b_no_stable = crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+        id: "b".to_owned(),
+        legacy_id: None,
+        stable_id: None,
+        file: "src/api.ts".to_owned(),
+        function: "handler".to_owned(),
+        line: 10,
+        caller_count: Some(6),
+        caller_count_weighted_by_traffic: Some(20),
+        deploys_touched: Some(2),
+        risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::Medium,
+        extra: serde_json::Map::new(),
+    };
+    let row_b_with_stable = crate::coverage::cloud_client::CloudRuntimeBlastRadiusEntry {
+        id: "b".to_owned(),
+        legacy_id: None,
+        stable_id: Some(stable_id),
+        file: "src/api.ts".to_owned(),
+        function: "handler".to_owned(),
+        line: 10,
+        caller_count: Some(25),
+        caller_count_weighted_by_traffic: Some(30),
+        deploys_touched: Some(3),
+        risk_band: crate::coverage::cloud_client::CloudRuntimeRiskBand::High,
+        extra: serde_json::Map::new(),
+    };
+
+    for rows in [
+        vec![
+            row_a.clone(),
+            row_b_no_stable.clone(),
+            row_b_with_stable.clone(),
+        ],
+        vec![row_b_with_stable, row_b_no_stable, row_a],
+    ] {
+        let mut snapshot = cloud_context(1, 0);
+        snapshot.functions = vec![function.clone()];
+        snapshot.blast_radius = rows;
+        let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+        assert_eq!(report.blast_radius.len(), 1);
+        assert_eq!(report.blast_radius[0].id, "b");
+        assert_eq!(
+            report.blast_radius[0].risk_band,
+            RuntimeCoverageRiskBand::High
+        );
+    }
+}
+
+#[test]
+fn cloud_rows_deduplicate_transitive_importance_groups_order_independently() {
+    let info = static_info("src/api.ts", "handler", 10, 22);
+    let stable_id = info.stable_id.clone();
+    let static_index = static_index_with(vec![info]);
+    let mut function = cloud_function("src/api.ts", "handler", Some(10), Some(10), Some(22));
+    function.tracking_state = CloudTrackingState::Called;
+    function.hit_count = Some(500);
+    function.stable_id = Some(stable_id.clone());
+
+    let row_a = crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+        id: "a".to_owned(),
+        legacy_id: None,
+        stable_id: Some(stable_id.clone()),
+        file: "src/api.ts".to_owned(),
+        function: "handler".to_owned(),
+        line: 10,
+        invocations: 10,
+        cyclomatic: Some(2),
+        owner_count: Some(1),
+        importance_score: 1.0,
+        reason: "Low".to_owned(),
+    };
+    let row_b_no_stable = crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+        id: "b".to_owned(),
+        legacy_id: None,
+        stable_id: None,
+        file: "src/api.ts".to_owned(),
+        function: "handler".to_owned(),
+        line: 10,
+        invocations: 20,
+        cyclomatic: Some(3),
+        owner_count: Some(1),
+        importance_score: 2.0,
+        reason: "Medium".to_owned(),
+    };
+    let row_b_with_stable = crate::coverage::cloud_client::CloudRuntimeImportanceEntry {
+        id: "b".to_owned(),
+        legacy_id: None,
+        stable_id: Some(stable_id),
+        file: "src/api.ts".to_owned(),
+        function: "handler".to_owned(),
+        line: 10,
+        invocations: 30,
+        cyclomatic: Some(4),
+        owner_count: Some(2),
+        importance_score: 3.0,
+        reason: "High".to_owned(),
+    };
+
+    for rows in [
+        vec![
+            row_a.clone(),
+            row_b_no_stable.clone(),
+            row_b_with_stable.clone(),
+        ],
+        vec![row_b_with_stable, row_b_no_stable, row_a],
+    ] {
+        let mut snapshot = cloud_context(1, 0);
+        snapshot.functions = vec![function.clone()];
+        snapshot.importance = rows;
+        let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+        assert_eq!(report.importance.len(), 1);
+        assert_eq!(report.importance[0].id, "b");
+        assert!((report.importance[0].importance_score - 3.0).abs() < f64::EPSILON);
+    }
+}
+
+#[test]
+fn cloud_join_backfills_secondary_cloud_context_and_normalizes_column_number() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "hotFn", 10, 20)]);
+
+    let mut secondary_rich = cloud_function("src/a.ts", "hotFn", Some(10), Some(10), Some(20));
+    secondary_rich.tracking_state = CloudTrackingState::Called;
+    secondary_rich.hit_count = Some(120);
+    secondary_rich
+        .extra
+        .insert("column_number".to_owned(), serde_json::json!(38));
+    secondary_rich
+        .extra
+        .insert("errors".to_owned(), serde_json::json!({ "count": 4 }));
+    secondary_rich.extra.insert(
+        "branches".to_owned(),
+        serde_json::json!({ "total": 6, "covered": 4 }),
+    );
+    secondary_rich.extra.insert(
+        "performance".to_owned(),
+        serde_json::json!({ "p95_ms": 14.2 }),
+    );
+
+    let mut primary_sparse = cloud_function("src/a.ts", "hotFn", Some(10), Some(10), Some(20));
+    primary_sparse.tracking_state = CloudTrackingState::Called;
+    primary_sparse.hit_count = Some(300);
+    primary_sparse
+        .extra
+        .insert("column_number".to_owned(), serde_json::json!(79));
+
+    let mut snapshot = cloud_context(2, 0);
+    snapshot.functions = vec![secondary_rich.clone(), primary_sparse];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+    assert_eq!(report.hot_paths.len(), 1);
+    assert_eq!(report.hot_paths[0].invocations, 420);
+    let ctx = report.hot_paths[0]
+        .cloud_context
+        .as_ref()
+        .expect("backfilled cloud_context");
+    assert_eq!(ctx["errors"]["count"], 4);
+    assert_eq!(ctx["branches"]["total"], 6);
+    assert_eq!(ctx["performance"]["p95_ms"], 14.2);
+    assert_eq!(ctx.get("column_number"), None);
+
+    // Primary row with null column_number still keeps the sole non-null column
+    // from the secondary row.
+    let mut primary_null_col = cloud_function("src/a.ts", "hotFn", Some(10), Some(10), Some(20));
+    primary_null_col.tracking_state = CloudTrackingState::Called;
+    primary_null_col.hit_count = Some(300);
+    primary_null_col
+        .extra
+        .insert("column_number".to_owned(), serde_json::Value::Null);
+
+    snapshot.functions = vec![primary_null_col, secondary_rich];
+    let single_col_report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+    let single_col_ctx = single_col_report.hot_paths[0]
+        .cloud_context
+        .as_ref()
+        .expect("single-column cloud_context");
+    assert_eq!(
+        single_col_ctx.get("column_number"),
+        Some(&serde_json::json!(38))
+    );
+}
+
+#[test]
+fn cloud_join_untracked_variant_does_not_inflate_deployments_observed() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "coldFn", 10, 20)]);
+
+    let mut observed = cloud_function("src/a.ts", "coldFn", Some(10), Some(10), Some(20));
+    observed.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    observed.deployments_observed = 1;
+
+    let mut untracked = cloud_function("src/a.ts", "coldFn", Some(10), Some(10), Some(20));
+    untracked.tracking_state = CloudTrackingState::Untracked;
+    untracked.hit_count = None;
+    untracked.deployments_observed = 12;
+
+    let mut snapshot = cloud_context(2, 1);
+    snapshot.functions = vec![observed, untracked];
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(report.findings[0].evidence.deployments_observed, 1);
+}
