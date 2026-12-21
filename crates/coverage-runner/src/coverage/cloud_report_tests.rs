@@ -464,7 +464,7 @@ fn cloud_confidence_cap_never_raises_lower_confidence_or_changes_untracked() {
 }
 
 #[test]
-fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
+fn cloud_confidence_cap_preserves_raw_context() {
     // Explicit null stays in cloud_context and omits summary.confidence_cap.
     let null_body = json!({
         "repo": "acme/web",
@@ -521,8 +521,7 @@ fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
         42
     );
 
-    // An unrecognized future ceiling is omitted from summary.confidence_cap,
-    // keeps the raw payload in cloud_context, and is reported as unsupported in human output.
+    // An unrecognized future ceiling applies as low and keeps the raw payload in cloud_context.
     let future_body = json!({
         "repo": "acme/web",
         "window": { "period_days": 7 },
@@ -542,17 +541,16 @@ fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
     let future_snapshot: CloudRuntimeContext = serde_json::from_value(future_body).expect("parses");
     let merged = merge_cloud_snapshot(&future_snapshot, &index(), 100).report;
     let future_json = serde_json::to_value(&merged).expect("serializes");
-    assert_eq!(future_json["findings"][0]["confidence"], "high");
-    assert_eq!(future_json["summary"].get("confidence_cap"), None);
+    assert_eq!(future_json["findings"][0]["confidence"], "low");
+    assert_eq!(future_json["findings"][0]["verdict"], "review_required");
+    assert_eq!(future_json["summary"]["confidence_cap"]["max"], "low");
     assert_eq!(
         future_json["cloud_context"]["confidence_cap"]["max"],
         "future_level"
     );
-    let line = crate::coverage::partial_capture::confidence_cap_line(&merged)
-        .expect("unsupported cap line");
-    assert!(
-        line.contains("future_level") && line.contains("not supported"),
-        "{line}"
+    assert_eq!(
+        crate::coverage::partial_capture::confidence_cap_line(&merged).as_deref(),
+        Some("confidence capped at low (new_reason)")
     );
 }
 

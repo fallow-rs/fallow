@@ -68,10 +68,7 @@ pub fn apply_confidence_cap(
     findings: &mut [RuntimeCoverageFinding],
     snapshot: &CloudRuntimeContext,
 ) {
-    let Some(cap) = snapshot
-        .confidence_cap()
-        .and_then(|cap| cap.to_applied_output())
-    else {
+    let Some(cap) = snapshot.confidence_cap().map(|cap| cap.to_applied_output()) else {
         return;
     };
     for finding in findings {
@@ -154,46 +151,28 @@ pub fn cloud_report_summary(
             .and_then(|window| window.deployments_in_period),
         capture_quality,
         capture_policy: positive_only.then_some(RuntimeCoverageCapturePolicy::PositiveOnly),
-        confidence_cap: snapshot
-            .confidence_cap()
-            .and_then(|cap| cap.to_applied_output()),
+        confidence_cap: snapshot.confidence_cap().map(|cap| cap.to_applied_output()),
     }
 }
 
 /// Human-readable explanation line for a cloud confidence cap, or `None` when
-/// no cap was sent. An unrecognized future ceiling is reported explicitly as
-/// unsupported instead of claiming a cap was applied.
+/// no cap was sent.
 pub fn confidence_cap_line(report: &RuntimeCoverageReport) -> Option<String> {
-    if let Some(cap) = report.summary.confidence_cap.as_ref() {
-        let max_label = cap.max.as_str().replace('_', " ");
-        let reasons: Vec<&str> = cap
-            .reasons
-            .iter()
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty())
-            .map(confidence_cap_reason_label)
-            .collect();
-        return if reasons.is_empty() {
-            Some(format!("confidence capped at {max_label}"))
-        } else {
-            Some(format!(
-                "confidence capped at {max_label} ({})",
-                reasons.join(", ")
-            ))
-        };
-    }
-    let raw_max = report
-        .cloud_context
-        .as_ref()
-        .and_then(|ctx| ctx.get("confidence_cap"))
-        .and_then(|cap| cap.get("max"))
-        .and_then(serde_json::Value::as_str)
+    let cap = report.summary.confidence_cap.as_ref()?;
+    let max_label = cap.max.as_str().replace('_', " ");
+    let reasons: Vec<&str> = cap
+        .reasons
+        .iter()
+        .map(String::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())?;
-    Some(format!(
-        "confidence cap \"{raw_max}\" is not supported by this fallow version (no cap applied)"
-    ))
+        .filter(|reason| !reason.is_empty())
+        .map(confidence_cap_reason_label)
+        .collect();
+    Some(if reasons.is_empty() {
+        format!("confidence capped at {max_label}")
+    } else {
+        format!("confidence capped at {max_label} ({})", reasons.join(", "))
+    })
 }
 
 fn confidence_cap_reason_label(reason: &str) -> &str {

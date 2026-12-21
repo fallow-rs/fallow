@@ -7,8 +7,7 @@ use std::cmp::Reverse;
 use std::path::Path;
 
 use fallow_output::{
-    RuntimeCoverageConfidence, RuntimeCoverageFinding, RuntimeCoverageHotPath,
-    RuntimeCoverageMessage, RuntimeCoverageVerdict,
+    RuntimeCoverageFinding, RuntimeCoverageHotPath, RuntimeCoverageMessage, RuntimeCoverageVerdict,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -21,6 +20,7 @@ use super::cloud_client::{
 };
 use super::cloud_context_ids::ContextIdResolver;
 use super::cloud_rows;
+use super::cloud_safety::{CloudEvidence, DeleteCap};
 use super::risk_band::{FileTraffic, risk_band};
 use crate::health::optimization_target::optimization_target;
 
@@ -44,6 +44,17 @@ impl CloudJoin {
         self.matched * 100 < self.total * CLOUD_JOIN_MIN_MATCH_PERCENT
     }
 
+    /// The limit of an incomplete join. The "statically unused" input of
+    /// `safe_to_delete` comes from the local graph, so the verdict cannot be
+    /// more certain than that graph is complete.
+    fn cap(self) -> DeleteCap {
+        if self.incomplete() {
+            DeleteCap::Unproven
+        } else {
+            DeleteCap::Open
+        }
+    }
+
     /// The warning when the join capped at least one finding.
     pub(super) fn warning(self, capped_findings: usize) -> Option<RuntimeCoverageMessage> {
         (self.incomplete() && capped_findings > 0).then(|| RuntimeCoverageMessage {
@@ -53,32 +64,6 @@ impl CloudJoin {
                 self.matched, self.total,
             ),
         })
-    }
-}
-
-/// Caps `safe_to_delete` at `review_required` with medium confidence when the
-/// local AST matched too few cloud functions (`CloudJoin::incomplete`). The
-/// "statically unused" input of that verdict comes from the local graph, so
-/// the verdict cannot be more certain than that graph is complete.
-pub(super) fn cap_for_incomplete_join(
-    decision: (
-        RuntimeCoverageVerdict,
-        RuntimeCoverageConfidence,
-        Option<u64>,
-    ),
-    join_incomplete: bool,
-) -> (
-    RuntimeCoverageVerdict,
-    RuntimeCoverageConfidence,
-    Option<u64>,
-) {
-    match decision {
-        (RuntimeCoverageVerdict::SafeToDelete, _, invocations) if join_incomplete => (
-            RuntimeCoverageVerdict::ReviewRequired,
-            RuntimeCoverageConfidence::Medium,
-            invocations,
-        ),
-        other => other,
     }
 }
 
@@ -95,6 +80,9 @@ pub(super) struct CloudMergeEntries {
     pub(super) join: CloudJoin,
     /// `safe_to_delete` findings that the incomplete join capped.
     pub(super) capped_findings: usize,
+    /// `safe_to_delete` findings of a complete join that the cloud evidence
+    /// capped.
+    pub(super) evidence_capped_findings: usize,
 }
 
 /// One cloud runtime function with no local counterpart, kept so the drop is
@@ -137,9 +125,10 @@ pub(super) fn collect_cloud_merge_entries(
         let importers = static_index.importers.get(&*local.path.to_string_lossy());
         importers.and_then(|importers| traffic.through(importers))
     };
-    let (matched_groups, unmatched_cloud_functions) = group_matched_cloud_functions(matches);
+    let (matched_groups, omitted_rows) = group_matched_cloud_functions(matches);
+    let evidence = CloudEvidence::new(snapshot, static_index, &omitted_rows);
     let join = CloudJoin {
-        total: matched_groups.len() + unmatched_cloud_functions.len(),
+        total: matched_groups.len() + omitted_rows.len(),
         matched: matched_groups.len(),
     };
     let mut entries = CloudMergeEntries {
@@ -147,10 +136,14 @@ pub(super) fn collect_cloud_merge_entries(
         hot_paths: Vec::new(),
         synthesized_blast_radius: Vec::new(),
         synthesized_importance: Vec::new(),
-        unmatched_cloud_functions,
+        unmatched_cloud_functions: omitted_rows
+            .into_iter()
+            .map(unmatched_cloud_function)
+            .collect(),
         local_structure: cloud_rows::LocalStructureIndex::default(),
         join,
         capped_findings: 0,
+        evidence_capped_findings: 0,
     };
     for (local, rows) in matched_groups {
         let weighted = weighted_of(&local);
@@ -188,17 +181,20 @@ pub(super) fn collect_cloud_merge_entries(
                 min_invocations_hot,
             );
         } else {
-            if join.incomplete()
-                && cloud_finding_decision(merged.as_ref(), &local).0
-                    == RuntimeCoverageVerdict::SafeToDelete
-            {
-                entries.capped_findings += 1;
+            let uncapped = cloud_finding_decision(merged.as_ref(), &local);
+            let decision = evidence.cap(&local, &rows).max(join.cap()).apply(uncapped);
+            if uncapped.0 == RuntimeCoverageVerdict::SafeToDelete && decision.0 != uncapped.0 {
+                if join.incomplete() {
+                    entries.capped_findings += 1;
+                } else {
+                    entries.evidence_capped_findings += 1;
+                }
             }
             entries.findings.push(cloud_finding(
                 merged.as_ref(),
                 &local,
                 cloud_observation_days(snapshot, merged.as_ref()),
-                join.incomplete(),
+                decision,
             ));
         }
     }
@@ -213,7 +209,7 @@ fn group_matched_cloud_functions<'a>(
         &'a CloudRuntimeFunction,
         Option<(StaticFunctionInfo, MatchTier)>,
     )>,
-) -> (Vec<MatchedCloudGroup<'a>>, Vec<UnmatchedCloudFunction>) {
+) -> (Vec<MatchedCloudGroup<'a>>, Vec<&'a CloudRuntimeFunction>) {
     let exact_stable_ids: FxHashSet<String> = matches
         .iter()
         .filter_map(|(_, matched)| match matched {
@@ -221,7 +217,7 @@ fn group_matched_cloud_functions<'a>(
             _ => None,
         })
         .collect();
-    let mut unmatched = Vec::new();
+    let mut omitted = Vec::new();
     let mut groups: Vec<MatchedCloudGroup<'a>> = Vec::new();
     let mut indices: FxHashMap<String, usize> = FxHashMap::default();
     for (function, matched) in matches {
@@ -234,7 +230,7 @@ fn group_matched_cloud_functions<'a>(
                 invocations = function.hit_count.unwrap_or(0),
                 "cloud runtime function has no local counterpart; omitted from findings"
             );
-            unmatched.push(unmatched_cloud_function(function, line));
+            omitted.push(function);
             continue;
         };
         if tier == MatchTier::UncertainPositional && exact_stable_ids.contains(&local.stable_id) {
@@ -247,7 +243,7 @@ fn group_matched_cloud_functions<'a>(
                 invocations = function.hit_count.unwrap_or(0),
                 "dropping uncertain positional cloud match because local function already has an exact match"
             );
-            unmatched.push(unmatched_cloud_function(function, line));
+            omitted.push(function);
             continue;
         }
         if let Some(&idx) = indices.get(&local.stable_id) {
@@ -258,27 +254,15 @@ fn group_matched_cloud_functions<'a>(
             groups.push((local, vec![function]));
         }
     }
-    (groups, unmatched)
+    (groups, omitted)
 }
 
-fn unmatched_cloud_function(
-    function: &CloudRuntimeFunction,
-    line: Option<u32>,
-) -> UnmatchedCloudFunction {
+fn unmatched_cloud_function(function: &CloudRuntimeFunction) -> UnmatchedCloudFunction {
     UnmatchedCloudFunction {
         path: function.file_path.clone(),
         name: function.function_name.clone(),
-        line,
+        line: function.start_line.or(function.line_number),
         invocations: function.hit_count.unwrap_or(0),
-    }
-}
-
-const fn tracking_state_rank(state: CloudTrackingState) -> u8 {
-    match state {
-        CloudTrackingState::Called => 3,
-        CloudTrackingState::NeverCalled => 2,
-        CloudTrackingState::Untracked => 1,
-        CloudTrackingState::Unknown => 0,
     }
 }
 
@@ -287,12 +271,20 @@ const fn tracking_state_rank(state: CloudTrackingState) -> u8 {
 /// A non-`Called` row with positive `hit_count` ranks above `NeverCalled` and
 /// `Untracked` so positive call evidence never degrades to `safe_to_delete`.
 fn row_merge_tier(row: &CloudRuntimeFunction) -> u8 {
-    if row.tracking_state == CloudTrackingState::Called {
-        4
-    } else if row.hit_count.is_some_and(|hits| hits > 0) {
-        3
+    let tier = tracking_state_tier(row.tracking_state);
+    if row.hit_count.is_some_and(|hits| hits > 0) {
+        tier.max(3)
     } else {
-        tracking_state_rank(row.tracking_state)
+        tier
+    }
+}
+
+const fn tracking_state_tier(state: CloudTrackingState) -> u8 {
+    match state {
+        CloudTrackingState::Called => 4,
+        CloudTrackingState::NeverCalled => 2,
+        CloudTrackingState::Untracked => 1,
+        CloudTrackingState::Unknown => 0,
     }
 }
 
@@ -328,7 +320,9 @@ const fn never_called_source_rank(source: CloudNeverCalledSource) -> u8 {
 fn merge_cloud_function_rows<'a>(
     rows: &[&'a CloudRuntimeFunction],
 ) -> Cow<'a, CloudRuntimeFunction> {
-    if let [only] = rows {
+    if let [only] = rows
+        && row_merge_tier(only) == tracking_state_tier(only.tracking_state)
+    {
         return Cow::Borrowed(only);
     }
     let winning_tier = rows
@@ -452,11 +446,22 @@ fn merged_deployments_observed(rows: &[&CloudRuntimeFunction], winning_tier: u8)
     }
 }
 
+/// An unknown period state wins over each state without a call, so that a
+/// `never_called` variant cannot hide it.
+const fn period_state_rank(state: CloudTrackingState) -> u8 {
+    match state {
+        CloudTrackingState::Called => 3,
+        CloudTrackingState::Unknown => 2,
+        CloudTrackingState::NeverCalled => 1,
+        CloudTrackingState::Untracked => 0,
+    }
+}
+
 fn merged_period_tracking_state(rows: &[&CloudRuntimeFunction]) -> Option<CloudTrackingState> {
     let strongest = rows
         .iter()
         .filter_map(|row| row.period_tracking_state)
-        .max_by_key(|&state| tracking_state_rank(state));
+        .max_by_key(|&state| period_state_rank(state));
     if strongest == Some(CloudTrackingState::Called) {
         return strongest;
     }
@@ -473,7 +478,7 @@ fn merged_period_tracking_state(rows: &[&CloudRuntimeFunction]) -> Option<CloudT
     }
 }
 
-fn history_u64(row: &CloudRuntimeFunction, field: &str) -> Option<u64> {
+pub(super) fn history_u64(row: &CloudRuntimeFunction, field: &str) -> Option<u64> {
     row.extra
         .get("previous_deployment_history")
         .and_then(|history| history.get(field))
@@ -836,6 +841,16 @@ const fn accessors_compatible(left: Option<AccessorKind>, right: Option<Accessor
     )
 }
 
+/// The name of a function without its qualifier and prefixes. All anonymous and
+/// synthetic names share one key, because only their position tells them apart.
+pub(super) fn name_key(raw: &str) -> &str {
+    if is_anonymous_or_synthetic_name(raw) {
+        "<anonymous>"
+    } else {
+        normalize_positional_name(raw).ident
+    }
+}
+
 fn is_anonymous_or_synthetic_name(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty()
@@ -929,3 +944,7 @@ mod tests;
 #[cfg(test)]
 #[path = "cloud_report_tests.rs"]
 mod report_tests;
+
+#[cfg(test)]
+#[path = "cloud_safety_tests.rs"]
+mod safety_tests;
