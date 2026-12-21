@@ -250,7 +250,11 @@ fn command_args(
         | "config rule-pack list"
         | "config rule-pack schema"
         | "config show"
-        | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
+        | "doctor"
+        | "project impact enable"
+        | "project impact disable"
+        | "project impact reset"
+        | "project impact statusline" => command.split_whitespace().map(str::to_owned).collect(),
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
         "security survivors" => survivor_args(scratch),
         "audit" => {
@@ -320,7 +324,10 @@ fn command_args(
         "explain" => vec!["explain".into(), "unused-file".into()],
         "setup hooks" => vec!["setup".into(), "hooks".into(), "status".into()],
         "project impact" => vec!["project".into(), "impact".into(), "status".into()],
-        "project impact statusline" => vec!["project".into(), "impact".into(), "statusline".into()],
+        "project impact default" => ["project", "impact", "default", "off"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         "license" => vec!["license".into(), "status".into()],
         "config cache" => vec!["config".into(), "cache".into(), "prune".into()],
         "setup ci-template" => vec!["setup".into(), "ci-template".into(), "gitlab".into()],
