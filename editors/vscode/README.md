@@ -139,6 +139,7 @@ To update the setting, do these steps:
 1. Open your user `settings.json` and the `.vscode/settings.json` file of the project.
 2. Rename `fallow.issueTypes` to `fallow.rules`.
 3. Change each key to its rule code. For example, change `unused-exports` to `unused-export`.
+4. For `boundary-violation`, set `boundary-violation`, `boundary-coverage`, and `boundary-call-violation` to keep the same effect.
 
 Until you rename the setting, the extension shows one warning per session and applies the old values. When `fallow.rules` is set, the extension ignores `fallow.issueTypes`.
 

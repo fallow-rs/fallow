@@ -84,6 +84,8 @@ describe("a v3 fallow.issueTypes setting", () => {
 
   it.each<{ readonly issueTypes: unknown }>([
     { issueTypes: { "no-such-rule": false } },
+    { issueTypes: { "boundary-coverages": false } },
+    { issueTypes: { "hardcoded-secrets": false } },
     { issueTypes: { "unused-exports": "off" } },
     { issueTypes: { constructor: false } },
     { issueTypes: null },
