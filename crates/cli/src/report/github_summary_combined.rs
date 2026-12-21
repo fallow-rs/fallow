@@ -329,19 +329,42 @@ fn combined_check_breakdown(env: &Value, counts: &CombinedCounts) -> String {
 }
 
 fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
-    let safe_path = display_summary_path(path);
+    let safe_path =
+        super::github_summary_audit_rows::display_summary_path_with_prefix(path, &links.prefix);
     let display = markdown_table_code_span(&format!("{safe_path}:{start}-{end}"));
-    if links.repo.is_empty() || links.sha.is_empty() {
+    if links.repo.is_empty()
+        || links.sha.is_empty()
+        || safe_path.is_empty()
+        || path_escapes_repo_root(&safe_path)
+    {
         display
     } else {
         format!(
-            "[{display}](https://github.com/{}/blob/{}/{}{}#L{start}-L{end})",
+            "[{display}](https://github.com/{}/blob/{}/{}#L{start}-L{end})",
             links.repo,
             links.sha,
-            links.prefix,
             encode_link_path(&safe_path),
         )
     }
+}
+
+/// Return `true` when normalizing `..` segments in `path` would climb above the
+/// repository root and strip the commit SHA from a GitHub blob URL.
+fn path_escapes_repo_root(path: &str) -> bool {
+    let mut depth = 0usize;
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            _ => depth += 1,
+        }
+    }
+    false
 }
 
 /// Percent-encode the characters that would break a Markdown link destination
@@ -716,25 +739,27 @@ fn combined_tips(env: &Value) -> String {
 
 #[must_use]
 pub(super) fn render_combined_summary(env: &Value, links: &LinkContext) -> String {
-    let counts = combined_counts(env);
-    let header = health_score_header(&env.get("health").cloned().unwrap_or(Value::Null));
-    if counts.total() == 0 {
-        return format!("{header}{}", combined_zero_case(env, &counts));
-    }
-    let (alert, verdict) = if crate::report::gate_outcome_text::verdict_gate_failed(env) {
-        ("CAUTION", "Quality gate failed")
-    } else {
-        ("WARNING", "Review needed")
-    };
-    format!(
-        "{header}{COMBINED_TITLE}> [!{alert}]\n> **{verdict}**\n\n{}{}{}{}{}{}{}{}",
-        combined_status_line(env, &counts),
-        combined_check_breakdown(env, &counts),
-        combined_duplication_breakdown(env, &counts, links),
-        combined_complexity_breakdown(env, &counts),
-        combined_other_health_breakdown(env, &counts),
-        combined_runtime_breakdown(env, &counts),
-        combined_vitals(env),
-        combined_tips(env),
-    )
+    super::github_summary_audit_rows::with_summary_path_prefix(&links.prefix, || {
+        let counts = combined_counts(env);
+        let header = health_score_header(&env.get("health").cloned().unwrap_or(Value::Null));
+        if counts.total() == 0 {
+            return format!("{header}{}", combined_zero_case(env, &counts));
+        }
+        let (alert, verdict) = if crate::report::gate_outcome_text::verdict_gate_failed(env) {
+            ("CAUTION", "Quality gate failed")
+        } else {
+            ("WARNING", "Review needed")
+        };
+        format!(
+            "{header}{COMBINED_TITLE}> [!{alert}]\n> **{verdict}**\n\n{}{}{}{}{}{}{}{}",
+            combined_status_line(env, &counts),
+            combined_check_breakdown(env, &counts),
+            combined_duplication_breakdown(env, &counts, links),
+            combined_complexity_breakdown(env, &counts),
+            combined_other_health_breakdown(env, &counts),
+            combined_runtime_breakdown(env, &counts),
+            combined_vitals(env),
+            combined_tips(env),
+        )
+    })
 }

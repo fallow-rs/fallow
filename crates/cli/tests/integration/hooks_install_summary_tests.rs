@@ -782,6 +782,8 @@ fn saved_check_github_summary_strips_shallow_roots_and_unc() {
         "report",
         "--from",
         saved.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
         "--format",
         "github-summary",
     ]);

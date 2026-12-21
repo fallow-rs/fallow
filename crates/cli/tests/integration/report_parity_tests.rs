@@ -2066,3 +2066,164 @@ fn saved_audit_brief_preserves_diff_risk_findings_across_ci_formats() {
         );
     }
 }
+
+#[test]
+fn saved_high_risk_audit_brief_replays_across_ci_formats() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let root_arg = root.display().to_string();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-brief-high-risk","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+    crate::common::git(root, &["init", "-b", "main"]);
+    crate::common::commit_all(root, "base");
+
+    // Exceed the high-risk line threshold so `audit --brief` emits
+    // `triage.risk_class = "high"` and `triage.review_effort = "deep_dive"`.
+    let mut big_file = String::new();
+    for line in 0..600 {
+        use std::fmt::Write as _;
+        let _ = writeln!(big_file, "export const value_{line} = {line};");
+    }
+    std::fs::write(root.join("src/large.ts"), big_file).unwrap();
+    crate::common::commit_all(root, "add large file");
+
+    let saved_dir = tempfile::tempdir().expect("saved dir");
+    let saved_path = saved_dir.path().join("brief-high-risk.saved.json");
+    let save_out = run(
+        root,
+        &[
+            "audit",
+            "--brief",
+            "--base",
+            "HEAD~1",
+            "--root",
+            &root_arg,
+            "--format",
+            "json",
+            "--json-file",
+            &saved_path.display().to_string(),
+            "--quiet",
+            "--no-cache",
+        ]
+        .map(ToOwned::to_owned),
+    );
+    assert_eq!(
+        save_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&save_out.stderr)
+    );
+    let saved_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&saved_path).unwrap()).unwrap();
+    assert_eq!(saved_json["triage"]["risk_class"], "high");
+    assert_eq!(saved_json["triage"]["review_effort"], "deep_dive");
+
+    for format in [
+        "sarif",
+        "codeclimate",
+        "github-summary",
+        "github-annotations",
+    ] {
+        let replayed = run(
+            root,
+            &[
+                "report",
+                "--from",
+                &saved_path.display().to_string(),
+                "--root",
+                &root_arg,
+                "--format",
+                format,
+                "--quiet",
+            ]
+            .map(ToOwned::to_owned),
+        );
+        assert_eq!(
+            replayed.status.code(),
+            Some(0),
+            "replayed {format} failed: {}",
+            String::from_utf8_lossy(&replayed.stderr)
+        );
+    }
+}
+
+fn assert_viz_json_write_error(root: &std::path::Path, target: &std::path::Path, expected: &str) {
+    let root_arg = root.display().to_string();
+    let target_arg = target.display().to_string();
+    for viz_format in ["html", "dot", "mermaid"] {
+        let output = run(
+            root,
+            &[
+                "viz",
+                "--root",
+                &root_arg,
+                "--format",
+                "json",
+                "--viz-format",
+                viz_format,
+                "--out",
+                &target_arg,
+                "--no-open",
+                "--quiet",
+                "--no-cache",
+            ]
+            .map(ToOwned::to_owned),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "viz --format json --viz-format {viz_format} target must exit 2: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("Error:"),
+            "viz --format json must not emit plain human Error text on stderr: {stderr}"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|err| {
+            panic!(
+                "viz --format json --viz-format {viz_format} stdout must be JSON ({err}): {stdout}"
+            )
+        });
+        assert_eq!(parsed["error"], true, "{parsed}");
+        assert_eq!(parsed["exit_code"], 2, "{parsed}");
+        let message = parsed["message"].as_str().expect("error message");
+        assert!(
+            message.contains(expected),
+            "unexpected error message for {viz_format}: {message}"
+        );
+    }
+}
+
+#[test]
+fn viz_format_json_emits_json_error_envelope_for_write_failures() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"viz-json-errors","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+
+    let existing_dir = root.join("existing-dir");
+    std::fs::create_dir(&existing_dir).unwrap();
+    assert_viz_json_write_error(root, &existing_dir, "Failed to");
+
+    #[cfg(unix)]
+    {
+        let real = root.join("real.txt");
+        std::fs::write(&real, "secret").unwrap();
+        let link = root.join("out-link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_viz_json_write_error(root, &link, "Refusing to write through symlink");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "secret");
+    }
+}
