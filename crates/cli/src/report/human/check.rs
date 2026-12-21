@@ -290,7 +290,11 @@ fn print_suppression_footer(results: &AnalysisResults) {
 /// rule filter also empties it. So the line names a stale count only
 /// when the count is above zero.
 fn suppression_footer(results: &AnalysisResults) -> Option<String> {
-    let stale = results.stale_suppressions.len();
+    let stale = results
+        .stale_suppressions
+        .iter()
+        .filter(|s| !s.missing_reason)
+        .count();
     if results.suppression_count == 0 && stale == 0 {
         return None;
     }
@@ -318,6 +322,10 @@ use check_human_footer::print_human_footer;
 #[path = "check_boundary.rs"]
 mod boundary_render;
 use boundary_render::build_boundary_violations_section;
+
+#[path = "check_suppressions.rs"]
+mod check_suppressions;
+use check_suppressions::build_suppression_sections;
 
 #[cfg(test)]
 fn build_human_lines(
@@ -527,6 +535,10 @@ fn check_explain_for_header(line: &str) -> Option<&'static crate::explain::RuleD
         ("Boundary violations", "fallow/boundary-violation"),
         ("Policy violations", "fallow/policy-violation"),
         ("Stale suppressions", "fallow/stale-suppression"),
+        (
+            "Missing suppression reasons",
+            "fallow/missing-suppression-reason",
+        ),
         ("Unused catalog entries", "fallow/unused-catalog-entry"),
         ("Empty catalog groups", "fallow/empty-catalog-group"),
         (
@@ -2219,10 +2231,10 @@ fn build_maintenance_section(
         get_path: |e| e.export.path.as_path(),
         format_detail: &format_deprecated_export_in_use,
     });
-    build_stale_suppressions_section(
+    build_suppression_sections(
         lines,
         &results.stale_suppressions,
-        severity_to_level(rules.stale_suppressions),
+        rules,
         root,
         total_findings,
     );
@@ -2957,42 +2969,6 @@ fn build_boundary_call_violations_section(
         "  {}",
         "suppress: // fallow-ignore-next-line boundary-call-violation".dimmed()
     ));
-    push_section_footer_with_count(lines, title, items.len());
-    lines.push(String::new());
-}
-
-fn build_stale_suppressions_section(
-    lines: &mut Vec<String>,
-    items: &[fallow_types::results::StaleSuppression],
-    level: Level,
-    root: &Path,
-    total_findings: usize,
-) {
-    if items.is_empty() {
-        return;
-    }
-    let title = "Stale suppressions";
-    lines.push(build_section_header(title, items.len(), level));
-
-    let shown = items.len().min(MAX_FLAT_ITEMS);
-    for s in &items[..shown] {
-        let path_str = format_display_path(&s.path, root);
-        lines.push(format!(
-            "  {}:{}:{} {} {}",
-            path_str,
-            s.line,
-            s.col,
-            s.description().bold(),
-            format!("({})", s.explanation()).dimmed(),
-        ));
-    }
-    if items.len() > MAX_FLAT_ITEMS {
-        let remaining = items.len() - MAX_FLAT_ITEMS;
-        lines.push(format!(
-            "  {}",
-            truncation_hint(remaining, total_findings).dimmed()
-        ));
-    }
     push_section_footer_with_count(lines, title, items.len());
     lines.push(String::new());
 }
@@ -3870,8 +3846,21 @@ fn check_summary_framework_categories(
         ),
         (
             "Stale suppressions",
-            results.stale_suppressions.len(),
+            results
+                .stale_suppressions
+                .iter()
+                .filter(|s| !s.missing_reason)
+                .count(),
             severity_to_level(rules.stale_suppressions),
+        ),
+        (
+            "Missing suppression reasons",
+            results
+                .stale_suppressions
+                .iter()
+                .filter(|s| s.missing_reason)
+                .count(),
+            severity_to_level(rules.require_suppression_reason),
         ),
     ]
 }

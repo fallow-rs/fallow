@@ -2053,3 +2053,66 @@ fn unused_load_data_key_line_names_every_route_data_consumer() {
     assert!(line.contains("load() or loader"), "{line}");
     assert!(line.contains("useLoaderData()"), "{line}");
 }
+
+#[test]
+fn missing_suppression_reason_splits_from_stale_suppressions() {
+    use fallow_types::results::{StaleSuppression, SuppressionOrigin};
+
+    let root = PathBuf::from("/project");
+    let mut results = AnalysisResults {
+        suppression_count: 1,
+        ..AnalysisResults::default()
+    };
+    results.stale_suppressions.push(StaleSuppression {
+        path: root.join("src/a.ts"),
+        line: 3,
+        col: 0,
+        origin: SuppressionOrigin::Comment {
+            finding_kind: Some("unused-export".to_owned()),
+            reason: None,
+            is_file_level: false,
+            is_range: false,
+            kind_known: true,
+        },
+        missing_reason: true,
+        next_line_kinds: Vec::new(),
+        next_line_blank: false,
+        evidence: None,
+        finding_id: None,
+        actions: Vec::new(),
+        effective_severity: None,
+    });
+
+    let rules = RulesConfig {
+        require_suppression_reason: fallow_config::Severity::Warn,
+        ..RulesConfig::default()
+    };
+
+    let text = plain(&build_human_lines(&results, &root, &rules, None));
+    assert!(
+        text.contains("Missing suppression reasons"),
+        "expected Missing suppression reasons section: {text}"
+    );
+    assert!(
+        !text.contains("Stale suppressions"),
+        "working marker without reason must not appear under Stale suppressions: {text}"
+    );
+
+    let footer = suppression_footer(&results).expect("suppression footer");
+    assert!(
+        !footer.contains("stale suppression"),
+        "missing-reason finding must not count as stale in footer: {footer}"
+    );
+
+    let categories = check_summary_categories(&results, &rules);
+    let stale_row = categories
+        .iter()
+        .find(|(name, _, _)| *name == "Stale suppressions")
+        .expect("stale suppressions row");
+    assert_eq!(stale_row.1, 0);
+    let missing_row = categories
+        .iter()
+        .find(|(name, _, _)| *name == "Missing suppression reasons")
+        .expect("missing suppression reasons row");
+    assert_eq!(missing_row.1, 1);
+}

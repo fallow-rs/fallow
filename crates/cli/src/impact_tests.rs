@@ -118,6 +118,8 @@ fn supp(path: &Path, kind: &str) -> ActiveSuppression {
         comment_line: 3,
         range_end_line: None,
         range_problem: None,
+        kind_known: true,
+        stale_unchecked: false,
     }
 }
 
@@ -1050,6 +1052,8 @@ fn blanket_suppression_covers_any_kind() {
         comment_line: 1,
         range_end_line: None,
         range_problem: None,
+        kind_known: true,
+        stale_unchecked: false,
     };
     run(root, &[&a], vec![], vec![], &[blanket], "t1");
     let store = load(root);
@@ -2311,6 +2315,8 @@ fn suppressed_clone_disappearance_credits_suppressed_not_resolved() {
         comment_line: 1,
         range_end_line: None,
         range_problem: None,
+        kind_known: true,
+        stale_unchecked: false,
     };
     run(root, &[&a, &b], vec![], vec![], &[blanket], "t1");
     let store = load(root);

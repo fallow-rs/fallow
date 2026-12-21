@@ -2782,3 +2782,79 @@ fn migrate_v4_extends_extensionless_toml_version_floor_and_regression_collision(
         );
     }
 }
+
+#[test]
+fn migrate_dry_run_format_json_emits_strict_json_without_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("knip.json"), r#"{"entry":["src/index.ts"]}"#).unwrap();
+
+    let json_out = run_fallow_raw(&[
+        "migrate",
+        "--dry-run",
+        "--format",
+        "json",
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        json_out.code, 0,
+        "stdout: {}\nstderr: {}",
+        json_out.stdout, json_out.stderr
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&json_out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "migrate --dry-run --format json must emit strict JSON ({err}):\n{}",
+            json_out.stdout
+        )
+    });
+    assert_eq!(parsed["entry"], serde_json::json!(["src/index.ts"]));
+    assert!(parsed.get("$schema").is_some(), "{parsed}");
+    assert!(!json_out.stdout.contains("// Migrated from"));
+
+    let jsonc_out = run_fallow_raw(&["migrate", "--dry-run", "--root", root.to_str().unwrap()]);
+    assert_eq!(
+        jsonc_out.code, 0,
+        "stdout: {}\nstderr: {}",
+        jsonc_out.stdout, jsonc_out.stderr
+    );
+    assert!(
+        jsonc_out.stdout.contains("// Migrated from knip.json"),
+        "default preview must preserve JSONC comment:\n{}",
+        jsonc_out.stdout
+    );
+}
+
+#[test]
+fn migrate_dry_run_format_json_empty_root_emits_json_error_envelope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let out = run_fallow_raw(&[
+        "migrate",
+        "--dry-run",
+        "--format",
+        "json",
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.code, 2,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    let json: serde_json::Value = serde_json::from_str(&out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "migrate --dry-run --format json must emit a JSON error envelope on stdout ({err}):\nstdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        )
+    });
+    assert_eq!(json["error"], true, "{json}");
+    assert_eq!(json["exit_code"], 2, "{json}");
+    assert!(
+        json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("No knip, jscpd, or stylelint configuration found")),
+        "{json}"
+    );
+}

@@ -24615,7 +24615,7 @@
         },
         "stale": {
           "type": "integer",
-          "description": "Markers that also appear as stale-suppression findings in this run.\nJoins against the dead-code stale-suppression detector by file and kind.\nThe dead-code stale check skips non-core marker kinds (such as\n`code-duplication`, `complexity`, or dependency kinds), so this count\nleaves them out and `stale_unchecked_kinds` lists every present skipped\nkind. `fallow duplication` reports stale `code-duplication` markers."
+          "description": "Markers that also appear as stale-suppression findings in this run.\nJoins against the dead-code stale-suppression detector by marker\nidentity (`path`, `line`, `kind`, `is_file_level`, `kind_known`),\nexcluding malformed range markers. The dead-code stale check skips\nnon-core marker kinds (such as `code-duplication`, `complexity`, or\ndependency kinds) and off-by-default security kinds, so this count\nleaves them out and `stale_unchecked_kinds` lists every present skipped\nkind. `fallow duplication` reports stale `code-duplication` markers."
         },
         "stale_unchecked_kinds": {
           "type": "array",
@@ -24732,6 +24732,10 @@
         "reason_present": {
           "type": "boolean",
           "description": "Whether a human-authored reason is present."
+        },
+        "kind_known": {
+          "type": "boolean",
+          "description": "Whether `kind` parses to a known rule, rule group, or policy target.\nOmitted when `true`; serialized as `false` for unknown tokens that have\nno effect on suppression matching."
         }
       },
       "required": [

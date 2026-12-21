@@ -20,7 +20,14 @@ fn migrate_does_not_create_a_config_through_a_dangling_link() {
     let planted = outside.path().join("new.json");
     symlink(&planted, root.path().join(".fallowrc.json")).unwrap();
 
-    let code = run_migrate(root.path(), false, false, false, None);
+    let code = run_migrate(
+        root.path(),
+        false,
+        false,
+        false,
+        None,
+        fallow_config::OutputFormat::Human,
+    );
 
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(!planted.exists());
@@ -34,7 +41,14 @@ fn migrate_does_not_create_a_toml_config_through_a_dangling_link() {
     let planted = outside.path().join("new.toml");
     symlink(&planted, root.path().join("fallow.toml")).unwrap();
 
-    let code = run_migrate(root.path(), true, false, false, None);
+    let code = run_migrate(
+        root.path(),
+        true,
+        false,
+        false,
+        None,
+        fallow_config::OutputFormat::Human,
+    );
 
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(!planted.exists());
@@ -48,7 +62,14 @@ fn migrate_dry_run_ignores_a_dangling_link() {
     let planted = outside.path().join("new.json");
     symlink(&planted, root.path().join(".fallowrc.json")).unwrap();
 
-    let code = run_migrate(root.path(), false, false, true, None);
+    let code = run_migrate(
+        root.path(),
+        false,
+        false,
+        true,
+        None,
+        fallow_config::OutputFormat::Human,
+    );
 
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(!planted.exists());

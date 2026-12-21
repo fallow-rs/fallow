@@ -261,11 +261,14 @@ fn push_summary_framework_parts(parts: &mut Vec<String>, results: &AnalysisResul
     );
     push_summary_framework_correctness_parts(parts, results);
     push_summary_component_health_parts(parts, results);
-    push_summary_part(
-        parts,
-        results.stale_suppressions.len(),
-        "stale suppressions",
-    );
+    let stale_count = results
+        .stale_suppressions
+        .iter()
+        .filter(|s| !s.missing_reason)
+        .count();
+    let missing_reason_count = results.stale_suppressions.len() - stale_count;
+    push_summary_part(parts, stale_count, "stale suppressions");
+    push_summary_part(parts, missing_reason_count, "missing suppression reasons");
 }
 
 fn push_summary_framework_correctness_parts(parts: &mut Vec<String>, results: &AnalysisResults) {

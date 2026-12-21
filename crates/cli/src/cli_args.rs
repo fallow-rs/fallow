@@ -220,7 +220,8 @@ pub enum Command {
     /// Security findings appear only under `fallow security`, never under bare
     /// `fallow` or `fallow audit`. Build-config and test files are excluded,
     /// and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored.
-    /// Supports `--root`, `--format` (`human`, `json`, `sarif`),
+    /// Supports `--root`, `--format` (`human`, `json`, `sarif`, `codeclimate`,
+    /// `github-annotations`, `github-summary`),
     /// `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`,
     /// `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`,
     /// `--no-findings-gate`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.
