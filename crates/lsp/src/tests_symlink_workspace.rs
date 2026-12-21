@@ -1,6 +1,7 @@
 //! Workspace identity when the client opens a workspace through a directory
 //! symlink: push diagnostics, pull diagnostics, hover, code actions, code
-//! lenses, `didClose`, and file deletion.
+//! lenses, `didClose`, file deletion, retargeted symlinks, pending roots, and
+//! concurrent logical/physical opens.
 
 #![cfg(unix)]
 
@@ -16,7 +17,9 @@ const ORPHAN_SOURCE: &str = "export const orphanValue = 3;\n";
 
 struct SymlinkFixture {
     _dir: tempfile::TempDir,
+    base: PathBuf,
     physical_root: PathBuf,
+    logical_root: PathBuf,
     logical_lib_uri: Uri,
     physical_lib_uri: Uri,
     logical_orphan_uri: Uri,
@@ -26,7 +29,7 @@ struct SymlinkFixture {
     complete_rx: tokio::sync::mpsc::UnboundedReceiver<()>,
 }
 
-async fn setup_symlink_fixture() -> SymlinkFixture {
+async fn setup_symlink_fixture(refresh_support: bool) -> SymlinkFixture {
     let dir = tempfile::tempdir().expect("temp dir");
     let base = canonicalize_for_lsp(dir.path());
     let physical_root = base.join("real-workspace");
@@ -34,18 +37,7 @@ async fn setup_symlink_fixture() -> SymlinkFixture {
     std::fs::create_dir_all(physical_root.join("src")).expect("create src dir");
     std::os::unix::fs::symlink(&physical_root, &logical_root).expect("create workspace symlink");
 
-    std::fs::write(
-        physical_root.join("package.json"),
-        r#"{"name":"lsp-symlink","private":true,"main":"src/index.ts"}"#,
-    )
-    .expect("write package.json");
-    std::fs::write(
-        physical_root.join("src/index.ts"),
-        "import { usedExport } from './lib';\nconsole.log(usedExport);\n",
-    )
-    .expect("write index.ts");
-    std::fs::write(physical_root.join("src/lib.ts"), LIB_SOURCE).expect("write lib.ts");
-    std::fs::write(physical_root.join("src/orphan.ts"), ORPHAN_SOURCE).expect("write orphan.ts");
+    write_sample_project(&physical_root);
 
     let logical_root_uri = Uri::from_file_path(&logical_root).expect("logical root URI");
     let logical_lib_uri =
@@ -57,7 +49,57 @@ async fn setup_symlink_fixture() -> SymlinkFixture {
     let physical_orphan_uri =
         Uri::from_file_path(physical_root.join("src/orphan.ts")).expect("physical orphan URI");
 
-    let (mut service, mut socket) = LspService::build(FallowLspServer::new).finish();
+    let (mut service, publishes, complete_rx) = start_test_service();
+    let capabilities = if refresh_support {
+        json!({ "workspace": { "diagnostics": { "refreshSupport": true } } })
+    } else {
+        json!({})
+    };
+    initialize_with_folder(
+        &mut service,
+        &logical_root_uri,
+        "link-workspace",
+        capabilities,
+    )
+    .await;
+
+    SymlinkFixture {
+        _dir: dir,
+        base,
+        physical_root,
+        logical_root,
+        logical_lib_uri,
+        physical_lib_uri,
+        logical_orphan_uri,
+        physical_orphan_uri,
+        service,
+        publishes,
+        complete_rx,
+    }
+}
+
+fn write_sample_project(root: &Path) {
+    std::fs::create_dir_all(root.join("src")).expect("create src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"lsp-symlink","private":true,"main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { usedExport } from './lib';\nconsole.log(usedExport);\n",
+    )
+    .expect("write index.ts");
+    std::fs::write(root.join("src/lib.ts"), LIB_SOURCE).expect("write lib.ts");
+    std::fs::write(root.join("src/orphan.ts"), ORPHAN_SOURCE).expect("write orphan.ts");
+}
+
+fn start_test_service() -> (
+    LspService<FallowLspServer>,
+    Arc<StdMutex<Vec<serde_json::Value>>>,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+) {
+    let (service, mut socket) = LspService::build(FallowLspServer::new).finish();
     let publishes = Arc::new(StdMutex::new(Vec::<serde_json::Value>::new()));
     let publishes_sink = Arc::clone(&publishes);
     let (complete_tx, complete_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -75,18 +117,19 @@ async fn setup_symlink_fixture() -> SymlinkFixture {
             }
         }
     });
+    (service, publishes, complete_rx)
+}
 
+async fn initialize_with_folder(
+    service: &mut LspService<FallowLspServer>,
+    folder_uri: &Uri,
+    name: &str,
+    capabilities: serde_json::Value,
+) {
     let initialize = Request::build("initialize")
         .params(json!({
-            "capabilities": {
-                "workspace": {
-                    "diagnostics": { "refreshSupport": true }
-                }
-            },
-            "workspaceFolders": [{
-                "uri": logical_root_uri.as_str(),
-                "name": "link-workspace"
-            }]
+            "capabilities": capabilities,
+            "workspaceFolders": [{ "uri": folder_uri.as_str(), "name": name }]
         }))
         .id(1)
         .finish();
@@ -99,18 +142,6 @@ async fn setup_symlink_fixture() -> SymlinkFixture {
         .expect("initialize call")
         .expect("initialize response");
     service.inner().initialized(InitializedParams {}).await;
-
-    SymlinkFixture {
-        _dir: dir,
-        physical_root,
-        logical_lib_uri,
-        physical_lib_uri,
-        logical_orphan_uri,
-        physical_orphan_uri,
-        service,
-        publishes,
-        complete_rx,
-    }
 }
 
 async fn wait_for_analysis_complete(rx: &mut tokio::sync::mpsc::UnboundedReceiver<()>) {
@@ -170,108 +201,17 @@ fn lens_has_usage_for_uri(lenses: &[CodeLens], expected_uri: &Uri) -> bool {
     })
 }
 
-async fn assert_hover_and_lenses(
-    backend: &FallowLspServer,
-    logical_lib_uri: &Uri,
-    physical_lib_uri: &Uri,
-) {
-    let hover_pos = Position::new(1, 13);
-    let logical_hover = backend
-        .hover(HoverParams {
-            text_document_position_params: TextDocumentPositionParams {
-                text_document: TextDocumentIdentifier::new(logical_lib_uri.clone()),
-                position: hover_pos,
+async fn open_ts_document(backend: &FallowLspServer, uri: &Uri, text: &str) {
+    backend
+        .did_open(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri.clone(),
+                language_id: "typescript".to_string(),
+                version: 1,
+                text: text.to_string(),
             },
-            work_done_progress_params: WorkDoneProgressParams::default(),
         })
-        .await
-        .expect("logical hover ok")
-        .expect("logical hover should find unusedExport");
-    let physical_hover = backend
-        .hover(HoverParams {
-            text_document_position_params: TextDocumentPositionParams {
-                text_document: TextDocumentIdentifier::new(physical_lib_uri.clone()),
-                position: hover_pos,
-            },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-        })
-        .await
-        .expect("physical hover ok")
-        .expect("physical hover should find unusedExport");
-    assert_eq!(logical_hover, physical_hover);
-
-    let logical_lenses = backend
-        .code_lens(CodeLensParams {
-            text_document: TextDocumentIdentifier::new(logical_lib_uri.clone()),
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        })
-        .await
-        .expect("logical code_lens ok")
-        .expect("logical code_lens should return export usage lens");
-    let physical_lenses = backend
-        .code_lens(CodeLensParams {
-            text_document: TextDocumentIdentifier::new(physical_lib_uri.clone()),
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        })
-        .await
-        .expect("physical code_lens ok")
-        .expect("physical code_lens should return export usage lens");
-    assert_eq!(logical_lenses.len(), physical_lenses.len());
-    assert!(
-        lens_has_usage_for_uri(&logical_lenses, logical_lib_uri),
-        "logical code lens should carry logical request URI: {logical_lenses:?}"
-    );
-    assert!(
-        lens_has_usage_for_uri(&physical_lenses, physical_lib_uri),
-        "physical code lens should carry physical request URI: {physical_lenses:?}"
-    );
-}
-
-async fn assert_code_actions(
-    backend: &FallowLspServer,
-    logical_lib_uri: &Uri,
-    physical_lib_uri: &Uri,
-    logical_orphan_uri: &Uri,
-) {
-    let unused_export_range = Range::new(Position::new(1, 0), Position::new(1, 20));
-    for request_uri in [logical_lib_uri, physical_lib_uri] {
-        let actions = backend
-            .code_action(CodeActionParams {
-                text_document: TextDocumentIdentifier::new(request_uri.clone()),
-                range: unused_export_range,
-                context: CodeActionContext::default(),
-                work_done_progress_params: WorkDoneProgressParams::default(),
-                partial_result_params: PartialResultParams::default(),
-            })
-            .await
-            .expect("code_action ok")
-            .expect("code_action should offer remove export");
-        let targets = edit_target_uris(&actions);
-        assert!(!targets.is_empty());
-        assert!(
-            targets.iter().all(|uri| uri == request_uri),
-            "code action edits must target request URI {}: {targets:?}",
-            request_uri.as_str()
-        );
-    }
-
-    let orphan_actions = backend
-        .code_action(CodeActionParams {
-            text_document: TextDocumentIdentifier::new(logical_orphan_uri.clone()),
-            range: Range::new(Position::new(0, 0), Position::new(0, 10)),
-            context: CodeActionContext::default(),
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            partial_result_params: PartialResultParams::default(),
-        })
-        .await
-        .expect("logical orphan code_action ok")
-        .expect("logical orphan code_action should offer delete file");
-    assert_eq!(
-        edit_target_uris(&orphan_actions),
-        vec![logical_orphan_uri.clone()]
-    );
+        .await;
 }
 
 async fn pull_diagnostics(backend: &FallowLspServer, uri: &Uri) -> Vec<Diagnostic> {
@@ -289,17 +229,39 @@ async fn pull_diagnostics(backend: &FallowLspServer, uri: &Uri) -> Vec<Diagnosti
     )
 }
 
-async fn open_ts_document(backend: &FallowLspServer, uri: &Uri, text: &str) {
+async fn hover_at(
+    backend: &FallowLspServer,
+    uri: &Uri,
+    line: u32,
+    character: u32,
+) -> Option<Hover> {
     backend
-        .did_open(DidOpenTextDocumentParams {
-            text_document: TextDocumentItem {
-                uri: uri.clone(),
-                language_id: "typescript".to_string(),
-                version: 1,
-                text: text.to_string(),
+        .hover(HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier::new(uri.clone()),
+                position: Position::new(line, character),
             },
+            work_done_progress_params: WorkDoneProgressParams::default(),
         })
-        .await;
+        .await
+        .expect("hover ok")
+}
+
+async fn code_actions_on_line(
+    backend: &FallowLspServer,
+    uri: &Uri,
+    line: u32,
+) -> Option<CodeActionResponse> {
+    backend
+        .code_action(CodeActionParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+            range: Range::new(Position::new(line, 0), Position::new(line, 20)),
+            context: CodeActionContext::default(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("code_action ok")
 }
 
 fn assert_initial_pushes(
@@ -338,8 +300,8 @@ fn assert_initial_pushes(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn symlinked_workspace_preserves_push_pull_hover_actions_lenses_close_and_delete() {
-    let mut fixture = setup_symlink_fixture().await;
+async fn symlinked_workspace_preserves_push_pull_hover_actions_and_lenses() {
+    let mut fixture = setup_symlink_fixture(true).await;
     let backend = fixture.service.inner();
 
     open_ts_document(backend, &fixture.logical_lib_uri, LIB_SOURCE).await;
@@ -354,32 +316,83 @@ async fn symlinked_workspace_preserves_push_pull_hover_actions_lenses_close_and_
         &fixture.logical_orphan_uri,
     );
 
-    assert_hover_and_lenses(backend, &fixture.logical_lib_uri, &fixture.physical_lib_uri).await;
-    assert_code_actions(
-        backend,
-        &fixture.logical_lib_uri,
-        &fixture.physical_lib_uri,
-        &fixture.logical_orphan_uri,
-    )
-    .await;
+    let logical_hover = hover_at(backend, &fixture.logical_lib_uri, 1, 13)
+        .await
+        .expect("logical hover should find unusedExport");
+    let physical_hover = hover_at(backend, &fixture.physical_lib_uri, 1, 13)
+        .await
+        .expect("physical hover should find unusedExport");
+    assert_eq!(logical_hover, physical_hover);
+
+    let logical_lenses = backend
+        .code_lens(CodeLensParams {
+            text_document: TextDocumentIdentifier::new(fixture.logical_lib_uri.clone()),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("logical code_lens ok")
+        .expect("logical code_lens should return export usage lens");
+    let physical_lenses = backend
+        .code_lens(CodeLensParams {
+            text_document: TextDocumentIdentifier::new(fixture.physical_lib_uri.clone()),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("physical code_lens ok")
+        .expect("physical code_lens should return export usage lens");
+    assert_eq!(logical_lenses.len(), physical_lenses.len());
+    assert!(lens_has_usage_for_uri(
+        &logical_lenses,
+        &fixture.logical_lib_uri
+    ));
+    assert!(lens_has_usage_for_uri(
+        &physical_lenses,
+        &fixture.physical_lib_uri
+    ));
+
+    for request_uri in [&fixture.logical_lib_uri, &fixture.physical_lib_uri] {
+        let actions = code_actions_on_line(backend, request_uri, 1)
+            .await
+            .expect("code_action should offer remove export");
+        let targets = edit_target_uris(&actions);
+        assert!(!targets.is_empty());
+        assert!(targets.iter().all(|uri| uri == request_uri));
+    }
+
+    let orphan_actions = code_actions_on_line(backend, &fixture.logical_orphan_uri, 0)
+        .await
+        .expect("logical orphan code_action should offer delete file");
+    assert_eq!(
+        edit_target_uris(&orphan_actions),
+        vec![fixture.logical_orphan_uri.clone()]
+    );
 
     let logical_lib_pull = pull_diagnostics(backend, &fixture.logical_lib_uri).await;
     let physical_lib_pull = pull_diagnostics(backend, &fixture.physical_lib_uri).await;
     assert!(
         logical_lib_pull
             .iter()
-            .any(|d| d.code == Some(NumberOrString::String("unused-export".to_string()))),
-        "logical pull should contain unused-export: {logical_lib_pull:?}"
+            .any(|d| d.code == Some(NumberOrString::String("unused-export".to_string())))
     );
     assert_eq!(logical_lib_pull, physical_lib_pull);
+}
 
-    let logical_orphan_pull = pull_diagnostics(backend, &fixture.logical_orphan_uri).await;
-    assert!(
-        logical_orphan_pull
-            .iter()
-            .any(|d| d.code == Some(NumberOrString::String("unused-file".to_string()))),
-        "logical orphan pull should contain unused-file: {logical_orphan_pull:?}"
-    );
+#[tokio::test(flavor = "current_thread")]
+async fn symlinked_workspace_clears_diagnostics_on_close_and_delete() {
+    let mut fixture = setup_symlink_fixture(false).await;
+    let backend = fixture.service.inner();
+
+    open_ts_document(backend, &fixture.logical_orphan_uri, ORPHAN_SOURCE).await;
+    wait_for_analysis_complete(&mut fixture.complete_rx).await;
+    let initial_publishes = take_publishes(&fixture.publishes);
+    assert!(initial_publishes.iter().any(|p| {
+        p["uri"] == json!(fixture.logical_orphan_uri.as_str())
+            && p["diagnostics"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(|d| d["code"] == json!("unused-file")))
+    }));
 
     backend
         .did_close(DidCloseTextDocumentParams {
@@ -395,7 +408,6 @@ async fn symlinked_workspace_preserves_push_pull_hover_actions_lenses_close_and_
         "didClose with logical URI must remove the open document"
     );
 
-    let _ = take_publishes(&fixture.publishes);
     std::fs::remove_file(fixture.physical_root.join("src/orphan.ts")).expect("delete orphan.ts");
     backend
         .did_change_watched_files(DidChangeWatchedFilesParams {
@@ -417,10 +429,204 @@ async fn symlinked_workspace_preserves_push_pull_hover_actions_lenses_close_and_
         }),
         "deleting a closed file must clear diagnostics under its logical URI: {after_delete_publishes:?}"
     );
-
-    let after_delete_pull = pull_diagnostics(backend, &fixture.logical_orphan_uri).await;
     assert!(
-        after_delete_pull.is_empty(),
-        "post-delete pull should be empty: {after_delete_pull:?}"
+        !backend
+            .client_spellings
+            .read()
+            .await
+            .contains_key(&fixture.physical_orphan_uri),
+        "clearing a closed file should drop its remembered client spelling"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn retargeted_workspace_symlink_refuses_code_actions_and_invalidates_stale_results() {
+    let mut fixture = setup_symlink_fixture(true).await;
+    let backend = fixture.service.inner();
+
+    open_ts_document(backend, &fixture.logical_orphan_uri, ORPHAN_SOURCE).await;
+    wait_for_analysis_complete(&mut fixture.complete_rx).await;
+
+    assert!(
+        code_actions_on_line(backend, &fixture.logical_orphan_uri, 0)
+            .await
+            .is_some(),
+        "DeleteFile action should be offered before retargeting"
+    );
+
+    // Retarget the symlink to a second workspace while the original physical
+    // workspace still exists on disk.
+    let other_workspace = fixture.base.join("other-workspace");
+    write_sample_project(&other_workspace);
+    std::fs::remove_file(&fixture.logical_root).expect("remove original symlink");
+    std::os::unix::fs::symlink(&other_workspace, &fixture.logical_root)
+        .expect("retarget workspace symlink");
+
+    assert_eq!(
+        code_actions_on_line(backend, &fixture.logical_orphan_uri, 0).await,
+        None,
+        "retargeted symlink must refuse DeleteFile and all edits"
+    );
+    assert!(
+        backend.analysis.read().await.is_none(),
+        "retargeted symlink must invalidate stale cached analysis"
+    );
+    assert_eq!(
+        hover_at(backend, &fixture.logical_lib_uri, 1, 13).await,
+        None
+    );
+    assert!(
+        pull_diagnostics(backend, &fixture.logical_orphan_uri)
+            .await
+            .is_empty()
+    );
+
+    let err = backend
+        .analysis_root()
+        .await
+        .expect_err("analysis_root must reject retargeted symlink");
+    assert!(
+        err.message.contains("restart the server"),
+        "expected restart guidance, got: {}",
+        err.message
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn pending_symlink_root_migrates_open_documents_and_spellings_when_resolved() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let base = canonicalize_for_lsp(temp.path());
+    let real = base.join("real");
+    std::fs::create_dir_all(&real).expect("real dir");
+    let alias = base.join("alias");
+    std::os::unix::fs::symlink(&real, &alias).expect("alias symlink");
+
+    let logical_root = alias.join("project");
+    let physical_root = real.join("project");
+    let logical_root_uri = Uri::from_file_path(&logical_root).expect("logical root URI");
+    let logical_lib_uri =
+        Uri::from_file_path(logical_root.join("src/lib.ts")).expect("logical lib URI");
+    let physical_lib_uri =
+        Uri::from_file_path(physical_root.join("src/lib.ts")).expect("physical lib URI");
+
+    let (mut service, publishes, mut complete_rx) = start_test_service();
+    initialize_with_folder(&mut service, &logical_root_uri, "project", json!({})).await;
+    let backend = service.inner();
+
+    // Open the document before the workspace folder exists on disk.
+    open_ts_document(backend, &logical_lib_uri, LIB_SOURCE).await;
+    assert_eq!(*backend.root.read().await, None);
+
+    // Create the folder and trigger analysis.
+    write_sample_project(&physical_root);
+    backend
+        .did_save(DidSaveTextDocumentParams {
+            text_document: TextDocumentIdentifier::new(logical_lib_uri.clone()),
+            text: None,
+        })
+        .await;
+    wait_for_analysis_complete(&mut complete_rx).await;
+
+    let emitted = take_publishes(&publishes);
+    assert!(
+        emitted.iter().any(|p| {
+            p["uri"] == json!(logical_lib_uri.as_str())
+                && p["diagnostics"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|d| d["code"] == json!("unused-export")))
+        }),
+        "migrated open document must receive push diagnostics under logical URI: {emitted:?}"
+    );
+    assert!(
+        backend
+            .documents
+            .read()
+            .await
+            .contains_key(&physical_lib_uri),
+        "open document should be migrated to the physical key"
+    );
+
+    backend
+        .did_close(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier::new(logical_lib_uri),
+        })
+        .await;
+    assert!(
+        !backend
+            .documents
+            .read()
+            .await
+            .contains_key(&physical_lib_uri),
+        "didClose with logical URI must remove the migrated open document"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_logical_and_physical_opens_keep_independent_buffers() {
+    let mut fixture = setup_symlink_fixture(true).await;
+    let backend = fixture.service.inner();
+
+    // Open the logical URI matching disk, and wait for analysis.
+    open_ts_document(backend, &fixture.logical_lib_uri, LIB_SOURCE).await;
+    wait_for_analysis_complete(&mut fixture.complete_rx).await;
+
+    // Concurrently open the physical URI with divergent edited text.
+    let edited_physical = format!("// local edit\n{LIB_SOURCE}");
+    open_ts_document(backend, &fixture.physical_lib_uri, &edited_physical).await;
+
+    assert!(
+        hover_at(backend, &fixture.logical_lib_uri, 1, 13)
+            .await
+            .is_some(),
+        "logical buffer still matches disk and should keep hover"
+    );
+    assert_eq!(
+        hover_at(backend, &fixture.physical_lib_uri, 1, 13).await,
+        None,
+        "divergent physical buffer must not get stale hover"
+    );
+
+    let logical_actions = code_actions_on_line(backend, &fixture.logical_lib_uri, 1)
+        .await
+        .expect("logical buffer should still get remove-export action");
+    assert!(
+        edit_target_uris(&logical_actions)
+            .iter()
+            .all(|uri| uri == &fixture.logical_lib_uri)
+    );
+
+    // Closing the physical URI must leave the logical URI open and intact.
+    backend
+        .did_close(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier::new(fixture.physical_lib_uri.clone()),
+        })
+        .await;
+    assert!(
+        backend
+            .documents
+            .read()
+            .await
+            .contains_key(&fixture.physical_lib_uri),
+        "closing physical URI must keep the canonical key open while logical URI is open"
+    );
+    assert!(
+        hover_at(backend, &fixture.logical_lib_uri, 1, 13)
+            .await
+            .is_some()
+    );
+
+    // Closing the logical URI removes the final open buffer.
+    backend
+        .did_close(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier::new(fixture.logical_lib_uri.clone()),
+        })
+        .await;
+    assert!(
+        !backend
+            .documents
+            .read()
+            .await
+            .contains_key(&fixture.physical_lib_uri),
+        "closing the last open spelling must remove the canonical key"
     );
 }

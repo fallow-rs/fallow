@@ -35,6 +35,18 @@ impl WorkspaceRootAlias {
         Some(Self { logical, physical })
     }
 
+    /// The client's logical workspace root path.
+    #[must_use]
+    pub fn logical(&self) -> &Path {
+        &self.logical
+    }
+
+    /// The pinned canonical physical workspace root path.
+    #[must_use]
+    pub fn physical(&self) -> &Path {
+        &self.physical
+    }
+
     /// Rewrite a path under the logical workspace root to the corresponding
     /// path under the physical workspace root.
     ///
