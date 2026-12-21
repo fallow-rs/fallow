@@ -27,6 +27,12 @@ fn assert_duplicate_dependency_removal(original: &str, expected: &str) {
     let root = dir.path();
     std::fs::write(root.join("package.json"), original).unwrap();
     std::fs::write(root.join("index.js"), "import 'used-package';\n").unwrap();
+    std::fs::create_dir_all(root.join("node_modules/used-package")).unwrap();
+    std::fs::write(
+        root.join("node_modules/used-package/package.json"),
+        r#"{"name":"used-package"}"#,
+    )
+    .unwrap();
     let preview = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
     assert_eq!(preview.code, 0, "{}", preview.stderr);
     let preview = parse_json(&preview);
@@ -101,6 +107,12 @@ fn fix_dependency_removal_preserves_manifest_formatting() {
         let root = dir.path();
         std::fs::write(root.join("package.json"), original).unwrap();
         std::fs::write(root.join("index.js"), "import 'used-package';\n").unwrap();
+        std::fs::create_dir_all(root.join("node_modules/used-package")).unwrap();
+        std::fs::write(
+            root.join("node_modules/used-package/package.json"),
+            r#"{"name":"used-package"}"#,
+        )
+        .unwrap();
         let dry_run =
             run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
         assert_eq!(dry_run.code, 0, "{name}: {}", dry_run.stderr);

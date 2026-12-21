@@ -470,8 +470,20 @@ fn print_blocking_diagnostics(
     blocking: &[IncompleteAnalysisDiagnostic],
 ) {
     if blocking.is_empty() {
-        if fixes.iter().any(is_incomplete_analysis_skip) {
+        if fixes.iter().any(|fix| {
+            is_incomplete_analysis_skip(fix)
+                && fallow_engine::fix_plan::confidence::fix_has_source_caveat(fix)
+        }) {
             eprintln!("{}", SkipReason::LowConfidenceIncompleteAnalysis.help());
+        } else if let Some(help) = fixes
+            .iter()
+            .find(|fix| {
+                is_incomplete_analysis_skip(fix)
+                    && fallow_engine::fix_plan::confidence::fix_has_peer_caveat(fix)
+            })
+            .and_then(|fix| fix.get("help").and_then(serde_json::Value::as_str))
+        {
+            eprintln!("{help}");
         }
         return;
     }

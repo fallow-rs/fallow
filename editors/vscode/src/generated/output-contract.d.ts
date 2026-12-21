@@ -2361,7 +2361,7 @@ export type AuditIntroduced = boolean
  * `workspace_diagnostics[].kind` is: treat an unrecognised value as "some
  * caveat" rather than as an error.
  */
-export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph")
+export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph" | "incomplete-peer-dependencies")
 /**
  * How a consumer references a deprecated export.
  */

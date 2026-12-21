@@ -64,12 +64,17 @@ pub(super) struct SetupAndDetectInput<'a, 'm> {
     pub(super) excluded: &'a FxHashSet<FileId>,
 }
 
+pub(super) struct SetupAndDetectOutput {
+    pub(super) results: AnalysisResults,
+    pub(super) incomplete_peer_manifests: FxHashSet<std::path::PathBuf>,
+}
+
 /// Build the plugin result augmented with Iconify, inline loader and default
 /// JSX runtime packages, derive plugin-backed slices, then run the parallel
 /// dead-code detectors.
 /// Extracted from `find_dead_code_full` to keep that orchestrator's body as
 /// setup -> detect -> populate.
-pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> AnalysisResults {
+pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> SetupAndDetectOutput {
     let credit_modules = || {
         input
             .modules
@@ -129,7 +134,7 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Analy
         declared_deps: input.declared_deps,
         collect_usages: input.collect_usages,
     };
-    let mut results = run_parallel_dead_code_detectors(detector_input);
+    let (mut results, incomplete_peer_manifests) = run_parallel_dead_code_detectors(detector_input);
     results.namespace_escapes =
         namespace_escape_detector::run_namespace_escape_detector(detector_input);
     results.test_only_exports =
@@ -138,7 +143,10 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Analy
         super::low_signal_tests::run_low_signal_test_detector(detector_input);
     semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);
     results.analysis_dependency_credits = analysis_credits;
-    results
+    SetupAndDetectOutput {
+        results,
+        incomplete_peer_manifests,
+    }
 }
 
 /// The trace credit of each package that the Iconify scan or an inline

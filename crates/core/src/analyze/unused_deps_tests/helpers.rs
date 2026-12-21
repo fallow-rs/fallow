@@ -17,8 +17,29 @@ pub(super) use crate::suppress::{self, Suppression, SuppressionContext};
 pub(super) use super::super::{
     DepCategoryConfig, LineOffsetsMap, SharedDepSets, UnlistedDependencyInput,
     collect_unused_for_category, find_dev_dependencies_in_production, find_test_only_dependencies,
-    find_type_only_dependencies, find_unused_dependencies, workspace_dependency_map,
+    find_type_only_dependencies, workspace_dependency_map,
 };
+
+pub(super) fn find_unused_dependencies(
+    graph: &ModuleGraph,
+    pkg: &PackageJson,
+    config: &ResolvedConfig,
+    plugin_result: Option<&AggregatedPluginResult>,
+    workspaces: &[WorkspaceInfo],
+) -> (
+    Vec<UnusedDependency>,
+    Vec<UnusedDependency>,
+    Vec<UnusedDependency>,
+) {
+    let outcome = super::super::find_unused_dependencies_with_peers(
+        graph,
+        pkg,
+        config,
+        plugin_result,
+        workspaces,
+    );
+    (outcome.prod, outcome.dev, outcome.optional)
+}
 
 #[expect(
     clippy::too_many_arguments,

@@ -271,6 +271,15 @@ fn push_withheld_dependency_entry(
     let package_name = removal.package_name;
     let location = removal.location;
     let relative = relative_package_path(input.root, pkg_path);
+    let has_peer = removal
+        .caveats
+        .contains(&ReachabilityCaveat::IncompletePeerDependencies);
+    let has_source = removal.caveats.iter().any(|caveat| {
+        matches!(
+            caveat,
+            ReachabilityCaveat::IncompleteFileAnalysis | ReachabilityCaveat::IncompleteImportGraph
+        )
+    });
     // Gated exactly like the `Would remove` line above: format only, never
     // `--quiet`. A removal fallow WILL make survived `--quiet` while a removal
     // it REFUSED did not, so the quiet plan read as complete when it was
@@ -281,8 +290,13 @@ fn push_withheld_dependency_entry(
         // by the size guard hunting for parse errors that do not exist.
         let reason = fallow_types::output_dead_code::caveat_labels(removal.caveats)
             .unwrap_or_else(|| "incomplete analysis".to_string());
+        let consequence = match (has_source, has_peer) {
+            (false, true) => "so a used package may still require it as a peer dependency",
+            (true, true) => "so an unseen import or peer dependency may still require it",
+            _ => "so the import that would credit it may never have been seen",
+        };
         input.plan.messages.push(format!(
-            "Kept `{package_name}` in {location} in {relative}: {reason}, so the import that would credit it may never have been seen."
+            "Kept `{package_name}` in {location} in {relative}: {reason}, {consequence}."
         ));
     }
     let tokens: Vec<&str> = removal
@@ -290,6 +304,17 @@ fn push_withheld_dependency_entry(
         .iter()
         .map(|caveat| ReachabilityCaveat::token(*caveat))
         .collect();
+    let help = match (has_source, has_peer) {
+        (false, true) => peer_withhold_help(input.root),
+        (true, true) => format!(
+            "{} {}",
+            SkipReason::LowConfidenceIncompleteAnalysis.help(),
+            peer_install_sentence(input.root)
+        ),
+        _ => SkipReason::LowConfidenceIncompleteAnalysis
+            .help()
+            .to_string(),
+    };
     input.fixes.push(serde_json::json!({
         "type": "remove_dependency",
         "package": package_name,
@@ -298,9 +323,29 @@ fn push_withheld_dependency_entry(
         "applied": false,
         "skipped": true,
         "skip_reason": SkipReason::LowConfidenceIncompleteAnalysis.as_wire_str(),
-        "help": SkipReason::LowConfidenceIncompleteAnalysis.help(),
+        "help": help,
         "reachability_caveats": tokens,
     }));
+}
+
+fn peer_install_command(root: &Path) -> String {
+    fallow_config::PackageManager::detect_nearest(root)
+        .unwrap_or(fallow_config::PackageManager::Npm)
+        .install_command()
+}
+
+fn peer_install_sentence(root: &Path) -> String {
+    format!(
+        "Install dependencies with `{}` so peer relationships can be verified.",
+        peer_install_command(root)
+    )
+}
+
+fn peer_withhold_help(root: &Path) -> String {
+    format!(
+        "Preserved because installed package manifests for this package root are missing or unreadable, so peer dependencies of used packages could not be verified. {} Then run `fallow fix --dry-run` and review the new preview.",
+        peer_install_sentence(root)
+    )
 }
 
 fn queue_dependency_removal<'a>(
@@ -1169,6 +1214,65 @@ mod tests {
         assert_eq!(
             relative_package_path(Path::new("/project"), outside),
             "/elsewhere/package.json"
+        );
+    }
+
+    #[test]
+    fn incomplete_peer_caveat_withholds_dependency_with_install_guidance() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+        let pkg_path = root.join("package.json");
+        let original = r#"{"devDependencies": {"esbuild": "^0.25.0"}}"#;
+        std::fs::write(&pkg_path, original).unwrap();
+
+        let mut results = fallow_types::results::AnalysisResults::default();
+        let mut finding = fallow_types::output_dead_code::UnusedDevDependencyFinding::with_actions(
+            UnusedDependency {
+                package_name: "esbuild".into(),
+                location: fallow_types::results::DependencyLocation::DevDependencies,
+                path: pkg_path.clone(),
+                line: 1,
+                used_in_workspaces: Vec::new(),
+                declared_and_imported_in: Vec::new(),
+            },
+        );
+        finding.reachability_caveats = vec![ReachabilityCaveat::IncompletePeerDependencies];
+        results.unused_dev_dependencies.push(finding);
+
+        let mut fixes = Vec::new();
+        let mut plan = FixPlan::for_root(root).unwrap();
+        let hashes = CapturedHashes::default();
+        apply_dependency_fixes(&mut DependencyFixInput {
+            root,
+            results: &results,
+            hashes: &hashes,
+            plan: &mut plan,
+            output: OutputFormat::Human,
+            dry_run: true,
+            fixes: &mut fixes,
+        });
+
+        assert_eq!(std::fs::read_to_string(&pkg_path).unwrap(), original);
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0]["skipped"], true);
+        assert_eq!(
+            fixes[0]["reachability_caveats"],
+            serde_json::json!(["incomplete-peer-dependencies"])
+        );
+        assert!(
+            fixes[0]["help"]
+                .as_str()
+                .is_some_and(|help| help.contains("pnpm install") && help.contains("peer")),
+            "{}",
+            fixes[0]
+        );
+        assert!(
+            plan.messages
+                .iter()
+                .any(|message| message.contains("peer dependency")),
+            "{:?}",
+            plan.messages
         );
     }
 }

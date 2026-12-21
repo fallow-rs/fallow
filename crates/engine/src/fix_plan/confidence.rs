@@ -38,36 +38,58 @@ impl FixScope<'_> {
 
 use fallow_config::{ResolvedConfig, WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 use fallow_output::IncompleteAnalysisDiagnostic;
+use fallow_types::output_dead_code::ReachabilityCaveat;
 
 use super::plan::SkipReason;
 
-/// Select the diagnostics of the run that can raise a reachability caveat,
-/// each with its action. The list is empty when no fix of `fixes` is withheld
-/// for an incomplete analysis.
+/// Select the diagnostics of the run that explain the withheld
+/// `low_confidence_incomplete_analysis` fixes, each with its action. The list
+/// is empty when no fix of `fixes` is withheld for an incomplete analysis.
 ///
 /// A file that the run never read comes first. Its caveat reaches every
 /// verdict of the run. A parse failure comes after it: the caveat pass
 /// narrows a parse failure in an unreachable module to member and
 /// dependency verdicts, so it is the less likely cause of a withheld export.
+/// `node-modules-missing` is included only when a withheld fix carries
+/// `incomplete-peer-dependencies`.
 pub fn blocking_diagnostics(
     config: &ResolvedConfig,
     diagnostics: &[WorkspaceDiagnostic],
     fixes: &[serde_json::Value],
 ) -> Vec<IncompleteAnalysisDiagnostic> {
-    if !fixes.iter().any(is_incomplete_analysis_skip) {
+    let has_source_skip = fixes
+        .iter()
+        .any(|fix| is_incomplete_analysis_skip(fix) && fix_has_source_caveat(fix));
+    let has_peer_skip = fixes
+        .iter()
+        .any(|fix| is_incomplete_analysis_skip(fix) && fix_has_peer_caveat(fix));
+    if !has_source_skip && !has_peer_skip {
         return Vec::new();
     }
+    let install_cmd = fallow_config::PackageManager::detect_nearest(&config.root)
+        .unwrap_or(fallow_config::PackageManager::Npm)
+        .install_command();
     let mut blocking: Vec<IncompleteAnalysisDiagnostic> = diagnostics
         .iter()
         .filter(|diagnostic| {
-            !is_parse_failure(&diagnostic.kind)
-                || !config
-                    .ignore_findings
-                    .is_ignored_path(&config.root, &diagnostic.path)
+            if matches!(diagnostic.kind, WorkspaceDiagnosticKind::NodeModulesMissing) {
+                return has_peer_skip;
+            }
+            has_source_skip
+                && (!is_parse_failure(&diagnostic.kind)
+                    || !config
+                        .ignore_findings
+                        .is_ignored_path(&config.root, &diagnostic.path))
         })
         .filter_map(|diagnostic| {
             let relative = diagnostic.clone().into_root_relative(&config.root);
-            let action = action(&relative.kind, &display(&relative.path))?;
+            let action = if matches!(relative.kind, WorkspaceDiagnosticKind::NodeModulesMissing) {
+                Some(format!(
+                    "Dependencies are not installed, so peer dependencies of used packages could not be verified. Run `{install_cmd}` to install dependencies."
+                ))
+            } else {
+                action(&relative.kind, &display(&relative.path))
+            }?;
             Some(IncompleteAnalysisDiagnostic {
                 diagnostic: relative,
                 action,
@@ -99,20 +121,48 @@ fn sort_and_dedup(blocking: &mut Vec<IncompleteAnalysisDiagnostic>) {
 }
 
 /// Replace the generic help of each withheld entry with one that names the
-/// blocking diagnostic and its action. With no known cause the generic help
-/// stays.
+/// matching blocking diagnostic and its action. With no matching cause the
+/// entry keeps its existing help text.
 pub fn name_blocking_diagnostics_in_help(
     fixes: &mut [serde_json::Value],
     blocking: &[IncompleteAnalysisDiagnostic],
 ) {
-    let Some(help) = specific_help(blocking) else {
-        return;
-    };
+    let source_blocking: Vec<IncompleteAnalysisDiagnostic> = blocking
+        .iter()
+        .filter(|entry| {
+            !matches!(
+                entry.diagnostic.kind,
+                WorkspaceDiagnosticKind::NodeModulesMissing
+            )
+        })
+        .cloned()
+        .collect();
+    let peer_blocking: Vec<IncompleteAnalysisDiagnostic> = blocking
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.diagnostic.kind,
+                WorkspaceDiagnosticKind::NodeModulesMissing
+            )
+        })
+        .cloned()
+        .collect();
+    let source_help = specific_help(&source_blocking);
+    let peer_help = specific_peer_help(&peer_blocking);
+    let combined_help = specific_help(blocking);
+
     for fix in fixes
         .iter_mut()
         .filter(|fix| is_incomplete_analysis_skip(fix))
     {
-        fix["help"] = serde_json::Value::String(help.clone());
+        let help = match (fix_has_source_caveat(fix), fix_has_peer_caveat(fix)) {
+            (false, true) => peer_help.as_ref(),
+            (true, true) => combined_help.as_ref(),
+            _ => source_help.as_ref(),
+        };
+        if let Some(help) = help {
+            fix["help"] = serde_json::Value::String(help.clone());
+        }
     }
 }
 
@@ -120,6 +170,40 @@ pub fn name_blocking_diagnostics_in_help(
 pub fn is_incomplete_analysis_skip(fix: &serde_json::Value) -> bool {
     fix.get("skip_reason").and_then(serde_json::Value::as_str)
         == Some(SkipReason::LowConfidenceIncompleteAnalysis.as_wire_str())
+}
+
+/// Whether a fix record carries the `incomplete-peer-dependencies` caveat.
+pub fn fix_has_peer_caveat(fix: &serde_json::Value) -> bool {
+    fix.get("reachability_caveats")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|caveats| {
+            caveats.iter().any(|caveat| {
+                caveat.as_str() == Some(ReachabilityCaveat::IncompletePeerDependencies.token())
+            })
+        })
+}
+
+/// Whether a fix record carries any source-analysis caveat (or no explicit
+/// caveat token list).
+pub fn fix_has_source_caveat(fix: &serde_json::Value) -> bool {
+    let Some(caveats) = fix
+        .get("reachability_caveats")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return true;
+    };
+    caveats.is_empty()
+        || caveats.iter().any(|caveat| {
+            caveat.as_str() != Some(ReachabilityCaveat::IncompletePeerDependencies.token())
+        })
+}
+
+fn specific_peer_help(blocking: &[IncompleteAnalysisDiagnostic]) -> Option<String> {
+    let first = blocking.first()?;
+    Some(format!(
+        "Preserved because peer-dependency evidence is incomplete: {} Then run `fallow fix --dry-run` and review the new preview.",
+        first.action
+    ))
 }
 
 fn specific_help(blocking: &[IncompleteAnalysisDiagnostic]) -> Option<String> {
@@ -356,5 +440,45 @@ mod tests {
         assert!(help.contains("the first is `.a`"), "{help}");
         assert!(help.contains("Add `!.a/**`"), "{help}");
         assert!(specific_help(&[]).is_none());
+    }
+
+    #[test]
+    fn node_modules_missing_blocks_only_peer_caveated_fixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let diagnostics = vec![WorkspaceDiagnostic::new(
+            root,
+            root.join("node_modules"),
+            WorkspaceDiagnosticKind::NodeModulesMissing,
+        )];
+
+        let source_only = vec![serde_json::json!({
+            "type": "skipped",
+            "skip_reason": "low_confidence_incomplete_analysis",
+            "reachability_caveats": ["incomplete-import-graph"],
+        })];
+        assert!(
+            blocking_diagnostics(&config, &diagnostics, &source_only).is_empty(),
+            "missing node_modules must not be blamed for source-only withheld fixes"
+        );
+
+        let peer_only = vec![serde_json::json!({
+            "type": "remove_dependency",
+            "skip_reason": "low_confidence_incomplete_analysis",
+            "reachability_caveats": ["incomplete-peer-dependencies"],
+        })];
+        let blocking = blocking_diagnostics(&config, &diagnostics, &peer_only);
+        assert_eq!(blocking.len(), 1);
+        assert_eq!(blocking[0].diagnostic.kind.id(), "node-modules-missing");
+        assert!(blocking[0].action.contains("pnpm install"), "{blocking:?}");
     }
 }

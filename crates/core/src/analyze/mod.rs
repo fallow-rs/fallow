@@ -126,7 +126,9 @@ use unconfigured_check::record_unconfigured_check;
 
 use class_member_rules::ClassMemberRules;
 use component_health::{populate_duplicate_prop_shape_findings, populate_thin_wrapper_findings};
-use dependency_detectors::{DependencyDetectorInput, run_dependency_detectors};
+use dependency_detectors::{
+    DependencyDetectorInput, DependencyDetectorResults, run_dependency_detectors,
+};
 use dynamic_segment_name_conflict::find_dynamic_segment_name_conflicts;
 use invalid_client_exports::find_invalid_client_exports;
 use members::{UnusedMemberScanInput, find_unused_members_with_public_api_entry_points};
@@ -155,7 +157,7 @@ use unused_component_prop::{find_unused_component_props, find_unused_react_props
 use unused_deps::{
     UnlistedDependencyInput, find_dev_dependencies_in_production, find_test_only_dependencies,
     find_type_only_dependencies, find_unlisted_dependencies, find_unresolved_imports,
-    find_unused_dependencies,
+    find_unused_dependencies_with_peers,
 };
 use unused_exports::{collect_export_usages, find_private_type_leaks, find_unused_exports};
 use unused_files::find_unused_file_scan_with_exists_check;
@@ -684,7 +686,10 @@ pub(crate) fn find_dead_code_full(
     // compare finding keys only, so they skip the ignore-list check. The
     // detectors stay on this thread, as they record diagnostics.
     let mut override_read = None;
-    let mut results = rayon::in_place_scope(|scope| {
+    let setup_detect::SetupAndDetectOutput {
+        mut results,
+        incomplete_peer_manifests,
+    } = rayon::in_place_scope(|scope| {
         scope.spawn(|_| {
             override_read = unused_overrides::read_override_state_if_needed(config, workspaces);
         });
@@ -725,6 +730,7 @@ pub(crate) fn find_dead_code_full(
         let mut diagnostics = fallow_config::registry_diagnostics_to_fold(config);
         diagnostics.extend_from_slice(source_diagnostics);
         graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
+            .with_incomplete_peer_manifests(incomplete_peer_manifests)
             .annotate(&mut results);
     }
 
@@ -1361,6 +1367,7 @@ struct ParallelDeadCodeDetectorResults {
     export_results: AnalysisResults,
     member_results: AnalysisResults,
     dependency_results: AnalysisResults,
+    incomplete_peer_manifests: FxHashSet<std::path::PathBuf>,
     unresolved_imports: Vec<UnresolvedImportFinding>,
     duplicate_exports: Vec<DuplicateExportFinding>,
     duplicate_export_aliases: Vec<DuplicateExportAliasFinding>,
@@ -1417,8 +1424,12 @@ impl ParallelDeadCodeDetectorResults {
     }
 }
 
-fn run_parallel_dead_code_detectors(input: DeadCodeDetectorInput<'_>) -> AnalysisResults {
-    collect_parallel_dead_code_detector_results(input).into_analysis_results()
+fn run_parallel_dead_code_detectors(
+    input: DeadCodeDetectorInput<'_>,
+) -> (AnalysisResults, FxHashSet<std::path::PathBuf>) {
+    let mut parallel = collect_parallel_dead_code_detector_results(input);
+    let incomplete_peer_manifests = std::mem::take(&mut parallel.incomplete_peer_manifests);
+    (parallel.into_analysis_results(), incomplete_peer_manifests)
 }
 
 fn run_file_and_export_detectors(
@@ -1444,7 +1455,7 @@ fn run_file_and_export_detectors(
 
 fn run_member_and_dependency_detectors(
     input: DeadCodeDetectorInput<'_>,
-) -> (AnalysisResults, AnalysisResults) {
+) -> (AnalysisResults, DependencyDetectorResults) {
     rayon::join(
         || {
             run_member_detectors(MemberDetectorInput {

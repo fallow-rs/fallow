@@ -158,6 +158,12 @@ pub enum ReachabilityCaveat {
     /// further without re-reading the source. Read `workspace_diagnostics[]`
     /// for which files degraded.
     IncompleteImportGraph,
+    /// Installed package manifests needed to resolve `peerDependencies` for
+    /// this package root were missing or unreadable (for example,
+    /// `node_modules` is absent or incomplete). A dependency reported unused
+    /// here may still be required as a peer of a used package, so automatic
+    /// removal is withheld until dependencies are installed.
+    IncompletePeerDependencies,
 }
 
 impl ReachabilityCaveat {
@@ -167,6 +173,7 @@ impl ReachabilityCaveat {
         match self {
             Self::IncompleteFileAnalysis => "incomplete-file-analysis",
             Self::IncompleteImportGraph => "incomplete-import-graph",
+            Self::IncompletePeerDependencies => "incomplete-peer-dependencies",
         }
     }
 
@@ -187,6 +194,9 @@ impl ReachabilityCaveat {
             Self::IncompleteImportGraph => {
                 "low: a module this run did not fully read may hold an import that would credit this; see workspace_diagnostics[]"
             }
+            Self::IncompletePeerDependencies => {
+                "low: installed package manifests for this package root could not be read, so peer dependencies of used packages could not be verified; install dependencies and see workspace_diagnostics[]"
+            }
         }
     }
 
@@ -197,16 +207,25 @@ impl ReachabilityCaveat {
         match self {
             Self::IncompleteFileAnalysis => "incomplete file analysis",
             Self::IncompleteImportGraph => "incomplete import graph",
+            Self::IncompletePeerDependencies => "incomplete peer dependencies",
         }
     }
 }
 
 /// The note every mutating action carries once [`MutationEvidence`] withholds
-/// it. One string, so the CLI action array, the LSP diagnostic, and the MCP
-/// tool contract all say the same thing about the same finding.
+/// it for an incomplete source analysis. One string, so the CLI action array,
+/// the LSP diagnostic, and the MCP tool contract all say the same thing about
+/// the same finding.
 pub const INCOMPLETE_EVIDENCE_NOTE: &str = "Evidence is incomplete: a file this run did not fully analyze may hold the reference that \
      credits this finding, so this mutation is not applied automatically. Resolve the files named \
      in workspace_diagnostics[] and re-run, or confirm and remove it by hand.";
+
+/// The note a dependency removal action carries once [`MutationEvidence`]
+/// withholds it because installed package manifests for that package root were
+/// missing or unreadable, leaving peer dependencies unverified.
+pub const INCOMPLETE_PEER_EVIDENCE_NOTE: &str = "Peer-dependency evidence is incomplete: installed package manifests for this package root are \
+     missing or unreadable, so a used package may still require this dependency as a peer. Install \
+     dependencies and re-run to verify peer relationships, or confirm and remove it by hand.";
 
 /// The one question every mutation surface asks before it offers, plans, or
 /// performs a dead-code finding's removal.
@@ -261,14 +280,15 @@ fn withhold_caveated_mutations(actions: &mut [FindingAction], caveats: &[Reachab
     if caveats.is_empty() {
         return;
     }
+    let note = output_dead_code_actions::caveat_withhold_note(caveats);
     for action in actions {
         let FindingAction::Fix(fix) = action else {
             continue;
         };
         fix.auto_fixable = false;
         fix.note = Some(match fix.note.take() {
-            Some(existing) => format!("{existing}. {INCOMPLETE_EVIDENCE_NOTE}"),
-            None => INCOMPLETE_EVIDENCE_NOTE.to_string(),
+            Some(existing) => format!("{existing}. {note}"),
+            None => note.clone(),
         });
     }
 }
