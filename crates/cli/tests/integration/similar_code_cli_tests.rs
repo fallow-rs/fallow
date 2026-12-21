@@ -1,11 +1,6 @@
 //! CLI integration tests for `fallow similar-code` input validation,
 //! `--diff-stdin` / `--diff-file -` handoff, and `setup --quiet`.
 
-#![expect(
-    clippy::expect_used,
-    reason = "integration tests fail immediately on fixture setup or process errors"
-)]
-
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -35,17 +30,32 @@ fn create_fixture_project() -> tempfile::TempDir {
     dir
 }
 
-fn run_fallow_with_stdin(
+fn run_fallow_isolated(
     root: &Path,
+    isolated_home: &Path,
     args: &[&str],
     pass_root_flag: bool,
     stdin_bytes: Option<&[u8]>,
 ) -> (i32, String, String) {
+    let cache_dir = isolated_home.join("cache");
+    let data_dir = isolated_home.join("data");
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let _ = std::fs::create_dir_all(&data_dir);
+
     let mut cmd = Command::new(fallow_bin());
     cmd.args(args)
         .current_dir(root)
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "")
+        .env("HOME", isolated_home)
+        .env("USERPROFILE", isolated_home)
+        .env("XDG_CACHE_HOME", &cache_dir)
+        .env("XDG_DATA_HOME", &data_dir)
+        .env("LOCALAPPDATA", &data_dir)
+        .env("FALLOW_SIMILAR_CODE_CACHE_DIR", &cache_dir)
+        .env("HTTP_PROXY", "http://127.0.0.1:1")
+        .env("HTTPS_PROXY", "http://127.0.0.1:1")
+        .env("PATH", "")
         .env_remove("FALLOW_SIMILAR_CODE_PROVIDER")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -73,8 +83,10 @@ fn run_fallow_with_stdin(
 #[test]
 fn similar_code_rejects_missing_file_filter_with_exit_2_and_json_envelope() {
     let dir = create_fixture_project();
-    let (code, stdout, stderr) = run_fallow_with_stdin(
+    let home = tempfile::tempdir().expect("isolated home");
+    let (code, stdout, stderr) = run_fallow_isolated(
         dir.path(),
+        home.path(),
         &["similar-code", "--file", "src/nope.ts", "--format", "json"],
         true,
         None,
@@ -93,8 +105,10 @@ fn similar_code_rejects_missing_file_filter_with_exit_2_and_json_envelope() {
 #[test]
 fn similar_code_rejects_directory_file_filter_with_exit_2_and_json_envelope() {
     let dir = create_fixture_project();
-    let (code, stdout, stderr) = run_fallow_with_stdin(
+    let home = tempfile::tempdir().expect("isolated home");
+    let (code, stdout, stderr) = run_fallow_isolated(
         dir.path(),
+        home.path(),
         &["similar-code", "--file", "src", "--format", "json"],
         true,
         None,
@@ -111,28 +125,69 @@ fn similar_code_rejects_directory_file_filter_with_exit_2_and_json_envelope() {
 }
 
 #[test]
-fn similar_code_accepts_existing_file_filter_past_validation() {
+fn similar_code_accepts_normalized_existing_file_filters_past_validation() {
     let dir = create_fixture_project();
-    let (code, stdout, stderr) = run_fallow_with_stdin(
-        dir.path(),
-        &["similar-code", "--file", "src/a.ts", "--format", "json"],
+    let home = tempfile::tempdir().expect("isolated home");
+    for file_arg in ["src/a.ts", "./src/a.ts", r"src\a.ts"] {
+        let (code, stdout, stderr) = run_fallow_isolated(
+            dir.path(),
+            home.path(),
+            &["similar-code", "--file", file_arg, "--format", "json"],
+            true,
+            None,
+        );
+        if code != 0 {
+            let json: serde_json::Value =
+                serde_json::from_str(&stdout).expect("json error envelope");
+            assert_ne!(
+                json["code"], "FALLOW_INVALID_SIMILAR_CODE_FILE",
+                "valid file `{file_arg}` must pass --file validation: {json}\nstderr={stderr}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn similar_code_rejects_file_symlink_escaping_project_root() {
+    let outer = tempfile::tempdir().expect("outer temp dir");
+    let project = outer.path().join("project");
+    std::fs::create_dir_all(project.join("src")).expect("src dir");
+    std::fs::write(
+        project.join("package.json"),
+        r#"{"name":"similar-code-symlink-fixture","private":true}"#,
+    )
+    .expect("package.json");
+    let outside = outer.path().join("outside.ts");
+    std::fs::write(&outside, "export const secret = 1;\n").expect("outside file");
+    std::os::unix::fs::symlink(&outside, project.join("escaped.ts")).expect("symlink");
+
+    let home = tempfile::tempdir().expect("isolated home");
+    let (code, stdout, stderr) = run_fallow_isolated(
+        &project,
+        home.path(),
+        &["similar-code", "--file", "escaped.ts", "--format", "json"],
         true,
         None,
     );
-    if code != 0 {
-        let json: serde_json::Value = serde_json::from_str(&stdout).expect("json error envelope");
-        assert_ne!(
-            json["code"], "FALLOW_INVALID_SIMILAR_CODE_FILE",
-            "valid file must pass --file validation: {json}\nstderr={stderr}"
-        );
-    }
+    assert_eq!(code, 2, "stdout={stdout}\nstderr={stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).expect("json error envelope");
+    assert_eq!(json["code"], "FALLOW_INVALID_SIMILAR_CODE_FILE", "{json}");
+    assert!(
+        json["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("outside the project root")),
+        "{json}"
+    );
 }
 
 #[test]
 fn similar_code_setup_quiet_suppresses_download_progress_in_human_mode() {
     let dir = create_fixture_project();
-    let (_code_loud, _stdout_loud, stderr_loud) = run_fallow_with_stdin(
+    let home = tempfile::tempdir().expect("isolated home");
+    let (_code_loud, _stdout_loud, stderr_loud) = run_fallow_isolated(
         dir.path(),
+        home.path(),
         &["similar-code", "setup", "--local", "--yes"],
         false,
         None,
@@ -142,8 +197,9 @@ fn similar_code_setup_quiet_suppresses_download_progress_in_human_mode() {
         "expected progress line without --quiet, got stderr:\n{stderr_loud}"
     );
 
-    let (_code_quiet, _stdout_quiet, stderr_quiet) = run_fallow_with_stdin(
+    let (_code_quiet, _stdout_quiet, stderr_quiet) = run_fallow_isolated(
         dir.path(),
+        home.path(),
         &["similar-code", "setup", "--local", "--yes", "--quiet"],
         false,
         None,
@@ -155,14 +211,47 @@ fn similar_code_setup_quiet_suppresses_download_progress_in_human_mode() {
 }
 
 #[test]
-fn similar_code_diff_stdin_and_diff_file_dash_accept_stdin_without_invalid_diff_file() {
+fn similar_code_diff_stdin_rejects_invalid_utf8_with_exit_2_and_json_envelope() {
     let dir = create_fixture_project();
+    let home = tempfile::tempdir().expect("isolated home");
+    for args in [
+        &[
+            "similar-code",
+            "--diff-stdin",
+            "--format",
+            "json",
+            "--quiet",
+        ][..],
+        &[
+            "similar-code",
+            "--diff-file",
+            "-",
+            "--format",
+            "json",
+            "--quiet",
+        ][..],
+    ] {
+        let (code, stdout, stderr) =
+            run_fallow_isolated(dir.path(), home.path(), args, true, Some(&[0xff, 0xfe]));
+        assert_eq!(code, 2, "args={args:?}\nstdout={stdout}\nstderr={stderr}");
+        let json: serde_json::Value = serde_json::from_str(&stdout).expect("json error envelope");
+        assert_eq!(json["exit_code"], 2, "{json}");
+        assert_eq!(json["code"], "FALLOW_INVALID_DIFF_FILE", "{json}");
+        assert_ne!(json["code"], "FALLOW_SIMILAR_CODE_NOT_READY", "{json}");
+    }
+}
+
+#[test]
+fn similar_code_diff_stdin_and_diff_file_dash_accept_valid_stdin_without_invalid_diff_file() {
+    let dir = create_fixture_project();
+    let home = tempfile::tempdir().expect("isolated home");
     let patch = b"diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,3 @@\n export function alpha(input: number) {\n-  const adjusted = input + 1;\n+  const adjusted = input + 10;\n   return adjusted * 2;\n";
     for args in [
         &["similar-code", "--diff-file", "-", "--format", "json"][..],
         &["similar-code", "--diff-stdin", "--format", "json"][..],
     ] {
-        let (code, stdout, stderr) = run_fallow_with_stdin(dir.path(), args, true, Some(patch));
+        let (code, stdout, stderr) =
+            run_fallow_isolated(dir.path(), home.path(), args, true, Some(patch));
         if code != 0 {
             let json: serde_json::Value =
                 serde_json::from_str(&stdout).expect("json error envelope");
@@ -177,8 +266,10 @@ fn similar_code_diff_stdin_and_diff_file_dash_accept_stdin_without_invalid_diff_
 #[test]
 fn similar_code_missing_diff_file_still_exits_2_with_invalid_diff_file() {
     let dir = create_fixture_project();
-    let (code, stdout, stderr) = run_fallow_with_stdin(
+    let home = tempfile::tempdir().expect("isolated home");
+    let (code, stdout, stderr) = run_fallow_isolated(
         dir.path(),
+        home.path(),
         &[
             "similar-code",
             "--diff-file",
