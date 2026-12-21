@@ -208,10 +208,10 @@ use publish::{
 };
 use schedule::{RunOutcome, RunScheduler};
 use server_capabilities::{
-    build_server_capabilities, client_supports_watched_file_registration,
-    client_supports_workspace_diagnostic_refresh,
+    build_server_capabilities, client_supports_code_lens_refresh,
+    client_supports_watched_file_registration, client_supports_workspace_diagnostic_refresh,
 };
-use session_store::{SESSION_REUSE_ENV, session_input_file, session_reuse_allowed};
+use session_store::session_input_file;
 
 const WATCHED_FILES_REGISTRATION_ID: &str = "fallow-watched-files";
 const WATCHED_FILES_METHOD: &str = "workspace/didChangeWatchedFiles";
@@ -413,8 +413,13 @@ struct FallowLspServer {
     client_pulls: Arc<AtomicBool>,
     /// The URI spelling that the client last opened each document with.
     client_spellings: Arc<RwLock<ClientSpellings>>,
-    /// Whether the client reports file changes: it accepts dynamic
-    /// watched-file registration, and the registration did not fail.
+    /// Whether the client advertised `workspace.diagnostics.refreshSupport`.
+    client_supports_diagnostic_refresh: Arc<AtomicBool>,
+    /// Whether the client advertised `workspace.codeLens.refreshSupport`.
+    client_supports_code_lens_refresh: Arc<AtomicBool>,
+    /// Whether the client advertised dynamic watched-file registration.
+    client_supports_watched_files: Arc<AtomicBool>,
+    /// Whether watched-file registration succeeded for this client.
     watched_file_registration: Arc<AtomicBool>,
     /// Set by `shutdown()`. `run_analysis` checks this at the top and
     /// before publishing diagnostics so a closing client does not receive
@@ -452,20 +457,10 @@ impl LanguageServer for FallowLspServer {
                 "Use initializationOptions.rules instead of initializationOptions.issueTypes",
             ));
         }
-        let root = params
-            .workspace_folders
-            .as_deref()
-            .and_then(|fs| fs.first())
-            .and_then(|f| f.uri.to_file_path().map(|path| path.into_owned()))
-            .or_else(|| {
-                #[expect(
-                    deprecated,
-                    reason = "root_uri remains a fallback for legacy LSP clients"
-                )]
-                params
-                    .root_uri
-                    .and_then(|u| u.to_file_path().map(|path| path.into_owned()))
-            });
+        let (root, root_warnings) = path_utils::select_workspace_root(&params);
+        for warning in root_warnings {
+            self.client.log_message(MessageType::WARNING, warning).await;
+        }
         match root.as_deref().map(path_utils::resolve_folder) {
             Some(path_utils::FolderRoot::Valid(path)) => self.set_workspace_root(root, path).await,
             Some(path_utils::FolderRoot::Absent) => *self.pending_root.write().await = root,
@@ -514,15 +509,19 @@ impl LanguageServer for FallowLspServer {
 
         let advertise_pull_diagnostics =
             client_supports_workspace_diagnostic_refresh(&params.capabilities);
-        let watched_file_registration =
-            client_supports_watched_file_registration(&params.capabilities);
+        let code_lens_refresh = client_supports_code_lens_refresh(&params.capabilities);
+        let watched_files = client_supports_watched_file_registration(&params.capabilities);
+        self.client_supports_diagnostic_refresh
+            .store(advertise_pull_diagnostics, Ordering::SeqCst);
+        self.client_supports_code_lens_refresh
+            .store(code_lens_refresh, Ordering::SeqCst);
+        self.client_supports_watched_files
+            .store(watched_files, Ordering::SeqCst);
+        // Session reuse and clean-buffer assumptions require a confirmed
+        // watched-file registration; keep both off until registration succeeds.
         self.watched_file_registration
-            .store(watched_file_registration, Ordering::SeqCst);
-        // A kept session learns about a changed config input only through
-        // watched-file events, so reuse needs a client that sends them.
-        let reuse = watched_file_registration
-            && session_reuse_allowed(std::env::var(SESSION_REUSE_ENV).ok().as_deref());
-        let released = self.lock_sessions().set_enabled(reuse);
+            .store(false, Ordering::SeqCst);
+        let released = self.lock_sessions().set_enabled(false);
         analysis::flush_sessions(released);
 
         Ok(InitializeResult {
@@ -532,40 +531,12 @@ impl LanguageServer for FallowLspServer {
     }
 
     async fn initialized(&self, _: InitializedParams) {
-        if self.watched_file_registration.load(Ordering::SeqCst) {
-            let root = self.root.read().await.clone();
-            let watchers = watched_file_globs_for_root(root.as_deref())
-                .into_iter()
-                .map(|pattern| FileSystemWatcher {
-                    glob_pattern: GlobPattern::String(pattern),
-                    kind: None,
-                })
-                .collect();
-            let options = DidChangeWatchedFilesRegistrationOptions { watchers };
-            let registration = Registration {
-                id: WATCHED_FILES_REGISTRATION_ID.to_string(),
-                method: WATCHED_FILES_METHOD.to_string(),
-                register_options: serde_json::to_value(options).ok(),
-            };
-            if let Err(error) = self.client.register_capability(vec![registration]).await {
-                // Without the events, a buffer that is marked as equal to the
-                // disk can be out of date, so each run reads the disk.
-                self.watched_file_registration
-                    .store(false, Ordering::SeqCst);
-                self.client
-                    .log_message(
-                        MessageType::WARNING,
-                        format!("could not register watched files: {error}"),
-                    )
-                    .await;
-            }
+        if self.client_supports_watched_files.load(Ordering::SeqCst) {
+            self.spawn_watched_file_registration();
         }
         self.client
             .log_message(MessageType::INFO, "fallow LSP server initialized")
             .await;
-        if self.prewarm.load(Ordering::SeqCst) {
-            self.spawn_prewarm().await;
-        }
     }
 
     /// Cooperative shutdown.
@@ -642,7 +613,11 @@ impl LanguageServer for FallowLspServer {
             }
         };
         Ok(DocumentDiagnosticReportResult::Report(match report {
-            PullReport::Full { result_id, items } => {
+            PullReport::Full {
+                result_id,
+                mut items,
+            } => {
+                self.remap_related_uris(&mut items).await;
                 DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
                     related_documents: None,
                     full_document_diagnostic_report: FullDocumentDiagnosticReport {
@@ -755,6 +730,12 @@ impl LanguageServer for FallowLspServer {
         reason = "RwLock guard scope is intentional"
     )]
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        if !code_actions::code_action_kind_matches(
+            params.context.only.as_deref(),
+            &CodeActionKind::QUICKFIX,
+        ) {
+            return Ok(None);
+        }
         if !self.ensure_workspace_alias_intact().await {
             return Ok(None);
         }
@@ -794,7 +775,8 @@ impl LanguageServer for FallowLspServer {
             &params.range,
             code_actions::DocumentText::new(&file_content, &file_lines),
         )
-        .with_graph(&analysis.graph_facts);
+        .with_graph(&analysis.graph_facts)
+        .with_only(params.context.only.as_deref());
         // An action that takes its position from the last run needs a
         // buffer with the content that the run read.
         if run_read_buffer {
@@ -829,12 +811,20 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         }
 
-        let lenses = code_lens::build_code_lenses(code_lens::CodeLensInput::new(
-            &analysis.results,
-            &analysis.inline_complexity,
-            &file_path,
-            uri,
-        ));
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
+        let spellings = self.client_spellings.read().await;
+        let lenses = code_lens::build_code_lenses(
+            code_lens::CodeLensInput::new(
+                &analysis.results,
+                &analysis.inline_complexity,
+                &file_path,
+                uri,
+            )
+            .with_uri_mapping(alias.as_ref(), &documents, &spellings),
+        );
+        drop(spellings);
+        drop(documents);
 
         if lenses.is_empty() {
             Ok(None)
@@ -915,6 +905,9 @@ impl FallowLspServer {
             cached_diagnostics: Arc::new(RwLock::new(DiagnosticCache::default())),
             client_pulls: Arc::new(AtomicBool::new(false)),
             client_spellings: Arc::default(),
+            client_supports_diagnostic_refresh: Arc::new(AtomicBool::new(false)),
+            client_supports_code_lens_refresh: Arc::new(AtomicBool::new(false)),
+            client_supports_watched_files: Arc::new(AtomicBool::new(false)),
             watched_file_registration: Arc::new(AtomicBool::new(false)),
             cancellation: Arc::new(AtomicBool::new(false)),
             scheduler: Arc::new(StdMutex::new(RunScheduler::default())),
@@ -1788,23 +1781,29 @@ impl FallowLspServer {
     }
 
     /// Fire `workspace/diagnostic/refresh` without blocking on the client's
-    /// response. The refresh is a server-to-client request that
-    /// `tower-lsp-server` resolves only once the client replies; awaiting it
-    /// inline would let a slow or unresponsive client stall `run_analysis`
-    /// (which holds `analysis_guard`) and delay the `fallow/analysisComplete`
-    /// signal. Spawning keeps the request on the wire while decoupling analysis
-    /// throughput from client responsiveness.
+    /// response, gated on `workspace.diagnostics.refreshSupport`.
     fn spawn_diagnostic_refresh(&self) {
+        if !self
+            .client_supports_diagnostic_refresh
+            .load(Ordering::SeqCst)
+        {
+            return;
+        }
         let client = self.client.clone();
         tokio::spawn(async move {
             let _ = client.workspace_diagnostic_refresh().await;
         });
     }
 
-    /// Fire `workspace/codeLens/refresh` detached, for the same reason as
-    /// [`Self::spawn_diagnostic_refresh`]: it is a server-to-client request whose
-    /// reply must not gate `run_analysis` completion.
+    /// Fire `workspace/codeLens/refresh` detached, gated on
+    /// `workspace.codeLens.refreshSupport`.
     fn spawn_code_lens_refresh(&self) {
+        if !self
+            .client_supports_code_lens_refresh
+            .load(Ordering::SeqCst)
+        {
+            return;
+        }
         let client = self.client.clone();
         tokio::spawn(async move {
             let _ = client.code_lens_refresh().await;

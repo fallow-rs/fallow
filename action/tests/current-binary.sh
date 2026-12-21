@@ -405,3 +405,21 @@ for cmd in dead-code duplication health ''; do
     }
   ' "$nested_repo" "$sarif"
 done
+
+# Clean duplication-only combined run writes a non-empty SARIF runs array.
+clean_dupes="$work/clean-dupes"
+mkdir -p "$clean_dupes/src"
+echo '{"name":"clean-dupes","main":"src/index.ts"}' > "$clean_dupes/package.json"
+echo 'export const ok = 1;' > "$clean_dupes/src/index.ts"
+: > "$GITHUB_OUTPUT"
+INPUT_COMMAND="" INPUT_ONLY_ANALYSES=duplication INPUT_ROOT="$clean_dupes" \
+  INPUT_FORMAT=sarif INPUT_AUTO_CHANGED_SINCE=false INPUT_REPORT_ONLY=true \
+  INPUT_ARTIFACTS_DIR=".fallow-clean-dupes-$$" bash action/scripts/analyze.sh
+jq -e '
+  .version == "2.1.0"
+  and (.runs | length == 1)
+  and .runs[0].automationDetails.id == "fallow/duplication/"
+  and (.runs[0].results | length == 0)
+' ".fallow-clean-dupes-$$/fallow-results.sarif" >/dev/null
+grep -Fx "sarif=.fallow-clean-dupes-$$/fallow-results.sarif" "$GITHUB_OUTPUT"
+rm -rf ".fallow-clean-dupes-$$"

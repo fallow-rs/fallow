@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::telemetry::{
-    DEBUG_ENV, EffectiveMode, MODE_ENV, ModeSource, admin_disabled, config_path, effective_config,
-    read_config_from,
+    ConfigReadError, DEBUG_ENV, EffectiveMode, MODE_ENV, ModeSource, admin_disabled, config_path,
+    effective_config, read_config_from,
 };
 
 /// The most forms that the MCP servers of one machine send in total.
@@ -39,7 +39,7 @@ struct PromptState {
 /// may. Prints `{"ask": <bool>}` and always exits 0.
 pub(super) fn claim_prompt() -> ExitCode {
     let ask = config_path().is_some_and(|path| claim_at(&path, now_secs()));
-    println!("{}", serde_json::json!({ "ask": ask }));
+    fallow_output::host::sink::outln!("{}", serde_json::json!({ "ask": ask }));
     ExitCode::SUCCESS
 }
 
@@ -90,7 +90,18 @@ fn may_ask_here(config: &Path) -> bool {
     {
         return false;
     }
-    read_config_from(config).map_or(true, |config| !config.explicit_decision && !config.enabled)
+    config_allows_prompt(config)
+}
+
+/// True when `config` does not exist yet or records no decision and telemetry
+/// is off. Corrupt, unreadable, or newer-schema files return `false` so they
+/// do not trigger a fresh consent prompt.
+fn config_allows_prompt(config: &Path) -> bool {
+    match read_config_from(config) {
+        Ok(config) => !config.explicit_decision && !config.enabled,
+        Err(ConfigReadError::Missing) => true,
+        Err(_) => false,
+    }
 }
 
 /// True when the count and the gap allow one more ask at `now`.
@@ -239,5 +250,20 @@ mod tests {
             PromptLock::acquire(&lock).is_some(),
             "the lock is free again"
         );
+    }
+
+    #[test]
+    fn corrupt_or_newer_telemetry_config_does_not_allow_prompt() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let missing = dir.path().join("missing.json");
+        assert!(config_allows_prompt(&missing));
+
+        let corrupt = dir.path().join("corrupt.json");
+        std::fs::write(&corrupt, "{ broken json").expect("write corrupt");
+        assert!(!config_allows_prompt(&corrupt));
+
+        let newer = dir.path().join("newer.json");
+        std::fs::write(&newer, r#"{"schema_version": 99, "future": true}"#).expect("write newer");
+        assert!(!config_allows_prompt(&newer));
     }
 }

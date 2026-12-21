@@ -67,6 +67,100 @@ impl WorkspaceRootAlias {
         }
         Some(mapped)
     }
+
+    /// Rewrite a path under the physical workspace root to the corresponding
+    /// path under the client's logical workspace root.
+    ///
+    /// Rejects relative segments that could traverse outside the workspace
+    /// root, such as `..`.
+    #[must_use]
+    pub fn to_logical(&self, path: &Path) -> Option<PathBuf> {
+        let relative = path.strip_prefix(&self.physical).ok()?;
+        let mut mapped = self.logical.clone();
+        for component in relative.components() {
+            match component {
+                std::path::Component::Normal(part) => mapped.push(part),
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_) => return None,
+            }
+        }
+        Some(mapped)
+    }
+}
+
+/// Map a physical document key to the client's logical workspace URI when the
+/// key names a path under the pinned physical workspace root.
+#[must_use]
+pub fn logical_uri_with_alias(key: &Uri, alias: Option<&WorkspaceRootAlias>) -> Uri {
+    let Some(alias) = alias else {
+        return key.clone();
+    };
+    let Some(path) = file_path(key) else {
+        return key.clone();
+    };
+    let Some(logical) = alias.to_logical(&path) else {
+        return key.clone();
+    };
+    Uri::from_file_path(logical).unwrap_or_else(|| key.clone())
+}
+
+/// Map a physical document key to the outbound URI for the client:
+/// 1. the client's recorded open-document URI spelling when present, else
+/// 2. the pinned logical workspace root for descendants of the physical root,
+/// 3. the physical key itself.
+#[must_use]
+pub fn outbound_uri(
+    key: &Uri,
+    spellings: &FxHashMap<Uri, Uri>,
+    alias: Option<&WorkspaceRootAlias>,
+) -> Uri {
+    spellings
+        .get(key)
+        .cloned()
+        .unwrap_or_else(|| logical_uri_with_alias(key, alias))
+}
+
+/// Map a physical document key to the outbound URI for navigation targets
+/// (code-lens references and diagnostic `relatedInformation`).
+///
+/// Uses the client's active open-document URI spelling only while the document
+/// is open; closed documents always map to the pinned logical workspace root
+/// even when a previous spelling is still retained to clear published
+/// diagnostics.
+#[must_use]
+pub fn navigation_uri(
+    key: &Uri,
+    open_documents: &Documents,
+    spellings: &FxHashMap<Uri, Uri>,
+    alias: Option<&WorkspaceRootAlias>,
+) -> Uri {
+    if open_documents.contains_key(key)
+        && let Some(spelling) = spellings.get(key)
+    {
+        return spelling.clone();
+    }
+    logical_uri_with_alias(key, alias)
+}
+
+/// Remap `related_information[].location.uri` on every diagnostic in `items`
+/// using [`navigation_uri`].
+pub fn remap_related_information_uris(
+    items: &mut [ls_types::Diagnostic],
+    open_documents: &Documents,
+    spellings: &FxHashMap<Uri, Uri>,
+    alias: Option<&WorkspaceRootAlias>,
+) {
+    for diagnostic in items {
+        let Some(related) = diagnostic.related_information.as_mut() else {
+            continue;
+        };
+        for info in related {
+            info.location.uri =
+                navigation_uri(&info.location.uri, open_documents, spellings, alias);
+        }
+    }
 }
 
 fn normalize_path_spelling(path: PathBuf) -> PathBuf {

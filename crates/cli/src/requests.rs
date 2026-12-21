@@ -115,16 +115,29 @@ pub fn record_changed_since_result(
         }
         Err(err) => {
             incomplete_comparison();
-            let message = err.changed_since_message(git_ref);
-            eprintln!("Warning: {message}");
-            record_changed_since(RequestOutcome::not_applied(
-                RequestName::ChangedSince,
-                git_ref,
-                err.reason(),
-                message,
-            ));
+            record_changed_since_failure_in(&CHANGED_SINCE_OUTCOME, git_ref, &err, |message| {
+                eprintln!("Warning: {message}");
+            });
             None
         }
+    }
+}
+
+fn record_changed_since_failure_in(
+    slot: &OnceLock<RequestOutcome>,
+    git_ref: &str,
+    err: &fallow_engine::changed_files::ChangedFilesError,
+    emit_warning: impl FnOnce(&str),
+) {
+    let message = err.changed_since_message(git_ref);
+    let outcome = RequestOutcome::not_applied(
+        RequestName::ChangedSince,
+        git_ref,
+        err.reason(),
+        message.clone(),
+    );
+    if slot.set(outcome).is_ok() {
+        emit_warning(&message);
     }
 }
 
@@ -284,4 +297,28 @@ pub fn request_outcomes() -> Option<RequestOutcomes> {
         GROUP_FILTER_OUTCOME.get().cloned(),
     );
     requests.into_option()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fallow_engine::changed_files::ChangedFilesError;
+
+    #[test]
+    fn repeated_changed_since_failure_warns_only_once() {
+        let slot = OnceLock::new();
+        let err = ChangedFilesError::InvalidRef("unknown revision".to_owned());
+        let mut warnings = Vec::new();
+
+        for _ in 0..3 {
+            record_changed_since_failure_in(&slot, "unknown-ref", &err, |message| {
+                warnings.push(message.to_owned());
+            });
+        }
+
+        assert_eq!(warnings.len(), 1);
+        let outcome = slot.get().expect("first failure is recorded");
+        assert_eq!(outcome.status, RequestStatus::NotApplied);
+        assert_eq!(outcome.requested, "unknown-ref");
+    }
 }

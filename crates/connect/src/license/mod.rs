@@ -171,7 +171,7 @@ fn fail(message: &str, exit_code: ErrorExitCode, json: bool, json_style: JsonSty
     if json {
         emit_error_json(message, exit_code.get(), json_style);
     } else {
-        eprintln!("fallow license: {message}");
+        crate::errln!("fallow license: {message}");
     }
     ExitCode::from(exit_code)
 }
@@ -183,18 +183,35 @@ fn emit_error_json(message: &str, exit_code: u8, json_style: JsonStyle) {
         "exit_code": exit_code,
     });
     if let Ok(json) = json_style.serialize(&error_obj) {
-        println!("{json}");
+        fallow_output::host::sink::outln!("{json}");
+    }
+}
+
+/// Exit code for a verified `fallow license status` result.
+const fn status_exit_code(status: &LicenseStatus) -> u8 {
+    match status {
+        LicenseStatus::HardFail { .. } | LicenseStatus::Missing => LICENSE_UNAVAILABLE_EXIT_CODE,
+        LicenseStatus::Valid { .. }
+        | LicenseStatus::ExpiredWarning { .. }
+        | LicenseStatus::ExpiredWatermark { .. } => 0,
     }
 }
 
 /// Render a verified status either as the existing human lines or as the JSON
-/// envelope, depending on `json`. Used by every success path so the two
-/// renderings never drift.
-fn emit_status(status: &LicenseStatus, kind: LicenseKind, json: bool, json_style: JsonStyle) {
+/// envelope, depending on `json`, and return the matching process exit code.
+fn emit_status_with_exit(
+    status: &LicenseStatus,
+    kind: LicenseKind,
+    exit_code: u8,
+    json: bool,
+    json_style: JsonStyle,
+) -> ExitCode {
     if json {
-        print_status_json(status, kind, json_style);
+        let payload = build_status_payload(status, kind, active_license_path());
+        emit_json_payload(&payload, kind.as_str(), json_style, exit_code)
     } else {
         print_status(status);
+        ExitCode::from(exit_code)
     }
 }
 
@@ -221,8 +238,7 @@ fn run_activate(args: &ActivateArgs, json: bool, json_style: JsonStyle) -> ExitC
             if let Err(msg) = persist_jwt(&jwt, json) {
                 return fail(&msg, INVALID_INPUT, json, json_style);
             }
-            emit_status(&status, LicenseKind::Activate, json, json_style);
-            ExitCode::SUCCESS
+            emit_status_with_exit(&status, LicenseKind::Activate, 0, json, json_style)
         }
         Err(LicenseError::Truncated { .. }) => fail(
             &format!("{}", LicenseError::Truncated { actual: jwt.len() }),
@@ -246,13 +262,8 @@ fn run_status(json: bool, json_style: JsonStyle) -> ExitCode {
     };
     match fallow_license::load_and_verify(&key, DEFAULT_HARD_FAIL_DAYS) {
         Ok(status) => {
-            emit_status(&status, LicenseKind::Status, json, json_style);
-            match status {
-                LicenseStatus::HardFail { .. } | LicenseStatus::Missing => {
-                    ExitCode::from(LICENSE_UNAVAILABLE_EXIT_CODE)
-                }
-                _ => ExitCode::SUCCESS,
-            }
+            let exit_code = status_exit_code(&status);
+            emit_status_with_exit(&status, LicenseKind::Status, exit_code, json, json_style)
         }
         Err(err) => fail(&format!("{err}"), RESOURCE_UNAVAILABLE, json, json_style),
     }
@@ -260,10 +271,7 @@ fn run_status(json: bool, json_style: JsonStyle) -> ExitCode {
 
 fn run_refresh(args: &RefreshArgs, json: bool, json_style: JsonStyle) -> ExitCode {
     match refresh_active_license(args.api_key.as_deref(), json) {
-        Ok(status) => {
-            emit_status(&status, LicenseKind::Refresh, json, json_style);
-            ExitCode::SUCCESS
-        }
+        Ok(status) => emit_status_with_exit(&status, LicenseKind::Refresh, 0, json, json_style),
         Err(message) => fail(&message, NETWORK_FAILURE, json, json_style),
     }
 }
@@ -278,10 +286,7 @@ fn run_trial(email: Option<&str>, json: bool, json_style: JsonStyle) -> ExitCode
         );
     };
     match activate_trial(email, json) {
-        Ok(status) => {
-            emit_status(&status, LicenseKind::Activate, json, json_style);
-            ExitCode::SUCCESS
-        }
+        Ok(status) => emit_status_with_exit(&status, LicenseKind::Activate, 0, json, json_style),
         Err(message) => fail(&message, NETWORK_FAILURE, json, json_style),
     }
 }
@@ -289,21 +294,24 @@ fn run_trial(email: Option<&str>, json: bool, json_style: JsonStyle) -> ExitCode
 fn run_deactivate(json: bool, json_style: JsonStyle) -> ExitCode {
     let path = default_license_path();
     if !path.exists() {
-        if json {
-            print_deactivate_json(&path, false, json_style);
+        return if json {
+            emit_deactivate_json(&path, false, json_style)
         } else {
-            println!("fallow license: no license file at {}", path.display());
-        }
-        return ExitCode::SUCCESS;
+            fallow_output::host::sink::outln!(
+                "fallow license: no license file at {}",
+                path.display()
+            );
+            ExitCode::SUCCESS
+        };
     }
     match std::fs::remove_file(&path) {
         Ok(()) => {
             if json {
-                print_deactivate_json(&path, true, json_style);
+                emit_deactivate_json(&path, true, json_style)
             } else {
-                println!("fallow license: removed {}", path.display());
+                fallow_output::host::sink::outln!("fallow license: removed {}", path.display());
+                ExitCode::SUCCESS
             }
-            ExitCode::SUCCESS
         }
         Err(err) => fail(
             &format!("failed to remove {}: {err}", path.display()),
@@ -315,6 +323,15 @@ fn run_deactivate(json: bool, json_style: JsonStyle) -> ExitCode {
 }
 
 fn read_jwt(args: &ActivateArgs) -> Result<String, String> {
+    let sources = usize::from(args.raw_jwt.is_some())
+        + usize::from(args.from_file.is_some())
+        + usize::from(args.from_stdin);
+    if sources > 1 {
+        return Err(
+            "pass only one JWT source: a positional argument, --from-file <path>, or --stdin."
+                .to_owned(),
+        );
+    }
     if let Some(jwt) = args.raw_jwt.as_deref() {
         return Ok(normalize_jwt(jwt));
     }
@@ -338,7 +355,7 @@ fn read_jwt(args: &ActivateArgs) -> Result<String, String> {
 fn persist_jwt(jwt: &str, json: bool) -> Result<(), String> {
     let path = write_jwt(jwt)?;
     if !json {
-        println!("fallow license: stored at {}", path.display());
+        fallow_output::host::sink::outln!("fallow license: stored at {}", path.display());
     }
     Ok(())
 }
@@ -538,11 +555,11 @@ fn store_verified_jwt(
     let status = verify_downloaded_jwt(&jwt)?;
     let path = write_jwt(&jwt)?;
     if !json {
-        println!("fallow license: stored at {}", path.display());
+        fallow_output::host::sink::outln!("fallow license: stored at {}", path.display());
         if let Some(trial_ends_at) = payload.trial_ends_at.as_deref() {
             let trimmed = trial_ends_at.trim();
             if !trimmed.is_empty() {
-                println!("fallow license: trial ends at {trimmed}");
+                fallow_output::host::sink::outln!("fallow license: trial ends at {trimmed}");
             }
         }
     }
@@ -572,7 +589,7 @@ fn print_status(status: &LicenseStatus) {
             claims,
             days_until_expiry,
         } => {
-            println!(
+            fallow_output::host::sink::outln!(
                 "license: VALID, tier={} seats={} features={} days_until_expiry={}",
                 claims.tier,
                 claims.seats,
@@ -582,7 +599,7 @@ fn print_status(status: &LicenseStatus) {
             if let Some(refresh_after) = claims.refresh_after
                 && current_unix_seconds() >= refresh_after
             {
-                println!(
+                fallow_output::host::sink::outln!(
                     "  refresh suggested now: fallow license refresh (prevents CI breakage before expiry)"
                 );
             }
@@ -591,7 +608,7 @@ fn print_status(status: &LicenseStatus) {
             claims,
             days_since_expiry,
         } => {
-            println!(
+            fallow_output::host::sink::outln!(
                 "license: EXPIRED ({days_since_expiry} days ago), analysis still runs in the warning window. \
                  Refresh: fallow license refresh"
             );
@@ -601,7 +618,7 @@ fn print_status(status: &LicenseStatus) {
             claims,
             days_since_expiry,
         } => {
-            println!(
+            fallow_output::host::sink::outln!(
                 "license: EXPIRED ({days_since_expiry} days ago), output will show a watermark until refreshed. \
                  Refresh: fallow license refresh"
             );
@@ -610,13 +627,13 @@ fn print_status(status: &LicenseStatus) {
         LicenseStatus::HardFail {
             days_since_expiry, ..
         } => {
-            println!(
+            fallow_output::host::sink::outln!(
                 "license: EXPIRED ({days_since_expiry} days ago, past grace window), paid features blocked. \
                  Refresh: fallow license refresh, or fallow license activate --trial --email <addr>"
             );
         }
         LicenseStatus::Missing => {
-            println!(
+            fallow_output::host::sink::outln!(
                 "license: NOT FOUND. Start a 30-day trial: fallow license activate --trial --email you@company.com"
             );
         }
@@ -625,7 +642,7 @@ fn print_status(status: &LicenseStatus) {
 }
 
 fn print_license_claims(claims: &LicenseClaims) {
-    println!(
+    fallow_output::host::sink::outln!(
         "  tier={} seats={} features={}",
         claims.tier,
         claims.seats,
@@ -635,9 +652,9 @@ fn print_license_claims(claims: &LicenseClaims) {
 
 fn print_runtime_coverage_status(status: &LicenseStatus) {
     if status.permits(&Feature::RuntimeCoverage) {
-        println!("  → runtime_coverage: ENABLED");
+        fallow_output::host::sink::outln!("  → runtime_coverage: ENABLED");
     } else {
-        println!("  → runtime_coverage: disabled (upgrade or refresh)");
+        fallow_output::host::sink::outln!("  → runtime_coverage: disabled (upgrade or refresh)");
     }
 }
 
@@ -831,18 +848,13 @@ fn build_status_payload(
     }
 }
 
-fn print_status_json(status: &LicenseStatus, kind: LicenseKind, json_style: JsonStyle) {
-    let payload = build_status_payload(status, kind, active_license_path());
-    print_json_payload(&payload, json_style);
-}
-
 /// JSON envelope for `fallow license deactivate --format json`.
 ///
 /// Deactivation leaves no active license, so the payload reuses the full
 /// `LicenseStatusJson` shape for the `Missing` state (every documented field is
 /// present, not just the six the previous hand-rolled `json!` literal emitted)
 /// and overrides `message` plus the deactivate-only `removed` flag.
-fn print_deactivate_json(path: &Path, removed: bool, json_style: JsonStyle) {
+fn emit_deactivate_json(path: &Path, removed: bool, json_style: JsonStyle) -> ExitCode {
     let message = if removed {
         format!("License removed from {}.", path.display())
     } else {
@@ -855,18 +867,30 @@ fn print_deactivate_json(path: &Path, removed: bool, json_style: JsonStyle) {
     );
     payload.message = message;
     payload.removed = Some(removed);
-    print_json_payload(&payload, json_style);
+    emit_json_payload(&payload, LicenseKind::Deactivate.as_str(), json_style, 0)
 }
 
-/// Serialize a `LicenseStatusJson` envelope to stdout, logging on the rare
-/// serialization failure rather than swallowing it silently.
-fn print_json_payload(payload: &LicenseStatusJson, json_style: JsonStyle) {
-    match render_json_payload(payload, json_style) {
-        Ok(json) => println!("{json}"),
-        Err(err) => eprintln!("fallow license: failed to serialize JSON output: {err}"),
+/// Serialize a `LicenseStatusJson` envelope through the host sink with the
+/// matching `exit_code` field and process exit status.
+fn emit_json_payload(
+    payload: &LicenseStatusJson,
+    kind: &str,
+    json_style: JsonStyle,
+    exit_code: u8,
+) -> ExitCode {
+    match serde_json::to_value(payload) {
+        Ok(value) => {
+            fallow_output::host::emit_report_json_with_exit(value, kind, json_style, exit_code)
+        }
+        Err(err) => crate::error::emit_input_error_with_style(
+            &format!("failed to serialize {kind} output: {err}"),
+            OutputFormat::Json,
+            json_style,
+        ),
     }
 }
 
+#[cfg(test)]
 fn render_json_payload(
     payload: &LicenseStatusJson,
     json_style: JsonStyle,
@@ -1398,5 +1422,50 @@ mod tests {
         let msg = status_message(&status);
         assert!(msg.contains("1 seat)"), "got: {msg}");
         assert!(msg.contains("1 day until expiry"), "got: {msg}");
+    }
+
+    #[test]
+    fn status_json_exit_code_matches_process_exit_code() {
+        let cases = [
+            (LicenseStatus::Missing, 3_u8),
+            (
+                LicenseStatus::HardFail {
+                    claims: sample_claims(&["runtime_coverage"]),
+                    days_since_expiry: 45,
+                },
+                3_u8,
+            ),
+            (
+                LicenseStatus::Valid {
+                    claims: sample_claims(&["runtime_coverage"]),
+                    days_until_expiry: 10,
+                },
+                0_u8,
+            ),
+        ];
+        for (status, expected_code) in cases {
+            let expected_exit = status_exit_code(&status);
+            assert_eq!(expected_exit, expected_code);
+            let payload = build_status_payload(&status, LicenseKind::Status, active_license_path());
+            let mut value = serde_json::to_value(&payload).expect("serialize payload");
+            value["exit_code"] = expected_exit.into();
+            let raw = JsonStyle::Compact
+                .serialize_report(value)
+                .expect("serialize report");
+            let parsed: serde_json::Value =
+                serde_json::from_str(&raw).expect("valid JSON envelope");
+            assert_eq!(parsed["exit_code"], expected_code);
+        }
+    }
+
+    #[test]
+    fn read_jwt_rejects_conflicting_positional_and_from_file() {
+        let args = ActivateArgs {
+            raw_jwt: Some("a.b.c".into()),
+            from_file: Some(PathBuf::from("license.jwt")),
+            ..Default::default()
+        };
+        let err = read_jwt(&args).expect_err("conflicting sources must fail");
+        assert!(err.contains("only one JWT source"), "got: {err}");
     }
 }
