@@ -15,6 +15,10 @@ mod process_command_credits;
 use common::analyze as run;
 #[path = "integration_test/fixture_file_exports.rs"]
 mod fixture_file_exports;
+#[path = "integration_test/hidden_dotdir_workspaces.rs"]
+mod hidden_dotdir_workspaces;
+#[path = "integration_test/pnpm_include_catalogs.rs"]
+mod pnpm_include_catalogs;
 
 #[path = "integration_test/ag_ui_agent_hooks.rs"]
 mod ag_ui_agent_hooks;

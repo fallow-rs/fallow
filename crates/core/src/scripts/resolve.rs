@@ -592,7 +592,9 @@ fn load_catalog_data(
     // Both reads refuse a link out of the root and a file that is not a
     // regular file, so a named pipe cannot block the run.
     if let Some(source) = fallow_config::read_pnpm_workspace(root) {
-        return fallow_config::parse_pnpm_catalog_data(&source).ok();
+        return fallow_config::parse_pnpm_catalog_data_with_includes(root, &source)
+            .ok()
+            .map(|loaded| loaded.data);
     }
     let source = fallow_io::read_guard::read_to_string_inside(
         root,

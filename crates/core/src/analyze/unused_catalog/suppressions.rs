@@ -1,6 +1,7 @@
 //! Recognize suppression comments using the same YAML parser as catalog discovery.
 
 use std::fmt::Write;
+use std::path::Path;
 
 use fallow_config::PnpmCatalogData;
 use fallow_config::yaml::{self, YamlNode};
@@ -15,11 +16,17 @@ pub(super) struct CatalogSuppressions {
 
 const MARKER_PREFIX: &str = "fallow_yaml_comment_";
 
-pub(super) fn suppressed_yaml_catalog_entries(
+#[cfg(test)]
+fn suppressed_yaml_catalog_entries(source: &str, data: &PnpmCatalogData) -> CatalogSuppressions {
+    suppressed_yaml_catalog_entries_for_source(source, data, None)
+}
+
+pub(super) fn suppressed_yaml_catalog_entries_for_source(
     source: &str,
     data: &PnpmCatalogData,
+    delegated_source: Option<&Path>,
 ) -> CatalogSuppressions {
-    let candidates = suppression_candidates(source, data);
+    let candidates = suppression_candidates(source, data, delegated_source);
     if candidates.is_empty() {
         return CatalogSuppressions::default();
     }
@@ -64,11 +71,16 @@ pub(super) fn suppressed_yaml_catalog_entries(
 // Multiple entries on a YAML flow line share one comment.
 type Candidates = FxHashMap<u32, fallow_extract::suppress::ParsedSuppressions>;
 
-fn suppression_candidates(source: &str, data: &PnpmCatalogData) -> Candidates {
+fn suppression_candidates(
+    source: &str,
+    data: &PnpmCatalogData,
+    delegated_source: Option<&Path>,
+) -> Candidates {
     let lines: Vec<&str> = source.lines().collect();
     data.catalogs
         .iter()
         .flat_map(|catalog| &catalog.entries)
+        .filter(|entry| entry.delegated_source.as_deref() == delegated_source)
         .filter_map(|entry| {
             let comment_index = (entry.line as usize).checked_sub(2)?;
             let comment = lines.get(comment_index)?.trim_start().strip_prefix('#')?;

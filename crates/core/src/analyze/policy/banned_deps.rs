@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use fallow_config::{
     BannedDependencySection, BannedDependencyWorkspaceIndex, CompiledBannedDependencies,
     PackageJson, PnpmCatalogData, ResolvedConfig, Severity, parse_package_json_catalog_data,
-    parse_pnpm_catalog_data,
+    parse_pnpm_catalog_data_with_includes,
 };
 use fallow_types::extract::ModuleInfo;
 use fallow_types::results::{PolicyRuleKind, PolicyViolation};
@@ -127,10 +127,10 @@ pub(in crate::analyze) fn load_root_catalogs(root: &Path) -> Option<PnpmCatalogD
         fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     ) {
         Ok(yaml) => {
-            if let Ok(data) = parse_pnpm_catalog_data(&yaml)
-                && !data.catalogs.is_empty()
+            if let Ok(loaded) = parse_pnpm_catalog_data_with_includes(root, &yaml)
+                && !loaded.data.catalogs.is_empty()
             {
-                return Some(data);
+                return Some(loaded.data);
             }
         }
         Err(refusal) if refusal.is_not_found() => {}
