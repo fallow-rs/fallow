@@ -1,3 +1,3 @@
 ### Fixed
 
-- **`fallow fix --production` keeps exports that runnerless test files import.** Projects that run `node --test` without a `scripts.test` entry, a test-runner dependency, or a runner config do not seed test files as graph entry points. The production test-importer safety scan now counts direct imports from excluded test-matching files (`*.test.*`, `*.spec.*`, `__tests__/**`, and related test patterns) so `fix --production` withholds those exports with `test_importers` while still removing unrelated dead exports.
+- **`fallow fix --production` keeps exports that runnerless test files import.** Runnerless projects do not seed `node --test` files as entry points. The production safety scan now protects exports that unseeded test roots and their reachable test helpers import or re-export. Unrelated dead exports stay fixable.

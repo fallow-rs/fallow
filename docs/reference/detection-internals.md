@@ -1903,9 +1903,20 @@ Preserve these properties:
 test-side file. A file is test-side when an entry point reaches it and a
 production exclude pattern or a `production.ignore` glob matches its path, or
 when no runtime entry point reaches it (a test helper, a support-only file).
-An unreachable file is never test-side. Two features use the matcher: the
-test importers of a production `unused-export` finding, and the
-`test-only-export` rule.
+For normal reachability rules (`test-only-export` and `low-signal-tests`), an
+unreachable file is never test-side.
+
+The production test-importer safety scan uses
+`TestSideMatcher::for_production_safety` and
+`TestSideMatcher::is_production_test_importer`. It keeps every reachable
+test-side file and also seeds unseeded standalone test roots (`*.test.*`,
+`*.spec.*`, `__tests__/**`, and runtime default test file names), plus Node's
+default `test/` directory when no test runner seeded any test entry points. The
+scan walks non-runtime-reachable helpers from those test roots and checks both
+`export.references` and retained named/default imports and named re-exports so
+unread bindings and re-exports in tests remain protected. Detached non-test
+helpers stay excluded. Two features use the matcher: the test importers of a
+production `unused-export` finding, and the `test-only-export` rule.
 
 The `test-only-export` rule uses `TestSideMatcher::with_support_reach`. It
 narrows the second rule to the files that no support entry reaches either.

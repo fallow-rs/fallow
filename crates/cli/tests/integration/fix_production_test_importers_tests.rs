@@ -11,10 +11,12 @@
 //! export that only these files import is unused in production. The finding
 //! stays, but the removal of the `export` keyword breaks the import in the
 //! test-side file. The fixer keeps such an export with
-//! `skip_reason: "test_importers"`. An import from a file that no entry
-//! point reaches does not count. A helper below `src/` that only tests import
-//! is not excluded in production, so its import still credits the export, and
-//! the export is not reported at all.
+//! `skip_reason: "test_importers"`. In the production safety scan, unseeded
+//! standalone test roots, Node default `test/` files when no test runner is
+//! active, and helpers reached from those test roots also protect exports they
+//! import or re-export. Detached non-test helpers still do not count. A helper
+//! below `src/` that only tests import is not excluded in production, so its
+//! import still credits the export, and the export is not reported at all.
 
 use std::path::Path;
 
@@ -519,4 +521,129 @@ fn fix_production_keeps_exports_imported_by_runnerless_node_test_files() {
             .any(|file| file["path"] == "src/lib.test.js"),
         "normal reachability must still classify the unseeded test file as unused: {normal_envelope:#}"
     );
+}
+
+fn write_runnerless_edge_cases_project(root: &Path) {
+    write(
+        root,
+        "package.json",
+        r#"{
+  "name": "runnerless-edge-cases",
+  "type": "module",
+  "main": "src/index.js"
+}"#,
+    );
+    write(
+        root,
+        "src/index.js",
+        "import { live } from \"./lib.js\";\nconsole.log(live());\n",
+    );
+    write(
+        root,
+        "src/lib.js",
+        "export const live = () => 1;\n\
+         export const unreadImport = () => 2;\n\
+         export const reExported = () => 3;\n\
+         export const fromTestDir = () => 4;\n\
+         export const viaHelper = () => 5;\n\
+         export const orphanHelperOnly = () => 6;\n\
+         export const dead = () => 7;\n",
+    );
+    write(
+        root,
+        "src/lib.test.js",
+        "import test from \"node:test\";\n\
+         import assert from \"node:assert/strict\";\n\
+         import { unreadImport } from \"./lib.js\";\n\
+         import { helperValue } from \"../tests/helper.js\";\n\
+         export { reExported } from \"./lib.js\";\n\
+         test(\"helper\", () => { assert.equal(helperValue(), 5); });\n",
+    );
+    write(
+        root,
+        "test/foo.js",
+        "import test from \"node:test\";\n\
+         import assert from \"node:assert/strict\";\n\
+         import { fromTestDir } from \"../src/lib.js\";\n\
+         test(\"fromTestDir\", () => { assert.equal(fromTestDir(), 4); });\n",
+    );
+    write(
+        root,
+        "tests/helper.js",
+        "import { viaHelper as value } from \"../src/lib.js\";\n\
+         export const helperValue = () => value();\n",
+    );
+    write(
+        root,
+        "tests/orphan-helper.js",
+        "import { orphanHelperOnly } from \"../src/lib.js\";\n\
+         export const unusedHelper = () => orphanHelperOnly();\n",
+    );
+}
+
+/// Unread named imports, re-exports, Node default `test/*.js` files, and
+/// transitive test helpers reached from test roots all protect exports during
+/// `fix --production`, while detached helpers under `tests/` do not.
+#[test]
+fn fix_production_protects_unread_imports_reexports_node_test_dir_and_helpers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_runnerless_edge_cases_project(root);
+
+    let dry_run = run_fallow_in_root(
+        "fix",
+        root,
+        &["--production", "--dry-run", "--format", "json", "--quiet"],
+    );
+    assert_eq!(dry_run.code, 0, "{}", dry_run.stderr);
+    let dry_envelope = parse_json(&dry_run);
+    let mut lib_entries: Vec<(String, Option<String>)> = dry_envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fix| fix["type"] == "remove_export" && fix["path"] == "src/lib.js")
+        .map(|fix| {
+            (
+                fix["name"].as_str().unwrap().to_string(),
+                fix["skip_reason"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    lib_entries.sort();
+    let kept = Some("test_importers".to_string());
+    assert_eq!(
+        lib_entries,
+        [
+            ("dead".to_string(), None),
+            ("fromTestDir".to_string(), kept.clone()),
+            ("orphanHelperOnly".to_string(), None),
+            ("reExported".to_string(), kept.clone()),
+            ("unreadImport".to_string(), kept.clone()),
+            ("viaHelper".to_string(), kept),
+        ],
+        "expected test-linked exports to be withheld and dead/orphan exports to remain fixable: {dry_envelope:#}"
+    );
+
+    let applied =
+        crate::common::apply_fix_plan(root, &["--production", "--format", "json", "--quiet"]);
+    assert_eq!(applied.code, 0, "{}", applied.stderr);
+    let fixed = std::fs::read_to_string(root.join("src/lib.js")).unwrap();
+    for name in [
+        "live",
+        "unreadImport",
+        "reExported",
+        "fromTestDir",
+        "viaHelper",
+    ] {
+        assert!(
+            fixed.contains(&format!("export const {name} =")),
+            "`{name}` must keep its export:\n{fixed}"
+        );
+    }
+    for name in ["orphanHelperOnly", "dead"] {
+        assert!(
+            fixed.contains(&format!("\nconst {name} =")),
+            "`{name}` must lose its export:\n{fixed}"
+        );
+    }
 }
