@@ -37,6 +37,9 @@ pub const CARGO_FALLOW_BIN_ENV: &str = "CARGO_FALLOW_BIN";
 
 const BINARY_NAME: &str = "cargo-fallow";
 const NOT_FOUND_CODE: &str = "FALLOW_RUST_BINARY_NOT_FOUND";
+const INVALID_REPORT_CODE: &str = "FALLOW_RUST_INVALID_REPORT";
+const INVALID_REPORT_HELP: &str =
+    "Verify that cargo-fallow matches this version of fallow-mcp and outputs a JSON report object.";
 const UNSUPPORTED_PARAMS_CODE: &str = "FALLOW_RUST_UNSUPPORTED_PARAMS";
 pub(super) const UNSUPPORTED_TOOL_CODE: &str = "FALLOW_RUST_UNSUPPORTED_TOOL";
 const NO_CACHED_MAP_CODE: &str = "CARGO_FALLOW_NO_CACHED_MAP";
@@ -55,22 +58,109 @@ pub struct RustCall {
     pub args: Vec<String>,
 }
 
+/// Classification of a workspace root for Rust vs JavaScript routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootKind {
+    /// Has `Cargo.toml` and neither a JS/TS manifest nor any JS/TS source files.
+    CargoOnly,
+    /// Has `Cargo.toml` alongside a JS/TS manifest or JS/TS source files.
+    Mixed,
+    /// Not a Cargo workspace root (no `Cargo.toml`).
+    NonCargo,
+}
+
+const JS_TS_MANIFESTS: &[&str] = &[
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+    "deno.json",
+    "deno.jsonc",
+];
+
+const JS_TS_SOURCE_EXTENSIONS: &[&str] = &[
+    "ts", "tsx", "mts", "cts", "gts", "js", "jsx", "mjs", "cjs", "gjs", "vue", "svelte", "astro",
+    "mdx",
+];
+
+const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git", "dist", "build"];
+
+/// Classify `dir` using both manifests and JS/TS source files so a Cargo
+/// package that contains JS/TS fixtures or sources without a `package.json`
+/// stays on the mixed JavaScript route instead of failing closed as Cargo-only.
+pub fn classify_root(dir: &Path) -> RootKind {
+    if !dir.join("Cargo.toml").is_file() {
+        return RootKind::NonCargo;
+    }
+    if has_js_ts_files(dir) {
+        RootKind::Mixed
+    } else {
+        RootKind::CargoOnly
+    }
+}
+
+fn has_js_ts_files(dir: &Path) -> bool {
+    if JS_TS_MANIFESTS.iter().any(|name| dir.join(name).is_file()) {
+        return true;
+    }
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                if is_walkable_subdir(&entry.file_name()) {
+                    stack.push(entry.path());
+                }
+            } else if !file_type.is_symlink() && is_js_ts_entry(&entry) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_walkable_subdir(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| !name.starts_with('.') && !SKIP_DIRS.contains(&name))
+}
+
+fn is_js_ts_entry(entry: &std::fs::DirEntry) -> bool {
+    if entry
+        .file_name()
+        .to_str()
+        .is_some_and(|name| JS_TS_MANIFESTS.contains(&name))
+    {
+        return true;
+    }
+    entry
+        .path()
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| JS_TS_SOURCE_EXTENSIONS.contains(&ext))
+}
+
 /// The `Cargo.toml` of the root when the call takes the Rust route.
 pub fn rust_manifest(root: Option<&str>) -> Option<PathBuf> {
     let dir = root.map_or_else(|| PathBuf::from("."), PathBuf::from);
     is_rust_dir(&dir).then(|| dir.join("Cargo.toml"))
 }
 
-/// Whether `dir` has a `Cargo.toml` and no `package.json`.
+/// Whether `dir` is a Cargo-only root (has `Cargo.toml` and no JS/TS manifests
+/// or source files).
 pub fn is_rust_dir(dir: &Path) -> bool {
-    dir.join("Cargo.toml").is_file() && !dir.join("package.json").is_file()
+    classify_root(dir) == RootKind::CargoOnly
 }
 
-/// The `warnings` entry for a root with both `Cargo.toml` and `package.json`.
-/// The call keeps the JavaScript route, so the entry points to `cargo fallow`.
+/// The `warnings` entry for a mixed root (has `Cargo.toml` alongside a JS/TS
+/// manifest or JS/TS source files). The call keeps the JavaScript route, so the
+/// entry points to `cargo fallow`.
 pub fn mixed_root_warning(root: Option<&str>) -> Option<String> {
     let dir = root.map_or_else(|| PathBuf::from("."), PathBuf::from);
-    (dir.join("Cargo.toml").is_file() && dir.join("package.json").is_file()).then(|| {
+    (classify_root(&dir) == RootKind::Mixed).then(|| {
         "The root also has a Cargo.toml. This result covers TypeScript and JavaScript only. \
          Run `cargo fallow` to analyze the Rust workspace."
             .to_string()
@@ -394,12 +484,84 @@ pub async fn run_rust_call(
     super::run_child(
         command,
         false,
+        super::ChildOutputMode::CargoJsonReport,
         super::timeout_duration(),
         super::output_limit(None),
         call.tool,
     )
     .await
     .map(explain_missing_map)
+}
+
+/// Validate `cargo-fallow` stdout on exit 0 or exit 1.
+///
+/// Cargo commands always pass `--format json --quiet`, so a successful or
+/// findings exit must emit a valid JSON report object with the supported
+/// `protocol_version`, a non-empty `kind`, and no `"error": true` flag.
+pub(super) fn validate_cargo_stdout(
+    binary: &str,
+    exit_code: i32,
+    stdout: &str,
+    stderr: &str,
+) -> Result<(), String> {
+    if exit_code != 0 && exit_code != 1 {
+        return Ok(());
+    }
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        let stderr = stderr.trim();
+        let message = if stderr.is_empty() {
+            format!("cargo-fallow binary `{binary}` exited with code {exit_code} and empty stdout")
+        } else {
+            format!(
+                "cargo-fallow binary `{binary}` exited with code {exit_code} and empty stdout: {stderr}"
+            )
+        };
+        return Err(invalid_report_body(message));
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).map_err(|err| {
+        invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` exited with code {exit_code} and invalid JSON stdout: {err}"
+        ))
+    })?;
+    let Some(object) = value.as_object() else {
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` exited with code {exit_code} and non-object JSON stdout"
+        )));
+    };
+    if object.get("error").and_then(serde_json::Value::as_bool) == Some(true) {
+        let detail = object
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .filter(|msg| !msg.trim().is_empty())
+            .map_or_else(String::new, |msg| format!(": {msg}"));
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` returned an error payload with exit code {exit_code}{detail}"
+        )));
+    }
+    if object.get("protocol_version")
+        != Some(&serde_json::Value::from(
+            fallow_output::wire::REPORT_PROTOCOL_VERSION,
+        ))
+    {
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` returned a JSON object without a supported protocol_version"
+        )));
+    }
+    if object
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .is_none_or(|kind| kind.trim().is_empty())
+    {
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` returned a JSON object without a report kind"
+        )));
+    }
+    Ok(())
+}
+
+fn invalid_report_body(message: String) -> String {
+    typed_validation_error_body(message, INVALID_REPORT_CODE, INVALID_REPORT_HELP, CONTEXT)
 }
 
 /// A missing coverage map keeps the message and the help of `cargo-fallow`,
@@ -954,5 +1116,84 @@ mod tests {
             .position(|arg| arg == "--threshold")
             .expect("--threshold arg");
         assert_eq!(call.args[idx + 1], "0");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn malformed_empty_and_non_report_cargo_stdout_is_rejected_on_exit_zero_and_one() {
+        let invalid_outputs = [
+            ("empty", ""),
+            ("whitespace", "   \n\t  "),
+            ("malformed text", "not valid json"),
+            ("json null", "null"),
+            ("json scalar", "42"),
+            ("json string", "\"ok\""),
+            ("json array", "[]"),
+            ("empty object", "{}"),
+            ("error object", r#"{"error":true,"message":"boom"}"#),
+            (
+                "protocol error object",
+                r#"{"protocol_version":1,"error":true,"message":"boom"}"#,
+            ),
+            ("version only", r#"{"protocol_version":1}"#),
+            (
+                "version and schema only",
+                r#"{"protocol_version":1,"schema_version":1}"#,
+            ),
+        ];
+
+        for exit_code in [0, 1] {
+            for (label, stdout) in invalid_outputs {
+                let dir = workspace(&[]);
+                let stub = stub_binary(dir.path(), stdout, exit_code);
+                let call =
+                    duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
+                let result = run_rust_call(&stub, call).await.expect("tool result");
+                assert_eq!(
+                    result.is_error,
+                    Some(true),
+                    "exit {exit_code} with {label} stdout must fail: {result:?}"
+                );
+                let value: serde_json::Value =
+                    serde_json::from_str(&result_text(&result)).expect("json error body");
+                assert_eq!(
+                    value["error"], true,
+                    "exit {exit_code} with {label} must return typed error: {value}"
+                );
+                assert_eq!(
+                    value["code"], "FALLOW_RUST_INVALID_REPORT",
+                    "exit {exit_code} with {label} must return FALLOW_RUST_INVALID_REPORT: {value}"
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn realistic_cargo_boundaries_report_passes_and_missing_protocol_version_hits_protocol_mismatch()
+     {
+        let dir = workspace(&[]);
+        let valid_report = r#"{"protocol_version":1,"schema_version":1,"version":"0.4.0","kind":"boundaries","language":"rust","summary":{"crate_rules":12,"source_rules":79},"total_issues":0,"findings":[],"gate_outcomes":{"boundary-violations":{"status":"pass","enforced":false,"observed":0.0}}}"#;
+        let stub = stub_binary(dir.path(), valid_report, 0);
+        let call = architecture_call(&ArchitectureParams::default(), Path::new("Cargo.toml"));
+        let result = run_rust_call(&stub, call).await.expect("tool result");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value: serde_json::Value =
+            serde_json::from_str(&result_text(&result)).expect("json body");
+        assert_eq!(value["kind"], "boundaries");
+        assert_eq!(value["language"], "rust");
+        assert_eq!(value["total_issues"], 0);
+
+        let unversioned_dir = workspace(&[]);
+        let legacy_report = r#"{"schema_version":1,"version":"0.4.0","kind":"boundaries","language":"rust","total_issues":0,"findings":[],"gate_outcomes":{}}"#;
+        let legacy_stub = stub_binary(unversioned_dir.path(), legacy_report, 0);
+        let call = architecture_call(&ArchitectureParams::default(), Path::new("Cargo.toml"));
+        let result = run_rust_call(&legacy_stub, call)
+            .await
+            .expect("tool result");
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let value: serde_json::Value =
+            serde_json::from_str(&result_text(&result)).expect("json body");
+        assert_eq!(value["code"], "FALLOW_MCP_PROTOCOL_MISMATCH", "{value}");
     }
 }

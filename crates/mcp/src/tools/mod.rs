@@ -373,6 +373,7 @@ pub async fn run_tool_with_limit(
     run_child(
         command,
         false,
+        ChildOutputMode::Standard,
         timeout_duration(),
         output_limit(max_output_bytes),
         tool,
@@ -394,11 +395,21 @@ pub async fn run_tool_with_timeout(
     run_child(
         command,
         type_aware_complete_required(args),
+        ChildOutputMode::Standard,
         timeout,
         output_limit(max_output_bytes),
         tool,
     )
     .await
+}
+
+/// How [`run_child`] validates completed subprocess stdout.
+#[derive(Clone, Copy)]
+enum ChildOutputMode {
+    /// Standard extension output (JSON report, raw JSON packet, or plain text).
+    Standard,
+    /// `cargo-fallow` output: exit 0 and exit 1 must carry a valid Cargo JSON report object.
+    CargoJsonReport,
 }
 
 /// Presentation options belong to one request, including concurrent Code Mode calls.
@@ -448,6 +459,7 @@ fn apply_report_only(value: &mut serde_json::Value) {
 async fn run_child(
     mut command: Command,
     type_aware_complete_required: bool,
+    output_mode: ChildOutputMode,
     timeout: Duration,
     max_output_bytes: usize,
     tool: &'static str,
@@ -509,6 +521,7 @@ async fn run_child(
         stdout_task,
         stderr_task,
         exit_one_is_error: type_aware_complete_required,
+        output_mode,
     };
     let stop = ProcessStop {
         deadline: tokio::time::Instant::now() + timeout,
@@ -593,6 +606,7 @@ struct RunningFallowProcess {
     stdout_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     stderr_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     exit_one_is_error: bool,
+    output_mode: ChildOutputMode,
 }
 
 async fn complete_fallow_process(
@@ -608,6 +622,7 @@ async fn complete_fallow_process(
         mut stdout_task,
         mut stderr_task,
         exit_one_is_error,
+        output_mode,
     } = process;
 
     #[cfg(unix)]
@@ -698,6 +713,7 @@ async fn complete_fallow_process(
         },
         max_output_bytes,
         exit_one_is_error,
+        output_mode,
         tool,
     ))
 }
@@ -762,6 +778,7 @@ fn captured_output_result(
     output: &CapturedOutput,
     max_output_bytes: usize,
     exit_one_is_error: bool,
+    output_mode: ChildOutputMode,
     tool: &str,
 ) -> CallToolResult {
     if output.stdout.exceeded || output.stderr.exceeded {
@@ -780,6 +797,11 @@ fn captured_output_result(
         output.status.code().unwrap_or(-1)
     };
     if let Err(error) = check_protocol(binary, &stdout) {
+        return CallToolResult::error(vec![ContentBlock::text(error)]);
+    }
+    if matches!(output_mode, ChildOutputMode::CargoJsonReport)
+        && let Err(error) = rust::validate_cargo_stdout(binary, exit_code, &stdout, &stderr)
+    {
         return CallToolResult::error(vec![ContentBlock::text(error)]);
     }
     cli_exit_result(exit_code, &stdout, &stderr, exit_one_is_error)

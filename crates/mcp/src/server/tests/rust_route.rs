@@ -225,3 +225,218 @@ async fn a_call_without_a_root_takes_the_route_of_the_server_folder() {
     assert_eq!(result.is_error, Some(true));
     assert_eq!(json_of(&result)["code"], "FALLOW_RUST_UNSUPPORTED_TOOL");
 }
+
+fn json_args(value: serde_json::Value) -> crate::routes::Arguments {
+    match value {
+        serde_json::Value::Object(map) => map,
+        other => panic!("arguments must be a JSON object, got {other}"),
+    }
+}
+
+#[tokio::test]
+async fn combined_analyze_on_a_cargo_root_returns_unsupported_and_lists_supported_kinds() {
+    let fixture = Fixture::new(&["Cargo.toml"]);
+    let result = fixture
+        .server
+        .dispatch(
+            "analyze",
+            json_args(serde_json::json!({ "root": fixture.root() })),
+        )
+        .await
+        .expect("result");
+    assert_eq!(result.is_error, Some(true), "{result:?}");
+    let value = json_of(&result);
+    assert_eq!(value["code"], "FALLOW_RUST_UNSUPPORTED_TOOL", "{value}");
+    let help = value["help"].as_str().expect("help string");
+    for supported in ["dead-code", "architecture", "health", "duplication"] {
+        assert!(
+            help.contains(supported),
+            "help must list {supported}: {help}"
+        );
+    }
+    assert_eq!(fixture.args_of("cargo-fallow"), None);
+}
+
+#[tokio::test]
+async fn js_only_analyses_on_a_cargo_root_return_typed_unsupported_error() {
+    let fixture = Fixture::new(&["Cargo.toml"]);
+    let root = fixture.root();
+    let cases = [
+        (
+            "analyze",
+            serde_json::json!({ "kind": "flags", "root": root }),
+        ),
+        ("security", serde_json::json!({ "root": root })),
+        (
+            "inspect",
+            serde_json::json!({ "kind": "file", "file": "src/lib.rs", "root": root }),
+        ),
+        (
+            "trace",
+            serde_json::json!({ "kind": "import-path", "from": "src/a.rs", "to": "src/b.rs", "root": root }),
+        ),
+        (
+            "project",
+            serde_json::json!({ "kind": "suppressions", "root": root }),
+        ),
+        (
+            "audit",
+            serde_json::json!({ "kind": "report", "root": root }),
+        ),
+    ];
+    for (tool, args) in cases {
+        let result = fixture
+            .server
+            .dispatch(tool, json_args(args))
+            .await
+            .expect("result");
+        assert_eq!(
+            result.is_error,
+            Some(true),
+            "{tool} on a Cargo-only root must fail: {result:?}"
+        );
+        let value = json_of(&result);
+        assert_eq!(
+            value["code"], "FALLOW_RUST_UNSUPPORTED_TOOL",
+            "{tool} must return FALLOW_RUST_UNSUPPORTED_TOOL: {value}"
+        );
+    }
+
+    let fix_result = fixture
+        .server
+        .fix_preview(Parameters(crate::params::FixParams {
+            root: Some(fixture.root()),
+            ..crate::params::FixParams::default()
+        }))
+        .await
+        .expect("fix_preview result");
+    assert_eq!(fix_result.is_error, Some(true), "{fix_result:?}");
+    assert_eq!(json_of(&fix_result)["code"], "FALLOW_RUST_UNSUPPORTED_TOOL");
+    assert_eq!(fixture.args_of("cargo-fallow"), None);
+}
+
+#[tokio::test]
+async fn cargo_root_preserves_config_only_project_boundaries_and_guard() {
+    let fixture = Fixture::new(&["Cargo.toml"]);
+    std::fs::write(
+        fixture.dir.path().join(".fallowrc.json"),
+        r#"{
+            "boundaries": {
+                "zones": [
+                    { "name": "app", "patterns": ["src/app/**"] },
+                    { "name": "shared", "patterns": ["src/shared/**"] }
+                ],
+                "rules": [
+                    { "from": "app", "allow": ["shared"] }
+                ]
+            }
+        }"#,
+    )
+    .expect("write config");
+
+    let boundaries = fixture
+        .server
+        .dispatch(
+            "project",
+            json_args(serde_json::json!({ "kind": "boundaries", "root": fixture.root() })),
+        )
+        .await
+        .expect("boundaries result");
+    assert_ne!(boundaries.is_error, Some(true), "{boundaries:?}");
+    assert_eq!(json_of(&boundaries)["boundaries"]["zone_count"], 2);
+
+    let guard = fixture
+        .server
+        .guard(Parameters(crate::params::GuardParams {
+            files: vec!["src/app/main.ts".to_owned()],
+            root: Some(fixture.root()),
+            allow_remote_extends: None,
+            max_output_bytes: None,
+        }))
+        .await
+        .expect("guard result");
+    assert_ne!(guard.is_error, Some(true), "{guard:?}");
+}
+
+#[tokio::test]
+async fn mixed_and_js_only_roots_still_run_combined_analyze() {
+    let mixed = Fixture::new(&["Cargo.toml", "package.json"]);
+    std::fs::create_dir_all(mixed.dir.path().join("src")).expect("create src");
+    std::fs::write(
+        mixed.dir.path().join("src/index.ts"),
+        "export const a = 1;\n",
+    )
+    .expect("write ts");
+    let mixed_result = mixed
+        .server
+        .dispatch(
+            "analyze",
+            json_args(serde_json::json!({ "root": mixed.root(), "no_cache": true })),
+        )
+        .await
+        .expect("mixed result");
+    assert_ne!(mixed_result.is_error, Some(true), "{mixed_result:?}");
+    let mixed_json = json_of(&mixed_result);
+    let warnings = mixed_json["warnings"].as_array().expect("warnings array");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().is_some_and(|s| s.contains("cargo fallow"))),
+        "{mixed_json}"
+    );
+
+    let js = Fixture::new(&["package.json"]);
+    std::fs::create_dir_all(js.dir.path().join("src")).expect("create src");
+    std::fs::write(js.dir.path().join("src/index.ts"), "export const a = 1;\n").expect("write ts");
+    let js_result = js
+        .server
+        .dispatch(
+            "analyze",
+            json_args(serde_json::json!({ "root": js.root(), "no_cache": true })),
+        )
+        .await
+        .expect("js result");
+    assert_ne!(js_result.is_error, Some(true), "{js_result:?}");
+    let js_json = json_of(&js_result);
+    assert!(
+        js_json
+            .get("warnings")
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(|w| !w
+                .iter()
+                .any(|item| item.as_str().is_some_and(|s| s.contains("cargo fallow")))),
+        "{js_json}"
+    );
+}
+
+#[tokio::test]
+async fn cargo_root_with_ts_files_and_no_package_json_is_classified_as_mixed() {
+    let fixture = Fixture::new(&["Cargo.toml"]);
+    std::fs::create_dir_all(fixture.dir.path().join("fixtures")).expect("create fixtures");
+    std::fs::write(
+        fixture.dir.path().join("fixtures/representative-types.ts"),
+        "export const sample = 1;\n",
+    )
+    .expect("write ts");
+
+    let combined = fixture
+        .server
+        .dispatch(
+            "analyze",
+            json_args(serde_json::json!({ "root": fixture.root(), "no_cache": true })),
+        )
+        .await
+        .expect("combined result");
+    assert_ne!(combined.is_error, Some(true), "{combined:?}");
+    let combined_json = json_of(&combined);
+    let warnings = combined_json["warnings"]
+        .as_array()
+        .expect("warnings array");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().is_some_and(|s| s.contains("cargo fallow"))),
+        "{combined_json}"
+    );
+    assert_eq!(fixture.args_of("cargo-fallow"), None);
+}
