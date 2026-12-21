@@ -77,6 +77,8 @@ fn is_cancelled(request: Option<&CancellationToken>) -> bool {
 mod code_mode_api;
 #[path = "code_mode_envelope.rs"]
 mod code_mode_envelope;
+#[path = "code_mode_json.rs"]
+mod code_mode_json;
 #[path = "code_mode_rust.rs"]
 mod code_mode_rust;
 #[path = "code_mode_subprocess.rs"]
@@ -91,6 +93,7 @@ use code_mode_envelope::{
     SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
     reject_file_write_params, rejected_before_dispatch,
 };
+use code_mode_json::{reject_non_finite_js_numbers, stringify_json, stringify_params};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
@@ -382,6 +385,7 @@ fn parse_batch_requests<'js>(
     if !requests.is_array() {
         return Err(BATCH_SHAPE_ERROR.to_string());
     }
+    reject_non_finite_js_numbers(&requests, &mut Vec::new(), &mut Vec::new())?;
     let json = stringify_json(ctx, requests).map_err(|_| BATCH_SHAPE_ERROR.to_string())?;
     let parsed: Vec<BatchRequest> =
         serde_json::from_str(&json).map_err(|err| format!("{BATCH_SHAPE_ERROR}: {err}"))?;
@@ -411,19 +415,6 @@ fn js_error_message(ctx: &Ctx<'_>, err: &JsError) -> String {
         }
     }
     err.to_string()
-}
-
-fn stringify_params<'js>(ctx: &Ctx<'js>, params: Value<'js>) -> rquickjs::Result<String> {
-    if params.is_undefined() || params.is_null() {
-        return Ok("{}".to_string());
-    }
-    stringify_json(ctx, params)
-}
-
-fn stringify_json<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<String> {
-    ctx.json_stringify(value)?
-        .ok_or_else(|| JsError::new_from_js_message("undefined", "json", "value is not JSON"))
-        .and_then(|value| value.to_string())
 }
 
 fn user_source(code: &str) -> String {
@@ -2364,7 +2355,10 @@ mod tests {
 
     // ---- result cap ---------------------------------------------------------
 
-    fn run_snippet(code: &str, max_output_bytes: usize) -> (bool, serde_json::Value, usize) {
+    pub(super) fn run_snippet(
+        code: &str,
+        max_output_bytes: usize,
+    ) -> (bool, serde_json::Value, usize) {
         run_snippet_with_binary("fallow", code, max_output_bytes)
     }
 

@@ -1492,7 +1492,7 @@ fn duplication_threshold_verdict_matches_between_standalone_and_combined() {
 }
 
 #[test]
-fn duplication_cli_and_config_reject_invalid_threshold_and_preserve_zero_gate() {
+fn duplication_cli_rejects_invalid_threshold_and_preserves_zero_gate() {
     for invalid in ["NaN", "nan", "inf", "+inf", "-inf", "1e999", "-1", "101"] {
         let flag = format!("--threshold={invalid}");
         let output = run_fallow("duplication", "duplicate-code", &[&flag, "--quiet"]);
@@ -1504,16 +1504,15 @@ fn duplication_cli_and_config_reject_invalid_threshold_and_preserve_zero_gate() 
     }
 
     // `0` and `-0.0` are strict 0% gates (normalized to 0.0) and fail on duplicate-code.
-    for strict_zero in ["0", "-0.0"] {
-        let flag = format!("--threshold={strict_zero}");
-        let output = run_fallow(
-            "duplication",
-            "duplicate-code",
-            &[&flag, "--format", "json", "--quiet"],
-        );
+    for args in [
+        &["--threshold=0", "--format", "json", "--quiet"][..],
+        &["--threshold=-0.0", "--format", "json", "--quiet"][..],
+        &["--threshold", "-0.0", "--format", "json", "--quiet"][..],
+    ] {
+        let output = run_fallow("duplication", "duplicate-code", args);
         assert_eq!(
             output.code, 1,
-            "--threshold={strict_zero} must fail on duplicate-code, got {} (stderr: {})",
+            "{args:?} must fail on duplicate-code, got {} (stderr: {})",
             output.code, output.stderr
         );
         let parsed = parse_analysis(&output);
@@ -1523,6 +1522,30 @@ fn duplication_cli_and_config_reject_invalid_threshold_and_preserve_zero_gate() 
         );
     }
 
+    // Space-separated `--threshold -0.0` also works in human mode, and
+    // `--threshold -1` produces the range validation error.
+    let human_neg_zero = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--threshold", "-0.0", "--quiet"],
+    );
+    assert_eq!(
+        human_neg_zero.code, 1,
+        "--threshold -0.0 must enforce 0% gate in human mode, stderr: {}",
+        human_neg_zero.stderr
+    );
+    let spaced_neg_one = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--threshold", "-1", "--quiet"],
+    );
+    assert_eq!(spaced_neg_one.code, 2);
+    assert!(
+        spaced_neg_one.stderr.contains("between 0 and 100"),
+        "expected range error for `--threshold -1`, got: {}",
+        spaced_neg_one.stderr
+    );
+
     // `100` is a valid upper bound and passes.
     let upper = run_fallow(
         "duplication",
@@ -1530,7 +1553,10 @@ fn duplication_cli_and_config_reject_invalid_threshold_and_preserve_zero_gate() 
         &["--threshold=100", "--quiet"],
     );
     assert_eq!(upper.code, 0, "--threshold=100 must pass: {}", upper.stderr);
+}
 
+#[test]
+fn duplication_config_rejects_invalid_threshold_and_preserves_zero_gate() {
     // JSON config rejects out-of-range thresholds and allows null / 0.
     for bad in ["-1", "101"] {
         let config = tempfile::NamedTempFile::with_suffix(".json").unwrap();

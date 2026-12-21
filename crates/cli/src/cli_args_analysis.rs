@@ -403,6 +403,7 @@ pub struct DuplicationArgs {
     /// The gate is off when neither the command nor the config sets a limit.
     #[arg(
         long,
+        allow_negative_numbers = true,
         value_parser = parse_duplication_threshold,
         help_heading = "Gates"
     )]

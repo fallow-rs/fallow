@@ -737,22 +737,6 @@ pub fn derive_complexity_run_options(options: &ComplexityOptions) -> ComplexityR
     }
 }
 
-/// Validate programmatic complexity / health inputs before invoking a concrete
-/// runner.
-///
-/// These option contracts belong to the API boundary because NAPI and future
-/// Rust embedders construct the same [`ComplexityOptions`] type.
-///
-/// A relative coverage path resolves against `analysis.root` (the cwd when
-/// unset), exactly as the engine resolves it at read time, so a
-/// project-relative `health.coverage` validates against the project and not
-/// against the embedder's working directory.
-///
-/// The options carry no record of which layer supplied `coverage`, so the
-/// path error's `context` is always `health.coverage`, whichever of the tool
-/// parameter, `FALLOW_COVERAGE`, or the config field won
-/// ([`crate::programmatic::coverage::resolve_coverage_inputs`] resolves that order). The
-/// sibling root error names its layer because
 /// Validate a duplication `threshold` percentage at the programmatic boundary.
 ///
 /// Rejects non-finite values and values outside `0.0..=100.0`, and normalizes
@@ -781,8 +765,22 @@ pub fn validate_duplication_threshold(
     }
 }
 
-/// Validate programmatic complexity options before running health analysis.
+/// Validate programmatic complexity / health inputs before invoking a concrete
+/// runner.
 ///
+/// These option contracts belong to the API boundary because NAPI and future
+/// Rust embedders construct the same [`ComplexityOptions`] type.
+///
+/// A relative coverage path resolves against `analysis.root` (the cwd when
+/// unset), exactly as the engine resolves it at read time, so a
+/// project-relative `health.coverage` validates against the project and not
+/// against the embedder's working directory.
+///
+/// The options carry no record of which layer supplied `coverage`, so the
+/// path error's `context` is always `health.coverage`, whichever of the tool
+/// parameter, `FALLOW_COVERAGE`, or the config field won
+/// ([`crate::programmatic::coverage::resolve_coverage_inputs`] resolves that order). The
+/// sibling root error names its layer because
 /// [`crate::programmatic::coverage::CoverageInputError`] carries it.
 ///
 /// # Errors

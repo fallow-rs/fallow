@@ -329,11 +329,12 @@ pub fn duplication_call(
         params,
         DUPLICATION_PARAMS,
     )?;
+    let threshold = super::duplication_threshold_from_param(params.threshold)?;
     let mut args = base_args("dupes", manifest);
     push_value(&mut args, "--mode", params.mode.as_deref());
     push_value(&mut args, "--min-tokens", params.min_tokens);
     push_value(&mut args, "--min-lines", params.min_lines);
-    push_value(&mut args, "--threshold", params.threshold);
+    push_value(&mut args, "--threshold", threshold);
     Ok(RustCall {
         tool: "analyze",
         args,
@@ -924,5 +925,34 @@ mod tests {
         };
         let body = mutation_plan_call(&paths, Path::new("Cargo.toml")).expect_err("paths");
         assert!(body.contains("paths must contain at least one entry"));
+    }
+
+    #[test]
+    fn duplication_call_validates_and_normalizes_threshold() {
+        for invalid in [101.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let params = FindDuplicationParams {
+                threshold: Some(invalid),
+                ..FindDuplicationParams::default()
+            };
+            let err = duplication_call(&params, Path::new("Cargo.toml"))
+                .expect_err(&format!("threshold {invalid:?} must fail"));
+            assert!(
+                err.contains("between 0 and 100"),
+                "unexpected error for {invalid:?}: {err}"
+            );
+        }
+
+        let neg_zero = FindDuplicationParams {
+            threshold: Some(-0.0),
+            ..FindDuplicationParams::default()
+        };
+        let call =
+            duplication_call(&neg_zero, Path::new("Cargo.toml")).expect("-0.0 must normalize to 0");
+        let idx = call
+            .args
+            .iter()
+            .position(|arg| arg == "--threshold")
+            .expect("--threshold arg");
+        assert_eq!(call.args[idx + 1], "0");
     }
 }
