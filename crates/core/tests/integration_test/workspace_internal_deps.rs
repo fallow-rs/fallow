@@ -1,4 +1,4 @@
-use super::common::{create_config, fixture_path};
+use super::common::{create_config, create_production_config, fixture_path};
 
 #[test]
 fn workspace_package_dependencies_are_checked_like_external_dependencies() {
@@ -172,6 +172,9 @@ fn private_or_unnamed_workspace_source_imported_via_alias_and_relative_credits_c
   "name": "@repo/app",
   "version": "1.0.0",
   "main": "src/index.ts",
+  "scripts": {
+    "build": "tsdown"
+  },
   "dependencies": {
     "dep-a": "1.0.0",
     "dep-rel": "1.0.0",
@@ -289,5 +292,301 @@ fn published_sibling_source_import_does_not_credit_consumer_dep() {
     assert!(
         app_unused.iter().any(|name| name == "unused-control"),
         "unused control dependency must remain flagged, got: {app_unused:?}"
+    );
+}
+
+fn unused_dev_dep_names_for_manifest(
+    results: &fallow_core::results::AnalysisResults,
+    manifest_suffix: &str,
+) -> Vec<String> {
+    results
+        .unused_dev_dependencies
+        .iter()
+        .filter(|dep| {
+            dep.dep
+                .path
+                .to_string_lossy()
+                .replace('\\', "/")
+                .ends_with(manifest_suffix)
+        })
+        .map(|dep| dep.dep.package_name.clone())
+        .collect()
+}
+
+/// An unbundled plain Node consumer loads the private workspace file directly
+/// from disk, where Node resolves dependencies from the target workspace's own
+/// manifest. Without positive bundle evidence, the consumer's duplicate
+/// declaration must stay flagged as unused.
+#[test]
+fn unbundled_node_consumer_does_not_get_source_edge_credit() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let root = tmp.path();
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+  "name": "root",
+  "private": true,
+  "workspaces": ["packages/*", "virtual-shared/*"]
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/package.json"),
+        r#"{
+  "private": true,
+  "dependencies": {
+    "dep-a": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/index.cjs"),
+        "const x = require(\"dep-a\");\nmodule.exports = { x };\n",
+    );
+    write_file(
+        &root.join("packages/app/package.json"),
+        r#"{
+  "name": "@repo/app",
+  "version": "1.0.0",
+  "main": "index.cjs",
+  "scripts": {
+    "start": "node index.cjs"
+  },
+  "dependencies": {
+    "dep-a": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("packages/app/index.cjs"),
+        "const a = require(\"../../virtual-shared/a/index.cjs\");\nmodule.exports = a;\n",
+    );
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "test fixture imports must resolve, got: {:?}",
+        results.unresolved_imports
+    );
+
+    let app_unused = unused_dep_names_for_manifest(&results, "packages/app/package.json");
+    assert!(
+        app_unused.iter().any(|name| name == "dep-a"),
+        "unbundled plain Node consumer must still flag dep-a as unused, got: {app_unused:?}"
+    );
+}
+
+/// When only a test file in a bundled consumer imports a private workspace
+/// file, the reached package credits `devDependencies` but must not credit
+/// runtime `dependencies`.
+#[test]
+fn test_only_bundled_private_source_credits_dev_dep_only() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let root = tmp.path();
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+  "name": "root",
+  "private": true,
+  "workspaces": ["packages/*", "virtual-shared/*"],
+  "devDependencies": {
+    "vitest": "3.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/package.json"),
+        r#"{
+  "private": true,
+  "dependencies": {
+    "dep-prod": "1.0.0",
+    "dep-dev": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/index.ts"),
+        "import a from \"dep-prod\";\nimport b from \"dep-dev\";\nexport const helper = () => [a, b];\n",
+    );
+    write_file(
+        &root.join("packages/app/package.json"),
+        r#"{
+  "name": "@repo/app",
+  "version": "1.0.0",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsdown"
+  },
+  "dependencies": {
+    "dep-prod": "1.0.0"
+  },
+  "devDependencies": {
+    "dep-dev": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("packages/app/src/index.ts"),
+        "export const app = 1;\n",
+    );
+    write_file(
+        &root.join("packages/app/src/index.test.ts"),
+        "import { helper } from \"../../../virtual-shared/a/index\";\nexport const run = () => helper();\n",
+    );
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "test fixture imports must resolve, got: {:?}",
+        results.unresolved_imports
+    );
+
+    let app_unused_prod = unused_dep_names_for_manifest(&results, "packages/app/package.json");
+    assert!(
+        app_unused_prod.iter().any(|name| name == "dep-prod"),
+        "test-only import of private source must not credit runtime dependencies, got: {app_unused_prod:?}"
+    );
+    let app_unused_dev = unused_dev_dep_names_for_manifest(&results, "packages/app/package.json");
+    assert!(
+        !app_unused_dev.iter().any(|name| name == "dep-dev"),
+        "test-only import of private source must still credit devDependencies, got: {app_unused_dev:?}"
+    );
+}
+
+/// An unreachable orphan file in a bundled consumer is not part of the
+/// production bundle and must not credit dependencies in `--production` mode.
+#[test]
+fn unreachable_orphan_does_not_credit_bundled_dep_in_production() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let root = tmp.path();
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+  "name": "root",
+  "private": true,
+  "workspaces": ["packages/*", "virtual-shared/*"]
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/package.json"),
+        r#"{
+  "private": true,
+  "dependencies": {
+    "dep-a": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/index.ts"),
+        "import x from \"dep-a\";\nexport const shared = () => x;\n",
+    );
+    write_file(
+        &root.join("packages/app/package.json"),
+        r#"{
+  "name": "@repo/app",
+  "version": "1.0.0",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsdown"
+  },
+  "dependencies": {
+    "dep-a": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("packages/app/src/index.ts"),
+        "export const app = 1;\n",
+    );
+    write_file(
+        &root.join("packages/app/src/orphan.ts"),
+        "import { shared } from \"../../../virtual-shared/a/index\";\nexport const dead = () => shared();\n",
+    );
+
+    let config = create_production_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "test fixture imports must resolve, got: {:?}",
+        results.unresolved_imports
+    );
+
+    let app_unused = unused_dep_names_for_manifest(&results, "packages/app/package.json");
+    assert!(
+        app_unused.iter().any(|name| name == "dep-a"),
+        "unreachable orphan file must not credit dep-a in production mode, got: {app_unused:?}"
+    );
+}
+
+/// Type-only package imports in a reached private workspace file are erased
+/// at build time and must not credit the consumer's dependency, while a mixed
+/// runtime value and type import must still credit it.
+#[test]
+fn type_only_import_in_private_workspace_does_not_credit_consumer_dep() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let root = tmp.path();
+
+    write_file(
+        &root.join("package.json"),
+        r#"{
+  "name": "root",
+  "private": true,
+  "workspaces": ["packages/*", "virtual-shared/*"]
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/package.json"),
+        r#"{
+  "private": true,
+  "dependencies": {
+    "dep-type-only": "1.0.0",
+    "dep-mixed": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("virtual-shared/a/index.ts"),
+        "import type { T } from \"dep-type-only\";\nimport type { M } from \"dep-mixed\";\nimport { val } from \"dep-mixed\";\nexport type Used = T | M;\nexport const x = val;\n",
+    );
+    write_file(
+        &root.join("packages/app/package.json"),
+        r#"{
+  "name": "@repo/app",
+  "version": "1.0.0",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsdown"
+  },
+  "dependencies": {
+    "dep-type-only": "1.0.0",
+    "dep-mixed": "1.0.0"
+  }
+}"#,
+    );
+    write_file(
+        &root.join("packages/app/src/index.ts"),
+        "export { x } from \"../../../virtual-shared/a/index\";\n",
+    );
+
+    let config = create_production_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results.unresolved_imports.is_empty(),
+        "test fixture imports must resolve, got: {:?}",
+        results.unresolved_imports
+    );
+
+    let app_unused = unused_dep_names_for_manifest(&results, "packages/app/package.json");
+    assert!(
+        app_unused.iter().any(|name| name == "dep-type-only"),
+        "type-only package import in private workspace must not credit consumer dep, got: {app_unused:?}"
+    );
+    assert!(
+        !app_unused.iter().any(|name| name == "dep-mixed"),
+        "mixed runtime value and type import in private workspace must credit consumer dep, got: {app_unused:?}"
     );
 }

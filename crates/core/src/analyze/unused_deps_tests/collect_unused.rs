@@ -531,7 +531,7 @@ fn manifest<'a>(
         installed: declared.clone(),
         production: declared.iter().cloned().collect(),
         declared,
-        externalizes_packages: false,
+        bundle_mode: super::super::WorkspaceBundleMode::None,
         script_programs: Vec::new(),
         runtime_hosts: FxHashSet::default(),
     }
