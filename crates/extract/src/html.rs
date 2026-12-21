@@ -340,6 +340,31 @@ fn script_source_type(script_type: ScriptTypeAttr<'_>) -> Option<SourceType> {
         .then(SourceType::script)
 }
 
+/// Return `true` when the `type` attribute of a `<script>` opening tag
+/// selects an executable JavaScript or Partytown script instead of a data
+/// block such as `application/ld+json`, `application/json`, `importmap`, or
+/// `speculationrules`.
+pub fn is_executable_script_attrs(attrs: &str) -> bool {
+    let parsed = parse_script_attrs(attrs, 0, true);
+    match parsed.script_type {
+        ScriptTypeAttr::Absent => true,
+        ScriptTypeAttr::Truncated => false,
+        ScriptTypeAttr::Present(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case(MODULE_SCRIPT_TYPE)
+                || trimmed.eq_ignore_ascii_case(PARTYTOWN_SCRIPT_TYPE)
+            {
+                return true;
+            }
+            let essence = trimmed.split(';').next().unwrap_or("").trim();
+            CLASSIC_SCRIPT_TYPES
+                .iter()
+                .any(|classic| essence.eq_ignore_ascii_case(classic))
+        }
+    }
+}
+
 /// `true` when the page has an inline script with a body. A module script can
 /// import any module, and a classic script can call `import()`. Extraction
 /// records the imports of such a script, but not the calls of the imported

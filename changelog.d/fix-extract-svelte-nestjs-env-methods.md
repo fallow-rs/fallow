@@ -1,0 +1,5 @@
+### Fixed
+
+- **SFC extraction skips non-executable data `<script>` blocks.** `<script type="application/ld+json">` and other non-JavaScript MIME types (`application/json`, `importmap`, `speculationrules`, `text/plain`, `text/html`) no longer parse as JavaScript or trigger `source-parse-degraded` in Svelte and Vue components. HTML masking, byte offsets, module scripts, and TypeScript scripts stay intact.
+- **Merged interface and class exports no longer duplicate `unused-class-member` findings.** `enrich_local_class_exports` skips copying class members onto a type-only export when a value export with the same export name and local class already owns those members. Legitimate value aliases keep their class members.
+- **Security env-read extraction ignores `Object.prototype` method calls on `process.env` and `import.meta.env`.** Direct dot and static bracket calls such as `process.env.hasOwnProperty(...)` and `process.env["hasOwnProperty"](...)` no longer report as `client-server-leak` secret reads. Real property reads remain reported. Bumped extraction `CACHE_VERSION` to `4002` so warm caches refresh affected modules.

@@ -1,7 +1,7 @@
 //! Builds the heritage of exported classes from the classes that the file
 //! declares locally.
 
-use fallow_types::extract::{ClassHeritageInfo, MemberAccess, SemanticFact};
+use fallow_types::extract::{ClassHeritageInfo, ExportName, MemberAccess, SemanticFact};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{LocalClassExportInfo, ModuleInfoExtractor};
@@ -29,6 +29,21 @@ impl ModuleInfoExtractor {
             return;
         }
 
+        // Skip type-only exports (for example a merged `export interface Foo`
+        // beside `export class Foo`) when a value export with the same export
+        // name and local class already owns the class members.
+        let value_exported_classes: FxHashSet<(ExportName, String)> = self
+            .exports
+            .iter()
+            .filter(|export| !export.is_type_only())
+            .filter_map(|export| {
+                let local_name = export.local_name()?;
+                self.local_class_exports
+                    .contains_key(local_name)
+                    .then(|| (export.name.clone(), local_name.to_string()))
+            })
+            .collect();
+
         let mut heritage_names: FxHashSet<String> = self
             .class_heritage
             .iter()
@@ -44,6 +59,11 @@ impl ModuleInfoExtractor {
             else {
                 continue;
             };
+            if export.is_type_only()
+                && value_exported_classes.contains(&(export.name.clone(), local_name.to_string()))
+            {
+                continue;
+            }
             let enriched = enriched_exports.entry(class_name.as_str()).or_insert(0);
             if *enriched == MAX_ENRICHED_EXPORTS_PER_CLASS {
                 continue;

@@ -195,7 +195,10 @@ pub fn extract_sfc_scripts(source: &str) -> Vec<SfcScript> {
 
     script_blocks(source)
         .into_iter()
-        .filter(|block| !in_ranges(&comment_ranges, block.span.start))
+        .filter(|block| {
+            !in_ranges(&comment_ranges, block.span.start)
+                && crate::html::is_executable_script_attrs(&source[block.attrs.clone()])
+        })
         .map(|block| {
             let attrs = &source[block.attrs.clone()];
             let byte_offset = block.body.start;
