@@ -122,7 +122,8 @@ pub struct AnalyzeParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Refine project-wide public API findings with TypeScript symbol identity.
@@ -188,7 +189,8 @@ pub struct CombinedParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Duplication mode. Use "exact" (default), "structural" or "loose".
@@ -309,7 +311,8 @@ pub struct ArchitectureParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
@@ -365,7 +368,8 @@ pub struct SecurityCandidatesParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -404,18 +408,22 @@ pub struct FindSimilarCodeParams {
 
     /// Minimum cosine similarity from zero through one. This is not a
     /// probability or verification verdict.
+    #[schemars(range(min = 0.0, max = 1.0))]
     pub threshold: Option<f64>,
 
     /// Minimum extracted source lines per function.
+    #[schemars(range(min = 1))]
     pub min_lines: Option<usize>,
 
     /// Cap returned candidates after bounded full-corpus comparison.
+    #[schemars(range(min = 1))]
     pub top: Option<usize>,
 
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -561,7 +569,8 @@ pub struct FindDuplicationParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Git ref to compare against when limiting duplication to changed files.
@@ -631,7 +640,8 @@ pub struct FixParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -670,7 +680,8 @@ pub struct ProjectInfoParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
@@ -706,7 +717,8 @@ pub struct InspectTargetParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Include TypeScript semantic evidence for file and symbol targets.
@@ -824,7 +836,8 @@ pub struct TraceExportParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
@@ -857,7 +870,8 @@ pub struct SemanticSymbolParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -921,7 +935,7 @@ pub struct SemanticImpactParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -962,7 +976,8 @@ struct SemanticImpactParamsSchema {
     type_aware_require: Option<TypeAwareRequireParam>,
     /// Disable the incremental parse cache.
     no_cache: Option<bool>,
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     threads: Option<usize>,
     /// Lower the response size limit for this call.
     max_output_bytes: Option<usize>,
@@ -1020,7 +1035,8 @@ pub struct TraceFileParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
@@ -1051,7 +1067,8 @@ pub struct TraceImportPathParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
@@ -1081,7 +1098,8 @@ pub struct TraceErrorParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
@@ -1108,7 +1126,8 @@ pub struct ImpactClosureParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -1139,7 +1158,8 @@ pub struct TraceDependencyParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Add the per-name `usage` counts.
@@ -1173,6 +1193,7 @@ pub struct TraceCloneParams {
     /// Line number of the clone instance within `file`. Used with `file` to
     /// address by source location; omit when using `fingerprint`.
     #[serde(default)]
+    #[schemars(range(min = 1))]
     pub line: Option<usize>,
 
     /// Use `clone_groups[].fingerprint` from `analyze` with `kind = duplication`
@@ -1230,7 +1251,8 @@ pub struct TraceCloneParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 #[path = "params_health.rs"]
@@ -1294,7 +1316,8 @@ pub struct CheckRuntimeCoverageParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Maximum CRAP score threshold (default 30.0). Functions meeting or
@@ -1334,6 +1357,7 @@ pub struct CloudRuntimeContextParams {
 
     /// Runtime observation window in days, 1 to 90. Inherits the CLI default
     /// (30) when omitted.
+    #[schemars(range(min = 1, max = 90))]
     pub period_days: Option<u16>,
 
     /// Not supported: the CLI refuses it with exit code 2. Fallow Cloud stores
@@ -1368,7 +1392,8 @@ pub struct CloudRuntimeContextParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -1403,6 +1428,7 @@ pub struct CloudReviewPacketParams {
     pub functions: Option<Vec<CloudFunctionTarget>>,
 
     /// Window in days, 1 to 90.
+    #[schemars(range(min = 1, max = 90))]
     pub period_days: Option<u16>,
 
     /// Project disambiguator.
@@ -1439,6 +1465,7 @@ pub struct CloudDeploymentChangesParams {
     pub change: Option<String>,
 
     /// Page size, 1 to 200.
+    #[schemars(range(min = 1, max = 200))]
     pub limit: Option<u16>,
 
     /// `meta.cursor` of the previous page.
@@ -1510,7 +1537,8 @@ pub struct AuditParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Refine both audit sides with TypeScript symbol identity before attribution.
@@ -1651,14 +1679,15 @@ pub struct ListBoundariesParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct CodeExecuteParams {
-    /// JavaScript function expression or function body. The function receives
-    /// `{ fallow, root }` and must return a JSON-serializable value.
+    /// JavaScript function expression or function body (1 to 20000 UTF-8 bytes).
+    /// The function receives `{ fallow, root }` and must return a JSON-serializable value.
     #[schemars(length(min = 1, max = 20000))]
     pub code: String,
 
@@ -1704,7 +1733,8 @@ pub struct FeatureFlagsParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Add the `retirement` block: one row per flag with reasons, git age and evidence.
@@ -1750,7 +1780,8 @@ pub struct ListSuppressionsParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// Byte cap for this call's response. Lowers the server cap (default
@@ -1787,7 +1818,8 @@ pub struct DecisionSurfaceParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 }
 

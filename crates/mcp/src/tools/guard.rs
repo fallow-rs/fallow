@@ -37,6 +37,11 @@ fn analysis_from_params(
 }
 
 fn validate_guard(params: &GuardParams) -> Result<(), String> {
+    if params.files.is_empty() {
+        return Err(validation_error_body(
+            "files must contain at least one path",
+        ));
+    }
     for file in &params.files {
         if file.trim().is_empty() {
             return Err(validation_error_body(format!(
@@ -112,6 +117,21 @@ mod tests {
         let msg = validate_guard(&params).expect_err("flag-like entry must be rejected");
         assert!(msg.contains("must not start with '-'"));
         assert!(msg.contains("'--allow-remote-extends'"));
+    }
+
+    #[test]
+    fn empty_files_list_is_rejected() {
+        let params = GuardParams {
+            files: Vec::new(),
+            root: None,
+            allow_remote_extends: None,
+            max_output_bytes: None,
+        };
+
+        let msg = validate_guard(&params).expect_err("empty files list must be rejected");
+        assert!(msg.contains("at least one path"), "{msg}");
+        let err = run_guard_report(&params, None).expect_err("report must reject empty files list");
+        assert!(err.message.contains("at least one path"), "{}", err.message);
     }
 
     #[test]

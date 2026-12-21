@@ -140,6 +140,18 @@ pub fn build_get_cloud_runtime_context_args(
         ));
     }
 
+    if let Some(threads) = params.threads {
+        let max_threads = fallow_engine::thread_pool::MAX_THREADS;
+        if threads == 0 || threads > max_threads {
+            return Err(typed_validation_error_body(
+                format!("threads must be between 1 and {max_threads}, got {threads}"),
+                "FALLOW_INVALID_THREADS",
+                "Pass a worker count from 1 to 256, or omit threads for automatic sizing.",
+                "analysis.threads",
+            ));
+        }
+    }
+
     let mut args = vec![
         "coverage".to_string(),
         "analyze".to_string(),
@@ -188,5 +200,48 @@ pub fn build_get_cloud_runtime_context_args(
 pub(super) fn push_trimmed_flag(args: &mut Vec<String>, flag: &str, value: Option<&str>) {
     if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
         args.extend([flag.to_string(), value.to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cloud_runtime_context_rejects_out_of_range_threads_before_dispatch() {
+        for bad in [0, fallow_engine::thread_pool::MAX_THREADS + 1, 999_999] {
+            let params = CloudRuntimeContextParams {
+                repo: "acme/web".to_string(),
+                threads: Some(bad),
+                ..CloudRuntimeContextParams::default()
+            };
+            let err = build_get_cloud_runtime_context_args(&params)
+                .expect_err("out-of-range threads must be rejected");
+            let body: serde_json::Value = serde_json::from_str(&err).expect("refusal body is JSON");
+            assert_eq!(body["error"], true, "{body}");
+            assert_eq!(body["exit_code"], 2, "{body}");
+            assert_eq!(body["code"], "FALLOW_INVALID_THREADS", "{body}");
+            assert_eq!(body["context"], "analysis.threads", "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn run_cloud_runtime_context_rejects_invalid_threads_before_auth() {
+        for bad in [0, fallow_engine::thread_pool::MAX_THREADS + 1, 999_999] {
+            let params = CloudRuntimeContextParams {
+                repo: "acme/web".to_string(),
+                threads: Some(bad),
+                ..CloudRuntimeContextParams::default()
+            };
+            let result = run_get_cloud_runtime_context("/nonexistent/binary", params)
+                .await
+                .expect("invalid threads returns a tool error");
+            assert_eq!(result.is_error, Some(true));
+            let text = result.content[0].as_text().expect("text body");
+            let body: serde_json::Value =
+                serde_json::from_str(&text.text).expect("refusal body is JSON");
+            assert_eq!(body["code"], "FALLOW_INVALID_THREADS", "{body}");
+            assert_eq!(body["context"], "analysis.threads", "{body}");
+        }
     }
 }

@@ -417,6 +417,31 @@ pub fn resolve_run_inline(
     resolve_with(inputs, None, |ctx, _| ctx.inline(config))
 }
 
+fn validate_threads(threads: Option<&Given<usize>>) -> Result<(), ResolveError> {
+    let Some(given) = threads else {
+        return Ok(());
+    };
+    if given.value == 0 {
+        return Err(ResolveError::input(
+            InputField::Threads,
+            InputProblem::Zero,
+            "the thread count must be at least 1".to_owned(),
+        ));
+    }
+    if given.value > crate::thread_pool::MAX_THREADS {
+        return Err(ResolveError::input(
+            InputField::Threads,
+            InputProblem::InvalidValue,
+            format!(
+                "the thread count must be at most {} (got {})",
+                crate::thread_pool::MAX_THREADS,
+                given.value
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The steps of [`resolve_run`], with `load` in place of the load step.
 fn resolve_with(
     inputs: &RunInputs,
@@ -440,17 +465,7 @@ fn resolve_with(
             ),
         ));
     }
-    if inputs
-        .threads
-        .as_ref()
-        .is_some_and(|given| given.value == 0)
-    {
-        return Err(ResolveError::input(
-            InputField::Threads,
-            InputProblem::Zero,
-            "the thread count must be at least 1".to_owned(),
-        ));
-    }
+    validate_threads(inputs.threads.as_ref())?;
     let root = resolve_root(inputs)?;
     let config_path = resolve_config_path(inputs)?;
     let ctx = Context {

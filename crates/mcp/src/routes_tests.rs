@@ -615,3 +615,135 @@ fn explicit_null_is_valid_only_for_optional_parameters() {
         ),
     ]);
 }
+
+#[test]
+fn published_schemas_advertise_runtime_parameter_bounds() {
+    let max_threads = fallow_engine::thread_pool::MAX_THREADS;
+    for grp in GROUPS.iter() {
+        let schema = grp.schema();
+        let props = schema["properties"].as_object().expect("properties");
+        if let Some(threads) = props.get("threads") {
+            assert_eq!(threads["minimum"], json!(1), "{} threads.minimum", grp.name);
+            assert_eq!(
+                threads["maximum"],
+                json!(max_threads),
+                "{} threads.maximum",
+                grp.name
+            );
+        }
+    }
+
+    let coverage = group("coverage").unwrap().schema();
+    assert_eq!(coverage["properties"]["period_days"]["minimum"], json!(1));
+    assert_eq!(coverage["properties"]["period_days"]["maximum"], json!(90));
+    assert_eq!(coverage["properties"]["limit"]["minimum"], json!(1));
+    assert_eq!(coverage["properties"]["limit"]["maximum"], json!(200));
+
+    let similar = group("similar_code").unwrap().schema();
+    assert_eq!(similar["properties"]["threshold"]["minimum"], json!(0.0));
+    assert_eq!(similar["properties"]["threshold"]["maximum"], json!(1.0));
+    assert_eq!(similar["properties"]["min_lines"]["minimum"], json!(1));
+    assert_eq!(similar["properties"]["top"]["minimum"], json!(1));
+
+    let mutation = group("mutation").unwrap().schema();
+    assert_eq!(mutation["properties"]["max_mutants"]["minimum"], json!(1));
+
+    let trace = group("trace").unwrap().schema();
+    assert_eq!(trace["properties"]["line"]["minimum"], json!(1));
+
+    let code_execute = group("code_execute").unwrap().schema();
+    assert!(
+        code_execute["properties"]["code"]["description"]
+            .as_str()
+            .is_some_and(|desc| desc.contains("20000 UTF-8 bytes")),
+        "code_execute.code must document the 20000 UTF-8 byte limit: {}",
+        code_execute["properties"]["code"]
+    );
+}
+
+#[test]
+fn guard_empty_files_and_code_execute_bounds_are_rejected_at_route_validation() {
+    assert_validation_cases(&[
+        (
+            "guard",
+            json!({ "files": [] }),
+            &["Parameter 'files' must contain at least 1 item, got 0."],
+            "files",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "" }),
+            &["Parameter 'code' must not be empty."],
+            "code",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "   \n\t  " }),
+            &["Parameter 'code' must not be empty."],
+            "code",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "a".repeat(20_001) }),
+            &["Parameter 'code' must be at most 20000 UTF-8 bytes"],
+            "code",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "return 1;", "timeout_ms": 0 }),
+            &["Parameter 'timeout_ms' must be an integer between 1 and 30000, got 0."],
+            "timeout_ms",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "return 1;", "timeout_ms": 30_001 }),
+            &["Parameter 'timeout_ms' must be an integer between 1 and 30000, got 30001."],
+            "timeout_ms",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "return 1;", "max_output_bytes": 512 }),
+            &["Parameter 'max_output_bytes' must be an integer between 1024 and 4000000, got 512."],
+            "max_output_bytes",
+        ),
+        (
+            "code_execute",
+            json!({ "code": "return 1;", "max_output_bytes": 4_000_001 }),
+            &[
+                "Parameter 'max_output_bytes' must be an integer between 1024 and 4000000, got 4000001.",
+            ],
+            "max_output_bytes",
+        ),
+    ]);
+}
+
+#[test]
+fn non_negative_domain_bound_values_reach_tool_handlers_for_typed_error_codes() {
+    for (tool, args) in [
+        ("analyze", json!({ "kind": "dead-code", "threads": 0 })),
+        ("analyze", json!({ "kind": "dead-code", "threads": 257 })),
+        (
+            "coverage",
+            json!({ "kind": "cloud-context", "repo": "acme/web", "period_days": 0 }),
+        ),
+        (
+            "coverage",
+            json!({ "kind": "cloud-deployment-changes", "repo": "acme/web", "limit": 0 }),
+        ),
+        ("mutation", json!({ "kind": "plan", "max_mutants": 0 })),
+        (
+            "trace",
+            json!({ "kind": "clone", "file": "a.ts", "line": 0 }),
+        ),
+    ] {
+        group(tool)
+            .unwrap()
+            .validate_detailed(args.as_object().unwrap())
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{tool} {args} should reach handler for typed error: {}",
+                    error.message
+                )
+            });
+    }
+}

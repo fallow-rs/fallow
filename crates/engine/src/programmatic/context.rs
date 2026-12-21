@@ -41,7 +41,7 @@ pub fn resolve_context(options: &AnalysisOptions) -> ProgrammaticResult<Analysis
     validate_analysis_option_shape(options)?;
     let root = resolve_analysis_root(options.root.as_deref())?;
     validate_analysis_config_path(options.config_path.as_deref())?;
-    let threads = options.threads.unwrap_or_else(default_threads);
+    let threads = resolve_programmatic_threads(options.threads);
     let pool = crate::thread_pool::worker_pool_builder(threads)
         .build()
         .map_err(|err| {
@@ -60,12 +60,26 @@ pub fn resolve_context(options: &AnalysisOptions) -> ProgrammaticResult<Analysis
 }
 
 fn validate_analysis_option_shape(options: &AnalysisOptions) -> ProgrammaticResult<()> {
-    if options.threads == Some(0) {
-        return Err(
-            ProgrammaticError::new("`threads` must be greater than 0", 2)
-                .with_code("FALLOW_INVALID_THREADS")
-                .with_context("analysis.threads"),
-        );
+    match options.threads {
+        Some(0) => {
+            return Err(
+                ProgrammaticError::new("`threads` must be greater than 0", 2)
+                    .with_code("FALLOW_INVALID_THREADS")
+                    .with_context("analysis.threads"),
+            );
+        }
+        Some(n) if n > crate::thread_pool::MAX_THREADS => {
+            return Err(ProgrammaticError::new(
+                format!(
+                    "`threads` must be at most {} (got {n})",
+                    crate::thread_pool::MAX_THREADS
+                ),
+                2,
+            )
+            .with_code("FALLOW_INVALID_THREADS")
+            .with_context("analysis.threads"));
+        }
+        _ => {}
     }
     if options.workspace.is_some() && options.changed_workspaces.is_some() {
         return Err(ProgrammaticError::new(
@@ -127,8 +141,15 @@ pub fn validate_analysis_config_path(config_path: Option<&Path>) -> Programmatic
     Ok(())
 }
 
-fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+fn resolve_programmatic_threads(requested: Option<usize>) -> usize {
+    resolve_programmatic_threads_with_host(requested, crate::resolved_run::available_threads())
+}
+
+fn resolve_programmatic_threads_with_host(
+    requested: Option<usize>,
+    host_parallelism: usize,
+) -> usize {
+    crate::thread_pool::resolve_worker_threads_with_host(requested, host_parallelism)
 }
 
 /// Resolve the call's diff from its two sources, which fail differently.
@@ -271,4 +292,51 @@ fn load_explicit_diff_file(path: &Path, root: &Path) -> ProgrammaticResult<DiffI
         .with_context("analysis.diffFile")
     })?;
     Ok(DiffIndex::from_unified_diff(&text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::thread_pool::MAX_THREADS;
+
+    #[test]
+    fn resolve_context_rejects_zero_threads_before_allocating_pool() {
+        let options = AnalysisOptions {
+            threads: Some(0),
+            ..AnalysisOptions::default()
+        };
+        let err = resolve_context(&options)
+            .err()
+            .expect("zero threads must be rejected");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_INVALID_THREADS"));
+        assert_eq!(err.context.as_deref(), Some("analysis.threads"));
+        assert_eq!(err.exit_code, 2);
+    }
+
+    #[test]
+    fn resolve_context_rejects_threads_above_ceiling_before_allocating_pool() {
+        let options = AnalysisOptions {
+            threads: Some(MAX_THREADS + 1),
+            ..AnalysisOptions::default()
+        };
+        let err = resolve_context(&options)
+            .err()
+            .expect("257 threads must be rejected");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_INVALID_THREADS"));
+        assert_eq!(err.context.as_deref(), Some("analysis.threads"));
+        assert_eq!(err.exit_code, 2);
+        assert!(err.message.contains("256"), "{}", err.message);
+        assert!(err.message.contains("257"), "{}", err.message);
+    }
+
+    #[test]
+    fn default_programmatic_threads_bounds_simulated_300_core_host() {
+        assert_eq!(
+            resolve_programmatic_threads_with_host(None, 300),
+            MAX_THREADS
+        );
+        assert_eq!(resolve_programmatic_threads_with_host(None, 0), 1);
+        assert_eq!(resolve_programmatic_threads_with_host(None, 8), 8);
+        assert_eq!(resolve_programmatic_threads_with_host(Some(4), 300), 4);
+    }
 }

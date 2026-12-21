@@ -217,6 +217,11 @@ impl Group {
             production["description"] =
                 json!("Overrides the server environment and project config for this call.");
         }
+        if self.name == "code_execute"
+            && let Some(code) = properties.get_mut("code")
+        {
+            code["description"] = json!("Non-empty JavaScript snippet, at most 20000 UTF-8 bytes.");
+        }
         result.insert("properties".into(), Value::Object(properties));
         if self.name == "inspect" {
             result.insert(
