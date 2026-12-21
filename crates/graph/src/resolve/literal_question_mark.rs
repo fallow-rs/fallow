@@ -2,18 +2,91 @@
 //! file or directory name (for example `./what?.ts`, `./what?.cjs`, `./dir?`).
 //!
 //! `oxc_resolver` splits every specifier at the first `?` and treats the suffix
-//! as a URL query. Checking for an existing relative target first resolves
-//! literal `?` filenames while preserving bundler resource queries such as
-//! `./what.ts?raw` when both files exist.
+//! as a URL query. Explicit literal targets and `?`-in-directory paths resolve
+//! before `oxc_resolver`, while ambiguous suffix forms such as `./foo?inline`
+//! let `oxc_resolver` resolve bundler queries first and only fall back to
+//! literal extension inference or directory entry points when `oxc_resolver`
+//! fails.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
 use super::fallbacks::normalize_path_lexically;
+use super::file_attempt::{
+    ResolveFileAttempt, resolve_file_with_tsconfig_fallback, skip_platform_self_resolution,
+};
+use super::specifier::is_style_file;
 use super::types::ResolveContext;
 use crate::read_trace::TracedPath;
+
+const MAX_QUERY_STRIPS: usize = 4;
+const MAX_DIRECTORY_DEPTH: u8 = 2;
+
+pub(super) enum LiteralOrOxcResolution {
+    Literal {
+        path: PathBuf,
+        used_tsconfig_fallback: bool,
+    },
+    Oxc {
+        resolution: oxc_resolver::Resolution,
+        used_tsconfig_fallback: bool,
+    },
+    Failed {
+        used_tsconfig_fallback: bool,
+    },
+}
+
+/// Resolve a file specifier through the literal-`?` pre-pass, `oxc_resolver`,
+/// and literal-`?` fallback pass in Oxc-compatible precedence order.
+pub(super) fn resolve_file_with_literal_question_mark(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    from_style: bool,
+) -> LiteralOrOxcResolution {
+    let style_context = from_style || is_style_file(from_file);
+    if let Some(path) =
+        try_literal_question_mark_before_oxc(ctx, from_file, specifier, style_context)
+    {
+        return LiteralOrOxcResolution::Literal {
+            path,
+            used_tsconfig_fallback: false,
+        };
+    }
+    match resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, from_style) {
+        ResolveFileAttempt::Resolved {
+            resolution,
+            used_tsconfig_fallback,
+        } => LiteralOrOxcResolution::Oxc {
+            resolution: skip_platform_self_resolution(
+                ctx,
+                from_file,
+                specifier,
+                resolution,
+                used_tsconfig_fallback,
+            ),
+            used_tsconfig_fallback,
+        },
+        ResolveFileAttempt::Failed {
+            used_tsconfig_fallback,
+        } => {
+            if let Some(path) =
+                try_literal_question_mark_after_oxc(ctx, from_file, specifier, style_context)
+            {
+                LiteralOrOxcResolution::Literal {
+                    path,
+                    used_tsconfig_fallback,
+                }
+            } else {
+                LiteralOrOxcResolution::Failed {
+                    used_tsconfig_fallback,
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn is_script_extension(extension: &str) -> bool {
     matches!(
@@ -22,31 +95,99 @@ pub(super) fn is_script_extension(extension: &str) -> bool {
     )
 }
 
-/// Resolve a relative specifier that contains a literal `?` in a file or
-/// directory name before `oxc_resolver` splits the specifier at `?` as a query.
-pub(super) fn try_literal_question_mark_relative_path(
+/// Resolve unambiguous literal `?` relative paths before `oxc_resolver` splits
+/// the specifier at `?`.
+///
+/// Paths with `?` in a directory segment (`./dir?x/file`), trailing `?`
+/// (`./what?`, `./dir?`), or an explicit file / extension-alias match
+/// (`./what?.ts`, `./x?.js` -> `x?.ts`) resolve here so they win over a sibling
+/// `what.ts`. Ambiguous forms like `./foo?inline` wait for `oxc_resolver` so
+/// bundler resource queries keep precedence when `foo.ts` exists.
+fn try_literal_question_mark_before_oxc(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
     style_context: bool,
 ) -> Option<PathBuf> {
+    try_literal_question_mark_in_phase(ctx, from_file, specifier, style_context, false)
+}
+
+/// Fall back to extension-inferred and directory literal `?` targets after
+/// `oxc_resolver` fails (for example `./bar?inline` -> `bar?inline.ts` or
+/// `./dir?name` -> `dir?name/package.json` when no bundler query target exists).
+fn try_literal_question_mark_after_oxc(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style_context: bool,
+) -> Option<PathBuf> {
+    try_literal_question_mark_in_phase(ctx, from_file, specifier, style_context, true)
+}
+
+fn try_literal_question_mark_in_phase(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style_context: bool,
+    fallback_after_oxc: bool,
+) -> Option<PathBuf> {
     if !specifier.contains('?') || (!specifier.starts_with("./") && !specifier.starts_with("../")) {
         return None;
     }
     let from_dir = from_file.parent()?;
-    if let Some(path) = try_literal_relative_target(ctx, from_dir, specifier, style_context) {
+    if let Some(path) = try_candidate_with_bounded_query_strips(
+        ctx,
+        from_dir,
+        specifier,
+        style_context,
+        fallback_after_oxc,
+    ) {
+        return Some(path);
+    }
+    if let Some((before_fragment, _)) = specifier.split_once('#')
+        && before_fragment.contains('?')
+    {
+        return try_candidate_with_bounded_query_strips(
+            ctx,
+            from_dir,
+            before_fragment,
+            style_context,
+            fallback_after_oxc,
+        );
+    }
+    None
+}
+
+fn try_candidate_with_bounded_query_strips(
+    ctx: &ResolveContext<'_>,
+    from_dir: &Path,
+    candidate: &str,
+    style_context: bool,
+    fallback_after_oxc: bool,
+) -> Option<PathBuf> {
+    if let Some(path) =
+        try_single_candidate(ctx, from_dir, candidate, style_context, fallback_after_oxc)
+    {
         return Some(path);
     }
     // Support a bundler query suffix on a filename that also contains a literal
-    // `?`, such as `./what?.ts?raw`. Stop once the prefix has no `?` left so
-    // ordinary resource queries fall through to `oxc_resolver`.
-    let mut prefix = specifier;
-    while let Some((before_query, _)) = prefix.rsplit_once('?') {
+    // `?`, such as `./what?.ts?raw`. Cap retries so specifiers with many `?`
+    // characters stay bounded.
+    let mut prefix = candidate;
+    for _ in 0..MAX_QUERY_STRIPS {
+        let Some((before_query, _)) = prefix.rsplit_once('?') else {
+            break;
+        };
         if !before_query.contains('?') {
             break;
         }
-        if let Some(path) = try_literal_relative_target(ctx, from_dir, before_query, style_context)
-        {
+        if let Some(path) = try_single_candidate(
+            ctx,
+            from_dir,
+            before_query,
+            style_context,
+            fallback_after_oxc,
+        ) {
             return Some(path);
         }
         prefix = before_query;
@@ -54,64 +195,117 @@ pub(super) fn try_literal_question_mark_relative_path(
     None
 }
 
-fn try_literal_relative_target(
+fn try_single_candidate(
     ctx: &ResolveContext<'_>,
     from_dir: &Path,
     specifier: &str,
     style_context: bool,
+    fallback_after_oxc: bool,
 ) -> Option<PathBuf> {
-    let raw_target = from_dir.join(specifier);
-    let normalized = normalize_path_lexically(&raw_target);
-    let fs_target = if specifier.contains("..") {
-        raw_target.as_path()
+    let allow_inferred = fallback_after_oxc || is_unambiguous_inferred_candidate(specifier);
+    if fallback_after_oxc {
+        // Explicit file/alias checks already ran before oxc_resolver.
+        resolve_literal_inferred_or_directory(ctx, from_dir, specifier, style_context, 0)
+    } else if allow_inferred {
+        resolve_literal_target(ctx, from_dir, specifier, style_context, 0)
     } else {
-        normalized.as_path()
-    };
-
-    if let Some(path) = resolve_literal_file_candidate(ctx, &normalized, fs_target, true) {
-        return Some(path);
+        resolve_literal_file_or_alias(ctx, from_dir, specifier)
     }
+}
 
-    if let Some(import_ext) = fs_target.extension().and_then(|ext| ext.to_str()) {
-        for ext in literal_extension_alias_candidates(import_ext) {
-            let norm_candidate = with_exact_extension(&normalized, ext);
-            let fs_candidate = with_exact_extension(fs_target, ext);
-            if let Some(path) =
-                resolve_literal_file_candidate(ctx, &norm_candidate, &fs_candidate, true)
-            {
-                return Some(path);
-            }
-        }
-    }
-
-    // Only probe the filesystem for inferred extensions or directory indexes
-    // when `?` ends the specifier (such as `./what?` or `./dir?`) or sits in a
-    // directory segment (`./dir?/leaf`). Ordinary query imports like
-    // `./what.ts?raw` still check the in-memory index at zero syscall cost.
-    let probe_fs = specifier.ends_with('?')
+fn is_unambiguous_inferred_candidate(specifier: &str) -> bool {
+    specifier.ends_with('?')
         || specifier
             .rsplit_once('?')
-            .is_some_and(|(_, after)| after.contains('/'));
+            .is_some_and(|(_, after)| after.contains('/'))
+}
 
+fn has_parent_dir_component(specifier: &str) -> bool {
+    Path::new(specifier)
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+}
+
+fn target_paths(from_dir: &Path, specifier: &str) -> (Option<PathBuf>, PathBuf) {
+    let raw_target = from_dir.join(specifier);
+    if has_parent_dir_component(specifier) {
+        // Never collapse `..` lexically when traversing upward, because a
+        // symlinked parent directory changes what `..` points to on disk.
+        (None, raw_target)
+    } else {
+        let normalized = normalize_path_lexically(&raw_target);
+        (Some(normalized.clone()), normalized)
+    }
+}
+
+fn resolve_literal_target(
+    ctx: &ResolveContext<'_>,
+    from_dir: &Path,
+    specifier: &str,
+    style_context: bool,
+    depth: u8,
+) -> Option<PathBuf> {
+    if let Some(path) = resolve_literal_file_or_alias(ctx, from_dir, specifier) {
+        return Some(path);
+    }
+    resolve_literal_inferred_or_directory(ctx, from_dir, specifier, style_context, depth)
+}
+
+fn resolve_literal_file_or_alias(
+    ctx: &ResolveContext<'_>,
+    from_dir: &Path,
+    specifier: &str,
+) -> Option<PathBuf> {
+    let (normalized, fs_target) = target_paths(from_dir, specifier);
+    // Apply Oxc's extension-alias order before falling back to an exact file
+    // match so `./x?.js` resolves to `x?.ts` when both files exist.
+    if let Some(import_ext) = fs_target.extension().and_then(|ext| ext.to_str()) {
+        let aliases = literal_extension_alias_candidates(import_ext);
+        if !aliases.is_empty() {
+            for ext in aliases {
+                let norm_candidate = normalized
+                    .as_deref()
+                    .map(|norm| with_exact_extension(norm, ext));
+                let fs_candidate = with_exact_extension(&fs_target, ext);
+                if let Some(path) =
+                    resolve_literal_file_candidate(ctx, norm_candidate.as_deref(), &fs_candidate)
+                {
+                    return Some(path);
+                }
+            }
+            return None;
+        }
+    }
+    resolve_literal_file_candidate(ctx, normalized.as_deref(), &fs_target)
+}
+
+fn resolve_literal_inferred_or_directory(
+    ctx: &ResolveContext<'_>,
+    from_dir: &Path,
+    specifier: &str,
+    style_context: bool,
+    depth: u8,
+) -> Option<PathBuf> {
+    let (normalized, fs_target) = target_paths(from_dir, specifier);
     if let Some(path) =
-        probe_literal_extensions(ctx, &normalized, fs_target, style_context, probe_fs)
+        probe_literal_extensions(ctx, normalized.as_deref(), &fs_target, style_context)
     {
         return Some(path);
     }
-
-    probe_literal_directory(ctx, &normalized, fs_target, style_context, probe_fs)
+    probe_literal_directory(ctx, normalized.as_deref(), &fs_target, style_context, depth)
 }
 
 fn resolve_literal_file_candidate(
     ctx: &ResolveContext<'_>,
-    normalized: &Path,
+    normalized: Option<&Path>,
     fs_path: &Path,
-    allow_fs_probe: bool,
 ) -> Option<PathBuf> {
-    if ctx.raw_path_to_id.contains_key(normalized) || ctx.path_to_id.contains_key(normalized) {
-        return Some(normalized.to_path_buf());
+    if let Some(norm) = normalized
+        && (ctx.raw_path_to_id.contains_key(norm) || ctx.path_to_id.contains_key(norm))
+    {
+        return Some(norm.to_path_buf());
     }
-    if allow_fs_probe && fs_path.traced_is_file() {
+    if fs_path.traced_is_file() {
         return Some(fs_path.to_path_buf());
     }
     None
@@ -130,18 +324,17 @@ fn literal_extension_alias_candidates(import_ext: &str) -> &'static [&'static st
 
 fn probe_literal_extensions(
     ctx: &ResolveContext<'_>,
-    normalized: &Path,
+    normalized: Option<&Path>,
     fs_target: &Path,
     style_context: bool,
-    probe_fs: bool,
 ) -> Option<PathBuf> {
     if !style_context {
         for ext in ctx.extensions.iter().filter(|ext| is_script_extension(ext)) {
+            let norm_candidate = normalized.map(|norm| with_appended_extension(norm, ext));
             if let Some(path) = resolve_literal_file_candidate(
                 ctx,
-                &with_appended_extension(normalized, ext),
+                norm_candidate.as_deref(),
                 &with_appended_extension(fs_target, ext),
-                probe_fs,
             ) {
                 return Some(path);
             }
@@ -152,11 +345,11 @@ fn probe_literal_extensions(
         .iter()
         .filter(|ext| style_context || !is_script_extension(ext))
     {
+        let norm_candidate = normalized.map(|norm| with_appended_extension(norm, ext));
         if let Some(path) = resolve_literal_file_candidate(
             ctx,
-            &with_appended_extension(normalized, ext),
+            norm_candidate.as_deref(),
             &with_appended_extension(fs_target, ext),
-            probe_fs,
         ) {
             return Some(path);
         }
@@ -166,42 +359,34 @@ fn probe_literal_extensions(
 
 fn probe_literal_directory(
     ctx: &ResolveContext<'_>,
-    normalized: &Path,
+    normalized: Option<&Path>,
     fs_target: &Path,
     style_context: bool,
-    probe_fs: bool,
+    depth: u8,
 ) -> Option<PathBuf> {
-    if let Some(path) = probe_literal_extensions(
-        ctx,
-        &normalized.join("index"),
-        &fs_target.join("index"),
-        style_context,
-        false,
-    ) {
-        return Some(path);
-    }
-    if !probe_fs || !fs_target.traced_is_dir() {
+    if !fs_target.traced_is_dir() {
         return None;
     }
-    if let Some(package_json) = read_package_json(&fs_target.join("package.json")) {
+    // Check `package.json` main fields before falling back to `index.*`,
+    // matching `oxc_resolver`'s directory resolution order.
+    if depth < MAX_DIRECTORY_DEPTH
+        && let Some(package_json) = read_package_json(&fs_target.join("package.json"))
+    {
         for field in ["module", "main"] {
-            if let Some(entry) = package_json.get(field).and_then(Value::as_str) {
-                let entry_raw = fs_target.join(entry);
-                let entry_norm = normalize_path_lexically(&entry_raw);
-                if let Some(path) =
-                    resolve_literal_file_candidate(ctx, &entry_norm, &entry_raw, true)
-                {
-                    return Some(path);
-                }
+            if let Some(entry) = package_json.get(field).and_then(Value::as_str)
+                && let Some(path) =
+                    resolve_literal_target(ctx, fs_target, entry, style_context, depth + 1)
+            {
+                return Some(path);
             }
         }
     }
+    let norm_index = normalized.map(|norm| norm.join("index"));
     probe_literal_extensions(
         ctx,
-        &normalized.join("index"),
+        norm_index.as_deref(),
         &fs_target.join("index"),
         style_context,
-        true,
     )
 }
 
@@ -471,5 +656,220 @@ mod tests {
         let warm = crate::cache::restore_resolved_project(root, &modules, &discovered, &cached)
             .expect("warm restore should succeed without probe mismatch");
         assert_literal_question_mark_targets(&warm);
+    }
+
+    #[test]
+    fn extension_alias_takes_precedence_over_exact_js_family_files() {
+        let temp = tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let root = root.as_path();
+        fs::create_dir_all(root.join("src")).unwrap();
+
+        let index = root.join("src/index.ts");
+        let x_ts = root.join("src/x?.ts");
+        let x_js = root.join("src/x?.js");
+        let y_tsx = root.join("src/y?.tsx");
+        let y_jsx = root.join("src/y?.jsx");
+        let z_cts = root.join("src/z?.cts");
+        let z_cjs = root.join("src/z?.cjs");
+        let w_mts = root.join("src/w?.mts");
+        let w_mjs = root.join("src/w?.mjs");
+
+        for file in [
+            &index, &x_ts, &x_js, &y_tsx, &y_jsx, &z_cts, &z_cjs, &w_mts, &w_mjs,
+        ] {
+            fs::write(file, "export {};\n").unwrap();
+        }
+
+        let files = [
+            (index.as_path(), FileId(0)),
+            (x_ts.as_path(), FileId(1)),
+            (x_js.as_path(), FileId(2)),
+            (y_tsx.as_path(), FileId(3)),
+            (y_jsx.as_path(), FileId(4)),
+            (z_cts.as_path(), FileId(5)),
+            (z_cjs.as_path(), FileId(6)),
+            (w_mts.as_path(), FileId(7)),
+            (w_mjs.as_path(), FileId(8)),
+        ];
+
+        with_indexed_ctx(root, &files, |ctx| {
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./x?.js", false),
+                ResolveResult::InternalModule(FileId(1))
+            ));
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./y?.jsx", false),
+                ResolveResult::InternalModule(FileId(3))
+            ));
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./z?.cjs", false),
+                ResolveResult::InternalModule(FileId(5))
+            ));
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./w?.mjs", false),
+                ResolveResult::InternalModule(FileId(7))
+            ));
+        });
+    }
+
+    #[test]
+    fn directory_package_json_main_takes_precedence_over_index() {
+        let temp = tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let root = root.as_path();
+        fs::create_dir_all(root.join("src/dir?name")).unwrap();
+
+        let index = root.join("src/index.ts");
+        let dir_entry = root.join("src/dir?name/entry.ts");
+        let dir_index = root.join("src/dir?name/index.ts");
+        fs::write(&index, "export {};\n").unwrap();
+        fs::write(&dir_entry, "export const entry = 1;\n").unwrap();
+        fs::write(&dir_index, "export const fallback = 2;\n").unwrap();
+        fs::write(
+            root.join("src/dir?name/package.json"),
+            r#"{"main":"./entry"}"#,
+        )
+        .unwrap();
+
+        let files = [
+            (index.as_path(), FileId(0)),
+            (dir_entry.as_path(), FileId(1)),
+            (dir_index.as_path(), FileId(2)),
+        ];
+
+        with_indexed_ctx(root, &files, |ctx| {
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./dir?name", false),
+                ResolveResult::InternalModule(FileId(1))
+            ));
+        });
+    }
+
+    #[test]
+    fn bundler_query_takes_precedence_over_inferred_literal_extension() {
+        let temp = tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let root = root.as_path();
+        fs::create_dir_all(root.join("src")).unwrap();
+
+        let index = root.join("src/index.ts");
+        let foo_ts = root.join("src/foo.ts");
+        let foo_inline_ts = root.join("src/foo?inline.ts");
+        let bar_inline_ts = root.join("src/bar?inline.ts");
+        let what_ts = root.join("src/what.ts");
+        let what_q_ts = root.join("src/what?.ts");
+
+        for file in [
+            &index,
+            &foo_ts,
+            &foo_inline_ts,
+            &bar_inline_ts,
+            &what_ts,
+            &what_q_ts,
+        ] {
+            fs::write(file, "export {};\n").unwrap();
+        }
+
+        let files = [
+            (index.as_path(), FileId(0)),
+            (foo_ts.as_path(), FileId(1)),
+            (foo_inline_ts.as_path(), FileId(2)),
+            (bar_inline_ts.as_path(), FileId(3)),
+            (what_ts.as_path(), FileId(4)),
+            (what_q_ts.as_path(), FileId(5)),
+        ];
+
+        with_indexed_ctx(root, &files, |ctx| {
+            // Both foo.ts and foo?inline.ts exist: bundler query ?inline wins.
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./foo?inline", false),
+                ResolveResult::InternalModule(FileId(1))
+            ));
+            // Only bar?inline.ts exists: falls back to literal inferred extension.
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./bar?inline", false),
+                ResolveResult::InternalModule(FileId(3))
+            ));
+            // Explicit literal extension still wins over sibling what.ts.
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./what?.ts", false),
+                ResolveResult::InternalModule(FileId(5))
+            ));
+        });
+    }
+
+    #[test]
+    fn fragment_stripping_and_many_question_marks() {
+        let temp = tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let root = root.as_path();
+        fs::create_dir_all(root.join("src")).unwrap();
+
+        let index = root.join("src/index.ts");
+        let what_ts = root.join("src/what.ts");
+        let what_q_ts = root.join("src/what?.ts");
+
+        for file in [&index, &what_ts, &what_q_ts] {
+            fs::write(file, "export {};\n").unwrap();
+        }
+
+        let files = [
+            (index.as_path(), FileId(0)),
+            (what_ts.as_path(), FileId(1)),
+            (what_q_ts.as_path(), FileId(2)),
+        ];
+
+        with_indexed_ctx(root, &files, |ctx| {
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./what?.ts#frag", false),
+                ResolveResult::InternalModule(FileId(2))
+            ));
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./what.ts?raw#frag", false),
+                ResolveResult::InternalModule(FileId(1))
+            ));
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, "./what?.ts?raw#frag", false),
+                ResolveResult::InternalModule(FileId(2))
+            ));
+            let many_q = format!("./missing{}", "?".repeat(256));
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &index, &many_q, false),
+                ResolveResult::Unresolvable(ref s) if s == &many_q
+            ));
+        });
+    }
+
+    #[test]
+    fn parent_traversal_across_symlink_resolves_real_target_not_lexical_sibling() {
+        let temp = tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let root = root.as_path();
+        fs::create_dir_all(root.join("real/sub")).unwrap();
+
+        let real_importer = root.join("real/sub/importer.ts");
+        let real_target = root.join("real/what?.ts");
+        let lexical_sibling = root.join("what?.ts");
+        fs::write(&real_importer, "export {};\n").unwrap();
+        fs::write(&real_target, "export const real = 1;\n").unwrap();
+        fs::write(&lexical_sibling, "export const wrong = 2;\n").unwrap();
+
+        let symlink_dir = root.join("link");
+        std::os::unix::fs::symlink(root.join("real/sub"), &symlink_dir).unwrap();
+        let symlinked_importer = symlink_dir.join("importer.ts");
+
+        let files = [
+            (real_importer.as_path(), FileId(0)),
+            (real_target.as_path(), FileId(1)),
+            (lexical_sibling.as_path(), FileId(2)),
+        ];
+
+        with_indexed_ctx(root, &files, |ctx| {
+            assert!(matches!(
+                specifier::resolve_specifier(ctx, &symlinked_importer, "../what?.ts", false),
+                ResolveResult::InternalModule(FileId(1))
+            ));
+        });
     }
 }

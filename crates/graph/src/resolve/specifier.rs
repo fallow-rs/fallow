@@ -25,12 +25,12 @@ use super::fallbacks::{
 };
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_resolver_and_tsconfig_fallback,
-    resolve_file_with_tsconfig_fallback, skip_platform_self_resolution,
+    resolve_file_with_tsconfig_fallback,
 };
 use super::inline_loaders::InlineLoaderRequest;
 use super::literal_question_mark::{
-    is_script_extension, try_literal_question_mark_relative_path, with_appended_extension,
-    with_exact_extension,
+    LiteralOrOxcResolution, is_script_extension, resolve_file_with_literal_question_mark,
+    with_appended_extension, with_exact_extension,
 };
 use super::package_credit::{
     package_usage_name_for_external_bare_specifier, package_usage_name_for_import,
@@ -1198,23 +1198,19 @@ fn resolve_file_or_failed(
     from_style: bool,
     flags: FailureFlags,
 ) -> ResolveResult {
-    if let Some(resolved_path) = try_literal_question_mark_relative_path(
-        ctx,
-        from_file,
-        specifier,
-        from_style || is_style_file(from_file),
-    ) {
-        return resolve_resolved_specifier(
+    match resolve_file_with_literal_question_mark(ctx, from_file, specifier, from_style) {
+        LiteralOrOxcResolution::Literal {
+            path,
+            used_tsconfig_fallback,
+        } => resolve_resolved_specifier(
             ctx,
             from_file,
             specifier,
             from_style,
-            &resolved_path,
-            flags,
-        );
-    }
-    match resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, from_style) {
-        ResolveFileAttempt::Resolved {
+            &path,
+            flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
+        ),
+        LiteralOrOxcResolution::Oxc {
             resolution,
             used_tsconfig_fallback,
         } => resolve_resolved_specifier(
@@ -1222,17 +1218,10 @@ fn resolve_file_or_failed(
             from_file,
             specifier,
             from_style,
-            skip_platform_self_resolution(
-                ctx,
-                from_file,
-                specifier,
-                resolution,
-                used_tsconfig_fallback,
-            )
-            .path(),
+            resolution.path(),
             flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
-        ResolveFileAttempt::Failed {
+        LiteralOrOxcResolution::Failed {
             used_tsconfig_fallback,
         } => resolve_failed_specifier(
             ctx,
