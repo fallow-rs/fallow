@@ -48,7 +48,16 @@
 //! in the instrumenter's `inferred_names`, so a name never reaches a nested
 //! function.
 //!
-//! Counter scope is per-file. Reference implementation:
+//! Counter scope is per-file, and per script in a component file.
+//!
+//! # Component files
+//!
+//! In a Vue, Svelte or Astro file the walk covers each inline `<script>` block,
+//! or the Astro frontmatter. Functions in the template and in an Astro
+//! `<script>` are not in the inventory. `@fallow-cli/beacon/coverage-plugin`
+//! reports the same functions with the same names and lines.
+//!
+//! Reference implementation:
 //! `oxc-coverage-instrument` `src/transform/names.rs` (`resolve_function_name`,
 //! `infer_name_for_value` and `callback_argument_name`).
 
@@ -57,12 +66,13 @@ use std::path::Path;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_parser::Parser;
+use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::ScopeFlags;
 use oxc_span::{SourceType, Span};
 use rustc_hash::FxHashMap;
 
 use crate::js_text::JsText;
+use crate::sfc::{SfcScript, SfcScriptFlags};
 
 /// A single static-inventory entry for one function.
 ///
@@ -661,9 +671,8 @@ pub struct InventoryComplexity {
 
 /// Parse `source` at `path` and return every function as an [`InventoryEntry`].
 ///
-/// Only plain JS/TS/JSX/TSX sources are supported. Callers should skip SFC,
-/// Astro, MDX, CSS, HTML, and other non-JS inputs; those use different
-/// instrumentation paths and are out of scope for the first inventory release.
+/// Supports JS/TS/JSX/TSX sources and the scripts of Vue, Svelte and Astro
+/// components. Callers should skip MDX, CSS, HTML and other inputs.
 ///
 /// Errors are swallowed: the returned vector covers whatever could be parsed.
 /// This mirrors how the rest of the extract pipeline handles partial parse
@@ -689,8 +698,11 @@ pub fn walk_source_with_complexity(
     path: &Path,
     source: &str,
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
-    let source_type = SourceType::from_path(path).unwrap_or_default();
     let line_offsets = fallow_types::extract::compute_line_offsets(source);
+    if let Some(scripts) = component_scripts(path, source) {
+        return walk_component_scripts(source, &scripts, &line_offsets);
+    }
+    let source_type = SourceType::from_path(path).unwrap_or_default();
 
     let primary = walk_one_parse(source, source_type, &line_offsets);
     if primary.0.is_empty() && !source_type.is_jsx() {
@@ -708,6 +720,62 @@ pub fn walk_source_with_complexity(
     primary
 }
 
+/// The inline scripts of a Vue, Svelte or Astro component, or `None` for a file
+/// of another type.
+fn component_scripts(path: &Path, source: &str) -> Option<Vec<SfcScript>> {
+    if crate::astro::is_astro_file(path) {
+        return Some(
+            crate::astro::extract_astro_frontmatter(source)
+                .into_iter()
+                .collect(),
+        );
+    }
+    crate::sfc::is_sfc_file(path).then(|| {
+        let mut scripts = crate::sfc::extract_sfc_scripts(source);
+        scripts.retain(|script| script.src.is_none());
+        scripts
+    })
+}
+
+/// Walk each script of a component on its own. The parser gets the script with
+/// spaces in place of the text before it, so each span is an offset in the
+/// component file.
+fn walk_component_scripts(
+    source: &str,
+    scripts: &[SfcScript],
+    line_offsets: &[u32],
+) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
+    let mut entries = Vec::new();
+    let mut complexity = FxHashMap::default();
+    // Svelte reads every script as TypeScript when one of them has `lang="ts"`.
+    let is_typescript = scripts
+        .iter()
+        .any(|script| script.flags.contains(SfcScriptFlags::IS_TYPESCRIPT));
+    for script in scripts {
+        let mut source_type = crate::sfc::source_type_for_script(script);
+        if is_typescript && !source_type.is_jsx() {
+            source_type = SourceType::ts();
+        }
+        let mut padded = " ".repeat(script.byte_offset);
+        padded.push_str(&script.body);
+        let walked = crate::parse_bounded(&padded, || {
+            // Only Astro frontmatter can hold a top-level `return`. The option
+            // changes nothing for a script that has none.
+            walk_one_parse_unbounded(
+                &padded,
+                source,
+                source_type,
+                crate::parse_options::astro_frontmatter_parse_options(),
+                line_offsets,
+            )
+        });
+        let (script_entries, script_complexity) = walked.unwrap_or_default();
+        entries.extend(script_entries);
+        complexity.extend(script_complexity);
+    }
+    (entries, complexity)
+}
+
 /// Run both the inventory and complexity visitors over a single parse of
 /// `source` under `source_type`, pairing them by `source_hash`.
 fn walk_one_parse(
@@ -716,18 +784,31 @@ fn walk_one_parse(
     line_offsets: &[u32],
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
     crate::parse_bounded(source, || {
-        walk_one_parse_unbounded(source, source_type, line_offsets)
+        walk_one_parse_unbounded(
+            source,
+            source,
+            source_type,
+            ParseOptions::default(),
+            line_offsets,
+        )
     })
     .unwrap_or_default()
 }
 
+/// Parse `program_source` and walk it against `source`. Both texts have the
+/// same offsets: they differ only for a component script, where
+/// `program_source` holds spaces outside the script.
 fn walk_one_parse_unbounded(
+    program_source: &str,
     source: &str,
     source_type: SourceType,
+    options: ParseOptions,
     line_offsets: &[u32],
 ) -> (Vec<InventoryEntry>, FxHashMap<String, InventoryComplexity>) {
     let allocator = Allocator::default();
-    let parser_return = Parser::new(&allocator, source, source_type).parse();
+    let parser_return = Parser::new(&allocator, program_source, source_type)
+        .with_options(options)
+        .parse();
 
     let mut visitor = InventoryVisitor::new(source, line_offsets);
     visitor.visit_program(&parser_return.program);
@@ -1521,5 +1602,124 @@ mod tests {
             original[0].source_hash, edited[0].source_hash,
             "an edited body must change the source_hash"
         );
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod component_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// `name:line` per function of a component fixture. The coverage plugin of
+    /// `@fallow-cli/beacon` tests the same component sources, compiled for a
+    /// server build, against the same names and lines.
+    fn component_functions(file: &str) -> Vec<String> {
+        let path =
+            PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the variable"))
+                .join("../../tests/fixtures/inventory-components")
+                .join(file);
+        let source = std::fs::read_to_string(&path).expect("fixture is readable");
+        let mut entries = walk_source(&path, &source);
+        entries.sort_by_key(|entry| (entry.line, entry.start_column));
+        entries
+            .into_iter()
+            .map(|entry| format!("{}:{}", entry.name, entry.line))
+            .collect()
+    }
+
+    #[test]
+    fn astro_inventory_holds_the_frontmatter_functions() {
+        // The frontmatter has a top-level `return`. The template and the
+        // client `<script>` have functions that are not in the inventory.
+        assert_eq!(
+            component_functions("component.astro"),
+            [
+                "alpha:5",
+                "beta:8",
+                "getStaticPaths:11",
+                "map:12",
+                "filter:15",
+                "map:16",
+                "open:24",
+                "(anonymous_7):26",
+                "never:27",
+                "inPage:28",
+                "(anonymous_10):29",
+            ]
+        );
+    }
+
+    #[test]
+    fn svelte_inventory_holds_the_functions_of_both_scripts() {
+        // `$effect` does not run in a server build, so only a browser build
+        // reports it.
+        assert_eq!(
+            component_functions("component.svelte"),
+            [
+                "shared:3",
+                "alpha:7",
+                "beta:10",
+                "by:20",
+                "map:21",
+                "bump:25",
+                "get twice:26",
+                "$effect:29",
+                "onMount:30",
+                "click:31",
+                "(anonymous_7):32",
+                "(anonymous_8):33",
+            ]
+        );
+    }
+
+    #[test]
+    fn vue_inventory_holds_the_functions_of_both_scripts() {
+        // The Vue compiler rewrites the `withDefaults` macro, so no build
+        // reports `make`.
+        assert_eq!(
+            component_functions("component.vue"),
+            [
+                "shared:6",
+                "make:15",
+                "computed:18",
+                "alpha:20",
+                "beta:23",
+                "onMounted:26",
+                "click:27",
+                "label:28",
+                "never:29",
+                "(anonymous_8):31",
+            ]
+        );
+    }
+
+    #[test]
+    fn component_function_spans_and_hashes_use_the_component_source() {
+        let source = "<p>\u{e9}\u{1F600}</p><script>const f = () => 1;</script>\n";
+        let (entries, complexity) = walk_source_with_complexity(Path::new("A.vue"), source);
+        let [entry] = entries.as_slice() else {
+            panic!("expected one function, got {entries:?}");
+        };
+        let start = source.find("() =>").expect("arrow present");
+        let column = source[..start].encode_utf16().count() as u32 + 1;
+        assert_eq!((entry.line, entry.start_column), (1, column));
+        let hash = entry.source_hash.as_deref().expect("hash present");
+        assert_eq!(hash, fallow_cov_protocol::source_hash_for(b"() => 1"));
+        assert!(complexity.contains_key(hash));
+    }
+
+    #[test]
+    fn one_typescript_script_makes_every_script_typescript() {
+        let source = "<script module lang=\"ts\"></script>\n\
+                      <script>const f = <T>(x: T): T => x;</script>";
+        let entries = walk_source(Path::new("A.svelte"), source);
+        assert_eq!(entries.len(), 1);
+        assert_eq!((entries[0].name.as_str(), entries[0].line), ("f", 2));
+    }
+
+    #[test]
+    fn a_script_with_a_src_attribute_has_no_functions() {
+        let source = "<script src=\"./a.js\">const f = () => 1;</script>";
+        assert!(walk_source(Path::new("A.vue"), source).is_empty());
     }
 }

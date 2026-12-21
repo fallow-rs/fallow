@@ -17,7 +17,9 @@ use std::path::Path;
 
 use crate::module_graph::RetainedModuleGraph;
 use fallow_types::discover::FileId;
-use fallow_types::extract::{FunctionComplexity, ModuleInfo, is_synthetic_module_unit};
+use fallow_types::extract::{
+    FunctionComplexity, ModuleInfo, is_synthetic_module_unit, is_synthetic_template_unit,
+};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -44,7 +46,7 @@ struct ModuleCallers {
     /// when two inventory entries with different ids share the key.
     local_key_by_source: FxHashMap<(u32, String), Option<String>>,
     /// Count for every function of a file that the inventory walker cannot
-    /// parse (for example a Vue file). The cloud has no inventory function
+    /// parse (for example an MDX file). The cloud has no inventory function
     /// for such a file, so its rows get no count from the cloud.
     file_level: Option<u32>,
 }
@@ -117,10 +119,10 @@ fn importer_files(input: &RuntimeInventoryInput<'_>) -> ImporterFiles {
         };
         let relative = posix(path.strip_prefix(input.root).unwrap_or(path));
         let in_inventory = inventory_walks_extension(path)
-            && module
-                .complexity
-                .iter()
-                .any(|function| !is_synthetic_module_unit(&function.name));
+            && module.complexity.iter().any(|function| {
+                !is_synthetic_module_unit(&function.name)
+                    && !is_synthetic_template_unit(&function.name)
+            });
         if in_inventory && !is_cloud_test_path(&relative) {
             production.insert(relative.clone());
         }
