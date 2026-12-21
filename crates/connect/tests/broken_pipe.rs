@@ -55,6 +55,18 @@ fn run_case(case: &str) -> ExitCode {
             ],
             test_host(OutputFormat::Human),
         ),
+        "telemetry_claim_prompt" => fallow_connect::main_from_args(
+            vec![OsString::from("telemetry"), OsString::from("claim-prompt")],
+            test_host(OutputFormat::Human),
+        ),
+        "telemetry_enable_admin_disabled_human" => fallow_connect::main_from_args(
+            vec![OsString::from("telemetry"), OsString::from("enable")],
+            test_host(OutputFormat::Human),
+        ),
+        "telemetry_enable_admin_disabled_json" => fallow_connect::main_from_args(
+            vec![OsString::from("telemetry"), OsString::from("enable")],
+            test_host(OutputFormat::Json),
+        ),
         "feedback_human" => fallow_connect::main_from_args(
             vec![
                 OsString::from("feedback"),
@@ -101,6 +113,10 @@ fn spawn_with_closed_pipe(case: &str, close_stderr: bool) -> i32 {
         .env("FALLOW_LICENSE_PATH", home.path().join("missing.jwt"))
         .env_remove("FALLOW_LICENSE")
         .env("FALLOW_CREDENTIALS_NO_KEYCHAIN", "1");
+
+    if case.contains("admin_disabled") {
+        cmd.env("DO_NOT_TRACK", "1");
+    }
 
     if close_stderr {
         let (reader, writer) = std::io::pipe().expect("pipe");
@@ -155,6 +171,8 @@ fn broken_pipe_child_entry() {
     let code = run_case(&case);
     let numeric = if code == ExitCode::SUCCESS {
         0
+    } else if code == ExitCode::from(2) {
+        2
     } else if code == ExitCode::from(3) {
         3
     } else {
@@ -174,6 +192,23 @@ fn telemetry_inspect_does_not_panic_on_broken_stdout_pipe() {
     assert_eq!(
         spawn_with_closed_pipe("telemetry_inspect_example", false),
         0
+    );
+}
+
+#[test]
+fn telemetry_claim_prompt_does_not_panic_on_broken_stdout_pipe() {
+    assert_eq!(spawn_with_closed_pipe("telemetry_claim_prompt", false), 0);
+}
+
+#[test]
+fn error_emit_does_not_panic_on_broken_stderr_or_json_stdout_pipe() {
+    assert_eq!(
+        spawn_with_closed_pipe("telemetry_enable_admin_disabled_human", true),
+        2
+    );
+    assert_eq!(
+        spawn_with_closed_pipe("telemetry_enable_admin_disabled_json", false),
+        2
     );
 }
 

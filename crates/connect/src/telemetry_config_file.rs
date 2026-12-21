@@ -60,6 +60,38 @@ impl fmt::Display for ConfigReadError {
     }
 }
 
+struct UniqueKeyObject(serde_json::Map<String, serde_json::Value>);
+
+impl<'de> Deserialize<'de> for UniqueKeyObject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = UniqueKeyObject;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object with unique keys")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut entries = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry::<String, serde_json::Value>()? {
+                    if entries.contains_key(&key) {
+                        return Err(serde::de::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                    entries.insert(key, value);
+                }
+                Ok(UniqueKeyObject(entries))
+            }
+        }
+
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
 pub(super) fn read_config_from(path: &Path) -> Result<TelemetryConfig, ConfigReadError> {
     let raw = std::fs::read_to_string(path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
@@ -68,9 +100,9 @@ pub(super) fn read_config_from(path: &Path) -> Result<TelemetryConfig, ConfigRea
             ConfigReadError::Io(err.to_string())
         }
     })?;
-    let value: serde_json::Value =
+    let UniqueKeyObject(entries) =
         serde_json::from_str(&raw).map_err(|err| ConfigReadError::InvalidJson(err.to_string()))?;
-    if let Some(found) = value
+    if let Some(found) = entries
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
         && found > u64::from(CONFIG_SCHEMA_VERSION)
@@ -80,7 +112,8 @@ pub(super) fn read_config_from(path: &Path) -> Result<TelemetryConfig, ConfigRea
             supported: CONFIG_SCHEMA_VERSION,
         });
     }
-    serde_json::from_value(value).map_err(|err| ConfigReadError::InvalidJson(err.to_string()))
+    serde_json::from_value(serde_json::Value::Object(entries))
+        .map_err(|err| ConfigReadError::InvalidJson(err.to_string()))
 }
 
 pub(super) fn load_or_default_for_write(path: &Path) -> Result<TelemetryConfig, ConfigReadError> {
@@ -392,5 +425,20 @@ mod tests {
             std::fs::read_to_string(&path).expect("read newer"),
             newer_raw
         );
+    }
+
+    #[test]
+    fn read_config_from_rejects_duplicate_json_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("duplicate.json");
+        std::fs::write(
+            &path,
+            r#"{"schema_version":2,"enabled":false,"enabled":true,"prompt_shown":false}"#,
+        )
+        .expect("write duplicate");
+        assert!(matches!(
+            read_config_from(&path),
+            Err(ConfigReadError::InvalidJson(msg)) if msg.contains("duplicate field `enabled`")
+        ));
     }
 }

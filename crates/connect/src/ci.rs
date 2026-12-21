@@ -31,7 +31,7 @@ mod review_post;
 use check_run::{PostCheckRunInput, post_check_run};
 use markers::{extract_fallow_fingerprint, parse_resolution_marker};
 use pr_comment_post::{PostPrCommentInput, post_pr_comment};
-use provider_state::{ProviderStateError, github_graphql_url, load_provider_state};
+use provider_state::{ProviderStateError, github_graphql_url, github_token, load_provider_state};
 use review_post::{PostReviewInput, post_review};
 
 pub enum CiCommand {
@@ -1645,12 +1645,6 @@ fn require_target<'a>(label: &str, target: Option<&'a str>) -> Result<&'a str, S
     target
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| format!("{label} id is required"))
-}
-
-fn github_token() -> Result<String, String> {
-    std::env::var("GH_TOKEN")
-        .or_else(|_| std::env::var("GITHUB_TOKEN"))
-        .map_err(|_| "GitHub reconciliation requires GH_TOKEN or GITHUB_TOKEN".to_owned())
 }
 
 fn process_env(name: &str) -> Option<String> {

@@ -5,6 +5,13 @@ use fallow_output::ReviewId;
 
 use super::*;
 
+pub(super) fn github_token() -> Result<String, String> {
+    ["GH_TOKEN", "GITHUB_TOKEN"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
+        .ok_or_else(|| "GitHub reconciliation requires GH_TOKEN or GITHUB_TOKEN".to_owned())
+}
+
 /// The runner can name a separate GraphQL endpoint. An explicit REST override
 /// for a different server must keep the requests on that server.
 pub(super) fn github_graphql_url(api: &str) -> String {

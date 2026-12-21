@@ -26,7 +26,7 @@ mod field_purposes;
 mod mcp_record;
 #[path = "telemetry_spool_drain.rs"]
 mod spool_drain;
-use config_file::{TelemetryConfig, load_or_default_for_write, read_config_from, write_config_to};
+use config_file::{ConfigReadError, TelemetryConfig, read_config_from, write_config_to};
 use field_purposes::{field_purposes, transport_headers};
 pub use mcp_record::{McpCall, McpCommand};
 use spool_drain::{drain_spool_file, post_telemetry_payload};
@@ -454,7 +454,7 @@ pub fn maybe_print_opt_in_note(output: OutputFormat, quiet: bool) -> bool {
     let Some(path) = config_path() else {
         return false;
     };
-    let Ok(mut config) = load_or_default_for_write(&path) else {
+    let Ok(mut config) = config_file::load_or_default_for_write(&path) else {
         return false;
     };
     if config.enabled || config.prompt_shown {
@@ -593,7 +593,7 @@ fn set_enabled_at(
     output: OutputFormat,
     json_style: JsonStyle,
 ) -> ExitCode {
-    let mut config = match load_or_default_for_write(path) {
+    let mut config = match config_file::load_or_default_for_write(path) {
         Ok(config) => config,
         Err(err) => {
             return crate::error::emit_input_error_with_style(
@@ -953,7 +953,7 @@ fn resolve_install_id_with(mode: EffectiveMode, config_path: Option<&Path>) -> O
     // file carries ONLY the token. Writing `enabled: true` here would escalate
     // a per-invocation `FALLOW_TELEMETRY=on` into a persistent user-config
     // opt-in that outlives the env var.
-    let Ok(mut config) = load_or_default_for_write(path) else {
+    let Ok(mut config) = config_file::load_or_default_for_write(path) else {
         return Some(new_install_id());
     };
     if let Some(existing) = config.install_id.as_deref() {

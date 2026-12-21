@@ -360,7 +360,9 @@ fn parse_origin(url: &str) -> Option<Origin<'_>> {
     let (host, port) = authority.split_at(host_end);
     let valid_port = port.is_empty()
         || port.strip_prefix(':').is_some_and(|digits| {
-            (1..=5).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+            !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && digits.parse::<u16>().is_ok()
         });
     if host.is_empty() || !valid_port {
         return None;
@@ -437,10 +439,10 @@ fn validate_verification_uri<'a>(
 ) -> Result<&'a str, String> {
     if verification_uri
         .chars()
-        .any(|c| c.is_whitespace() || c.is_control())
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
     {
         return Err(
-            "Fallow Cloud returned an invalid verification URL containing whitespace or control characters"
+            "Fallow Cloud returned an invalid verification URL containing whitespace, control characters, or backslashes"
                 .to_owned(),
         );
     }
@@ -1247,7 +1249,9 @@ mod tests {
             "https://evil.example/device",
             "https://fallow.cloud/device\u{1b}[2J",
             "https://fallow.cloud/device extra",
+            "https://fallow.cloud/device\\evil",
             "https://evil.example\\@fallow.cloud/device",
+            "https://fallow.cloud:99999/device",
             "",
         ] {
             assert!(
@@ -1255,6 +1259,10 @@ mod tests {
                 "expected rejection for {bad:?}"
             );
         }
+        assert!(
+            validate_verification_uri("http://localhost:3000", "http://localhost:99999/device")
+                .is_err()
+        );
     }
 
     #[test]

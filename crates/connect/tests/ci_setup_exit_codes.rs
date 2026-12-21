@@ -78,6 +78,22 @@ fn run_case(case: &str, dir: &Path) -> ExitCode {
             "--body".into(),
             dir.join("body.md").into_os_string(),
         ],
+        "github_pr_comment_unreachable" => vec![
+            "ci".into(),
+            "post-pr-comment".into(),
+            "--provider".into(),
+            "github".into(),
+            "--pr".into(),
+            "1".into(),
+            "--repo".into(),
+            "acme/web".into(),
+            "--marker-id".into(),
+            "fallow".into(),
+            "--api-url".into(),
+            "http://127.0.0.1:1".into(),
+            "--body".into(),
+            dir.join("body.md").into_os_string(),
+        ],
         "gitlab_mr_comment" => vec![
             "ci".into(),
             "post-pr-comment".into(),
@@ -214,4 +230,41 @@ fn reconcile_dry_run_without_token_still_exits_0_with_provider_warning() {
         stdout.contains("provider_warning"),
         "expected provider_warning in output: {stdout}"
     );
+}
+
+#[test]
+fn blank_gh_token_falls_through_to_github_token_or_exits_2() {
+    let exe = std::env::current_exe().expect("test binary path");
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_fixtures(dir.path());
+
+    // Blank GH_TOKEN with no GITHUB_TOKEN must fail local setup with exit 2.
+    let output = Command::new(&exe)
+        .arg("--exact")
+        .arg("ci_setup_child_entry")
+        .arg("--nocapture")
+        .env(CHILD_ENV, "github_pr_comment")
+        .env(FIXTURE_ENV, dir.path())
+        .env("GH_TOKEN", "   ")
+        .env_remove("GITHUB_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn child");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("GITHUB_TOKEN"));
+
+    // Blank GH_TOKEN with a non-empty GITHUB_TOKEN must pass local setup and
+    // proceed to provider lookup (exit 7 on unreachable loopback endpoint).
+    let output_with_fallback = Command::new(&exe)
+        .arg("--exact")
+        .arg("ci_setup_child_entry")
+        .arg("--nocapture")
+        .env(CHILD_ENV, "github_pr_comment_unreachable")
+        .env(FIXTURE_ENV, dir.path())
+        .env("GH_TOKEN", "   ")
+        .env("GITHUB_TOKEN", "ghp_test_token")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn child");
+    assert_eq!(output_with_fallback.status.code(), Some(7));
 }
