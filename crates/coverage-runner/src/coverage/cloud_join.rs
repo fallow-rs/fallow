@@ -2,18 +2,23 @@
 //! `coverage analyze --cloud`: which cloud functions match, and the gate that
 //! caps `safe_to_delete` when the local graph misses too many of them.
 
+use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::path::Path;
 
 use fallow_output::{
     RuntimeCoverageConfidence, RuntimeCoverageFinding, RuntimeCoverageHotPath,
     RuntimeCoverageMessage, RuntimeCoverageVerdict,
 };
+use rustc_hash::FxHashMap;
 
 use super::analyze::{
     StaticFunctionInfo, StaticIndex, cloud_finding, cloud_finding_decision, cloud_observation_days,
     importance_reason, match_cloud_function, resolve_function_path, stable_runtime_id,
 };
-use super::cloud_client::{CloudRuntimeContext, CloudRuntimeFunction, CloudTrackingState};
+use super::cloud_client::{
+    CloudNeverCalledSource, CloudRuntimeContext, CloudRuntimeFunction, CloudTrackingState,
+};
 use super::cloud_context_ids::ContextIdResolver;
 use super::cloud_rows;
 use super::risk_band::{FileTraffic, risk_band};
@@ -129,20 +134,83 @@ pub(super) fn collect_cloud_merge_entries(
         let importers = static_index.importers.get(&*local.path.to_string_lossy());
         importers.and_then(|importers| traffic.through(importers))
     };
+    let (matched_groups, unmatched_cloud_functions) = group_matched_cloud_functions(matches);
     let join = CloudJoin {
-        total: matches.len(),
-        matched: matches.iter().filter(|(_, local)| local.is_some()).count(),
+        total: matched_groups.len() + unmatched_cloud_functions.len(),
+        matched: matched_groups.len(),
     };
     let mut entries = CloudMergeEntries {
         findings: Vec::new(),
         hot_paths: Vec::new(),
         synthesized_blast_radius: Vec::new(),
         synthesized_importance: Vec::new(),
-        unmatched_cloud_functions: Vec::new(),
+        unmatched_cloud_functions,
         local_structure: cloud_rows::LocalStructureIndex::default(),
         join,
         capped_findings: 0,
     };
+    for (local, rows) in matched_groups {
+        let weighted = weighted_of(&local);
+        let merged = merge_cloud_function_rows(&rows);
+        // The cloud builds a blast-radius and importance row for each
+        // function with hits, whatever its tracking state. Register every raw
+        // row key so server-supplied rows still resolve local AST structure.
+        if merged.hit_count.is_some_and(|hits| hits > 0)
+            || rows
+                .iter()
+                .any(|row| row.hit_count.is_some_and(|hits| hits > 0))
+        {
+            let structure = cloud_rows::LocalStructure {
+                caller_count: local.caller_count,
+                cyclomatic: local.cyclomatic,
+                owner_count: local.owner_count,
+                weighted,
+            };
+            for row in &rows {
+                entries.local_structure.insert(
+                    row.stable_id.as_deref(),
+                    &row.file_path,
+                    &row.function_name,
+                    row.start_line.or(row.line_number).unwrap_or(0),
+                    structure,
+                );
+            }
+        }
+        if matches!(merged.tracking_state, CloudTrackingState::Called) {
+            collect_called_cloud_function(
+                &mut entries,
+                merged.as_ref(),
+                &local,
+                weighted,
+                min_invocations_hot,
+            );
+        } else {
+            if join.incomplete()
+                && cloud_finding_decision(merged.as_ref(), &local).0
+                    == RuntimeCoverageVerdict::SafeToDelete
+            {
+                entries.capped_findings += 1;
+            }
+            entries.findings.push(cloud_finding(
+                merged.as_ref(),
+                &local,
+                cloud_observation_days(snapshot, merged.as_ref()),
+                join.incomplete(),
+            ));
+        }
+    }
+    ids.assign(&mut entries);
+    entries
+}
+
+type MatchedCloudGroup<'a> = (StaticFunctionInfo, Vec<&'a CloudRuntimeFunction>);
+
+fn group_matched_cloud_functions<'a>(
+    matches: Vec<(&'a CloudRuntimeFunction, Option<StaticFunctionInfo>)>,
+) -> (Vec<MatchedCloudGroup<'a>>, Vec<UnmatchedCloudFunction>) {
+    let mut unmatched = Vec::new();
+    let mut groups: Vec<MatchedCloudGroup<'a>> = Vec::new();
+    let mut indices: FxHashMap<String, usize> = FxHashMap::default();
     for (function, local) in matches {
         let Some(local) = local else {
             let line = function.start_line.or(function.line_number);
@@ -153,58 +221,305 @@ pub(super) fn collect_cloud_merge_entries(
                 invocations = function.hit_count.unwrap_or(0),
                 "cloud runtime function has no local counterpart; omitted from findings"
             );
-            entries
-                .unmatched_cloud_functions
-                .push(UnmatchedCloudFunction {
-                    path: function.file_path.clone(),
-                    name: function.function_name.clone(),
-                    line,
-                    invocations: function.hit_count.unwrap_or(0),
-                });
+            unmatched.push(UnmatchedCloudFunction {
+                path: function.file_path.clone(),
+                name: function.function_name.clone(),
+                line,
+                invocations: function.hit_count.unwrap_or(0),
+            });
             continue;
         };
-        // The cloud builds a blast-radius and importance row for each
-        // function with hits, whatever its tracking state.
-        let weighted = weighted_of(&local);
-        if function.hit_count.is_some_and(|hits| hits > 0) {
-            entries.local_structure.insert(
-                function.stable_id.as_deref(),
-                &function.file_path,
-                &function.function_name,
-                function.start_line.or(function.line_number).unwrap_or(0),
-                cloud_rows::LocalStructure {
-                    caller_count: local.caller_count,
-                    cyclomatic: local.cyclomatic,
-                    owner_count: local.owner_count,
-                    weighted,
-                },
-            );
-        }
-        if matches!(function.tracking_state, CloudTrackingState::Called) {
-            collect_called_cloud_function(
-                &mut entries,
-                function,
-                &local,
-                weighted,
-                min_invocations_hot,
-            );
+        if let Some(&idx) = indices.get(&local.stable_id) {
+            groups[idx].1.push(function);
         } else {
-            if join.incomplete()
-                && cloud_finding_decision(function, &local).0
-                    == RuntimeCoverageVerdict::SafeToDelete
-            {
-                entries.capped_findings += 1;
-            }
-            entries.findings.push(cloud_finding(
-                function,
-                &local,
-                cloud_observation_days(snapshot, function),
-                join.incomplete(),
-            ));
+            let idx = groups.len();
+            indices.insert(local.stable_id.clone(), idx);
+            groups.push((local, vec![function]));
         }
     }
-    ids.assign(&mut entries);
-    entries
+    (groups, unmatched)
+}
+
+const fn tracking_state_rank(state: CloudTrackingState) -> u8 {
+    match state {
+        CloudTrackingState::Called => 3,
+        CloudTrackingState::NeverCalled => 2,
+        CloudTrackingState::Untracked => 1,
+        CloudTrackingState::Unknown => 0,
+    }
+}
+
+const fn never_called_source_rank(source: CloudNeverCalledSource) -> u8 {
+    match source {
+        CloudNeverCalledSource::RuntimeObserved => 2,
+        CloudNeverCalledSource::InventoryBackfill => 1,
+        CloudNeverCalledSource::Unknown => 0,
+    }
+}
+
+/// Merge multiple cloud rows that resolved to the same local AST function.
+///
+/// Drops `column_number` from `cloud_context` when distinct non-null columns
+/// are merged so combined metrics are not attributed to one column variant.
+fn merge_cloud_function_rows<'a>(
+    rows: &[&'a CloudRuntimeFunction],
+) -> Cow<'a, CloudRuntimeFunction> {
+    if let [only] = rows {
+        return Cow::Borrowed(only);
+    }
+    let merged_state = rows
+        .iter()
+        .map(|row| row.tracking_state)
+        .max_by_key(|&state| tracking_state_rank(state))
+        .unwrap_or(CloudTrackingState::Unknown);
+    let primary = select_primary_row(rows, merged_state);
+    let never_called_source = if merged_state == CloudTrackingState::NeverCalled {
+        rows.iter()
+            .filter(|row| row.tracking_state == CloudTrackingState::NeverCalled)
+            .map(|row| row.never_called_source)
+            .max_by_key(|&source| never_called_source_rank(source))
+            .unwrap_or(CloudNeverCalledSource::Unknown)
+    } else {
+        CloudNeverCalledSource::Unknown
+    };
+    let hit_count = merged_hit_count(rows, merged_state, primary.hit_count);
+    let deployments_observed = rows
+        .iter()
+        .map(|row| row.deployments_observed)
+        .max()
+        .unwrap_or(0);
+    let untracked_reason = if merged_state == CloudTrackingState::Untracked {
+        rows.iter()
+            .filter(|row| row.tracking_state == CloudTrackingState::Untracked)
+            .find_map(|row| row.untracked_reason.clone())
+            .or_else(|| rows.iter().find_map(|row| row.untracked_reason.clone()))
+    } else {
+        None
+    };
+    let period_tracking_state = merged_period_tracking_state(rows);
+    let extra = merge_cloud_extra(rows, primary);
+
+    Cow::Owned(CloudRuntimeFunction {
+        file_path: primary.file_path.clone(),
+        repo_path: primary.repo_path.clone(),
+        function_name: primary.function_name.clone(),
+        stable_id: primary.stable_id.clone(),
+        line_number: primary.line_number,
+        start_line: primary.start_line,
+        end_line: primary.end_line,
+        hit_count,
+        tracking_state: merged_state,
+        never_called_source,
+        deployments_observed,
+        untracked_reason,
+        period_tracking_state,
+        extra,
+    })
+}
+
+fn select_primary_row<'a>(
+    rows: &[&'a CloudRuntimeFunction],
+    merged_state: CloudTrackingState,
+) -> &'a CloudRuntimeFunction {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| row.tracking_state == merged_state)
+        .max_by_key(|(index, row)| primary_row_key(row, merged_state, *index))
+        .map_or(rows[0], |(_, row)| *row)
+}
+
+fn primary_row_key(
+    row: &CloudRuntimeFunction,
+    merged_state: CloudTrackingState,
+    index: usize,
+) -> (u8, u64, u32, bool, Reverse<usize>) {
+    let source_rank = if merged_state == CloudTrackingState::NeverCalled {
+        never_called_source_rank(row.never_called_source)
+    } else {
+        0
+    };
+    let has_column = row
+        .extra
+        .get("column_number")
+        .is_some_and(|value| !value.is_null());
+    (
+        source_rank,
+        row.hit_count.unwrap_or(0),
+        row.deployments_observed,
+        has_column,
+        Reverse(index),
+    )
+}
+
+fn merged_hit_count(
+    rows: &[&CloudRuntimeFunction],
+    merged_state: CloudTrackingState,
+    primary_hits: Option<u64>,
+) -> Option<u64> {
+    match merged_state {
+        CloudTrackingState::Called => rows
+            .iter()
+            .filter(|row| row.tracking_state == CloudTrackingState::Called)
+            .filter_map(|row| row.hit_count)
+            .reduce(u64::saturating_add),
+        CloudTrackingState::NeverCalled => Some(0),
+        CloudTrackingState::Untracked => None,
+        CloudTrackingState::Unknown => primary_hits,
+    }
+}
+
+fn merged_period_tracking_state(rows: &[&CloudRuntimeFunction]) -> Option<CloudTrackingState> {
+    let strongest = rows
+        .iter()
+        .filter_map(|row| row.period_tracking_state)
+        .max_by_key(|&state| tracking_state_rank(state));
+    if strongest == Some(CloudTrackingState::Called) {
+        return strongest;
+    }
+    // Keep unbounded deployment-history call evidence when a variant omits
+    // `period_tracking_state` so another variant's `never_called` cannot mask it.
+    let has_unbounded_history_call = rows.iter().any(|row| {
+        row.period_tracking_state.is_none()
+            && history_u64(row, "deployments_called").is_some_and(|count| count > 0)
+    });
+    if has_unbounded_history_call {
+        None
+    } else {
+        strongest
+    }
+}
+
+fn history_u64(row: &CloudRuntimeFunction, field: &str) -> Option<u64> {
+    row.extra
+        .get("previous_deployment_history")
+        .and_then(|history| history.get(field))
+        .and_then(serde_json::Value::as_u64)
+}
+
+fn merge_cloud_extra(
+    rows: &[&CloudRuntimeFunction],
+    primary: &CloudRuntimeFunction,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut extra = primary.extra.clone();
+    merge_test_coverage_extra(rows, &mut extra);
+    merge_deployment_history_extra(rows, &mut extra);
+    if has_distinct_column_numbers(rows) {
+        extra.remove("column_number");
+    }
+    extra
+}
+
+fn merge_test_coverage_extra(
+    rows: &[&CloudRuntimeFunction],
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let mut covered: Option<bool> = None;
+    let mut test_hits: Option<u64> = None;
+    for row in rows {
+        match row
+            .extra
+            .get("covered_by_test")
+            .and_then(serde_json::Value::as_bool)
+        {
+            Some(true) => covered = Some(true),
+            Some(false) if covered.is_none() => covered = Some(false),
+            _ => {}
+        }
+        if let Some(hits) = row
+            .extra
+            .get("test_hit_count")
+            .and_then(serde_json::Value::as_u64)
+        {
+            test_hits = Some(test_hits.map_or(hits, |total| total.saturating_add(hits)));
+        }
+    }
+    if let Some(covered) = covered {
+        extra.insert(
+            "covered_by_test".to_owned(),
+            serde_json::Value::Bool(covered),
+        );
+    }
+    if let Some(hits) = test_hits {
+        extra.insert("test_hit_count".to_owned(), serde_json::Value::from(hits));
+    }
+}
+
+fn merge_deployment_history_extra(
+    rows: &[&CloudRuntimeFunction],
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    struct HistoryCandidate<'a> {
+        key: (u64, u64, Reverse<usize>),
+        map: &'a serde_json::Map<String, serde_json::Value>,
+    }
+
+    let mut best_history: Option<HistoryCandidate<'_>> = None;
+    let mut max_called: Option<u64> = None;
+    let mut max_observed: Option<u64> = None;
+    for (index, row) in rows.iter().enumerate() {
+        let Some(history) = row
+            .extra
+            .get("previous_deployment_history")
+            .and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        let called = history
+            .get("deployments_called")
+            .and_then(serde_json::Value::as_u64);
+        let observed = history
+            .get("deployments_observed")
+            .and_then(serde_json::Value::as_u64);
+        if let Some(value) = called {
+            max_called = Some(max_called.map_or(value, |current| current.max(value)));
+        }
+        if let Some(value) = observed {
+            max_observed = Some(max_observed.map_or(value, |current| current.max(value)));
+        }
+        let key = (called.unwrap_or(0), observed.unwrap_or(0), Reverse(index));
+        if best_history.as_ref().is_none_or(|best| key > best.key) {
+            best_history = Some(HistoryCandidate { key, map: history });
+        }
+    }
+    let Some(best) = best_history else {
+        return;
+    };
+    let mut merged = best.map.clone();
+    if let Some(called) = max_called {
+        merged.insert(
+            "deployments_called".to_owned(),
+            serde_json::Value::from(called),
+        );
+    }
+    if let Some(observed) = max_observed {
+        merged.insert(
+            "deployments_observed".to_owned(),
+            serde_json::Value::from(observed),
+        );
+    }
+    extra.insert(
+        "previous_deployment_history".to_owned(),
+        serde_json::Value::Object(merged),
+    );
+}
+
+fn has_distinct_column_numbers(rows: &[&CloudRuntimeFunction]) -> bool {
+    let mut first: Option<&serde_json::Value> = None;
+    for row in rows {
+        let Some(column) = row
+            .extra
+            .get("column_number")
+            .filter(|value| !value.is_null())
+        else {
+            continue;
+        };
+        match first {
+            None => first = Some(column),
+            Some(prev) if prev != column => return true,
+            Some(_) => {}
+        }
+    }
+    false
 }
 
 fn collect_called_cloud_function(

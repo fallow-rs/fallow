@@ -80,47 +80,44 @@ pub(super) fn cloud_blast_radius_entries(
     if snapshot.blast_radius.is_empty() {
         return synthesized;
     }
-    snapshot
-        .blast_radius
-        .iter()
-        .map(|entry| {
-            let structure = local.get(
-                entry.stable_id.as_deref(),
-                &entry.file,
-                &entry.function,
-                entry.line,
-            );
-            // A cloud caller count means the cloud has a caller graph: keep
-            // its counts, also a null weighted value (no importer file ran).
-            // Without one, the local AST gives the importers and the traffic
-            // in them, and the band follows from the importer count.
-            let (caller_count, weighted, risk_band) = match (entry.caller_count, structure) {
-                (None, Some(local)) => (
-                    Some(local.caller_count),
-                    local.weighted,
-                    risk_band(local.caller_count),
-                ),
-                _ => (
-                    entry.caller_count,
-                    entry.caller_count_weighted_by_traffic,
-                    map_cloud_risk_band(entry.risk_band),
-                ),
-            };
-            fallow_output::RuntimeCoverageBlastRadiusEntry {
-                id: entry.id.clone(),
-                legacy_id: entry.legacy_id.clone(),
-                stable_id: entry.stable_id.clone(),
-                file: PathBuf::from(&entry.file),
-                function: entry.function.clone(),
-                line: entry.line,
-                caller_count: caller_count.unwrap_or(0),
-                caller_count_weighted_by_traffic: weighted,
-                deploys_touched: entry.deploys_touched,
-                risk_band,
-                cloud_context: cloud_context(&entry.extra),
-            }
-        })
-        .collect()
+    let mapped = snapshot.blast_radius.iter().map(|entry| {
+        let structure = local.get(
+            entry.stable_id.as_deref(),
+            &entry.file,
+            &entry.function,
+            entry.line,
+        );
+        // A cloud caller count means the cloud has a caller graph: keep
+        // its counts, also a null weighted value (no importer file ran).
+        // Without one, the local AST gives the importers and the traffic
+        // in them, and the band follows from the importer count.
+        let (caller_count, weighted, risk_band) = match (entry.caller_count, structure) {
+            (None, Some(local)) => (
+                Some(local.caller_count),
+                local.weighted,
+                risk_band(local.caller_count),
+            ),
+            _ => (
+                entry.caller_count,
+                entry.caller_count_weighted_by_traffic,
+                map_cloud_risk_band(entry.risk_band),
+            ),
+        };
+        fallow_output::RuntimeCoverageBlastRadiusEntry {
+            id: entry.id.clone(),
+            legacy_id: entry.legacy_id.clone(),
+            stable_id: entry.stable_id.clone(),
+            file: PathBuf::from(&entry.file),
+            function: entry.function.clone(),
+            line: entry.line,
+            caller_count: caller_count.unwrap_or(0),
+            caller_count_weighted_by_traffic: weighted,
+            deploys_touched: entry.deploys_touched,
+            risk_band,
+            cloud_context: cloud_context(&entry.extra),
+        }
+    });
+    dedupe_blast_radius_entries(mapped)
 }
 
 /// The cloud importance rows, else the `ranked` rows that the CLI built.
@@ -132,39 +129,179 @@ pub(super) fn cloud_importance_entries(
     if snapshot.importance.is_empty() {
         return ranked;
     }
-    snapshot
-        .importance
-        .iter()
-        .map(|entry| {
-            let structure = local.get(
+    let mapped = snapshot.importance.iter().map(|entry| {
+        let structure = local.get(
+            entry.stable_id.as_deref(),
+            &entry.file,
+            &entry.function,
+            entry.line,
+        );
+        // F4: the local structure fills only the read-only fields. The
+        // cloud `importance_score` and `reason` stay as the cloud sent them.
+        fallow_output::RuntimeCoverageImportanceEntry {
+            id: entry.id.clone(),
+            legacy_id: entry.legacy_id.clone(),
+            stable_id: entry.stable_id.clone(),
+            file: PathBuf::from(&entry.file),
+            function: entry.function.clone(),
+            line: entry.line,
+            invocations: entry.invocations,
+            cyclomatic: entry
+                .cyclomatic
+                .or_else(|| structure.map(|local| local.cyclomatic))
+                .unwrap_or(0),
+            owner_count: entry
+                .owner_count
+                .or_else(|| structure.and_then(|local| local.owner_count))
+                .unwrap_or(0),
+            importance_score: entry.importance_score,
+            reason: entry.reason.clone(),
+        }
+    });
+    dedupe_importance_entries(mapped)
+}
+
+fn dedupe_blast_radius_entries(
+    entries: impl Iterator<Item = fallow_output::RuntimeCoverageBlastRadiusEntry>,
+) -> Vec<fallow_output::RuntimeCoverageBlastRadiusEntry> {
+    let mut deduped: Vec<fallow_output::RuntimeCoverageBlastRadiusEntry> = Vec::new();
+    let mut by_stable_id: FxHashMap<String, usize> = FxHashMap::default();
+    let mut by_id: FxHashMap<String, usize> = FxHashMap::default();
+    for entry in entries {
+        let existing = entry
+            .stable_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .and_then(|id| by_stable_id.get(id).copied())
+            .or_else(|| by_id.get(&entry.id).copied());
+        if let Some(idx) = existing {
+            record_row_keys(
                 entry.stable_id.as_deref(),
-                &entry.file,
-                &entry.function,
-                entry.line,
+                &entry.id,
+                idx,
+                &mut by_stable_id,
+                &mut by_id,
             );
-            // F4: the local structure fills only the read-only fields. The
-            // cloud `importance_score` and `reason` stay as the cloud sent them.
-            fallow_output::RuntimeCoverageImportanceEntry {
-                id: entry.id.clone(),
-                legacy_id: entry.legacy_id.clone(),
-                stable_id: entry.stable_id.clone(),
-                file: PathBuf::from(&entry.file),
-                function: entry.function.clone(),
-                line: entry.line,
-                invocations: entry.invocations,
-                cyclomatic: entry
-                    .cyclomatic
-                    .or_else(|| structure.map(|local| local.cyclomatic))
-                    .unwrap_or(0),
-                owner_count: entry
-                    .owner_count
-                    .or_else(|| structure.and_then(|local| local.owner_count))
-                    .unwrap_or(0),
-                importance_score: entry.importance_score,
-                reason: entry.reason.clone(),
+            if blast_radius_rank(&entry) > blast_radius_rank(&deduped[idx]) {
+                deduped[idx] = entry;
             }
+        } else {
+            let idx = deduped.len();
+            record_row_keys(
+                entry.stable_id.as_deref(),
+                &entry.id,
+                idx,
+                &mut by_stable_id,
+                &mut by_id,
+            );
+            deduped.push(entry);
+        }
+    }
+    deduped
+}
+
+fn dedupe_importance_entries(
+    entries: impl Iterator<Item = fallow_output::RuntimeCoverageImportanceEntry>,
+) -> Vec<fallow_output::RuntimeCoverageImportanceEntry> {
+    let mut deduped: Vec<fallow_output::RuntimeCoverageImportanceEntry> = Vec::new();
+    let mut by_stable_id: FxHashMap<String, usize> = FxHashMap::default();
+    let mut by_id: FxHashMap<String, usize> = FxHashMap::default();
+    for entry in entries {
+        let existing = entry
+            .stable_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .and_then(|id| by_stable_id.get(id).copied())
+            .or_else(|| by_id.get(&entry.id).copied());
+        if let Some(idx) = existing {
+            record_row_keys(
+                entry.stable_id.as_deref(),
+                &entry.id,
+                idx,
+                &mut by_stable_id,
+                &mut by_id,
+            );
+            if importance_entry_beats(&entry, &deduped[idx]) {
+                deduped[idx] = entry;
+            }
+        } else {
+            let idx = deduped.len();
+            record_row_keys(
+                entry.stable_id.as_deref(),
+                &entry.id,
+                idx,
+                &mut by_stable_id,
+                &mut by_id,
+            );
+            deduped.push(entry);
+        }
+    }
+    deduped
+}
+
+fn record_row_keys(
+    stable_id: Option<&str>,
+    id: &str,
+    index: usize,
+    by_stable_id: &mut FxHashMap<String, usize>,
+    by_id: &mut FxHashMap<String, usize>,
+) {
+    if let Some(stable_id) = stable_id.filter(|value| !value.is_empty()) {
+        by_stable_id.entry(stable_id.to_owned()).or_insert(index);
+    }
+    by_id.entry(id.to_owned()).or_insert(index);
+}
+
+const fn output_risk_band_rank(band: RuntimeCoverageRiskBand) -> u8 {
+    match band {
+        RuntimeCoverageRiskBand::High => 3,
+        RuntimeCoverageRiskBand::Medium => 2,
+        RuntimeCoverageRiskBand::Low => 1,
+        RuntimeCoverageRiskBand::Unknown => 0,
+    }
+}
+
+fn blast_radius_rank(
+    entry: &fallow_output::RuntimeCoverageBlastRadiusEntry,
+) -> (u8, u32, Option<u64>, Option<u32>, bool, usize) {
+    (
+        output_risk_band_rank(entry.risk_band),
+        entry.caller_count,
+        entry.caller_count_weighted_by_traffic,
+        entry.deploys_touched,
+        entry.stable_id.as_ref().is_some_and(|id| !id.is_empty()),
+        entry.cloud_context.as_ref().map_or(0, serde_json::Map::len),
+    )
+}
+
+fn importance_entry_beats(
+    candidate: &fallow_output::RuntimeCoverageImportanceEntry,
+    current: &fallow_output::RuntimeCoverageImportanceEntry,
+) -> bool {
+    let candidate_score = if candidate.importance_score.is_finite() {
+        candidate.importance_score
+    } else {
+        f64::NEG_INFINITY
+    };
+    let current_score = if current.importance_score.is_finite() {
+        current.importance_score
+    } else {
+        f64::NEG_INFINITY
+    };
+    candidate_score
+        .total_cmp(&current_score)
+        .then_with(|| candidate.invocations.cmp(&current.invocations))
+        .then_with(|| candidate.cyclomatic.cmp(&current.cyclomatic))
+        .then_with(|| candidate.owner_count.cmp(&current.owner_count))
+        .then_with(|| {
+            candidate
+                .stable_id
+                .as_ref()
+                .is_some_and(|id| !id.is_empty())
+                .cmp(&current.stable_id.as_ref().is_some_and(|id| !id.is_empty()))
         })
-        .collect()
+        .then_with(|| (!candidate.reason.is_empty()).cmp(&!current.reason.is_empty()))
+        .is_gt()
 }
 
 /// The cloud fields that the CLI does not read, for the `cloud_context` of
