@@ -21,7 +21,7 @@ use fallow_output::{
 };
 use fallow_similar::{
     MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code_input,
-    read_bounded_candidate_file, review_similar_code, run_similar_code_with_diff,
+    read_bounded_candidate_file, review_similar_code, similar_code_with_preloaded_diff,
 };
 use fallow_types::envelope::ToolVersion;
 
@@ -202,7 +202,7 @@ pub fn run(mut input: SimilarCodeCliInput<'_>) -> ExitCode {
                     );
                 }
             }
-            match run_similar_code_with_diff(&similar_code_options, input.diff_index) {
+            match similar_code_with_preloaded_diff(&similar_code_options, input.diff_index) {
                 Ok(output) => emit_discovery(
                     filter_discovery_to_scope(output, &input),
                     input.output,

@@ -132,7 +132,7 @@ impl PhaseCompleteness {
 /// Returns a structured error for invalid analysis options, unavailable local
 /// setup, source discovery failures, or unusable provider output.
 pub fn run_similar_code(options: &SimilarCodeOptions) -> ProgrammaticResult<SimilarCodeOutput> {
-    run_similar_code_with_diff(options, None)
+    similar_code_with_preloaded_diff(options, None)
 }
 
 /// Run opt-in semantic similar-code discovery with an optional pre-placed
@@ -143,7 +143,7 @@ pub fn run_similar_code(options: &SimilarCodeOptions) -> ProgrammaticResult<Simi
 /// Returns a structured error for invalid analysis options, unavailable local
 /// setup, source discovery failures, or unusable provider output.
 #[doc(hidden)]
-pub fn run_similar_code_with_diff(
+pub fn similar_code_with_preloaded_diff(
     options: &SimilarCodeOptions,
     preloaded_diff: Option<&fallow_output::DiffIndex>,
 ) -> ProgrammaticResult<SimilarCodeOutput> {

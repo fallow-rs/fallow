@@ -1094,9 +1094,29 @@ fn empty_preloaded_diff_produces_active_empty_scope_matching_empty_diff_file() {
 fn preloaded_diff_intersects_with_changed_since() {
     let (_temp, project, status) = similar_code_fixture();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+        ] {
+            command.env_remove(var);
+        }
+        let output = command
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
             .args(args)
             .current_dir(&project)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("GIT_AUTHOR_NAME", "Test")
             .env("GIT_AUTHOR_EMAIL", "test@example.com")
             .env("GIT_COMMITTER_NAME", "Test")
@@ -1112,7 +1132,7 @@ fn preloaded_diff_intersects_with_changed_since() {
     };
     git(&["init", "-q"]);
     git(&["add", "."]);
-    git(&["commit", "-q", "-m", "initial"]);
+    git(&["commit", "-q", "--no-verify", "-m", "initial"]);
 
     // Modify src/a.ts and src/b.ts in the working tree so --changed-since HEAD covers both.
     std::fs::write(
