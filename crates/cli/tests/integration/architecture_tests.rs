@@ -1312,3 +1312,62 @@ fn architecture_and_combined_human_summary_list_boundary_coverage_and_calls() {
         bare_summary.stdout
     );
 }
+
+#[test]
+fn dead_code_human_summary_lists_unused_dependency_overrides_and_sums_to_total() {
+    let fixture = crate::common::fixture_path("issue-336-unused-overrides");
+    let json = parse_json(&run(
+        "dead-code",
+        &fixture,
+        &[
+            "--only-rules",
+            "unused-dependency-override",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    ));
+    let expected_total = json["total_findings"].as_u64().unwrap() as usize;
+    assert!(expected_total > 0, "expected override findings: {json}");
+
+    let summary = run(
+        "dead-code",
+        &fixture,
+        &[
+            "--only-rules",
+            "unused-dependency-override",
+            "--format",
+            "human",
+            "--summary",
+            "--quiet",
+        ],
+    );
+    let mut rows = Vec::new();
+    let mut total = None;
+    for line in summary.stdout.lines() {
+        let trimmed = line.trim();
+        if let Some((count_str, label)) = trimmed.split_once("  ")
+            && let Ok(count) = count_str.trim().parse::<usize>()
+        {
+            let label = label.trim().to_string();
+            if label == "Total" {
+                total = Some(count);
+            } else {
+                rows.push((count, label));
+            }
+        }
+    }
+    let total = total.expect("Total row in human summary");
+    assert_eq!(total, expected_total, "{}", summary.stdout);
+    assert!(
+        rows.contains(&(expected_total, "Unused dependency overrides".to_string())),
+        "expected Unused dependency overrides row: {}",
+        summary.stdout
+    );
+    let sum: usize = rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        sum, total,
+        "displayed rows must sum to Total: {}",
+        summary.stdout
+    );
+}

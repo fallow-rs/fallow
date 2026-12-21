@@ -188,7 +188,16 @@ pub(super) fn check_summary_categories(
 ) -> Vec<(&'static str, usize, Level)> {
     let mut categories = check_summary_core_categories(results, rules);
     categories.extend(check_summary_dependency_categories(results, rules));
+    categories.extend(check_summary_catalog_and_override_categories(
+        results, rules,
+    ));
+    categories.extend(check_summary_architecture_categories(results, rules));
+    categories.extend(check_summary_framework_correctness_categories(
+        results, rules,
+    ));
     categories.extend(check_summary_framework_categories(results, rules));
+    categories.extend(check_summary_component_health_categories(results));
+    categories.extend(check_summary_suppression_categories(results, rules));
     categories
 }
 
@@ -296,6 +305,47 @@ fn check_summary_dependency_categories(
             results.dev_dependencies_in_production.len(),
             severity_to_level(rules.dev_dependencies_in_production),
         ),
+    ]
+}
+
+fn check_summary_catalog_and_override_categories(
+    results: &AnalysisResults,
+    rules: &RulesConfig,
+) -> Vec<(&'static str, usize, Level)> {
+    vec![
+        (
+            "Unused catalog entries",
+            results.unused_catalog_entries.len(),
+            severity_to_level(rules.unused_catalog_entries),
+        ),
+        (
+            "Empty catalog groups",
+            results.empty_catalog_groups.len(),
+            severity_to_level(rules.empty_catalog_groups),
+        ),
+        (
+            "Unresolved catalog references",
+            results.unresolved_catalog_references.len(),
+            severity_to_level(rules.unresolved_catalog_references),
+        ),
+        (
+            "Unused dependency overrides",
+            results.unused_dependency_overrides.len(),
+            severity_to_level(rules.unused_dependency_overrides),
+        ),
+        (
+            "Misconfigured dependency overrides",
+            results.misconfigured_dependency_overrides.len(),
+            severity_to_level(rules.misconfigured_dependency_overrides),
+        ),
+    ]
+}
+
+fn check_summary_architecture_categories(
+    results: &AnalysisResults,
+    rules: &RulesConfig,
+) -> Vec<(&'static str, usize, Level)> {
+    vec![
         (
             "Circular dependencies",
             results.circular_dependencies.len(),
@@ -330,6 +380,39 @@ fn check_summary_dependency_categories(
             "Policy violations",
             results.policy_violations.len(),
             policy_violations_level(&results.policy_violations),
+        ),
+    ]
+}
+
+fn check_summary_framework_correctness_categories(
+    results: &AnalysisResults,
+    rules: &RulesConfig,
+) -> Vec<(&'static str, usize, Level)> {
+    vec![
+        (
+            "Invalid client exports",
+            results.invalid_client_exports.len(),
+            severity_to_level(rules.invalid_client_export),
+        ),
+        (
+            "Mixed client/server barrels",
+            results.mixed_client_server_barrels.len(),
+            severity_to_level(rules.mixed_client_server_barrel),
+        ),
+        (
+            "Misplaced directives",
+            results.misplaced_directives.len(),
+            severity_to_level(rules.misplaced_directive),
+        ),
+        (
+            "Route collisions",
+            results.route_collisions.len(),
+            severity_to_level(rules.route_collision),
+        ),
+        (
+            "Dynamic segment conflicts",
+            results.dynamic_segment_name_conflicts.len(),
+            severity_to_level(rules.dynamic_segment_name_conflict),
         ),
     ]
 }
@@ -409,6 +492,38 @@ fn check_summary_framework_categories(
             results.unused_load_data_keys.len(),
             severity_to_level(rules.unused_load_data_keys),
         ),
+    ]
+}
+
+/// Component health rows counted in `AnalysisResults::total_findings`.
+/// Advisory entries stay out so the displayed rows match `Total`.
+fn check_summary_component_health_categories(
+    results: &AnalysisResults,
+) -> Vec<(&'static str, usize, Level)> {
+    vec![
+        (
+            "Prop drilling",
+            results.enforced_prop_drilling_count(),
+            Level::Error,
+        ),
+        (
+            "Thin wrappers",
+            results.enforced_thin_wrapper_count(),
+            Level::Error,
+        ),
+        (
+            "Duplicate prop shapes",
+            results.enforced_duplicate_prop_shape_count(),
+            Level::Error,
+        ),
+    ]
+}
+
+fn check_summary_suppression_categories(
+    results: &AnalysisResults,
+    rules: &RulesConfig,
+) -> Vec<(&'static str, usize, Level)> {
+    vec![
         (
             "Stale suppressions",
             results
@@ -512,10 +627,29 @@ mod tests {
         BoundaryCallViolationFinding, BoundaryCoverageViolationFinding, UnusedFileFinding,
     };
     use fallow_types::results::{
-        AnalysisResults, BoundaryCallViolation, BoundaryCoverageViolation, UnusedFile,
+        AnalysisResults, BoundaryCallViolation, BoundaryCoverageViolation,
+        TOTAL_FINDING_RESULT_KEYS, UnusedFile,
     };
+    use serde_json::Value;
 
     use super::*;
+
+    const ONE_FINDING_PER_KEY: &str = include_str!("check_summary_footer_fixture.json");
+    const COMPONENT_HEALTH_KEYS: [&str; 3] = [
+        "prop_drilling_chains",
+        "thin_wrappers",
+        "duplicate_prop_shapes",
+    ];
+
+    fn results_with_key(key: &str, copies: usize) -> AnalysisResults {
+        let fixture: Value = serde_json::from_str(ONE_FINDING_PER_KEY).unwrap();
+        let finding = fixture
+            .get(key)
+            .unwrap_or_else(|| panic!("missing `{key}` in check_summary_footer_fixture.json"));
+        let mut results = serde_json::to_value(AnalysisResults::default()).unwrap();
+        results[key] = Value::Array(vec![finding.clone(); copies]);
+        serde_json::from_value(results).unwrap()
+    }
 
     #[test]
     fn summary_categories_include_boundary_coverage_and_boundary_calls() {
@@ -583,5 +717,74 @@ mod tests {
         assert_eq!(arch_sum, 2);
         let dead_sum: usize = dead_code.iter().map(|(_, count, _)| *count).sum();
         assert_eq!(dead_sum, 1);
+    }
+
+    #[test]
+    fn every_counted_category_sums_to_total_findings_and_excludes_advisory_entries() {
+        let rules = RulesConfig::default();
+        let fixture: Value = serde_json::from_str(ONE_FINDING_PER_KEY).unwrap();
+
+        // Check every counted category individually so no key can be omitted.
+        let all_keys = TOTAL_FINDING_RESULT_KEYS
+            .iter()
+            .copied()
+            .chain(COMPONENT_HEALTH_KEYS);
+        for key in all_keys.clone() {
+            let single = results_with_key(key, 1);
+            assert_eq!(single.total_findings(), 1, "fixture entry for `{key}`");
+            let sum: usize = check_summary_categories(&single, &rules)
+                .iter()
+                .map(|(_, count, _)| *count)
+                .sum();
+            assert_eq!(sum, 1, "summary rows must include counted category `{key}`");
+        }
+
+        // Populate every counted category with a distinct count plus advisory-only
+        // component health findings that total_findings() does not count.
+        let mut combined = serde_json::to_value(AnalysisResults::default()).unwrap();
+        for (idx, key) in all_keys.enumerate() {
+            let finding = fixture.get(key).unwrap();
+            let mut entries = vec![finding.clone(); idx + 1];
+            if COMPONENT_HEALTH_KEYS.contains(&key) {
+                let mut advisory = finding.clone();
+                advisory
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("effective_severity");
+                entries.push(advisory);
+            }
+            combined[key] = Value::Array(entries);
+        }
+        let results: AnalysisResults = serde_json::from_value(combined).unwrap();
+
+        let categories = check_summary_categories(&results, &rules);
+        let sum: usize = categories.iter().map(|(_, count, _)| *count).sum();
+        assert_eq!(sum, results.total_findings());
+
+        let (dead_code, architecture) = split_summary_categories(&results, &rules);
+        let split_sum: usize = dead_code
+            .iter()
+            .chain(&architecture)
+            .map(|(_, count, _)| *count)
+            .sum();
+        assert_eq!(split_sum, results.total_findings());
+
+        // Advisory-only component health entries produce zero summary rows.
+        let mut advisory_only = serde_json::to_value(AnalysisResults::default()).unwrap();
+        for key in COMPONENT_HEALTH_KEYS {
+            let mut advisory = fixture.get(key).unwrap().clone();
+            advisory
+                .as_object_mut()
+                .unwrap()
+                .remove("effective_severity");
+            advisory_only[key] = Value::Array(vec![advisory]);
+        }
+        let advisory_results: AnalysisResults = serde_json::from_value(advisory_only).unwrap();
+        assert_eq!(advisory_results.total_findings(), 0);
+        let advisory_sum: usize = check_summary_categories(&advisory_results, &rules)
+            .iter()
+            .map(|(_, count, _)| *count)
+            .sum();
+        assert_eq!(advisory_sum, 0);
     }
 }
