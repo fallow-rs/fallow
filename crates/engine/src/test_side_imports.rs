@@ -5,8 +5,9 @@
 //! Its graph has no edge from these files, so an export that only they import
 //! reads as unused. The scan builds the graph of the same project without
 //! production mode, and reads the references of the asked exports from the
-//! test-side files of that graph. [`TestSideMatcher`] decides which files are
-//! test-side.
+//! test-side files of that graph. [`TestSideMatcher`] decides which files count
+//! as test-side importers, including unseeded test files that match test
+//! patterns when no test runner plugin is active.
 //!
 //! The scan keeps its persisted caches in a subfolder of the cache directory.
 //! The graph cache holds one graph, so with a shared folder each production
@@ -142,7 +143,7 @@ fn collect_importers(
         for reference in &export.references {
             let Some(from) = graph
                 .module(reference.from_file)
-                .filter(|node| matcher.is_test_side(node))
+                .filter(|node| matcher.is_production_test_importer(node))
             else {
                 continue;
             };
@@ -205,4 +206,86 @@ pub(crate) fn attach_test_importers(
         finding.test_importers = importers_of(&finding.export);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use fallow_config::{FallowConfig, OutputFormat};
+
+    use super::{TestSideImporter, scan};
+
+    fn write_file(root: &Path, rel: &str, content: &str) {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent directory");
+        }
+        std::fs::write(path, content).expect("write fixture file");
+    }
+
+    #[test]
+    fn scan_finds_importers_from_unseeded_test_files_and_skips_orphan_helpers() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let root = dir.path();
+        write_file(
+            root,
+            "package.json",
+            r#"{"name":"runnerless-scan","type":"module","main":"src/index.js"}"#,
+        );
+        write_file(
+            root,
+            "src/index.js",
+            "import { usedInProd } from \"./lib.js\";\nconsole.log(usedInProd());\n",
+        );
+        write_file(
+            root,
+            "src/lib.js",
+            "export const usedInProd = () => 1;\n\
+             export const usedInTest = () => 2;\n\
+             export const orphanOnly = () => 3;\n\
+             export const dead = () => 4;\n",
+        );
+        write_file(
+            root,
+            "src/lib.test.js",
+            "import test from \"node:test\";\n\
+             import { usedInTest } from \"./lib.js\";\n\
+             test(\"ok\", () => { usedInTest(); });\n",
+        );
+        write_file(
+            root,
+            "test/orphan-helper.js",
+            "import { orphanOnly } from \"../src/lib.js\";\nexport const h = () => orphanOnly();\n",
+        );
+
+        let config = FallowConfig::default().resolve(
+            root.to_path_buf(),
+            OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let lib_path = root.join("src/lib.js");
+        let imports = scan(
+            &config,
+            &[
+                (lib_path.clone(), "usedInTest".to_string()),
+                (lib_path.clone(), "orphanOnly".to_string()),
+                (lib_path.clone(), "dead".to_string()),
+            ],
+        )
+        .expect("test-side import scan succeeds");
+
+        assert_eq!(
+            imports.importers(&lib_path, "usedInTest"),
+            &[TestSideImporter {
+                path: root.join("src/lib.test.js"),
+                value: true,
+            }]
+        );
+        assert!(imports.importers(&lib_path, "orphanOnly").is_empty());
+        assert!(imports.importers(&lib_path, "dead").is_empty());
+    }
 }

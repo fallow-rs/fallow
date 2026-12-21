@@ -399,3 +399,124 @@ fn the_scan_finishes_when_it_starts_on_every_pool_worker() {
         "the combined run with one thread must finish and report the unused files"
     );
 }
+
+fn write_runnerless_node_test_project(root: &Path) {
+    write(
+        root,
+        "package.json",
+        r#"{
+  "name": "runnerless-node-test",
+  "type": "module",
+  "main": "src/index.js"
+}"#,
+    );
+    write(
+        root,
+        "src/index.js",
+        "import { usedInProd } from \"./lib.js\";\nconsole.log(usedInProd());\n",
+    );
+    write(
+        root,
+        "src/lib.js",
+        "export const usedInProd = () => 1;\n\
+         export const usedInTest = () => 2;\n\
+         export const dead = () => 3;\n",
+    );
+    write(
+        root,
+        "src/lib.test.js",
+        "import test from \"node:test\";\n\
+         import assert from \"node:assert/strict\";\n\
+         import { usedInTest } from \"./lib.js\";\n\
+         test(\"usedInTest\", () => { assert.equal(usedInTest(), 2); });\n",
+    );
+}
+
+/// A project with `node:test` files and no test script, runner dependency, or
+/// runner config still withholds exports imported by test-matching files during
+/// `fix --production`, while removing unrelated dead exports and keeping normal
+/// reachability rules intact.
+#[test]
+fn fix_production_keeps_exports_imported_by_runnerless_node_test_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_runnerless_node_test_project(root);
+
+    let prod_dead_code = run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--production", "--format", "json", "--quiet"],
+    );
+    let prod_envelope = crate::common::parse_analysis(&prod_dead_code);
+    let findings = prod_envelope["unused_exports"].as_array().unwrap();
+    let finding = |name: &str| {
+        findings
+            .iter()
+            .find(|item| item["path"] == "src/lib.js" && item["export_name"] == name)
+            .unwrap_or_else(|| panic!("no finding for {name}: {prod_envelope:#}"))
+    };
+
+    let used_in_test = finding("usedInTest");
+    assert_eq!(
+        used_in_test["test_importers"],
+        serde_json::json!({ "files": ["src/lib.test.js"], "remaining": 0 })
+    );
+    assert_eq!(used_in_test["actions"][0]["auto_fixable"], false);
+
+    let dead = finding("dead");
+    assert!(dead.get("test_importers").is_none());
+    assert_eq!(dead["actions"][0]["auto_fixable"], true);
+
+    let dry_run = run_fallow_in_root(
+        "fix",
+        root,
+        &["--production", "--dry-run", "--format", "json", "--quiet"],
+    );
+    assert_eq!(dry_run.code, 0, "{}", dry_run.stderr);
+    let dry_envelope = parse_json(&dry_run);
+    let mut lib_entries: Vec<(String, Option<String>)> = dry_envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fix| fix["type"] == "remove_export" && fix["path"] == "src/lib.js")
+        .map(|fix| {
+            (
+                fix["name"].as_str().unwrap().to_string(),
+                fix["skip_reason"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    lib_entries.sort();
+    assert_eq!(
+        lib_entries,
+        [
+            ("dead".to_string(), None),
+            ("usedInTest".to_string(), Some("test_importers".to_string())),
+        ],
+        "expected usedInTest to be withheld and dead to remain fixable: {dry_envelope:#}"
+    );
+
+    let applied =
+        crate::common::apply_fix_plan(root, &["--production", "--format", "json", "--quiet"]);
+    assert_eq!(applied.code, 0, "{}", applied.stderr);
+    let fixed = std::fs::read_to_string(root.join("src/lib.js")).unwrap();
+    assert!(
+        fixed.contains("export const usedInTest ="),
+        "usedInTest must keep its export:\n{fixed}"
+    );
+    assert!(
+        fixed.contains("\nconst dead ="),
+        "dead must lose its export:\n{fixed}"
+    );
+
+    let normal_dead_code = run_fallow_in_root("dead-code", root, &["--format", "json", "--quiet"]);
+    let normal_envelope = crate::common::parse_analysis(&normal_dead_code);
+    assert!(
+        normal_envelope["unused_files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|file| file["path"] == "src/lib.test.js"),
+        "normal reachability must still classify the unseeded test file as unused: {normal_envelope:#}"
+    );
+}
