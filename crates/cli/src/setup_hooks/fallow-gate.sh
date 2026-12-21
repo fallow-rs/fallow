@@ -296,6 +296,29 @@ GATE_TARGET_EXCLUDED=()
 GATE_PATH_ENTRIES=()
 GATE_PATH_REAL=()
 
+# 1 when bash runs in a Windows shell (Git Bash, MSYS2, or Cygwin), where a
+# drive-letter path such as C:/repo or C:\repo is absolute. On POSIX systems,
+# C:/repo is relative and must stay relative.
+GATE_IS_WINDOWS=0
+case "${OSTYPE:-}:${MSYSTEM:-}" in
+  msys*:* | cygwin*:* | *:MINGW* | *:MSYS* | *:UCRT* | *:CLANG* | *:CYGWIN*)
+    GATE_IS_WINDOWS=1
+    ;;
+esac
+
+# Returns 0 when path $1 is absolute for the current shell platform.
+gate_is_abs_path() {
+  case "$1" in
+    /*) return 0 ;;
+  esac
+  if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
+    case "$1" in
+      [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]:[\\/]*) return 0 ;;
+    esac
+  fi
+  return 1
+}
+
 # Sets RESOLVED to the physical path of directory $1. Returns 1 when $1 is
 # empty or is not a directory.
 gate_resolve_dir() {
@@ -315,10 +338,9 @@ gate_step_path() {
   case "$1" in
     \~ | \~/*) [ -z "${HOME:-}" ] || STEP_PATH="$HOME${1:1}" ;;
   esac
-  case "$STEP_PATH" in
-    /*) ;;
-    *) STEP_PATH="./$STEP_PATH" ;;
-  esac
+  if ! gate_is_abs_path "$STEP_PATH"; then
+    STEP_PATH="./$STEP_PATH"
+  fi
 }
 
 # Sets RESOLVED to the physical path of the directory that the git write
@@ -340,10 +362,9 @@ gate_resolve_candidate() {
       CDPATH='' cd "-${step:0:1}" -- "$STEP_PATH" 2>/dev/null || GATE_STEP_FAILED=1
     done
     step="$CANDIDATE_REST"
-    case "$step" in
-      "" | /*) ;;
-      *) step="./$step" ;;
-    esac
+    if [ -n "$step" ] && ! gate_is_abs_path "$step"; then
+      step="./$step"
+    fi
     CDPATH='' cd -P -- "${step:-.}" 2>/dev/null && RESOLVED="$PWD" || ok=0
   fi
   CDPATH='' cd -- "$back" 2>/dev/null || gate_cannot_return "$back"
@@ -412,16 +433,19 @@ gate_candidate_text() {
   rest="$CANDIDATE_REST"
   for part in ${CANDIDATE_STEPS[@]+"${CANDIDATE_STEPS[@]}"}; do
     gate_step_path "${part:1}"
-    case "$STEP_PATH" in
-      /*) CANDIDATE_TEXT="$STEP_PATH" ;;
-      *) CANDIDATE_TEXT="$CANDIDATE_TEXT/${STEP_PATH#./}" ;;
-    esac
+    if gate_is_abs_path "$STEP_PATH"; then
+      CANDIDATE_TEXT="$STEP_PATH"
+    else
+      CANDIDATE_TEXT="$CANDIDATE_TEXT/${STEP_PATH#./}"
+    fi
   done
-  case "$rest" in
-    "") ;;
-    /*) CANDIDATE_TEXT="$rest" ;;
-    *) CANDIDATE_TEXT="$CANDIDATE_TEXT/$rest" ;;
-  esac
+  if [ -n "$rest" ]; then
+    if gate_is_abs_path "$rest"; then
+      CANDIDATE_TEXT="$rest"
+    else
+      CANDIDATE_TEXT="$CANDIDATE_TEXT/$rest"
+    fi
+  fi
 }
 
 # Returns 0 when path $1 is directory $2 or a path below it, in any letter
@@ -476,12 +500,21 @@ gate_exclude_tree() {
   [ -n "$dir" ] || return 0
   ! gate_resolve_dir "$dir" || dir="$RESOLVED"
   tree="$dir"
+  if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
+    tree="${tree//\\//}"
+  fi
   while [ ! -e "$tree/.git" ]; do
     if [ -z "$tree" ] || [ "$tree" = / ]; then
       tree=""
       break
     fi
-    tree="${tree%/*}"
+    case "$tree" in
+      */*) tree="${tree%/*}" ;;
+      *)
+        tree=""
+        break
+        ;;
+    esac
     [ -n "$tree" ] || tree=/
   done
   if [ -n "$tree" ]; then
@@ -1183,10 +1216,14 @@ gate_scan_cd() {
     \~*) ;;
     *) case "$word" in \~*) word="./$word" ;; esac ;;
   esac
-  case "$word" in
-    /* | \~ | \~/*) dir="$mode$word" ;;
-    *) dir="${cd_dir:+$cd_dir$GATE_CD_SEP}$mode$word" ;;
-  esac
+  if gate_is_abs_path "$word"; then
+    dir="$mode$word"
+  else
+    case "$word" in
+      \~ | \~/*) dir="$mode$word" ;;
+      *) dir="${cd_dir:+$cd_dir$GATE_CD_SEP}$mode$word" ;;
+    esac
+  fi
   GIT_WRITE_CANDIDATES+=("$dir$GATE_REST_SEP")
   if [ "$name" = pushd ]; then
     # `pushd -n` puts the directory below the current one on the stack, so
@@ -1211,19 +1248,33 @@ gate_unquote() {
 # Prints the parent directory of path $1, as dirname does for a path without
 # a trailing slash.
 gate_parent() {
-  case "$1" in
-    /*/*) printf '%s\n' "${1%/*}" ;;
+  local p="$1"
+  if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
+    case "$p" in
+      [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]:[\\/]*)
+        p="${p//\\//}"
+        case "$p" in
+          ?:/*/*) printf '%s\n' "${p%/*}" ;;
+          *) printf '%s/\n' "${p:0:2}" ;;
+        esac
+        return 0
+        ;;
+    esac
+  fi
+  case "$p" in
+    /*/*) printf '%s\n' "${p%/*}" ;;
     /*) printf '/\n' ;;
-    */*) printf '%s\n' "${1%/*}" ;;
+    */*) printf '%s\n' "${p%/*}" ;;
     *) printf '.\n' ;;
   esac
 }
 
 gate_join() {
-  case "$2" in
-    /*) printf '%s\n' "$2" ;;
-    *) printf '%s\n' "${1:+$1/}$2" ;;
-  esac
+  if gate_is_abs_path "$2"; then
+    printf '%s\n' "$2"
+  else
+    printf '%s\n' "${1:+${1%/}/}$2"
+  fi
 }
 
 # Sets GATE_OUT to $1 with each `(` and `)` of a subshell or a command substitution on
@@ -1367,6 +1418,10 @@ is_git_write_command() {
           GIT_DIR=?*)
             gate_path_word "${1#*=}" "${@:2}"
             value="${PATH_WORD%/}"
+            if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
+              value="${value//\\//}"
+              value="${value%/}"
+            fi
             if [ "${value##*/}" = .git ]; then
               GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_parent "$value")")
             fi
@@ -1424,6 +1479,10 @@ is_git_write_command() {
           --work-tree) GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_join "$dir" "$value")") ;;
           --git-dir)
             value="${value%/}"
+            if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
+              value="${value//\\//}"
+              value="${value%/}"
+            fi
             if [ "${value##*/}" = .git ]; then
               GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_join "$dir" "$(gate_parent "$value")")")
             fi
@@ -2531,12 +2590,14 @@ gate_inert_option() {
 gate_cd_step() {
   local word logical physical
   word="$(gate_unquote "$3")"
-  case "$word" in
-    /* | ./* | ../* | . | ..) ;;
-    *) return 1 ;;
-  esac
-  logical="$(CDPATH='' cd -L "$1" 2>/dev/null && CDPATH='' cd -L "$word" 2>/dev/null && pwd -P)" || return 1
-  physical="$(CDPATH='' cd -P "$2" 2>/dev/null && CDPATH='' cd -P "$word" 2>/dev/null && pwd -P)" || return 1
+  if ! gate_is_abs_path "$word"; then
+    case "$word" in
+      ./* | ../* | . | ..) ;;
+      *) return 1 ;;
+    esac
+  fi
+  logical="$(CDPATH='' cd -L -- "$1" 2>/dev/null && CDPATH='' cd -L -- "$word" 2>/dev/null && pwd -P)" || return 1
+  physical="$(CDPATH='' cd -P -- "$2" 2>/dev/null && CDPATH='' cd -P -- "$word" 2>/dev/null && pwd -P)" || return 1
   [ "$logical" = "$physical" ] || return 1
   printf '%s\n' "$physical"
 }
