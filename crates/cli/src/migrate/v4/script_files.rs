@@ -100,13 +100,22 @@ pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         })
         .map(ignore::DirEntry::into_path)
         .collect();
-    for name in ROOT_TASK_RUNNERS {
-        let candidate = root.join(name);
-        if !files.contains(&candidate)
-            && std::fs::symlink_metadata(&candidate)
-                .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
-        {
-            files.push(candidate);
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.filter_map(Result::ok) {
+            let file_name = entry.file_name();
+            if !file_name
+                .to_str()
+                .is_some_and(|name| ROOT_TASK_RUNNERS.contains(&name))
+            {
+                continue;
+            }
+            let candidate = entry.path();
+            if !files.contains(&candidate)
+                && std::fs::symlink_metadata(&candidate)
+                    .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+            {
+                files.push(candidate);
+            }
         }
     }
     files
@@ -533,4 +542,62 @@ fn old_selection_lines_for_path(
 #[cfg(test)]
 pub(super) fn old_selection_lines(source: &str, gates: HealthGateOptions) -> Vec<(usize, String)> {
     old_selection_lines_for_path(std::path::Path::new("script.sh"), source, gates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_files_reports_single_justfile_without_case_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(
+            root.join("justfile"),
+            "lint:\n\tfallow check --unused-files\n",
+        )
+        .unwrap();
+
+        let files = command_files(&root);
+        let justfiles: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("justfile"))
+            })
+            .collect();
+        assert_eq!(
+            justfiles,
+            vec![&root.join("justfile")],
+            "expected a single justfile entry, got: {justfiles:?}"
+        );
+    }
+
+    #[test]
+    fn command_files_keeps_gitignored_root_task_runner_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join(".gitignore"), "justfile\nmise.toml\n").unwrap();
+        std::fs::write(
+            root.join("justfile"),
+            "lint:\n\tfallow check --unused-files\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("mise.toml"),
+            "[tasks]\nlint = \"fallow check --unused-files\"\n",
+        )
+        .unwrap();
+
+        let files = command_files(&root);
+        let justfiles: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("justfile"))
+            })
+            .collect();
+        assert_eq!(justfiles, vec![&root.join("justfile")]);
+        assert!(files.contains(&root.join("mise.toml")));
+    }
 }

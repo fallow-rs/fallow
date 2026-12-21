@@ -8,7 +8,9 @@ pub(super) use fallow_config::{
     RegressionBaseline, RunCommand, RunRequest, closest_known_rule_name as closest_rule_name,
     jsonc, render_config_edits, replacement_rule_code, toml_input, yaml,
 };
-use fallow_config::{ConfigOverride, DetectionMode, DuplicationConfig, ResolvedNormalization};
+use fallow_config::{
+    ConfigOverride, DetectionMode, DuplicationConfig, ProductionAnalysis, ResolvedNormalization,
+};
 use fallow_engine::baseline::{
     BaselineConfigKeys, BaselineFile, BaselineKind, configured_baseline,
 };
@@ -262,6 +264,7 @@ fn upgrade_legacy_baseline(
     mut source: Value,
 ) -> Result<Option<String>, String> {
     let display_path = relative_path.to_string_lossy().replace('\\', "/");
+    check_legacy_production_scope(&source, config, kind, &display_path)?;
     let mut dropped_clones = Vec::new();
     if matches!(kind, BaselineKind::Duplication)
         && BaselineFile::is_legacy_single_analysis_baseline(&source, BaselineKind::Duplication)
@@ -306,6 +309,45 @@ fn upgrade_legacy_baseline(
             Ok(None)
         }
         Err(error) => Err(error.into_message(Some(&display_path))),
+    }
+}
+
+fn check_legacy_production_scope(
+    source: &Value,
+    config: &FallowConfig,
+    kind: BaselineKind,
+    display_path: &str,
+) -> Result<(), String> {
+    let saved_mode = super::baseline::saved_baseline_mode(source)?;
+    let analysis = match kind {
+        BaselineKind::DeadCode => ProductionAnalysis::DeadCode,
+        BaselineKind::Health => ProductionAnalysis::Health,
+        BaselineKind::Duplication => ProductionAnalysis::Duplication,
+    };
+    if !config.production.for_analysis(analysis) || saved_mode.production {
+        return Ok(());
+    }
+    let save_command = baseline_save_command(kind);
+    let guidance = match super::baseline::shell_baseline_arg(display_path) {
+        Some(arg) => format!(
+            "Align the config production setting with the saved baseline, or save a fresh baseline with `{save_command} {arg}`."
+        ),
+        None => format!(
+            "Align the config production setting with the saved baseline, or save a fresh {} baseline from the project root.",
+            kind.as_str()
+        ),
+    };
+    Err(format!(
+        "{display_path}: saved non-production {} baseline does not match configured production mode. {guidance}",
+        kind.as_str()
+    ))
+}
+
+const fn baseline_save_command(kind: BaselineKind) -> &'static str {
+    match kind {
+        BaselineKind::DeadCode => "fallow dead-code --save-baseline",
+        BaselineKind::Health => "fallow health --save-baseline",
+        BaselineKind::Duplication => "fallow duplication --save-baseline",
     }
 }
 

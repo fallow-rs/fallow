@@ -100,7 +100,8 @@ fn is_sibling_config_name(name: &str) -> bool {
             .and_then(|rest| rest.strip_suffix(suffix))
             .is_some_and(|mid| !mid.is_empty())
     };
-    has_middle(".fallowrc.", ".json")
+    support::CONFIG_FILE_NAMES.contains(&name)
+        || has_middle(".fallowrc.", ".json")
         || has_middle(".fallowrc.", ".jsonc")
         || has_middle("fallow.", ".toml")
 }
@@ -264,4 +265,47 @@ fn display_path(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shadowed_standard_configs_get_secondary_migration_notes_without_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let primary = root.join(".fallowrc.json");
+        std::fs::write(&primary, r#"{"rules":{"unused-files":"error"}}"#).unwrap();
+        let shadowed_toml = root.join("fallow.toml");
+        let shadowed_dot_toml = root.join(".fallow.toml");
+        let shadowed_jsonc = root.join(".fallowrc.jsonc");
+        std::fs::write(&shadowed_toml, "[rules]\nunused-files = \"warn\"\n").unwrap();
+        std::fs::write(&shadowed_dot_toml, "[rules]\nunused-files = \"error\"\n").unwrap();
+        std::fs::write(&shadowed_jsonc, r#"{"rules":{"unused-files":"warn"}}"#).unwrap();
+
+        let mut plan = Plan::new(&root);
+        let handled = FxHashSet::from_iter([dunce::canonicalize(&primary).unwrap()]);
+        add(&mut plan, &handled);
+
+        assert!(plan.changes().is_empty(), "hints must not rewrite files");
+        assert!(
+            !plan
+                .notes
+                .iter()
+                .any(|note| note.contains(".fallowrc.json ")),
+            "primary handled config should not be noted: {:?}",
+            plan.notes
+        );
+        for name in ["fallow.toml", ".fallow.toml", ".fallowrc.jsonc"] {
+            assert!(
+                plan.notes.iter().any(|note| {
+                    note.contains(&format!("Secondary config {name} uses v3 settings."))
+                        && note.contains(&format!("fallow migrate v4 --write --config {name}"))
+                }),
+                "expected note for shadowed config {name}, got: {:?}",
+                plan.notes
+            );
+        }
+    }
 }

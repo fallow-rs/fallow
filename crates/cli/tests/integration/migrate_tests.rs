@@ -2858,3 +2858,185 @@ fn migrate_dry_run_format_json_empty_root_emits_json_error_envelope() {
         "{json}"
     );
 }
+
+fn write_production_baseline_fixture(
+    root: &std::path::Path,
+    config_json: &str,
+    scope_reasons: Option<&[&str]>,
+) {
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","type":"module","main":"src/index.js"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.js"),
+        "export function run() { return 1; }\n",
+    )
+    .unwrap();
+    fs::write(root.join(".fallowrc.json"), config_json).unwrap();
+
+    let mut dead_code = serde_json::json!({
+        "unused_files": [],
+        "unused_exports": [],
+        "unused_types": [],
+        "unused_dependencies": [],
+        "unused_dev_dependencies": []
+    });
+    let mut dupes = serde_json::json!({
+        "kind": "dupes",
+        "normalized_clone_fingerprints": []
+    });
+    let mut health = serde_json::json!({
+        "kind": "health",
+        "identity_finding_counts": {}
+    });
+    if let Some(reasons) = scope_reasons {
+        dead_code["scope_reasons"] = serde_json::json!(reasons);
+        dupes["scope_reasons"] = serde_json::json!(reasons);
+        health["scope_reasons"] = serde_json::json!(reasons);
+    }
+    fs::write(root.join("dead.json"), dead_code.to_string()).unwrap();
+    fs::write(root.join("dupes.json"), dupes.to_string()).unwrap();
+    fs::write(root.join("health.json"), health.to_string()).unwrap();
+}
+
+#[test]
+fn migrate_v4_rejects_mismatched_production_baselines_without_writing() {
+    // Global production: true with unmarked baselines fails atomically.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let original_config = r#"{"production":true,"duplicates":{"mode":"semantic"},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#;
+        write_production_baseline_fixture(root, original_config, None);
+        let original_dead = fs::read_to_string(root.join("dead.json")).unwrap();
+        let original_dupes = fs::read_to_string(root.join("dupes.json")).unwrap();
+        let original_health = fs::read_to_string(root.join("health.json")).unwrap();
+
+        let out = run_migrate_v4_write(root);
+        assert_eq!(
+            out.code, 2,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        let err = parse_json(&out);
+        let message = err["message"].as_str().unwrap_or_default();
+        assert!(message.contains("dead.json"), "{message}");
+        assert!(message.contains("non-production"), "{message}");
+        assert!(message.contains("production"), "{message}");
+        assert!(
+            message.contains("fallow dead-code --save-baseline dead.json"),
+            "{message}"
+        );
+        // Planning error prevents all writes atomically.
+        assert_eq!(
+            fs::read_to_string(root.join(".fallowrc.json")).unwrap(),
+            original_config
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("dead.json")).unwrap(),
+            original_dead
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("dupes.json")).unwrap(),
+            original_dupes
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("health.json")).unwrap(),
+            original_health
+        );
+    }
+
+    // Per-analysis production settings reject unmarked baselines atomically.
+    for (original_config, expected_path, expected_save) in [
+        (
+            r#"{"production":{"deadCode":true},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#,
+            "dead.json",
+            "fallow dead-code --save-baseline dead.json",
+        ),
+        (
+            r#"{"production":{"dupes":true},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#,
+            "dupes.json",
+            "fallow duplication --save-baseline dupes.json",
+        ),
+        (
+            r#"{"production":{"health":true},"baselines":{"health":"health.json"}}"#,
+            "health.json",
+            "fallow health --save-baseline health.json",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_production_baseline_fixture(root, original_config, None);
+
+        let out = run_migrate_v4_write(root);
+        assert_eq!(
+            out.code, 2,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        let message = parse_json(&out)["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(message.contains(expected_path), "{message}");
+        assert!(message.contains(expected_save), "{message}");
+        assert_eq!(
+            fs::read_to_string(root.join(".fallowrc.json")).unwrap(),
+            original_config
+        );
+    }
+}
+
+#[test]
+fn migrate_v4_accepts_matching_production_baselines_and_loads_in_subsequent_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = r#"{"production":true,"duplicates":{"mode":"semantic"},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#;
+    write_production_baseline_fixture(root, config, Some(&["production"]));
+
+    let out = run_migrate_v4_write(root);
+    assert_eq!(
+        out.code, 0,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+
+    for subcommand in ["dead-code", "duplication", "health"] {
+        let run = run_fallow_raw(&[
+            subcommand,
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(
+            run.code, 0,
+            "{subcommand} should load migrated production baseline cleanly; stdout: {}\nstderr: {}",
+            run.stdout, run.stderr
+        );
+    }
+
+    // Standalone `migrate --from` stays independent of project config production mode.
+    let standalone_path = root.join("standalone.json");
+    fs::write(
+        &standalone_path,
+        r#"{"kind":"health","identity_finding_counts":{}}"#,
+    )
+    .unwrap();
+    let standalone = run_fallow_raw(&[
+        "migrate",
+        "--from",
+        standalone_path.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(
+        standalone.code, 0,
+        "standalone migrate --from must stay independent; stdout: {}\nstderr: {}",
+        standalone.stdout, standalone.stderr
+    );
+}
