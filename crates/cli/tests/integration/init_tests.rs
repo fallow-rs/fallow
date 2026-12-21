@@ -1037,3 +1037,36 @@ fn init_rejects_unsupported_format_without_writing_files() {
     assert!(dir.join(".fallowrc.json").exists());
     cleanup(&dir);
 }
+
+#[test]
+fn init_grouped_short_format_overrides_env_and_env_alone_stays_human() {
+    let dir = init_temp_dir("reject-grouped-short-format");
+    let output = crate::common::run_fallow_raw_with_env(
+        &["init", "--root", dir.to_str().unwrap(), "-qfjson"],
+        &[("FALLOW_FORMAT", "human")],
+    );
+    assert_eq!(
+        output.code, 2,
+        "FALLOW_FORMAT=human fallow init -qfjson must exit 2, stdout={}, stderr={}",
+        output.stdout, output.stderr
+    );
+    assert!(
+        !dir.join(".fallowrc.json").exists(),
+        "init -qfjson must not write .fallowrc.json"
+    );
+    cleanup(&dir);
+
+    // Without an explicit --format flag, init ignores FALLOW_FORMAT and stays human-only.
+    let env_dir = init_temp_dir("env-only-stays-human");
+    let env_output = crate::common::run_fallow_raw_with_env(
+        &["init", "--root", env_dir.to_str().unwrap(), "--quiet"],
+        &[("FALLOW_FORMAT", "json")],
+    );
+    assert_eq!(
+        env_output.code, 0,
+        "FALLOW_FORMAT=json fallow init without explicit --format must stay human-only, stderr={}",
+        env_output.stderr
+    );
+    assert!(env_dir.join(".fallowrc.json").exists());
+    cleanup(&env_dir);
+}

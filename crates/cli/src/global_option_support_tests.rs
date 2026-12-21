@@ -11,7 +11,7 @@ fn rejection(args: &[&str]) -> Option<String> {
         .try_get_matches_from(argv)
         .expect("the command line parses");
     let cli = Cli::from_arg_matches(&matches).expect("the command line converts");
-    let output = crate::cli_format::resolve_format(&cli).output;
+    let output = crate::cli_format::resolve_format_with_matches(&cli, &matches).output;
     rejected_option(&root, &matches, output, None)
 }
 

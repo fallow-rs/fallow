@@ -439,6 +439,44 @@ fn project_list_commands_reject_unsupported_formats() {
 }
 
 #[test]
+fn project_list_grouped_short_format_precedence_over_env() {
+    let root = crate::common::fixture_path("basic-project");
+    let root = root.to_str().expect("fixture path should be UTF-8");
+
+    let rejected_boundaries = crate::common::run_fallow_raw_with_env(
+        &["project", "boundaries", "--root", root, "-qfsarif"],
+        &[("FALLOW_FORMAT", "human")],
+    );
+    assert_eq!(
+        rejected_boundaries.code, 2,
+        "FALLOW_FORMAT=human project boundaries -qfsarif must exit 2, stdout={}, stderr={}",
+        rejected_boundaries.stdout, rejected_boundaries.stderr
+    );
+
+    let accepted_json = crate::common::run_fallow_raw_with_env(
+        &["project", "info", "--root", root, "-qfjson"],
+        &[("FALLOW_FORMAT", "sarif")],
+    );
+    assert_eq!(
+        accepted_json.code, 0,
+        "FALLOW_FORMAT=sarif project info -qfjson must exit 0, stderr={}",
+        accepted_json.stderr
+    );
+    let json = parse_json(&accepted_json);
+    assert_eq!(json["kind"].as_str(), Some("project-info"));
+
+    let rejected_env = crate::common::run_fallow_raw_with_env(
+        &["project", "info", "--root", root, "--quiet"],
+        &[("FALLOW_FORMAT", "sarif")],
+    );
+    assert_eq!(
+        rejected_env.code, 2,
+        "FALLOW_FORMAT=sarif project info must exit 2, stdout={}, stderr={}",
+        rejected_env.stdout, rejected_env.stderr
+    );
+}
+
+#[test]
 fn list_json_files_are_sorted_alphabetically() {
     let output = run_list("basic-project", &["--files", "--format", "json"]);
     let json = parse_json(&output);
