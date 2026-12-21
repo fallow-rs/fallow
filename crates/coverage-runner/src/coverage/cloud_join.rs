@@ -249,6 +249,36 @@ const fn tracking_state_rank(state: CloudTrackingState) -> u8 {
     }
 }
 
+/// Precedence tier of one cloud row when merging variants of a local function.
+///
+/// A non-`Called` row with positive `hit_count` ranks above `NeverCalled` and
+/// `Untracked` so positive call evidence never degrades to `safe_to_delete`.
+fn row_merge_tier(row: &CloudRuntimeFunction) -> u8 {
+    if row.tracking_state == CloudTrackingState::Called {
+        4
+    } else if row.hit_count.is_some_and(|hits| hits > 0) {
+        3
+    } else {
+        tracking_state_rank(row.tracking_state)
+    }
+}
+
+const fn tier_to_tracking_state(tier: u8) -> CloudTrackingState {
+    match tier {
+        4 => CloudTrackingState::Called,
+        3 | 0 => CloudTrackingState::Unknown,
+        2 => CloudTrackingState::NeverCalled,
+        _ => CloudTrackingState::Untracked,
+    }
+}
+
+fn row_has_observation_evidence(row: &CloudRuntimeFunction) -> bool {
+    matches!(
+        row.tracking_state,
+        CloudTrackingState::Called | CloudTrackingState::NeverCalled
+    ) || row.hit_count.is_some_and(|hits| hits > 0)
+}
+
 const fn never_called_source_rank(source: CloudNeverCalledSource) -> u8 {
     match source {
         CloudNeverCalledSource::RuntimeObserved => 2,
@@ -259,20 +289,22 @@ const fn never_called_source_rank(source: CloudNeverCalledSource) -> u8 {
 
 /// Merge multiple cloud rows that resolved to the same local AST function.
 ///
-/// Drops `column_number` from `cloud_context` when distinct non-null columns
-/// are merged so combined metrics are not attributed to one column variant.
+/// Keeps a single unambiguous non-null `column_number` regardless of primary
+/// row order, and removes `column_number` when distinct non-null columns are
+/// merged so combined metrics are not attributed to one column variant.
 fn merge_cloud_function_rows<'a>(
     rows: &[&'a CloudRuntimeFunction],
 ) -> Cow<'a, CloudRuntimeFunction> {
     if let [only] = rows {
         return Cow::Borrowed(only);
     }
-    let merged_state = rows
+    let winning_tier = rows
         .iter()
-        .map(|row| row.tracking_state)
-        .max_by_key(|&state| tracking_state_rank(state))
-        .unwrap_or(CloudTrackingState::Unknown);
-    let primary = select_primary_row(rows, merged_state);
+        .map(|row| row_merge_tier(row))
+        .max()
+        .unwrap_or(0);
+    let merged_state = tier_to_tracking_state(winning_tier);
+    let primary = select_primary_row(rows, winning_tier, merged_state);
     let never_called_source = if merged_state == CloudTrackingState::NeverCalled {
         rows.iter()
             .filter(|row| row.tracking_state == CloudTrackingState::NeverCalled)
@@ -282,12 +314,8 @@ fn merge_cloud_function_rows<'a>(
     } else {
         CloudNeverCalledSource::Unknown
     };
-    let hit_count = merged_hit_count(rows, merged_state, primary.hit_count);
-    let deployments_observed = rows
-        .iter()
-        .map(|row| row.deployments_observed)
-        .max()
-        .unwrap_or(0);
+    let hit_count = merged_hit_count(rows, winning_tier, primary.hit_count);
+    let deployments_observed = merged_deployments_observed(rows, winning_tier);
     let untracked_reason = if merged_state == CloudTrackingState::Untracked {
         rows.iter()
             .filter(|row| row.tracking_state == CloudTrackingState::Untracked)
@@ -297,7 +325,7 @@ fn merge_cloud_function_rows<'a>(
         None
     };
     let period_tracking_state = merged_period_tracking_state(rows);
-    let extra = merge_cloud_extra(rows, primary);
+    let extra = merge_cloud_extra(rows, primary, merged_state);
 
     Cow::Owned(CloudRuntimeFunction {
         file_path: primary.file_path.clone(),
@@ -319,11 +347,12 @@ fn merge_cloud_function_rows<'a>(
 
 fn select_primary_row<'a>(
     rows: &[&'a CloudRuntimeFunction],
+    winning_tier: u8,
     merged_state: CloudTrackingState,
 ) -> &'a CloudRuntimeFunction {
     rows.iter()
         .enumerate()
-        .filter(|(_, row)| row.tracking_state == merged_state)
+        .filter(|(_, row)| row_merge_tier(row) == winning_tier)
         .max_by_key(|(index, row)| primary_row_key(row, merged_state, *index))
         .map_or(rows[0], |(_, row)| *row)
 }
@@ -353,18 +382,40 @@ fn primary_row_key(
 
 fn merged_hit_count(
     rows: &[&CloudRuntimeFunction],
-    merged_state: CloudTrackingState,
+    winning_tier: u8,
     primary_hits: Option<u64>,
 ) -> Option<u64> {
-    match merged_state {
-        CloudTrackingState::Called => rows
+    match winning_tier {
+        4 => rows
             .iter()
-            .filter(|row| row.tracking_state == CloudTrackingState::Called)
+            .filter(|row| {
+                row.tracking_state == CloudTrackingState::Called
+                    || row.hit_count.is_some_and(|hits| hits > 0)
+            })
             .filter_map(|row| row.hit_count)
             .reduce(u64::saturating_add),
-        CloudTrackingState::NeverCalled => Some(0),
-        CloudTrackingState::Untracked => None,
-        CloudTrackingState::Unknown => primary_hits,
+        3 => rows
+            .iter()
+            .filter_map(|row| row.hit_count.filter(|&hits| hits > 0))
+            .reduce(u64::saturating_add),
+        2 => Some(0),
+        1 => None,
+        _ => primary_hits,
+    }
+}
+
+fn merged_deployments_observed(rows: &[&CloudRuntimeFunction], winning_tier: u8) -> u32 {
+    if winning_tier >= 2 {
+        rows.iter()
+            .filter(|row| row_has_observation_evidence(row))
+            .map(|row| row.deployments_observed)
+            .max()
+            .unwrap_or(0)
+    } else {
+        rows.iter()
+            .map(|row| row.deployments_observed)
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -399,14 +450,80 @@ fn history_u64(row: &CloudRuntimeFunction, field: &str) -> Option<u64> {
 fn merge_cloud_extra(
     rows: &[&CloudRuntimeFunction],
     primary: &CloudRuntimeFunction,
+    merged_state: CloudTrackingState,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut extra = primary.extra.clone();
+    backfill_secondary_extra(rows, merged_state, &mut extra);
     merge_test_coverage_extra(rows, &mut extra);
     merge_deployment_history_extra(rows, &mut extra);
-    if has_distinct_column_numbers(rows) {
-        extra.remove("column_number");
-    }
+    merge_column_number_extra(rows, &mut extra);
     extra
+}
+
+fn backfill_secondary_extra(
+    rows: &[&CloudRuntimeFunction],
+    merged_state: CloudTrackingState,
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let mut ordered: Vec<(usize, &CloudRuntimeFunction)> =
+        rows.iter().copied().enumerate().collect();
+    ordered.sort_by(|(left_idx, left), (right_idx, right)| {
+        (
+            row_merge_tier(right),
+            primary_row_key(right, merged_state, *right_idx),
+        )
+            .cmp(&(
+                row_merge_tier(left),
+                primary_row_key(left, merged_state, *left_idx),
+            ))
+    });
+    for (_, row) in ordered {
+        for (key, value) in &row.extra {
+            if matches!(
+                key.as_str(),
+                "column_number"
+                    | "covered_by_test"
+                    | "test_hit_count"
+                    | "previous_deployment_history"
+            ) {
+                continue;
+            }
+            let replace = match extra.get(key) {
+                None => true,
+                Some(existing) => existing.is_null() && !value.is_null(),
+            };
+            if replace {
+                extra.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn merge_column_number_extra(
+    rows: &[&CloudRuntimeFunction],
+    extra: &mut serde_json::Map<String, serde_json::Value>,
+) {
+    let mut distinct: Option<&serde_json::Value> = None;
+    for row in rows {
+        let Some(column) = row
+            .extra
+            .get("column_number")
+            .filter(|value| !value.is_null())
+        else {
+            continue;
+        };
+        match distinct {
+            None => distinct = Some(column),
+            Some(prev) if prev != column => {
+                extra.remove("column_number");
+                return;
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(column) = distinct {
+        extra.insert("column_number".to_owned(), column.clone());
+    }
 }
 
 fn merge_test_coverage_extra(
@@ -501,25 +618,6 @@ fn merge_deployment_history_extra(
         "previous_deployment_history".to_owned(),
         serde_json::Value::Object(merged),
     );
-}
-
-fn has_distinct_column_numbers(rows: &[&CloudRuntimeFunction]) -> bool {
-    let mut first: Option<&serde_json::Value> = None;
-    for row in rows {
-        let Some(column) = row
-            .extra
-            .get("column_number")
-            .filter(|value| !value.is_null())
-        else {
-            continue;
-        };
-        match first {
-            None => first = Some(column),
-            Some(prev) if prev != column => return true,
-            Some(_) => {}
-        }
-    }
-    false
 }
 
 fn collect_called_cloud_function(

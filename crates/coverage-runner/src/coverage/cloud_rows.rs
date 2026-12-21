@@ -164,92 +164,81 @@ pub(super) fn cloud_importance_entries(
 fn dedupe_blast_radius_entries(
     entries: impl Iterator<Item = fallow_output::RuntimeCoverageBlastRadiusEntry>,
 ) -> Vec<fallow_output::RuntimeCoverageBlastRadiusEntry> {
-    let mut deduped: Vec<fallow_output::RuntimeCoverageBlastRadiusEntry> = Vec::new();
-    let mut by_stable_id: FxHashMap<String, usize> = FxHashMap::default();
-    let mut by_id: FxHashMap<String, usize> = FxHashMap::default();
-    for entry in entries {
-        let existing = entry
-            .stable_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .and_then(|id| by_stable_id.get(id).copied())
-            .or_else(|| by_id.get(&entry.id).copied());
-        if let Some(idx) = existing {
-            record_row_keys(
-                entry.stable_id.as_deref(),
-                &entry.id,
-                idx,
-                &mut by_stable_id,
-                &mut by_id,
-            );
-            if blast_radius_rank(&entry) > blast_radius_rank(&deduped[idx]) {
-                deduped[idx] = entry;
-            }
-        } else {
-            let idx = deduped.len();
-            record_row_keys(
-                entry.stable_id.as_deref(),
-                &entry.id,
-                idx,
-                &mut by_stable_id,
-                &mut by_id,
-            );
-            deduped.push(entry);
-        }
-    }
-    deduped
+    dedupe_rows(
+        entries.collect(),
+        |entry| entry.stable_id.as_deref(),
+        |entry| entry.id.as_str(),
+        |candidate, current| blast_radius_rank(candidate) > blast_radius_rank(current),
+    )
 }
 
 fn dedupe_importance_entries(
     entries: impl Iterator<Item = fallow_output::RuntimeCoverageImportanceEntry>,
 ) -> Vec<fallow_output::RuntimeCoverageImportanceEntry> {
-    let mut deduped: Vec<fallow_output::RuntimeCoverageImportanceEntry> = Vec::new();
-    let mut by_stable_id: FxHashMap<String, usize> = FxHashMap::default();
-    let mut by_id: FxHashMap<String, usize> = FxHashMap::default();
-    for entry in entries {
-        let existing = entry
-            .stable_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .and_then(|id| by_stable_id.get(id).copied())
-            .or_else(|| by_id.get(&entry.id).copied());
-        if let Some(idx) = existing {
-            record_row_keys(
-                entry.stable_id.as_deref(),
-                &entry.id,
-                idx,
-                &mut by_stable_id,
-                &mut by_id,
-            );
-            if importance_entry_beats(&entry, &deduped[idx]) {
-                deduped[idx] = entry;
-            }
-        } else {
-            let idx = deduped.len();
-            record_row_keys(
-                entry.stable_id.as_deref(),
-                &entry.id,
-                idx,
-                &mut by_stable_id,
-                &mut by_id,
-            );
-            deduped.push(entry);
-        }
-    }
-    deduped
+    dedupe_rows(
+        entries.collect(),
+        |entry| entry.stable_id.as_deref(),
+        |entry| entry.id.as_str(),
+        importance_entry_beats,
+    )
 }
 
-fn record_row_keys(
-    stable_id: Option<&str>,
-    id: &str,
-    index: usize,
-    by_stable_id: &mut FxHashMap<String, usize>,
-    by_id: &mut FxHashMap<String, usize>,
-) {
-    if let Some(stable_id) = stable_id.filter(|value| !value.is_empty()) {
-        by_stable_id.entry(stable_id.to_owned()).or_insert(index);
+/// Merge rows that share a non-empty `stable_id` or `id`, including transitive
+/// links, and keep one deterministic winner per connected group.
+fn dedupe_rows<T>(
+    entries: Vec<T>,
+    stable_id_of: impl Fn(&T) -> Option<&str>,
+    id_of: impl Fn(&T) -> &str,
+    beats: impl Fn(&T, &T) -> bool,
+) -> Vec<T> {
+    let len = entries.len();
+    let mut parent: Vec<usize> = (0..len).collect();
+    let mut by_stable_id: FxHashMap<&str, usize> = FxHashMap::default();
+    let mut by_id: FxHashMap<&str, usize> = FxHashMap::default();
+    for (index, entry) in entries.iter().enumerate() {
+        if let Some(stable_id) = stable_id_of(entry).filter(|value| !value.is_empty()) {
+            if let Some(&prev) = by_stable_id.get(stable_id) {
+                union_groups(&mut parent, prev, index);
+            } else {
+                by_stable_id.insert(stable_id, index);
+            }
+        }
+        let id = id_of(entry);
+        if let Some(&prev) = by_id.get(id) {
+            union_groups(&mut parent, prev, index);
+        } else {
+            by_id.insert(id, index);
+        }
     }
-    by_id.entry(id.to_owned()).or_insert(index);
+    let mut winners: Vec<Option<T>> = std::iter::repeat_with(|| None).take(len).collect();
+    for (index, entry) in entries.into_iter().enumerate() {
+        let root = find_group(&mut parent, index);
+        let replace = winners[root]
+            .as_ref()
+            .is_none_or(|current| beats(&entry, current));
+        if replace {
+            winners[root] = Some(entry);
+        }
+    }
+    winners.into_iter().flatten().collect()
+}
+
+fn find_group(parent: &mut [usize], mut index: usize) -> usize {
+    while parent[index] != index {
+        parent[index] = parent[parent[index]];
+        index = parent[index];
+    }
+    index
+}
+
+fn union_groups(parent: &mut [usize], left: usize, right: usize) {
+    let left_root = find_group(parent, left);
+    let right_root = find_group(parent, right);
+    if left_root < right_root {
+        parent[right_root] = left_root;
+    } else if right_root < left_root {
+        parent[left_root] = right_root;
+    }
 }
 
 const fn output_risk_band_rank(band: RuntimeCoverageRiskBand) -> u8 {
