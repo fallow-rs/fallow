@@ -314,7 +314,16 @@ fn coverage_analyze_meta_documents_data_source_and_action_vocabulary() {
         json!(["delete-cold-code", "review-runtime"])
     );
     let warnings = meta["warnings"].as_object().unwrap();
-    assert!(warnings.contains_key("cloud_functions_unmatched"));
+    let codes = fields["runtime_coverage.warnings[].code"].as_str().unwrap();
+    for code in [
+        "cloud_functions_unmatched",
+        "cloud_local_join_incomplete",
+        "cloud_delete_verdict_capped",
+        "cloud_confidence_cap_unrecognized",
+    ] {
+        assert!(warnings.contains_key(code), "{code}");
+        assert!(codes.contains(code), "{code}");
+    }
 }
 
 #[test]

@@ -17,6 +17,7 @@ pub mod caller_attribution;
 mod coverage_callers;
 #[path = "runtime_static_signals.rs"]
 mod runtime_static_signals;
+pub use runtime_static_signals::UnusedFunctionIndex;
 
 /// Inputs the runtime coverage seam needs from the analysis core.
 pub struct RuntimeInventoryInput<'a> {

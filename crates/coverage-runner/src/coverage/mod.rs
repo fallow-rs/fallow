@@ -50,6 +50,7 @@ mod cloud_context_ids;
 mod cloud_join;
 mod cloud_reads;
 mod cloud_rows;
+mod cloud_safety;
 use fallow_connect::cloud::cloud_transport;
 pub use fallow_connect::cloud::credentials;
 

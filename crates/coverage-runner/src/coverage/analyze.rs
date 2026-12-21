@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use fallow_config::{OutputFormat, PlannedAnalysis};
 use fallow_cov_protocol::function_identity_id;
+use fallow_engine::health::runtime_inventory::UnusedFunctionIndex;
 use fallow_engine::source::inventory::{
     InventoryComplexity, InventoryEntry, walk_source_with_complexity,
 };
@@ -19,9 +20,10 @@ use crate::coverage::cloud_client::{
     CloudRuntimeProvenance, CloudRuntimeWarning, CloudTrackingState, fetch_runtime_context,
 };
 use crate::coverage::cloud_join::{
-    CloudMergeEntries, UnmatchedCloudFunction, cap_for_incomplete_join, collect_cloud_merge_entries,
+    CloudMergeEntries, UnmatchedCloudFunction, collect_cloud_merge_entries,
 };
 
+use crate::coverage::cloud_safety::{CloudDecision, capped_warning, cloud_is_actionable};
 use crate::coverage::upload_inventory::extension_supported;
 use crate::coverage::{RunContext, cloud_rows};
 use crate::health::optimization_target::StaticCost;
@@ -346,7 +348,7 @@ pub(super) struct StaticFunctionInfo {
 
 #[derive(Default)]
 pub(super) struct StaticIndex {
-    by_key: FxHashMap<(String, String, u32), StaticFunctionInfo>,
+    pub(super) by_key: FxHashMap<(String, String, u32), StaticFunctionInfo>,
     pub(super) by_path_name: FxHashMap<(String, String), Vec<StaticFunctionInfo>>,
     /// Stable-id join tier: the strongest match, tried before
     /// `(path, name, line)` and the fuzzy line fallback.
@@ -360,7 +362,7 @@ pub(super) struct StaticIndex {
     by_path_line: FxHashMap<(String, u32), Vec<StaticFunctionInfo>>,
     /// File name to repo-relative paths, used to rebase a runtime path that
     /// carries a container or bundle prefix onto the local tree.
-    paths_by_file_name: FxHashMap<String, Vec<String>>,
+    pub(super) paths_by_file_name: FxHashMap<String, Vec<String>>,
     /// Repo-relative path to the repo-relative paths of its direct importers.
     pub(super) importers: FxHashMap<String, Vec<String>>,
 }
@@ -377,8 +379,8 @@ fn build_static_index(ctx: &RunContext<'_>, production: bool) -> Result<StaticIn
     // production mode, where the first answer is the ambiguous one.
     let full_tree = if production {
         let full = static_run(ctx, Some(false))?;
-        Some(UnusedStaticSets::from_analysis(
-            &run_static_analysis(&full, ctx.output)?.artifacts,
+        Some(UnusedFunctionIndex::from_results(
+            &run_static_analysis(&full, ctx.output)?.artifacts.results,
         ))
     } else {
         None
@@ -419,10 +421,10 @@ fn build_index_from_analysis(
     analysis_output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
     file_paths: &FxHashMap<fallow_types::discover::FileId, &PathBuf>,
     codeowners: Option<&crate::codeowners::CodeOwners>,
-    full_tree: Option<&UnusedStaticSets>,
+    full_tree: Option<&UnusedFunctionIndex>,
 ) -> StaticIndex {
     let reachability = Reachability {
-        analysed: UnusedStaticSets::from_analysis(analysis_output),
+        analysed: UnusedFunctionIndex::from_results(&analysis_output.results),
         full_tree,
     };
     let mut out = StaticIndex::default();
@@ -537,14 +539,11 @@ fn instrumenter_function_info(
     context: &ModuleIndexContext,
     reachability: &Reachability<'_>,
 ) -> StaticFunctionInfo {
-    let static_used =
-        reachability
-            .analysed
-            .function_is_used(&context.path, &entry.name, entry.line);
+    let static_used = !reachability.analysed.is_unused(&context.path, entry.line);
     let stable_id = function_identity_id(&context.rel, &entry.name, entry.line);
     let test_only_reference = reachability
         .full_tree
-        .map(|full| !static_used && full.function_is_used(&context.path, &entry.name, entry.line));
+        .map(|full| !static_used && !full.is_unused(&context.path, entry.line));
     StaticFunctionInfo {
         path: PathBuf::from(&context.rel),
         name: entry.name,
@@ -567,63 +566,12 @@ fn instrumenter_function_info(
     }
 }
 
-/// Per-file sets of statically-unused files and exports, used to flag whether a
-/// function is reachable in the static graph.
-struct UnusedStaticSets {
-    files: FxHashSet<PathBuf>,
-    export_names: FxHashMap<PathBuf, FxHashSet<String>>,
-    export_lines: FxHashMap<PathBuf, FxHashSet<u32>>,
-}
-
-impl UnusedStaticSets {
-    fn from_analysis(
-        analysis_output: &fallow_engine::dead_code::DeadCodeAnalysisArtifacts,
-    ) -> Self {
-        let files: FxHashSet<PathBuf> = analysis_output
-            .results
-            .unused_files
-            .iter()
-            .map(|file| file.file.path.clone())
-            .collect();
-        let mut export_names: FxHashMap<PathBuf, FxHashSet<String>> = FxHashMap::default();
-        let mut export_lines: FxHashMap<PathBuf, FxHashSet<u32>> = FxHashMap::default();
-        for finding in &analysis_output.results.unused_exports {
-            let export = &finding.export;
-            export_names
-                .entry(export.path.clone())
-                .or_default()
-                .insert(export.export_name.clone());
-            export_lines
-                .entry(export.path.clone())
-                .or_default()
-                .insert(export.line);
-        }
-        Self {
-            files,
-            export_names,
-            export_lines,
-        }
-    }
-
-    fn function_is_used(&self, path: &Path, name: &str, line: u32) -> bool {
-        !self.files.contains(path)
-            && !self
-                .export_names
-                .get(path)
-                .is_some_and(|names| names.contains(name))
-            && !self
-                .export_lines
-                .get(path)
-                .is_some_and(|lines| lines.contains(&line))
-    }
-}
-
 /// The reachability answers a function is scored against: the sets the run's
 /// own analysis produced, plus the unfiltered sets when that analysis applied
 /// the production file filter.
 struct Reachability<'a> {
-    analysed: UnusedStaticSets,
-    full_tree: Option<&'a UnusedStaticSets>,
+    analysed: UnusedFunctionIndex,
+    full_tree: Option<&'a UnusedFunctionIndex>,
 }
 
 /// Build a `StaticFunctionInfo` for one extracted function.
@@ -635,19 +583,16 @@ fn static_function_info(
     caller_count: u32,
     owner_count: Option<u32>,
 ) -> StaticFunctionInfo {
-    let static_used =
-        reachability
-            .analysed
-            .function_is_used(path, function.identity_name(), function.line);
+    let static_used = !reachability.analysed.is_unused(path, function.line);
     StaticFunctionInfo {
         path: PathBuf::from(rel),
         name: function.identity_name().to_owned(),
         start_line: function.line,
         end_line: function.line.saturating_add(function.line_count),
         static_used,
-        test_only_reference: reachability.full_tree.map(|full| {
-            !static_used && full.function_is_used(path, function.identity_name(), function.line)
-        }),
+        test_only_reference: reachability
+            .full_tree
+            .map(|full| !static_used && !full.is_unused(path, function.line)),
         cyclomatic: u32::from(function.cyclomatic),
         cost: Some(StaticCost {
             cognitive: function.cognitive,
@@ -688,7 +633,7 @@ pub(super) fn index_static_function(out: &mut StaticIndex, rel: &str, info: Stat
 }
 
 /// Last `/`-separated segment of an already normalized path.
-fn path_file_name(path: &str) -> &str {
+pub(super) fn path_file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -713,6 +658,7 @@ pub(super) fn merge_cloud_snapshot(
         local_structure,
         join,
         capped_findings,
+        evidence_capped_findings,
     } = collect_cloud_merge_entries(snapshot, static_index, min_invocations_hot);
 
     sort_cloud_runtime_entries(&mut findings, &mut hot_paths);
@@ -730,6 +676,7 @@ pub(super) fn merge_cloud_snapshot(
     if let Some(warning) = join.warning(capped_findings) {
         warnings.push(warning);
     }
+    warnings.extend(capped_warning(evidence_capped_findings));
     let trust_output = cloud_runtime_trust_output(snapshot);
 
     let mut report = RuntimeCoverageReport {
@@ -789,8 +736,7 @@ fn cloud_runtime_trust_output(snapshot: &CloudRuntimeContext) -> RuntimeTrustOut
     let functions_tracked = snapshot.summary.functions_tracked;
     let (displayed_observed, displayed_untracked) =
         super::partial_capture::displayed_capture_counts(snapshot);
-    let fallback_actionable = functions_tracked > 0;
-    let actionable = snapshot.actionable.unwrap_or(fallback_actionable);
+    let actionable = cloud_is_actionable(snapshot);
     let (actionability_reason, actionability_verdict) = if actionable {
         (None, None)
     } else {
@@ -901,10 +847,8 @@ pub(super) fn cloud_finding(
     function: &CloudRuntimeFunction,
     local: &StaticFunctionInfo,
     observation_days: u32,
-    join_incomplete: bool,
+    (verdict, confidence, invocations): CloudDecision,
 ) -> RuntimeCoverageFinding {
-    let (verdict, confidence, invocations) =
-        cap_for_incomplete_join(cloud_finding_decision(function, local), join_incomplete);
     RuntimeCoverageFinding {
         id: stable_runtime_id("prod", &local.path, &local.name, local.start_line),
         stable_id: Some(local.stable_id.clone()),
@@ -1016,11 +960,7 @@ pub(super) fn importance_reason(
 pub(super) fn cloud_finding_decision(
     function: &CloudRuntimeFunction,
     local: &StaticFunctionInfo,
-) -> (
-    RuntimeCoverageVerdict,
-    RuntimeCoverageConfidence,
-    Option<u64>,
-) {
+) -> CloudDecision {
     match function.tracking_state {
         CloudTrackingState::NeverCalled => match function.never_called_source {
             CloudNeverCalledSource::RuntimeObserved => {
@@ -1107,6 +1047,14 @@ fn cloud_warnings(
             code: "cloud_functions_unmatched".to_owned(),
             message: format!(
                 "{unmatched_cloud_functions} cloud runtime function(s) were not matched in the local AST/static analysis and were omitted from findings."
+            ),
+        });
+    }
+    if let Some(raw) = snapshot.unrecognized_confidence_cap() {
+        warnings.push(RuntimeCoverageMessage {
+            code: "cloud_confidence_cap_unrecognized".to_owned(),
+            message: format!(
+                "This fallow version cannot read the cloud confidence cap {raw}. It caps the confidence at low and gives no safe_to_delete verdict. Update fallow to apply the exact cap."
             ),
         });
     }
@@ -1201,53 +1149,87 @@ pub(super) fn match_cloud_function(
         })
 }
 
-/// Find the repo-relative path of a cloud function in the static index.
-///
-/// A newer cloud sends `repo_path`: the runtime path with the proven runtime
-/// prefix removed. When the checkout has that exact path, it is the answer.
-/// Otherwise, and for an older cloud without the field, the suffix match on
-/// the runtime path is the fallback.
+/// Find the repo-relative path of a cloud function in the static index. Two
+/// equally good local files are left unmatched rather than guessed.
 pub(super) fn resolve_function_path<'index>(
     function: &CloudRuntimeFunction,
     static_index: &'index StaticIndex,
 ) -> Option<&'index str> {
-    if let Some(repo_path) = function
+    match local_path_candidates(function, static_index).paths[..] {
+        [path] => Some(path),
+        _ => None,
+    }
+}
+
+/// The local files that a cloud function can come from.
+#[derive(Debug, Default)]
+pub(super) struct LocalPathCandidates<'index> {
+    /// One path, or each path of a tie.
+    pub(super) paths: Vec<&'index str>,
+    /// Whether the path itself shows that no other service of the repository
+    /// can have sent the row.
+    pub(super) proven: bool,
+}
+
+/// Rebase the path of a cloud function onto the repo-relative paths of the
+/// static index.
+///
+/// A newer cloud sends `repo_path`: the runtime path with the proven runtime
+/// prefix removed. When the checkout has that exact path, it is the answer.
+/// Otherwise, and for an older cloud without the field, the runtime path is
+/// whatever the process saw: a containerized service reports `/app/src/a.ts`,
+/// a bundled worker reports a path below its output root. An equal local path
+/// wins. Without one, a local path is a candidate when one path is a
+/// segment-wise suffix of the other, and the longest such overlap wins.
+///
+/// In a monorepo, each service can run from `/app`. A path that lost a prefix,
+/// or that is absolute, therefore does not prove which service sent the row.
+pub(super) fn local_path_candidates<'index>(
+    function: &CloudRuntimeFunction,
+    static_index: &'index StaticIndex,
+) -> LocalPathCandidates<'index> {
+    let exact = |path: &str| {
+        let candidates = static_index.paths_by_file_name.get(path_file_name(path))?;
+        candidates.iter().find(|candidate| *candidate == path)
+    };
+    let repo_path = function
         .repo_path
         .as_deref()
         .map(|path| normalize_runtime_path(Path::new(path)))
-        .filter(|path| !path.is_empty())
-        && let Some(found) = static_index
-            .paths_by_file_name
-            .get(path_file_name(&repo_path))
-            .and_then(|candidates| candidates.iter().find(|candidate| **candidate == repo_path))
-    {
-        return Some(found.as_str());
+        .filter(|path| !path.is_empty());
+    if let Some(found) = repo_path.as_deref().and_then(exact) {
+        return LocalPathCandidates {
+            paths: vec![found],
+            proven: true,
+        };
     }
+    let is_relative = repo_path.is_none() && !function.file_path.starts_with(['/', '\\']);
     let runtime_path = normalize_runtime_path(Path::new(&function.file_path));
-    resolve_cloud_path(static_index, &runtime_path)
+    if let Some(found) = exact(&runtime_path) {
+        return LocalPathCandidates {
+            paths: vec![found],
+            proven: is_relative,
+        };
+    }
+    suffix_path_candidates(static_index, &runtime_path, is_relative)
 }
 
-/// Rebase a runtime file path onto the repo-relative path the static index is
-/// keyed by.
-///
-/// A runtime path is whatever the process saw: a containerized service reports
-/// `/app/src/a.ts`, a bundled worker reports a path below its output root. None
-/// of those equal the repo-relative path, so comparing the full string drops
-/// every function in the file. Candidates are looked up by file name and
-/// accepted when one path is a segment-wise suffix of the other; the longest
-/// such overlap wins, and a tie between two different local files is left
-/// unmatched rather than guessed.
-fn resolve_cloud_path<'index>(
+fn suffix_path_candidates<'index>(
     static_index: &'index StaticIndex,
     runtime_path: &str,
-) -> Option<&'index str> {
-    let candidates = static_index
+    is_relative: bool,
+) -> LocalPathCandidates<'index> {
+    let Some(same_file_name) = static_index
         .paths_by_file_name
-        .get(path_file_name(runtime_path))?;
+        .get(path_file_name(runtime_path))
+    else {
+        return LocalPathCandidates::default();
+    };
     let runtime_segments: Vec<&str> = runtime_path.split('/').filter(|s| !s.is_empty()).collect();
-    let mut best: Option<(&str, usize)> = None;
-    let mut tied = false;
-    for candidate in candidates {
+    let mut paths = Vec::new();
+    let mut best_overlap = 0;
+    let mut matches = 0;
+    for candidate in same_file_name {
         let candidate_segments: Vec<&str> =
             candidate.split('/').filter(|s| !s.is_empty()).collect();
         let overlap = candidate_segments.len().min(runtime_segments.len());
@@ -1256,23 +1238,18 @@ fn resolve_cloud_path<'index>(
         {
             continue;
         }
-        match best {
-            None => {
-                best = Some((candidate.as_str(), overlap));
-                tied = false;
-            }
-            Some((_, current)) if overlap > current => {
-                best = Some((candidate.as_str(), overlap));
-                tied = false;
-            }
-            Some((_, current)) if overlap == current => tied = true,
-            Some(_) => {}
+        matches += 1;
+        if overlap > best_overlap {
+            best_overlap = overlap;
+            paths.clear();
+        }
+        if overlap == best_overlap {
+            paths.push(candidate.as_str());
         }
     }
-    if tied {
-        None
-    } else {
-        best.map(|(path, _)| path)
+    LocalPathCandidates {
+        paths,
+        proven: is_relative && matches == 1 && best_overlap == runtime_segments.len(),
     }
 }
 
@@ -1989,24 +1966,26 @@ export const register = (app: { get: (path: string, handler: () => string) => vo
 };
 ";
 
+    const FIXTURE_PACKAGE_JSON: &str = r#"{"name":"fixture","version":"0.0.0","type":"module"}"#;
+
     fn fixture_static_index(source: &str) -> (tempfile::TempDir, StaticIndex) {
-        fixture_static_index_at("src/db/file-client.ts", source)
+        fixture_static_index_at(&[("src/db/file-client.ts", source)], FIXTURE_PACKAGE_JSON)
     }
 
-    fn fixture_static_index_at(
-        relative_path: &str,
-        source: &str,
+    /// Static index of a project that holds `files` and this `package.json`.
+    pub fn fixture_static_index_at(
+        files: &[(&str, &str)],
+        package_json: &str,
     ) -> (tempfile::TempDir, StaticIndex) {
         let dir = tempfile::TempDir::new().expect("temp dir should be created");
-        let file = dir.path().join(relative_path);
-        std::fs::create_dir_all(file.parent().expect("fixture path should have a parent"))
-            .expect("fixture directory should be created");
-        std::fs::write(&file, source).expect("fixture source should be written");
-        std::fs::write(
-            dir.path().join("package.json"),
-            r#"{"name":"fixture","version":"0.0.0","type":"module"}"#,
-        )
-        .expect("package.json should be written");
+        for (relative_path, source) in files {
+            let file = dir.path().join(relative_path);
+            std::fs::create_dir_all(file.parent().expect("fixture path should have a parent"))
+                .expect("fixture directory should be created");
+            std::fs::write(&file, source).expect("fixture source should be written");
+        }
+        std::fs::write(dir.path().join("package.json"), package_json)
+            .expect("package.json should be written");
         let config_path = None;
         let ctx = RunContext {
             root: dir.path(),
@@ -2283,8 +2262,10 @@ export const createStore = (rows: string[]) => {
 
     #[test]
     fn instrumenter_named_callbacks_and_members_match_on_stable_id() {
-        let (_dir, static_index) =
-            fixture_static_index_at("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE);
+        let (_dir, static_index) = fixture_static_index_at(
+            &[("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE)],
+            FIXTURE_PACKAGE_JSON,
+        );
         let functions = vec![
             schema_cloud_function("references", 20, 20, 27),
             schema_cloud_function("sqliteTable", 22, 22, 25),
@@ -2347,8 +2328,10 @@ export const createStore = (rows: string[]) => {
 
     #[test]
     fn instrumenter_functions_count_lines_like_the_complexity_pass() {
-        let (_dir, static_index) =
-            fixture_static_index_at("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE);
+        let (_dir, static_index) = fixture_static_index_at(
+            &[("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE)],
+            FIXTURE_PACKAGE_JSON,
+        );
         let expected = [
             ("references", 20, 1),
             ("createStore", 25, 11),
@@ -2373,8 +2356,10 @@ export const createStore = (rows: string[]) => {
 
     #[test]
     fn cold_callback_verdict_copy_points_at_the_call_site() {
-        let (_dir, static_index) =
-            fixture_static_index_at("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE);
+        let (_dir, static_index) = fixture_static_index_at(
+            &[("src/db/schema.ts", SCHEMA_FIXTURE_SOURCE)],
+            FIXTURE_PACKAGE_JSON,
+        );
         let mut cold = schema_cloud_function("references", 20, 20, 0);
         cold.tracking_state = CloudTrackingState::NeverCalled;
         cold.never_called_source = CloudNeverCalledSource::RuntimeObserved;
@@ -2435,29 +2420,34 @@ export const createStore = (rows: string[]) => {
     }
 
     #[test]
-    fn resolve_cloud_path_rebases_container_prefix() {
+    fn resolve_function_path_rebases_container_prefix() {
         let static_index =
             static_index_with(vec![static_info("src/db/file-client.ts", "run", 1, 4)]);
 
+        let resolve = |path: &str| {
+            let function = cloud_function(path, "run", Some(1), Some(1), Some(4));
+            resolve_function_path(&function, &static_index)
+        };
         assert_eq!(
-            resolve_cloud_path(&static_index, "app/src/db/file-client.ts"),
+            resolve("app/src/db/file-client.ts"),
             Some("src/db/file-client.ts")
         );
         assert_eq!(
-            resolve_cloud_path(&static_index, "src/db/file-client.ts"),
+            resolve("src/db/file-client.ts"),
             Some("src/db/file-client.ts")
         );
-        assert_eq!(resolve_cloud_path(&static_index, "app/other.ts"), None);
+        assert_eq!(resolve("app/other.ts"), None);
     }
 
     #[test]
-    fn resolve_cloud_path_rejects_two_equally_deep_local_files() {
+    fn resolve_function_path_rejects_two_equally_deep_local_files() {
         let static_index = static_index_with(vec![
             static_info("packages/api/src/index.ts", "run", 1, 4),
             static_info("packages/web/src/index.ts", "run", 1, 4),
         ]);
 
-        assert_eq!(resolve_cloud_path(&static_index, "app/src/index.ts"), None);
+        let function = cloud_function("app/src/index.ts", "run", Some(1), Some(1), Some(4));
+        assert_eq!(resolve_function_path(&function, &static_index), None);
     }
 
     #[test]

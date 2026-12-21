@@ -220,40 +220,68 @@ impl CloudRuntimeContext {
     /// Parse the optional `confidence_cap` header from `extra` without removing
     /// the raw value from `cloud_context`, so existing JSON and MCP readers keep
     /// the exact server payload (including explicit `null` and extension keys).
+    ///
+    /// A cap that does not parse has the `Unknown` ceiling: the cloud set a
+    /// limit, and this version cannot read it. The cap must be an object with a
+    /// text `max`, because serde also reads the list `["high"]` as this struct
+    /// and the object `{"high": null}` as a level.
     pub(crate) fn confidence_cap(&self) -> Option<CloudConfidenceCap> {
-        let value = self.extra.get("confidence_cap")?;
-        if value.is_null() {
-            return None;
-        }
-        serde_json::from_value(value.clone()).ok()
+        let value = self.raw_confidence_cap()?;
+        let has_cap_shape =
+            value.is_object() && value.get("max").is_some_and(serde_json::Value::is_string);
+        let cap = has_cap_shape.then(|| serde_json::from_value(value.clone()).ok());
+        Some(cap.flatten().unwrap_or_default())
     }
-}
 
-/// Confidence ceiling sent in the runtime-context response header.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub struct CloudConfidenceCap {
-    pub max: CloudConfidenceLevel,
-    #[serde(default)]
-    pub reasons: Vec<String>,
-}
+    fn raw_confidence_cap(&self) -> Option<&Value> {
+        self.extra
+            .get("confidence_cap")
+            .filter(|value| !value.is_null())
+    }
 
-impl CloudConfidenceCap {
-    /// Convert to the output summary cap when `max` is a recognized ceiling.
-    /// Returns `None` for an unrecognized future ceiling so `summary.confidence_cap`
-    /// only reports caps that were actually applied.
-    pub(crate) fn to_applied_output(&self) -> Option<RuntimeCoverageConfidenceCap> {
-        if self.max == CloudConfidenceLevel::Unknown {
-            return None;
-        }
-        Some(RuntimeCoverageConfidenceCap {
-            max: self.max.to_output(),
-            reasons: self.reasons.clone(),
+    /// The ceiling, or the whole cap, that this version cannot read.
+    #[must_use]
+    pub fn unrecognized_confidence_cap(&self) -> Option<&Value> {
+        let raw = self.raw_confidence_cap()?;
+        (self.confidence_cap()?.max == CloudConfidenceLevel::Unknown)
+            .then(|| raw.get("max").unwrap_or(raw))
+    }
+
+    /// Whether the cap is too low for a delete verdict.
+    #[must_use]
+    pub fn confidence_cap_blocks_delete(&self) -> bool {
+        self.confidence_cap().is_some_and(|cap| {
+            matches!(
+                cap.max,
+                CloudConfidenceLevel::Low
+                    | CloudConfidenceLevel::None
+                    | CloudConfidenceLevel::Unknown
+            )
         })
     }
 }
 
+/// Confidence ceiling sent in the runtime-context response header.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct CloudConfidenceCap {
+    pub max: CloudConfidenceLevel,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub reasons: Vec<String>,
+}
+
+impl CloudConfidenceCap {
+    /// The cap that applies to the findings, as `summary.confidence_cap`
+    /// reports it.
+    pub(crate) fn to_applied_output(&self) -> RuntimeCoverageConfidenceCap {
+        RuntimeCoverageConfidenceCap {
+            max: self.max.to_output(),
+            reasons: self.reasons.clone(),
+        }
+    }
+}
+
 /// Wire confidence level in [`CloudConfidenceCap`]. Unknown values from newer
-/// servers deserialize as `Unknown`, which leaves finding confidence unchanged.
+/// servers deserialize as `Unknown`, which caps finding confidence at `low`.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CloudConfidenceLevel {
@@ -273,9 +301,8 @@ impl CloudConfidenceLevel {
             Self::VeryHigh => RuntimeCoverageConfidence::VeryHigh,
             Self::High => RuntimeCoverageConfidence::High,
             Self::Medium => RuntimeCoverageConfidence::Medium,
-            Self::Low => RuntimeCoverageConfidence::Low,
+            Self::Low | Self::Unknown => RuntimeCoverageConfidence::Low,
             Self::None => RuntimeCoverageConfidence::None,
-            Self::Unknown => RuntimeCoverageConfidence::Unknown,
         }
     }
 }
@@ -1178,6 +1205,49 @@ mod tests {
             context.functions[0].period_tracking_state,
             Some(CloudTrackingState::Unknown)
         );
+    }
+
+    fn cap_of(cap: &serde_json::Value) -> Option<CloudConfidenceCap> {
+        let body = serde_json::json!({
+            "data": { "summary": {}, "confidence_cap": cap }
+        });
+        parse_runtime_context(&body.to_string())
+            .expect("a cap of any shape parses")
+            .confidence_cap()
+    }
+
+    #[test]
+    fn confidence_cap_accepts_null_reasons() {
+        assert_eq!(
+            cap_of(&serde_json::json!({ "max": "low", "reasons": null })),
+            Some(CloudConfidenceCap {
+                max: CloudConfidenceLevel::Low,
+                reasons: Vec::new(),
+            })
+        );
+        assert_eq!(cap_of(&serde_json::Value::Null), None);
+    }
+
+    #[test]
+    fn unreadable_confidence_cap_applies_as_low() {
+        for cap in [
+            serde_json::json!({ "max": "very_low" }),
+            serde_json::json!({ "max": 1 }),
+            serde_json::json!({ "max": "high", "reasons": 5 }),
+            serde_json::json!({}),
+            serde_json::json!("low"),
+            // Serde reads a list as the fields of a struct in order, and an
+            // object with one key as an enum variant.
+            serde_json::json!(["high"]),
+            serde_json::json!({ "max": { "high": null } }),
+        ] {
+            let applied = cap_of(&cap).map(|cap| cap.to_applied_output());
+            assert_eq!(
+                applied.map(|cap| cap.max),
+                Some(RuntimeCoverageConfidence::Low),
+                "{cap}"
+            );
+        }
     }
 
     #[test]
