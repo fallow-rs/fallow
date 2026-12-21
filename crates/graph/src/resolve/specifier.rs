@@ -1,6 +1,5 @@
 //! Main resolution engine: creates the oxc_resolver instance and resolves individual specifiers.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -26,9 +25,13 @@ use super::fallbacks::{
 };
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_resolver_and_tsconfig_fallback,
-    resolve_file_with_tsconfig_fallback, skip_platform_self_resolution,
+    resolve_file_with_tsconfig_fallback,
 };
 use super::inline_loaders::InlineLoaderRequest;
+use super::literal_question_mark::{
+    LiteralOrOxcResolution, is_script_extension, resolve_file_with_literal_question_mark,
+    with_appended_extension, with_exact_extension,
+};
 use super::package_credit::{
     package_usage_name_for_external_bare_specifier, package_usage_name_for_import,
     uninstalled_plugin_alias_target_package, uninstalled_tsconfig_alias_target_package,
@@ -77,23 +80,9 @@ pub(super) fn create_resolver(
 /// assets and component files so they cannot shadow script directory modules.
 pub(super) fn create_script_resolver(resolver: &Resolver) -> Resolver {
     let mut options = resolver.options().clone();
-    options.extensions.retain(|extension| {
-        matches!(
-            extension.rsplit('.').next(),
-            Some(
-                "ts" | "tsx"
-                    | "mts"
-                    | "cts"
-                    | "gts"
-                    | "js"
-                    | "jsx"
-                    | "mjs"
-                    | "cjs"
-                    | "gjs"
-                    | "json"
-            )
-        )
-    });
+    options
+        .extensions
+        .retain(|extension| is_script_extension(extension));
     resolver.clone_with_options(options)
 }
 
@@ -605,12 +594,6 @@ fn should_probe_extensions(ctx: &ResolveContext<'_>, target: &Path) -> bool {
         })
 }
 
-fn with_appended_extension(path: &Path, extension: &str) -> PathBuf {
-    let mut value = OsString::from(path.as_os_str());
-    value.push(extension);
-    PathBuf::from(value)
-}
-
 fn try_tsconfig_alias_directory(
     ctx: &ResolveContext<'_>,
     target: &Path,
@@ -656,15 +639,6 @@ fn try_tsconfig_alias_extension_alias(
         }
     }
     None
-}
-
-fn with_exact_extension(path: &Path, extension: &str) -> PathBuf {
-    let Some(file_stem) = path.file_stem() else {
-        return path.to_path_buf();
-    };
-    let mut file_name = OsString::from(file_stem);
-    file_name.push(extension);
-    path.with_file_name(file_name)
 }
 
 fn resolve_tsconfig_alias_candidate(
@@ -1224,8 +1198,19 @@ fn resolve_file_or_failed(
     from_style: bool,
     flags: FailureFlags,
 ) -> ResolveResult {
-    match resolve_file_with_tsconfig_fallback(ctx, from_file, specifier, from_style) {
-        ResolveFileAttempt::Resolved {
+    match resolve_file_with_literal_question_mark(ctx, from_file, specifier, from_style) {
+        LiteralOrOxcResolution::Literal {
+            path,
+            used_tsconfig_fallback,
+        } => resolve_resolved_specifier(
+            ctx,
+            from_file,
+            specifier,
+            from_style,
+            &path,
+            flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
+        ),
+        LiteralOrOxcResolution::Oxc {
             resolution,
             used_tsconfig_fallback,
         } => resolve_resolved_specifier(
@@ -1233,17 +1218,10 @@ fn resolve_file_or_failed(
             from_file,
             specifier,
             from_style,
-            skip_platform_self_resolution(
-                ctx,
-                from_file,
-                specifier,
-                resolution,
-                used_tsconfig_fallback,
-            )
-            .path(),
+            resolution.path(),
             flags.with_value(FailureFlags::TSCONFIG_FALLBACK, used_tsconfig_fallback),
         ),
-        ResolveFileAttempt::Failed {
+        LiteralOrOxcResolution::Failed {
             used_tsconfig_fallback,
         } => resolve_failed_specifier(
             ctx,
