@@ -7,13 +7,96 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use ls_types::{Diagnostic, Uri};
+use ls_types::{
+    Diagnostic, DidChangeWatchedFilesRegistrationOptions, FileSystemWatcher, GlobPattern,
+    MessageType, Registration, Uri,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::document_state::{self, DocumentState, Documents, RunEvidence, StartSnapshot};
-use crate::{FallowLspServer, RootProblem, path_utils};
+use crate::session_store::{SESSION_REUSE_ENV, session_reuse_allowed};
+use crate::{
+    FallowLspServer, RootProblem, WATCHED_FILES_METHOD, WATCHED_FILES_REGISTRATION_ID, analysis,
+    path_utils, watched_file_globs_for_root,
+};
 
 impl FallowLspServer {
+    /// Register `workspace/didChangeWatchedFiles` detached so `initialized`
+    /// returns immediately and stdin EOF never hangs waiting for a response.
+    pub(super) fn spawn_watched_file_registration(&self) {
+        let server = self.clone();
+        tokio::spawn(async move {
+            let root = server.root.read().await.clone();
+            let watchers = watched_file_globs_for_root(root.as_deref())
+                .into_iter()
+                .map(|pattern| FileSystemWatcher {
+                    glob_pattern: GlobPattern::String(pattern),
+                    kind: None,
+                })
+                .collect();
+            let options = DidChangeWatchedFilesRegistrationOptions { watchers };
+            let registration = Registration {
+                id: WATCHED_FILES_REGISTRATION_ID.to_string(),
+                method: WATCHED_FILES_METHOD.to_string(),
+                register_options: serde_json::to_value(options).ok(),
+            };
+            match server.client.register_capability(vec![registration]).await {
+                Ok(()) => {
+                    let reuse =
+                        session_reuse_allowed(std::env::var(SESSION_REUSE_ENV).ok().as_deref());
+                    // Invalidate any pre-registration `known_clean` flags and bump
+                    // `disk_generation` before enabling watcher-dependent trust so
+                    // saves made before registration cannot suppress disk reads.
+                    let mut open_buffers = server.open_buffers.write().await;
+                    let mut documents = server.documents.write().await;
+                    server.disk_generation.fetch_add(1, Ordering::SeqCst);
+                    for state in open_buffers.values_mut() {
+                        state.known_clean = false;
+                    }
+                    for state in documents.values_mut() {
+                        state.known_clean = false;
+                    }
+                    let (released, enabled) = {
+                        let mut sessions = server.lock_sessions();
+                        if server.cancellation.load(Ordering::SeqCst) {
+                            drop(sessions);
+                            (Vec::new(), false)
+                        } else {
+                            server
+                                .watched_file_registration
+                                .store(true, Ordering::SeqCst);
+                            let released = sessions.set_enabled(reuse);
+                            drop(sessions);
+                            (released, true)
+                        }
+                    };
+                    drop(documents);
+                    drop(open_buffers);
+                    analysis::flush_sessions(released);
+                    if enabled
+                        && server.prewarm.load(Ordering::SeqCst)
+                        && !server.startup_analysis_started.load(Ordering::SeqCst)
+                    {
+                        server.spawn_prewarm().await;
+                    }
+                }
+                Err(error) => {
+                    // Without the events, a buffer that is marked as equal to
+                    // the disk can be out of date, so each run reads the disk.
+                    server
+                        .watched_file_registration
+                        .store(false, Ordering::SeqCst);
+                    server
+                        .client
+                        .log_message(
+                            MessageType::WARNING,
+                            format!("could not register watched files: {error}"),
+                        )
+                        .await;
+                }
+            }
+        });
+    }
     /// Convert a client URI to the canonical physical document key used across
     /// all server maps (`documents`, `cached_diagnostics`, `RunEvidence`,
     /// `previous_diagnostic_uris`, and `client_spellings`).
@@ -35,8 +118,9 @@ impl FallowLspServer {
             return;
         };
 
-        let mut documents = self.documents.write().await;
+        // Global lock order: open_buffers -> documents -> client_spellings.
         let open_buffers = self.open_buffers.read().await;
+        let mut documents = self.documents.write().await;
         let mut spellings = self.client_spellings.write().await;
 
         let previous_documents = std::mem::take(&mut *documents);
@@ -44,7 +128,8 @@ impl FallowLspServer {
 
         for (old_key, spelling) in previous_spellings {
             let new_key = document_state::document_key_with_alias(&old_key, Some(&alias));
-            if spelling != new_key {
+            let default_uri = document_state::logical_uri_with_alias(&new_key, Some(&alias));
+            if spelling != default_uri {
                 spellings.insert(new_key, spelling);
             }
         }
@@ -52,7 +137,8 @@ impl FallowLspServer {
         if open_buffers.is_empty() {
             for (old_key, state) in previous_documents {
                 let new_key = document_state::document_key_with_alias(&old_key, Some(&alias));
-                if old_key != new_key && !spellings.contains_key(&new_key) {
+                let default_uri = document_state::logical_uri_with_alias(&new_key, Some(&alias));
+                if old_key != default_uri && !spellings.contains_key(&new_key) {
                     spellings.insert(new_key.clone(), old_key);
                 }
                 documents.insert(new_key, state);
@@ -61,18 +147,25 @@ impl FallowLspServer {
             let mut affected_keys: FxHashSet<Uri> = FxHashSet::default();
             for client_uri in open_buffers.keys() {
                 let new_key = document_state::document_key_with_alias(client_uri, Some(&alias));
-                if *client_uri != new_key && !spellings.contains_key(&new_key) {
+                let default_uri = document_state::logical_uri_with_alias(&new_key, Some(&alias));
+                if *client_uri != default_uri && !spellings.contains_key(&new_key) {
                     spellings.insert(new_key.clone(), client_uri.clone());
                 }
                 affected_keys.insert(new_key);
             }
             for key in affected_keys {
-                sync_key_state(&key, &open_buffers, &mut documents, Some(&alias));
+                sync_key_state(
+                    &key,
+                    &open_buffers,
+                    &mut documents,
+                    &spellings,
+                    Some(&alias),
+                );
             }
         }
         drop(spellings);
-        drop(open_buffers);
         drop(documents);
+        drop(open_buffers);
     }
 
     /// Return a moved-root error message if a pinned logical workspace symlink
@@ -120,8 +213,16 @@ impl FallowLspServer {
         {
             let mut open_buffers = self.open_buffers.write().await;
             let mut documents = self.documents.write().await;
+            let spellings = self.client_spellings.read().await;
             open_buffers.insert(uri.clone(), document);
-            sync_key_state(&key, &open_buffers, &mut documents, alias.as_ref());
+            sync_key_state(
+                &key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
             drop(documents);
             drop(open_buffers);
         }
@@ -175,8 +276,16 @@ impl FallowLspServer {
         let remaining = {
             let mut open_buffers = self.open_buffers.write().await;
             let mut documents = self.documents.write().await;
+            let spellings = self.client_spellings.read().await;
             open_buffers.remove(uri);
-            let remaining = sync_key_state(&key, &open_buffers, &mut documents, alias.as_ref());
+            let remaining = sync_key_state(
+                &key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
             drop(documents);
             drop(open_buffers);
             remaining
@@ -231,12 +340,20 @@ impl FallowLspServer {
         let alias = self.root_alias.read().await.clone();
         let mut open_buffers = self.open_buffers.write().await;
         let mut documents = self.documents.write().await;
+        let spellings = self.client_spellings.read().await;
         if let Some(state) = open_buffers.get_mut(uri) {
             state.known_clean = true;
-            sync_key_state(key, &open_buffers, &mut documents, alias.as_ref());
+            sync_key_state(
+                key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
         } else if let Some(state) = documents.get_mut(key) {
             state.known_clean = true;
         }
+        drop(spellings);
         drop(documents);
         drop(open_buffers);
     }
@@ -300,17 +417,44 @@ impl FallowLspServer {
     /// its own spelling: at once when they belong to the content of the
     /// buffer, else from the next run.
     async fn adopt_client_spelling(&self, key: &Uri, uri: &Uri, version: i32, buffer: u64) {
+        let alias = self.root_alias.read().await.clone();
+        let default_uri = document_state::logical_uri_with_alias(key, alias.as_ref());
         let previous = {
+            let open_buffers = self.open_buffers.read().await;
+            let mut documents = self.documents.write().await;
             let mut spellings = self.client_spellings.write().await;
-            let previous = spellings.get(key).unwrap_or(key).clone();
+            let previous = spellings
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| default_uri.clone());
             if previous == *uri {
+                sync_key_state(
+                    key,
+                    &open_buffers,
+                    &mut documents,
+                    &spellings,
+                    alias.as_ref(),
+                );
+                drop(spellings);
+                drop(documents);
+                drop(open_buffers);
                 return;
             }
-            if uri == key {
+            if *uri == default_uri {
                 spellings.remove(key);
             } else {
                 spellings.insert(key.clone(), uri.clone());
             }
+            sync_key_state(
+                key,
+                &open_buffers,
+                &mut documents,
+                &spellings,
+                alias.as_ref(),
+            );
+            drop(spellings);
+            drop(documents);
+            drop(open_buffers);
             previous
         };
         let cached = {
@@ -327,13 +471,30 @@ impl FallowLspServer {
         self.client
             .publish_diagnostics(previous, vec![], None)
             .await;
-        if let Some(diagnostics) = cached
+        if let Some(mut diagnostics) = cached
             && !self.client_pulls.load(Ordering::SeqCst)
         {
+            self.remap_related_uris(&mut diagnostics).await;
             self.client
                 .publish_diagnostics(uri.clone(), diagnostics, Some(version))
                 .await;
         }
+    }
+
+    /// Remap `related_information[].location.uri` on delivered diagnostics
+    /// using live open spellings or the pinned logical workspace root.
+    pub(super) async fn remap_related_uris(&self, items: &mut [Diagnostic]) {
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
+        let spellings = self.client_spellings.read().await;
+        document_state::remap_related_information_uris(
+            items,
+            &documents,
+            &spellings,
+            alias.as_ref(),
+        );
+        drop(spellings);
+        drop(documents);
     }
 
     /// Send the diagnostics of the document `key` under the URI spelling of
@@ -345,11 +506,20 @@ impl FallowLspServer {
     pub(super) async fn publish_to_client(
         &self,
         key: &Uri,
-        diagnostics: Vec<Diagnostic>,
+        mut diagnostics: Vec<Diagnostic>,
         version: Option<i32>,
     ) {
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
-        let uri = spellings.get(key).unwrap_or(key).clone();
+        let uri = document_state::outbound_uri(key, &spellings, alias.as_ref());
+        document_state::remap_related_information_uris(
+            &mut diagnostics,
+            &documents,
+            &spellings,
+            alias.as_ref(),
+        );
+        drop(documents);
         self.client
             .publish_diagnostics(uri, diagnostics, version)
             .await;
@@ -512,12 +682,15 @@ impl FallowLspServer {
 }
 
 /// Recompute the canonical `documents[key]` entry from all open client URI
-/// spellings that map to `key`. Returns one remaining open client URI when at
-/// least one spelling for `key` is still open.
+/// spellings that map to `key`, preferring the active outbound URI spelling so
+/// evidence, document version, and outbound URI always come from the same
+/// buffer. Returns one remaining open client URI when at least one spelling
+/// for `key` is still open.
 fn sync_key_state(
     key: &Uri,
     open_buffers: &FxHashMap<Uri, DocumentState>,
     documents: &mut Documents,
+    spellings: &crate::publish::ClientSpellings,
     alias: Option<&document_state::WorkspaceRootAlias>,
 ) -> Option<Uri> {
     let mut matching: Vec<(&Uri, &DocumentState)> = open_buffers
@@ -529,8 +702,14 @@ fn sync_key_state(
         return None;
     }
     matching.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
-    let first_uri = matching[0].0.clone();
-    let mut merged = matching[0].1.clone();
+    let active_uri = document_state::outbound_uri(key, spellings, alias);
+    let chosen = matching
+        .iter()
+        .find(|(uri, _)| **uri == active_uri)
+        .copied()
+        .unwrap_or(matching[0]);
+    let chosen_uri = chosen.0.clone();
+    let mut merged = chosen.1.clone();
     if matching.len() > 1 {
         let all_same_content = matching
             .iter()
@@ -539,5 +718,5 @@ fn sync_key_state(
             all_same_content && matching.iter().all(|(_, state)| state.known_clean);
     }
     documents.insert(key.clone(), merged);
-    Some(first_uri)
+    Some(chosen_uri)
 }

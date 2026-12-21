@@ -1,11 +1,72 @@
 use std::path::{Path, PathBuf};
 
+use ls_types::{InitializeParams, Uri};
+
 #[expect(
     clippy::redundant_pub_crate,
     reason = "shared by sibling LSP modules through the private path_utils module"
 )]
 pub(crate) fn canonicalize_for_lsp(path: &Path) -> PathBuf {
     dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Extract an absolute filesystem path from a `file:` URI.
+fn workspace_root_path(uri: &Uri) -> Option<PathBuf> {
+    let path = crate::document_state::file_path(uri)?;
+    path.is_absolute().then_some(path)
+}
+
+/// Select the workspace root path from `initialize` parameters.
+///
+/// Picks the first `workspaceFolders` entry with an absolute `file://` URI,
+/// falling back to a valid `file://` `rootUri`. Non-`file:` URIs, relative
+/// paths, and deprecated `rootPath`-only initialization produce warnings
+/// without scanning the server working directory.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "shared by sibling LSP modules through the private path_utils module"
+)]
+pub(crate) fn select_workspace_root(params: &InitializeParams) -> (Option<PathBuf>, Vec<String>) {
+    let mut warnings = Vec::new();
+    if let Some(folders) = params.workspace_folders.as_deref() {
+        for folder in folders {
+            if let Some(path) = workspace_root_path(&folder.uri) {
+                return (Some(path), warnings);
+            }
+            warnings.push(format!(
+                "Ignoring unsupported workspace folder URI `{}`: fallow requires an absolute file:// URI",
+                folder.uri.as_str()
+            ));
+        }
+    }
+    #[expect(
+        deprecated,
+        reason = "root_uri remains a fallback for legacy LSP clients"
+    )]
+    if let Some(root_uri) = params.root_uri.as_ref() {
+        if let Some(path) = workspace_root_path(root_uri) {
+            return (Some(path), warnings);
+        }
+        warnings.push(format!(
+            "Ignoring unsupported rootUri `{}`: fallow requires an absolute file:// URI",
+            root_uri.as_str()
+        ));
+    }
+    #[expect(
+        deprecated,
+        reason = "root_path is deprecated; warn when a client supplies only rootPath"
+    )]
+    if params
+        .root_path
+        .as_deref()
+        .is_some_and(|path| !path.trim().is_empty())
+    {
+        warnings.push(
+            "Ignoring deprecated rootPath initialization parameter: fallow requires workspaceFolders or rootUri with a file:// URI"
+                .to_string(),
+        );
+    }
+    (None, warnings)
 }
 
 /// The analysis root of a workspace folder of the client.
@@ -173,5 +234,98 @@ mod tests {
         let reason = moved_alias_reason(&link, &target_a).expect("retargeted link");
         assert!(reason.contains("now resolves to"), "got: {reason}");
         assert!(reason.contains("restart the server"), "got: {reason}");
+    }
+}
+
+#[cfg(test)]
+mod root_selection_tests {
+    use super::*;
+    use ls_types::WorkspaceFolder;
+
+    fn sample_abs_dir() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\workspace")
+        } else {
+            PathBuf::from("/workspace")
+        }
+    }
+
+    #[test]
+    fn non_file_workspace_folder_falls_back_to_valid_root_uri_with_warning() {
+        let valid_path = sample_abs_dir();
+        let valid_uri = Uri::from_file_path(&valid_path).expect("valid file URI");
+        #[expect(deprecated, reason = "test exercises root_uri fallback")]
+        let params = InitializeParams {
+            workspace_folders: Some(vec![WorkspaceFolder {
+                uri: "untitled:workspace".parse().expect("untitled URI"),
+                name: "untitled".to_string(),
+            }]),
+            root_uri: Some(valid_uri),
+            ..Default::default()
+        };
+
+        let (selected, warnings) = select_workspace_root(&params);
+        assert_eq!(selected, Some(valid_path));
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("untitled:workspace"));
+    }
+
+    #[test]
+    fn non_file_root_uri_is_rejected_without_scanning_cwd() {
+        #[expect(deprecated, reason = "test exercises root_uri validation")]
+        let params = InitializeParams {
+            root_uri: Some("untitled:workspace".parse().expect("untitled URI")),
+            ..Default::default()
+        };
+
+        let (selected, warnings) = select_workspace_root(&params);
+        assert_eq!(selected, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("untitled:workspace"));
+    }
+
+    #[test]
+    fn relative_file_uri_is_rejected() {
+        #[expect(deprecated, reason = "test exercises root_uri validation")]
+        let params = InitializeParams {
+            root_uri: Some("file:workspace".parse().expect("relative file URI")),
+            ..Default::default()
+        };
+
+        let (selected, warnings) = select_workspace_root(&params);
+        assert_eq!(selected, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("file:workspace"));
+    }
+
+    #[test]
+    fn deprecated_root_path_only_init_emits_warning_without_selecting_root() {
+        #[expect(deprecated, reason = "test exercises deprecated root_path warning")]
+        let params = InitializeParams {
+            root_path: Some(sample_abs_dir().display().to_string()),
+            ..Default::default()
+        };
+
+        let (selected, warnings) = select_workspace_root(&params);
+        assert_eq!(selected, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("rootPath"));
+    }
+
+    #[test]
+    fn absent_absolute_file_uri_is_preserved_for_pending_root() {
+        let missing = sample_abs_dir().join("does-not-exist-yet");
+        let uri = Uri::from_file_path(&missing).expect("file URI");
+        let params = InitializeParams {
+            workspace_folders: Some(vec![WorkspaceFolder {
+                uri,
+                name: "future".to_string(),
+            }]),
+            ..Default::default()
+        };
+
+        let (selected, warnings) = select_workspace_root(&params);
+        assert_eq!(selected, Some(missing));
+        assert!(warnings.is_empty());
     }
 }
