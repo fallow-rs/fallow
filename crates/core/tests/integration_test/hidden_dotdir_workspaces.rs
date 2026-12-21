@@ -119,3 +119,49 @@ fn hidden_dotdir_workspace_explicit_negation_analyzes_dependencies() {
         "opted-in hidden workspace must be analyzed while non-opted sibling stays skipped"
     );
 }
+
+#[test]
+fn hidden_parent_workspace_stays_skipped_when_only_nested_child_is_opted_in() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"root","private":true,"workspaces":["examples/.experimental","examples/.experimental/child"]}"#,
+            ),
+            (
+                "examples/.experimental/package.json",
+                r#"{"name":"@repo/hidden-parent","dependencies":{"parent-used":"^1.0.0"}}"#,
+            ),
+            (
+                "examples/.experimental/src/index.ts",
+                "import 'parent-used';\n",
+            ),
+            (
+                "examples/.experimental/child/package.json",
+                r#"{"name":"@repo/hidden-child","dependencies":{"child-used":"^1.0.0","child-unused":"^1.0.0"}}"#,
+            ),
+            (
+                "examples/.experimental/child/src/index.ts",
+                "import 'child-used';\n",
+            ),
+        ],
+    );
+
+    let config =
+        config_with_ignore_patterns(root, vec!["!examples/.experimental/child/**".to_owned()]);
+    let (results, _diagnostics) = analyze_with_diagnostics(config);
+
+    let unused_names: Vec<&str> = results
+        .unused_dependencies
+        .iter()
+        .map(|finding| finding.dep.package_name.as_str())
+        .collect();
+    assert_eq!(
+        unused_names,
+        vec!["child-unused"],
+        "opting in only the nested child must not credit the unwalked hidden parent workspace"
+    );
+}

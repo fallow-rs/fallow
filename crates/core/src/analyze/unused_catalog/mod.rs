@@ -106,6 +106,9 @@ pub struct PnpmCatalogState {
     consumers: CatalogConsumers,
     source_path: PathBuf,
     included_sources: Vec<PathBuf>,
+    /// True when `source_path` resolves to the same canonical file as an
+    /// `include:` delegate of another pnpm project in the repository.
+    source_is_delegated: bool,
     catalog_suppressions: FxHashMap<PathBuf, suppressions::CatalogSuppressions>,
     /// Whether this run sees every package that can consume the catalog, so
     /// that an entry with no consumer is proven unused.
@@ -188,6 +191,20 @@ pub fn gather_pnpm_catalog_states(
             &members,
             can_prove_unused,
         ));
+    }
+    let delegated_canonical: FxHashSet<PathBuf> = states
+        .iter()
+        .flat_map(|state| state.included_sources.iter())
+        .filter_map(|rel| dunce::canonicalize(config.root.join(rel)).ok())
+        .collect();
+    if !delegated_canonical.is_empty() {
+        for state in &mut states {
+            if dunce::canonicalize(config.root.join(&state.source_path))
+                .is_ok_and(|canon| delegated_canonical.contains(&canon))
+            {
+                state.source_is_delegated = true;
+            }
+        }
     }
     states
 }
@@ -319,6 +336,7 @@ fn gather_nested_pnpm_catalog_state(
         consumers,
         source_path,
         included_sources,
+        source_is_delegated: false,
         catalog_suppressions,
         can_prove_unused,
     })
@@ -381,6 +399,7 @@ fn gather_pnpm_catalog_state(
         consumers,
         source_path,
         included_sources,
+        source_is_delegated: false,
         catalog_suppressions,
         can_prove_unused,
     })
@@ -436,11 +455,8 @@ fn unused_catalog_entries_of(state: &PnpmCatalogState) -> Vec<UnusedCatalogEntry
     for catalog in &state.data.catalogs {
         for entry in &catalog.entries {
             let entry_path = state.entry_source_path(entry.delegated_source.as_deref());
-            if !owns_reported_line_for(
-                &entry_path,
-                entry.delegated_source.is_some(),
-                entry.location,
-            ) {
+            let delegated = entry.delegated_source.is_some() || state.source_is_delegated;
+            if !owns_reported_line_for(&entry_path, delegated, entry.location) {
                 continue;
             }
             let key = ConsumerKey {
@@ -469,6 +485,7 @@ fn unused_catalog_entries_of(state: &PnpmCatalogState) -> Vec<UnusedCatalogEntry
                 path: entry_path,
                 line: entry.line,
                 hardcoded_consumers,
+                delegated,
             });
         }
     }
@@ -502,23 +519,21 @@ fn empty_catalog_groups_of(state: &PnpmCatalogState) -> Vec<EmptyCatalogGroup> {
         .iter()
         .filter_map(|group| {
             let group_path = state.entry_source_path(group.delegated_source.as_deref());
+            let delegated = group.delegated_source.is_some() || state.source_is_delegated;
             // The fix deletes only the header line of an empty group, so a
             // group whose value spans more lines (`old: {\n}`) gives no finding.
             let one_line = match group.location {
                 KeyLocation::Block { line, end_line } => line == end_line,
                 _ => true,
             };
-            (one_line
-                && owns_reported_line_for(
-                    &group_path,
-                    group.delegated_source.is_some(),
-                    group.location,
-                ))
-            .then(|| EmptyCatalogGroup {
-                catalog_name: group.name.clone(),
-                path: group_path,
-                line: group.line,
-            })
+            (one_line && owns_reported_line_for(&group_path, delegated, group.location)).then(
+                || EmptyCatalogGroup {
+                    catalog_name: group.name.clone(),
+                    path: group_path,
+                    line: group.line,
+                    delegated,
+                },
+            )
         })
         .collect()
 }

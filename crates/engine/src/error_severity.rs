@@ -122,6 +122,7 @@ mod tests {
                 catalog_name: "legacy".to_string(),
                 path: PathBuf::from("/project/pnpm-workspace.yaml"),
                 line: 3,
+                delegated: false,
             }));
         [
             ("unused-dependency-override", unused),

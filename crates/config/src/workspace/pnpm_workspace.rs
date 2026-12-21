@@ -414,13 +414,22 @@ fn includes_of(root: YamlNode<'_>) -> Vec<PnpmWorkspaceInclude> {
             if path.is_empty() {
                 return None;
             }
-            let selectors: Vec<String> = value
-                .as_sequence()?
-                .filter_map(YamlNode::scalar_text)
-                .map(str::trim)
-                .filter(|selector| !selector.is_empty())
-                .map(str::to_string)
-                .collect();
+            let selectors: Vec<String> = if let Some(scalar) = value.scalar_text() {
+                let trimmed = scalar.trim();
+                if trimmed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![trimmed.to_string()]
+                }
+            } else if let Some(seq) = value.as_sequence() {
+                seq.filter_map(YamlNode::scalar_text)
+                    .map(str::trim)
+                    .filter(|selector| !selector.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (!selectors.is_empty()).then(|| PnpmWorkspaceInclude {
                 path: path.to_string(),
                 selectors,
@@ -470,12 +479,11 @@ fn normalize_pnpm_include_relative_path(raw: &str) -> Option<PathBuf> {
 }
 
 /// Whether `selector` can admit any catalog entry or empty catalog group.
+///
+/// pnpm 12.30.1 recognizes `*`, `catalogs`, `catalog`, `catalogs.default`,
+/// and `catalogs.<name>` (whole-catalog ownership).
 fn selector_admits_any_catalog(selector: &str) -> bool {
-    selector == "catalog"
-        || selector == "catalog.entries"
-        || selector == "catalogs"
-        || selector.starts_with("catalog.")
-        || selector.starts_with("catalogs.")
+    matches!(selector, "*" | "catalog" | "catalogs") || selector.starts_with("catalogs.")
 }
 
 /// Read an included pnpm YAML file with canonical containment inside `workspace_dir`.
@@ -514,17 +522,21 @@ fn selected_catalogs_of(
     data
 }
 
-fn default_entry_selected(selectors: &[String], grouped: bool, package_name: &str) -> bool {
-    selectors.iter().any(|selector| {
-        selector == "catalog"
-            || (grouped && selector == "catalog.entries")
-            || if grouped {
-                selector.strip_prefix("catalog.entries.") == Some(package_name)
-            } else {
-                selector
-                    .strip_prefix("catalog.")
-                    .is_some_and(|pkg| pkg != GROUPED_CATALOG_KEY && pkg == package_name)
-            }
+fn selects_default_catalog(selectors: &[String]) -> bool {
+    selectors.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "*" | "catalogs" | "catalog" | "catalogs.default"
+        )
+    })
+}
+
+fn selects_named_catalog(selectors: &[String], name: &str) -> bool {
+    selectors.iter().any(|s| {
+        s == "*"
+            || s == "catalogs"
+            || (name == "default" && s == "catalog")
+            || s.strip_prefix("catalogs.") == Some(name)
     })
 }
 
@@ -535,12 +547,13 @@ fn selected_default_catalog(
     selectors: &[String],
     delegated_source: &Path,
 ) -> Option<PnpmCatalog> {
+    if !selects_default_catalog(selectors) {
+        return None;
+    }
     let (section_key, section) = top_level_entry(root, "catalog")?;
-    let grouped = grouped_entries(section, GROUPED_CATALOG_KEY).is_some();
     let (value, aliased) = section_entries(section_key, section, GROUPED_CATALOG_KEY);
     let entries: Vec<PnpmCatalogEntry> = catalog_entries(source, lines, value, aliased)
         .into_iter()
-        .filter(|entry| default_entry_selected(selectors, grouped, &entry.package_name))
         .map(|mut entry| {
             entry.delegated_source = Some(delegated_source.to_path_buf());
             entry
@@ -566,39 +579,26 @@ fn selected_named_catalogs(
     let Some(named_map) = named.as_mapping() else {
         return;
     };
-    let select_all_named = selectors.iter().any(|s| s == "catalogs");
     for (name_key, value) in named_map.iter() {
         let Some(name) = name_key.scalar_text() else {
             continue;
         };
-        let group_prefix = format!("catalogs.{name}");
-        let select_group = select_all_named || selectors.iter().any(|s| s == &group_prefix);
-        let entry_prefix = format!("{group_prefix}.");
-        let has_entry_selectors = selectors.iter().any(|s| s.starts_with(&entry_prefix));
-        if !select_group && !has_entry_selectors {
+        if !selects_named_catalog(selectors, name) {
             continue;
         }
         if value.is_null() || value.as_mapping().is_some_and(YamlMapping::is_empty) {
-            if select_group {
-                let (line, location) = locate_key(source, lines, named, name_key, value);
-                data.empty_named_catalog_groups.push(PnpmCatalogGroup {
-                    name: name.to_string(),
-                    line,
-                    location,
-                    delegated_source: Some(delegated_source.to_path_buf()),
-                });
-            }
+            let (line, location) = locate_key(source, lines, named, name_key, value);
+            data.empty_named_catalog_groups.push(PnpmCatalogGroup {
+                name: name.to_string(),
+                line,
+                location,
+                delegated_source: Some(delegated_source.to_path_buf()),
+            });
             continue;
         }
         let entries: Vec<PnpmCatalogEntry> =
             catalog_entries(source, lines, value, is_alias(name_key, value))
                 .into_iter()
-                .filter(|entry| {
-                    select_group
-                        || selectors.iter().any(|s| {
-                            s.strip_prefix(&entry_prefix) == Some(entry.package_name.as_str())
-                        })
-                })
                 .map(|mut entry| {
                     entry.delegated_source = Some(delegated_source.to_path_buf());
                     entry
@@ -613,50 +613,59 @@ fn selected_named_catalogs(
     }
 }
 
-fn merge_catalog_data(target: &mut PnpmCatalogData, incoming: PnpmCatalogData) {
+fn merge_catalog_data(
+    target: &mut PnpmCatalogData,
+    owned_catalogs: &mut rustc_hash::FxHashSet<String>,
+    incoming: PnpmCatalogData,
+    delegated_source: &Path,
+) -> Result<(), String> {
     for incoming_catalog in incoming.catalogs {
-        if let Some(existing) = target
-            .catalogs
-            .iter_mut()
-            .find(|catalog| catalog.name == incoming_catalog.name)
-        {
-            for entry in incoming_catalog.entries {
-                if !existing
-                    .entries
-                    .iter()
-                    .any(|current| current.package_name == entry.package_name)
-                {
-                    existing.entries.push(entry);
-                }
-            }
-        } else {
-            target.catalogs.push(incoming_catalog);
+        if !owned_catalogs.insert(incoming_catalog.name.clone()) {
+            return Err(format!(
+                "overlapping catalog owner for '{}' in '{}'",
+                incoming_catalog.name,
+                delegated_source.display()
+            ));
         }
+        target.catalogs.push(incoming_catalog);
     }
     for group in incoming.empty_named_catalog_groups {
-        let already_populated = target
-            .catalogs
-            .iter()
-            .any(|catalog| catalog.name == group.name);
-        let already_empty = target
-            .empty_named_catalog_groups
-            .iter()
-            .any(|existing| existing.name == group.name);
-        if !already_populated && !already_empty {
-            target.empty_named_catalog_groups.push(group);
+        if !owned_catalogs.insert(group.name.clone()) {
+            return Err(format!(
+                "overlapping catalog owner for '{}' in '{}'",
+                group.name,
+                delegated_source.display()
+            ));
         }
+        target.empty_named_catalog_groups.push(group);
     }
+    Ok(())
 }
 
 /// Parse `pnpm-workspace.yaml` catalogs and merge any local `include:` catalog
 /// delegates contained inside `workspace_dir`.
+///
+/// # Errors
+///
+/// Returns an error when `source` is not valid YAML or when two catalog
+/// sources claim ownership of the same catalog name.
 pub(super) fn load_pnpm_catalogs_with_includes(
     workspace_dir: &Path,
     source: &str,
-) -> Result<LoadedPnpmCatalogs, YamlError> {
-    let doc = PnpmWorkspaceDoc::parse(source)?;
+) -> Result<LoadedPnpmCatalogs, String> {
+    let doc = PnpmWorkspaceDoc::parse(source).map_err(|error| error.to_string())?;
     let includes = doc.includes.clone();
     let mut data = doc.into_catalogs();
+    let mut owned_catalogs: rustc_hash::FxHashSet<String> = data
+        .catalogs
+        .iter()
+        .map(|catalog| catalog.name.clone())
+        .chain(
+            data.empty_named_catalog_groups
+                .iter()
+                .map(|group| group.name.clone()),
+        )
+        .collect();
     let mut included_files: Vec<(PathBuf, String)> = Vec::new();
 
     for include in &includes {
@@ -683,7 +692,7 @@ pub(super) fn load_pnpm_catalogs_with_includes(
             &include.selectors,
             &relative_path,
         );
-        merge_catalog_data(&mut data, selected);
+        merge_catalog_data(&mut data, &mut owned_catalogs, selected, &relative_path)?;
         if !included_files
             .iter()
             .any(|(path, _)| path == &relative_path)

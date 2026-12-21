@@ -920,6 +920,7 @@ mod tests {
                     hardcoded_consumers: Vec::new(),
                     path: PathBuf::from("pnpm-workspace.yaml"),
                     line: 4,
+                    delegated: false,
                 },
             ),
         );
@@ -966,6 +967,7 @@ mod tests {
             path,
             line,
             hardcoded_consumers: consumers,
+            delegated: false,
         })
     }
 
@@ -1326,6 +1328,7 @@ mod tests {
             catalog_name: name.to_string(),
             path,
             line,
+            delegated: false,
         })
     }
 

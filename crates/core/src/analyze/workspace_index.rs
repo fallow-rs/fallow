@@ -90,22 +90,12 @@ pub(super) fn source_walked_workspaces_for_graph(
     if walked.is_empty() {
         return walked;
     }
-    let workspace_roots: FxHashSet<&Path> = walked.iter().map(|ws| ws.root.as_path()).collect();
-    let mut workspaces_with_modules: FxHashSet<&Path> = FxHashSet::default();
-    let mut seen_dirs: FxHashSet<&Path> = FxHashSet::default();
-    for module in graph.modules() {
-        let Some(parent) = module.path.parent() else {
-            continue;
-        };
-        for ancestor in parent.ancestors() {
-            if !seen_dirs.insert(ancestor) {
-                break;
-            }
-            if workspace_roots.contains(ancestor) {
-                workspaces_with_modules.insert(ancestor);
-            }
-        }
-    }
+    let workspace_index = WorkspaceRootIndex::from_workspaces(workspaces);
+    let workspaces_with_modules: FxHashSet<&Path> = graph
+        .modules()
+        .iter()
+        .filter_map(|module| workspace_index.deepest_ancestor(&module.path))
+        .collect();
     walked.retain(|ws| !is_excluded_by_hidden_dir_traversal(ws, config, &workspaces_with_modules));
     walked
 }

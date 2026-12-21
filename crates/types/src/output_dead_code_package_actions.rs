@@ -98,23 +98,29 @@ pub(super) fn dev_dependency_in_production(dep: &DevDependencyInProduction) -> V
 }
 
 pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<FindingAction> {
-    let is_pnpm_source = is_pnpm_catalog_source(&entry.path);
-    let auto_fixable = entry.hardcoded_consumers.is_empty() && is_pnpm_source;
-    let note = if is_pnpm_source {
+    let is_editable_pnpm_source = !entry.delegated && is_pnpm_catalog_source(&entry.path);
+    let auto_fixable = entry.hardcoded_consumers.is_empty() && is_editable_pnpm_source;
+    let is_package_json = entry.path.file_name() == Some(std::ffi::OsStr::new("package.json"));
+    let note = if is_editable_pnpm_source {
         Some(
             "If any consumer declares the same package with a hardcoded version, switch the consumer to `catalog:` before removing"
                 .to_string(),
         )
-    } else {
+    } else if is_package_json {
         Some(
             "fallow fix only edits pnpm-workspace.yaml catalog entries. Edit Bun package.json catalogs manually."
+                .to_string(),
+        )
+    } else {
+        Some(
+            "fallow fix does not edit delegated pnpm catalog files. Edit this catalog manually."
                 .to_string(),
         )
     };
     let mut actions = vec![FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveCatalogEntry,
         auto_fixable,
-        description: if is_pnpm_source {
+        description: if is_editable_pnpm_source {
             "Remove the entry from pnpm-workspace.yaml".to_string()
         } else {
             "Remove the entry from the catalog source file manually".to_string()
@@ -123,7 +129,7 @@ pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<FindingAct
         available_in_catalogs: None,
         suggested_target: None,
     })];
-    if is_pnpm_source {
+    if is_editable_pnpm_source {
         actions.push(FindingAction::SuppressLine(SuppressLineAction {
             kind: SuppressLineKind::SuppressLine,
             auto_fixable: false,
@@ -136,7 +142,8 @@ pub(super) fn unused_catalog_entry(entry: &UnusedCatalogEntry) -> Vec<FindingAct
 }
 
 pub(super) fn empty_catalog_group(group: &EmptyCatalogGroup) -> Vec<FindingAction> {
-    let auto_fixable = is_pnpm_catalog_source(&group.path);
+    let auto_fixable = !group.delegated && is_pnpm_catalog_source(&group.path);
+    let is_package_json = group.path.file_name() == Some(std::ffi::OsStr::new("package.json"));
     let mut actions = vec![FindingAction::Fix(FixAction {
         kind: FixActionType::RemoveEmptyCatalogGroup,
         auto_fixable,
@@ -148,8 +155,11 @@ pub(super) fn empty_catalog_group(group: &EmptyCatalogGroup) -> Vec<FindingActio
         note: Some(if auto_fixable {
             "Only named groups under `catalogs:` are flagged; the top-level `catalog:` hook is intentionally ignored"
                 .to_string()
-        } else {
+        } else if is_package_json {
             "fallow fix only edits pnpm-workspace.yaml catalog groups. Edit Bun package.json catalogs manually."
+                .to_string()
+        } else {
+            "fallow fix does not edit delegated pnpm catalog files. Edit this catalog manually."
                 .to_string()
         }),
         available_in_catalogs: None,

@@ -88,6 +88,7 @@ fn pnpm_catalog_entry_action_is_auto_fixable() {
         path: PathBuf::from("pnpm-workspace.yaml"),
         line: 3,
         hardcoded_consumers: vec![],
+        delegated: false,
     });
 
     let FindingAction::Fix(fix) = &finding.actions[0] else {
@@ -106,6 +107,7 @@ fn bun_package_json_catalog_entry_action_is_manual_only() {
         path: PathBuf::from("package.json"),
         line: 4,
         hardcoded_consumers: vec![],
+        delegated: false,
     });
 
     let FindingAction::Fix(fix) = &finding.actions[0] else {
@@ -122,6 +124,7 @@ fn bun_package_json_empty_catalog_group_action_is_manual_only() {
         catalog_name: "empty".to_string(),
         path: PathBuf::from("package.json"),
         line: 4,
+        delegated: false,
     });
 
     let FindingAction::Fix(fix) = &finding.actions[0] else {
@@ -130,6 +133,45 @@ fn bun_package_json_empty_catalog_group_action_is_manual_only() {
     assert!(!fix.auto_fixable);
     assert!(fix.description.contains("manually"));
     assert_eq!(finding.actions.len(), 1);
+}
+
+#[test]
+fn delegated_pnpm_workspace_catalog_entry_and_group_are_not_auto_fixable() {
+    let entry_finding = UnusedCatalogEntryFinding::with_actions(UnusedCatalogEntry {
+        entry_name: "unused".to_string(),
+        catalog_name: "default".to_string(),
+        path: PathBuf::from("sub/pnpm-workspace.yaml"),
+        line: 3,
+        hardcoded_consumers: vec![],
+        delegated: true,
+    });
+    let FindingAction::Fix(entry_fix) = &entry_finding.actions[0] else {
+        panic!("position-0 should be a fix action");
+    };
+    assert!(!entry_fix.auto_fixable);
+    assert!(
+        entry_fix
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("delegated"))
+    );
+
+    let group_finding = EmptyCatalogGroupFinding::with_actions(EmptyCatalogGroup {
+        catalog_name: "empty".to_string(),
+        path: PathBuf::from("sub/pnpm-workspace.yaml"),
+        line: 4,
+        delegated: true,
+    });
+    let FindingAction::Fix(group_fix) = &group_finding.actions[0] else {
+        panic!("position-0 should be a fix action");
+    };
+    assert!(!group_fix.auto_fixable);
+    assert!(
+        group_fix
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("delegated"))
+    );
 }
 
 #[test]

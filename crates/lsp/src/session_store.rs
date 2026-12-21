@@ -32,6 +32,40 @@ pub fn session_reuse_allowed(value: Option<&str>) -> bool {
 
 pub use fallow_config::{SESSION_INPUT_FILE_NAMES, is_session_input_file as session_input_file};
 
+/// Glob patterns for local YAML files declared by `pnpm-workspace.yaml`
+/// `include:` directives under `root` (including targets that do not exist yet).
+#[must_use]
+pub fn pnpm_include_watched_globs(root: Option<&Path>) -> Vec<String> {
+    let Some(root) = root else {
+        return Vec::new();
+    };
+    fallow_config::pnpm_workspace_include_paths(root)
+        .into_iter()
+        .map(|relative| format!("**/{}", relative.to_string_lossy().replace('\\', "/")))
+        .collect()
+}
+
+/// Whether `path` matches a `pnpm-workspace.yaml` `include:` target under `root`.
+#[must_use]
+pub fn is_pnpm_include_file(root: Option<&Path>, path: &Path) -> bool {
+    let Some(root) = root else {
+        return false;
+    };
+    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical_path = dunce::canonicalize(path).ok();
+    fallow_config::pnpm_workspace_include_paths(root)
+        .into_iter()
+        .any(|relative| {
+            let direct = root.join(&relative);
+            let under_canon_root = canonical_root.join(&relative);
+            path == direct
+                || path == under_canon_root
+                || canonical_path
+                    .as_ref()
+                    .is_some_and(|canon| dunce::canonicalize(&direct).ok().as_ref() == Some(canon))
+        })
+}
+
 /// The run inputs that shape the config of a session, without the
 /// environment snapshot. A run reuses a session only for the same key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

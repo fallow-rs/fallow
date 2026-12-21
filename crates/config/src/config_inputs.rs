@@ -312,6 +312,28 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn scalar_star_pnpm_include_invalidates_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("pnpm-workspace.yaml"),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./deps.yaml: '*'\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("deps.yaml"), "catalog:\n  react: ^18.0.0\n").unwrap();
+        let inputs = inputs(root, "{}");
+        let before = inputs.snapshot();
+
+        std::fs::write(root.join("deps.yaml"), "catalog:\n  react: ^19.0.0\n").unwrap();
+        assert_ne!(
+            before,
+            inputs.snapshot(),
+            "scalar '*' include must be tracked in ConfigInputsSnapshot"
+        );
+    }
+
+    #[test]
     fn session_input_file_covers_configs_lockfiles_plugins_and_gitignore() {
         for path in [
             "package.json",

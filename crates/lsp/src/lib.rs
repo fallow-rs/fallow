@@ -229,7 +229,12 @@ const WATCHED_FILE_GLOBS: &[&str] = &[
 /// Glob patterns registered for `workspace/didChangeWatchedFiles`.
 ///
 /// Discovery, session invalidation and the config loader own the lists of inputs.
+#[cfg(test)]
 fn watched_file_globs() -> Vec<String> {
+    watched_file_globs_for_root(None)
+}
+
+fn watched_file_globs_for_root(root: Option<&Path>) -> Vec<String> {
     let sources = format!(
         "**/*.{{{}}}",
         fallow_engine::discover::SOURCE_EXTENSIONS.join(",")
@@ -247,6 +252,7 @@ fn watched_file_globs() -> Vec<String> {
                 .chain(fallow_config::UNRECOGNIZED_CONFIG_FILE_NAMES)
                 .map(|name| format!("**/{name}")),
         )
+        .chain(session_store::pnpm_include_watched_globs(root))
         .collect()
 }
 
@@ -527,7 +533,8 @@ impl LanguageServer for FallowLspServer {
 
     async fn initialized(&self, _: InitializedParams) {
         if self.watched_file_registration.load(Ordering::SeqCst) {
-            let watchers = watched_file_globs()
+            let root = self.root.read().await.clone();
+            let watchers = watched_file_globs_for_root(root.as_deref())
                 .into_iter()
                 .map(|pattern| FileSystemWatcher {
                     glob_pattern: GlobPattern::String(pattern),
@@ -700,6 +707,7 @@ impl LanguageServer for FallowLspServer {
             .collect();
         self.mark_documents_changed_on_disk(keys.iter().cloned())
             .await;
+        let root = self.root.read().await.clone();
         {
             let mut pending = self
                 .pending_type_aware_changes
@@ -709,7 +717,9 @@ impl LanguageServer for FallowLspServer {
                 let Some(path) = document_path(&key) else {
                     continue;
                 };
-                if session_input_file(&path) {
+                if session_input_file(&path)
+                    || session_store::is_pnpm_include_file(root.as_deref(), &path)
+                {
                     self.lock_sessions().mark_stale();
                 }
                 record_type_aware_file_change(&mut pending, path, change.typ);

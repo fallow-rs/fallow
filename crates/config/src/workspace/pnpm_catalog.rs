@@ -164,7 +164,6 @@ pub fn parse_pnpm_catalog_data_with_includes(
     source: &str,
 ) -> Result<LoadedPnpmCatalogs, String> {
     super::pnpm_workspace::load_pnpm_catalogs_with_includes(workspace_dir, source)
-        .map_err(|error| error.to_string())
 }
 
 /// Parse Bun catalog sections from a root `package.json` file.

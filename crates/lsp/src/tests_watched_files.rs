@@ -98,6 +98,31 @@ fn gitignore_lockfiles_and_tsconfig_variants_are_watched_session_inputs() {
     }
 }
 
+#[test]
+fn watched_file_globs_and_staleness_cover_pnpm_include_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - 'packages/*'\ninclude:\n  ./.config/pnpm/catalog.yaml: '*'\n",
+    )
+    .expect("write pnpm-workspace.yaml");
+
+    let globs = super::watched_file_globs_for_root(Some(root));
+    assert!(
+        globs.contains(&"**/.config/pnpm/catalog.yaml".to_string()),
+        "LSP watched globs must include declared pnpm include paths: {globs:?}"
+    );
+    assert!(
+        session_store::is_pnpm_include_file(Some(root), &root.join(".config/pnpm/catalog.yaml")),
+        "missing pnpm include file must still be recognized as a session input"
+    );
+    assert!(
+        !session_store::is_pnpm_include_file(Some(root), &root.join(".config/pnpm/other.yaml")),
+        "unrelated yaml file must not match"
+    );
+}
+
 fn write_source(dir: &Path, name: &str, content: &str) -> Uri {
     let path = dir.join(name);
     std::fs::write(&path, content).expect("write source");

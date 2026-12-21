@@ -635,6 +635,7 @@ fn push_catalog_findings(results: &mut AnalysisResults, path: &Path) {
                 path: path.clone(),
                 line: REAL_LINE,
                 hardcoded_consumers: Vec::new(),
+                delegated: false,
             },
         ));
     results
@@ -643,6 +644,7 @@ fn push_catalog_findings(results: &mut AnalysisResults, path: &Path) {
             catalog_name: "legacy".to_owned(),
             path: path.clone(),
             line: REAL_LINE,
+            delegated: false,
         }));
     results
         .unresolved_catalog_references

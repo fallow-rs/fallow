@@ -271,3 +271,225 @@ fn pnpm_include_ignores_nested_includes_and_respects_delegated_suppressions() {
         "nested-only"
     );
 }
+
+#[test]
+fn pnpm_include_catalogs_and_catalogs_default_cover_default_catalog() {
+    for selector in ["[catalogs]", "[catalogs.default]"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let workspace_yaml =
+            format!("packages:\n  - 'packages/*'\ninclude:\n  ./deps.yaml: {selector}\n");
+        write_files(
+            root,
+            &[
+                ("package.json", r#"{"name":"root","private":true}"#),
+                ("pnpm-workspace.yaml", &workspace_yaml),
+                ("deps.yaml", "catalog:\n  react: ^19.0.0\n"),
+                (
+                    "packages/app/package.json",
+                    r#"{"name":"@repo/app","dependencies":{"react":"catalog:"}}"#,
+                ),
+                ("packages/app/src/index.ts", "import 'react';\n"),
+            ],
+        );
+
+        let (results, _diagnostics) = analyze_with_diagnostics(create_config(root.to_path_buf()));
+        assert!(
+            results.unresolved_catalog_references.is_empty(),
+            "selector {selector} must resolve default catalog: {:?}",
+            results.unresolved_catalog_references
+        );
+    }
+}
+
+#[test]
+fn pnpm_include_scalar_star_resolves_default_and_named_catalogs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", r#"{"name":"root","private":true}"#),
+            (
+                "pnpm-workspace.yaml",
+                "packages:\n  - 'packages/*'\ninclude:\n  ./deps.yaml: '*'\n",
+            ),
+            (
+                "deps.yaml",
+                "catalog:\n  react: ^19.0.0\ncatalogs:\n  ui:\n    lucide-react: ^0.400.0\n",
+            ),
+            (
+                "packages/app/package.json",
+                r#"{"name":"@repo/app","dependencies":{"react":"catalog:","lucide-react":"catalog:ui"}}"#,
+            ),
+            (
+                "packages/app/src/index.ts",
+                "import 'react';\nimport 'lucide-react';\n",
+            ),
+        ],
+    );
+
+    let (results, _diagnostics) = analyze_with_diagnostics(create_config(root.to_path_buf()));
+    assert!(
+        results.unresolved_catalog_references.is_empty(),
+        "scalar '*' must resolve both default and named catalogs: {:?}",
+        results.unresolved_catalog_references
+    );
+}
+
+#[test]
+fn pnpm_include_dotted_catalog_name_and_non_selector_catalog_entries() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", r#"{"name":"root","private":true}"#),
+            (
+                "pnpm-workspace.yaml",
+                concat!(
+                    "packages:\n",
+                    "  - 'packages/*'\n",
+                    "include:\n",
+                    "  ./deps.yaml:\n",
+                    "    - catalog.entries\n",
+                    "    - catalogs.ui.react\n",
+                ),
+            ),
+            (
+                "deps.yaml",
+                concat!(
+                    "catalog:\n",
+                    "  entries:\n",
+                    "    default-pkg: ^1.0.0\n",
+                    "catalogs:\n",
+                    "  ui:\n",
+                    "    react: ^19.0.0\n",
+                    "  ui.react:\n",
+                    "    lucide-react: ^0.400.0\n",
+                ),
+            ),
+            (
+                "packages/app/package.json",
+                r#"{"name":"@repo/app","dependencies":{"default-pkg":"catalog:","react":"catalog:ui","lucide-react":"catalog:ui.react"}}"#,
+            ),
+            (
+                "packages/app/src/index.ts",
+                "import 'default-pkg';\nimport 'react';\nimport 'lucide-react';\n",
+            ),
+        ],
+    );
+
+    let (results, _diagnostics) = analyze_with_diagnostics(create_config(root.to_path_buf()));
+    let mut unresolved: Vec<(&str, &str)> = results
+        .unresolved_catalog_references
+        .iter()
+        .map(|finding| {
+            (
+                finding.reference.catalog_name.as_str(),
+                finding.reference.entry_name.as_str(),
+            )
+        })
+        .collect();
+    unresolved.sort_unstable();
+    assert_eq!(
+        unresolved,
+        vec![("default", "default-pkg"), ("ui", "react")],
+        "catalog.entries is not a selector and catalogs.ui.react selects only named catalog ui.react"
+    );
+}
+
+#[test]
+fn pnpm_include_overlapping_catalog_owners_report_malformed_diagnostic() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", r#"{"name":"root","private":true}"#),
+            (
+                "pnpm-workspace.yaml",
+                concat!(
+                    "packages:\n",
+                    "  - 'packages/*'\n",
+                    "catalog:\n",
+                    "  react: ^18.0.0\n",
+                    "include:\n",
+                    "  ./deps.yaml: [catalogs]\n",
+                ),
+            ),
+            ("deps.yaml", "catalog:\n  react: ^19.0.0\n"),
+            (
+                "packages/app/package.json",
+                r#"{"name":"@repo/app","dependencies":{"react":"catalog:"}}"#,
+            ),
+            ("packages/app/src/index.ts", "import 'react';\n"),
+        ],
+    );
+
+    let (results, diagnostics) = analyze_with_diagnostics(create_config(root.to_path_buf()));
+    assert!(
+        diagnostics.iter().any(|diagnostic| matches!(
+            &diagnostic.kind,
+            fallow_config::WorkspaceDiagnosticKind::MalformedPnpmWorkspaceYaml { error }
+                if error.contains("overlapping catalog owner")
+        )),
+        "overlapping catalog owners must report a malformed-pnpm-workspace-yaml diagnostic: {diagnostics:?}"
+    );
+    assert!(
+        results.unresolved_catalog_references.is_empty(),
+        "malformed workspace must degrade without bogus unresolved references"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pnpm_include_symlinked_shared_workspace_marks_findings_delegated() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_files(
+        root,
+        &[
+            ("package.json", r#"{"name":"root","private":true}"#),
+            (
+                "pnpm-workspace.yaml",
+                "packages:\n  - 'packages/*'\ninclude:\n  ./shared.yaml: [catalogs]\n",
+            ),
+            (
+                "packages/app/package.json",
+                r#"{"name":"@repo/app","dependencies":{"root-only":"catalog:"}}"#,
+            ),
+            ("packages/app/src/index.ts", "import 'root-only';\n"),
+            ("docs/package.json", r#"{"name":"docs","private":true}"#),
+            (
+                "docs/pnpm-workspace.yaml",
+                "packages:\n  - 'site'\ncatalog:\n  root-only: ^1.0.0\n",
+            ),
+            ("docs/site/package.json", r#"{"name":"@docs/site"}"#),
+            ("docs/site/src/index.ts", "export const x = 1;\n"),
+        ],
+    );
+    std::os::unix::fs::symlink(
+        root.join("docs/pnpm-workspace.yaml"),
+        root.join("shared.yaml"),
+    )
+    .expect("symlink shared.yaml");
+
+    let (results, _diagnostics) = analyze_with_diagnostics(create_config(root.to_path_buf()));
+    let docs_finding = results
+        .unused_catalog_entries
+        .iter()
+        .find(|finding| finding.entry.path == Path::new("docs/pnpm-workspace.yaml"))
+        .expect("nested docs project reports unused entry");
+    assert!(
+        docs_finding.entry.delegated,
+        "shared symlink target must be marked delegated"
+    );
+    let fallow_types::output::FindingAction::Fix(fix) = &docs_finding.actions[0] else {
+        panic!("expected primary fix action");
+    };
+    assert!(
+        !fix.auto_fixable,
+        "shared symlinked catalog entry must not be auto_fixable"
+    );
+}
