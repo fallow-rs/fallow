@@ -129,13 +129,45 @@ pub fn validate_inputs(
         ));
     }
 
-    let threads = cli
-        .threads
-        .unwrap_or_else(fallow_engine::resolved_run::available_threads);
+    let threads = match cli.threads {
+        Some(n) if n > fallow_engine::thread_pool::MAX_THREADS => {
+            crate::run_facts::observe(|facts| {
+                facts.note_failure_reason(telemetry::FailureReason::Validation);
+            });
+            return Err(crate::error::emit_programmatic_error(
+                &fallow_output::ProgrammaticError::new(
+                    format!(
+                        "--threads must be at most {} (got {n}); pass 0 for automatic sizing",
+                        fallow_engine::thread_pool::MAX_THREADS
+                    ),
+                    INVALID_INPUT.get(),
+                )
+                .with_code("FALLOW_INVALID_THREADS")
+                .with_context("analysis.threads"),
+                output,
+                json_style,
+            ));
+        }
+        other => fallow_engine::thread_pool::resolve_worker_threads(other),
+    };
 
-    crate::process_clock::time(crate::process_clock::ProcessSpan::ThreadPool, || {
-        rayon_pool::configure_global_pool(threads);
-    });
+    let pool_result =
+        crate::process_clock::time(crate::process_clock::ProcessSpan::ThreadPool, || {
+            rayon_pool::configure_global_pool(threads)
+        });
+    if let Err(err) = pool_result {
+        crate::run_facts::observe(|facts| {
+            facts.note_failure_reason(telemetry::FailureReason::Config);
+        });
+        return Err(crate::error::emit_programmatic_error(
+            &fallow_output::ProgrammaticError::new(err.to_string(), INVALID_INPUT.get())
+                .with_code("FALLOW_THREAD_POOL_INIT_FAILED")
+                .with_context("analysis.threads")
+                .with_help("Retry with a smaller --threads count (1 to 256, or 0 for automatic)."),
+            output,
+            json_style,
+        ));
+    }
 
     Ok((root, threads))
 }

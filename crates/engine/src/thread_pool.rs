@@ -1,5 +1,7 @@
 //! Shared Rayon pool construction for analysis workloads.
 
+use std::fmt;
+
 /// Worker stack size for analysis thread pools.
 ///
 /// Recursive AST extraction and analysis overflow the default Rayon worker
@@ -9,6 +11,72 @@
 /// runs analysis outside these pools, such as a Tokio blocking thread in a
 /// server, needs this size too.
 pub const WORKER_STACK_SIZE: usize = 16 * 1024 * 1024;
+
+/// Maximum number of Rayon worker threads accepted for an analysis pool.
+///
+/// Each worker reserves [`WORKER_STACK_SIZE`] bytes of stack space, so
+/// unbounded thread counts can exhaust host resources or fail worker creation.
+pub const MAX_THREADS: usize = 256;
+
+/// Failure returned when the global analysis Rayon pool cannot be initialized.
+#[derive(Debug)]
+pub enum ThreadPoolInitError {
+    /// The requested worker count exceeded [`MAX_THREADS`].
+    ExceedsMax {
+        /// Worker count requested by the caller.
+        requested: usize,
+        /// Maximum supported worker count.
+        max: usize,
+    },
+    /// Rayon failed to build or install the global thread pool.
+    Build(rayon::ThreadPoolBuildError),
+}
+
+impl fmt::Display for ThreadPoolInitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ExceedsMax { requested, max } => {
+                write!(
+                    f,
+                    "requested {requested} worker threads exceeds the maximum of {max}"
+                )
+            }
+            Self::Build(err) => write!(f, "failed to initialize analysis thread pool: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for ThreadPoolInitError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::ExceedsMax { .. } => None,
+            Self::Build(err) => Some(err),
+        }
+    }
+}
+
+/// Resolve a requested thread count against `host_parallelism` to a bounded
+/// positive worker count in `1..=MAX_THREADS`.
+///
+/// `None` and `Some(0)` both mean automatic sizing, resolved to a bounded
+/// positive count before pool construction so `0` never delegates unchecked to
+/// `RAYON_NUM_THREADS` or oversized host counts.
+#[must_use]
+pub fn resolve_worker_threads_with_host(
+    requested: Option<usize>,
+    host_parallelism: usize,
+) -> usize {
+    match requested {
+        None | Some(0) => host_parallelism.clamp(1, MAX_THREADS),
+        Some(n) => n.clamp(1, MAX_THREADS),
+    }
+}
+
+/// Resolve a requested thread count against the current host parallelism.
+#[must_use]
+pub fn resolve_worker_threads(requested: Option<usize>) -> usize {
+    resolve_worker_threads_with_host(requested, crate::resolved_run::available_threads())
+}
 
 /// Rayon pool builder preconfigured with the analysis worker stack size.
 ///
@@ -21,6 +89,43 @@ pub fn worker_pool_builder(threads: usize) -> rayon::ThreadPoolBuilder {
         .num_threads(threads)
         .stack_size(WORKER_STACK_SIZE)
         .start_handler(|_| fallow_extract::register_thread_stack(WORKER_STACK_SIZE))
+}
+
+/// Build and install the process-global Rayon analysis pool.
+///
+/// A `threads` value of `0` resolves to the bounded host parallelism
+/// (`1..=MAX_THREADS`) before pool creation.
+///
+/// # Errors
+///
+/// Returns [`ThreadPoolInitError::ExceedsMax`] when `threads > MAX_THREADS`,
+/// or [`ThreadPoolInitError::Build`] when Rayon cannot start the worker
+/// threads or the global pool is already initialized.
+pub fn try_init_rayon_pool(threads: usize) -> Result<(), ThreadPoolInitError> {
+    if threads > MAX_THREADS {
+        return Err(ThreadPoolInitError::ExceedsMax {
+            requested: threads,
+            max: MAX_THREADS,
+        });
+    }
+    let resolved = resolve_worker_threads(Some(threads));
+    try_init_global_pool_with(|| worker_pool_builder(resolved).build_global())
+}
+
+/// Run a Rayon global pool initializer and map any failure into
+/// [`ThreadPoolInitError::Build`].
+///
+/// Exposed so callers and tests can verify error handling with a custom
+/// builder (for example a failing spawn handler) without allocating a large
+/// thread pool.
+///
+/// # Errors
+///
+/// Returns [`ThreadPoolInitError::Build`] when `init` fails.
+pub fn try_init_global_pool_with(
+    init: impl FnOnce() -> Result<(), rayon::ThreadPoolBuildError>,
+) -> Result<(), ThreadPoolInitError> {
+    init().map_err(ThreadPoolInitError::Build)
 }
 
 /// Record that the current thread has `size` bytes of stack, so a bounded
@@ -43,4 +148,41 @@ pub fn in_audit_pool<T: Send>(run: impl FnOnce() -> T + Send) -> T {
         .build()
         .unwrap_or_else(|error| panic!("cannot start audit workers: {error}"))
         .install(run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_worker_threads_bounds_automatic_and_explicit_counts() {
+        assert_eq!(resolve_worker_threads_with_host(None, 0), 1);
+        assert_eq!(resolve_worker_threads_with_host(None, 8), 8);
+        assert_eq!(resolve_worker_threads_with_host(None, 10_000), MAX_THREADS);
+        assert_eq!(resolve_worker_threads_with_host(Some(0), 0), 1);
+        assert_eq!(resolve_worker_threads_with_host(Some(0), 12), 12);
+        assert_eq!(
+            resolve_worker_threads_with_host(Some(0), 10_000),
+            MAX_THREADS
+        );
+        assert_eq!(resolve_worker_threads_with_host(Some(1), 12), 1);
+        assert_eq!(
+            resolve_worker_threads_with_host(Some(MAX_THREADS), 12),
+            MAX_THREADS
+        );
+    }
+
+    #[test]
+    fn try_init_rayon_pool_rejects_counts_above_ceiling_before_allocating() {
+        let err = try_init_rayon_pool(MAX_THREADS + 1)
+            .expect_err("counts above MAX_THREADS must fail before build_global");
+        assert!(matches!(
+            err,
+            ThreadPoolInitError::ExceedsMax {
+                requested: 257,
+                max: MAX_THREADS
+            }
+        ));
+        assert!(err.to_string().contains("256"));
+    }
 }

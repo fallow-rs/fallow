@@ -125,13 +125,51 @@ fn normalize_target_path(config: &ResolvedConfig, input: &str) -> Result<String,
     if looks_windows_absolute(&normalized) && !path.is_absolute() {
         return Err(GuardError::OutsideRoot(input.to_string()));
     }
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(GuardError::OutsideRoot(input.to_string()));
+    }
+
+    let canonical_root = std::fs::canonicalize(&config.root);
     let relative = if path.is_absolute() {
-        path.strip_prefix(&config.root)
-            .map_err(|_| GuardError::OutsideRoot(input.to_string()))?
+        strip_root_prefix(path, &config.root, canonical_root.as_deref().ok())
+            .ok_or_else(|| GuardError::OutsideRoot(input.to_string()))?
     } else {
         path
     };
-    normalize_relative_path(relative, input)
+    let rel_path = normalize_relative_path(relative, input)?;
+
+    if let Ok(canonical_root) = canonical_root {
+        let candidate = canonical_root.join(&rel_path);
+        if fallow_io::path_guard::outside_link(&canonical_root, &candidate).is_some() {
+            return Err(GuardError::OutsideRoot(input.to_string()));
+        }
+    }
+
+    Ok(rel_path)
+}
+
+fn strip_root_prefix<'a>(
+    path: &'a Path,
+    root: &Path,
+    canonical_root: Option<&Path>,
+) -> Option<&'a Path> {
+    if let Ok(rel) = path.strip_prefix(root) {
+        return Some(rel);
+    }
+    let canonical_root = canonical_root?;
+    if let Ok(rel) = path.strip_prefix(canonical_root) {
+        return Some(rel);
+    }
+    let ancestors: Vec<&Path> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        if std::fs::canonicalize(ancestor).ok().as_deref() == Some(canonical_root) {
+            return path.strip_prefix(ancestor).ok();
+        }
+    }
+    None
 }
 
 fn looks_windows_absolute(path: &str) -> bool {
@@ -741,5 +779,57 @@ mod tests {
         let err = build_guard_report(&config, &["../outside.ts".to_string()]).unwrap_err();
 
         assert!(matches!(err, GuardError::OutsideRoot(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_alias_and_outward_symlinks_are_handled_safely() {
+        use std::os::unix::fs::symlink;
+
+        let outer = tempfile::tempdir().expect("tempdir");
+        let project = outer.path().join("project");
+        let alias = outer.path().join("project-link");
+        let outside = outer.path().join("outside");
+        fs::create_dir_all(project.join("src/domain")).expect("create domain dir");
+        fs::write(project.join("src/domain/user.ts"), "").expect("write user");
+        fs::create_dir_all(outside.join("src")).expect("create outside dir");
+        fs::write(outside.join("src/a.ts"), "").expect("write outside file");
+        symlink(&project, &alias).expect("symlink root alias");
+        symlink(outside.join("src"), project.join("away")).expect("symlink outward dir");
+        symlink(outside.join("src/a.ts"), project.join("src/ext.ts"))
+            .expect("symlink outward file");
+        symlink(
+            outside.join("src/missing.ts"),
+            project.join("src/dangling.ts"),
+        )
+        .expect("symlink dangling");
+
+        let canonical_project = fs::canonicalize(&project).expect("canonicalize project");
+        let config = resolve(&canonical_project, |_| {});
+
+        let existing = alias
+            .join("src/domain/user.ts")
+            .to_string_lossy()
+            .into_owned();
+        let future = alias
+            .join("src/domain/new/z.ts")
+            .to_string_lossy()
+            .into_owned();
+        let report = build_guard_report(&config, &[existing, future]).expect("alias report");
+        assert_eq!(report.files[0].path, "src/domain/user.ts");
+        assert!(report.files[0].exists);
+        assert_eq!(report.files[1].path, "src/domain/new/z.ts");
+        assert!(!report.files[1].exists);
+
+        for escaped in [
+            "away/a.ts".to_string(),
+            "away/new.ts".to_string(),
+            "src/ext.ts".to_string(),
+            "src/dangling.ts".to_string(),
+            alias.join("away/a.ts").to_string_lossy().into_owned(),
+        ] {
+            let err = build_guard_report(&config, &[escaped]).unwrap_err();
+            assert!(matches!(err, GuardError::OutsideRoot(_)));
+        }
     }
 }
