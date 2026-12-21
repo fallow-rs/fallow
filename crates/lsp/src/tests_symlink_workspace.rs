@@ -630,3 +630,112 @@ async fn concurrent_logical_and_physical_opens_keep_independent_buffers() {
         "closing the last open spelling must remove the canonical key"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn symlinked_workspace_maps_unopened_publishes_clears_and_code_lens_targets_to_logical_uris()
+{
+    let mut fixture = setup_symlink_fixture(false).await;
+    let backend = fixture.service.inner();
+    let logical_index_uri =
+        Uri::from_file_path(fixture.logical_root.join("src/index.ts")).expect("logical index URI");
+    let physical_index_uri = Uri::from_file_path(fixture.physical_root.join("src/index.ts"))
+        .expect("physical index URI");
+
+    // Open only lib.ts; keep orphan.ts and index.ts closed.
+    open_ts_document(backend, &fixture.logical_lib_uri, LIB_SOURCE).await;
+    wait_for_analysis_complete(&mut fixture.complete_rx).await;
+
+    let initial_publishes = take_publishes(&fixture.publishes);
+    assert!(
+        initial_publishes.iter().any(|p| {
+            p["uri"] == json!(fixture.logical_orphan_uri.as_str())
+                && p["diagnostics"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|d| d["code"] == json!("unused-file")))
+        }),
+        "unopened orphan.ts must be published under its logical URI: {initial_publishes:?}"
+    );
+    assert!(
+        !initial_publishes
+            .iter()
+            .any(|p| p["uri"] == json!(fixture.physical_orphan_uri.as_str())),
+        "unopened orphan.ts must not be published under its physical URI: {initial_publishes:?}"
+    );
+
+    // Code lens reference target for unopened src/index.ts must use its logical URI.
+    let lenses = backend
+        .code_lens(CodeLensParams {
+            text_document: TextDocumentIdentifier::new(fixture.logical_lib_uri.clone()),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("code_lens ok")
+        .expect("expected export usage lens");
+    let ref_uris: Vec<&str> = lenses
+        .iter()
+        .filter_map(|lens| lens.command.as_ref())
+        .filter_map(|cmd| cmd.arguments.as_ref())
+        .filter_map(|args| args.get(2))
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter_map(|loc| loc.get("uri").and_then(serde_json::Value::as_str))
+        .collect();
+    assert_eq!(ref_uris, vec![logical_index_uri.as_str()]);
+
+    // Explicitly opening src/index.ts under its physical URI uses that open spelling.
+    let index_source =
+        std::fs::read_to_string(fixture.physical_root.join("src/index.ts")).expect("read index.ts");
+    open_ts_document(backend, &physical_index_uri, &index_source).await;
+    let lenses_with_physical_open = backend
+        .code_lens(CodeLensParams {
+            text_document: TextDocumentIdentifier::new(fixture.logical_lib_uri.clone()),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        })
+        .await
+        .expect("code_lens ok")
+        .expect("expected export usage lens");
+    let ref_uris_with_physical_open: Vec<&str> = lenses_with_physical_open
+        .iter()
+        .filter_map(|lens| lens.command.as_ref())
+        .filter_map(|cmd| cmd.arguments.as_ref())
+        .filter_map(|args| args.get(2))
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter_map(|loc| loc.get("uri").and_then(serde_json::Value::as_str))
+        .collect();
+    assert_eq!(
+        ref_uris_with_physical_open,
+        vec![physical_index_uri.as_str()]
+    );
+
+    // Deleting unopened orphan.ts must clear diagnostics under its logical URI.
+    std::fs::remove_file(fixture.physical_root.join("src/orphan.ts")).expect("delete orphan.ts");
+    backend
+        .did_change_watched_files(DidChangeWatchedFilesParams {
+            changes: vec![FileEvent {
+                uri: fixture.logical_orphan_uri.clone(),
+                typ: FileChangeType::DELETED,
+            }],
+        })
+        .await;
+    wait_for_analysis_complete(&mut fixture.complete_rx).await;
+
+    let after_delete = take_publishes(&fixture.publishes);
+    assert!(
+        after_delete.iter().any(|p| {
+            p["uri"] == json!(fixture.logical_orphan_uri.as_str())
+                && p["diagnostics"]
+                    .as_array()
+                    .is_some_and(std::vec::Vec::is_empty)
+        }),
+        "deleting unopened orphan.ts must clear diagnostics under logical URI: {after_delete:?}"
+    );
+    assert!(
+        !after_delete
+            .iter()
+            .any(|p| p["uri"] == json!(fixture.physical_orphan_uri.as_str())),
+        "deleting unopened orphan.ts must not emit physical URI clears: {after_delete:?}"
+    );
+}

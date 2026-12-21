@@ -79,9 +79,9 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
             let Some(edit) = workspace_edit(&plan, input.uri, Some(edits)) else {
                 continue;
             };
-            let prefix = match kind {
-                ExportKind::Value => "Export",
-                ExportKind::Type => "Type export",
+            let (prefix, code) = match kind {
+                ExportKind::Value => ("Export", "unused-export"),
+                ExportKind::Type => ("Type export", "unused-type"),
             };
             let line = export.line.saturating_sub(1);
             let col = input
@@ -98,7 +98,8 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
                 format!("Remove unused export `{}`", export.export_name),
                 edit,
                 range,
-                None,
+                code,
+                DiagnosticSeverity::HINT,
                 format!("{prefix} '{}' is unused", export.export_name),
             ));
         }
@@ -114,21 +115,17 @@ fn action(
     title: String,
     edit: WorkspaceEdit,
     range: Range,
-    code: Option<&str>,
+    code: &str,
+    severity: DiagnosticSeverity,
     message: String,
 ) -> CodeActionOrCommand {
-    let severity = if code.is_some() {
-        DiagnosticSeverity::WARNING
-    } else {
-        DiagnosticSeverity::HINT
-    };
     CodeActionOrCommand::CodeAction(CodeAction {
         title,
         kind: Some(CodeActionKind::QUICKFIX),
         edit: Some(edit),
         diagnostics: Some(vec![Diagnostic {
             range,
-            code: code.map(|c| NumberOrString::String(c.to_owned())),
+            code: Some(NumberOrString::String(code.to_owned())),
             severity: Some(severity),
             source: Some("fallow".to_owned()),
             message,
@@ -193,7 +190,8 @@ pub(super) fn delete_actions(input: RemoveExportActionInput<'_>) -> Vec<CodeActi
                 "Delete this unused file".to_owned(),
                 edit,
                 FIRST_LINE_RANGE,
-                Some("unused-file"),
+                "unused-file",
+                DiagnosticSeverity::WARNING,
                 "File is not reachable from any entry point".to_owned(),
             )
         })
@@ -240,7 +238,14 @@ pub(super) fn catalog_actions(
                     ),
                 ),
             };
-            Some(action(title, edit, range, Some(code), message))
+            Some(action(
+                title,
+                edit,
+                range,
+                code,
+                DiagnosticSeverity::WARNING,
+                message,
+            ))
         })
         .collect()
 }
@@ -558,6 +563,10 @@ mod tests {
         let diags = ca.diagnostics.as_ref().unwrap();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].message, "Type export 'MyType' is unused");
+        assert_eq!(
+            diags[0].code,
+            Some(NumberOrString::String("unused-type".to_string()))
+        );
         assert_eq!(diags[0].severity, Some(DiagnosticSeverity::HINT));
         assert_eq!(diags[0].source, Some("fallow".to_string()));
         assert_eq!(diags[0].tags, Some(vec![DiagnosticTag::UNNECESSARY]));
@@ -602,7 +611,17 @@ mod tests {
         let diag0 = &ca0.diagnostics.as_ref().unwrap()[0];
         let diag1 = &ca1.diagnostics.as_ref().unwrap()[0];
         assert!(diag0.message.starts_with("Export "));
+        assert_eq!(
+            diag0.code,
+            Some(NumberOrString::String("unused-export".to_string()))
+        );
+        assert_eq!(diag0.severity, Some(DiagnosticSeverity::HINT));
         assert!(diag1.message.starts_with("Type export "));
+        assert_eq!(
+            diag1.code,
+            Some(NumberOrString::String("unused-type".to_string()))
+        );
+        assert_eq!(diag1.severity, Some(DiagnosticSeverity::HINT));
     }
 
     #[test]

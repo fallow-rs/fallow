@@ -252,3 +252,134 @@ async fn a_created_file_with_known_content_starts_a_run() {
         "the directory delete forgets the record of its files",
     );
 }
+
+async fn init_dynamic_watcher_server()
+-> (LspService<FallowLspServer>, tower_lsp_server::ClientSocket) {
+    use tower::{Service, ServiceExt};
+    use tower_lsp_server::jsonrpc::Request;
+
+    let (mut service, socket) = LspService::build(FallowLspServer::new).finish();
+    let initialize = Request::build("initialize")
+        .params(serde_json::json!({
+            "capabilities": {
+                "workspace": {
+                    "didChangeWatchedFiles": { "dynamicRegistration": true }
+                }
+            }
+        }))
+        .id(1)
+        .finish();
+    service
+        .ready()
+        .await
+        .expect("service ready")
+        .call(initialize)
+        .await
+        .expect("initialize call")
+        .expect("initialize response");
+    (service, socket)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn watched_file_registration_delayed_response_does_not_block_or_assume_freshness() {
+    use futures::{SinkExt, StreamExt};
+    use ls_types::InitializedParams;
+    use tower_lsp_server::jsonrpc::Response;
+
+    let (service, mut socket) = init_dynamic_watcher_server().await;
+    let backend = service.inner();
+
+    // Before registration completes, clean-buffer trust and session reuse stay off.
+    assert!(!backend.watched_file_registration.load(Ordering::SeqCst));
+    assert!(!backend.lock_sessions().is_enabled());
+
+    // `initialized` must return immediately without awaiting client/registerCapability.
+    tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        backend.initialized(InitializedParams {}),
+    )
+    .await
+    .expect("initialized must not block on client/registerCapability");
+
+    // Read the outbound registration request while still withholding the response.
+    let request = loop {
+        let message = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+            .await
+            .expect("registerCapability request must arrive")
+            .expect("client socket open");
+        if message.method() == "client/registerCapability" {
+            break message;
+        }
+    };
+
+    // Still unanswered: watcher-dependent assumptions must remain off.
+    assert!(!backend.watched_file_registration.load(Ordering::SeqCst));
+    assert!(!backend.lock_sessions().is_enabled());
+
+    // Delayed success enables both clean-buffer trust and session reuse.
+    let id = request.id().expect("registerCapability has id").clone();
+    socket
+        .send(Response::from_ok(id, serde_json::json!(null)))
+        .await
+        .expect("send ok response");
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !backend.watched_file_registration.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("watched_file_registration should flip true after response");
+    assert!(backend.lock_sessions().is_enabled());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn watched_file_registration_rejection_logs_warning_and_keeps_reuse_off() {
+    use futures::{SinkExt, StreamExt};
+    use ls_types::InitializedParams;
+    use tower_lsp_server::jsonrpc::{Error, Response};
+
+    let (service, mut socket) = init_dynamic_watcher_server().await;
+    let backend = service.inner();
+    backend.initialized(InitializedParams {}).await;
+
+    let request = loop {
+        let message = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next())
+            .await
+            .expect("registerCapability request must arrive")
+            .expect("client socket open");
+        if message.method() == "client/registerCapability" {
+            break message;
+        }
+    };
+
+    let id = request.id().expect("registerCapability has id").clone();
+    socket
+        .send(Response::from_error(id, Error::method_not_found()))
+        .await
+        .expect("send error response");
+
+    let mut saw_warning = false;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        let Ok(Some(message)) =
+            tokio::time::timeout(std::time::Duration::from_millis(200), socket.next()).await
+        else {
+            break;
+        };
+        if message.method() == "window/logMessage"
+            && message
+                .params()
+                .and_then(|params| params.get("message"))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|text| text.contains("could not register watched files"))
+        {
+            saw_warning = true;
+            break;
+        }
+    }
+
+    assert!(saw_warning, "rejection must log a warning message");
+    assert!(!backend.watched_file_registration.load(Ordering::SeqCst));
+    assert!(!backend.lock_sessions().is_enabled());
+}

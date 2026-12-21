@@ -9,7 +9,9 @@ use crate::editor::{
     EditorInlineComplexityFinding as InlineComplexityFinding,
 };
 
+use crate::document_state::{WorkspaceRootAlias, logical_uri_with_alias, outbound_uri};
 use crate::position::PositionMapper;
+use crate::publish::ClientSpellings;
 
 fn complexity_exceeded_label(exceeded: InlineComplexityExceeded) -> &'static str {
     match exceeded {
@@ -26,6 +28,8 @@ pub struct CodeLensInput<'a> {
     pub complexity: &'a [InlineComplexityFinding],
     pub file_path: &'a Path,
     pub document_uri: &'a Uri,
+    pub root_alias: Option<&'a WorkspaceRootAlias>,
+    pub client_spellings: Option<&'a ClientSpellings>,
 }
 
 impl<'a> CodeLensInput<'a> {
@@ -41,7 +45,20 @@ impl<'a> CodeLensInput<'a> {
             complexity,
             file_path,
             document_uri,
+            root_alias: None,
+            client_spellings: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_uri_mapping(
+        mut self,
+        root_alias: Option<&'a WorkspaceRootAlias>,
+        client_spellings: &'a ClientSpellings,
+    ) -> Self {
+        self.root_alias = root_alias;
+        self.client_spellings = Some(client_spellings);
+        self
     }
 }
 
@@ -53,9 +70,18 @@ pub fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
         complexity,
         file_path,
         document_uri,
+        root_alias,
+        client_spellings,
     } = input;
     let mut mapper = PositionMapper::default();
-    let mut lenses = export_usage_code_lenses(results, file_path, document_uri, &mut mapper);
+    let mut lenses = export_usage_code_lenses(
+        results,
+        file_path,
+        document_uri,
+        root_alias,
+        client_spellings,
+        &mut mapper,
+    );
     lenses.extend(complexity_code_lenses(complexity, file_path, &mut mapper));
     lenses.extend(react_component_code_lenses(results, file_path, &mut mapper));
 
@@ -224,6 +250,8 @@ fn export_usage_code_lenses(
     results: &AnalysisResults,
     file_path: &Path,
     document_uri: &Uri,
+    root_alias: Option<&WorkspaceRootAlias>,
+    client_spellings: Option<&ClientSpellings>,
     mapper: &mut PositionMapper,
 ) -> Vec<CodeLens> {
     results
@@ -232,13 +260,17 @@ fn export_usage_code_lenses(
         // An export without importers gets no lens: the unused-export
         // diagnostic already reports it, and a "0" lens repeats that finding.
         .filter(|usage| usage.path == file_path && usage.reference_count > 0)
-        .map(|usage| export_usage_code_lens(usage, document_uri, mapper))
+        .map(|usage| {
+            export_usage_code_lens(usage, document_uri, root_alias, client_spellings, mapper)
+        })
         .collect()
 }
 
 fn export_usage_code_lens(
     usage: &crate::editor::editor_results::ExportUsage,
     document_uri: &Uri,
+    root_alias: Option<&WorkspaceRootAlias>,
+    client_spellings: Option<&ClientSpellings>,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
     let line = usage.line.saturating_sub(1);
@@ -258,7 +290,7 @@ fn export_usage_code_lens(
     let ref_locations: Vec<ReferenceLocationPayload> = usage
         .reference_locations
         .iter()
-        .filter_map(|loc| reference_location_payload(loc, mapper))
+        .filter_map(|loc| reference_location_payload(loc, root_alias, client_spellings, mapper))
         .collect();
     let (command_name, arguments) =
         reference_command(document_uri, export_position, &ref_locations);
@@ -279,9 +311,15 @@ fn export_usage_code_lens(
 
 fn reference_location_payload(
     loc: &crate::editor::editor_results::ReferenceLocation,
+    root_alias: Option<&WorkspaceRootAlias>,
+    client_spellings: Option<&ClientSpellings>,
     mapper: &mut PositionMapper,
 ) -> Option<ReferenceLocationPayload> {
-    let uri = Uri::from_file_path(&loc.path)?;
+    let key = Uri::from_file_path(&loc.path)?;
+    let uri = match client_spellings {
+        Some(spellings) => outbound_uri(&key, spellings, root_alias),
+        None => logical_uri_with_alias(&key, root_alias),
+    };
     let ref_line = loc.line.saturating_sub(1);
     let position = ReferenceCommandPosition {
         line: ref_line,
