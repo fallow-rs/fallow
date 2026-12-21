@@ -25369,9 +25369,11 @@ files: number
 without_reason: number
 /**
  * Markers that also appear as stale-suppression findings in this run.
- * Joins against the dead-code stale-suppression detector by file and kind.
- * The dead-code stale check skips non-core marker kinds (such as
- * `code-duplication`, `complexity`, or dependency kinds), so this count
+ * Joins against the dead-code stale-suppression detector by marker
+ * identity (`path`, `line`, `kind`, `is_file_level`, `kind_known`),
+ * excluding malformed range markers. The dead-code stale check skips
+ * non-core marker kinds (such as `code-duplication`, `complexity`, or
+ * dependency kinds) and off-by-default security kinds, so this count
  * leaves them out and `stale_unchecked_kinds` lists every present skipped
  * kind. `fallow duplication` reports stale `code-duplication` markers.
  */

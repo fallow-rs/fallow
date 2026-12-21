@@ -60,9 +60,11 @@ pub struct SuppressionInventorySummary {
     /// Markers without a human-authored `--` reason.
     pub without_reason: usize,
     /// Markers that also appear as stale-suppression findings in this run.
-    /// Joins against the dead-code stale-suppression detector by file and kind.
-    /// The dead-code stale check skips non-core marker kinds (such as
-    /// `code-duplication`, `complexity`, or dependency kinds), so this count
+    /// Joins against the dead-code stale-suppression detector by marker
+    /// identity (`path`, `line`, `kind`, `is_file_level`, `kind_known`),
+    /// excluding malformed range markers. The dead-code stale check skips
+    /// non-core marker kinds (such as `code-duplication`, `complexity`, or
+    /// dependency kinds) and off-by-default security kinds, so this count
     /// leaves them out and `stale_unchecked_kinds` lists every present skipped
     /// kind. `fallow duplication` reports stale `code-duplication` markers.
     pub stale: usize,
@@ -349,6 +351,7 @@ fn extend_non_core_unchecked_kinds(
 fn stale_join_count(sorted: &[&ActiveSuppression], stale: &[StaleSuppression]) -> usize {
     let active_keys: FxHashSet<(&Path, u32, Option<&str>, bool, bool)> = sorted
         .iter()
+        .filter(|s| s.range_problem.is_none())
         .map(|s| {
             (
                 s.path.as_path(),

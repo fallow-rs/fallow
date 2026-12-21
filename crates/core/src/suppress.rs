@@ -640,8 +640,7 @@ impl<'a> SuppressionContext<'a> {
         for (&file_id, supps) in &self.by_file {
             let path = &graph.modules()[file_id.0 as usize].path;
             let file_rules = config.resolve_rules_for_path(path);
-            let used = &self.used[&file_id];
-            for (i, s) in supps.iter().enumerate() {
+            for s in *supps {
                 active.push(ActiveSuppression {
                     path: path.clone(),
                     kind: s.target_token(),
@@ -651,8 +650,7 @@ impl<'a> SuppressionContext<'a> {
                     range_end_line: s.range_end_line(),
                     range_problem: None,
                     kind_known: true,
-                    stale_unchecked: !used[i].load(Ordering::Relaxed)
-                        && is_skipped_security_suppression(&file_rules, s),
+                    stale_unchecked: is_skipped_security_suppression(&file_rules, s),
                 });
             }
         }
@@ -680,11 +678,22 @@ impl<'a> SuppressionContext<'a> {
                 comment_line: problem.line,
                 range_end_line: None,
                 range_problem: Some(problem.kind),
-                kind_known: true,
+                kind_known: range_problem_kind_known(problem),
                 stale_unchecked: false,
             }));
         }
         active
+    }
+}
+
+/// Whether the token on a malformed range marker parses to a known suppression target.
+fn range_problem_kind_known(problem: &RangeMarkerProblem) -> bool {
+    match problem.kind {
+        RangeMarkerProblemKind::UnsupportedKind => problem
+            .token
+            .as_deref()
+            .is_some_and(|token| fallow_types::suppress::parse_suppression_target(token).is_some()),
+        _ => true,
     }
 }
 

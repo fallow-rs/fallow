@@ -2824,3 +2824,37 @@ fn migrate_dry_run_format_json_emits_strict_json_without_comments() {
         jsonc_out.stdout
     );
 }
+
+#[test]
+fn migrate_dry_run_format_json_empty_root_emits_json_error_envelope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let out = run_fallow_raw(&[
+        "migrate",
+        "--dry-run",
+        "--format",
+        "json",
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.code, 2,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    let json: serde_json::Value = serde_json::from_str(&out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "migrate --dry-run --format json must emit a JSON error envelope on stdout ({err}):\nstdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        )
+    });
+    assert_eq!(json["error"], true, "{json}");
+    assert_eq!(json["exit_code"], 2, "{json}");
+    assert!(
+        json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("No knip, jscpd, or stylelint configuration found")),
+        "{json}"
+    );
+}

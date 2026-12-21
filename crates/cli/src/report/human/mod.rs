@@ -949,6 +949,7 @@ mod tests {
         "Package cycles",
         "Boundary violations",
         "Stale suppressions",
+        "Missing suppression reasons",
         "Unused catalog entries",
         "Unresolved catalog references",
         "Unused dependency overrides",
