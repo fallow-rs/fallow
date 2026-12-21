@@ -464,8 +464,9 @@ fn mutation_runner_check_with_workspaces(
             "The mutation runner checks the version of its runtime when a run starts.",
         );
     }
+    let declares = declares_vitest(root) || workspaces.iter().any(|ws| declares_vitest(&ws.root));
     if configured == fallow_config::MutationRunner::Auto
-        && !declares_vitest(root)
+        && !declares
         && !installs_package(root, runner.name())
     {
         return skipped(

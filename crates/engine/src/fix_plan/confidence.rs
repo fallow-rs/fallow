@@ -149,7 +149,7 @@ pub fn name_blocking_diagnostics_in_help(
         .collect();
     let source_help = specific_help(&source_blocking);
     let peer_help = specific_peer_help(&peer_blocking);
-    let combined_help = specific_help(blocking);
+    let combined_help = specific_combined_help(&source_blocking, &peer_blocking);
 
     for fix in fixes
         .iter_mut()
@@ -206,17 +206,48 @@ fn specific_peer_help(blocking: &[IncompleteAnalysisDiagnostic]) -> Option<Strin
     ))
 }
 
-fn specific_help(blocking: &[IncompleteAnalysisDiagnostic]) -> Option<String> {
-    let first = blocking.first()?;
+fn specific_combined_help(
+    source_blocking: &[IncompleteAnalysisDiagnostic],
+    peer_blocking: &[IncompleteAnalysisDiagnostic],
+) -> Option<String> {
+    match (source_blocking.first(), peer_blocking.first()) {
+        (Some(source), Some(peer)) => {
+            let cause = format_source_cause(source_blocking, source);
+            Some(format!(
+                "Preserved because the import graph and peer-dependency evidence are incomplete: {cause}. {} {} Then run `fallow fix --dry-run` and review the new preview.",
+                source.action, peer.action
+            ))
+        }
+        (Some(source), None) => {
+            let cause = format_source_cause(source_blocking, source);
+            Some(format!(
+                "Preserved because the import graph and peer-dependency evidence are incomplete: {cause}. {} Also install dependencies so peer relationships can be verified. Then run `fallow fix --dry-run` and review the new preview.",
+                source.action
+            ))
+        }
+        (None, Some(_)) => specific_peer_help(peer_blocking),
+        (None, None) => None,
+    }
+}
+
+fn format_source_cause(
+    blocking: &[IncompleteAnalysisDiagnostic],
+    first: &IncompleteAnalysisDiagnostic,
+) -> String {
     let path = display(&first.diagnostic.path);
-    let cause = if blocking.len() == 1 {
+    if blocking.len() == 1 {
         format!("fallow did not fully analyze `{path}`")
     } else {
         format!(
             "fallow did not fully analyze {} paths (see `incomplete_analysis_diagnostics`), the first is `{path}`",
             blocking.len()
         )
-    };
+    }
+}
+
+fn specific_help(blocking: &[IncompleteAnalysisDiagnostic]) -> Option<String> {
+    let first = blocking.first()?;
+    let cause = format_source_cause(blocking, first);
     Some(format!(
         "Preserved because the import graph is incomplete: {cause}. {} Then run `fallow fix --dry-run` and review the new preview.",
         first.action
@@ -480,5 +511,52 @@ mod tests {
         assert_eq!(blocking.len(), 1);
         assert_eq!(blocking[0].diagnostic.kind.id(), "node-modules-missing");
         assert!(blocking[0].action.contains("pnpm install"), "{blocking:?}");
+    }
+
+    #[test]
+    fn combined_help_preserves_both_source_repair_and_install_instructions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+        let config = fallow_config::FallowConfig::default().resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Json,
+            1,
+            true,
+            true,
+            None,
+        );
+        let diagnostics = vec![
+            WorkspaceDiagnostic::new(
+                root,
+                root.join("src/broken.ts"),
+                WorkspaceDiagnosticKind::SourceParseDegraded {
+                    error_count: 1,
+                    panicked: false,
+                },
+            ),
+            WorkspaceDiagnostic::new(
+                root,
+                root.join("node_modules"),
+                WorkspaceDiagnosticKind::NodeModulesMissing,
+            ),
+        ];
+        let mut fixes = vec![serde_json::json!({
+            "type": "remove_dependency",
+            "skip_reason": "low_confidence_incomplete_analysis",
+            "reachability_caveats": ["incomplete-import-graph", "incomplete-peer-dependencies"],
+            "help": "placeholder",
+        })];
+        let blocking = blocking_diagnostics(&config, &diagnostics, &fixes);
+        name_blocking_diagnostics_in_help(&mut fixes, &blocking);
+        let help = fixes[0]["help"].as_str().unwrap();
+        assert!(
+            help.contains("src/broken.ts") && help.contains("Fix the syntax"),
+            "combined help must keep source repair guidance: {help}"
+        );
+        assert!(
+            help.contains("pnpm install"),
+            "combined help must keep dependency installation guidance: {help}"
+        );
     }
 }

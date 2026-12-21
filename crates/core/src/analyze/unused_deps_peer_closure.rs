@@ -606,7 +606,10 @@ fn is_absent_manifest_incomplete(
         return origin == SeedOrigin::Imported
             || (origin == SeedOrigin::Extra && listed.contains(package_name));
     }
-    origin == SeedOrigin::ExpandedPeer && listed.contains(package_name)
+    // Every `ExpandedPeer` entry is either a required transitive peer or a
+    // listed optional peer; missing its installed manifest leaves its own
+    // transitive peers unverified even when it is unlisted in the manifest.
+    origin == SeedOrigin::ExpandedPeer
 }
 
 fn node_modules_package_json(base: &Path, package_name: &str) -> PathBuf {
@@ -877,5 +880,37 @@ mod tests {
             &ws_listed,
         );
         assert!(ws_resolver.into_incomplete_manifests().is_empty());
+    }
+
+    #[test]
+    fn checked_closure_marks_unlisted_missing_required_transitive_peer_incomplete() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let host_dir = root.join("node_modules/host");
+        std::fs::create_dir_all(&host_dir).expect("create host dir");
+        std::fs::write(
+            host_dir.join("package.json"),
+            r#"{"name":"host","peerDependencies":{"req-mid":"*"}}"#,
+        )
+        .expect("write host manifest");
+
+        // `req-mid` is an unlisted required peer of `host` and its manifest is
+        // absent from `node_modules`, so `req-mid`'s own peers (`leaf-d`) are unknown.
+        let resolver = PeerDependencyResolver::new(&root);
+        let imported: FxHashSet<&str> = std::iter::once("host").collect();
+        let declared = vec!["host".to_string(), "leaf-d".to_string()];
+        let listed: FxHashSet<String> = declared.iter().cloned().collect();
+        resolver.peer_dependency_closure_checked(
+            &root,
+            &imported,
+            std::iter::empty(),
+            &declared,
+            &listed,
+        );
+        assert!(
+            resolver
+                .into_incomplete_manifests()
+                .contains(&root.join("package.json"))
+        );
     }
 }

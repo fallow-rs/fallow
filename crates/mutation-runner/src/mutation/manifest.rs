@@ -196,7 +196,7 @@ fn comparator_set_may_overlap(set: &str, min: Version, max: Version) -> bool {
     let mut tokens = set.split_whitespace();
     while let Some(token) = tokens.next() {
         let combined;
-        let part = if matches!(token, ">=" | "<=" | ">" | "<" | "=" | "^" | "~") {
+        let part = if matches!(token, ">=" | "<=" | ">" | "<" | "=" | "^" | "~" | "~>") {
             let Some(next) = tokens.next() else {
                 return true;
             };
@@ -243,8 +243,11 @@ fn parse_comparator(token: &str) -> Option<(Version, Option<Version>)> {
         return Some(((0, 0, 0), Some(hi)));
     }
     if let Some(rest) = token.strip_prefix('>') {
-        let (_, hi) = parse_partial_version(rest)?;
-        return Some((hi, None));
+        let (lo, hi) = parse_partial_version(rest)?;
+        // A prerelease `X.Y.Z-pre` is strictly less than stable `X.Y.Z`, so
+        // `>X.Y.Z-pre` accepts `X.Y.Z` rather than starting at `X.Y.(Z+1)`.
+        let lower = if has_prerelease(rest) { lo } else { hi };
+        return Some((lower, None));
     }
     if let Some(rest) = token.strip_prefix('<') {
         let (lo, _) = parse_partial_version(rest)?;
@@ -261,7 +264,7 @@ fn parse_comparator(token: &str) -> Option<(Version, Option<Version>)> {
         };
         return Some((lo, Some(upper)));
     }
-    if let Some(rest) = token.strip_prefix('~') {
+    if let Some(rest) = token.strip_prefix("~>").or_else(|| token.strip_prefix('~')) {
         let (lo, is_major_only) = parse_tilde_version(rest)?;
         let upper = if is_major_only {
             (lo.0.saturating_add(1), 0, 0)
@@ -273,6 +276,18 @@ fn parse_comparator(token: &str) -> Option<(Version, Option<Version>)> {
     let exact = token.strip_prefix('=').unwrap_or(token);
     let (lo, hi) = parse_partial_version(exact)?;
     Some((lo, Some(hi)))
+}
+
+fn has_prerelease(text: &str) -> bool {
+    let without_build = text
+        .trim()
+        .trim_start_matches('v')
+        .split('+')
+        .next()
+        .unwrap_or("");
+    without_build
+        .split_once('-')
+        .is_some_and(|(_, pre)| !pre.is_empty())
 }
 
 fn parse_tilde_version(text: &str) -> Option<(Version, bool)> {
@@ -594,7 +609,11 @@ mod tests {
             "^4.1.0",
             "^4.0.0",
             "~4.1.2",
+            "~>4.1.0",
+            "~> 5.1.0",
             ">=4.1.0 <6.0.0",
+            ">5.1.0-beta.1 <5.1.1",
+            ">4.1.0-rc.1 <4.1.1",
             "^3.2.0 || ^5.0.0",
             "4.0.0 - 5.2.0",
             "npm:vitest@^5.1.0",
@@ -612,10 +631,16 @@ mod tests {
             "3.2.4",
             "^3.2.4",
             "~3.2.4",
+            "~>3.2.0",
+            "~> 3.2.0",
+            "~>4.0.18",
             "3.x",
             "4.0.18",
             "~4.0.18",
             ">=4.0.0 <4.1.0",
+            ">5.1.0 <5.1.1",
+            ">3.2.4-beta.1 <3.2.5",
+            ">6.0.0-beta.1 <6.0.1",
             "3.0.0 - 4.0.18",
             "6.0.0",
             "^6.0.0",

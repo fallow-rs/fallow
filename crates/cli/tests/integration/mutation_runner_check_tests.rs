@@ -293,3 +293,52 @@ fn doctor_keeps_add_command_for_unsupported_or_undeclared_uninstalled_vitest() {
         "{doctor}"
     );
 }
+
+#[test]
+fn doctor_recommends_install_for_workspace_declared_vitest_5_without_node_modules() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").expect("pnpm-lock.yaml");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"monorepo","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .expect("package.json");
+    fs::create_dir_all(root.join("packages/app")).expect("packages/app");
+    fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"app","devDependencies":{"vitest":"^5.1.0"}}"#,
+    )
+    .expect("app package.json");
+
+    let (output, doctor) = json_doctor(root);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let check = runner_check(&doctor);
+    assert_eq!(
+        check["status"], "warn",
+        "workspace-declared Vitest must not be skipped when uninstalled: {doctor}"
+    );
+    assert_eq!(check["required"], false, "{doctor}");
+    assert_eq!(
+        check["remediation"]["command"], "pnpm install",
+        "workspace-declared supported Vitest 5 must recommend install: {doctor}"
+    );
+    let message = check["message"].as_str().expect("message");
+    assert!(
+        message.contains("^5.1.0") && message.contains("not installed"),
+        "{message}"
+    );
+
+    fs::create_dir_all(root.join("node_modules/vitest")).expect("vitest");
+    fs::write(
+        root.join("node_modules/vitest/package.json"),
+        r#"{"name":"vitest","version":"5.1.0"}"#,
+    )
+    .expect("vitest package.json");
+    let (_, after_install) = json_doctor(root);
+    assert_eq!(
+        runner_check(&after_install)["status"],
+        "pass",
+        "{after_install}"
+    );
+}

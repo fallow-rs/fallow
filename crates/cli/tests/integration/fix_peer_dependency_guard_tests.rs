@@ -15,7 +15,23 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{parse_analysis, parse_json, run_fallow_in_root};
+use crate::common::{fixture_path, parse_analysis, parse_json, run_fallow_in_root};
+
+fn copy_dir_recursive(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() == ".fallow" {
+            continue;
+        }
+        let target = dst.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir_recursive(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
 
 fn write_peer_fixture(root: &Path) {
     fs::create_dir_all(root.join("src")).unwrap();
@@ -273,5 +289,62 @@ fn peer_closure_caveat_is_scoped_to_affected_package_roots() {
         peer_b["reachability_caveats"],
         serde_json::json!(["incomplete-peer-dependencies"]),
         "{peer_b}"
+    );
+}
+
+#[test]
+fn missing_unlisted_required_transitive_peer_withholds_downstream_peer_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    copy_dir_recursive(&fixture_path("peer-chain-through-unlisted-peer"), root);
+    fs::remove_dir_all(root.join("node_modules/req-mid")).unwrap();
+
+    // Removing the installed `req-mid` manifest hides its peer requirement on
+    // `leaf-d`, even though `req-mid` is not listed in the root `package.json`.
+    let dead_code = run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--format", "json", "--quiet", "--no-cache"],
+    );
+    let analysis = parse_analysis(&dead_code);
+    let leaf_d_finding = analysis["unused_dependencies"]
+        .as_array()
+        .expect("unused_dependencies array")
+        .iter()
+        .find(|finding| finding["package_name"] == "leaf-d")
+        .expect("leaf-d is reported when req-mid manifest is absent");
+    assert_eq!(
+        leaf_d_finding["reachability_caveats"],
+        serde_json::json!(["incomplete-peer-dependencies"]),
+        "{leaf_d_finding}"
+    );
+    let action = leaf_d_finding["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["type"] == "remove-dependency")
+        .expect("remove-dependency action");
+    assert_eq!(action["auto_fixable"], serde_json::json!(false), "{action}");
+
+    let fix = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
+    assert_eq!(fix.code, 0, "stderr: {}", fix.stderr);
+    let preview = parse_json(&fix);
+    assert_eq!(
+        preview["plan"]["files"],
+        serde_json::json!([]),
+        "package.json must not be edited while a required transitive peer manifest is absent: {preview}"
+    );
+    let leaf_d_fix = preview["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["package"] == "leaf-d")
+        .expect("leaf-d withholding record");
+    assert_eq!(leaf_d_fix["skipped"], true, "{leaf_d_fix}");
+    assert_eq!(leaf_d_fix["applied"], false, "{leaf_d_fix}");
+    assert_eq!(
+        leaf_d_fix["reachability_caveats"],
+        serde_json::json!(["incomplete-peer-dependencies"]),
+        "{leaf_d_fix}"
     );
 }
