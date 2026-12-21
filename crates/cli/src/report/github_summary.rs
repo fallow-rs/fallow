@@ -189,24 +189,9 @@ fn f_or_zero(value: &Value, key: &str) -> f64 {
     opt_f(value, key).unwrap_or_default()
 }
 
-/// For audit and security reports, shorten only absolute paths to
-/// their last three segments.
-fn rel_path_absolute_only(path: &str) -> String {
-    if path.starts_with('/') {
-        last_three_segments(path)
-    } else {
-        path.to_owned()
-    }
-}
-
-/// Keep at most three path segments for a combined report.
-fn last_three_segments(path: &str) -> String {
-    let segments: Vec<&str> = path.split('/').collect();
-    if segments.len() > 3 {
-        segments[segments.len() - 3..].join("/")
-    } else {
-        segments.join("/")
-    }
+/// Normalize a report path for GitHub summary output through the shared guard.
+fn display_summary_path(path: &str) -> String {
+    github_summary_audit_rows::display_summary_path(path)
 }
 
 fn plural_n(n: usize, word: &str) -> String {
@@ -220,7 +205,7 @@ fn str_or<'v>(value: &'v Value, key: &str, default: &'v str) -> &'v str {
 
 /// Append the line number if present, including zero.
 fn path_line(item: &Value) -> String {
-    let path = rel_path_absolute_only(s(item, "path"));
+    let path = display_summary_path(s(item, "path"));
     match item.get("line").filter(|line| !line.is_null()) {
         Some(line) => markdown_table_code_span(&format!("{path}:{}", fmt_num(line))),
         None => markdown_table_code_span(&path),
@@ -230,6 +215,12 @@ fn path_line(item: &Value) -> String {
 /// Escaped code-span table cell for an untrusted envelope string.
 fn code_cell(item: &Value, key: &str) -> String {
     markdown_table_code_span(s(item, key))
+}
+
+/// Escaped code-span table cell for a file path, normalized through the shared
+/// summary path privacy guard.
+fn path_cell(item: &Value, key: &str) -> String {
+    markdown_table_code_span(&display_summary_path(s(item, key)))
 }
 
 /// The italic caveat marker appended inside a dead-code table cell when the
@@ -252,7 +243,7 @@ fn caveat_cell_suffix(item: &Value) -> String {
 fn rel_path_line_cell(item: &Value, path_key: &str) -> String {
     markdown_table_code_span(&format!(
         "{}:{}",
-        rel_path_absolute_only(s(item, path_key)),
+        display_summary_path(s(item, path_key)),
         num(item, "line")
     ))
 }
@@ -637,7 +628,7 @@ fn check_workspace_context(item: &Value) -> String {
 fn member_row(it: &Value) -> String {
     format!(
         "| {} | {} | {} | {}{} |",
-        code_cell(it, "path"),
+        path_cell(it, "path"),
         num(it, "line"),
         code_cell(it, "parent_name"),
         code_cell(it, "member_name"),
@@ -653,7 +644,7 @@ fn plain_join(item: &Value, key: &str, separator: &str) -> String {
 }
 
 fn path_line_cell(it: &Value) -> String {
-    markdown_table_code_span(&format!("{}:{}", s(it, "path"), num(it, "line")))
+    rel_path_line_cell(it, "path")
 }
 
 fn component_detail_row(it: &Value, detail_key: &str) -> String {
@@ -727,7 +718,7 @@ fn render_check_summary(env: &Value) -> String {
 fn duplication_family_entry(family: &Value) -> String {
     let files: Vec<String> = arr(family, "files")
         .filter_map(Value::as_str)
-        .map(markdown_code_span)
+        .map(|file| markdown_code_span(&display_summary_path(file)))
         .collect();
     let shown = files[..files.len().min(3)].join(", ");
     let more = if files.len() > 3 {
@@ -768,7 +759,7 @@ fn duplication_family_entry(family: &Value) -> String {
 fn instance_location(instance: &Value) -> String {
     markdown_code_span(&format!(
         "{}:{}-{}",
-        s(instance, "file"),
+        display_summary_path(s(instance, "file")),
         num(instance, "start_line"),
         num(instance, "end_line"),
     ))
@@ -1696,7 +1687,7 @@ fn first_import_site(it: &Value) -> String {
         |site| {
             markdown_table_code_span(&format!(
                 "{}:{}",
-                rel_path_absolute_only(s(site, "path")),
+                display_summary_path(s(site, "path")),
                 num(site, "line"),
             ))
         },
@@ -1757,7 +1748,7 @@ fn audit_dead_code_rows(dead_code: &Value) -> Vec<AuditRow> {
     for it in arr(dead_code, "unused_files") {
         rows.push(audit_row(
             "Unused file",
-            markdown_table_code_span(&rel_path_absolute_only(s(it, "path"))),
+            path_cell(it, "path"),
             "-".to_owned(),
             it,
         ));
@@ -1850,18 +1841,13 @@ fn audit_duplication_section(env: &Value) -> String {
                             .get("start_line")
                             .filter(|line| !line.is_null())
                             .map_or_else(|| "1".to_owned(), fmt_num);
-                        markdown_table_code_span(&format!(
-                            "{}:{start}",
-                            rel_path_absolute_only(file)
-                        ))
+                        markdown_table_code_span(&format!("{}:{start}", display_summary_path(file)))
                     }
                 },
             );
             let mut files: Vec<String> = instances
                 .iter()
-                .map(|instance| {
-                    markdown_table_code_span(&rel_path_absolute_only(s(instance, "file")))
-                })
+                .map(|instance| path_cell(instance, "file"))
                 .collect();
             files.sort();
             files.dedup();
@@ -1934,7 +1920,7 @@ fn audit_diff_risk_section(env: &Value) -> String {
         .iter()
         .take(15)
         .map(|finding| {
-            let path = rel_path_absolute_only(s(finding, "path"));
+            let path = display_summary_path(s(finding, "path"));
             let line = u(finding, "line");
             let location = if line > 0 {
                 format!("{path}:{line}")
@@ -2134,33 +2120,6 @@ fn fix_detail_block(label: &str, entries: &[&Value], row: impl Fn(&Value) -> Str
 // ---------------------------------------------------------------------------
 // Combined summary
 // ---------------------------------------------------------------------------
-
-fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
-    let display = markdown_table_code_span(&format!("{}:{start}-{end}", last_three_segments(path)));
-    if links.repo.is_empty() || links.sha.is_empty() {
-        display
-    } else {
-        format!(
-            "[{display}](https://github.com/{}/blob/{}/{}{}#L{start}-L{end})",
-            links.repo,
-            links.sha,
-            links.prefix,
-            encode_link_path(path),
-        )
-    }
-}
-
-/// Percent-encode the characters that would break a Markdown link destination
-/// or the surrounding table cell.
-fn encode_link_path(path: &str) -> String {
-    path.replace('%', "%25")
-        .replace(' ', "%20")
-        .replace('(', "%28")
-        .replace(')', "%29")
-        .replace('<', "%3C")
-        .replace('>', "%3E")
-        .replace('|', "%7C")
-}
 
 fn exceeded_priority(it: &Value) -> u8 {
     match s(it, "exceeded") {

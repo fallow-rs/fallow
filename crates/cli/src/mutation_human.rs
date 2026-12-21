@@ -1500,14 +1500,12 @@ fn render_kill_matrix(out: &mut String, matrix: &MutationKillMatrix) {
     render_test_kill_rows(out, "Observed test kills", &other_rows);
 }
 
+#[path = "mutation_human_header.rs"]
+mod header;
+
 /// Renders the human report of a run.
 pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> String {
-    let tested = report.summary.counts.executed();
-    let mut out = if report.runner.is_some() || tested > 0 {
-        String::from("Mutation testing (ran the project tests)\n")
-    } else {
-        String::from("Mutation testing (no test ran)\n")
-    };
+    let mut out = String::from(header::run_header(report));
     let _ = writeln!(out, "Scope: {}", scope_line(&report.scope));
     let _ = writeln!(out, "{}", summary_line(report, options.min_score));
     render_status_lines(&mut out, report, options);

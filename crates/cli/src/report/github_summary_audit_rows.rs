@@ -75,7 +75,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
         let site = arr(it, "used_in").next().map_or_else(String::new, |site| {
             markdown_table_code_span(&format!(
                 "{}:{}",
-                rel_path_absolute_only(s(site, "path")),
+                display_summary_path(s(site, "path")),
                 num(site, "line"),
             ))
         });
@@ -92,7 +92,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
             .map(|loc| {
                 markdown_table_code_span(&format!(
                     "{}:{}",
-                    rel_path_absolute_only(s(loc, "path")),
+                    display_summary_path(s(loc, "path")),
                     num(loc, "line")
                 ))
             })
@@ -108,7 +108,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "circular_dependencies") {
         let location = arr(it, "files")
             .filter_map(Value::as_str)
-            .map(|file| markdown_table_code_span(&rel_path_absolute_only(file)))
+            .map(|file| markdown_table_code_span(&display_summary_path(file)))
             .collect::<Vec<_>>()
             .join(" -> ");
         rows.push(audit_row(
@@ -121,7 +121,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "re_export_cycles") {
         let location = arr(it, "files")
             .filter_map(Value::as_str)
-            .map(|file| markdown_table_code_span(&rel_path_absolute_only(file)))
+            .map(|file| markdown_table_code_span(&display_summary_path(file)))
             .collect::<Vec<_>>()
             .join(" <-> ");
         rows.push(audit_row(
@@ -170,8 +170,8 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
             rel_path_line_cell(it, "path"),
             format!(
                 "{} + {}",
-                code_cell(it, "client_origin"),
-                code_cell(it, "server_origin")
+                path_cell(it, "client_origin"),
+                path_cell(it, "server_origin")
             ),
             it,
         ));
@@ -195,7 +195,7 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
     for it in arr(dead_code, "route_collisions") {
         rows.push(audit_row(
             "Route collision",
-            markdown_table_code_span(&rel_path_absolute_only(s(it, "path"))),
+            path_cell(it, "path"),
             code_cell(it, "url"),
             it,
         ));
@@ -203,7 +203,7 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
     for it in arr(dead_code, "dynamic_segment_name_conflicts") {
         rows.push(audit_row(
             "Dynamic segment conflict",
-            markdown_table_code_span(&rel_path_absolute_only(s(it, "path"))),
+            path_cell(it, "path"),
             markdown_table_code_span(&plain_join(it, "conflicting_segments", ", ")),
             it,
         ));
@@ -218,4 +218,68 @@ pub(super) fn clone_row_anchor<'a>(instances: &[&'a Value]) -> Option<&'a Value>
         .find(|instance| instance.get("added").and_then(Value::as_bool) == Some(true))
         .or_else(|| instances.first())
         .copied()
+}
+
+/// Normalize a report path for GitHub summary output: strip roots and UNC
+/// authorities from absolute paths before keeping at most three trailing
+/// segments, and normalize relative separators to `/`.
+pub(super) fn display_summary_path(path: &str) -> String {
+    let Some(remainder) = strip_absolute_prefix(path) else {
+        return path.replace('\\', "/");
+    };
+    let segments: Vec<&str> = remainder
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if segments.len() > 3 {
+        segments[segments.len() - 3..].join("/")
+    } else {
+        segments.join("/")
+    }
+}
+
+fn strip_unc_authority(after: &str) -> &str {
+    let rest = after.trim_start_matches(['/', '\\']);
+    let after_server = rest
+        .find(['/', '\\'])
+        .map_or("", |i| rest[i..].trim_start_matches(['/', '\\']));
+    after_server
+        .find(['/', '\\'])
+        .map_or("", |i| after_server[i..].trim_start_matches(['/', '\\']))
+}
+
+fn strip_absolute_prefix(path: &str) -> Option<&str> {
+    let has_drive = |p: &str| {
+        let b = p.as_bytes();
+        b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+    };
+    if let Some(verbatim) = path
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.strip_prefix("//?/"))
+    {
+        if let Some(unc) = verbatim
+            .strip_prefix("UNC\\")
+            .or_else(|| verbatim.strip_prefix("UNC/"))
+            .or_else(|| verbatim.strip_prefix("unc\\"))
+            .or_else(|| verbatim.strip_prefix("unc/"))
+        {
+            return Some(strip_unc_authority(unc));
+        }
+        return Some(if has_drive(verbatim) {
+            &verbatim[2..]
+        } else {
+            verbatim
+        });
+    }
+    if let Some(unc) = path
+        .strip_prefix(r"\\")
+        .or_else(|| path.strip_prefix("//"))
+        .filter(|rest| !rest.starts_with(['/', '\\']))
+    {
+        return Some(strip_unc_authority(unc));
+    }
+    if has_drive(path) {
+        return Some(&path[2..]);
+    }
+    (path.starts_with('/') || path.starts_with('\\')).then_some(path)
 }

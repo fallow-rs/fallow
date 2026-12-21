@@ -245,3 +245,66 @@ fn resolution_block_accepts_a_fallow_at_or_above_the_hook_floor() {
         assert_eq!(stdout.trim(), format!("fallow {version}"), "{output:?}");
     }
 }
+
+#[test]
+fn git_hooks_uninstall_removes_managed_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    assert_eq!(
+        super::run_git_hooks_install(&super::GitHooksInstallOptions {
+            root,
+            dry_run: false,
+            force: false,
+            prune_baselines: false,
+        }),
+        std::process::ExitCode::SUCCESS
+    );
+    let hook_path = root.join(".git/hooks/pre-commit");
+    assert!(hook_path.exists());
+    assert_eq!(
+        super::run_git_hooks_uninstall(&super::GitHooksUninstallOptions {
+            root,
+            dry_run: false,
+            force: false,
+        }),
+        std::process::ExitCode::SUCCESS
+    );
+    assert!(!hook_path.exists());
+}
+
+#[test]
+fn git_hooks_uninstall_preserves_user_hook_without_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    let hook_path = root.join(".git/hooks/pre-commit");
+    std::fs::write(&hook_path, "#!/bin/sh\necho user\n").unwrap();
+    assert_eq!(
+        super::run_git_hooks_uninstall(&super::GitHooksUninstallOptions {
+            root,
+            dry_run: false,
+            force: false,
+        }),
+        crate::exit_codes::exit_invalid_input()
+    );
+    assert!(hook_path.exists());
+}
+
+#[test]
+fn git_hooks_uninstall_force_removes_user_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    let hook_path = root.join(".git/hooks/pre-commit");
+    std::fs::write(&hook_path, "#!/bin/sh\necho user\n").unwrap();
+    assert_eq!(
+        super::run_git_hooks_uninstall(&super::GitHooksUninstallOptions {
+            root,
+            dry_run: false,
+            force: true,
+        }),
+        std::process::ExitCode::SUCCESS
+    );
+    assert!(!hook_path.exists());
+}

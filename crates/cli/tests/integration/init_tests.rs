@@ -841,3 +841,152 @@ fn git_hook_skips_a_path_launcher_that_cannot_run() {
         "audit\n--staged\n--quiet\n--gate-marker\npre-commit\n"
     );
 }
+
+#[test]
+fn init_and_recommend_label_bun_workspaces_and_disclose_seed_overrides_against_defaults() {
+    let defaults = fallow_config::FallowConfig::default();
+    assert_eq!(defaults.duplication.min_occurrences, 2);
+    assert_eq!(
+        defaults.rules.unused_dependencies,
+        fallow_config::Severity::Error
+    );
+
+    // JSONC init on a Bun monorepo with Vitest.
+    let json_dir = tempfile::tempdir().unwrap();
+    let root = json_dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"bun-mono","private":true,"packageManager":"bun@1.3.1","workspaces":["packages/*"],"devDependencies":{"vitest":"^3"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("bun.lock"), "{}").unwrap();
+    fs::write(root.join("tsconfig.json"), "{}").unwrap();
+
+    let init_json = run_fallow_raw(&["init", "--root", root.to_str().unwrap(), "--quiet"]);
+    assert_eq!(init_json.code, 0, "stderr: {}", init_json.stderr);
+    assert!(
+        init_json
+            .stderr
+            .contains("Detected: TypeScript monorepo (bun)"),
+        "init must label Bun monorepo as bun, stderr: {}",
+        init_json.stderr
+    );
+    assert!(
+        !init_json.stderr.contains("monorepo (npm)"),
+        "init must not mislabel Bun monorepo as npm, stderr: {}",
+        init_json.stderr
+    );
+    assert!(
+        init_json
+            .stderr
+            .contains("duplication.minOccurrences = 3 (default: 2)"),
+        "stderr: {}",
+        init_json.stderr
+    );
+    assert!(
+        init_json
+            .stderr
+            .contains("rules.unused-dependency = warn (default: error)"),
+        "stderr: {}",
+        init_json.stderr
+    );
+    let jsonc_path = root.join(".fallowrc.json");
+    let jsonc = fs::read_to_string(&jsonc_path).unwrap();
+    assert!(jsonc.contains("changed from default 2 to 3"), "{jsonc}");
+    assert!(
+        jsonc.contains("lowered from default \"error\" to \"warn\" because Vitest"),
+        "{jsonc}"
+    );
+    let loaded_json = fallow_config::FallowConfig::load(&jsonc_path).unwrap();
+    assert_eq!(loaded_json.duplication.min_occurrences, 3);
+    assert_eq!(
+        loaded_json.rules.unused_dependencies,
+        fallow_config::Severity::Warn
+    );
+
+    // TOML init on the same shape.
+    let toml_dir = tempfile::tempdir().unwrap();
+    let toml_root = toml_dir.path();
+    fs::write(
+        toml_root.join("package.json"),
+        r#"{"name":"bun-mono","private":true,"packageManager":"bun@1.3.1","workspaces":["packages/*"],"devDependencies":{"vitest":"^3"}}"#,
+    )
+    .unwrap();
+    fs::write(toml_root.join("bun.lock"), "{}").unwrap();
+    fs::write(toml_root.join("tsconfig.json"), "{}").unwrap();
+
+    let init_toml = run_fallow_raw(&[
+        "init",
+        "--toml",
+        "--root",
+        toml_root.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(init_toml.code, 0, "stderr: {}", init_toml.stderr);
+    assert!(
+        init_toml
+            .stderr
+            .contains("Detected: TypeScript monorepo (bun)"),
+        "stderr: {}",
+        init_toml.stderr
+    );
+    assert!(
+        init_toml
+            .stderr
+            .contains("duplication.minOccurrences = 3 (default: 2)"),
+        "stderr: {}",
+        init_toml.stderr
+    );
+    assert!(
+        init_toml
+            .stderr
+            .contains("rules.unused-dependency = warn (default: error)"),
+        "stderr: {}",
+        init_toml.stderr
+    );
+    let toml_path = toml_root.join("fallow.toml");
+    let toml_text = fs::read_to_string(&toml_path).unwrap();
+    assert!(
+        toml_text.contains("changed from default 2 to 3"),
+        "{toml_text}"
+    );
+    assert!(
+        toml_text.contains("lowered from default \"error\" to \"warn\" because Vitest"),
+        "{toml_text}"
+    );
+    let loaded_toml = fallow_config::FallowConfig::load(&toml_path).unwrap();
+    assert_eq!(loaded_toml.duplication.min_occurrences, 3);
+    assert_eq!(
+        loaded_toml.rules.unused_dependencies,
+        fallow_config::Severity::Warn
+    );
+
+    // Settings-only pnpm-workspace.yaml is not labeled as a monorepo.
+    let pnpm_dir = tempfile::tempdir().unwrap();
+    let pnpm_root = pnpm_dir.path();
+    fs::write(pnpm_root.join("package.json"), r#"{"name":"single-pkg"}"#).unwrap();
+    fs::write(
+        pnpm_root.join("pnpm-workspace.yaml"),
+        "minimumReleaseAge: 1440\n",
+    )
+    .unwrap();
+    let init_pnpm = run_fallow_raw(&["init", "--root", pnpm_root.to_str().unwrap(), "--quiet"]);
+    assert_eq!(init_pnpm.code, 0, "stderr: {}", init_pnpm.stderr);
+    assert!(
+        !init_pnpm.stderr.contains("monorepo"),
+        "settings-only pnpm-workspace.yaml must not claim monorepo: {}",
+        init_pnpm.stderr
+    );
+    assert!(
+        init_pnpm
+            .stderr
+            .contains("duplication.minOccurrences = 3 (default: 2)"),
+        "stderr: {}",
+        init_pnpm.stderr
+    );
+    assert!(
+        !init_pnpm.stderr.contains("rules.unused-dependency"),
+        "no test framework means unused-dependency stays default: {}",
+        init_pnpm.stderr
+    );
+}

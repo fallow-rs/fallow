@@ -299,7 +299,8 @@ use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
 
-use crate::init::{ProjectInfo, detect_project_with_dependencies};
+use crate::init::{ProjectInfo, detect_project_with_dependencies, init_seed_adjustments};
+use fallow_engine::programmatic::runtime::config_seed::SeedAdjustment;
 
 /// Framework presence signals: a framework label plus the dependency names that
 /// indicate it is in use. Used to report which framework-gated rules will
@@ -370,6 +371,7 @@ pub struct Recommendation {
     detected: serde_json::Value,
     proposed_config: serde_json::Value,
     decisions: Vec<Decision>,
+    init_seed_adjustments: Vec<SeedAdjustment>,
 }
 
 impl Recommendation {
@@ -394,6 +396,7 @@ impl Recommendation {
             "schema_version": "1",
             "detected": self.detected,
             "proposed_config": self.proposed_config,
+            "init_seed_adjustments": self.init_seed_adjustments,
             "decisions": decisions,
             "note": "proposed_config is the safe, detection-derived baseline; resolve every \
                      taste decision with the user before finalizing. For the full set of valid \
@@ -465,7 +468,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
             value: serde_json::json!(info.workspace_patterns),
             rationale: format!(
                 "Detected a {} monorepo; scoped analysis to the workspace packages.",
-                info.workspace_tool.as_deref().unwrap_or("workspace")
+                info.workspace_label().unwrap_or("workspace")
             ),
             kind: DecisionKind::Auto,
             question: None,
@@ -514,6 +517,20 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
         });
     }
 
+    if let Some(framework) = &info.test_framework {
+        decisions.push(Decision {
+            setting: "rules.unused-dependency".to_owned(),
+            value: serde_json::Value::Null,
+            rationale: format!(
+                "Defaults to error. Note: `fallow init`'s starter config lowers \
+                 rules.unused-dependency to warn because {framework} was detected; \
+                 remove that override to keep error severity."
+            ),
+            kind: DecisionKind::Default,
+            question: None,
+        });
+    }
+
     // Default + Taste tiers from the shared catalog.
     for choice in TASTE_CHOICES {
         if choice.framework_gated {
@@ -551,7 +568,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
 
     let detected = serde_json::json!({
         "is_monorepo": info.flags.contains(ProjectInfoFlags::IS_MONOREPO),
-        "workspace_tool": info.workspace_tool,
+        "workspace_tool": info.workspace_label(),
         "workspace_patterns": info.workspace_patterns,
         "has_typescript": info.flags.contains(ProjectInfoFlags::HAS_TYPESCRIPT),
         "test_framework": info.test_framework,
@@ -567,6 +584,7 @@ fn build_recommendation_from(info: &ProjectInfo, deps: &[String]) -> Recommendat
         detected,
         proposed_config,
         decisions,
+        init_seed_adjustments: init_seed_adjustments(info),
     }
 }
 
@@ -657,6 +675,19 @@ fn recommendation_human_report(rec: &Recommendation) -> String {
     let _ = writeln!(out, "Detected frameworks: {frameworks}");
     if let Ok(config) = serde_json::to_string_pretty(&rec.proposed_config) {
         let _ = writeln!(out, "\nProposed config (a safe starting point):\n{config}");
+    }
+    if !rec.init_seed_adjustments.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nStarter config adjustments (`fallow init` vs defaults):"
+        );
+        for adj in &rec.init_seed_adjustments {
+            let _ = writeln!(
+                out,
+                "  - {} = {} (default: {}): {}",
+                adj.setting, adj.seed_value, adj.default_value, adj.reason
+            );
+        }
     }
     if rec.detected["has_typescript"].as_bool() == Some(true) {
         let _ = writeln!(
@@ -1210,5 +1241,94 @@ mod tests {
                 .any(|decision| decision["setting"] == "typeAware.enabled")
         );
         assert!(!recommendation_human_report(&js_rec).contains("Optional TypeScript evidence"));
+    }
+
+    #[test]
+    fn recommend_labels_bun_monorepo_and_ignores_settings_only_pnpm() {
+        let bun_dir = tempfile::tempdir().unwrap();
+        write_project_file(
+            bun_dir.path(),
+            "package.json",
+            r#"{"private":true,"packageManager":"bun@1.3.1","workspaces":["packages/*"],"devDependencies":{"vitest":"^3"}}"#,
+        );
+        write_project_file(bun_dir.path(), "bun.lock", "{}");
+        let rec = build_recommendation(bun_dir.path());
+        let json = rec.to_json();
+        assert_eq!(json["detected"]["is_monorepo"], true);
+        assert_eq!(json["detected"]["workspace_tool"], "bun");
+        let ws_decision = json["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["setting"] == "workspaces.patterns")
+            .expect("workspaces.patterns decision");
+        assert!(
+            ws_decision["rationale"]
+                .as_str()
+                .unwrap()
+                .contains("Detected a bun monorepo"),
+            "Bun workspace rationale must say bun, got: {}",
+            ws_decision["rationale"]
+        );
+
+        let dep_decision = json["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["setting"] == "rules.unused-dependency")
+            .expect("test framework must disclose unused-dependency seed adjustment");
+        assert_eq!(dep_decision["kind"], "default");
+        assert!(
+            dep_decision["rationale"]
+                .as_str()
+                .unwrap()
+                .contains("lowers rules.unused-dependency to warn"),
+            "{}",
+            dep_decision["rationale"]
+        );
+
+        let adjustments = json["init_seed_adjustments"].as_array().unwrap();
+        assert!(
+            adjustments.iter().any(|adj| {
+                adj["setting"] == "duplication.minOccurrences"
+                    && adj["seed_value"] == "3"
+                    && adj["default_value"] == "2"
+            }),
+            "{adjustments:?}"
+        );
+        assert!(
+            adjustments.iter().any(|adj| {
+                adj["setting"] == "rules.unused-dependency"
+                    && adj["seed_value"] == "warn"
+                    && adj["default_value"] == "error"
+            }),
+            "{adjustments:?}"
+        );
+
+        let human = recommendation_human_report(&rec);
+        assert!(
+            human.contains("duplication.minOccurrences = 3 (default: 2)"),
+            "{human}"
+        );
+        assert!(
+            human.contains("rules.unused-dependency = warn (default: error)"),
+            "{human}"
+        );
+
+        let settings_pnpm = tempfile::tempdir().unwrap();
+        write_project_file(
+            settings_pnpm.path(),
+            "package.json",
+            r#"{"name":"single-pkg","packageManager":"pnpm@10.0.0"}"#,
+        );
+        write_project_file(
+            settings_pnpm.path(),
+            "pnpm-workspace.yaml",
+            "minimumReleaseAge: 1440\n",
+        );
+        let pnpm_json = build_recommendation(settings_pnpm.path()).to_json();
+        assert_eq!(pnpm_json["detected"]["is_monorepo"], false);
+        assert!(pnpm_json["detected"]["workspace_tool"].is_null());
+        assert!(pnpm_json["proposed_config"].get("workspaces").is_none());
     }
 }

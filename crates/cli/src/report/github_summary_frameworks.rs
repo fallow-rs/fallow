@@ -158,7 +158,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
                 format!(
                     "| {} | {} | {} |",
                     path_line_cell(it),
-                    code_cell(it, "route_dir"),
+                    path_cell(it, "route_dir"),
                     code_cell(it, "key_name"),
                 )
             },
@@ -188,7 +188,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     stale_suppression_description(it),
                 )

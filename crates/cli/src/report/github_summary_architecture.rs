@@ -15,7 +15,7 @@ pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
             row: |it| {
                 let cycle = arr(it, "files")
                     .filter_map(Value::as_str)
-                    .map(markdown_table_code_span)
+                    .map(|file| markdown_table_code_span(&display_summary_path(file)))
                     .collect::<Vec<_>>()
                     .join(" <-> ");
                 format!(
@@ -62,12 +62,8 @@ pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} \u{2192} {} |",
-                    markdown_table_code_span(&format!(
-                        "{}:{}",
-                        s(it, "from_path"),
-                        num(it, "line")
-                    )),
-                    code_cell(it, "to_path"),
+                    rel_path_line_cell(it, "from_path"),
+                    path_cell(it, "to_path"),
                     markdown_table_code_span(s(it, "from_zone")),
                     markdown_table_code_span(s(it, "to_zone")),
                 )
@@ -128,8 +124,8 @@ pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
                 format!(
                     "| {} | {} | {} |",
                     path_line_cell(it),
-                    code_cell(it, "client_origin"),
-                    code_cell(it, "server_origin"),
+                    path_cell(it, "client_origin"),
+                    path_cell(it, "server_origin"),
                 )
             },
         },
@@ -161,7 +157,7 @@ pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
             name: "Route collisions",
             key: "route_collisions",
             header: "Next.js App Router route files that resolve to the same URL within one app-root. Next.js fails the build because a URL can have only one owner.\n\n| File | URL |\n|------|-----|\n",
-            row: |it| format!("| {} | {} |", code_cell(it, "path"), code_cell(it, "url")),
+            row: |it| format!("| {} | {} |", path_cell(it, "path"), code_cell(it, "url")),
         },
         SectionSpec {
             name: "Dynamic segment conflicts",
@@ -170,7 +166,7 @@ pub(super) fn check_sections_architecture() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     code_cell(it, "position"),
                     markdown_table_code_span(&plain_join(it, "conflicting_segments", ", ")),
                 )

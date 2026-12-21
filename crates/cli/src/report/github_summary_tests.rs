@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use fallow_types::finding_meta::counted_result_finding_metas;
 
 use super::{
-    DEAD_CODE_CATEGORIES, LinkContext, render_audit_summary, render_combined_summary,
-    render_health_summary,
+    DEAD_CODE_CATEGORIES, LinkContext, display_summary_path, render_audit_summary,
+    render_check_summary, render_combined_summary, render_health_summary,
 };
 
 /// One listed complexity finding.
@@ -886,5 +886,193 @@ fn summary_distinguishes_file_lines_and_uses_singular_analyzed_labels() {
     assert!(
         out.contains("1 function analyzed (max cyclomatic:"),
         "{out}"
+    );
+}
+
+#[test]
+fn combined_summary_preserves_distinct_monorepo_prefixes_and_guards_absolute_paths() {
+    let env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": {
+            "stats": {
+                "total_files": 3,
+                "files_with_clones": 3,
+                "clone_groups": 1,
+                "clone_instances": 3,
+                "duplicated_lines": 39,
+                "total_lines": 120,
+                "duplication_percentage": 32.5
+            },
+            "clone_groups": [{
+                "line_count": 13,
+                "token_count": 90,
+                "instances": [
+                    { "file": "docs/src/pages/index.astro", "start_line": 6, "end_line": 18 },
+                    { "file": "packages/a/src/pages/index.astro", "start_line": 6, "end_line": 18 },
+                    { "file": "/Users/dev/private-repo/packages/b/src/pages/index.astro", "start_line": 6, "end_line": 18 }
+                ]
+            }]
+        },
+        "health": {
+            "summary": {
+                "files_analyzed": 3,
+                "functions_analyzed": 3,
+                "functions_above_threshold": 3,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15,
+                "max_crap_threshold": 30
+            },
+            "findings": [
+                { "path": "docs/src/pages/index.astro", "line": 6, "col": 0, "name": "renderDocs", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 24, "cognitive": 10, "line_count": 40 },
+                { "path": "packages/a/src/pages/index.astro", "line": 6, "col": 0, "name": "renderPkgA", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 23, "cognitive": 10, "line_count": 40 },
+                { "path": "C:\\Users\\dev\\private-repo\\packages\\b\\src\\pages\\index.astro", "line": 6, "col": 0, "name": "renderPkgB", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 22, "cognitive": 10, "line_count": 40 }
+            ],
+            "runtime_coverage": {
+                "verdict": "hot-path-touched",
+                "findings": [
+                    { "path": "docs/src/pages/index.astro", "line": 12, "function": "deadDocs", "verdict": "safe_to_delete", "invocations": 0, "confidence": "high" },
+                    { "path": "packages/a/src/pages/index.astro", "line": 12, "function": "deadPkgA", "verdict": "safe_to_delete", "invocations": 0, "confidence": "high" }
+                ],
+                "hot_paths": [
+                    { "path": "docs/src/pages/index.astro", "line": 20, "function": "hotDocs", "invocations": 500, "percentile": 99 },
+                    { "path": "packages/a/src/pages/index.astro", "line": 20, "function": "hotPkgA", "invocations": 400, "percentile": 95 }
+                ]
+            }
+        }
+    });
+    let links = LinkContext {
+        prefix: String::new(),
+        repo: "acme/site".to_owned(),
+        sha: "abc1234".to_owned(),
+    };
+    let out = render_combined_summary(&env, &links);
+    assert!(out.contains("`docs/src/pages/index.astro:6-18`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:6-18`"),
+        "{out}"
+    );
+    assert!(out.contains("`docs/src/pages/index.astro:6`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:6`"),
+        "{out}"
+    );
+    assert!(out.contains("`docs/src/pages/index.astro:12`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:12`"),
+        "{out}"
+    );
+    assert!(out.contains("`docs/src/pages/index.astro:20`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:20`"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("/Users/dev") && !out.contains("private-repo"),
+        "absolute filesystem prefixes must never leak: {out}"
+    );
+    assert!(
+        !out.contains("C:\\Users") && !out.contains("Users\\dev"),
+        "Windows absolute prefixes must never leak: {out}"
+    );
+    assert!(
+        out.contains("`src/pages/index.astro:6-18`"),
+        "absolute path should still trim to trailing segments: {out}"
+    );
+    assert!(
+        out.contains("`src/pages/index.astro:6`"),
+        "Windows absolute path should still trim to trailing segments: {out}"
+    );
+}
+
+#[test]
+fn summary_path_guard_strips_roots_unc_and_normalizes_separators() {
+    assert_eq!(display_summary_path("C:/private/a.ts"), "private/a.ts");
+    assert_eq!(display_summary_path(r"C:\private\a.ts"), "private/a.ts");
+    assert_eq!(display_summary_path("/private/a.ts"), "private/a.ts");
+    assert_eq!(display_summary_path(r"\\server\share\a.ts"), "a.ts");
+    assert_eq!(display_summary_path("//server/share/sub/a.ts"), "sub/a.ts");
+    assert_eq!(display_summary_path(r"\\?\UNC\server\share\a.ts"), "a.ts");
+    assert_eq!(display_summary_path(r"\\?\C:\private\a.ts"), "private/a.ts");
+    assert_eq!(
+        display_summary_path(r"packages\a\src\pages\index.astro"),
+        "packages/a/src/pages/index.astro"
+    );
+
+    let check_env = serde_json::json!({
+        "total_findings": 3,
+        "unused_files": [
+            { "path": "C:/private/a.ts" },
+            { "path": r"\\server\share\a.ts" },
+            { "path": r"packages\a\src\dead.ts" }
+        ],
+        "unused_exports": [
+            { "path": "/private/a.ts", "line": 4, "export_name": "unusedFn", "is_re_export": false }
+        ]
+    });
+    let check_out = render_check_summary(&check_env);
+    assert!(check_out.contains("`private/a.ts`"), "{check_out}");
+    assert!(check_out.contains("`a.ts`"), "{check_out}");
+    assert!(
+        check_out.contains("`packages/a/src/dead.ts`"),
+        "{check_out}"
+    );
+    assert!(
+        !check_out.contains("C:")
+            && !check_out.contains("server/share")
+            && !check_out.contains("`/private/a.ts`")
+            && !check_out.contains('\\'),
+        "single check rows must strip roots/UNC and normalize separators:\n{check_out}"
+    );
+
+    let combined_env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": {
+            "stats": {
+                "total_files": 3, "files_with_clones": 3, "clone_groups": 1,
+                "clone_instances": 3, "duplicated_lines": 10, "total_lines": 50,
+                "duplication_percentage": 20.0
+            },
+            "clone_groups": [{
+                "line_count": 5, "token_count": 40,
+                "instances": [
+                    { "file": "C:/private/a.ts", "start_line": 1, "end_line": 5 },
+                    { "file": r"\\server\share\a.ts", "start_line": 1, "end_line": 5 },
+                    { "file": r"packages\a\src\b.ts", "start_line": 1, "end_line": 5 }
+                ]
+            }]
+        },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 0 },
+            "findings": []
+        }
+    });
+    let links = LinkContext {
+        prefix: String::new(),
+        repo: "acme/site".to_owned(),
+        sha: "deadbeef".to_owned(),
+    };
+    let combined_out = render_combined_summary(&combined_env, &links);
+    assert!(
+        combined_out.contains(
+            "[`private/a.ts:1-5`](https://github.com/acme/site/blob/deadbeef/private/a.ts#L1-L5)"
+        ),
+        "{combined_out}"
+    );
+    assert!(
+        combined_out
+            .contains("[`a.ts:1-5`](https://github.com/acme/site/blob/deadbeef/a.ts#L1-L5)"),
+        "{combined_out}"
+    );
+    assert!(
+        combined_out.contains(
+            "[`packages/a/src/b.ts:1-5`](https://github.com/acme/site/blob/deadbeef/packages/a/src/b.ts#L1-L5)"
+        ),
+        "{combined_out}"
+    );
+    assert!(
+        !combined_out.contains("C:")
+            && !combined_out.contains("server/share")
+            && !combined_out.contains('\\'),
+        "combined links must never leak roots, UNC authorities, or backslashes:\n{combined_out}"
     );
 }
