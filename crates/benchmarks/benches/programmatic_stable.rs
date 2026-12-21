@@ -77,7 +77,7 @@ const LIST_WORKSPACE_COUNT: usize = 8;
 // One entry point per workspace: the `main` file from its package.json. The
 // list uses the same deduplicated entry points as the analysis.
 const LIST_ENTRY_POINT_COUNT: usize = LIST_WORKSPACE_COUNT;
-const RECOMMEND_DECISION_COUNT: usize = 13;
+const RECOMMEND_DECISION_COUNT: usize = 14;
 const RECOMMEND_FRAMEWORK_COUNT: usize = 5;
 const RECOMMEND_WORKSPACE_COUNT: usize = 64;
 const RULE_PACK_FILE_COUNT: usize = 64;
