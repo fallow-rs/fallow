@@ -534,3 +534,44 @@ fn kill_matrix_target_status_allows_complete_and_incomplete_only() {
         .collect();
     assert_eq!(values, ["complete", "incomplete"]);
 }
+
+#[test]
+fn impact_mutation_json_conforms_to_output_schema() {
+    let schema = load_schema_root();
+    let home = tempfile::tempdir().expect("home tempdir");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let root = project.path().to_str().expect("utf8 root");
+    let home_str = home.path().to_str().expect("utf8 home");
+    let xdg = home.path().join(".config");
+    let appdata = home.path().join("AppData");
+
+    for args in [
+        &["project", "impact", "enable", "--root", root, "-qfjson"][..],
+        &["project", "impact", "disable", "--root", root, "-qfjson"],
+        &[
+            "project", "impact", "default", "on", "--root", root, "-qfjson",
+        ],
+        &["project", "impact", "reset", "--root", root, "-qfjson"],
+    ] {
+        let output = Command::new(fallow_bin())
+            .args(args)
+            .env("RUST_LOG", "")
+            .env("NO_COLOR", "1")
+            .env("HOME", home_str)
+            .env("USERPROFILE", home_str)
+            .env("XDG_CONFIG_HOME", &xdg)
+            .env("APPDATA", &appdata)
+            .output()
+            .expect("run fallow binary");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let value: Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|err| panic!("{args:?} stdout is not JSON: {err}\nstdout:\n{stdout}"));
+        assert_conforms(&schema, "impact", &value);
+    }
+}

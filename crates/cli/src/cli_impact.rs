@@ -141,9 +141,14 @@ fn validate_mutation_format(
 }
 
 fn emit_mutation_json(
-    value: serde_json::Value,
+    output: fallow_output::ImpactMutationOutput,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    let value = fallow_output::serialize_impact_mutation_json_output(
+        output,
+        crate::output_runtime::telemetry_analysis_run_id().as_deref(),
+    )
+    .unwrap_or_else(|_| serde_json::json!({"error":"failed to serialize impact mutation"}));
     let rendered = json_style
         .serialize_report(value)
         .unwrap_or_else(|_| "{\"error\":\"failed to serialize impact mutation\"}".to_owned());
@@ -167,11 +172,15 @@ fn impact_enable(
     };
     if matches!(output, fallow_config::OutputFormat::Json) {
         return emit_mutation_json(
-            serde_json::json!({
-                "action": "enable",
-                "enabled": true,
-                "changed": newly,
-            }),
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Enable,
+                enabled: Some(true),
+                changed: Some(newly),
+                default: None,
+                scope: None,
+                removed: None,
+            },
             json_style,
         );
     }
@@ -226,11 +235,15 @@ fn impact_disable(
     };
     if matches!(output, fallow_config::OutputFormat::Json) {
         return emit_mutation_json(
-            serde_json::json!({
-                "action": "disable",
-                "enabled": false,
-                "changed": was_enabled,
-            }),
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Disable,
+                enabled: Some(false),
+                changed: Some(was_enabled),
+                default: None,
+                scope: None,
+                removed: None,
+            },
             json_style,
         );
     }
@@ -265,12 +278,19 @@ fn impact_set_default(
     let verb = if on { "on" } else { "off" };
     if matches!(output, fallow_config::OutputFormat::Json) {
         return emit_mutation_json(
-            serde_json::json!({
-                "action": "default",
-                "default": verb,
-                "enabled": on,
-                "changed": changed,
-            }),
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Default,
+                enabled: Some(on),
+                changed: Some(changed),
+                default: Some(if on {
+                    fallow_output::ImpactDefaultState::On
+                } else {
+                    fallow_output::ImpactDefaultState::Off
+                }),
+                scope: None,
+                removed: None,
+            },
             json_style,
         );
     }
@@ -315,11 +335,19 @@ fn impact_reset(
     };
     if matches!(output, fallow_config::OutputFormat::Json) {
         return emit_mutation_json(
-            serde_json::json!({
-                "action": "reset",
-                "scope": if all { "all" } else { "project" },
-                "removed": removed,
-            }),
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Reset,
+                enabled: None,
+                changed: None,
+                default: None,
+                scope: Some(if all {
+                    fallow_output::ImpactResetScope::All
+                } else {
+                    fallow_output::ImpactResetScope::Project
+                }),
+                removed: Some(removed),
+            },
             json_style,
         );
     }

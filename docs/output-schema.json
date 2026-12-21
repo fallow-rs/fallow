@@ -10379,7 +10379,7 @@
           ]
         },
         {
-          "description": "Project-wide change impact or exact TypeScript symbol impact.",
+          "description": "Project-wide change impact, exact TypeScript symbol impact, or an Impact mutation result.",
           "allOf": [
             {
               "oneOf": [
@@ -10388,6 +10388,9 @@
                 },
                 {
                   "$ref": "#/definitions/SemanticSymbolImpact"
+                },
+                {
+                  "$ref": "#/definitions/ImpactMutationOutput"
                 }
               ]
             },
@@ -26805,6 +26808,10 @@
         {
           "description": "Type-aware impact for a single semantic symbol.",
           "$ref": "#/definitions/SemanticSymbolImpact"
+        },
+        {
+          "description": "Result of `fallow project impact enable|disable|default|reset --format json`.",
+          "$ref": "#/definitions/ImpactMutationOutput"
         }
       ],
       "description": "Union of `fallow project impact` payload shapes, serialized untagged like\n[`TraceOutput`]."
@@ -49099,6 +49106,161 @@
         "scope"
       ],
       "description": "A value with the input that gave it and the scope of that input."
+    },
+    "ImpactMutationOutput": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "$ref": "#/definitions/ImpactMutationSchemaVersion"
+        },
+        "action": {
+          "description": "Mutation subcommand that ran.",
+          "$ref": "#/definitions/ImpactMutationAction"
+        },
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Effective enabled state after `enable`, `disable`, or `default`."
+        },
+        "changed": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the effective setting changed (`enable`, `disable`, `default`)."
+        },
+        "default": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ImpactDefaultState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "User-global default setting after `default` (`\"on\"` or `\"off\"`)."
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ImpactResetScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Scope of `reset` (`\"project\"` or `\"all\"`)."
+        },
+        "removed": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether `reset` removed any stored Impact history."
+        },
+        "kind": {
+          "type": "string",
+          "const": "impact",
+          "description": "Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`."
+        },
+        "protocol_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "type_aware": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "enabled",
+            "version"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "schema_version",
+        "action",
+        "protocol_version",
+        "type_aware",
+        "exit_code"
+      ],
+      "title": "fallow project impact enable|disable|default|reset --format json",
+      "description": "Result of `fallow project impact enable|disable|default|reset --format json`."
+    },
+    "ImpactMutationSchemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "ImpactMutationAction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "enable",
+          "description": "Enabled Impact tracking for the current project."
+        },
+        {
+          "type": "string",
+          "const": "disable",
+          "description": "Disabled Impact tracking for the current project."
+        },
+        {
+          "type": "string",
+          "const": "default",
+          "description": "Updated the user-global default for new projects."
+        },
+        {
+          "type": "string",
+          "const": "reset",
+          "description": "Deleted stored Impact history."
+        }
+      ],
+      "description": "Mutation subcommand executed under `fallow project impact`."
+    },
+    "ImpactDefaultState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "on",
+          "description": "Record Impact in new projects by default."
+        },
+        {
+          "type": "string",
+          "const": "off",
+          "description": "Require per-project opt-in for new projects."
+        }
+      ],
+      "description": "User-global Impact default setting (`on` or `off`)."
+    },
+    "ImpactResetScope": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "project",
+          "description": "Reset only the current project's Impact history."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Reset Impact history for every project."
+        }
+      ],
+      "description": "Scope of a `fallow project impact reset` mutation."
     },
     "FindingLocation": {
       "type": "object",

@@ -104,8 +104,12 @@ pub const FALLOW_OUTPUT_VARIANTS: &[(&str, &[&str], &str)] = &[
     ),
     (
         "impact",
-        &["ImpactReport", "SemanticSymbolImpact"],
-        "Project-wide change impact or exact TypeScript symbol impact.",
+        &[
+            "ImpactReport",
+            "SemanticSymbolImpact",
+            "ImpactMutationOutput",
+        ],
+        "Project-wide change impact, exact TypeScript symbol impact, or an Impact mutation result.",
     ),
     (
         "impact-cross-repo",

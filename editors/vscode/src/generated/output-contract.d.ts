@@ -78,7 +78,7 @@ kind: "duplication"
 kind: "dead-code-grouped"
 }) | ((ArchitectureGroupedOutput | ArchitectureGroupedOutputSummary) & {
 kind: "architecture-grouped"
-}) | ((ImpactReport | SemanticSymbolImpact) & {
+}) | ((ImpactReport | SemanticSymbolImpact | ImpactMutationOutput) & {
 kind: "impact"
 }) | (CrossRepoImpactReport & {
 kind: "impact-cross-repo"
@@ -3338,6 +3338,19 @@ export type EnabledSource = ("project" | "user" | "default")
  * Direction of a count trend between two recorded runs.
  */
 export type ImpactTrendDirection = ("improving" | "declining" | "stable")
+export type ImpactMutationSchemaVersion = 1
+/**
+ * Mutation subcommand executed under `fallow project impact`.
+ */
+export type ImpactMutationAction = ("enable" | "disable" | "default" | "reset")
+/**
+ * User-global Impact default setting (`on` or `off`).
+ */
+export type ImpactDefaultState = ("on" | "off")
+/**
+ * Scope of a `fallow project impact reset` mutation.
+ */
+export type ImpactResetScope = ("project" | "all")
 export type CrossRepoImpactSchemaVersion = 1
 export type SecuritySchemaVersion = 1
 /**
@@ -20369,6 +20382,43 @@ actions?: string[]
 kind?: "impact"
 gate_outcomes?: GateOutcomes
 schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Result of `fallow project impact enable|disable|default|reset --format json`.
+ */
+export interface ImpactMutationOutput {
+schema_version: ImpactMutationSchemaVersion
+action: ImpactMutationAction
+/**
+ * Effective enabled state after `enable`, `disable`, or `default`.
+ */
+enabled?: (boolean | null)
+/**
+ * Whether the effective setting changed (`enable`, `disable`, `default`).
+ */
+changed?: (boolean | null)
+/**
+ * User-global default setting after `default` (`"on"` or `"off"`).
+ */
+default?: (ImpactDefaultState | null)
+/**
+ * Scope of `reset` (`"project"` or `"all"`).
+ */
+scope?: (ImpactResetScope | null)
+/**
+ * Whether `reset` removed any stored Impact history.
+ */
+removed?: (boolean | null)
+/**
+ * Output discriminator. The root envelope always has the value `impact`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "impact"
 protocol_version: 1
 type_aware: {
 enabled: boolean

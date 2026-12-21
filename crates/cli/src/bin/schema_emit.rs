@@ -55,20 +55,21 @@ use fallow_output::{
     GitHubReviewSide, GitLabReviewComment, GitLabReviewPosition, GitLabReviewPositionType,
     GraphFacts, GroupByMode, HealthActionsMeta, HealthGroup, HealthOutput, HealthReport,
     HealthScore, HealthScorePenalties, HealthSummary, HealthTrend, HotspotEntry, HotspotFinding,
-    HotspotSummary, ImpactCounts, ImpactReport, ImpactReportSchemaVersion, ImpactTrendDirection,
-    InspectEvidence, InspectEvidenceScope, InspectEvidenceSection, InspectFileIdentity,
-    InspectIdentity, InspectOutput, InspectSectionStatus, InspectSymbolIdentity,
-    InspectTargetDescriptor, LargeFunctionEntry, MockedSeam, MockedSeamFinding, OwnershipMetrics,
-    RecommendationCategory, RefactoringTarget, RefactoringTargetFinding, RejectedJudgment,
-    RequestName, ResolutionEvent, ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment,
-    ReviewDirection, ReviewEffort, ReviewEnvelopeEvent, ReviewEnvelopeSchema,
-    ReviewEnvelopeSummary, ReviewEnvelopeWireOutput, ReviewProvider, ReviewReconcileOutput,
-    ReviewReconcileSchema, RiskClass, RiskProfile, RuntimeCoverageReport, SecurityBlindSpotFile,
-    SecurityBlindSpotGroup, SecurityBlindSpotsOutput, SecurityBlindSpotsSchemaVersion,
-    SecurityBlindSpotsSummary, SecurityGateVerdict, SecurityReachabilityCounts,
-    SecurityRuntimeStateCounts, SecuritySchemaVersion, SecuritySeverityCounts, SecuritySummary,
-    SecuritySurvivor, SecuritySurvivorsOutput, SecuritySurvivorsSchemaVersion,
-    SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
+    HotspotSummary, ImpactCounts, ImpactDefaultState, ImpactMutationAction, ImpactMutationOutput,
+    ImpactMutationSchemaVersion, ImpactReport, ImpactReportSchemaVersion, ImpactResetScope,
+    ImpactTrendDirection, InspectEvidence, InspectEvidenceScope, InspectEvidenceSection,
+    InspectFileIdentity, InspectIdentity, InspectOutput, InspectSectionStatus,
+    InspectSymbolIdentity, InspectTargetDescriptor, LargeFunctionEntry, MockedSeam,
+    MockedSeamFinding, OwnershipMetrics, RecommendationCategory, RefactoringTarget,
+    RefactoringTargetFinding, RejectedJudgment, RequestName, ResolutionEvent,
+    ReviewBriefSchemaVersion, ReviewCheckConclusion, ReviewComment, ReviewDirection, ReviewEffort,
+    ReviewEnvelopeEvent, ReviewEnvelopeSchema, ReviewEnvelopeSummary, ReviewEnvelopeWireOutput,
+    ReviewProvider, ReviewReconcileOutput, ReviewReconcileSchema, RiskClass, RiskProfile,
+    RuntimeCoverageReport, SecurityBlindSpotFile, SecurityBlindSpotGroup, SecurityBlindSpotsOutput,
+    SecurityBlindSpotsSchemaVersion, SecurityBlindSpotsSummary, SecurityGateVerdict,
+    SecurityReachabilityCounts, SecurityRuntimeStateCounts, SecuritySchemaVersion,
+    SecuritySeverityCounts, SecuritySummary, SecuritySurvivor, SecuritySurvivorsOutput,
+    SecuritySurvivorsSchemaVersion, SecuritySurvivorsSummary, SecurityUnresolvedCalleeDiagnostics,
     SecurityUnresolvedCalleeReasonCount, SecurityUnresolvedCalleeSample,
     SecurityUnresolvedCalleeTopFile, SecurityVerifierVerdict, SecurityVerifierVerdictStatus,
     StandardReviewBriefOutput as ReviewBriefOutput, StandardWalkthroughGuide as WalkthroughGuide,
@@ -499,8 +500,13 @@ const DERIVED_DEFINITION_NAMES: &[&str] = &[
     "CrossRepoTotals",
     "EnabledSource",
     "ImpactCounts",
+    "ImpactDefaultState",
+    "ImpactMutationAction",
+    "ImpactMutationOutput",
+    "ImpactMutationSchemaVersion",
     "ImpactReport",
     "ImpactReportSchemaVersion",
+    "ImpactResetScope",
     "ImpactTrendDirection",
     "ResolutionEvent",
     "TrendSummary",
@@ -974,6 +980,11 @@ fn register_impact_definitions(generator: &mut schemars::SchemaGenerator) {
     let _ = generator.subschema_for::<TrendSummary>();
     let _ = generator.subschema_for::<ContainmentEvent>();
     let _ = generator.subschema_for::<ImpactReport>();
+    let _ = generator.subschema_for::<ImpactMutationSchemaVersion>();
+    let _ = generator.subschema_for::<ImpactMutationAction>();
+    let _ = generator.subschema_for::<ImpactDefaultState>();
+    let _ = generator.subschema_for::<ImpactResetScope>();
+    let _ = generator.subschema_for::<ImpactMutationOutput>();
     let _ = generator.subschema_for::<CrossRepoImpactSchemaVersion>();
     let _ = generator.subschema_for::<CrossRepoTotals>();
     let _ = generator.subschema_for::<CrossRepoProjectEntry>();
