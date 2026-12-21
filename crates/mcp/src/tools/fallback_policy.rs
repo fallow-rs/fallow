@@ -132,6 +132,13 @@ fn provider_bundled(binary: &str) -> bool {
         || (binary == "fallow-coverage" && cfg!(feature = "coverage"))
 }
 
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "non-Linux platforms call std::env::current_exe() which is fallible"
+    )
+)]
 fn bundled_program() -> Result<PathBuf, ProgrammaticError> {
     #[cfg(target_os = "linux")]
     {
