@@ -15,7 +15,6 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sha2::{Digest, Sha256};
 
-use super::database_write;
 use super::layout::Layout;
 use super::manifest_import::imports_root_manifest;
 use super::reach::{ReachedFiles, TestReach};
@@ -1001,8 +1000,7 @@ fn prune_base_sinks(
     let Some(base) = context.request.base_sources.get(&candidate.rel) else {
         return;
     };
-    let database = has_database_reach(context, candidate.file_id)
-        .then(|| context.database_files.contains(&candidate.file_id));
+    let database = database_reach(context, candidate.file_id);
     let starts =
         super::revert_sinks::base_sink_starts(candidate.path, base, candidate.layout, database);
     for entry in mutants {
@@ -1184,16 +1182,9 @@ impl<'a> FileFacts<'a> {
         {
             Vec::new()
         } else {
-            let mut starts: Vec<u32> = module
-                .security_sinks()
-                .iter()
-                .filter(|site| is_side_effect_sink(module, site))
-                .map(|site| site.span_start)
-                .collect();
-            if has_database_reach(context, candidate.file_id) {
-                let direct = context.database_files.contains(&candidate.file_id);
-                starts.extend(database_write::starts(source, candidate.layout, direct));
-            }
+            let database = database_reach(context, candidate.file_id);
+            let mut starts =
+                super::side_effect_calls::sink_starts(module, source, candidate.layout, database);
             starts.retain(|&start| in_script(start));
             starts
         };
@@ -1486,6 +1477,9 @@ fn is_generated(path: &Path, source: &str) -> bool {
 /// that source, so a local `get(object, key)` does not match the `https.get`
 /// row. The modules are released, so an identifier that no ES import and no
 /// export binds still matches: it can be a `require()` binding.
+///
+/// The catalogue misses calls on purpose. [`super::side_effect_calls`] holds
+/// the whole rule.
 pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool {
     if PURE_CALLEE_PREFIXES
         .iter()
@@ -1515,18 +1509,21 @@ pub(super) fn is_side_effect_sink(module: &ModuleInfo, site: &SinkSite) -> bool 
         })
 }
 
-/// Whether the module loads a database client package, or loads a project
-/// module that loads one. One hop covers the common layout where a `db`
-/// module creates the client and the other modules import it. A type-only
-/// import counts too: a function that takes the client as a parameter often
-/// imports only its type.
-fn has_database_reach(context: &Context<'_>, file_id: FileId) -> bool {
-    context.database_files.contains(&file_id)
-        || context
-            .graph
-            .edges_for(file_id)
-            .iter()
-            .any(|target| context.database_files.contains(target))
+/// `Some(true)` when the module loads a database client package, and
+/// `Some(false)` when it loads a project module that loads one. One hop covers
+/// the common layout where a `db` module creates the client and the other
+/// modules import it. A type-only import counts too: a function that takes the
+/// client as a parameter often imports only its type.
+fn database_reach(context: &Context<'_>, file_id: FileId) -> Option<bool> {
+    if context.database_files.contains(&file_id) {
+        return Some(true);
+    }
+    context
+        .graph
+        .edges_for(file_id)
+        .iter()
+        .any(|target| context.database_files.contains(target))
+        .then_some(false)
 }
 
 /// The files that load a database client package with an ES import, a

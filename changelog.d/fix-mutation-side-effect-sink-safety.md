@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow mutation` no longer runs mutants of code that deletes files under another import name.** Before, `import fsp from "node:fs/promises"` with `fsp.rm(dir)` was planned, and a mutant could delete real files outside the project. The plan now follows each file system, process and shell call to its imported module and prunes the mutant as `side-effect-sink`. This covers aliases, `require()`, `import()`, destructured names, `this.fs`, `process.kill`, `fs-extra`, `rimraf`, `execa`, `zx` and Bun. A literal argument such as `execSync("rm -rf build")` counts too. A file system call that only reads, such as `readFileSync(path)`, no longer prunes a mutant. The rule still does not follow a call into another project function.
