@@ -16,5 +16,6 @@ pub mod similar_code;
 pub use similar_code::runtime::{
     MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code,
     inspect_similar_code_input, parse_similar_code_candidate_snapshot, read_bounded_candidate_file,
-    review_similar_code, run_similar_code, select_similar_code_candidate_snapshot,
+    review_similar_code, run_similar_code, run_similar_code_with_diff,
+    select_similar_code_candidate_snapshot,
 };

@@ -132,6 +132,13 @@ fn similar_code_input<'a>(
         unreachable!("similar_code_input gets only Command::SimilarCode");
     };
     let cli = dispatch.cli;
+    let is_stdin_diff =
+        cli.diff_stdin || cli.diff_file.as_deref() == Some(std::path::Path::new("-"));
+    let (diff_file, diff_index) = if is_stdin_diff {
+        (None, crate::report::ci::diff_filter::shared_diff_index())
+    } else {
+        (cli.diff_file.as_deref(), None)
+    };
     similar_code_cli::SimilarCodeCliInput {
         root: dispatch.root,
         config_path: cli.config.as_deref(),
@@ -143,7 +150,8 @@ fn similar_code_input<'a>(
         }),
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),
-        diff_file: cli.diff_file.as_deref(),
+        diff_file,
+        diff_index,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         output: dispatch.output,
@@ -231,5 +239,34 @@ mod tests {
         let run = crate::run_facts::test_run(&cli);
         let dispatch = context(&run, &cli, &run_inputs);
         assert_cli_host(similar_code_input(&dispatch, command, None).host);
+    }
+
+    #[test]
+    fn similar_code_dispatch_clears_diff_file_for_stdin_sources_and_keeps_explicit_paths() {
+        for argv in [
+            vec!["fallow", "similar-code", "--diff-stdin"],
+            vec!["fallow", "similar-code", "--diff-file", "-"],
+        ] {
+            let mut cli = Cli::try_parse_from(argv).expect("argv parses");
+            let run_inputs = inputs(&cli);
+            let command = cli.command.take().expect("the argv names a command");
+            let run = crate::run_facts::test_run(&cli);
+            let dispatch = context(&run, &cli, &run_inputs);
+            let input = similar_code_input(&dispatch, command, None);
+            assert!(
+                input.diff_file.is_none(),
+                "stdin diff must not forward literal diff_file path"
+            );
+        }
+
+        let mut cli = Cli::try_parse_from(["fallow", "similar-code", "--diff-file", "pr.diff"])
+            .expect("argv parses");
+        let run_inputs = inputs(&cli);
+        let command = cli.command.take().expect("the argv names a command");
+        let run = crate::run_facts::test_run(&cli);
+        let dispatch = context(&run, &cli, &run_inputs);
+        let input = similar_code_input(&dispatch, command, None);
+        assert_eq!(input.diff_file, Some(Path::new("pr.diff")));
+        assert!(input.diff_index.is_none());
     }
 }

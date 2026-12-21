@@ -132,6 +132,21 @@ impl PhaseCompleteness {
 /// Returns a structured error for invalid analysis options, unavailable local
 /// setup, source discovery failures, or unusable provider output.
 pub fn run_similar_code(options: &SimilarCodeOptions) -> ProgrammaticResult<SimilarCodeOutput> {
+    run_similar_code_with_diff(options, None)
+}
+
+/// Run opt-in semantic similar-code discovery with an optional pre-placed
+/// diff index (for example from CLI `--diff-stdin` or `--diff-file -`).
+///
+/// # Errors
+///
+/// Returns a structured error for invalid analysis options, unavailable local
+/// setup, source discovery failures, or unusable provider output.
+#[doc(hidden)]
+pub fn run_similar_code_with_diff(
+    options: &SimilarCodeOptions,
+    preloaded_diff: Option<&fallow_output::DiffIndex>,
+) -> ProgrammaticResult<SimilarCodeOutput> {
     validate_options(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     let provider = options
@@ -142,7 +157,7 @@ pub fn run_similar_code(options: &SimilarCodeOptions) -> ProgrammaticResult<Simi
             similar_code::ready_provider_from_adapter_path,
         )
         .map_err(provider_error)?;
-    resolved.install(|| run_similar_code_inner(options, &resolved, &provider))
+    resolved.install(|| run_similar_code_inner(options, &resolved, preloaded_diff, &provider))
 }
 
 /// Validate and inspect one exact candidate snapshot without rerunning global
@@ -351,10 +366,17 @@ fn apply_review_key(
 fn run_similar_code_inner(
     options: &SimilarCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
+    preloaded_diff: Option<&fallow_output::DiffIndex>,
     provider: &ReadyProvider,
 ) -> ProgrammaticResult<SimilarCodeOutput> {
     let mut embedder = VerifiedProviderEmbedder { provider };
-    run_similar_code_inner_with_embedder(options, resolved, &provider.status, &mut embedder)
+    run_similar_code_inner_with_embedder(
+        options,
+        resolved,
+        preloaded_diff,
+        &provider.status,
+        &mut embedder,
+    )
 }
 
 struct FileAdmission<'a> {
@@ -373,6 +395,7 @@ struct ExtractedCorpus {
 fn run_similar_code_inner_with_embedder(
     options: &SimilarCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
+    preloaded_diff: Option<&fallow_output::DiffIndex>,
     provider: &SimilarCodeProviderStatus,
     embedder: &mut dyn RuntimeEmbedder,
 ) -> ProgrammaticResult<SimilarCodeOutput> {
@@ -381,9 +404,10 @@ fn run_similar_code_inner_with_embedder(
     let (threshold, min_lines) = detection_parameters(options, &session)?;
     let changed_files = changed_files_for_run(resolved)?;
     let workspace_roots = workspace_roots_for_session(resolved, &session)?;
+    let effective_diff = preloaded_diff.or_else(|| resolved.diff_index());
     let scope_active = similar_code_scope_active(
         options,
-        resolved,
+        effective_diff,
         changed_files.as_ref(),
         workspace_roots.as_ref(),
     );
@@ -393,6 +417,7 @@ fn run_similar_code_inner_with_embedder(
                 path,
                 options,
                 resolved,
+                effective_diff,
                 changed_files.as_ref(),
                 workspace_roots.as_ref(),
             )
@@ -1518,13 +1543,13 @@ fn map_candidate(
 
 fn similar_code_scope_active(
     options: &SimilarCodeOptions,
-    resolved: &ProgrammaticAnalysisContext,
+    effective_diff: Option<&fallow_output::DiffIndex>,
     changed_files: Option<&FxHashSet<PathBuf>>,
     workspace_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
 ) -> bool {
     !options.files.is_empty()
         || changed_files.is_some()
-        || resolved.diff_index().is_some()
+        || effective_diff.is_some()
         || workspace_roots.is_some()
 }
 
@@ -1532,6 +1557,7 @@ fn similar_code_path_in_scope(
     path: &str,
     options: &SimilarCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
+    effective_diff: Option<&fallow_output::DiffIndex>,
     changed_files: Option<&FxHashSet<PathBuf>>,
     workspace_roots: Option<&fallow_engine::workspace_scope::WorkspaceScope>,
 ) -> bool {
@@ -1549,7 +1575,7 @@ fn similar_code_path_in_scope(
     {
         return false;
     }
-    if let Some(diff) = resolved.diff_index()
+    if let Some(diff) = effective_diff
         && !diff.touches_file(&diff.key_for_root_relative(path))
     {
         return false;

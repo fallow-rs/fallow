@@ -21,7 +21,7 @@ use fallow_output::{
 };
 use fallow_similar::{
     MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code_input,
-    read_bounded_candidate_file, review_similar_code, run_similar_code,
+    read_bounded_candidate_file, review_similar_code, run_similar_code_with_diff,
 };
 use fallow_types::envelope::ToolVersion;
 
@@ -108,6 +108,7 @@ pub struct SimilarCodeCliInput<'a> {
     pub(crate) threads: usize,
     pub(crate) changed_since: Option<&'a str>,
     pub(crate) diff_file: Option<&'a Path>,
+    pub(crate) diff_index: Option<&'a fallow_output::DiffIndex>,
     pub(crate) workspace: Option<&'a [String]>,
     pub(crate) changed_workspaces: Option<&'a str>,
     pub(crate) output: OutputFormat,
@@ -137,9 +138,12 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
     let similar_code_options = options(&input);
     match input.subcommand {
         Some(SimilarCodeSubcommand::Status) => run_status(input.output, input.json_style),
-        Some(SimilarCodeSubcommand::Setup { local: _, yes }) => {
-            run_setup(yes, input.output, input.json_style)
-        }
+        Some(SimilarCodeSubcommand::Setup { local: _, yes }) => run_setup(
+            yes,
+            input.flags.contains(SimilarCodeCliInputFlags::QUIET),
+            input.output,
+            input.json_style,
+        ),
         Some(SimilarCodeSubcommand::Inspect {
             candidate_id,
             candidates,
@@ -181,6 +185,9 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             ),
         },
         None => {
+            if let Err(error) = validate_cli_files(input.root, &input.files) {
+                return programmatic_failure(&error, input.output, input.json_style);
+            }
             if !input.flags.contains(SimilarCodeCliInputFlags::QUIET) {
                 if input.flags.contains(SimilarCodeCliInputFlags::NO_CACHE) {
                     eprintln!(
@@ -192,7 +199,7 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
                     );
                 }
             }
-            match run_similar_code(&similar_code_options) {
+            match run_similar_code_with_diff(&similar_code_options, input.diff_index) {
                 Ok(output) => emit_discovery(
                     filter_discovery_to_scope(output, &input),
                     input.output,
@@ -371,7 +378,61 @@ fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     }
 }
 
-fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
+fn validate_cli_files(
+    root: &Path,
+    files: &[PathBuf],
+) -> Result<(), fallow_output::ProgrammaticError> {
+    for path in files {
+        if path.as_os_str().is_empty() {
+            return Err(invalid_file_error("--file path must not be empty"));
+        }
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|part| matches!(part, std::path::Component::ParentDir))
+        {
+            return Err(invalid_file_error(
+                "`file` paths must be project-root-relative and must not contain `..`",
+            ));
+        }
+        let resolved = root.join(path);
+        let metadata = std::fs::metadata(&resolved).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                invalid_file_error(format!("--file path does not exist: {}", path.display()))
+            } else {
+                invalid_file_error(format!(
+                    "--file path cannot be read: {} ({error})",
+                    path.display()
+                ))
+            }
+        })?;
+        if metadata.is_dir() {
+            return Err(invalid_file_error(format!(
+                "--file path is a directory, expected a file: {}",
+                path.display()
+            )));
+        }
+        if !metadata.is_file() {
+            return Err(invalid_file_error(format!(
+                "--file path is not a regular file: {}",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn invalid_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
+    fallow_output::ProgrammaticError::new(message, INVALID_INPUT.get())
+        .with_code("FALLOW_INVALID_SIMILAR_CODE_FILE")
+        .with_context("similarCode.files")
+}
+
+const fn should_emit_setup_progress(output: OutputFormat, quiet: bool) -> bool {
+    !quiet && !matches!(output, OutputFormat::Json)
+}
+
+fn run_setup(yes: bool, quiet: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     let download_bytes = fallow_similar::similar_code::model_download_bytes();
     let (model, revision, dimensions, license) = fallow_similar::similar_code::provider_identity();
     if !yes {
@@ -401,7 +462,7 @@ fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode
             );
         }
     }
-    if !matches!(output, OutputFormat::Json) {
+    if should_emit_setup_progress(output, quiet) {
         eprintln!(
             "Downloading and verifying pinned model artifacts. This may take several minutes."
         );
@@ -949,6 +1010,7 @@ mod tests {
             threads: 1,
             changed_since: None,
             diff_file: None,
+            diff_index: None,
             workspace: None,
             changed_workspaces: None,
             output: fallow_config::OutputFormat::Json,
@@ -1238,6 +1300,63 @@ mod tests {
             &reviewed.candidate,
             root,
             &root.join("src-extra")
+        ));
+    }
+
+    #[test]
+    fn validate_cli_files_rejects_missing_and_directory_paths_and_accepts_existing_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir_all(dir.path().join("src")).expect("src dir");
+        std::fs::write(dir.path().join("src/a.ts"), "export const a = 1;\n").expect("src/a.ts");
+
+        super::validate_cli_files(dir.path(), &[std::path::PathBuf::from("src/a.ts")])
+            .expect("existing file must pass");
+
+        let missing =
+            super::validate_cli_files(dir.path(), &[std::path::PathBuf::from("src/nope.ts")])
+                .expect_err("missing file must fail");
+        assert_eq!(
+            missing.code.as_deref(),
+            Some("FALLOW_INVALID_SIMILAR_CODE_FILE")
+        );
+        assert_eq!(missing.exit_code, 2);
+        assert!(
+            missing.message.contains("does not exist"),
+            "{}",
+            missing.message
+        );
+
+        let directory = super::validate_cli_files(dir.path(), &[std::path::PathBuf::from("src")])
+            .expect_err("directory must fail");
+        assert_eq!(
+            directory.code.as_deref(),
+            Some("FALLOW_INVALID_SIMILAR_CODE_FILE")
+        );
+        assert_eq!(directory.exit_code, 2);
+        assert!(
+            directory.message.contains("directory"),
+            "{}",
+            directory.message
+        );
+    }
+
+    #[test]
+    fn setup_progress_is_suppressed_for_quiet_or_json() {
+        assert!(super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Human,
+            false
+        ));
+        assert!(!super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Human,
+            true
+        ));
+        assert!(!super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Json,
+            false
+        ));
+        assert!(!super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Json,
+            true
         ));
     }
 }
