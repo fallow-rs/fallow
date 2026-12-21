@@ -100,9 +100,18 @@ fn is_sibling_config_name(name: &str) -> bool {
             .and_then(|rest| rest.strip_suffix(suffix))
             .is_some_and(|mid| !mid.is_empty())
     };
-    has_middle(".fallowrc.", ".json")
+    support::CONFIG_FILE_NAMES.contains(&name)
+        || has_middle(".fallowrc.", ".json")
         || has_middle(".fallowrc.", ".jsonc")
         || has_middle("fallow.", ".toml")
+}
+
+fn is_valid_v4_config(value: &serde_json::Value) -> bool {
+    let mut candidate = value.clone();
+    if let Some(obj) = candidate.as_object_mut() {
+        obj.remove("extends");
+    }
+    support::load_upgraded_settings(candidate).is_ok()
 }
 
 fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<PathBuf>) -> bool {
@@ -123,6 +132,9 @@ fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<Pat
     {
         return true;
     }
+    if is_valid_v4_config(&before) {
+        return false;
+    }
     let mut after = before.clone();
     config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
 }
@@ -136,6 +148,9 @@ fn ancestor_needs_migration(root: &Path, path: &Path) -> bool {
     };
     if support::config_has_known_v3_signal(&before) {
         return true;
+    }
+    if is_valid_v4_config(&before) {
+        return false;
     }
     let mut after = before.clone();
     config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
@@ -264,4 +279,73 @@ fn display_path(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shadowed_standard_configs_get_secondary_migration_notes_without_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let primary = root.join(".fallowrc.json");
+        std::fs::write(&primary, r#"{"rules":{"unused-files":"error"}}"#).unwrap();
+        let shadowed_toml = root.join("fallow.toml");
+        let shadowed_dot_toml = root.join(".fallow.toml");
+        let shadowed_jsonc = root.join(".fallowrc.jsonc");
+        std::fs::write(&shadowed_toml, "[rules]\nunused-files = \"warn\"\n").unwrap();
+        std::fs::write(&shadowed_dot_toml, "[rules]\nunused-files = \"error\"\n").unwrap();
+        std::fs::write(&shadowed_jsonc, r#"{"rules":{"unused-files":"warn"}}"#).unwrap();
+
+        let mut plan = Plan::new(&root);
+        let handled = FxHashSet::from_iter([dunce::canonicalize(&primary).unwrap()]);
+        add(&mut plan, &handled);
+
+        assert!(plan.changes().is_empty(), "hints must not rewrite files");
+        assert!(
+            !plan
+                .notes
+                .iter()
+                .any(|note| note.contains(".fallowrc.json ")),
+            "primary handled config should not be noted: {:?}",
+            plan.notes
+        );
+        for name in ["fallow.toml", ".fallow.toml", ".fallowrc.jsonc"] {
+            assert!(
+                plan.notes.iter().any(|note| {
+                    note.contains(&format!("Secondary config {name} uses v3 settings."))
+                        && note.contains(&format!("fallow migrate v4 --write --config {name}"))
+                }),
+                "expected note for shadowed config {name}, got: {:?}",
+                plan.notes
+            );
+        }
+    }
+
+    #[test]
+    fn valid_v4_sibling_config_does_not_trigger_migration_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let primary = root.join(".fallowrc.json");
+        std::fs::write(&primary, "{}").unwrap();
+        std::fs::write(
+            root.join("fallow.toml"),
+            "[duplication]\nthreshold = 4\n[duplication.tests]\nignore = true\n",
+        )
+        .unwrap();
+
+        let mut plan = Plan::new(&root);
+        let handled = FxHashSet::from_iter([dunce::canonicalize(&primary).unwrap()]);
+        add(&mut plan, &handled);
+
+        assert!(
+            !plan
+                .notes
+                .iter()
+                .any(|note| note.contains("fallow.toml") || note.contains("Secondary config")),
+            "valid v4 sibling fallow.toml must not trigger a v3 migration note: {:?}",
+            plan.notes
+        );
+    }
 }

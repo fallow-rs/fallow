@@ -53,9 +53,7 @@ impl ConvertError {
     }
 }
 
-pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
-    let source = fallow_engine::saved_file::read_saved_file(root, path).ok()?;
-    let data: Value = serde_json::from_str(&source).ok()?;
+pub(super) fn is_legacy_baseline_payload(data: &Value) -> bool {
     let known = [
         "unused_files",
         "identity_finding_counts",
@@ -65,12 +63,17 @@ pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, Strin
         "normalized_clone_fingerprints",
         "clone_fingerprints",
     ];
-    if !known.iter().any(|field| data.get(*field).is_some())
-        && !matches!(
+    known.iter().any(|field| data.get(*field).is_some())
+        || matches!(
             data["kind"].as_str(),
             Some("health" | "dupes" | "duplication" | "dead-code")
         )
-    {
+}
+
+pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
+    let source = fallow_engine::saved_file::read_saved_file(root, path).ok()?;
+    let data: Value = serde_json::from_str(&source).ok()?;
+    if !is_legacy_baseline_payload(&data) {
         return None;
     }
     let shown = path
@@ -89,18 +92,22 @@ pub(super) fn convert(data: Value, config: &fallow_config::FallowConfig) -> Resu
     convert_for_migration(data, config, None).map_err(|error| error.into_message(None))
 }
 
-pub(super) fn convert_for_migration(
-    mut data: Value,
-    config: &fallow_config::FallowConfig,
-    display_path: Option<&str>,
-) -> Result<String, ConvertError> {
+pub(super) fn saved_baseline_mode(data: &Value) -> Result<fallow_output::BaselineMode, String> {
     let reasons: Vec<String> = serde_json::from_value(
         data.get("scope_reasons")
             .cloned()
             .unwrap_or_else(|| json!([])),
     )
-    .map_err(|_| ConvertError::Message("invalid baseline scope".into()))?;
-    let mode = fallow_output::BaselineMode::from_saved_names(&reasons);
+    .map_err(|_| "invalid baseline scope".to_owned())?;
+    Ok(fallow_output::BaselineMode::from_saved_names(&reasons))
+}
+
+pub(super) fn convert_for_migration(
+    mut data: Value,
+    config: &fallow_config::FallowConfig,
+    display_path: Option<&str>,
+) -> Result<String, ConvertError> {
+    let mode = saved_baseline_mode(&data).map_err(ConvertError::Message)?;
     let kind = data["kind"].as_str();
     let file = if data.get("unused_files").is_some() || kind == Some("dead-code") {
         convert_dead_code(&mut data, mode, display_path).map_err(ConvertError::Message)?;
