@@ -394,6 +394,49 @@ fn finalize_report_file(
     Ok(())
 }
 
+/// RAII guard that discards a staged `--output-file` on unwind or early return
+/// unless explicitly disarmed before finalization.
+struct StagedReportGuard {
+    armed: bool,
+}
+
+impl StagedReportGuard {
+    const fn new(armed: bool) -> Self {
+        Self { armed }
+    }
+
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StagedReportGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            report::sink::discard();
+        }
+    }
+}
+
+/// Finalize a staged `--output-file` after command dispatch. Discards the
+/// staged file when the command failed before rendering a report so existing
+/// files keep their content and missing paths are not created empty.
+fn finalize_dispatched_report_file(
+    path: Option<&std::path::Path>,
+    quiet: bool,
+    output: fallow_config::OutputFormat,
+    exit_code: ExitCode,
+) -> Result<(), ExitCode> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if exit_code != ExitCode::SUCCESS && !report::sink::wrote() && !report::sink::rendered() {
+        report::sink::discard();
+        return Ok(());
+    }
+    finalize_report_file(path, quiet, output)
+}
+
 /// Run the full fallow CLI: parse argv, dispatch the selected command, and
 /// return the process exit code. This is the crate's single entry point; the
 /// `fallow` binary and the multicall `fallow-multicall` binary both delegate
@@ -926,6 +969,7 @@ fn dispatch_and_finalize(
     {
         return Err(code);
     }
+    let mut staged_report = StagedReportGuard::new(output_file.is_some());
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)
     {
@@ -948,11 +992,8 @@ fn dispatch_and_finalize(
         exit_code
     };
     let exit_code = json_file::finish(exit_code);
-    if let Some(path) = output_file
-        && let Err(code) = finalize_report_file(path, quiet, output)
-    {
-        return Err(code);
-    }
+    staged_report.disarm();
+    finalize_dispatched_report_file(output_file, quiet, output, exit_code)?;
     Ok(exit_code)
 }
 

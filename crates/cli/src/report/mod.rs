@@ -529,6 +529,7 @@ pub(crate) fn print_results(
                     architecture_layout: ctx.architecture_layout,
                 });
             }
+            crate::report::sink::mark_rendered();
             ExitCode::SUCCESS
         }
         OutputFormat::Json => json::print_json(&json::PrintJsonInput {
@@ -564,6 +565,7 @@ pub(crate) fn print_results(
             markdown::print_markdown(results, ctx.root);
             markdown::print_type_aware_markdown(ctx.type_aware, ctx.type_aware_scope);
             markdown::print_config_pattern_markdown(ctx.workspace_diagnostics);
+            crate::report::sink::mark_rendered();
             ExitCode::SUCCESS
         }
         OutputFormat::CodeClimate => codeclimate::print_codeclimate(results, ctx.root, ctx.rules),

@@ -100,6 +100,7 @@ pub(crate) fn print_annotations_with_mutation(
     if !rendered.is_empty() {
         outln!("{rendered}");
     }
+    crate::report::sink::mark_rendered();
     ExitCode::SUCCESS
 }
 
