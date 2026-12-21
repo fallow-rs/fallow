@@ -225,7 +225,7 @@ fallow:
 
 Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
 
-If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` and `action/` files, and use GitLab's local include syntax:
+If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` files, and use GitLab's local include syntax:
 
 ```yaml
 include:
@@ -319,8 +319,10 @@ For large projects with existing dead code. Adopt gradually without fixing every
 ### Step 1: Save current state as baseline
 
 ```bash
-fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
+fallow dead-code --format json --quiet --report-only --save-baseline fallow-baselines/dead-code.json
 ```
+
+`--report-only` exits 0 when the repository already has error-severity findings. Omit it on later `--baseline` runs so CI enforces new findings.
 
 ### Step 2: Commit the baseline
 
@@ -350,7 +352,7 @@ With `baselines.dead_code`, `baselines.health` and `baselines.duplication` in th
 Same pattern works for duplication:
 
 ```bash
-fallow duplication --format json --quiet --save-baseline fallow-baselines/duplication.json --threshold 5
+fallow duplication --format json --quiet --report-only --save-baseline fallow-baselines/duplication.json --threshold 5
 fallow duplication --format json --quiet --baseline fallow-baselines/duplication.json --threshold 5
 ```
 

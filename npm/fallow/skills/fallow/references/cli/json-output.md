@@ -186,13 +186,42 @@ The `mirrored_directories` array lists directory pairs whose same-named files ar
 
 ```json
 {
-  "changes": [
-    { "path": "src/utils.ts", "action": "remove_export", "name": "unusedFn", "line": 42 },
-    { "path": "package.json", "action": "remove_dependency", "name": "lodash" }
+  "kind": "fix",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
+  "dry_run": true,
+  "plan": {
+    "version": 1,
+    "analysis_fingerprint": "af1:ebfb58600899045f",
+    "policy_hash": "22958b16da63867c28b171634fb932fea49860a03b61aa6b7bce77d1130ac516",
+    "finding_ids": [
+      "dc1:unused-dependency:e2f217ff5a209568",
+      "dc1:unused-export:9efdb65aac4f32e3"
+    ],
+    "files": [
+      {
+        "path": "src/utils.ts",
+        "resolved_path": "src/utils.ts",
+        "content_hash": "f419f0aefbc5e8012cf7440f87312993b9ee2275722e2a7b0e5edabc258e6332",
+        "result_hash": "202e49b3b454a0d5892ea6e395a9c97676ab8b93408387ba953424599584cf02",
+        "edits": [
+          { "start": 29, "end": 62, "text": "const unusedFn = () => 2;\n" }
+        ]
+      }
+    ]
+  },
+  "fixes": [
+    { "type": "remove_export", "path": "src/utils.ts", "line": 2, "name": "unusedFn" },
+    { "type": "remove_dependency", "package": "lodash", "location": "dependencies", "file": "package.json" }
   ],
-  "total_changes": 2
+  "total_fixed": 0,
+  "skipped": 0,
+  "exit_code": 0
 }
 ```
+
+In a `--dry-run` preview, `fixes[]` lists the proposed fixes, `plan.files[].edits` holds the exact byte-range replacements for `fallow fix --plan <file>`, and `total_fixed` is `0` because Fallow writes no files during a preview.
 
 ## Combined output (`fallow` with no subcommand)
 

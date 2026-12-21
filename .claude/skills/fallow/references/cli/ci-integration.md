@@ -1,7 +1,7 @@
 # CI Integration
 
 - **GitHub Actions** supports SARIF, annotations and pull request comments. Set `findings-gate: false` to disable default findings gates. The default is `true`. Set `fail-on-findings: true` to promote warnings. The default is `false`.
-- **GitLab CI**. Include `ci/gitlab-ci.yml` and extend `.fallow`. The template supports Code Quality reports, inline annotations, merge request comments and code review comments. Use `--format codeclimate` or `--format gitlab-codequality` for Code Quality reports. If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`. Commit the generated `ci/` and `action/` files. Use a local include in GitLab. Set `FALLOW_COMMAND` to `health` before you enable scores, trends or snapshots.
+- **GitLab CI**. Include `ci/gitlab-ci.yml` and extend `.fallow`. The template supports Code Quality reports, inline annotations, merge request comments and code review comments. Use `--format codeclimate` or `--format gitlab-codequality` for Code Quality reports. If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`. Commit the generated `ci/` files. Use a local include in GitLab. Set `FALLOW_COMMAND` to `health` before you enable scores, trends or snapshots.
 - **Any CI**: `npx fallow --ci` - equivalent to `--format sarif --fail-on-findings --quiet`
 
 ## GitLab CI Variables

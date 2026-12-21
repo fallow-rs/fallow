@@ -44,7 +44,8 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 ```json
 {
   "kind": "agent-install",
-  "schema_version": 3,
+  "protocol_version": 1,
+  "schema_version": 1,
   "fallow_version": "3.59.1",
   "root": "/abs/path",
   "mode": "install",
@@ -60,7 +61,7 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
 }
 ```
 
-`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `schema_version` is `3`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
+`status` values: `written`, `removed`, `unchanged`, `skipped`, `refused`, `failed`. Under `--dry-run`, `dry_run` is `true` and `written` or `removed` report the projected outcome for each step without modifying files on disk. Exit code 2 when any step is `refused` or `failed`; every other step still runs. `kind` is `agent-install`, `agent-uninstall`, or `agent-status`; `protocol_version` is `1` and `schema_version` is `1`. `fallow setup agent status` reports `surfaces[]` with `installed`, `stale`, `edited`, `absent`, or `foreign`. `next_actions` is deliberately not `next_steps`: entries flagged `mutating: true` write harness config when run, unlike the read-only `next_steps[]` of the analysis commands.
 
 ## Examples
 

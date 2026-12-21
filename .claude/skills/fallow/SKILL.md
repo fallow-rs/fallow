@@ -187,14 +187,14 @@ fallow audit --walkthrough-guide --format json --quiet > "$review/fallow-guide.j
 fallow audit --walkthrough-file "$review/fallow-judgment.json" --format json --quiet  # 4. fallow checks the judgment
 ```
 
-Step 3 is your review. Read `digest.decisions[]` and `change_anchors[]` in the guide, then write `fallow-judgment.json` in the same folder:
+Step 3 is your review. Read `digest.decisions.decisions[].signal_id` and `change_anchors[].change_anchor` in the guide, then write `fallow-judgment.json` in the same folder:
 
 ```json
 {
   "graph_snapshot_hash": "<copy from the guide>",
   "judgments": [
-    { "signal_id": "sig:<from digest.decisions>", "framing": "Callers keep their imports.", "action": "fyi" },
-    { "change_anchor": "chg:<from change_anchors>", "framing": "unusedHelper has no caller.", "action": "address" }
+    { "signal_id": "sig:<from digest.decisions.decisions[].signal_id>", "framing": "Callers keep their imports.", "action": "fyi" },
+    { "change_anchor": "chg:<from change_anchors[].change_anchor>", "framing": "unusedHelper has no caller.", "action": "address" }
   ]
 }
 ```
@@ -346,12 +346,12 @@ Adds a per-decision-point `contributions[]` array to every complexity finding (e
 
 ### Gate CI on regressions (baselines)
 ```bash
-# 1. Save the current finding counts as a regression baseline
-fallow dead-code --format json --quiet --save-regression-baseline counts.json
+# 1. Save the current finding counts as a regression baseline (--report-only exits 0 on an existing backlog)
+fallow dead-code --format json --quiet --report-only --save-regression-baseline counts.json
 # 2. In CI: fail only if findings increase beyond tolerance
 fallow dead-code --format json --quiet --regression-baseline counts.json --fail-on-regression --tolerance 0
 # Compare finding identities to detect new findings
-fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
+fallow dead-code --format json --quiet --report-only --save-baseline fallow-baselines/dead-code.json
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json
 ```
 
@@ -365,7 +365,7 @@ fallow explain unused-export --format json
 fallow explain code-duplication
 ```
 
-The rule is a positional argument and accepts forms like `unused-export`, `fallow/unused-export`, `unused exports`, or `code duplication`. It runs no analysis and returns the rule rationale, a worked example, fix guidance, and the docs URL.
+The rule is a positional argument and accepts canonical kebab-case rule codes or their `fallow/`-prefixed form, such as `unused-export`, `fallow/unused-export`, `code-duplication`, or `fallow/code-duplication`. It runs no analysis and returns the rule rationale, a worked example, fix guidance, and the docs URL.
 
 ### Show what fallow has surfaced over time (Impact)
 ```bash
