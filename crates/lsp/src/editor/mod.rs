@@ -611,9 +611,12 @@ impl EditorAnalysisSession {
             },
         )?;
         let source_hashes = std::mem::take(&mut artifacts.dead_code.file_hashes);
-        let graph_facts = artifacts.dead_code.graph.as_ref().map_or_default(|graph| {
-            fallow_engine::fix_plan::GraphFacts::from_graph(graph, &artifacts.dead_code.results)
-        });
+        let graph_facts = artifacts.dead_code.graph.as_ref().map_or_else(
+            fallow_engine::fix_plan::GraphFacts::default,
+            |graph| {
+                fallow_engine::fix_plan::GraphFacts::from_graph(graph, &artifacts.dead_code.results)
+            },
+        );
         let mut output = EditorProjectAnalysisOutput::from_engine(artifacts.into_output());
         output.dead_code.source_hashes = source_hashes;
         output.dead_code.graph_facts = graph_facts;
