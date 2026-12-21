@@ -77,6 +77,17 @@ impl UngroupedHealthSession {
         )
     }
 
+    /// Run the health analysis on the loaded session with a host-selected provider.
+    pub(crate) fn run_with_scope_and_provider(
+        self,
+        options: &HealthExecutionOptions<'_>,
+        ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
+        provider: &dyn super::RuntimeCoverageProvider,
+    ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
+        let Self { session, config_ms } = self;
+        run_ungrouped_health_on_session(options, ws_roots, &session, config_ms, Some(provider))
+    }
+
     /// Run health with the provider selected by the command host.
     pub fn run_with_provider(
         self,
@@ -285,6 +296,17 @@ pub fn run_ungrouped_health_with_session(
     )
 }
 
+/// Shared inputs for running ungrouped health on an existing [`AnalysisSession`].
+pub struct SessionHealthInputs<'a> {
+    pub options: &'a HealthExecutionOptions<'a>,
+    pub ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
+    pub session: &'a AnalysisSession,
+    pub changed_files: Option<Vec<PathBuf>>,
+    pub pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
+    pub pre_computed_duplication: Option<Arc<DuplicationReport>>,
+    pub provider: &'a dyn super::RuntimeCoverageProvider,
+}
+
 /// Run health analysis from an existing analysis session and retained
 /// dead-code artifacts.
 ///
@@ -299,6 +321,29 @@ pub fn run_ungrouped_health_with_session_artifacts(
     pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
     pre_computed_duplication: Option<Arc<DuplicationReport>>,
 ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
+    run_ungrouped_health_with_session_artifacts_and_provider(SessionHealthInputs {
+        options,
+        ws_roots,
+        session,
+        changed_files,
+        pre_computed_analysis,
+        pre_computed_duplication,
+        provider: &crate::programmatic::extensions::ExtensionCoverageProvider,
+    })
+}
+
+pub fn run_ungrouped_health_with_session_artifacts_and_provider(
+    input: SessionHealthInputs<'_>,
+) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
+    let SessionHealthInputs {
+        options,
+        ws_roots,
+        session,
+        changed_files,
+        pre_computed_analysis,
+        pre_computed_duplication,
+        provider,
+    } = input;
     validate_health_churn_file(options)?;
 
     let changed_files = changed_files.map(FxHashSet::from_iter).or_else(|| {
@@ -337,7 +382,7 @@ pub fn run_ungrouped_health_with_session_artifacts(
             pre_computed_duplication,
             styling_artifacts,
         },
-        Some(&crate::programmatic::extensions::ExtensionCoverageProvider),
+        Some(provider),
     )
     .map(|result| HealthAnalysisResult {
         changed_files_analyzed,

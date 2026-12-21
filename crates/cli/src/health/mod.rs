@@ -180,9 +180,9 @@ fn build_health_scope_inputs<'a>(
 /// seam), so its exit code is honored without a second error document.
 fn health_err_to_exit(error: HealthError, output: OutputFormat) -> ExitCode {
     match error {
-        HealthError::Message { message, exit_code } => {
-            emit_error(&message, ErrorExitCode::passthrough(exit_code), output)
-        }
+        HealthError::Message {
+            message, exit_code, ..
+        } => emit_error(&message, ErrorExitCode::passthrough(exit_code), output),
         HealthError::Printed(code) => ExitCode::from(code),
     }
 }

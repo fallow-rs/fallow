@@ -106,7 +106,10 @@ pub use hotspots::{
     TargetChurnEvidence, TargetChurnOptions, TargetChurnOutcome, analyze_target_churn,
 };
 pub use pipeline::{HealthPipelineInputs, HealthScopeInputs};
-pub(crate) use runner::prepare_uncached_health;
+pub(crate) use runner::{
+    SessionHealthInputs, prepare_uncached_health,
+    run_ungrouped_health_with_session_artifacts_and_provider,
+};
 pub use runner::{
     UngroupedHealthSession, run_ungrouped_health_with_session,
     run_ungrouped_health_with_session_artifacts,

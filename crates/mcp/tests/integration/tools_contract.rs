@@ -197,6 +197,92 @@ fn dynamic_tools_list_covers_every_advertised_tool_and_rejects_unknown_args() {
 }
 
 #[test]
+fn bundled_providers_work_from_standalone_and_node_modules_install_paths() {
+    let workspace = Workspace::new();
+    let root = workspace.project();
+    let coverage = workspace.v8_coverage();
+
+    let npm_dir = tempfile::tempdir().expect("npm tempdir");
+    let platform_dir = npm_dir
+        .path()
+        .join("node_modules")
+        .join("@fallow-cli")
+        .join("darwin-arm64");
+    std::fs::create_dir_all(&platform_dir).expect("create node_modules platform dir");
+    let copied = platform_dir.join(format!("fallow-mcp{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(env!("CARGO_BIN_EXE_fallow-mcp"), &copied).expect("copy fallow-mcp");
+
+    let mut npm_cmd = Command::new(&copied);
+    isolate(&mut npm_cmd);
+    let servers = [
+        ("standalone", McpServer::start(workspace.path(), &[], &[])),
+        (
+            "node_modules",
+            McpServer::spawn(npm_cmd, workspace.path(), None),
+        ),
+    ];
+
+    for (label, mut server) in servers {
+        let preview = server.tool_json("feedback", &json!({"message": "Bundled preview test"}));
+        assert_eq!(
+            preview["feedback"]["status"], "preview",
+            "{label}: {preview}"
+        );
+        assert!(
+            preview["feedback"]["digest"]
+                .as_str()
+                .is_some_and(|digest| !digest.is_empty()),
+            "{label}: {preview}"
+        );
+
+        let missing_confirm = server.call(
+            "feedback",
+            &json!({"message": "Bundled confirm test", "submit": true}),
+        );
+        assert_eq!(
+            missing_confirm["result"]["isError"], true,
+            "{label}: {missing_confirm}"
+        );
+        let confirm_body = tool_body("feedback", &missing_confirm);
+        let confirm_msg = confirm_body["message"].as_str().expect("confirm message");
+        assert!(
+            confirm_msg.contains("call feedback without submit"),
+            "{label}: {confirm_msg}"
+        );
+
+        let cloud = server.call(
+            "coverage",
+            &json!({"kind": "cloud-context", "root": root, "repo": "owner/repo"}),
+        );
+        assert_eq!(cloud["result"]["isError"], true, "{label}: {cloud}");
+        let cloud_body = tool_body("coverage", &cloud);
+        assert_eq!(
+            cloud_body["code"], "cloud_api_key_missing",
+            "{label}: {cloud_body}"
+        );
+
+        let summary = server.call(
+            "coverage",
+            &json!({"kind": "summary", "root": root, "coverage": coverage}),
+        );
+        let summary_body = tool_body("coverage", &summary);
+        let summary_text = summary_body.to_string();
+        assert_ne!(
+            summary_body["code"], "FALLOW_EXTENSION",
+            "{label}: {summary_body}"
+        );
+        assert!(
+            !summary_text.contains("Invalid extension path"),
+            "{label}: {summary_body}"
+        );
+        assert!(
+            !summary_text.contains("No signed fallow-coverage"),
+            "{label}: {summary_body}"
+        );
+    }
+}
+
+#[test]
 fn read_only_flag_and_env_hide_write_tools_and_update_instructions() {
     let workspace = Workspace::new();
     for (args, env) in [

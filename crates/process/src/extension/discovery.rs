@@ -50,6 +50,16 @@ impl ExtensionEnv {
         Ok(self)
     }
 
+    /// Build an isolated child command for a bundled provider executable with
+    /// only the selected host variables.
+    #[must_use]
+    pub fn command(&self, program: &Path, prefix_args: &[OsString], argv: &[OsString]) -> Command {
+        let mut command = Command::new(program);
+        command.args(prefix_args).args(argv).env_clear();
+        command.envs(self.0.iter().map(|(key, value)| (key, value)));
+        command
+    }
+
     pub(super) fn into_vars(self) -> Vec<(OsString, OsString)> {
         self.0
     }

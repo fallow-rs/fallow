@@ -183,6 +183,7 @@ fn health_engine_message_keeps_structured_programmatic_details() {
             message: "coverage: failed to parse coverage data from artifacts/coverage-final.json"
                 .to_string(),
             exit_code: 2,
+            code: None,
         },
     );
 
@@ -193,6 +194,21 @@ fn health_engine_message_keeps_structured_programmatic_details() {
     assert_eq!(error.exit_code, 2);
     assert_eq!(error.code.as_deref(), Some("FALLOW_HEALTH_FAILED"));
     assert_eq!(error.context.as_deref(), Some("fallow health"));
+}
+
+#[test]
+fn health_engine_message_retains_provider_error_code() {
+    let error = programmatic_health_error(
+        "health",
+        crate::health::HealthError::Message {
+            message: "No signed fallow-coverage extension was found.".to_string(),
+            exit_code: 2,
+            code: Some("FALLOW_EXTENSION".to_string()),
+        },
+    );
+
+    assert_eq!(error.code.as_deref(), Some("FALLOW_EXTENSION"));
+    assert_eq!(error.exit_code, 2);
 }
 
 fn canonical_root(root: &Path) -> PathBuf {

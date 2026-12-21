@@ -130,8 +130,16 @@ fn run_health_report(
                 .transpose()?,
         };
         resolved.measure_changed_since_scope(prepared.files.iter().map(|file| file.path.as_path()));
+        let host_provider = options
+            .analysis
+            .runtime_coverage_provider
+            .map(programmatic::extensions::HostCoverageProvider);
+        let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
+            Some(provider) => provider,
+            None => &programmatic::extensions::ExtensionCoverageProvider,
+        };
         let seams = HealthSeams {
-            runtime_coverage_provider: Some(&programmatic::extensions::ExtensionCoverageProvider),
+            runtime_coverage_provider: Some(provider),
             note_graph_structure: &|_, _| {},
         };
         let (mut result, _) =

@@ -220,7 +220,7 @@ fn analyze_runtime_coverage(
     provider
         .analyze(&request)
         .map(Some)
-        .map_err(|err| HealthError::message(err.message, err.exit_code))
+        .map_err(|err| HealthError::with_optional_code(err.message, err.exit_code, err.code))
 }
 
 struct PreparedSharedHealthAnalysis {

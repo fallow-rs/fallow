@@ -58,13 +58,26 @@ mod test_support {
 /// The arguments of the process can narrow the advertised tools. An argument
 /// that the server does not know ends it with exit code 2.
 pub fn run_stdio_server() -> ExitCode {
-    run_stdio_server_with_args(std::env::args().skip(1).collect())
+    let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some((provider, provider_args)) = tools::bundled_provider_invocation(&args_os) {
+        return tools::run_bundled_provider(provider, provider_args);
+    }
+    run_stdio_server_with_args(
+        args_os
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+    )
 }
 
 /// [`run_stdio_server`] with `args` in place of the process arguments, for a
 /// host process whose own arguments are not server arguments. `args` does not
 /// hold the program name.
 pub fn run_stdio_server_with_args(args: Vec<String>) -> ExitCode {
+    let args_os: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    if let Some((provider, provider_args)) = tools::bundled_provider_invocation(&args_os) {
+        return tools::run_bundled_provider(provider, provider_args);
+    }
     // The server starts itself again with this flag to run one Code Mode
     // snippet in a process that it can kill.
     if args.iter().any(|arg| arg == tools::CODE_MODE_WORKER_FLAG) {

@@ -38,6 +38,19 @@ pub fn install_test_extensions(host: std::path::PathBuf, key: [u8; 32]) {
     let _ = TEST_INSTALLATION.set((host, key));
 }
 
+/// Whether an integration test installed a private signed extension directory.
+#[must_use]
+pub fn has_test_installation() -> bool {
+    #[cfg(feature = "testing")]
+    {
+        TEST_INSTALLATION.get().is_some()
+    }
+    #[cfg(not(feature = "testing"))]
+    {
+        false
+    }
+}
+
 /// Find a signed sibling that reserves the requested command.
 pub fn find(extension: &str, command: &str) -> Result<VerifiedExtension, ExtensionError> {
     #[cfg(feature = "testing")]
@@ -79,11 +92,7 @@ pub fn prepare_command(
     argv: &[OsString],
     host: &fallow_output::host::HostContext,
 ) -> Result<std::process::Command, ExtensionError> {
-    let environment = match extension.manifest().extension_name.as_str() {
-        "fallow-coverage" => coverage_environment(None),
-        "fallow-connect" => connect_environment(),
-        name => return Err(failure(format!("Unsupported interactive extension {name}"))),
-    };
+    let environment = interactive_environment(extension.manifest().extension_name.as_str())?;
     let mut command = extension
         .interactive_command_with_env(argv, &environment)
         .map_err(failure)?;
@@ -92,6 +101,46 @@ pub fn prepare_command(
         serde_json::to_string(host).map_err(failure)?,
     );
     Ok(command)
+}
+
+/// Prepare an isolated child command for a provider bundled in the current host
+/// binary, using the same filtered environment and `FALLOW_HOST_CONTEXT` contract
+/// as a signed sibling.
+pub fn prepare_bundled_command(
+    program: &Path,
+    prefix_args: &[OsString],
+    extension: &str,
+    argv: &[OsString],
+    host: &fallow_output::host::HostContext,
+) -> Result<std::process::Command, ExtensionError> {
+    let environment = interactive_environment(extension)?;
+    let mut command = environment.command(program, prefix_args, argv);
+    command.env(
+        "FALLOW_HOST_CONTEXT",
+        serde_json::to_string(host).map_err(failure)?,
+    );
+    Ok(command)
+}
+
+fn interactive_environment(extension: &str) -> Result<ExtensionEnv, ExtensionError> {
+    match extension {
+        "fallow-coverage" => Ok(coverage_environment(None)),
+        "fallow-connect" => Ok(connect_environment()),
+        name => Err(failure(format!("Unsupported interactive extension {name}"))),
+    }
+}
+
+/// Adapter that wraps a host-provided runtime coverage callback as a
+/// [`RuntimeCoverageProvider`].
+pub(crate) struct HostCoverageProvider(pub crate::programmatic::RuntimeCoverageAnalyze);
+
+impl RuntimeCoverageProvider for HostCoverageProvider {
+    fn analyze(
+        &self,
+        request: &RuntimeCoverageRequest,
+    ) -> Result<fallow_output::RuntimeCoverageReport, RuntimeCoverageFailure> {
+        (self.0)(request)
+    }
 }
 
 /// Run the signed runtime coverage provider.
@@ -106,6 +155,7 @@ impl RuntimeCoverageProvider for ExtensionCoverageProvider {
                 RuntimeCoverageFailure {
                     message: err.message,
                     exit_code: err.exit_code,
+                    code: err.code,
                 }
             })?;
         reply.result

@@ -78,6 +78,21 @@ pub struct RuntimeCoverageFailure {
     pub message: String,
     /// Process exit status.
     pub exit_code: u8,
+    /// Optional structured error code from the provider or extension transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+impl RuntimeCoverageFailure {
+    /// Create a diagnostic without a custom structured error code.
+    #[must_use]
+    pub fn new(message: impl Into<String>, exit_code: u8) -> Self {
+        Self {
+            message: message.into(),
+            exit_code,
+            code: None,
+        }
+    }
 }
 
 /// The outcome of local analysis.

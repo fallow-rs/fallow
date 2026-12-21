@@ -72,6 +72,7 @@ pub use code_mode::{
 pub use decision_surface::run_decision_surface;
 pub use duplication::run_find_duplication;
 pub use explain::run_explain;
+pub use fallback_policy::{bundled_provider_invocation, run_bundled_provider};
 pub use feedback::run_submit_feedback;
 #[cfg(test)]
 pub use fix::run_fix_apply;
@@ -1251,10 +1252,10 @@ fn over_limit_result(over: &OverLimit<'_>, max_output_bytes: usize) -> CallToolR
         captured,
         total,
     } = *over;
-    let public = call_telemetry::ROUTE
-        .try_with(|route| route.0)
-        .unwrap_or(tool);
-    let narrow = narrow::narrow_params(public);
+    let (public, kind) = call_telemetry::ROUTE
+        .try_with(|route| *route)
+        .unwrap_or((tool, ""));
+    let narrow = narrow::narrow_params(public, kind);
     let source = if context == "subprocess" {
         "fallow subprocess"
     } else {
@@ -1328,6 +1329,56 @@ mod output_limit_tests {
         assert_eq!(output_limit_within(Some(0), 4_000_000), 4_000_000);
         assert_eq!(output_limit_within(Some(1024), 4_000_000), 1024);
         assert_eq!(output_limit_within(Some(8_000_000), 4_000_000), 4_000_000);
+    }
+
+    #[tokio::test]
+    async fn combined_over_limit_suggests_only_valid_combined_narrow_params() {
+        let result = call_telemetry::ROUTE
+            .scope(("analyze", "combined"), async {
+                over_limit_result(
+                    &OverLimit {
+                        tool: "analyze",
+                        stream: "result",
+                        context: "typed",
+                        captured: "x",
+                        total: 2_000_000,
+                    },
+                    1024,
+                )
+            })
+            .await;
+        let body: serde_json::Value =
+            serde_json::from_str(&result.content[0].as_text().expect("text").text)
+                .expect("json body");
+        let narrow: Vec<&str> = body["narrow"]
+            .as_array()
+            .expect("narrow array")
+            .iter()
+            .map(|v| v.as_str().expect("param name"))
+            .collect();
+        assert!(narrow.contains(&"summary"), "{narrow:?}");
+        assert!(narrow.contains(&"only_analyses"), "{narrow:?}");
+        assert!(!narrow.contains(&"files"), "{narrow:?}");
+        assert!(!narrow.contains(&"top"), "{narrow:?}");
+
+        let group = crate::routes::group("analyze").expect("analyze group");
+        for param in narrow {
+            let mut args = serde_json::Map::new();
+            args.insert("kind".into(), serde_json::json!("combined"));
+            let sample = match param {
+                "summary" => serde_json::json!(true),
+                "only_analyses" => serde_json::json!(["dead-code"]),
+                "kind" => serde_json::json!("dead-code"),
+                "workspace" => serde_json::json!("web"),
+                "changed_since" => serde_json::json!("HEAD"),
+                other => panic!("unexpected narrow param for combined: {other}"),
+            };
+            args.insert(param.into(), sample);
+            assert!(
+                group.validate_detailed(&args).is_ok(),
+                "combined rejected suggested narrow param '{param}'"
+            );
+        }
     }
 }
 

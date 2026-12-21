@@ -323,6 +323,7 @@ pub(super) fn health_config_load_error() -> ProgrammaticError {
         crate::health::HealthError::Message {
             message: "failed to load health project config".to_owned(),
             exit_code: 2,
+            code: None,
         },
     )
 }
@@ -345,8 +346,16 @@ fn run_programmatic_health_on_engine(
         loaded.workspaces(),
         &health.config().ignore_workspaces,
     )?;
+    let host_provider = options
+        .analysis
+        .runtime_coverage_provider
+        .map(crate::programmatic::extensions::HostCoverageProvider);
+    let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
+        Some(provider) => provider,
+        None => &crate::programmatic::extensions::ExtensionCoverageProvider,
+    };
     let mut result = loaded
-        .run(&health_options, workspace_roots)
+        .run_with_scope_and_provider(&health_options, workspace_roots, provider)
         .map_err(|error| programmatic_health_error("health", error))?;
     if standalone {
         // The result holds no file list, so the project walk checks each glob.
@@ -427,13 +436,24 @@ pub(super) fn run_health_with_session_artifacts(
     crate::programmatic::validate_complexity_options(options)?;
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let workspace_roots = workspace_roots_for_session(resolved, session)?;
-    let result = crate::health::run_ungrouped_health_with_session_artifacts(
-        &health_options,
-        workspace_roots,
-        session,
-        changed_files.map(|files| files.iter().cloned().collect()),
-        pre_computed_analysis,
-        pre_computed_duplication,
+    let host_provider = options
+        .analysis
+        .runtime_coverage_provider
+        .map(crate::programmatic::extensions::HostCoverageProvider);
+    let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
+        Some(provider) => provider,
+        None => &crate::programmatic::extensions::ExtensionCoverageProvider,
+    };
+    let result = crate::health::run_ungrouped_health_with_session_artifacts_and_provider(
+        crate::health::SessionHealthInputs {
+            options: &health_options,
+            ws_roots: workspace_roots,
+            session,
+            changed_files: changed_files.map(|files| files.iter().cloned().collect()),
+            pre_computed_analysis,
+            pre_computed_duplication,
+            provider,
+        },
     )
     .map_err(|error| programmatic_health_error("health", error))?;
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
@@ -466,14 +486,22 @@ fn programmatic_health_error(
     command: &str,
     error: crate::health::HealthError,
 ) -> ProgrammaticError {
-    let (message, exit_code) = match error {
-        crate::health::HealthError::Message { message, exit_code } => (message, exit_code),
-        crate::health::HealthError::Printed(exit_code) => (format!("{command} failed"), exit_code),
+    let (message, exit_code, error_code) = match error {
+        crate::health::HealthError::Message {
+            message,
+            exit_code,
+            code,
+        } => (message, exit_code, code),
+        crate::health::HealthError::Printed(exit_code) => {
+            (format!("{command} failed"), exit_code, None)
+        }
     };
-    let code = format!(
-        "FALLOW_{}_FAILED",
-        command.replace('-', "_").to_ascii_uppercase()
-    );
+    let code = error_code.unwrap_or_else(|| {
+        format!(
+            "FALLOW_{}_FAILED",
+            command.replace('-', "_").to_ascii_uppercase()
+        )
+    });
     ProgrammaticError::new(message, exit_code)
         .with_code(code)
         .with_context(format!("fallow {command}"))
