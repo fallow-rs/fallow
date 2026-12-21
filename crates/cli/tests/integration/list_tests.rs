@@ -374,8 +374,9 @@ fn list_human_show_all_omits_boundaries_when_not_requested() {
     assert_eq!(output.code, 0);
 
     assert!(
-        !output.stderr.contains("Boundaries:"),
-        "show_all human output should omit boundaries without --boundaries. Got stderr: {}",
+        !output.stdout.contains("Boundaries:") && !output.stderr.contains("Boundaries:"),
+        "show_all human output should omit boundaries without --boundaries. Got stdout: {}, stderr: {}",
+        output.stdout,
         output.stderr
     );
     assert!(
@@ -396,19 +397,82 @@ fn list_human_output_boundaries_section() {
     assert_eq!(output.code, 0);
 
     assert!(
-        output.stderr.contains("Boundaries: 3 zones, 2 rules"),
-        "human output should summarize configured boundaries. Got stderr: {}",
+        output.stdout.contains("Boundaries: 3 zones, 2 rules"),
+        "human output should write configured boundaries summary to stdout. Got stdout: {}, stderr: {}",
+        output.stdout,
         output.stderr
     );
     assert!(
-        output.stderr.contains("Zones:"),
-        "human output should include a zones section. Got stderr: {}",
-        output.stderr
+        output.stdout.contains("Zones:"),
+        "human output should write the zones section to stdout. Got stdout: {}",
+        output.stdout
     );
     assert!(
-        output.stderr.contains("Rules:"),
-        "human output should include a rules section. Got stderr: {}",
+        output.stdout.contains("Rules:"),
+        "human output should write the rules section to stdout. Got stdout: {}",
+        output.stdout
+    );
+    assert!(
+        !output.stderr.contains("Boundaries:") && !output.stderr.contains("Zones:"),
+        "human boundaries report must not write to stderr. Got stderr: {}",
         output.stderr
+    );
+}
+
+#[test]
+fn project_list_commands_reject_unsupported_formats() {
+    for subcommand in ["project info", "project workspaces", "project boundaries"] {
+        for format in ["sarif", "compact"] {
+            let output = run_fallow(subcommand, "basic-project", &["--format", format]);
+            assert_eq!(
+                output.code, 2,
+                "{subcommand} --format {format} must exit 2, stdout={}, stderr={}",
+                output.stdout, output.stderr
+            );
+            assert!(
+                output.stderr.contains("--format human") && output.stderr.contains("--format json"),
+                "{subcommand} --format {format} error must list supported formats, stderr={}",
+                output.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn project_list_grouped_short_format_precedence_over_env() {
+    let root = crate::common::fixture_path("basic-project");
+    let root = root.to_str().expect("fixture path should be UTF-8");
+
+    let rejected_boundaries = crate::common::run_fallow_raw_with_env(
+        &["project", "boundaries", "--root", root, "-qfsarif"],
+        &[("FALLOW_FORMAT", "human")],
+    );
+    assert_eq!(
+        rejected_boundaries.code, 2,
+        "FALLOW_FORMAT=human project boundaries -qfsarif must exit 2, stdout={}, stderr={}",
+        rejected_boundaries.stdout, rejected_boundaries.stderr
+    );
+
+    let accepted_json = crate::common::run_fallow_raw_with_env(
+        &["project", "info", "--root", root, "-qfjson"],
+        &[("FALLOW_FORMAT", "sarif")],
+    );
+    assert_eq!(
+        accepted_json.code, 0,
+        "FALLOW_FORMAT=sarif project info -qfjson must exit 0, stderr={}",
+        accepted_json.stderr
+    );
+    let json = parse_json(&accepted_json);
+    assert_eq!(json["kind"].as_str(), Some("project-info"));
+
+    let rejected_env = crate::common::run_fallow_raw_with_env(
+        &["project", "info", "--root", root, "--quiet"],
+        &[("FALLOW_FORMAT", "sarif")],
+    );
+    assert_eq!(
+        rejected_env.code, 2,
+        "FALLOW_FORMAT=sarif project info must exit 2, stdout={}, stderr={}",
+        rejected_env.stdout, rejected_env.stderr
     );
 }
 

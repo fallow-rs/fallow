@@ -562,7 +562,43 @@
         "default": {
           "status": "supported"
         },
-        "commands": []
+        "commands": [
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "init"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project info"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project workspaces"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project boundaries"
+          }
+        ]
       }
     },
     {

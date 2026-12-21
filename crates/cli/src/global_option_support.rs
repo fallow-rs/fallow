@@ -193,6 +193,7 @@ const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a ba
 const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
 const OUTPUT_GATE_MESSAGE: &str =
     "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file";
+const FORMAT_MESSAGE: &str = "`fallow <command>` supports only <formats>.";
 const BASELINES_MESSAGE: &str = "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.";
 const SECURITY_MESSAGE: &str = "<option> is not valid with `fallow security`.";
 const SUBCOMMAND_MESSAGE: &str = "<option> is not valid with `fallow <command>`.";
@@ -522,7 +523,27 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         ],
     ),
     row("--allow-remote-extends", &[DOCTOR]),
-    row("--format", &[]),
+    row(
+        "--format",
+        &[&[
+            supported_with_formats("init", &[Format::Human], FORMAT_MESSAGE),
+            supported_with_formats(
+                "project info",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project workspaces",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project boundaries",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+        ]],
+    ),
     row("--pretty", &[]),
     GlobalOptionSupport {
         option: "--lean",

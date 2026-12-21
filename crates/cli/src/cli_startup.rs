@@ -7,7 +7,9 @@ use fallow_engine::validate;
 use fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 
-use crate::cli_format::{Format, FormatConfig, format_from_env, parse_format_arg, resolve_format};
+use crate::cli_format::{
+    Format, FormatConfig, format_from_env, parse_format_arg, resolve_format_with_matches,
+};
 use crate::exit_codes::{ErrorExitCode, INVALID_INPUT};
 use crate::run_facts::{TelemetryRun, record_run_epilogue};
 use crate::{
@@ -852,7 +854,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
         report::ci::pr_comment::set_workspace_marker_from_list(workspaces);
     }
 
-    let fmt = resolve_format(&cli);
+    let fmt = resolve_format_with_matches(&cli, &matches);
     let rejected_option = crate::global_option_support::rejected_option(
         &root,
         &matches,
@@ -1797,7 +1799,7 @@ mod tests {
             let rejected = crate::global_option_support::rejected_option(
                 &parsed.root,
                 &parsed.matches,
-                resolve_format(&parsed.cli).output,
+                resolve_format_with_matches(&parsed.cli, &parsed.matches).output,
                 None,
             );
             assert_eq!(rejected, None, "{old}");
