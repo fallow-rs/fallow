@@ -5,9 +5,14 @@ use fallow_graph::graph::ModuleGraph;
 use fallow_graph::resolve::{ResolveResult, ResolvedImport, ResolvedModule};
 use fallow_types::duplication::{CloneGroup, CloneInstance};
 use fallow_types::extract::ImportInfo;
-use fallow_types::output_dead_code::{BoundaryViolationFinding, CircularDependencyFinding};
+use fallow_types::output_dead_code::{
+    BoundaryViolationFinding, CircularDependencyFinding, UnusedDependencyFinding,
+    UnusedDevDependencyFinding, UnusedOptionalDependencyFinding,
+};
 use fallow_types::output_format::OutputFormat;
-use fallow_types::results::{BoundaryViolation, CircularDependency};
+use fallow_types::results::{
+    BoundaryViolation, CircularDependency, DependencyLocation, UnusedDependency,
+};
 
 use super::*;
 use crate::discover::{EntryPoint, EntryPointSource, FileId};
@@ -628,6 +633,123 @@ fn external_absolute_paths_are_redacted() {
     relativize_value_paths(&mut conflicts, root);
     assert_eq!(conflicts["conflicting_paths"][0], "app/a.ts");
     assert_eq!(conflicts["conflicting_paths"][1], "app/b.ts");
+}
+
+fn unused_dependency(
+    package_name: &str,
+    location: DependencyLocation,
+    path: PathBuf,
+) -> UnusedDependency {
+    UnusedDependency {
+        package_name: package_name.to_owned(),
+        location,
+        path,
+        line: 7,
+        used_in_workspaces: Vec::new(),
+        declared_and_imported_in: Vec::new(),
+    }
+}
+
+/// A manifest is not a graph node. Unused package records must still reach
+/// the Dependencies family with their manifest path and line, or a project
+/// whose only finding is an unused package shows no finding anywhere.
+#[test]
+fn unused_dependencies_reach_the_dependencies_family_without_graph_nodes() {
+    let mut fx = fixture();
+    let root = project_root();
+    fx.results.unused_dependencies =
+        vec![UnusedDependencyFinding::with_actions(unused_dependency(
+            "left-pad",
+            DependencyLocation::Dependencies,
+            root.join("package.json"),
+        ))];
+    fx.results.unused_dev_dependencies =
+        vec![UnusedDevDependencyFinding::with_actions(unused_dependency(
+            "unused-dev-tool",
+            DependencyLocation::DevDependencies,
+            root.join("lib/package.json"),
+        ))];
+    fx.results.unused_optional_dependencies = vec![UnusedOptionalDependencyFinding::with_actions(
+        unused_dependency(
+            "unused-optional",
+            DependencyLocation::OptionalDependencies,
+            root.join("package.json"),
+        ),
+    )];
+
+    let data = build_viz_data(&fx.input());
+    let value = serde_json::to_value(&data).expect("viz data serializes");
+
+    assert_eq!(value["summary"]["unused_deps"], 3);
+    assert_eq!(value["dependencies"]["availability"]["count"], 3);
+    let findings = value["dependencies"]["findings"]
+        .as_array()
+        .expect("findings array");
+    let projected: Vec<(&str, &str, &str, u64)> = findings
+        .iter()
+        .map(|finding| {
+            let package = finding["facts"]
+                .as_array()
+                .and_then(|facts| facts.iter().find(|fact| fact["label"] == "package_name"))
+                .and_then(|fact| fact["value"].as_str())
+                .expect("package name fact");
+            assert!(
+                finding.get("file").is_none(),
+                "a manifest has no file index"
+            );
+            (
+                finding["kind"].as_str().expect("kind"),
+                package,
+                finding["path"].as_str().expect("manifest path"),
+                finding["line"].as_u64().expect("manifest line"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        projected,
+        vec![
+            ("unused-dependency", "left-pad", "package.json", 7),
+            (
+                "unused-dev-dependency",
+                "unused-dev-tool",
+                "lib/package.json",
+                7
+            ),
+            (
+                "unused-optional-dependency",
+                "unused-optional",
+                "package.json",
+                7
+            ),
+        ]
+    );
+}
+
+/// A root finding lists the workspaces whose own manifest declares the
+/// package. Those entries are absolute paths and must reach the payload
+/// relative to the project root, like every other path.
+#[test]
+fn workspace_paths_of_unused_dependencies_stay_relative() {
+    let mut fx = fixture();
+    let root = project_root();
+    let mut dependency = unused_dependency(
+        "react",
+        DependencyLocation::Dependencies,
+        root.join("package.json"),
+    );
+    dependency.used_in_workspaces = vec![root.join("packages/app")];
+    dependency.declared_and_imported_in = vec![root.join("packages/web")];
+    fx.results.unused_dependencies = vec![UnusedDependencyFinding::with_actions(dependency)];
+
+    let data = build_viz_data(&fx.input());
+    let payload = serde_json::to_string(&data.dependencies).expect("dependencies serialize");
+
+    assert!(
+        !payload.contains(root.to_str().expect("utf-8 root")),
+        "absolute project path in payload: {payload}"
+    );
+    assert!(payload.contains("packages/web"));
+    assert!(payload.contains("packages/app"));
 }
 
 #[test]

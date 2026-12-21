@@ -1,12 +1,5 @@
 import type { AppState } from "./state";
-import type {
-  Lens,
-  SecondaryAnalysis,
-  VizCloneGroup,
-  RoadSelection,
-  VizFile,
-  VizHealthFile,
-} from "./types";
+import type { Lens, SecondaryAnalysis, VizCloneGroup, RoadSelection, VizFile } from "./types";
 import {
   analysisAvailability,
   basename,
@@ -27,53 +20,30 @@ import {
 import type {
   AnalysisAvailabilityView,
   AnalysisId,
-  FindingActionView,
   GenericFindingView,
   SecurityCandidateView,
   SecurityBlindSpotView,
 } from "./data";
 import { closeButton, copyButton, copyIconButton, el } from "./dom";
-import { confidenceLabel, healthReason, securityCategoryLabel, severityRank } from "./explain";
+import { healthCount, healthFileReason, healthFileSection, healthShown } from "./panel-health";
+import * as unusedParts from "./panel-unused";
+import {
+  SIGNAL_LABELS,
+  availabilityMessage,
+  commandHint,
+  findingActions,
+  genericFindingEl,
+  kvEl,
+  sectionEl,
+  sev,
+} from "./panel-parts";
+import type { KvPair } from "./panel-parts";
+import { confidenceLabel, securityCategoryLabel, severityRank } from "./explain";
 import { LENSES, type LensCount } from "./lenses";
 import { getGVS } from "./graph/shared";
 
 /** Called when the user clicks through to another file. */
 export type NavigateFn = (fileIndex: number) => void;
-
-const sectionEl = (title: string, hint?: string): HTMLElement => {
-  const section = el("section");
-  const heading = el("h3", undefined, title);
-  // Optional "why" hangs off the header on hover instead of an always-on line
-  // below the section, matching the status-label tooltips.
-  if (hint) heading.dataset.tip = hint;
-  section.appendChild(heading);
-  return section;
-};
-
-/**
- * One row of the facts list. The optional third slot is the term's
- * definition: it hangs off a hover tooltip instead of a glossary line,
- * so the panel shows numbers and explains itself only when asked.
- */
-type KvPair = [key: string, value: string | HTMLElement, hint?: string];
-
-const kvEl = (pairs: KvPair[]): HTMLElement => {
-  const dl = el("dl", "kv");
-  for (const [key, value, hint] of pairs) {
-    const dt = el("dt", undefined, key);
-    if (hint) {
-      dt.classList.add("hinted");
-      dt.dataset.tip = hint;
-    }
-    const dd = el("dd");
-    if (typeof value === "string") dd.textContent = value;
-    else dd.appendChild(value);
-    dl.append(dt, dd);
-  }
-  return dl;
-};
-
-const sev = (cls: string, text: string): HTMLElement => el("span", cls, text);
 
 /** Which ink fills a meter: warn/error track the severity ramp; neutral is a
  *  calm fill for magnitudes that are not defects (how depended-on a file is,
@@ -184,6 +154,7 @@ interface FileSignalModel {
   label: string;
   count: number;
   state: AnalysisAvailabilityView["state"];
+  hidden: boolean;
   active: boolean;
 }
 
@@ -191,19 +162,6 @@ export interface FilePanelModel {
   active: AnalysisId | "overview";
   signals: FileSignalModel[];
 }
-
-const SIGNAL_LABELS: Record<AnalysisId | "overview", string> = {
-  overview: "Overview",
-  unused: "Unused",
-  duplication: "Duplication",
-  architecture: "Architecture",
-  health: "Health",
-  security: "Security",
-  dependencies: "Dependencies",
-  frameworks: "Frameworks",
-  styling: "Styling",
-  flags: "Feature flags",
-};
 
 const SIGNAL_STATE_SUFFIX: Record<
   Exclude<AnalysisAvailabilityView["state"], "complete">,
@@ -247,6 +205,7 @@ const genericCountForFile = (state: AppState, id: AnalysisId, fileIdx: number): 
   }
   if (id === "duplication") return state.data.files[fileIdx].clone_groups?.length ?? 0;
   if (id === "architecture") return findingsForFile(state.data, "architecture", fileIdx).length;
+  if (id === "health") return healthCount(findingsForFile(state.data, "health", fileIdx));
   return findingsForFile(state.data, id, fileIdx).length;
 };
 
@@ -272,11 +231,14 @@ export const filePanelModel = (state: AppState, fileIdx: number): FilePanelModel
         id === "overview"
           ? ({ state: "complete", count: 1, unit: "file" } satisfies AnalysisAvailabilityView)
           : analysisAvailability(state.data, id);
+      const count = id === "overview" ? 1 : genericCountForFile(state, id, fileIdx);
       return {
         id,
         label: SIGNAL_LABELS[id],
-        count: id === "overview" ? 1 : genericCountForFile(state, id, fileIdx),
+        count,
         state: availability.state,
+        hidden:
+          count === 0 && availability.state === "complete" && !healthShown(state, id, fileIdx),
         active: id === active,
       };
     }),
@@ -290,7 +252,7 @@ const signalNavigator = (model: FilePanelModel): HTMLElement => {
   const nav = el("nav", "signal-nav");
   nav.setAttribute("aria-label", "File signals");
   for (const signal of model.signals) {
-    if (!signal.active && signal.count === 0 && signal.state === "complete") continue;
+    if (!signal.active && signal.hidden) continue;
     const button = el("button") as HTMLButtonElement;
     button.type = "button";
     button.className = signal.active ? "active" : "";
@@ -309,41 +271,6 @@ const signalNavigator = (model: FilePanelModel): HTMLElement => {
     nav.appendChild(button);
   }
   return nav;
-};
-
-const availabilityMessage = (
-  id: AnalysisId,
-  availability: AnalysisAvailabilityView,
-): HTMLElement => {
-  if (availability.state === "complete") {
-    return el("div", "sev-ok", `No ${availability.unit} for this file`);
-  }
-  const labels: Record<Exclude<AnalysisAvailabilityView["state"], "complete">, string> = {
-    disabled: "Disabled",
-    notApplicable: "Not applicable",
-    unavailable: "Unavailable",
-  };
-  const message = el("div", "availability-state");
-  message.appendChild(sev("sev-info", labels[availability.state]));
-  message.appendChild(
-    document.createTextNode(
-      availability.reason ? `: ${availability.reason}` : ` for ${SIGNAL_LABELS[id]}`,
-    ),
-  );
-  return message;
-};
-
-const findingActions = (actions: FindingActionView[]): HTMLElement | null => {
-  if (actions.length === 0) return null;
-  const wrap = el("div", "finding-actions");
-  for (const action of actions) {
-    if (action.command) wrap.appendChild(commandHint(action.label, action.command));
-    else if (action.description) {
-      wrap.appendChild(el("div", "muted", `${action.label}: ${action.description}`));
-    }
-  }
-  if (wrap.childNodes.length === 0) return null;
-  return wrap;
 };
 
 const securityCandidateEl = (
@@ -444,32 +371,6 @@ const securityCandidateEl = (
     localActions.appendChild(show);
   }
   article.appendChild(localActions);
-  return article;
-};
-
-const genericFindingEl = (finding: GenericFindingView): HTMLElement => {
-  const article = el("article", "analysis-finding");
-  const heading = el("h4", undefined, finding.title);
-  if (finding.severity) {
-    heading.appendChild(
-      sev(
-        ["critical", "high", "error"].includes(finding.severity.toLowerCase())
-          ? "sev-error"
-          : "sev-warn",
-        ` ${finding.severity}`,
-      ),
-    );
-  }
-  article.appendChild(heading);
-  if (finding.path) {
-    article.appendChild(
-      el("div", "muted", `${finding.path}${finding.line === null ? "" : `:${finding.line}`}`),
-    );
-  }
-  if (finding.detail) article.appendChild(el("p", "finding-evidence", finding.detail));
-  if (finding.metrics.length > 0) article.appendChild(kvEl(finding.metrics));
-  const actions = findingActions(finding.actions);
-  if (actions) article.appendChild(actions);
   return article;
 };
 
@@ -754,31 +655,6 @@ const factsSection = (state: AppState, file: VizFile, fileIdx: number): HTMLElem
   return facts;
 };
 
-/** Dead-code evidence: the unused file itself, or its unused exports. */
-const deadCodeSection = (file: VizFile): HTMLElement | null => {
-  if (file.status === "unused") {
-    // The "why" now rides the "Unused file" status label on hover; this section
-    // is just the verify command.
-    const dead = sectionEl("Dead code");
-    dead.appendChild(commandHint("Verify", `fallow dead-code --trace ${file.path}`));
-    return dead;
-  }
-  if (file.unused_exports && file.unused_exports.length > 0) {
-    const dead = sectionEl("Unused exports");
-    const tags = el("div", "tag-list");
-    for (const name of file.unused_exports.slice(0, 20)) {
-      tags.appendChild(el("span", "tag", name));
-    }
-    if (file.unused_exports.length > 20) {
-      tags.appendChild(el("span", "muted", `… ${file.unused_exports.length - 20} more`));
-    }
-    dead.appendChild(tags);
-    dead.appendChild(commandHint("Verify", `fallow trace ${file.path}#${file.unused_exports[0]}`));
-    return dead;
-  }
-  return null;
-};
-
 const genericAnalysisSection = (
   state: AppState,
   id: Exclude<AnalysisId, "unused" | "duplication" | "security">,
@@ -795,174 +671,6 @@ const genericAnalysisSection = (
     return section;
   }
   for (const finding of findings) section.appendChild(genericFindingEl(finding));
-  return section;
-};
-
-/** Plain next step for a Health action id, falling back to its own text. */
-export const healthActionText = (action: FindingActionView): string | null => {
-  const key = action.label.toLowerCase();
-  if (key.startsWith("refactor")) return "Make it easier to read";
-  if (key.startsWith("add tests")) return "Add tests";
-  if (key.startsWith("increase coverage")) return "Add tests for the branches without coverage";
-  if (key.startsWith("suppress")) return null;
-  return action.description ?? null;
-};
-
-/** A metric tile: value, unit, and a tone that says whether it is a problem. */
-const metricTile = (
-  label: string,
-  value: string,
-  tone: "error" | "warn" | "ok" | "",
-): HTMLElement => {
-  const tile = el("div", `metric-tile${tone ? ` tone-${tone}` : ""}`);
-  tile.appendChild(el("span", "mt-value", value));
-  tile.appendChild(el("span", "mt-label", label));
-  return tile;
-};
-
-/** Metric chips of a flagged function, keyed by the lower-cased fact label. */
-const FUNCTION_METRIC_CHIPS: ReadonlyArray<{
-  fact: string;
-  text: (value: string) => string;
-  hint: string;
-}> = [
-  {
-    fact: "cyclomatic",
-    text: (value) => `${value} branches`,
-    hint: "Cyclomatic complexity: the number of paths through the function.",
-  },
-  {
-    fact: "cognitive",
-    text: (value) => `difficulty ${value}`,
-    hint: "Cognitive complexity: how hard the function is to follow.",
-  },
-  {
-    fact: "line count",
-    text: (value) => `${value} lines`,
-    hint: "Lines of code in the function.",
-  },
-];
-
-/** Coverage chip per coverage tier; a fully covered function gets none. */
-const COVERAGE_CHIPS = new Map<string, { text: string; hint: string }>([
-  ["none", { text: "no tests", hint: "No test covers this function." }],
-  ["partial", { text: "some tests", hint: "Tests cover part of this function." }],
-]);
-
-/** The chip row of one flagged function, or null when no fact applies. */
-const functionChips = (facts: Map<string, string>): HTMLElement | null => {
-  const chips = el("div", "fn-chips");
-  const chip = (text: string, hint: string): void => {
-    const node = el("span", "fn-chip", text);
-    node.dataset.tip = hint;
-    chips.appendChild(node);
-  };
-  for (const spec of FUNCTION_METRIC_CHIPS) {
-    const value = facts.get(spec.fact);
-    if (value) chip(spec.text(value), spec.hint);
-  }
-  const coverage = COVERAGE_CHIPS.get(facts.get("coverage tier") ?? "");
-  if (coverage) chip(coverage.text, coverage.hint);
-  return chips.childNodes.length > 0 ? chips : null;
-};
-
-/** The collapsed suppress hint of a finding, or null without a command. */
-const suppressDetails = (finding: GenericFindingView): HTMLElement | null => {
-  const suppress = finding.actions.find((action) =>
-    action.label.toLowerCase().startsWith("suppress"),
-  );
-  if (!suppress?.command) return null;
-  const more = el("details", "finding-more") as HTMLDetailsElement;
-  more.appendChild(el("summary", undefined, "Suppress"));
-  more.appendChild(commandHint("comment", suppress.command));
-  return more;
-};
-
-/** Card level of a severity rank: 2 severe, 1 mild, 0 none. */
-const rankLevel = (rank: number): number => {
-  if (rank >= 3) return 2;
-  return rank >= 2 ? 1 : 0;
-};
-
-/** One function Health flagged: where it is, why, and what to do. */
-const healthFunctionEl = (finding: GenericFindingView): HTMLElement => {
-  const facts = new Map(finding.metrics.map(([label, value]) => [label.toLowerCase(), value]));
-  const rank = severityRank(finding.severity ?? "");
-  const card = el("article", `fn-card lvl-${rankLevel(rank)}`);
-  const head = el("div", "fn-head");
-  head.appendChild(el("span", "fn-title", facts.get("name") ?? finding.title));
-  if (finding.line !== null) head.appendChild(el("span", "finding-line", `line ${finding.line}`));
-  card.appendChild(head);
-  const chips = functionChips(facts);
-  if (chips) card.appendChild(chips);
-  const steps = finding.actions
-    .map(healthActionText)
-    .filter((text): text is string => text !== null);
-  if (steps.length > 0) {
-    card.appendChild(el("p", "fn-fix", [...new Set(steps)].join(", or ")));
-  }
-  const more = suppressDetails(finding);
-  if (more) card.appendChild(more);
-  return card;
-};
-
-/** Tone of a value where lower is worse. */
-const lowIsBadTone = (value: number, error: number, warn: number): "error" | "warn" | "ok" => {
-  if (value < error) return "error";
-  return value < warn ? "warn" : "ok";
-};
-
-/** Tone of a value where higher is worse. */
-const highIsBadTone = (value: number, error: number, warn: number): "error" | "warn" | "ok" => {
-  if (value >= error) return "error";
-  return value >= warn ? "warn" : "ok";
-};
-
-/** The three numbers that say how bad a file's health is. */
-const healthMetricTiles = (file: VizFile, fileHealth: VizHealthFile): HTMLElement => {
-  const mi = fileHealth.maintainability_index;
-  const risk = fileHealth.crap_max;
-  const tiles = el("div", "metric-tiles");
-  tiles.appendChild(metricTile("maintainability", mi.toFixed(0), lowIsBadTone(mi, 50, 70)));
-  tiles.appendChild(
-    metricTile("change risk", formatCount(Math.round(risk)), highIsBadTone(risk, 30, 10)),
-  );
-  tiles.appendChild(metricTile("imported by", formatCount(file.importer_count), ""));
-  return tiles;
-};
-
-/** The "Functions to fix" list of a file, appended to `section`. */
-const appendHealthFunctions = (section: HTMLElement, functions: GenericFindingView[]): void => {
-  if (functions.length === 0) return;
-  section.appendChild(el("h4", "sub-head", `Functions to fix (${formatCount(functions.length)})`));
-  for (const finding of functions) section.appendChild(healthFunctionEl(finding));
-};
-
-/**
- * The Health tab for one file: why the file is listed, three numbers that
- * say how bad it is, then each function to fix with its next step. Raw
- * analyzer fields stay out; the function table below keeps the detail.
- */
-const healthFileSection = (state: AppState, file: VizFile, fileIdx: number): HTMLElement => {
-  const availability = analysisAvailability(state.data, "health");
-  const section = sectionEl("Health");
-  if (availability.state !== "complete") {
-    section.appendChild(availabilityMessage("health", availability));
-    return section;
-  }
-  const fileHealth = state.data.health.files.find((entry) => entry.file === fileIdx);
-  const findings = findingsForFile(state.data, "health", fileIdx);
-  const functions = findings.filter((finding) =>
-    finding.metrics.some(([label]) => label.toLowerCase() === "name"),
-  );
-  const other = findings.filter(
-    (finding) => !functions.includes(finding) && finding.kind !== "file-health",
-  );
-  const fallback = findings.length > 0 ? "Health threshold exceeded" : "No Health findings";
-  section.appendChild(el("p", "health-reason", healthReason(fileHealth, fallback)));
-  if (fileHealth) section.appendChild(healthMetricTiles(file, fileHealth));
-  appendHealthFunctions(section, functions);
-  for (const finding of other) section.appendChild(genericFindingEl(finding));
   return section;
 };
 
@@ -1237,7 +945,7 @@ const analysisContent = (
     ];
   }
   if (id === "unused") {
-    const finding = deadCodeSection(file);
+    const finding = unusedParts.deadCodeSection(file);
     if (finding) return [finding];
     const section = sectionEl("Unused");
     section.appendChild(availabilityMessage(id, analysisAvailability(state.data, id)));
@@ -1309,7 +1017,7 @@ const supportingAnalyses = (
   navigate: NavigateFn,
 ): HTMLElement[] => {
   return model.signals.flatMap((signal): HTMLElement[] => {
-    if (signal.active || (signal.count === 0 && signal.state === "complete")) return [];
+    if (signal.active || signal.hidden) return [];
     const details = el("details", "supporting-signals") as HTMLDetailsElement;
     details.id = sectionId(signal.id, true);
     const summary = el("summary");
@@ -1537,19 +1245,6 @@ const clonePreviewEl = (group: VizCloneGroup): HTMLElement => {
   return pre;
 };
 
-/** A neat, copyable command row: a label, the command (ellipsized to fit),
- *  and a copy button. Replaces the bare "verify: <code>" action hints. */
-const commandHint = (label: string, command: string): HTMLElement => {
-  const row = el("div", "cmd-hint");
-  row.appendChild(el("span", "cmd-label", label));
-  const code = document.createElement("code");
-  code.textContent = command;
-  code.title = command;
-  row.appendChild(code);
-  row.appendChild(copyButton("cmd-copy", "Copy", () => command));
-  return row;
-};
-
 interface RankRow {
   label: string;
   dir?: string;
@@ -1625,6 +1320,7 @@ const genericRankRows = (
       finding,
       why: finding.detail ?? finding.title,
       level: finding.severity ? (severityRank(finding.severity) >= 3 ? 2 : 1) : 1,
+      ...unusedParts.unusedPackageRowFields(finding, path),
     };
   });
 
@@ -1711,7 +1407,7 @@ const rankRowsForLens = (state: AppState, lens: Lens): RankLensView => {
       return {
         title: "Unused files and exports",
         rows,
-        empty: "Nothing is unreachable",
+        empty: unusedParts.unusedEmptyCopy(state),
         labelHead: "File",
         columns: [
           {
@@ -1796,7 +1492,7 @@ const rankRowsForLens = (state: AppState, lens: Lens): RankLensView => {
               },
             ],
             fileIndex: index,
-            why: healthReason(fileHealth, findings[0]?.title ?? "Health threshold exceeded"),
+            why: healthFileReason(fileHealth, findings),
             level,
           };
         });
@@ -2262,6 +1958,7 @@ const triageFigure = (
     return figure;
   }
   if (rows.length === 0) {
+    if (unusedParts.appendUnusedPackageFigure(state, lens.id, figure)) return figure;
     figure.appendChild(el("span", "tc-ok", "No findings"));
     return figure;
   }
@@ -2286,7 +1983,8 @@ const triageCard = (state: AppState, lens: LensDef): HTMLElement => {
   const analyzed = analysisAvailability(state.data, lens.id as AnalysisId).state === "complete";
   const rows = analyzed ? rankRowsForLens(state, lens.id).rows : [];
   const counts = levelCounts(rows);
-  const card = el("button", `triage-card${rows.length === 0 ? " is-clean" : ""}`);
+  const clean = rows.length + unusedParts.unusedPackageCount(state, lens.id) === 0;
+  const card = el("button", `triage-card${clean ? " is-clean" : ""}`);
   (card as HTMLButtonElement).type = "button";
   const top = el("span", "tc-top");
   top.appendChild(el("span", "tc-name", lens.name));
@@ -2413,7 +2111,7 @@ const renderLensPanel = (
       section.querySelector(":scope > h3")?.remove();
     }
     section.appendChild(el("div", "sev-ok", empty));
-    panel.appendChild(section);
+    unusedParts.appendLensSection(state, panel, section, analysisId);
     if (analysisId === "architecture") {
       const loops = folderLoopsSection(state);
       if (loops) panel.appendChild(loops);
@@ -2437,7 +2135,7 @@ const renderLensPanel = (
     if (state.activeAnalysis === null) section.querySelector(":scope > h3")?.remove();
     section.appendChild(renderFindingList(rows, columns, pick));
   }
-  panel.appendChild(section);
+  unusedParts.appendLensSection(state, panel, section, analysisId);
   if (analysisId === "health") {
     const summary = healthSummarySection(state);
     if (summary) panel.appendChild(summary);
