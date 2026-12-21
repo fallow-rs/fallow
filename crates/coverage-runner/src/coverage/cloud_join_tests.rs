@@ -1199,3 +1199,113 @@ fn cloud_join_untracked_variant_does_not_inflate_deployments_observed() {
     assert_eq!(report.findings.len(), 1);
     assert_eq!(report.findings[0].evidence.deployments_observed, 1);
 }
+
+#[test]
+fn cloud_join_drops_positional_row_when_local_function_has_exact_match() {
+    let static_index = static_index_with(vec![static_info("src/a.ts", "clipboardWriter", 10, 20)]);
+
+    let mut exact = cloud_function("src/a.ts", "clipboardWriter", Some(10), Some(10), Some(20));
+    exact.tracking_state = CloudTrackingState::NeverCalled;
+    exact.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    exact.hit_count = Some(0);
+    exact.deployments_observed = 3;
+
+    let mut shifted_positional =
+        cloud_function("src/a.ts", "(anonymous)", Some(10), Some(10), Some(20));
+    shifted_positional.tracking_state = CloudTrackingState::Called;
+    shifted_positional.hit_count = Some(9_999);
+    shifted_positional.deployments_observed = 12;
+
+    for functions in [
+        vec![exact.clone(), shifted_positional.clone()],
+        vec![shifted_positional, exact],
+    ] {
+        let mut snapshot = cloud_context(2, 0);
+        snapshot.functions = functions;
+
+        let output = merge_cloud_snapshot(&snapshot, &static_index, 100);
+        assert!(
+            output.report.hot_paths.is_empty(),
+            "positional row must not turn an exact never_called match into a called hot path"
+        );
+        assert_eq!(output.report.findings.len(), 1);
+        assert_eq!(output.report.findings[0].function, "clipboardWriter");
+        assert_eq!(output.report.findings[0].invocations, Some(0));
+        assert_eq!(output.report.findings[0].evidence.deployments_observed, 3);
+        let entries = super::collect_cloud_merge_entries(&snapshot, &static_index, 100);
+        assert_eq!(entries.unmatched_cloud_functions.len(), 1);
+        assert_eq!(entries.unmatched_cloud_functions[0].name, "(anonymous)");
+    }
+}
+
+#[test]
+fn positional_match_rejects_distinct_explicit_function_names() {
+    let static_index = static_index_with(vec![
+        static_info("src/clipboard.ts", "clipboardWriter", 10, 20),
+        static_info("src/date.ts", "isOptionalDate", 15, 25),
+    ]);
+    let shifted_copy = cloud_function(
+        "src/clipboard.ts",
+        "copyTextFrom",
+        Some(10),
+        Some(10),
+        Some(20),
+    );
+    let shifted_filter = cloud_function("src/date.ts", "filter", Some(15), Some(15), Some(25));
+
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&shifted_copy, &static_index).is_none(),
+        "shifted named row copyTextFrom must not match clipboardWriter by line"
+    );
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&shifted_filter, &static_index).is_none(),
+        "shifted named row filter must not match isOptionalDate by line"
+    );
+}
+
+#[test]
+fn positional_match_allows_anonymous_callback_and_equivalent_names() {
+    let mut callback_info = static_info("src/list.ts", "map", 20, 24);
+    callback_info.is_callback = true;
+    let static_index = static_index_with(vec![
+        static_info("src/ui.ts", "renderCard", 10, 18),
+        callback_info,
+        static_info("src/store.ts", "closed", 30, 34),
+        static_info("src/store.ts", "save", 40, 48),
+        static_info("src/util.ts", "formatValue", 50, 56),
+    ]);
+
+    let anon_cloud = cloud_function("src/ui.ts", "(anonymous)", Some(10), Some(10), Some(18));
+    assert!(crate::coverage::analyze::match_cloud_function(&anon_cloud, &static_index).is_some());
+
+    let default_cloud = cloud_function("src/ui.ts", "default", Some(10), Some(10), Some(18));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&default_cloud, &static_index).is_some()
+    );
+
+    let callback_cloud = cloud_function("src/list.ts", "filter", Some(20), Some(20), Some(24));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&callback_cloud, &static_index).is_some()
+    );
+
+    let getter_cloud = cloud_function("src/store.ts", "get closed", Some(30), Some(30), Some(34));
+    assert!(crate::coverage::analyze::match_cloud_function(&getter_cloud, &static_index).is_some());
+
+    let class_method_cloud =
+        cloud_function("src/store.ts", "Store.save", Some(40), Some(40), Some(48));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&class_method_cloud, &static_index)
+            .is_some()
+    );
+
+    let exports_cloud = cloud_function(
+        "src/util.ts",
+        "exports.formatValue",
+        Some(50),
+        Some(50),
+        Some(56),
+    );
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&exports_cloud, &static_index).is_some()
+    );
+}
