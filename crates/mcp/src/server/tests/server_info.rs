@@ -76,10 +76,39 @@ fn discovery_matches_the_manifest_and_the_routing_table() {
         .collect();
     closed_world.sort_unstable();
     assert_eq!(closed_world, ["explain"]);
-    for (name, fields) in crate::tools::all_narrow_params() {
-        let schema = crate::routes::group(name).unwrap().schema();
+    for (name, kind, fields) in crate::tools::all_narrow_params() {
+        let group = crate::routes::group(name).unwrap();
+        let schema = group.schema();
         for field in *fields {
-            assert!(schema["properties"].get(*field).is_some(), "{name}.{field}");
+            assert!(
+                schema["properties"].get(*field).is_some(),
+                "{name}({kind}).{field}"
+            );
+            if !kind.is_empty() {
+                let mut args = serde_json::Map::new();
+                args.insert(group.key.into(), serde_json::json!(kind));
+                let sample = match *field {
+                    "summary" => serde_json::json!(true),
+                    "only_analyses" => serde_json::json!(["dead-code"]),
+                    "only_rules" => {
+                        if *kind == "architecture" {
+                            serde_json::json!(["cycles"])
+                        } else {
+                            serde_json::json!(["unused-export"])
+                        }
+                    }
+                    "files" => serde_json::json!(["src/index.ts"]),
+                    "top" | "limit" | "min_lines" => serde_json::json!(5),
+                    "kind" => serde_json::json!(kind),
+                    "change" => serde_json::json!("stopped"),
+                    _ => serde_json::json!("sample"),
+                };
+                args.insert((*field).into(), sample);
+                assert!(
+                    group.validate(&args).is_ok(),
+                    "{name}({kind}) rejected its own narrow param '{field}'"
+                );
+            }
         }
     }
     assert!(!code_mode_subprocess_aliases().is_empty());

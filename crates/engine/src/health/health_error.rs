@@ -13,6 +13,8 @@ pub enum HealthError {
         message: String,
         /// Exit code this failure terminates with.
         exit_code: u8,
+        /// Optional structured error code from a runtime coverage provider.
+        code: Option<String>,
     },
     /// Already emitted by a lower layer; carry only the exit code.
     Printed(u8),
@@ -22,9 +24,20 @@ impl HealthError {
     /// Build a [`HealthError::Message`] from a message and exit code.
     #[must_use]
     pub(crate) fn message(message: impl Into<String>, exit_code: u8) -> Self {
+        Self::with_optional_code(message, exit_code, None)
+    }
+
+    /// Build a [`HealthError::Message`] that retains an optional provider error code.
+    #[must_use]
+    pub(crate) fn with_optional_code(
+        message: impl Into<String>,
+        exit_code: u8,
+        code: Option<String>,
+    ) -> Self {
         Self::Message {
             message: message.into(),
             exit_code,
+            code,
         }
     }
 
@@ -47,9 +60,14 @@ mod tests {
         let err = HealthError::message("boom", 2);
         assert_eq!(err.exit_code(), 2);
         match err {
-            HealthError::Message { message, exit_code } => {
+            HealthError::Message {
+                message,
+                exit_code,
+                code,
+            } => {
                 assert_eq!(message, "boom");
                 assert_eq!(exit_code, 2);
+                assert!(code.is_none());
             }
             HealthError::Printed(_) => panic!("expected Message variant"),
         }

@@ -78,6 +78,36 @@ pub struct RuntimeCoverageFailure {
     pub message: String,
     /// Process exit status.
     pub exit_code: u8,
+    /// Optional structured error code from the provider or extension transport.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+impl RuntimeCoverageFailure {
+    /// Create a diagnostic with a structured provider error code derived from `exit_code`.
+    #[must_use]
+    pub fn from_exit_code(message: impl Into<String>, exit_code: u8) -> Self {
+        let code = match exit_code {
+            crate::exit_code::RESOURCE_UNAVAILABLE_EXIT_CODE => {
+                Some("FALLOW_RUNTIME_COVERAGE_LICENSE")
+            }
+            crate::exit_code::RUNTIME_COVERAGE_SIDECAR_EXIT_CODE => {
+                Some("FALLOW_RUNTIME_COVERAGE_SIDECAR")
+            }
+            crate::exit_code::RUNTIME_COVERAGE_INPUT_EXIT_CODE => {
+                Some("FALLOW_RUNTIME_COVERAGE_INPUT")
+            }
+            crate::exit_code::RUNTIME_COVERAGE_INTERNAL_EXIT_CODE => {
+                Some("FALLOW_RUNTIME_COVERAGE_INTERNAL")
+            }
+            _ => None,
+        };
+        Self {
+            message: message.into(),
+            exit_code,
+            code: code.map(str::to_owned),
+        }
+    }
 }
 
 /// The outcome of local analysis.

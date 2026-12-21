@@ -1483,6 +1483,8 @@ version = "3.59.1"
 dependencies = [
  "ed25519-dalek",
  "fallow-config",
+ "fallow-connect",
+ "fallow-coverage-runner",
  "fallow-engine",
  "fallow-mutation-runner",
  "fallow-output",

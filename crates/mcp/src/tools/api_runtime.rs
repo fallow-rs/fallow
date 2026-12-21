@@ -256,6 +256,7 @@ pub(super) fn shared_analysis_options(
             ..Default::default()
         },
         semantic_refinement: Some(fallow_type_aware::refine_programmatic_dead_code),
+        runtime_coverage_provider: super::fallback_policy::bundled_runtime_coverage_provider(),
         root: non_empty_path(shared.root),
         config_path: non_empty_path(shared.config),
         allow_remote_extends: shared.allow_remote_extends == Some(true),
@@ -500,17 +501,34 @@ mod tests {
         );
     }
 
-    #[test]
-    fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
+    #[tokio::test]
+    async fn typed_refusal_names_the_parameters_that_narrow_the_tool() {
         let value = serde_json::json!({ "clone_groups": ["x".repeat(64)] });
 
-        let result = json_success_with_limit("analyze", &value, 32);
+        let default_result = json_success_with_limit("analyze", &value, 32);
+        let default_body: serde_json::Value =
+            serde_json::from_str(result_text(&default_result)).expect("over-limit body is JSON");
+        assert_eq!(default_body["context"], "typed");
+        let default_narrow = default_body["narrow"].as_array().expect("narrow array");
+        assert!(
+            default_narrow.iter().any(|param| param == "summary")
+                && default_narrow.iter().any(|param| param == "only_analyses")
+                && !default_narrow.iter().any(|param| param == "top"),
+            "{default_narrow:?}"
+        );
 
-        let body: serde_json::Value =
-            serde_json::from_str(result_text(&result)).expect("over-limit body is JSON");
-        assert_eq!(body["context"], "typed");
-        let narrow = body["narrow"].as_array().expect("narrow array");
-        assert!(narrow.iter().any(|param| param == "top"), "{narrow:?}");
+        let dup_result = super::super::call_telemetry::ROUTE
+            .scope(("analyze", "duplication"), async {
+                json_success_with_limit("analyze", &value, 32)
+            })
+            .await;
+        let dup_body: serde_json::Value =
+            serde_json::from_str(result_text(&dup_result)).expect("over-limit body is JSON");
+        let dup_narrow = dup_body["narrow"].as_array().expect("narrow array");
+        assert!(
+            dup_narrow.iter().any(|param| param == "top"),
+            "{dup_narrow:?}"
+        );
     }
 
     #[test]

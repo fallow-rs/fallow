@@ -109,6 +109,15 @@ pub type SemanticRefinement =
         &mut fallow_types::results::AnalysisResults,
     ) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ProgrammaticError>;
 
+/// Optional host callback for local runtime coverage analysis.
+pub type RuntimeCoverageAnalyze = fn(
+    &fallow_output::runtime_coverage_wire::RuntimeCoverageRequest,
+    Option<&std::sync::atomic::AtomicBool>,
+) -> Result<
+    fallow_output::RuntimeCoverageReport,
+    fallow_output::runtime_coverage_wire::RuntimeCoverageFailure,
+>;
+
 pub use crate::project_analysis::{
     ProjectAnalysisArtifactOptions, ProjectAnalysisOutput, SourceHashes,
 };
@@ -224,6 +233,10 @@ pub struct AnalysisOptions {
     /// Host implementation for explicitly requested semantic analysis.
     #[serde(skip)]
     pub semantic_refinement: Option<SemanticRefinement>,
+    /// Host implementation for local runtime coverage analysis. When `None`,
+    /// the engine uses the signed `fallow-coverage` sibling extension.
+    #[serde(skip)]
+    pub runtime_coverage_provider: Option<RuntimeCoverageAnalyze>,
     /// Caller-owned cooperative cancellation for this analysis.
     ///
     /// Setting the flag asks the analysis to stop at its next stage boundary

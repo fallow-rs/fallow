@@ -120,6 +120,69 @@ check_similar_code_status() {
   echo "fallow-similar-code status: $(wc -c <"$report" | tr -d ' ') bytes of JSON, model_ready false"
 }
 
+# Verify that MCP feedback preview and coverage routes reach their bundled
+# providers, including when the executable runs inside a node_modules path.
+check_mcp_providers() {
+  label=$1
+  slug=$2
+  shift 2
+  project="$work/mcp-project-$slug"
+  cp -R "$fixture_dir" "$project"
+  capture="$work/mcp-capture-$slug.json"
+  printf '{"result":[]}\n' >"$capture"
+  responses="$work/mcp-$slug.jsonl"
+  stderr_log="$work/mcp-$slug.stderr"
+  printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"musl-smoke","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"feedback","arguments":{"message":"Musl smoke preview"}}}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"feedback","arguments":{"message":"Musl smoke confirm","submit":true}}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"coverage\",\"arguments\":{\"kind\":\"cloud-context\",\"root\":\"$project\",\"repo\":\"owner/repo\"}}}" \
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"coverage\",\"arguments\":{\"kind\":\"summary\",\"root\":\"$project\",\"coverage\":\"$capture\"}}}" \
+    | FALLOW_MCP_ALLOW_ANY_ROOT=1 FALLOW_TELEMETRY_DISABLED=1 FALLOW_CREDENTIAL_STORE=none \
+      FALLOW_API_KEY='' FALLOW_COV_BIN='' FALLOW_COV_BINARY_PATH='' NO_COLOR=1 \
+      "$@" >"$responses" 2>"$stderr_log" || {
+        cat "$stderr_log" "$responses" >&2
+        fail "$label MCP smoke exited with an error"
+      }
+  resp2=$(grep '"id":2' "$responses" || true)
+  [ -n "$resp2" ] || fail "$label missing feedback preview response"
+  printf '%s\n' "$resp2" | grep -q 'status.*preview' || {
+    cat "$responses" >&2
+    fail "$label feedback preview did not return status=preview"
+  }
+  resp3=$(grep '"id":3' "$responses" || true)
+  [ -n "$resp3" ] || fail "$label missing feedback confirmation response"
+  printf '%s\n' "$resp3" | grep -q 'call feedback without submit' || {
+    cat "$responses" >&2
+    fail "$label feedback confirmation error did not name feedback"
+  }
+  resp4=$(grep '"id":4' "$responses" || true)
+  [ -n "$resp4" ] || fail "$label missing coverage cloud-context response"
+  printf '%s\n' "$resp4" | grep -q 'cloud_api_key_missing' || {
+    cat "$responses" >&2
+    fail "$label coverage cloud-context did not reach bundled provider"
+  }
+  resp5=$(grep '"id":5' "$responses" || true)
+  [ -n "$resp5" ] || fail "$label missing coverage summary response"
+  printf '%s\n' "$resp5" | grep -q '"result":{' || {
+    cat "$responses" >&2
+    fail "$label coverage summary returned a JSON-RPC error"
+  }
+  if printf '%s\n' "$resp5" | grep -q '"isError":true'; then
+    if ! printf '%s\n' "$resp5" | grep -q 'FALLOW_RUNTIME_COVERAGE_SIDECAR' \
+      || ! printf '%s\n' "$resp5" | grep -q 'fallow-cov' \
+      || ! printf '%s\n' "$resp5" | grep -Eq '\\"exit_code\\":[[:space:]]*4([^0-9]|$)'; then
+      cat "$responses" >&2
+      fail "$label coverage summary returned unexpected error"
+    fi
+  elif ! printf '%s\n' "$resp5" | grep -Eq '\\"runtime_coverage\\":[[:space:]]*\{'; then
+    cat "$responses" >&2
+    fail "$label coverage summary returned neither report nor missing sidecar error"
+  fi
+  echo "$label MCP providers: feedback preview and coverage checks passed"
+}
+
 echo "musl-smoke: $platform on $(uname -m), $(head -n1 /etc/alpine-release 2>/dev/null | sed 's/^/Alpine /')"
 [ -d "$out_dir" ] || fail "missing output directory $out_dir"
 
@@ -131,6 +194,7 @@ stage fallow-similar-code
 check_version "fallow" "fallow" "$work/bin/fallow"
 check_analysis "fallow" "dead-code" "$work/bin/fallow"
 check_version "fallow-mcp" "fallow-mcp" "$work/bin/fallow-mcp"
+check_mcp_providers "fallow-mcp" "standalone" "$work/bin/fallow-mcp"
 check_version "fallow-lsp" "fallow-lsp" "$work/bin/fallow-lsp"
 check_version "fallow-similar-code" "fallow-similar-code" "$work/bin/fallow-similar-code"
 check_similar_code_status
@@ -144,6 +208,11 @@ else
   check_version "fallow-multicall" "fallow" "$work/bin/fallow-multicall"
   check_analysis "fallow-multicall" "dead-code-multicall" "$work/bin/fallow-multicall"
   check_version "fallow-multicall mcp-server" "fallow-mcp" "$work/bin/fallow-multicall" mcp-server
+  npm_bin_dir="$work/node_modules/@fallow-cli/$platform"
+  mkdir -p "$npm_bin_dir"
+  cp "$work/bin/fallow-multicall" "$npm_bin_dir/fallow"
+  chmod +x "$npm_bin_dir/fallow"
+  check_mcp_providers "fallow-multicall (node_modules) mcp-server" "npm-multicall" "$npm_bin_dir/fallow" mcp-server
   check_version "fallow-multicall lsp-server" "fallow-lsp" "$work/bin/fallow-multicall" lsp-server
 fi
 

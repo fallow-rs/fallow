@@ -609,7 +609,21 @@ fn run_combined_api_value(
     cancellation: Option<Arc<AtomicBool>>,
 ) -> Result<Option<serde_json::Value>, String> {
     let options = combined_options_from_params(params, cancellation, EnvSnapshot::capture())?;
-    typed_api_value(run_combined(&options).and_then(serialize_combined_programmatic_json))
+    typed_api_value(combined_typed_value(options))
+}
+
+fn combined_typed_value(
+    mut options: CombinedOptions,
+) -> Result<serde_json::Value, fallow_output::ProgrammaticError> {
+    let explicit = CoverageInputs {
+        coverage: options.health_options.coverage.take(),
+        coverage_root: options.health_options.coverage_root.take(),
+    };
+    let resolved =
+        resolve_typed_coverage_inputs(&options.analysis, explicit, None, "combined.coverage_root")?;
+    options.health_options.coverage = resolved.coverage;
+    options.health_options.coverage_root = resolved.coverage_root;
+    run_combined(&options).and_then(serialize_combined_programmatic_json)
 }
 
 fn combined_options_from_params(
@@ -637,16 +651,6 @@ fn combined_options_from_params(
         no_baseline: params.no_baseline.unwrap_or(false),
         ..call.analysis
     };
-    let coverage = resolve_typed_coverage_inputs(
-        &analysis,
-        CoverageInputs {
-            coverage: non_empty_path(params.coverage.as_deref()),
-            coverage_root: non_empty_path(params.coverage_root.as_deref()),
-        },
-        None,
-        "combined.coverage_root",
-    )
-    .map_err(|error| programmatic_error_body(&error))?;
     params.findings.apply(&mut analysis.gates);
     (analysis.gates.only_analyses, analysis.gates.skip_analyses) =
         fallow_types::mcp_manifest::analysis_selection(
@@ -680,8 +684,8 @@ fn combined_options_from_params(
             max_cognitive: params.max_cognitive,
             max_crap: params.max_crap,
             max_file_lines: params.max_file_lines,
-            coverage: coverage.coverage,
-            coverage_root: coverage.coverage_root,
+            coverage: non_empty_path(params.coverage.as_deref()),
+            coverage_root: non_empty_path(params.coverage_root.as_deref()),
             flags: fallow_types::flag_set!(ComplexityFlags {
                 COMPLEXITY: params.complexity.unwrap_or(true),
                 FILE_SCORES: params.file_scores.unwrap_or(true),
@@ -734,10 +738,7 @@ pub async fn run_combined_tool(
         Ok(options) => options,
         Err(error) => return Ok(crate::server::invalid_for_tool("analyze", error, "analyze")),
     };
-    let result = run_api_blocking("analyze", token, move || {
-        run_combined(&options).and_then(serialize_combined_programmatic_json)
-    })
-    .await?;
+    let result = run_api_blocking("analyze", token, move || combined_typed_value(options)).await?;
     Ok(typed_tool_result("analyze", result))
 }
 
@@ -1065,6 +1066,72 @@ mod tests {
                 tool.name()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn combined_tool_returns_typed_engine_errors_and_keeps_argument_errors_separate() {
+        let missing_dir = tempfile::tempdir().expect("temp dir");
+        let missing_root = missing_dir.path().join("does-not-exist");
+        let missing_args = serde_json::json!({
+            "root": missing_root.display().to_string(),
+        })
+        .as_object()
+        .cloned()
+        .expect("object");
+        let missing_res = run_combined_tool(missing_args).await.expect("mcp result");
+        assert_eq!(missing_res.is_error, Some(true));
+        let missing_body: serde_json::Value =
+            serde_json::from_str(&missing_res.content[0].as_text().expect("text").text)
+                .expect("json body");
+        assert_eq!(
+            missing_body["code"], "FALLOW_INVALID_ROOT",
+            "{missing_body}"
+        );
+        let missing_msg = missing_body["message"].as_str().expect("message");
+        assert!(
+            !missing_msg.trim_start().starts_with('{'),
+            "message must be plain text, not nested JSON: {missing_msg}"
+        );
+
+        let bad_config = tempfile::tempdir().expect("bad config dir");
+        std::fs::write(bad_config.path().join(".fallowrc.json"), "{ invalid json")
+            .expect("write malformed config");
+        let config_args = serde_json::json!({
+            "root": bad_config.path().display().to_string(),
+        })
+        .as_object()
+        .cloned()
+        .expect("object");
+        let config_res = run_combined_tool(config_args).await.expect("mcp result");
+        assert_eq!(config_res.is_error, Some(true));
+        let config_body: serde_json::Value =
+            serde_json::from_str(&config_res.content[0].as_text().expect("text").text)
+                .expect("json body");
+        assert_eq!(
+            config_body["code"], "FALLOW_CONFIG_LOAD_FAILED",
+            "{config_body}"
+        );
+        let config_msg = config_body["message"].as_str().expect("message");
+        assert!(
+            !config_msg.trim_start().starts_with('{'),
+            "message must be plain text, not nested JSON: {config_msg}"
+        );
+
+        let invalid_arg = serde_json::json!({
+            "duplication_mode": "not-a-mode",
+        })
+        .as_object()
+        .cloned()
+        .expect("object");
+        let invalid_res = run_combined_tool(invalid_arg).await.expect("mcp result");
+        assert_eq!(invalid_res.is_error, Some(true));
+        let invalid_body: serde_json::Value =
+            serde_json::from_str(&invalid_res.content[0].as_text().expect("text").text)
+                .expect("json body");
+        assert_eq!(
+            invalid_body["code"], "FALLOW_MCP_INVALID_ARGUMENT",
+            "{invalid_body}"
+        );
     }
 }
 
