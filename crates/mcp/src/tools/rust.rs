@@ -58,22 +58,109 @@ pub struct RustCall {
     pub args: Vec<String>,
 }
 
+/// Classification of a workspace root for Rust vs JavaScript routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootKind {
+    /// Has `Cargo.toml` and neither a JS/TS manifest nor any JS/TS source files.
+    CargoOnly,
+    /// Has `Cargo.toml` alongside a JS/TS manifest or JS/TS source files.
+    Mixed,
+    /// Not a Cargo workspace root (no `Cargo.toml`).
+    NonCargo,
+}
+
+const JS_TS_MANIFESTS: &[&str] = &[
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+    "deno.json",
+    "deno.jsonc",
+];
+
+const JS_TS_SOURCE_EXTENSIONS: &[&str] = &[
+    "ts", "tsx", "mts", "cts", "gts", "js", "jsx", "mjs", "cjs", "gjs", "vue", "svelte", "astro",
+    "mdx",
+];
+
+const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git", "dist", "build"];
+
+/// Classify `dir` using both manifests and JS/TS source files so a Cargo
+/// package that contains JS/TS fixtures or sources without a `package.json`
+/// stays on the mixed JavaScript route instead of failing closed as Cargo-only.
+pub fn classify_root(dir: &Path) -> RootKind {
+    if !dir.join("Cargo.toml").is_file() {
+        return RootKind::NonCargo;
+    }
+    if has_js_ts_files(dir) {
+        RootKind::Mixed
+    } else {
+        RootKind::CargoOnly
+    }
+}
+
+fn has_js_ts_files(dir: &Path) -> bool {
+    if JS_TS_MANIFESTS.iter().any(|name| dir.join(name).is_file()) {
+        return true;
+    }
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                if is_walkable_subdir(&entry.file_name()) {
+                    stack.push(entry.path());
+                }
+            } else if !file_type.is_symlink() && is_js_ts_entry(&entry) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_walkable_subdir(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| !name.starts_with('.') && !SKIP_DIRS.contains(&name))
+}
+
+fn is_js_ts_entry(entry: &std::fs::DirEntry) -> bool {
+    if entry
+        .file_name()
+        .to_str()
+        .is_some_and(|name| JS_TS_MANIFESTS.contains(&name))
+    {
+        return true;
+    }
+    entry
+        .path()
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| JS_TS_SOURCE_EXTENSIONS.contains(&ext))
+}
+
 /// The `Cargo.toml` of the root when the call takes the Rust route.
 pub fn rust_manifest(root: Option<&str>) -> Option<PathBuf> {
     let dir = root.map_or_else(|| PathBuf::from("."), PathBuf::from);
     is_rust_dir(&dir).then(|| dir.join("Cargo.toml"))
 }
 
-/// Whether `dir` has a `Cargo.toml` and no `package.json`.
+/// Whether `dir` is a Cargo-only root (has `Cargo.toml` and no JS/TS manifests
+/// or source files).
 pub fn is_rust_dir(dir: &Path) -> bool {
-    dir.join("Cargo.toml").is_file() && !dir.join("package.json").is_file()
+    classify_root(dir) == RootKind::CargoOnly
 }
 
-/// The `warnings` entry for a root with both `Cargo.toml` and `package.json`.
-/// The call keeps the JavaScript route, so the entry points to `cargo fallow`.
+/// The `warnings` entry for a mixed root (has `Cargo.toml` alongside a JS/TS
+/// manifest or JS/TS source files). The call keeps the JavaScript route, so the
+/// entry points to `cargo fallow`.
 pub fn mixed_root_warning(root: Option<&str>) -> Option<String> {
     let dir = root.map_or_else(|| PathBuf::from("."), PathBuf::from);
-    (dir.join("Cargo.toml").is_file() && dir.join("package.json").is_file()).then(|| {
+    (classify_root(&dir) == RootKind::Mixed).then(|| {
         "The root also has a Cargo.toml. This result covers TypeScript and JavaScript only. \
          Run `cargo fallow` to analyze the Rust workspace."
             .to_string()
@@ -1079,5 +1166,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn realistic_cargo_boundaries_report_passes_and_missing_protocol_version_hits_protocol_mismatch()
+     {
+        let dir = workspace(&[]);
+        let valid_report = r#"{"protocol_version":1,"schema_version":1,"version":"0.4.0","kind":"boundaries","language":"rust","summary":{"crate_rules":12,"source_rules":79},"total_issues":0,"findings":[],"gate_outcomes":{"boundary-violations":{"status":"pass","enforced":false,"observed":0.0}}}"#;
+        let stub = stub_binary(dir.path(), valid_report, 0);
+        let call = architecture_call(&ArchitectureParams::default(), Path::new("Cargo.toml"));
+        let result = run_rust_call(&stub, call).await.expect("tool result");
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value: serde_json::Value =
+            serde_json::from_str(&result_text(&result)).expect("json body");
+        assert_eq!(value["kind"], "boundaries");
+        assert_eq!(value["language"], "rust");
+        assert_eq!(value["total_issues"], 0);
+
+        let unversioned_dir = workspace(&[]);
+        let legacy_report = r#"{"schema_version":1,"version":"0.4.0","kind":"boundaries","language":"rust","total_issues":0,"findings":[],"gate_outcomes":{}}"#;
+        let legacy_stub = stub_binary(unversioned_dir.path(), legacy_report, 0);
+        let call = architecture_call(&ArchitectureParams::default(), Path::new("Cargo.toml"));
+        let result = run_rust_call(&legacy_stub, call)
+            .await
+            .expect("tool result");
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        let value: serde_json::Value =
+            serde_json::from_str(&result_text(&result)).expect("json body");
+        assert_eq!(value["code"], "FALLOW_MCP_PROTOCOL_MISMATCH", "{value}");
     }
 }

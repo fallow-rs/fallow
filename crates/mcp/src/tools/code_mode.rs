@@ -443,7 +443,7 @@ fn user_source(code: &str) -> String {
             throw new Error("code must evaluate to a function or function body");
         }}
         const __codeModeResult = __codeModeUser({{ fallow: globalThis.fallow, root: globalThis.root }});
-        if (__codeModeResult && typeof __codeModeResult.then === "function") {{
+        if (__codeModeResult instanceof Promise) {{
             throw new Error("async Code Mode snippets are not supported; use synchronous fallow host calls");
         }}
         __codeModeResult;

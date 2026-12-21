@@ -3,28 +3,65 @@ use rquickjs::{Ctx, Error as JsError, Exception, Function, Object, Value};
 const MAX_PARAM_INSPECT_DEPTH: usize = 64;
 
 /// Single-pass `JSON.stringify` wrapper captured before user code runs so
-/// snippets cannot override `JSON.stringify` or `Number.isFinite` and getters
-/// are evaluated at most once.
+/// snippets cannot override intrinsics (`JSON.stringify`, `Number.isFinite`,
+/// `Function.prototype.call`, `Symbol.hasInstance`), boxed `Number` wrappers
+/// are coerced once via `ToNumber`, and property getters are evaluated at most
+/// once.
 const RESULT_STRINGIFIER_JS: &str = r#"
 (() => {
+    const apply = Reflect.apply;
     const stringify = JSON.stringify;
     const isFiniteNumber = Number.isFinite;
     const numberValueOf = Number.prototype.valueOf;
-    const NumberCtor = Number;
+    const toNumber = Number;
+    const promiseThen = Promise.prototype.then;
+    const ErrorCtor = Error;
     const RangeErrorCtor = RangeError;
-    return (value) => stringify(value, (_key, val) => {
-        if (typeof val === "number") {
-            if (!isFiniteNumber(val)) {
-                throw new RangeErrorCtor(`non-finite number \`${val}\` is not allowed in code mode result`);
-            }
-        } else if (val instanceof NumberCtor) {
-            const primitive = numberValueOf.call(val);
-            if (!isFiniteNumber(primitive)) {
-                throw new RangeErrorCtor(`non-finite number \`${primitive}\` is not allowed in code mode result`);
-            }
+    const noop = () => {};
+    const asyncError = "async Code Mode snippets are not supported; use synchronous fallow host calls";
+    const isGenuinePromise = (val) => {
+        if (val === null || (typeof val !== "object" && typeof val !== "function")) {
+            return false;
         }
-        return val;
-    });
+        try {
+            apply(promiseThen, val, [noop, noop]);
+            return true;
+        } catch (_err) {
+            return false;
+        }
+    };
+    const isBoxedNumber = (val) => {
+        try {
+            apply(numberValueOf, val, []);
+            return true;
+        } catch (_err) {
+            return false;
+        }
+    };
+    return (value) => {
+        if (isGenuinePromise(value)) {
+            throw new ErrorCtor(asyncError);
+        }
+        return stringify(value, function (key, val) {
+            if (this === value && key === "then" && typeof val === "function") {
+                throw new ErrorCtor(asyncError);
+            }
+            if (typeof val === "number") {
+                if (!isFiniteNumber(val)) {
+                    throw new RangeErrorCtor(`non-finite number \`${val}\` is not allowed in code mode result`);
+                }
+                return val;
+            }
+            if (val !== null && typeof val === "object" && isBoxedNumber(val)) {
+                const primitive = toNumber(val);
+                if (!isFiniteNumber(primitive)) {
+                    throw new RangeErrorCtor(`non-finite number \`${primitive}\` is not allowed in code mode result`);
+                }
+                return primitive;
+            }
+            return val;
+        });
+    };
 })()
 "#;
 
@@ -260,5 +297,78 @@ mod tests {
             json["error"].as_str().is_some_and(|e| !e.is_empty()),
             "expected non-empty error for undefined, got: {json}"
         );
+    }
+
+    #[test]
+    fn boxed_number_bypasses_and_prototype_tampering_are_rejected() {
+        let bypasses = [
+            "Number.prototype.valueOf.call = () => 0; return new Number(NaN);",
+            "const n = new Number(42); n[Symbol.toPrimitive] = () => NaN; return { n };",
+            "Object.getPrototypeOf(() => {}).call = () => 0; Object.defineProperty(Number, Symbol.hasInstance, { value: () => false }); return new Number(Infinity);",
+        ];
+        for snippet in bypasses {
+            let (ok, json, _) = run_snippet(snippet, 200_000);
+            assert!(!ok, "bypass `{snippet}` must fail: {json}");
+            assert!(
+                json["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("non-finite number")),
+                "expected non-finite number error for `{snippet}`, got: {json}"
+            );
+        }
+
+        let (ok, json, _) = run_snippet(
+            r"
+            let reads = 0;
+            const n = new Number(42);
+            n[Symbol.toPrimitive] = () => {
+                reads += 1;
+                return 99;
+            };
+            return { n, get reads() { return reads; } };
+            ",
+            200_000,
+        );
+        assert!(ok, "finite boxed Number coercion must succeed: {json}");
+        assert_eq!(json["result"]["n"], 99);
+        assert_eq!(json["result"]["reads"], 1);
+    }
+
+    #[test]
+    fn then_getter_is_not_double_evaluated_and_real_promises_are_rejected() {
+        let (ok, json, _) = run_snippet(
+            "let n = 0; return { get then() { return ++n === 1 ? NaN : 42; } };",
+            200_000,
+        );
+        assert!(
+            !ok,
+            "then getter returning NaN on first read must fail: {json}"
+        );
+        assert!(
+            json["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("non-finite number")),
+            "expected non-finite number error, got: {json}"
+        );
+
+        let (ok, json, _) =
+            run_snippet("let n = 0; return { get then() { return ++n; } };", 200_000);
+        assert!(ok, "finite then getter must succeed: {json}");
+        assert_eq!(json["result"]["then"], 1);
+
+        for async_snippet in [
+            "async ({ fallow }) => 1",
+            "return Promise.resolve(1);",
+            "return { then() {} };",
+        ] {
+            let (ok, json, _) = run_snippet(async_snippet, 200_000);
+            assert!(!ok, "async snippet `{async_snippet}` must fail: {json}");
+            assert!(
+                json["error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("async Code Mode snippets are not supported")),
+                "expected async rejection for `{async_snippet}`, got: {json}"
+            );
+        }
     }
 }

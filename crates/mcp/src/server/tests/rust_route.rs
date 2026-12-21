@@ -408,3 +408,35 @@ async fn mixed_and_js_only_roots_still_run_combined_analyze() {
         "{js_json}"
     );
 }
+
+#[tokio::test]
+async fn cargo_root_with_ts_files_and_no_package_json_is_classified_as_mixed() {
+    let fixture = Fixture::new(&["Cargo.toml"]);
+    std::fs::create_dir_all(fixture.dir.path().join("fixtures")).expect("create fixtures");
+    std::fs::write(
+        fixture.dir.path().join("fixtures/representative-types.ts"),
+        "export const sample = 1;\n",
+    )
+    .expect("write ts");
+
+    let combined = fixture
+        .server
+        .dispatch(
+            "analyze",
+            json_args(serde_json::json!({ "root": fixture.root(), "no_cache": true })),
+        )
+        .await
+        .expect("combined result");
+    assert_ne!(combined.is_error, Some(true), "{combined:?}");
+    let combined_json = json_of(&combined);
+    let warnings = combined_json["warnings"]
+        .as_array()
+        .expect("warnings array");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().is_some_and(|s| s.contains("cargo fallow"))),
+        "{combined_json}"
+    );
+    assert_eq!(fixture.args_of("cargo-fallow"), None);
+}
