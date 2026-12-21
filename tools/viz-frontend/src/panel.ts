@@ -25,7 +25,7 @@ import type {
   SecurityBlindSpotView,
 } from "./data";
 import { closeButton, copyButton, copyIconButton, el } from "./dom";
-import { healthCardCount, healthFileHeading, healthFileSection } from "./panel-health";
+import { healthCount, healthFileReason, healthFileSection, healthShown } from "./panel-health";
 import * as unusedParts from "./panel-unused";
 import {
   SIGNAL_LABELS,
@@ -38,7 +38,7 @@ import {
   sev,
 } from "./panel-parts";
 import type { KvPair } from "./panel-parts";
-import { confidenceLabel, healthReason, securityCategoryLabel, severityRank } from "./explain";
+import { confidenceLabel, securityCategoryLabel, severityRank } from "./explain";
 import { LENSES, type LensCount } from "./lenses";
 import { getGVS } from "./graph/shared";
 
@@ -154,6 +154,7 @@ interface FileSignalModel {
   label: string;
   count: number;
   state: AnalysisAvailabilityView["state"];
+  hidden: boolean;
   active: boolean;
 }
 
@@ -204,7 +205,7 @@ const genericCountForFile = (state: AppState, id: AnalysisId, fileIdx: number): 
   }
   if (id === "duplication") return state.data.files[fileIdx].clone_groups?.length ?? 0;
   if (id === "architecture") return findingsForFile(state.data, "architecture", fileIdx).length;
-  if (id === "health") return healthCardCount(findingsForFile(state.data, "health", fileIdx));
+  if (id === "health") return healthCount(findingsForFile(state.data, "health", fileIdx));
   return findingsForFile(state.data, id, fileIdx).length;
 };
 
@@ -230,11 +231,14 @@ export const filePanelModel = (state: AppState, fileIdx: number): FilePanelModel
         id === "overview"
           ? ({ state: "complete", count: 1, unit: "file" } satisfies AnalysisAvailabilityView)
           : analysisAvailability(state.data, id);
+      const count = id === "overview" ? 1 : genericCountForFile(state, id, fileIdx);
       return {
         id,
         label: SIGNAL_LABELS[id],
-        count: id === "overview" ? 1 : genericCountForFile(state, id, fileIdx),
+        count,
         state: availability.state,
+        hidden:
+          count === 0 && availability.state === "complete" && !healthShown(state, id, fileIdx),
         active: id === active,
       };
     }),
@@ -248,7 +252,7 @@ const signalNavigator = (model: FilePanelModel): HTMLElement => {
   const nav = el("nav", "signal-nav");
   nav.setAttribute("aria-label", "File signals");
   for (const signal of model.signals) {
-    if (!signal.active && signal.count === 0 && signal.state === "complete") continue;
+    if (!signal.active && signal.hidden) continue;
     const button = el("button") as HTMLButtonElement;
     button.type = "button";
     button.className = signal.active ? "active" : "";
@@ -1013,7 +1017,7 @@ const supportingAnalyses = (
   navigate: NavigateFn,
 ): HTMLElement[] => {
   return model.signals.flatMap((signal): HTMLElement[] => {
-    if (signal.active || (signal.count === 0 && signal.state === "complete")) return [];
+    if (signal.active || signal.hidden) return [];
     const details = el("details", "supporting-signals") as HTMLDetailsElement;
     details.id = sectionId(signal.id, true);
     const summary = el("summary");
@@ -1488,7 +1492,7 @@ const rankRowsForLens = (state: AppState, lens: Lens): RankLensView => {
               },
             ],
             fileIndex: index,
-            why: healthReason(fileHealth, healthFileHeading(findings)),
+            why: healthFileReason(fileHealth, findings),
             level,
           };
         });

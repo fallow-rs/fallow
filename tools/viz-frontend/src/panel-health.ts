@@ -283,9 +283,33 @@ const healthCards = (
 };
 
 /** How many cards the Health tab of a file shows. */
-export const healthCardCount = (findings: GenericFindingView[]): number => {
+export const healthCount = (findings: GenericFindingView[]): number => {
   const { functions, other, gaps } = healthCards(findings);
   return functions.length + other.length + gaps.length;
+};
+
+/**
+ * Whether the Health tab of a file has scores or function metrics to show.
+ * A file with no Health finding can still have both, so the tab stays.
+ */
+export const healthShown = (state: AppState, id: string, fileIdx: number): boolean =>
+  id === "health" &&
+  (state.data.health.files.some((entry) => entry.file === fileIdx) ||
+    (state.data.files[fileIdx]?.functions?.length ?? 0) > 0);
+
+/**
+ * Why a file is in the Health list. The score sentence of `healthReason`
+ * describes complexity, so it does not replace the reason of a file whose
+ * only findings are coverage gaps.
+ */
+export const healthFileReason = (
+  fileHealth: VizHealthFile | undefined,
+  findings: GenericFindingView[],
+): string => {
+  const heading = healthFileHeading(findings);
+  const signals = findings.filter((finding) => finding.kind !== "file-health");
+  const coverageOnly = signals.length > 0 && signals.every(isCoverageGap);
+  return coverageOnly ? heading : healthReason(fileHealth, heading);
 };
 
 /**
@@ -303,9 +327,7 @@ export const healthFileSection = (state: AppState, file: VizFile, fileIdx: numbe
   const fileHealth = state.data.health.files.find((entry) => entry.file === fileIdx);
   const findings = findingsForFile(state.data, "health", fileIdx);
   const { functions, other, gaps } = healthCards(findings);
-  section.appendChild(
-    el("p", "health-reason", healthReason(fileHealth, healthFileHeading(findings))),
-  );
+  section.appendChild(el("p", "health-reason", healthFileReason(fileHealth, findings)));
   if (fileHealth) section.appendChild(healthMetricTiles(file, fileHealth));
   appendHealthFunctions(section, functions);
   for (const finding of other) section.appendChild(genericFindingEl(finding));

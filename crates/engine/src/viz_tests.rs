@@ -725,6 +725,33 @@ fn unused_dependencies_reach_the_dependencies_family_without_graph_nodes() {
     );
 }
 
+/// A root finding lists the workspaces whose own manifest declares the
+/// package. Those entries are absolute paths and must reach the payload
+/// relative to the project root, like every other path.
+#[test]
+fn workspace_paths_of_unused_dependencies_stay_relative() {
+    let mut fx = fixture();
+    let root = project_root();
+    let mut dependency = unused_dependency(
+        "react",
+        DependencyLocation::Dependencies,
+        root.join("package.json"),
+    );
+    dependency.used_in_workspaces = vec![root.join("packages/app")];
+    dependency.declared_and_imported_in = vec![root.join("packages/web")];
+    fx.results.unused_dependencies = vec![UnusedDependencyFinding::with_actions(dependency)];
+
+    let data = build_viz_data(&fx.input());
+    let payload = serde_json::to_string(&data.dependencies).expect("dependencies serialize");
+
+    assert!(
+        !payload.contains(root.to_str().expect("utf-8 root")),
+        "absolute project path in payload: {payload}"
+    );
+    assert!(payload.contains("packages/web"));
+    assert!(payload.contains("packages/app"));
+}
+
 #[test]
 fn config_action_values_are_not_rendered_as_commands() {
     let finding = finding_from_value(

@@ -14,11 +14,14 @@ import {
   groupHealthFunctions,
   healthActionText,
   healthFileHeading,
+  healthFileReason,
 } from "./panel-health";
 import {
   shellQuote,
   unusedExportVerifyCommand,
   unusedFileVerifyCommand,
+  unusedPackageCount,
+  unusedPackageUsage,
   unusedPackageVerifyCommand,
 } from "./panel-unused";
 import { buildIndex, unusedPackageFindings } from "./data";
@@ -633,22 +636,22 @@ describe("healthActionText", () => {
 describe("Unused verify commands", () => {
   it("traces an unused file with --trace-file", () => {
     expect(unusedFileVerifyCommand("src/unused.ts")).toBe(
-      "fallow dead-code --trace-file src/unused.ts",
+      "fallow dead-code --trace-file=src/unused.ts",
     );
   });
 
   it("traces an unused export as one FILE:EXPORT argument", () => {
     expect(unusedExportVerifyCommand("src/lib.ts", "unusedValue")).toBe(
-      "fallow dead-code --trace src/lib.ts:unusedValue",
+      "fallow dead-code --trace=src/lib.ts:unusedValue",
     );
   });
 
   it("keeps a path with spaces as one shell argument", () => {
     expect(unusedFileVerifyCommand("src/with space/unused file.ts")).toBe(
-      "fallow dead-code --trace-file 'src/with space/unused file.ts'",
+      "fallow dead-code --trace-file='src/with space/unused file.ts'",
     );
     expect(unusedExportVerifyCommand("src/with space/used file.ts", "spacedUnused")).toBe(
-      "fallow dead-code --trace 'src/with space/used file.ts:spacedUnused'",
+      "fallow dead-code --trace='src/with space/used file.ts:spacedUnused'",
     );
   });
 
@@ -657,9 +660,20 @@ describe("Unused verify commands", () => {
     expect(shellQuote("")).toBe("''");
   });
 
+  it("joins a value that starts with a hyphen to its flag", () => {
+    expect(unusedFileVerifyCommand("-dash.ts")).toBe("fallow dead-code --trace-file=-dash.ts");
+    expect(unusedExportVerifyCommand("-dash.ts", "value")).toBe(
+      "fallow dead-code --trace=-dash.ts:value",
+    );
+    expect(unusedPackageVerifyCommand("-pkg")).toBe("fallow dead-code --trace-dependency=-pkg");
+    expect(unusedFileVerifyCommand("-dash file.ts")).toBe(
+      "fallow dead-code --trace-file='-dash file.ts'",
+    );
+  });
+
   it("traces an unused package by name", () => {
     expect(unusedPackageVerifyCommand("@scope/left-pad")).toBe(
-      "fallow dead-code --trace-dependency @scope/left-pad",
+      "fallow dead-code --trace-dependency=@scope/left-pad",
     );
   });
 });
@@ -690,6 +704,24 @@ describe("healthFileHeading", () => {
   it("does not call a file with only coverage gaps a threshold breach", () => {
     expect(healthFileHeading([fileHealth, fileGap, exportGap])).toBe("No test reaches this file");
     expect(healthFileHeading([fileHealth, exportGap, exportGap])).toBe("No test reaches 2 exports");
+  });
+
+  it("keeps the coverage reason when the scores describe complexity", () => {
+    const scores = {
+      file: 0,
+      path: "src/lib.ts",
+      maintainability_index: 40,
+      crap_max: 45,
+      complexity_density: 1,
+      fan_in: 0,
+      fan_out: 0,
+    };
+    expect(healthFileReason(scores, [fileHealth, fileGap, exportGap])).toBe(
+      "No test reaches this file",
+    );
+    expect(healthFileReason(scores, [fileHealth, healthFinding({})])).not.toBe(
+      "Health threshold exceeded",
+    );
   });
 
   it("names the threshold when a limit is exceeded", () => {
@@ -799,6 +831,42 @@ describe("groupHealthFunctions", () => {
     const health = filePanelModel(state, 0).signals.find((signal) => signal.id === "health");
     expect(health?.count).toBe(2);
   });
+
+  it("keeps the Health tab of a file with scores but no finding", () => {
+    const state = stateFor("overview", [
+      file("src/a.ts", {
+        functions: [
+          {
+            name: "a",
+            line: 1,
+            cyclomatic: 2,
+            cognitive: 1,
+            lines: 3,
+            hooks: 0,
+            jsx_depth: 0,
+            props: 0,
+          },
+        ],
+      }),
+      file("src/b.ts"),
+    ]);
+    state.data.health.files = [
+      {
+        file: 0,
+        path: "src/a.ts",
+        maintainability_index: 90,
+        crap_max: 2,
+        complexity_density: 0.1,
+        fan_in: 1,
+        fan_out: 0,
+      },
+    ];
+    const health = (index: number) =>
+      filePanelModel(state, index).signals.find((signal) => signal.id === "health");
+    expect(health(0)?.count).toBe(0);
+    expect(health(0)?.hidden).toBe(false);
+    expect(health(1)?.hidden).toBe(true);
+  });
 });
 
 describe("unused packages", () => {
@@ -849,7 +917,41 @@ describe("unused packages", () => {
     const state = { ...dependencyOnly("overview"), activeAnalysis: "dependencies" } as AppState;
     const rows = rankRowsFor(state).rows;
     expect(rows.map((row) => row.label)).toEqual(["left-pad", "unused-dev-tool", "index.ts"]);
-    expect(rows[0].why).toBe("No source file imports it, listed in package.json:6");
+    expect(rows[0].why).toBe("Listed in package.json:6. No source file imports it");
     expect(rows[0].fileIndex).toBeNull();
+  });
+
+  it("names the importing workspace instead of saying no file imports the package", () => {
+    const moved = {
+      ...packageFinding("unused-dependency", "Unused dependency", "left-pad", 6),
+      facts: [
+        { label: "package_name", value: "left-pad" },
+        { label: "used_in_workspaces", value: "packages/app" },
+      ],
+    };
+    const declared = {
+      ...packageFinding("unused-dependency", "Unused dependency", "react", 8),
+      facts: [
+        { label: "package_name", value: "react" },
+        { label: "declared_and_imported_in", value: "packages/web" },
+      ],
+    };
+    const state = stateFor("unused", [file("src/index.ts")], {
+      dependencies: {
+        availability: { state: "complete", count: 2, unit: "findings" },
+        findings: [moved, declared],
+      },
+    });
+    expect(unusedPackageFindings(state.data).map(unusedPackageUsage)).toEqual([
+      "Imported from packages/app, not from the package that lists it",
+      "Imported only where another package.json lists it: packages/web",
+    ]);
+  });
+
+  it("counts every unused package when the payload caps the findings", () => {
+    const state = dependencyOnly("unused");
+    state.data.summary.unused_deps = 1200;
+    expect(unusedPackageCount(state, "unused")).toBe(1200);
+    expect(unusedPackageCount(state, "health")).toBe(0);
   });
 });

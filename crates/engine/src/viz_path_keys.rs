@@ -30,6 +30,7 @@ pub(super) fn is_path_collection_key(key: &str) -> bool {
             | "paths"
             | "conflicting_paths"
             | "used_in_workspaces"
+            | "declared_and_imported_in"
             | "hardcoded_consumers"
             | "hot_paths"
     )

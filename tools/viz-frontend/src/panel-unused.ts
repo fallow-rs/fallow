@@ -14,22 +14,24 @@ import { commandHint, findingActions, sectionEl } from "./panel-parts";
 
 /**
  * Quote one shell argument for a POSIX shell. A path with a space or a shell
- * character stays one argument; a plain path stays unquoted.
+ * character stays one argument; a plain path stays unquoted. The Verify
+ * commands join each value to its flag with `=`, so a value that starts with
+ * `-` is not read as another flag.
  */
 export const shellQuote = (value: string): string =>
   /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
 
 /** The command that reports whether an unused file is reachable from an entry point. */
 export const unusedFileVerifyCommand = (path: string): string =>
-  `fallow dead-code --trace-file ${shellQuote(path)}`;
+  `fallow dead-code --trace-file=${shellQuote(path)}`;
 
 /** The command that reports whether any file uses an unused export. */
 export const unusedExportVerifyCommand = (path: string, exportName: string): string =>
-  `fallow dead-code --trace ${shellQuote(`${path}:${exportName}`)}`;
+  `fallow dead-code --trace=${shellQuote(`${path}:${exportName}`)}`;
 
 /** The command that reports where a package dependency is used. */
 export const unusedPackageVerifyCommand = (packageName: string): string =>
-  `fallow dead-code --trace-dependency ${shellQuote(packageName)}`;
+  `fallow dead-code --trace-dependency=${shellQuote(packageName)}`;
 
 /** Dead-code evidence: the unused file itself, or its unused exports. */
 export const deadCodeSection = (file: VizFile): HTMLElement | null => {
@@ -64,6 +66,21 @@ const manifestLocation = (finding: GenericFindingView): string | null =>
     ? null
     : `${finding.path}${finding.line === null ? "" : `:${finding.line}`}`;
 
+const metricValue = (finding: GenericFindingView, label: string): string | null =>
+  finding.metrics.find(([key]) => key === label)?.[1] ?? null;
+
+/**
+ * Who imports an unused package. A package that another workspace imports is
+ * not unused code: its entry is in the wrong package.json.
+ */
+export const unusedPackageUsage = (finding: GenericFindingView): string => {
+  const importers = metricValue(finding, "Used In Workspaces");
+  if (importers) return `Imported from ${importers}, not from the package that lists it`;
+  const declared = metricValue(finding, "Declared And Imported In");
+  if (declared) return `Imported only where another package.json lists it: ${declared}`;
+  return "No source file imports it";
+};
+
 /**
  * The row fields of an unused package in a ranked list, or no fields for any
  * other finding. A package row names the package, and its manifest line says
@@ -79,13 +96,18 @@ export const unusedPackageRowFields = (
     label: packageName,
     dir: path ? dirname(path) : "",
     cells: [{ value: finding.title, cls: "sev-warn" }],
-    why: `No source file imports it, listed in ${manifestLocation(finding) ?? "package.json"}`,
+    why: `Listed in ${manifestLocation(finding) ?? "package.json"}. ${unusedPackageUsage(finding)}`,
   };
 };
 
-/** How many unused packages a lens shows beside its file rows. */
-export const unusedPackageCount = (state: AppState, lensId: string): number =>
-  lensId === "unused" ? unusedPackageFindings(state.data).length : 0;
+/**
+ * How many unused packages a lens shows beside its file rows. The summary
+ * keeps the total when the payload caps the dependency findings.
+ */
+export const unusedPackageCount = (state: AppState, lensId: string): number => {
+  if (lensId !== "unused" || state.data.dependencies.availability.state !== "complete") return 0;
+  return Math.max(state.data.summary.unused_deps, unusedPackageFindings(state.data).length);
+};
 
 /** The empty-state copy of the Unused file list. */
 export const unusedEmptyCopy = (state: AppState): string =>
@@ -116,6 +138,7 @@ const unusedPackageEl = (finding: GenericFindingView): HTMLElement => {
   article.appendChild(el("h4", undefined, name));
   const where = manifestLocation(finding);
   article.appendChild(el("div", "muted", where ? `${finding.title} in ${where}` : finding.title));
+  article.appendChild(el("p", "finding-evidence", unusedPackageUsage(finding)));
   const actions = findingActions(finding.actions);
   if (actions) article.appendChild(actions);
   article.appendChild(commandHint("Verify", unusedPackageVerifyCommand(name)));
@@ -134,16 +157,22 @@ export const appendLensSection = (
   analysisId: string,
 ): void => {
   panel.appendChild(section);
-  const packages = analysisId === "unused" ? unusedPackageFindings(state.data) : [];
-  if (packages.length === 0) return;
-  const list = sectionEl(`Unused dependencies (${formatCount(packages.length)})`);
+  const total = unusedPackageCount(state, analysisId);
+  if (total === 0) return;
+  const packages = unusedPackageFindings(state.data);
+  const list = sectionEl(`Unused dependencies (${formatCount(total)})`);
   list.appendChild(
     el(
       "p",
       "brief-purpose",
-      "Listed in a package.json, but no source file imports them. The file count above leaves them out.",
+      "Entries in a package.json that the code of that package does not import. The file count above leaves them out.",
     ),
   );
   for (const finding of packages) list.appendChild(unusedPackageEl(finding));
+  if (total > packages.length) {
+    list.appendChild(
+      el("p", "muted", `${formatCount(total - packages.length)} more not shown in this report`),
+    );
+  }
   panel.appendChild(list);
 };
