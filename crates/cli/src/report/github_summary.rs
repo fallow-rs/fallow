@@ -72,7 +72,7 @@ pub struct LinkContext {
 impl LinkContext {
     /// Resolve from the workflow environment plus the path-rebase offset.
     #[must_use]
-    pub(crate) fn from_env(rebase: &PathRebase) -> Self {
+    fn from_env(rebase: &PathRebase) -> Self {
         let env = |primary: &str, fallback: &str| {
             std::env::var(primary)
                 .or_else(|_| std::env::var(fallback))

@@ -1271,3 +1271,101 @@ fn env_diff_file_honours_discard_and_keeps_comments_at_full_scope() {
          comment filter must not re-filter and drop comments"
     );
 }
+
+#[test]
+fn security_report_only_github_formats_match_replay_with_subroot_and_prefix() {
+    let dir = monorepo();
+    let root = dir.path();
+    std::fs::write(
+        root.join("packages/pkg/src/sink.tsx"),
+        "export function Markup(props: { html: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: props.html }} />;\n}\n",
+    )
+    .expect("write sink");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "add sink"]);
+
+    let json_out = run(
+        root,
+        &[
+            "security",
+            "--root",
+            "packages/pkg",
+            "--candidates",
+            "--report-only",
+            "--fail-on-findings",
+            "--quiet",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(
+        json_out.code, 0,
+        "report-only security must exit 0: {}",
+        json_out.stderr
+    );
+    let saved = root.join("security-report.json");
+    std::fs::write(&saved, &json_out.stdout).expect("write saved report");
+    let saved_str = saved.to_str().expect("utf8");
+
+    for (prefix, expected_path) in [
+        (None, "packages/pkg/src/sink.tsx"),
+        (Some("custom/base"), "custom/base/src/sink.tsx"),
+    ] {
+        for format in ["github-annotations", "github-summary"] {
+            let mut live_args = vec![
+                "security",
+                "--root",
+                "packages/pkg",
+                "--candidates",
+                "--report-only",
+                "--fail-on-findings",
+                "--quiet",
+                "--format",
+                format,
+            ];
+            let mut replay_args = vec![
+                "report",
+                "--from",
+                saved_str,
+                "--root",
+                "packages/pkg",
+                "--quiet",
+                "--format",
+                format,
+            ];
+            if let Some(value) = prefix {
+                live_args.extend(["--report-path-prefix", value]);
+                replay_args.extend(["--report-path-prefix", value]);
+            }
+
+            let live = run(root, &live_args);
+            assert_eq!(
+                live.code, 0,
+                "live {format} ({prefix:?}) must exit 0: {}",
+                live.stderr
+            );
+            let replay = run(root, &replay_args);
+            assert_eq!(
+                replay.code, 0,
+                "replay {format} ({prefix:?}) must exit 0: {}",
+                replay.stderr
+            );
+            assert_eq!(
+                live.stdout, replay.stdout,
+                "live {format} ({prefix:?}) must match report --from byte-for-byte"
+            );
+            assert!(
+                live.stdout.contains("Gates: failed security-advisory."),
+                "live {format} ({prefix:?}) must include failed verdict: {}",
+                live.stdout
+            );
+            if format == "github-annotations" {
+                assert!(
+                    live.stdout.contains(expected_path),
+                    "live {format} ({prefix:?}) must rebase path to {expected_path}: {}",
+                    live.stdout
+                );
+            }
+        }
+    }
+}
