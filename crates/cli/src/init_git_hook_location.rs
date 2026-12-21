@@ -119,9 +119,15 @@ pub(super) fn is_hook_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+        return std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0);
     }
-    #[cfg(not(unix))]
+    #[cfg_attr(
+        unix,
+        expect(
+            unreachable_code,
+            reason = "non-Unix platforms do not gate Git hooks on mode bits"
+        )
+    )]
     {
         let _ = path;
         true
