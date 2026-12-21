@@ -137,6 +137,60 @@ fn command_externalizes_packages(tokens: &[&str]) -> bool {
     })
 }
 
+/// Return `true` when a script invokes a bundler that can inline workspace
+/// source files into the consumer's output: `tsdown`, `rolldown`, `tsup`,
+/// `vite`, `rollup`, `webpack`, `rspack`, `rsbuild`, `rslib`, `parcel`,
+/// `unbuild`, `microbundle`, `bun build`, `vp build`, `vp pack`, or
+/// `esbuild --bundle`.
+#[must_use]
+pub fn script_bundles_workspace(script: &str) -> bool {
+    shell::split_shell_operators(script)
+        .into_iter()
+        .any(|segment| {
+            let words = shell::split_words(segment);
+            let tokens: Vec<&str> = words.iter().map(|word| word.value.as_ref()).collect();
+            command_bundles_workspace(&tokens)
+        })
+}
+
+fn command_bundles_workspace(tokens: &[&str]) -> bool {
+    let Some(idx) = shell::skip_initial_wrappers(tokens, 0) else {
+        return false;
+    };
+    if bun_build_subcommand(tokens, idx).is_some() {
+        return true;
+    }
+    let Some(binary_idx) = shell::advance_past_package_manager(tokens, idx) else {
+        return false;
+    };
+    let tool = tool_name(tokens[binary_idx]);
+    if matches!(
+        tool,
+        "tsdown"
+            | "rolldown"
+            | "tsup"
+            | "vite"
+            | "rollup"
+            | "webpack"
+            | "rspack"
+            | "rsbuild"
+            | "rslib"
+            | "parcel"
+            | "unbuild"
+            | "microbundle"
+    ) {
+        return true;
+    }
+    let args = tokens.get(binary_idx + 1..).unwrap_or_default();
+    if tool == "esbuild" {
+        return args.contains(&"--bundle");
+    }
+    if tool == "vp" {
+        return matches!(args.first().copied(), Some("build" | "pack"));
+    }
+    false
+}
+
 /// The index of `build` in `bun [runtime flags] build`, or `None` when the
 /// command at `idx` is not a `bun build` call.
 fn bun_build_subcommand(tokens: &[&str], idx: usize) -> Option<usize> {
