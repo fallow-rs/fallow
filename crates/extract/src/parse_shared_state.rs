@@ -3,6 +3,22 @@ use super::*;
 use crate::parse::CandidateFlags;
 use crate::visitor::VisitorFlags;
 
+/// The reference sites and names that the semantic pass must classify.
+#[derive(Clone, Copy)]
+pub(super) struct SemanticReferenceCandidates<'a> {
+    pub(super) mode: fallow_types::shared_state::ExtractionMode,
+    pub(super) flags: CandidateFlags,
+    pub(super) module_bindings: &'a rustc_hash::FxHashSet<Span>,
+    pub(super) subclass_bindings: &'a rustc_hash::FxHashSet<Span>,
+    pub(super) callback_captures: &'a rustc_hash::FxHashSet<Span>,
+    pub(super) imported_calls: &'a rustc_hash::FxHashSet<Span>,
+    pub(super) opaque_loads: &'a rustc_hash::FxHashSet<Span>,
+    /// The local names that `import()` and `require()` calls bind.
+    pub(super) loaded_bindings: &'a rustc_hash::FxHashSet<String>,
+    pub(super) sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
+    pub(super) callee_uses: semantic_attachment::CalleeUseScope<'a>,
+}
+
 pub fn compute_semantic_usage_for_extractor_with_mode(
     program: &Program<'_>,
     extractor: &mut ModuleInfoExtractor,
@@ -19,6 +35,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
     let imported_call_candidates = extractor.imported_call_reference_candidates();
     let require_namespace_bindings = extractor.require_namespace_bindings();
     let opaque_loads = extractor.opaque_load_candidates();
+    let loaded_bindings = extractor.loaded_module_bindings();
     let mut semantic_usage = compute_semantic_usage_with_candidates(
         program,
         &extractor.imports,
@@ -41,6 +58,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             callback_captures: &callback_candidates,
             imported_calls: &imported_call_candidates,
             opaque_loads: &opaque_loads,
+            loaded_bindings: &loaded_bindings,
             sink_callee_roots: extractor.sink_callee_roots(),
             callee_uses: CalleeUseScope {
                 uses: extractor.callee_uses(),
@@ -229,13 +247,7 @@ pub(super) fn collect_binding_reference_usage<'a>(
         };
         flags.insert(BindingReferenceFlags::FOUND);
         for reference in scoping.get_resolved_references(symbol_id) {
-            flags.record(reference);
-            if !matches!(
-                nodes.parent_kind(reference.node_id()),
-                AstKind::ExportSpecifier(_)
-            ) {
-                flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
-            }
+            record_binding_reference(nodes, reference, flags);
         }
     }
     let unresolved = scoping.root_unresolved_references();
@@ -255,6 +267,37 @@ pub(super) fn collect_binding_reference_usage<'a>(
         }
     }
     usage
+}
+
+fn record_binding_reference(
+    nodes: &oxc_semantic::AstNodes<'_>,
+    reference: &oxc_semantic::Reference,
+    flags: &mut BindingReferenceFlags,
+) {
+    flags.record(reference);
+    if is_import_alias_reference(nodes, reference.node_id()) {
+        flags.insert(BindingReferenceFlags::HAS_TYPE_REFERENCES);
+    }
+    if !matches!(
+        nodes.parent_kind(reference.node_id()),
+        AstKind::ExportSpecifier(_)
+    ) {
+        flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
+    }
+}
+
+/// Whether the reference is the root of `import T = ns.T`. The semantic model
+/// marks it as a value reference, but the alias also names a type.
+fn is_import_alias_reference(
+    nodes: &oxc_semantic::AstNodes<'_>,
+    reference: oxc_semantic::NodeId,
+) -> bool {
+    let mut parents = nodes.ancestor_kinds(reference);
+    matches!(parents.next(), Some(AstKind::TSQualifiedName(_)))
+        && matches!(
+            parents.find(|kind| !matches!(kind, AstKind::TSQualifiedName(_))),
+            Some(AstKind::TSImportEqualsDeclaration(_))
+        )
 }
 
 /// The import bindings whose every reference is the local name of an

@@ -1129,7 +1129,9 @@ pub(crate) fn parse_css_to_module(
     let (mut imports, semantic_facts) = build_css_imports(&stripped, is_scss);
     let exports = if is_css_module_file(path) {
         crate::css_composes::push_composes_from_imports(&stripped, &mut imports);
-        css_module_exports(source, &stripped, is_scss)
+        let mut exports = css_module_exports(source, &stripped, is_scss);
+        crate::css_composes::mark_same_file_uses(&stripped, &mut exports);
+        exports
     } else {
         Vec::new()
     };

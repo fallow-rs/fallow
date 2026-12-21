@@ -1,0 +1,409 @@
+//! Exports and members that code reads through a module object.
+//!
+//! A rest element, a computed key, a namespace alias, a component template or
+//! the default import of a CommonJS module can read an export or an enum
+//! member without a plain `import { name }`. Each table row gives the full set
+//! of names that stay unused, so a row with an unread name is the control that
+//! the rule still reports.
+
+use std::path::Path;
+
+use super::common::create_config;
+
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (name, contents) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().expect("file has a parent")).expect("create dir");
+        std::fs::write(path, contents).expect("write file");
+    }
+}
+
+/// The unused exports, types, enum members and dependencies, sorted by name.
+fn unused_names(root: &Path) -> Vec<String> {
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
+    let mut names: Vec<String> = results
+        .unused_exports
+        .iter()
+        .map(|finding| finding.export.export_name.clone())
+        .chain(
+            results
+                .unused_types
+                .iter()
+                .map(|finding| finding.export.export_name.clone()),
+        )
+        .chain(results.unused_enum_members.iter().map(|finding| {
+            format!(
+                "{}.{}",
+                finding.member.parent_name, finding.member.member_name
+            )
+        }))
+        .chain(
+            results
+                .unused_dependencies
+                .iter()
+                .map(|finding| finding.dep.package_name.clone()),
+        )
+        .collect();
+    names.sort();
+    names
+}
+
+/// Analyze `entry` (`src/index.*`) with the other `files` and compare the
+/// unused names.
+fn assert_unused(label: &str, entry: (&str, &str), files: &[(&str, &str)], expected: &[&str]) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let manifest = format!(
+        r#"{{ "name": "app", "private": true, "type": "module", "main": "{}" }}"#,
+        entry.0
+    );
+    write_files(root, &[("package.json", &manifest), entry]);
+    write_files(root, files);
+    assert_eq!(unused_names(root), expected, "{label}: {}", entry.1);
+}
+
+#[test]
+fn opaque_destructuring_of_a_loaded_module_credits_every_export() {
+    const LIB: (&str, &str) = (
+        "src/lib.ts",
+        "export const alpha = 1;\nexport const beta = 2;\n",
+    );
+    for (source, expected) in [
+        (
+            "const { alpha, ...rest } = await import('./lib'); console.log(alpha, rest);",
+            &[] as &[&str],
+        ),
+        (
+            "import('./lib').then(({ alpha, ...rest }) => console.log(alpha, rest));",
+            &[],
+        ),
+        (
+            "import('./lib').then(function ({ alpha, ...rest }) { console.log(alpha, rest); });",
+            &[],
+        ),
+        (
+            "const [{ alpha, ...rest }] = await Promise.all([import('./lib')]); console.log(alpha, rest);",
+            &[],
+        ),
+        (
+            "const key = 'alpha'; const { [key]: value, beta } = await import('./lib'); console.log(value, beta);",
+            &[],
+        ),
+        (
+            "const key = 'alpha'; const { [key]: value, beta } = require('./lib'); console.log(value, beta);",
+            &[],
+        ),
+        (
+            "const { alpha } = await import('./lib'); console.log(alpha);",
+            &["beta"],
+        ),
+    ] {
+        let source = format!("{source}\nexport {{}};\n");
+        assert_unused("destructuring", ("src/index.ts", &source), &[LIB], expected);
+    }
+}
+
+const STATUS: (&str, &str) = (
+    "src/status.ts",
+    "export enum Status { Open = 'open', Closed = 'closed' }\nexport const live = 1;\n",
+);
+
+#[test]
+fn enum_members_read_through_a_module_object_are_used() {
+    for (source, expected) in [
+        (
+            "import * as m from './status'; const { Status } = m; console.log(m.live, Status.Closed);",
+            &["Status.Open"] as &[&str],
+        ),
+        (
+            "import * as m from './status'; let { Status } = m; console.log(m.live, Status.Closed);",
+            &[],
+        ),
+        (
+            "import * as m from './status'; import Alias = m.Status; console.log(m.live, Alias.Closed);",
+            &["Status.Open"],
+        ),
+        (
+            "import * as m from './status'; import Alias = m.Status; console.log(m.live, Object.values(Alias));",
+            &[],
+        ),
+        (
+            "import * as m from './status'; class A { E = m.Status; read() { return this.E.Closed; } } console.log(m.live, new A().read());",
+            &[],
+        ),
+        (
+            "console.log((await import('./status')).Status.Closed); export {};",
+            &["live"],
+        ),
+        (
+            "import('./status').then((m) => m.Status).then((s) => console.log(s.Closed)); export {};",
+            &["live"],
+        ),
+        (
+            "const { Status } = await import('./status'); const show = (x: object) => x; show(Status); export {};",
+            &["live"],
+        ),
+        (
+            "for (const m of [await import('./status')]) console.log(m.Status.Closed); export {};",
+            &[],
+        ),
+        (
+            "import * as m from './status'; console.log(m.live, m.Status.Closed);",
+            &["Status.Open"],
+        ),
+    ] {
+        assert_unused("enum", ("src/index.ts", source), &[STATUS], expected);
+    }
+}
+
+#[test]
+fn component_templates_credit_enum_members_of_a_namespace_import() {
+    for (file, component) in [
+        (
+            "src/App.vue",
+            "<script setup lang=\"ts\">\nimport * as m from './status'\n</script>\n<template><p :title=\"m.Status.Closed\" /></template>\n",
+        ),
+        (
+            "src/App.vue",
+            "<script setup lang=\"ts\">\nimport * as m from './status'\nconst { Status } = m\n</script>\n<template><p :title=\"Status.Closed\" /></template>\n",
+        ),
+        (
+            "src/App.svelte",
+            "<script lang=\"ts\">\nimport * as m from './status'\n</script>\n<p title={m.Status.Closed} />\n",
+        ),
+    ] {
+        let entry = format!(
+            "import App from './{}'; console.log(App);",
+            file.trim_start_matches("src/")
+        );
+        assert_unused(
+            component,
+            ("src/index.ts", &entry),
+            &[STATUS, (file, component)],
+            &["live"],
+        );
+    }
+}
+
+/// A Pug template can use each binding of `<script setup>`. The scan reads
+/// only HTML templates, so the imports stay credited.
+#[test]
+fn a_pug_template_credits_the_script_setup_imports() {
+    assert_unused(
+        "pug",
+        (
+            "src/index.ts",
+            "import App from './App.vue'; console.log(App);",
+        ),
+        &[
+            (
+                "src/App.vue",
+                "<script setup lang=\"ts\">\nimport { greet } from './lib'\n</script>\n<template lang=\"pug\">\nbutton(@click=\"greet()\") hi\n</template>\n",
+            ),
+            (
+                "src/lib.ts",
+                "export const greet = () => 1;\nexport const dead = 1;\n",
+            ),
+        ],
+        &["dead"],
+    );
+}
+
+#[test]
+fn enum_initializers_credit_the_sibling_members_that_they_read() {
+    assert_unused(
+        "siblings",
+        (
+            "src/index.ts",
+            "import { Access } from './access'; console.log(Access.Both);",
+        ),
+        &[(
+            "src/access.ts",
+            "export enum Access { Read = 1, Write = 2, Both = Read | Write, Other = 9 }\n",
+        )],
+        &["Access.Other"],
+    );
+}
+
+/// `import Alias = ns.T` names the type `T`, not only a value.
+#[test]
+fn an_import_alias_of_a_namespace_type_credits_the_type() {
+    assert_unused(
+        "import alias",
+        (
+            "src/index.ts",
+            "import * as ns from './types'; import Alias = ns.Used; const x: Alias = { a: 1 }; console.log(x, ns.value);",
+        ),
+        &[(
+            "src/types.ts",
+            "export interface Used { a: 1 }\nexport interface Unread { a: 1 }\nexport const value = 1;\n",
+        )],
+        &["Unread"],
+    );
+}
+
+#[test]
+fn a_default_import_of_a_commonjs_module_reads_its_module_object() {
+    const NAMED: &str = "exports.a = 1; exports.b = 2;\n";
+    for (source, module, expected) in [
+        (
+            "import e from './lib.cjs'; console.log(e.a);",
+            NAMED,
+            &["b"] as &[&str],
+        ),
+        (
+            "import { default as e } from './lib.cjs'; console.log(e.a);",
+            NAMED,
+            &["b"],
+        ),
+        (
+            "import e from './lib.cjs'; console.log(e.a);",
+            "module.exports = function () {}; module.exports.a = 1; module.exports.b = 2;\n",
+            &["b"],
+        ),
+        (
+            "import e from './lib.cjs'; console.log(e, e.a);",
+            NAMED,
+            &[],
+        ),
+        (
+            "import e from './lib.cjs'; console.log(Object.keys(e));",
+            NAMED,
+            &[],
+        ),
+        (
+            "const { default: e } = await import('./lib.cjs'); console.log(e, e.a);",
+            NAMED,
+            &[],
+        ),
+        (
+            "console.log((await import('./lib.cjs')).default.a);",
+            NAMED,
+            &[],
+        ),
+        (
+            "import * as ns from './lib.cjs'; console.log(ns.default.a);",
+            NAMED,
+            &[],
+        ),
+        ("import e from './lib.cjs';", NAMED, &["a", "b"]),
+        (
+            "import e from './lib.cjs'; console.log(e);",
+            "exports.default = 1; exports.b = 2;\n",
+            &["b"],
+        ),
+    ] {
+        assert_unused(
+            module,
+            ("src/index.mjs", source),
+            &[("src/lib.cjs", module)],
+            expected,
+        );
+    }
+}
+
+/// The barrel hands on the module object, so its own `default` is used and
+/// each export behind it can be read. An unread barrel name credits nothing.
+#[test]
+fn a_re_exported_commonjs_default_credits_the_module_exports() {
+    for (barrel, source, expected) in [
+        (
+            "export { default } from './lib.cjs';\n",
+            "import e from './barrel.mjs'; console.log(e.a);",
+            &[] as &[&str],
+        ),
+        (
+            "export { default as lib } from './lib.cjs';\nexport const other = 1;\n",
+            "import { other } from './barrel.mjs'; console.log(other);",
+            &["a", "b", "lib"],
+        ),
+    ] {
+        assert_unused(
+            barrel,
+            ("src/index.mjs", source),
+            &[
+                ("src/barrel.mjs", barrel),
+                ("src/lib.cjs", "exports.a = 1; exports.b = 2;\n"),
+            ],
+            expected,
+        );
+    }
+}
+
+#[test]
+fn css_module_rules_credit_the_classes_that_they_compose_or_extend() {
+    for (file, rules, expected) in [
+        (
+            "main.module.css",
+            ".base { color: red } .button { composes: base; } .dead { color: red }",
+            &["dead"] as &[&str],
+        ),
+        (
+            "main.module.css",
+            ".base { color: red } .button { composes: base from global; }",
+            &["base"],
+        ),
+        (
+            "main.module.scss",
+            ".base { color: red } .other { color: red } .button { @extend .base, .other; } .dead { color: red }",
+            &["dead"],
+        ),
+        (
+            "main.module.scss",
+            ".base { color: red } .button { /* composes: base; */ color: red; } // @extend .base",
+            &["base"],
+        ),
+    ] {
+        let source = format!("import styles from './{file}'; console.log(styles.button);");
+        let path = format!("src/{file}");
+        assert_unused(
+            rules,
+            ("src/index.ts", &source),
+            &[(&path, rules)],
+            expected,
+        );
+    }
+}
+
+/// A dependency can install a workspace package under a name of its own. The
+/// import then resolves through the install link of that name.
+#[test]
+fn an_aliased_workspace_dependency_is_used_through_its_install_link() {
+    for (source, expected) in [
+        (
+            "import { used } from 'aliased'; console.log(used);",
+            &[] as &[&str],
+        ),
+        ("console.log(1);", &["aliased"]),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        write_files(
+            root,
+            &[
+                (
+                    "package.json",
+                    r#"{ "name": "root", "private": true, "workspaces": ["packages/*"] }"#,
+                ),
+                (
+                    "packages/app/package.json",
+                    r#"{ "name": "app", "private": true, "main": "src/index.ts", "dependencies": { "aliased": "file:../lib" } }"#,
+                ),
+                ("packages/app/src/index.ts", source),
+                (
+                    "packages/lib/package.json",
+                    r#"{ "name": "@repro/lib", "private": true, "main": "src/main.ts" }"#,
+                ),
+                ("packages/lib/src/main.ts", "export const used = 1;\n"),
+            ],
+        );
+        let modules = root.join("packages/app/node_modules");
+        std::fs::create_dir_all(&modules).expect("create node_modules");
+        let target = root.join("packages/lib");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, modules.join("aliased")).expect("symlink");
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, modules.join("aliased")).expect("symlink");
+        assert_eq!(unused_names(root), expected, "{source}");
+    }
+}

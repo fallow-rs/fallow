@@ -19,7 +19,7 @@ use rustc_hash::FxHashSet;
 use super::plan::FixPlan;
 
 /// The `skip_reason` of a finding that no fixer has an edit for.
-const NO_SAFE_EDIT: &str = "no_safe_edit";
+pub(super) const NO_SAFE_EDIT: &str = "no_safe_edit";
 
 /// The `skip_reason` of an edit that the post-edit check rejects.
 pub(super) const POST_EDIT_CHECK: &str = "post_edit_check";

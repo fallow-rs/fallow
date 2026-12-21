@@ -106,6 +106,9 @@ pub(super) fn collect_template_usage_seeded(
     let effective_bound_targets = augmented.as_ref().unwrap_or(bound_targets);
 
     let mut usage = seed;
+    if has_non_html_template(source) {
+        credit_every_binding(imported_bindings, bound_targets, &mut usage);
+    }
     for &(body_start, body_end) in &body_ranges {
         let body = scan_template_body(
             &source[body_start..body_end],
@@ -126,6 +129,25 @@ pub(super) fn collect_template_usage_seeded(
     );
 
     usage
+}
+
+/// Credit each name that the template can read. The scan cannot read a
+/// template in another language, so any of these names can be in use.
+fn credit_every_binding(
+    imported_bindings: &FxHashSet<String>,
+    bound_targets: &FxHashMap<String, String>,
+    usage: &mut TemplateUsage,
+) {
+    let mut whole: Vec<&String> = imported_bindings
+        .iter()
+        .chain(bound_targets.values())
+        .collect();
+    whole.sort_unstable();
+    whole.dedup();
+    usage.whole_object_uses.extend(whole.into_iter().cloned());
+    usage
+        .used_bindings
+        .extend(imported_bindings.iter().cloned());
 }
 
 /// Whether the root `<template>` uses a language other than HTML

@@ -15,13 +15,12 @@ use super::extension_alias::{build_extension_aliases, extension_alias_matches};
 #[cfg(test)]
 use super::fallbacks::normalize_path_lexically;
 use super::fallbacks::{
-    installed_workspace_package_target, lookup_internal_file_id, matches_plugin_path_alias,
-    nearest_package_manifest, package_imports_workspace_target, try_canonical_source_fallbacks,
-    try_css_extension_fallback, try_package_imports_fallback, try_path_alias_fallback,
-    try_pnpm_workspace_fallback, try_relative_output_source_fallbacks,
-    try_relative_package_root_source_fallback, try_scss_include_path_fallback,
-    try_scss_node_modules_fallback, try_scss_partial_fallback, try_source_fallback,
-    try_workspace_package_fallback,
+    lookup_internal_file_id, matches_plugin_path_alias, nearest_package_manifest,
+    package_imports_workspace_target, try_canonical_source_fallbacks, try_css_extension_fallback,
+    try_package_imports_fallback, try_path_alias_fallback, try_pnpm_workspace_fallback,
+    try_relative_output_source_fallbacks, try_relative_package_root_source_fallback,
+    try_scss_include_path_fallback, try_scss_node_modules_fallback, try_scss_partial_fallback,
+    try_source_fallback, try_workspace_package_fallback,
 };
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_resolver_and_tsconfig_fallback,
@@ -33,8 +32,9 @@ use super::literal_question_mark::{
     with_appended_extension, with_exact_extension,
 };
 use super::package_credit::{
-    package_usage_name_for_external_bare_specifier, package_usage_name_for_import,
-    uninstalled_plugin_alias_target_package, uninstalled_tsconfig_alias_target_package,
+    installed_workspace_package_target, package_usage_name_for_external_bare_specifier,
+    package_usage_name_for_import, uninstalled_plugin_alias_target_package,
+    uninstalled_tsconfig_alias_target_package,
 };
 use super::path_info::{
     extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,

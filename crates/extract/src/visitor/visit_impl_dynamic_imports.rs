@@ -523,6 +523,19 @@ impl<'a> ModuleInfoExtractor {
     /// that the walk does not follow, so the edge credits the whole module.
     pub(super) fn push_unbound_dynamic_import_branches(&mut self, sources: &[String], span: Span) {
         let value_escapes = !self.discarded_import_spans.contains(&span);
+        self.push_bindingless_dynamic_import_branches(sources, span, value_escapes);
+    }
+
+    /// Push the edges of an `import()` whose value no name describes. With
+    /// `value_escapes`, each edge credits the whole module, for example for a
+    /// destructuring pattern with a rest element or a computed key. Without
+    /// it, each edge is a plain load.
+    pub(in crate::visitor) fn push_bindingless_dynamic_import_branches(
+        &mut self,
+        sources: &[String],
+        span: Span,
+        value_escapes: bool,
+    ) {
         for source in sources {
             self.dynamic_imports.push(DynamicImportInfo {
                 source: source.clone(),
@@ -660,6 +673,14 @@ impl<'a> ModuleInfoExtractor {
                     .insert(then_cb.callback_start, local.clone());
             }
             self.handled_import_spans.insert(then_cb.import_span);
+            if then_cb.reads_whole_module {
+                self.push_bindingless_dynamic_import_branches(
+                    &then_cb.sources,
+                    then_cb.import_span,
+                    true,
+                );
+                return;
+            }
             self.push_dynamic_import_branches_with_locals(
                 &then_cb.sources,
                 then_cb.import_span,

@@ -644,6 +644,8 @@ code in a script block. The rules are:
   the component abstain, as a call with no literal event name does.
 - The template scan reads only HTML tags. A Vue component whose root
   `<template>` has another `lang` (`lang="pug"`) abstains from emit findings.
+  The scan then credits every import of the script, because the template can
+  use each of them.
 - Each snippet extractor merges into the component module through
   `ModuleInfoExtractor::merge_into`, the merge of the script blocks. Each
   span of a snippet moves to the start of its markup tag or region.

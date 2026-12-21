@@ -29,6 +29,7 @@ impl ModuleInfoExtractor {
                 self.record_local_declaration_name(&enumd.id.name);
                 self.record_local_type_declaration(&enumd.id.name, enumd.id.span);
                 self.record_string_enum_member_values(enumd);
+                self.record_enum_sibling_reads(enumd);
             }
             Declaration::TSNamespaceDeclaration(namespace) => {
                 self.record_local_declaration_name(&namespace.id.name);

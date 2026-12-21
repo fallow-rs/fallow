@@ -29,13 +29,12 @@ fn require_destructured_with_rest_returns_empty() {
 }
 
 #[test]
-fn require_destructured_computed_property_skipped() {
+fn require_destructured_computed_property_reads_the_whole_module() {
     let info = parse_source("const key = 'x';\nconst { [key]: val, b } = require('./mod');");
     assert_eq!(info.require_calls.len(), 1);
-    assert_eq!(
-        info.require_calls[0].destructured_names,
-        vec!["b"],
-        "Computed property should be skipped, only 'b' captured"
+    assert!(
+        info.require_calls[0].destructured_names.is_empty(),
+        "a computed key can select each export, so no list of names is complete"
     );
 }
 
@@ -59,14 +58,14 @@ fn dynamic_import_destructured_empty_object() {
 }
 
 #[test]
-fn dynamic_import_destructured_computed_property_skipped() {
+fn dynamic_import_destructured_computed_property_escapes() {
     let info =
         parse_source("async function f() { const { [key]: val, b } = await import('./mod'); }");
     assert_eq!(info.dynamic_imports.len(), 1);
-    assert_eq!(
-        info.dynamic_imports[0].destructured_names,
-        vec!["b"],
-        "Computed property should be skipped in dynamic import destructuring"
+    assert!(info.dynamic_imports[0].destructured_names.is_empty());
+    assert!(
+        info.dynamic_imports[0].value_escapes,
+        "a computed key can select each export"
     );
 }
 

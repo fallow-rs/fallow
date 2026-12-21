@@ -66,7 +66,8 @@ impl EffectiveExportBinding {
         }
     }
 
-    /// Whether this binding is the implicit default export of an SFC file.
+    /// Whether this binding is a default export that no declaration spells: the
+    /// component of an SFC file, or the module object of a CommonJS module.
     #[must_use]
     pub const fn is_implicit_default(self) -> bool {
         matches!(self.kind, EffectiveExportBindingKind::ImplicitDefault)
@@ -754,6 +755,17 @@ impl EffectiveExportIndex {
             .map_or(&[], Box::as_ref)
     }
 
+    /// Whether the default export of `module` is its CommonJS module object.
+    /// A read of a member of that default then reads the named export.
+    pub(super) fn defaults_to_module_object(&self, module: &super::ModuleNode) -> bool {
+        module.has_cjs_exports()
+            && matches!(
+                self.resolve(module.file_id, "default", ExportNamespace::Value),
+                EffectiveExportResolution::Unique(binding)
+                    if binding.is_implicit_default() && binding.origin_file() == module.file_id
+            )
+    }
+
     pub(super) fn is_declaration_slot(
         &self,
         exports: &[ExportSymbol],
@@ -1056,7 +1068,7 @@ fn seed_implicit_default(
     resolutions: &mut FxHashMap<ExportKey, NamespaceResolutions>,
     queue: &mut VecDeque<ExportLookup>,
 ) {
-    if !has_implicit_default(&module.path) {
+    if !has_implicit_default(module) {
         return;
     }
     let name = interner.intern("default");
@@ -1081,12 +1093,18 @@ fn seed_implicit_default(
 ///
 /// An SFC file defaults to its component. A CSS Module defaults to its class
 /// map object, so `export { default as ui } from './ui.module.css'` binds a
-/// real export (issue #5162).
-fn has_implicit_default(path: &std::path::Path) -> bool {
+/// real export (issue #5162). A CommonJS module defaults to its module object,
+/// unless the module exports or forwards a `default` of its own.
+fn has_implicit_default(module: &ResolvedModule) -> bool {
     matches!(
-        path.extension().and_then(std::ffi::OsStr::to_str),
+        module.path.extension().and_then(std::ffi::OsStr::to_str),
         Some("vue" | "svelte" | "astro")
-    ) || super::build::is_css_module_path(path)
+    ) || super::build::is_css_module_path(&module.path)
+        || (module.has_cjs_exports
+            && !module
+                .re_exports
+                .iter()
+                .any(|re_export| re_export.info.exported_name == "default"))
 }
 
 fn collect_observers(

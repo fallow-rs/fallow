@@ -306,7 +306,7 @@ impl ModuleInfoExtractor {
             // shape is what reported every member of a destructured factory result
             // as unused.
             BindingPattern::ObjectPattern(pattern) => {
-                let Some(keys) = crate::visitor::destructured_factory_keys(pattern) else {
+                let Some(keys) = crate::visitor::destructured_static_keys(pattern) else {
                     // A rest element or computed key can read any property.
                     if !awaited {
                         self.factory_whole_object_candidates.push(callee_name);

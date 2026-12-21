@@ -7,6 +7,9 @@ use fallow_types::results::UnusedDependency;
 
 use super::plan::{CapturedHashes, FixPlan, SkipReason};
 
+/// The byte order mark that some Windows editors put at the start of a file.
+const BYTE_ORDER_MARK: &str = "\u{feff}";
+
 /// One queued `package.json` edit: which package to drop from which array,
 /// plus the reachability caveats the analysis put on the finding.
 ///
@@ -98,10 +101,15 @@ fn process_package_dependency_removals(
     let Ok(Some(content)) = input.plan.read_document(pkg_path) else {
         return;
     };
-    if serde_json::from_str::<serde_json::Value>(&content).is_err() {
+    // A JSON parser rejects a leading byte order mark. Keep it apart from the
+    // text that the fixer edits, and write it back in front of the result.
+    let (bom, manifest) = content
+        .strip_prefix(BYTE_ORDER_MARK)
+        .map_or(("", content.as_str()), |rest| (BYTE_ORDER_MARK, rest));
+    if serde_json::from_str::<serde_json::Value>(manifest).is_err() {
         return;
     }
-    let mut document = content.clone();
+    let mut document = manifest.to_owned();
     let mut changed = false;
     for removal in removals {
         let properties = dependency_ranges(&document, removal);
@@ -151,7 +159,7 @@ fn process_package_dependency_removals(
         input.plan.stage_existing(
             pkg_path.to_path_buf(),
             content.as_bytes(),
-            document.into_bytes(),
+            [bom, document.as_str()].concat().into_bytes(),
         );
     }
 }
@@ -494,6 +502,40 @@ mod tests {
         ));
         assert!(repeated.is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn dependency_removal_keeps_a_leading_byte_order_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("package.json");
+        std::fs::write(
+            &path,
+            "\u{feff}{\"dependencies\":{\"drop\":\"1\",\"keep\":\"1\"}}",
+        )
+        .unwrap();
+        let mut results = fallow_types::results::AnalysisResults::default();
+        results.unused_dependencies.push(
+            fallow_types::output_dead_code::UnusedDependencyFinding::with_actions(unused_dep(
+                &path, "drop",
+            )),
+        );
+
+        let mut fixes = Vec::new();
+        assert!(!run_fix_deps(
+            root,
+            &results,
+            OutputFormat::Json,
+            false,
+            &mut fixes
+        ));
+
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0]["applied"], true);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "\u{feff}{\"dependencies\":{\"keep\":\"1\"}}"
+        );
     }
 
     #[test]
