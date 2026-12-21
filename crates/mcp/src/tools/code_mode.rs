@@ -93,7 +93,9 @@ use code_mode_envelope::{
     SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
     reject_file_write_params, rejected_before_dispatch,
 };
-use code_mode_json::{reject_non_finite_js_numbers, stringify_json, stringify_params};
+use code_mode_json::{
+    eval_and_stringify_result, reject_non_finite_js_numbers, stringify_json, stringify_params,
+};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
@@ -232,9 +234,7 @@ fn run_code_mode_eval(
 ) -> Result<String, String> {
     context.with(|ctx| -> Result<String, String> {
         install_globals(&ctx, state).map_err(|err| js_error_message(&ctx, &err))?;
-        let source = user_source(code);
-        ctx.eval::<Value, _>(source)
-            .and_then(|value| stringify_json(&ctx, value))
+        eval_and_stringify_result(&ctx, &user_source(code))
             .map_err(|err| js_error_message(&ctx, &err))
     })
 }

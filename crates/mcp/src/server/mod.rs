@@ -40,6 +40,7 @@ use crate::tools::{
     with_request_cancellation,
 };
 
+mod rust_dispatch;
 #[cfg(test)]
 mod tests;
 
@@ -233,29 +234,17 @@ impl FallowMcp {
         if !group.key.is_empty() {
             args.remove(group.key);
         }
-        if name == "explain" {
-            match (args.contains_key("rule"), args.remove("tool")) {
-                (true, None) => {}
-                (false, Some(serde_json::Value::String(tool))) => {
-                    return Ok(match crate::tool_guides::tool_guide(&tool) {
-                        Some(guide) => {
-                            CallToolResult::structured(crate::resources::tool_guide_payload(guide))
-                        }
-                        None => invalid_for_tool(
-                            "explain",
-                            crate::routes::unknown_tool_message(&tool),
-                            "tool",
-                        ),
-                    });
-                }
-                _ => {
-                    return Ok(invalid_for_tool(
-                        "explain",
-                        "Set exactly one of rule or tool.",
-                        "rule, tool",
-                    ));
-                }
-            }
+        let root = args
+            .get("root")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if let Some(error) = rust_dispatch::unsupported_rust_dispatch(name, kind, root.as_deref()) {
+            return Ok(error);
+        }
+        if name == "explain"
+            && let Some(result) = dispatch_explain(&mut args)
+        {
+            return Ok(result);
         }
         macro_rules! invoke {
             ($handler:ident) => {{
@@ -274,7 +263,10 @@ impl FallowMcp {
         crate::tools::PRESENTATION
             .scope(presentation, async move {
                 match (name, kind) {
-                    ("analyze", "combined") => crate::tools::run_combined_tool(args).await,
+                    ("analyze", "combined") => with_mixed_root_warning(
+                        root.as_deref(),
+                        crate::tools::run_combined_tool(args).await,
+                    ),
                     ("analyze", "dead-code") => invoke!(run_analyze),
                     ("analyze", "architecture") => invoke!(check_architecture),
                     ("analyze", "duplication") => invoke!(find_duplication),
@@ -580,6 +572,29 @@ impl FallowMcp {
         run_submit_feedback(&self.binary, params.0).await
     }
 }
+fn dispatch_explain(args: &mut Arguments) -> Option<CallToolResult> {
+    match (args.contains_key("rule"), args.remove("tool")) {
+        (true, None) => None,
+        (false, Some(serde_json::Value::String(tool))) => {
+            Some(match crate::tool_guides::tool_guide(&tool) {
+                Some(guide) => {
+                    CallToolResult::structured(crate::resources::tool_guide_payload(guide))
+                }
+                None => invalid_for_tool(
+                    "explain",
+                    crate::routes::unknown_tool_message(&tool),
+                    "tool",
+                ),
+            })
+        }
+        _ => Some(invalid_for_tool(
+            "explain",
+            "Set exactly one of rule or tool.",
+            "rule, tool",
+        )),
+    }
+}
+
 pub fn invalid(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(
         crate::tools::typed_validation_error_body(
@@ -683,6 +698,11 @@ impl FallowMcp {
         )
     )]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
+        if let Some(error) =
+            rust_dispatch::unsupported_rust_tool("fix_preview", params.0.root.as_deref())
+        {
+            return Ok(error);
+        }
         run_fix_preview(params.0).await
     }
     /// Apply approved fixes. The server sets `no_cache: true` automatically. Pass the entire fix_preview report as plan, including fixes and protocol_version. Match the root and scope.
@@ -698,6 +718,11 @@ impl FallowMcp {
         InputResponses(responses): InputResponses,
         RequestState(state): RequestState,
     ) -> Result<CallToolResponse, McpError> {
+        if let Some(error) =
+            rust_dispatch::unsupported_rust_tool("fix_apply", params.0.options.root.as_deref())
+        {
+            return Ok(CallToolResponse::Complete(error));
+        }
         run_fix_apply_confirmed(
             params.0,
             &context,

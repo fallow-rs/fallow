@@ -37,6 +37,9 @@ pub const CARGO_FALLOW_BIN_ENV: &str = "CARGO_FALLOW_BIN";
 
 const BINARY_NAME: &str = "cargo-fallow";
 const NOT_FOUND_CODE: &str = "FALLOW_RUST_BINARY_NOT_FOUND";
+const INVALID_REPORT_CODE: &str = "FALLOW_RUST_INVALID_REPORT";
+const INVALID_REPORT_HELP: &str =
+    "Verify that cargo-fallow matches this version of fallow-mcp and outputs a JSON report object.";
 const UNSUPPORTED_PARAMS_CODE: &str = "FALLOW_RUST_UNSUPPORTED_PARAMS";
 pub(super) const UNSUPPORTED_TOOL_CODE: &str = "FALLOW_RUST_UNSUPPORTED_TOOL";
 const NO_CACHED_MAP_CODE: &str = "CARGO_FALLOW_NO_CACHED_MAP";
@@ -394,12 +397,84 @@ pub async fn run_rust_call(
     super::run_child(
         command,
         false,
+        super::ChildOutputMode::CargoJsonReport,
         super::timeout_duration(),
         super::output_limit(None),
         call.tool,
     )
     .await
     .map(explain_missing_map)
+}
+
+/// Validate `cargo-fallow` stdout on exit 0 or exit 1.
+///
+/// Cargo commands always pass `--format json --quiet`, so a successful or
+/// findings exit must emit a valid JSON report object with the supported
+/// `protocol_version`, a non-empty `kind`, and no `"error": true` flag.
+pub(super) fn validate_cargo_stdout(
+    binary: &str,
+    exit_code: i32,
+    stdout: &str,
+    stderr: &str,
+) -> Result<(), String> {
+    if exit_code != 0 && exit_code != 1 {
+        return Ok(());
+    }
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        let stderr = stderr.trim();
+        let message = if stderr.is_empty() {
+            format!("cargo-fallow binary `{binary}` exited with code {exit_code} and empty stdout")
+        } else {
+            format!(
+                "cargo-fallow binary `{binary}` exited with code {exit_code} and empty stdout: {stderr}"
+            )
+        };
+        return Err(invalid_report_body(message));
+    }
+    let value: serde_json::Value = serde_json::from_str(trimmed).map_err(|err| {
+        invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` exited with code {exit_code} and invalid JSON stdout: {err}"
+        ))
+    })?;
+    let Some(object) = value.as_object() else {
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` exited with code {exit_code} and non-object JSON stdout"
+        )));
+    };
+    if object.get("error").and_then(serde_json::Value::as_bool) == Some(true) {
+        let detail = object
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .filter(|msg| !msg.trim().is_empty())
+            .map_or_else(String::new, |msg| format!(": {msg}"));
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` returned an error payload with exit code {exit_code}{detail}"
+        )));
+    }
+    if object.get("protocol_version")
+        != Some(&serde_json::Value::from(
+            fallow_output::wire::REPORT_PROTOCOL_VERSION,
+        ))
+    {
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` returned a JSON object without a supported protocol_version"
+        )));
+    }
+    if object
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .is_none_or(|kind| kind.trim().is_empty())
+    {
+        return Err(invalid_report_body(format!(
+            "cargo-fallow binary `{binary}` returned a JSON object without a report kind"
+        )));
+    }
+    Ok(())
+}
+
+fn invalid_report_body(message: String) -> String {
+    typed_validation_error_body(message, INVALID_REPORT_CODE, INVALID_REPORT_HELP, CONTEXT)
 }
 
 /// A missing coverage map keeps the message and the help of `cargo-fallow`,
@@ -954,5 +1029,55 @@ mod tests {
             .position(|arg| arg == "--threshold")
             .expect("--threshold arg");
         assert_eq!(call.args[idx + 1], "0");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn malformed_empty_and_non_report_cargo_stdout_is_rejected_on_exit_zero_and_one() {
+        let invalid_outputs = [
+            ("empty", ""),
+            ("whitespace", "   \n\t  "),
+            ("malformed text", "not valid json"),
+            ("json null", "null"),
+            ("json scalar", "42"),
+            ("json string", "\"ok\""),
+            ("json array", "[]"),
+            ("empty object", "{}"),
+            ("error object", r#"{"error":true,"message":"boom"}"#),
+            (
+                "protocol error object",
+                r#"{"protocol_version":1,"error":true,"message":"boom"}"#,
+            ),
+            ("version only", r#"{"protocol_version":1}"#),
+            (
+                "version and schema only",
+                r#"{"protocol_version":1,"schema_version":1}"#,
+            ),
+        ];
+
+        for exit_code in [0, 1] {
+            for (label, stdout) in invalid_outputs {
+                let dir = workspace(&[]);
+                let stub = stub_binary(dir.path(), stdout, exit_code);
+                let call =
+                    duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
+                let result = run_rust_call(&stub, call).await.expect("tool result");
+                assert_eq!(
+                    result.is_error,
+                    Some(true),
+                    "exit {exit_code} with {label} stdout must fail: {result:?}"
+                );
+                let value: serde_json::Value =
+                    serde_json::from_str(&result_text(&result)).expect("json error body");
+                assert_eq!(
+                    value["error"], true,
+                    "exit {exit_code} with {label} must return typed error: {value}"
+                );
+                assert_eq!(
+                    value["code"], "FALLOW_RUST_INVALID_REPORT",
+                    "exit {exit_code} with {label} must return FALLOW_RUST_INVALID_REPORT: {value}"
+                );
+            }
+        }
     }
 }
