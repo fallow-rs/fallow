@@ -300,9 +300,16 @@ GATE_PATH_REAL=()
 # drive-letter path such as C:/repo or C:\repo is absolute. On POSIX systems,
 # C:/repo is relative and must stay relative.
 GATE_IS_WINDOWS=0
-case "${OSTYPE:-}:${MSYSTEM:-}" in
-  msys*:* | cygwin*:* | *:MINGW* | *:MSYS* | *:UCRT* | *:CLANG* | *:CYGWIN*)
+case "${OSTYPE:-}" in
+  msys* | cygwin*)
     GATE_IS_WINDOWS=1
+    ;;
+  "")
+    case "${MSYSTEM:-}" in
+      MINGW* | MSYS* | UCRT* | CLANG* | CYGWIN*)
+        GATE_IS_WINDOWS=1
+        ;;
+    esac
     ;;
 esac
 
@@ -2506,8 +2513,8 @@ gate_other_work_tree() {
 # without a new line. A plain word holds only letters, digits and `-_./=:,@+%`
 # (no glob, `~` or `{`). A double-quoted word cannot hold `$`, a backquote or
 # a backslash. A `-C` directory cannot start with `-`, `+` or `=`, and a `cd`
-# directory must start with `/`, `./` or `../`, or be `.` or `..`. After the
-# subcommand, only the options in
+# directory must start with `/`, `./`, `../`, or (on Windows) a drive root
+# (`C:/` or `C:\`), or be `.` or `..`. After the subcommand, only the options in
 # gate_inert_option are allowed; a quoted word is allowed only as the value of
 # `-m` or `--message`. Nothing else is allowed: no other operator, expansion,
 # redirection, environment prefix or git option such as `-c`. Each directory

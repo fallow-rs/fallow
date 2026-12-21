@@ -2626,7 +2626,7 @@ fn gate_follows_windows_drive_paths_on_windows() {
   target="$1"
   shift
   case "$target" in
-    [A-Za-z]:[\\/]*)
+    [Cc]:[\\/]*)
       target="${target//\\//}"
       target="$FAKE_C_DRIVE${target:2}"
       ;;
@@ -2636,6 +2636,7 @@ fn gate_follows_windows_drive_paths_on_windows() {
   esac
   builtin cd ${opts[@]+"${opts[@]}"} "$target" "$@"
 }
+OSTYPE=msys
 "#,
     )
     .unwrap();
@@ -2788,20 +2789,26 @@ fn gate_keeps_drive_like_paths_relative_on_posix() {
         ),
     ];
 
-    for (case, command, expected) in cases {
-        let run = run_gate_with_env(
-            &gate,
-            &repo,
-            &home,
-            &command_payload(&repo, command),
-            &[("MSYSTEM", "")],
-        );
-        let stderr = String::from_utf8_lossy(&run.output.stderr);
-        assert_eq!(run.output.status.code(), Some(0), "{case}: stderr={stderr}");
-        assert_eq!(
-            run.audit_dirs, *expected,
-            "{case}: wrong audit roots for {command:?}; stderr={stderr}"
-        );
+    for msystem in ["", "MINGW64"] {
+        for (case, command, expected) in cases {
+            let run = run_gate_with_env(
+                &gate,
+                &repo,
+                &home,
+                &command_payload(&repo, command),
+                &[("MSYSTEM", msystem)],
+            );
+            let stderr = String::from_utf8_lossy(&run.output.stderr);
+            assert_eq!(
+                run.output.status.code(),
+                Some(0),
+                "{case} (MSYSTEM={msystem}): stderr={stderr}"
+            );
+            assert_eq!(
+                run.audit_dirs, *expected,
+                "{case} (MSYSTEM={msystem}): wrong audit roots for {command:?}; stderr={stderr}"
+            );
+        }
     }
 }
 
