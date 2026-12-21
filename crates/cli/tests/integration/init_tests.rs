@@ -990,3 +990,50 @@ fn init_and_recommend_label_bun_workspaces_and_disclose_seed_overrides_against_d
         init_pnpm.stderr
     );
 }
+
+#[test]
+fn init_rejects_unsupported_format_without_writing_files() {
+    for format in ["json", "sarif"] {
+        let dir = init_temp_dir(&format!("reject-format-{format}"));
+        let output = run_fallow_raw(&[
+            "init",
+            "--root",
+            dir.to_str().unwrap(),
+            "--format",
+            format,
+            "--quiet",
+        ]);
+        assert_eq!(
+            output.code, 2,
+            "init --format {format} must exit 2, stdout={}, stderr={}",
+            output.stdout, output.stderr
+        );
+        let combined = format!("{}\n{}", output.stdout, output.stderr);
+        assert!(
+            combined.contains("--format human"),
+            "error must name the supported format for init --format {format}: {combined}"
+        );
+        assert!(
+            !dir.join(".fallowrc.json").exists(),
+            "init --format {format} must not write .fallowrc.json"
+        );
+        cleanup(&dir);
+    }
+
+    let dir = init_temp_dir("accept-format-human");
+    let output = run_fallow_raw(&[
+        "init",
+        "--root",
+        dir.to_str().unwrap(),
+        "--format",
+        "human",
+        "--quiet",
+    ]);
+    assert_eq!(
+        output.code, 0,
+        "init --format human must succeed, stderr={}",
+        output.stderr
+    );
+    assert!(dir.join(".fallowrc.json").exists());
+    cleanup(&dir);
+}

@@ -934,3 +934,45 @@ fn mode_checks_use_explicit_values_even_before_the_command() {
         );
     }
 }
+
+#[test]
+fn init_rejects_non_human_explicit_formats() {
+    assert_eq!(rejection(&["init"]), None);
+    assert_eq!(rejection(&["init", "--format", "human"]), None);
+    for format in ["json", "sarif", "compact", "codeclimate"] {
+        let message = rejection(&["init", "--format", format])
+            .unwrap_or_else(|| panic!("init --format {format} must be rejected"));
+        assert_eq!(
+            message, "`fallow init` supports only `--format human`.",
+            "format={format}"
+        );
+    }
+}
+
+#[test]
+fn project_list_commands_reject_unsupported_explicit_formats() {
+    for command in [
+        &["project", "info"][..],
+        &["project", "workspaces"],
+        &["project", "boundaries"],
+    ] {
+        let name = command.join(" ");
+        assert_eq!(rejection(command), None, "{name}");
+        for accepted in ["human", "json"] {
+            let mut argv = command.to_vec();
+            argv.extend(["--format", accepted]);
+            assert_eq!(rejection(&argv), None, "{name} --format {accepted}");
+        }
+        for rejected_format in ["sarif", "compact", "codeclimate", "badge"] {
+            let mut argv = command.to_vec();
+            argv.extend(["--format", rejected_format]);
+            let message = rejection(&argv)
+                .unwrap_or_else(|| panic!("{name} --format {rejected_format} must be rejected"));
+            assert_eq!(
+                message,
+                format!("`fallow {name}` supports only `--format human` or `--format json`."),
+                "{name} --format {rejected_format}"
+            );
+        }
+    }
+}

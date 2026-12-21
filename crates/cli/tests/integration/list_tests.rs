@@ -374,8 +374,9 @@ fn list_human_show_all_omits_boundaries_when_not_requested() {
     assert_eq!(output.code, 0);
 
     assert!(
-        !output.stderr.contains("Boundaries:"),
-        "show_all human output should omit boundaries without --boundaries. Got stderr: {}",
+        !output.stdout.contains("Boundaries:") && !output.stderr.contains("Boundaries:"),
+        "show_all human output should omit boundaries without --boundaries. Got stdout: {}, stderr: {}",
+        output.stdout,
         output.stderr
     );
     assert!(
@@ -396,20 +397,45 @@ fn list_human_output_boundaries_section() {
     assert_eq!(output.code, 0);
 
     assert!(
-        output.stderr.contains("Boundaries: 3 zones, 2 rules"),
-        "human output should summarize configured boundaries. Got stderr: {}",
+        output.stdout.contains("Boundaries: 3 zones, 2 rules"),
+        "human output should write configured boundaries summary to stdout. Got stdout: {}, stderr: {}",
+        output.stdout,
         output.stderr
     );
     assert!(
-        output.stderr.contains("Zones:"),
-        "human output should include a zones section. Got stderr: {}",
-        output.stderr
+        output.stdout.contains("Zones:"),
+        "human output should write the zones section to stdout. Got stdout: {}",
+        output.stdout
     );
     assert!(
-        output.stderr.contains("Rules:"),
-        "human output should include a rules section. Got stderr: {}",
+        output.stdout.contains("Rules:"),
+        "human output should write the rules section to stdout. Got stdout: {}",
+        output.stdout
+    );
+    assert!(
+        !output.stderr.contains("Boundaries:") && !output.stderr.contains("Zones:"),
+        "human boundaries report must not write to stderr. Got stderr: {}",
         output.stderr
     );
+}
+
+#[test]
+fn project_list_commands_reject_unsupported_formats() {
+    for subcommand in ["project info", "project workspaces", "project boundaries"] {
+        for format in ["sarif", "compact"] {
+            let output = run_fallow(subcommand, "basic-project", &["--format", format]);
+            assert_eq!(
+                output.code, 2,
+                "{subcommand} --format {format} must exit 2, stdout={}, stderr={}",
+                output.stdout, output.stderr
+            );
+            assert!(
+                output.stderr.contains("--format human") && output.stderr.contains("--format json"),
+                "{subcommand} --format {format} error must list supported formats, stderr={}",
+                output.stderr
+            );
+        }
+    }
 }
 
 #[test]
