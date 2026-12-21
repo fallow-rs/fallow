@@ -546,3 +546,224 @@ fn report_from_rejects_inconsistent_and_malformed_empty_audit_envelopes() {
         "malformed skip flag must not synthesize clean SARIF runs: {malformed_skip_sarif}"
     );
 }
+
+#[test]
+fn sarif_percent_encodes_special_filename_uris_without_changing_codeclimate_paths() {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"sarif-uri-encoding","main":"src/index.ts"}"#,
+    );
+    write(root, "src/index.ts", "export const kept = 1;\n");
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+
+    let cases: &[(&str, &str)] = &[
+        (
+            "src/#hash?query&equals=.ts",
+            "src/%23hash%3Fquery&equals=.ts",
+        ),
+        ("src/what?query.ts", "src/what%3Fquery.ts"),
+        ("src/percent%25.ts", "src/percent%2525.ts"),
+        ("src/100% done.ts", "src/100%25%20done.ts"),
+        ("src/space name.ts", "src/space%20name.ts"),
+        (
+            "src/\u{65e5}\u{672c}\u{8a9e}-\u{e9}.ts",
+            "src/%E6%97%A5%E6%9C%AC%E8%AA%9E-%C3%A9.ts",
+        ),
+        ("src/[brackets].ts", "src/%5Bbrackets%5D.ts"),
+    ];
+
+    for (path, _) in cases {
+        write(root, path, "export const orphan = 1;\n");
+    }
+
+    let root_str = root.to_str().expect("UTF-8 root");
+    let live_sarif_out = run_ok(&[
+        "audit",
+        "--root",
+        root_str,
+        "--base",
+        "main",
+        "--format",
+        "sarif",
+        "--quiet",
+        "--no-cache",
+    ]);
+    let live_sarif = parse_json(&live_sarif_out);
+    let mut uris: Vec<String> = live_sarif["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .flat_map(|run| run["results"].as_array().into_iter().flatten())
+        .filter_map(|result| {
+            result
+                .pointer("/locations/0/physicalLocation/artifactLocation/uri")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .collect();
+    uris.sort();
+    uris.dedup();
+
+    let mut expected_uris: Vec<String> = cases.iter().map(|(_, uri)| (*uri).to_owned()).collect();
+    expected_uris.sort();
+    assert_eq!(
+        uris, expected_uris,
+        "SARIF URIs must percent-encode raw path segments once"
+    );
+
+    // CodeClimate paths keep raw filesystem characters except bracket escapes.
+    let codeclimate_out = run_ok(&[
+        "audit",
+        "--root",
+        root_str,
+        "--base",
+        "main",
+        "--format",
+        "codeclimate",
+        "--quiet",
+        "--no-cache",
+    ]);
+    let codeclimate = parse_json(&codeclimate_out);
+    let mut cc_paths: Vec<String> = codeclimate
+        .as_array()
+        .expect("codeclimate array")
+        .iter()
+        .filter_map(|issue| {
+            issue
+                .pointer("/location/path")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        })
+        .collect();
+    cc_paths.sort();
+    cc_paths.dedup();
+    assert!(
+        cc_paths.contains(&"src/space name.ts".to_owned()),
+        "CodeClimate must keep spaces unencoded: {cc_paths:?}"
+    );
+    assert!(
+        cc_paths.contains(&"src/percent%25.ts".to_owned()),
+        "CodeClimate must keep literal percent signs unencoded: {cc_paths:?}"
+    );
+}
+
+#[test]
+fn grouped_sarif_codeowners_decodes_rfc3986_uris_once_for_coexisting_space_and_percent_files() {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"sarif-codeowners-uri","main":"src/index.ts"}"#,
+    );
+    write(
+        root,
+        "CODEOWNERS",
+        "*.ts @default\n/src/a%20b.ts @literal\n",
+    );
+    write(root, "src/index.ts", "export const kept = 1;\n");
+    write(root, "src/a b.ts", "export const spaceFile = 1;\n");
+    write(root, "src/a%20b.ts", "export const literalFile = 1;\n");
+
+    let root_str = root.to_str().expect("UTF-8 root");
+    let out = run_ok(&[
+        "dead-code",
+        "--root",
+        root_str,
+        "--group-by",
+        "owner",
+        "--format",
+        "sarif",
+        "--quiet",
+        "--no-cache",
+    ]);
+    let sarif = parse_json(&out);
+    let mut owners: Vec<(String, String)> = sarif["runs"][0]["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .filter_map(|result| {
+            let uri = result
+                .pointer("/locations/0/physicalLocation/artifactLocation/uri")?
+                .as_str()?
+                .to_owned();
+            let owner = result.pointer("/properties/owner")?.as_str()?.to_owned();
+            Some((uri, owner))
+        })
+        .collect();
+    owners.sort();
+    assert_eq!(
+        owners,
+        vec![
+            ("src/a%20b.ts".to_owned(), "@default".to_owned()),
+            ("src/a%2520b.ts".to_owned(), "@literal".to_owned()),
+        ],
+        "CODEOWNERS must decode RFC 3986 SARIF URIs once so a b.ts and a%20b.ts keep distinct owners"
+    );
+}
+
+#[test]
+fn flags_and_security_sarif_percent_encode_special_filename_uris() {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"flags-security-sarif-uri","main":"src/a#b.ts"}"#,
+    );
+    write(
+        root,
+        "src/a#b.ts",
+        "export function handler(req: { query: { cmd: string } }) {\n  if (process.env.FEATURE_ALPHA) {\n    return eval(req.query.cmd);\n  }\n  return null;\n}\n",
+    );
+
+    let root_str = root.to_str().expect("UTF-8 root");
+    let flags_out = run_ok(&[
+        "flags",
+        "--root",
+        root_str,
+        "--format",
+        "sarif",
+        "--quiet",
+        "--no-cache",
+    ]);
+    let flags_sarif = parse_json(&flags_out);
+    let flag_uris: Vec<&str> = flags_sarif["runs"][0]["results"]
+        .as_array()
+        .expect("flag results")
+        .iter()
+        .filter_map(|r| {
+            r.pointer("/locations/0/physicalLocation/artifactLocation/uri")
+                .and_then(Value::as_str)
+        })
+        .collect();
+    assert_eq!(flag_uris, vec!["src/a%23b.ts"]);
+
+    let sec_out = run_ok(&[
+        "security",
+        "--root",
+        root_str,
+        "--format",
+        "sarif",
+        "--quiet",
+        "--no-cache",
+    ]);
+    let sec_sarif = parse_json(&sec_out);
+    let sec_uris: Vec<&str> = sec_sarif["runs"][0]["results"]
+        .as_array()
+        .expect("security results")
+        .iter()
+        .filter_map(|r| {
+            r.pointer("/locations/0/physicalLocation/artifactLocation/uri")
+                .and_then(Value::as_str)
+        })
+        .collect();
+    assert!(
+        !sec_uris.is_empty() && sec_uris.iter().all(|uri| *uri == "src/a%23b.ts"),
+        "security SARIF must percent-encode # in URIs: {sec_uris:?}"
+    );
+}

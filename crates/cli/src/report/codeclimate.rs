@@ -303,28 +303,34 @@ pub fn validate_saved_schema(
     if kind == EnvelopeKind::Security {
         return fallow_output::validate_saved_security_envelope(envelope);
     }
+    let label = envelope_schema_label(kind, envelope);
     let Some(value) = envelope.get("schema_version") else {
+        if kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope) {
+            return Err(format!(
+                "saved {label} envelope is missing required field `schema_version`"
+            ));
+        }
         // Early Fallow envelopes did not consistently carry a schema version.
         // Their typed shape remains the compatibility check below.
         return Ok(());
     };
     let Some(version) = value.as_u64() else {
         return Err(format!(
-            "saved {} envelope has a non-numeric `schema_version`",
-            envelope_kind_label(kind)
+            "saved {label} envelope has a non-numeric `schema_version`"
         ));
     };
-    let Some(current) = current_schema_version(kind) else {
+    let Some(current) = current_schema_version_for(kind, envelope) else {
         return Ok(());
     };
     if version == 0 || version > u64::from(current) {
         return Err(format!(
-            "unsupported saved {} schema version {version}; this Fallow version supports versions 1 through {current}",
-            envelope_kind_label(kind)
+            "unsupported saved {label} schema version {version}; this Fallow version supports versions 1 through {current}"
         ));
     }
     validate_saved_section_versions(kind, envelope)?;
-    if !saved_schema_is_legacy(kind, envelope) {
+    if (kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope))
+        || !saved_schema_is_legacy(kind, envelope)
+    {
         validate_current_saved_envelope(kind, envelope)?;
     }
     Ok(())
@@ -435,6 +441,7 @@ fn validate_saved_section_versions(
 enum SavedFieldType {
     Array,
     Boolean,
+    Integer,
     Object,
     String,
     UnsignedInteger,
@@ -445,6 +452,7 @@ impl SavedFieldType {
         match self {
             Self::Array => "an array",
             Self::Boolean => "a boolean",
+            Self::Integer => "an integer",
             Self::Object => "an object",
             Self::String => "a string",
             Self::UnsignedInteger => "a non-negative integer",
@@ -455,6 +463,7 @@ impl SavedFieldType {
         match self {
             Self::Array => value.is_array(),
             Self::Boolean => value.is_boolean(),
+            Self::Integer => value.as_i64().is_some(),
             Self::Object => value.is_object(),
             Self::String => value.is_string(),
             Self::UnsignedInteger => value.as_u64().is_some(),
@@ -675,15 +684,20 @@ fn validate_current_audit_envelope(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
 ) -> Result<(), String> {
+    let is_brief = is_audit_brief_envelope(envelope);
+    let expected_command = if is_brief { "audit-brief" } else { "audit" };
+    let label = envelope_schema_label(kind, envelope);
     let command = require_saved_field(kind, envelope, "command", SavedFieldType::String)?;
-    if command.as_str() != Some("audit") {
-        return Err("saved audit envelope field `command` must be `audit`".to_owned());
+    if command.as_str() != Some(expected_command) {
+        return Err(format!(
+            "saved {label} envelope field `command` must be `{expected_command}`"
+        ));
     }
     let verdict = require_saved_field(kind, envelope, "verdict", SavedFieldType::String)?;
     if !matches!(verdict.as_str(), Some("pass" | "warn" | "fail")) {
-        return Err(
-            "saved audit envelope field `verdict` must be `pass`, `warn`, or `fail`".to_owned(),
-        );
+        return Err(format!(
+            "saved {label} envelope field `verdict` must be `pass`, `warn`, or `fail`"
+        ));
     }
     require_saved_field(
         kind,
@@ -692,6 +706,9 @@ fn validate_current_audit_envelope(
         SavedFieldType::UnsignedInteger,
     )?;
     require_saved_field(kind, envelope, "base_ref", SavedFieldType::String)?;
+    if is_brief {
+        validate_current_audit_brief_fields(kind, envelope)?;
+    }
 
     let summary = require_saved_field(kind, envelope, "summary", SavedFieldType::Object)?;
     for field in [
@@ -746,6 +763,73 @@ fn validate_current_audit_envelope(
     Ok(())
 }
 
+fn validate_current_audit_brief_fields(
+    kind: EnvelopeKind,
+    envelope: &serde_json::Value,
+) -> Result<(), String> {
+    let triage = require_saved_field(kind, envelope, "triage", SavedFieldType::Object)?;
+    require_saved_nested_field(
+        kind,
+        triage,
+        "triage",
+        "files",
+        SavedFieldType::UnsignedInteger,
+    )?;
+    let risk_class = triage.get("risk_class").ok_or_else(|| {
+        "saved audit-brief envelope is missing required field `triage.risk_class`".to_owned()
+    })?;
+    if !matches!(risk_class.as_str(), Some("low" | "medium" | "high")) {
+        return Err(
+            "saved audit-brief envelope field `triage.risk_class` must be `low`, `medium`, or `high`"
+                .to_owned(),
+        );
+    }
+    let review_effort = triage.get("review_effort").ok_or_else(|| {
+        "saved audit-brief envelope is missing required field `triage.review_effort`".to_owned()
+    })?;
+    if !matches!(
+        review_effort.as_str(),
+        Some("glance" | "review" | "deep-dive")
+    ) {
+        return Err(
+            "saved audit-brief envelope field `triage.review_effort` must be `glance`, `review`, or `deep-dive`"
+                .to_owned(),
+        );
+    }
+
+    let graph_facts = require_saved_field(kind, envelope, "graph_facts", SavedFieldType::Object)?;
+    require_saved_nested_field(
+        kind,
+        graph_facts,
+        "graph_facts",
+        "exports_added",
+        SavedFieldType::UnsignedInteger,
+    )?;
+    require_saved_nested_field(
+        kind,
+        graph_facts,
+        "graph_facts",
+        "api_width_delta",
+        SavedFieldType::Integer,
+    )?;
+    require_saved_nested_field(
+        kind,
+        graph_facts,
+        "graph_facts",
+        "boundaries_touched",
+        SavedFieldType::Array,
+    )?;
+
+    let partition = require_saved_field(kind, envelope, "partition", SavedFieldType::Object)?;
+    require_saved_nested_field(kind, partition, "partition", "units", SavedFieldType::Array)?;
+    require_saved_nested_field(kind, partition, "partition", "order", SavedFieldType::Array)?;
+
+    if let Some(diff_risk) = envelope.get("diff_risk").filter(|value| !value.is_null()) {
+        parse_saved_section::<fallow_output::DiffRiskReport>(diff_risk, "audit-brief diff_risk")?;
+    }
+    Ok(())
+}
+
 // These shapes already enforce complete typed payloads and consistent totals.
 // Additive schema bumps must not restore permissive legacy reconstruction.
 const FIRST_STRICT_CHECK_SCHEMA_VERSION: u32 = 10;
@@ -761,7 +845,7 @@ pub fn saved_schema_is_legacy(kind: EnvelopeKind, envelope: &serde_json::Value) 
     let strict_floor = match kind {
         EnvelopeKind::DeadCode => Some(FIRST_STRICT_CHECK_SCHEMA_VERSION),
         EnvelopeKind::Architecture => Some(FIRST_STRICT_ARCHITECTURE_SCHEMA_VERSION),
-        _ => current_schema_version(kind),
+        _ => current_schema_version_for(kind, envelope),
     };
     strict_floor.is_some_and(|floor| version < u64::from(floor))
         || saved_sections(kind)
@@ -781,6 +865,24 @@ fn saved_section_is_legacy(section: SavedSection, envelope: &serde_json::Value) 
         .and_then(serde_json::Value::as_u64)
         .is_some_and(|version| version >= u64::from(section.first_decoupled_version))
         && saved_schema_is_legacy(section.kind, value)
+}
+
+fn is_audit_brief_envelope(envelope: &serde_json::Value) -> bool {
+    envelope.get("kind").and_then(serde_json::Value::as_str) == Some("audit-brief")
+}
+
+fn current_schema_version_for(kind: EnvelopeKind, envelope: &serde_json::Value) -> Option<u32> {
+    if kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope) {
+        return Some(fallow_output::wire::render_version("audit-brief"));
+    }
+    current_schema_version(kind)
+}
+
+fn envelope_schema_label(kind: EnvelopeKind, envelope: &serde_json::Value) -> &'static str {
+    if kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope) {
+        return "audit-brief";
+    }
+    envelope_kind_label(kind)
 }
 
 fn current_schema_version(kind: EnvelopeKind) -> Option<u32> {

@@ -124,6 +124,10 @@ function normalizeFallowUri(pathStr) {
   return pathStr.replace(/\\/g, "/").replace(/\[/g, "%5B").replace(/\]/g, "%5D");
 }
 
+function encodeFallowUri(pathStr) {
+  return pathStr.replace(/\\/g, "/").split("/").map(encodePathSegment).join("/");
+}
+
 function safeDecodeSegment(segment) {
   try {
     return decodeURIComponent(segment);
@@ -226,13 +230,16 @@ function addSetEntry(map, key, value) {
 function recordResultPath(index, rawPath, findingId, line) {
   if (typeof rawPath !== "string" || rawPath.length === 0) return;
   const clean = rawPath.replace(/\\/g, "/").replace(/^\.\//, "");
+  const encodedUri = encodeFallowUri(clean);
   const normalizedUri = normalizeFallowUri(clean);
   index.rawPaths.add(clean);
+  addSetEntry(index.byEncodedUri, encodedUri, clean);
   addSetEntry(index.byNormalizedUri, normalizedUri, clean);
   if (typeof findingId === "string" && findingId.length > 0) {
     index.byFindingId.set(findingId, clean);
   }
   if (Number.isInteger(line) && line > 0) {
+    addSetEntry(index.byEncodedUriAndLine, `${encodedUri}:${line}`, clean);
     addSetEntry(index.byUriAndLine, `${normalizedUri}:${line}`, clean);
   }
 }
@@ -241,6 +248,8 @@ export function buildResultsPathIndex(resultsDoc) {
   const index = {
     rawPaths: new Set(),
     byFindingId: new Map(),
+    byEncodedUri: new Map(),
+    byEncodedUriAndLine: new Map(),
     byNormalizedUri: new Map(),
     byUriAndLine: new Map(),
   };
@@ -254,12 +263,11 @@ export function buildResultsPathIndex(resultsDoc) {
     if (!node || typeof node !== "object") return;
 
     const findingId = typeof node.finding_id === "string" ? node.finding_id : null;
-    const line =
-      Number.isInteger(node.line)
-        ? node.line
-        : Number.isInteger(node.start_line)
-          ? node.start_line
-          : null;
+    const line = Number.isInteger(node.line)
+      ? node.line
+      : Number.isInteger(node.start_line)
+        ? node.start_line
+        : null;
 
     if (typeof node.path === "string") {
       recordResultPath(index, node.path, findingId, line);
@@ -267,7 +275,11 @@ export function buildResultsPathIndex(resultsDoc) {
     if (typeof node.file === "string") {
       recordResultPath(index, node.file, findingId, line);
     }
-    if (node.location && typeof node.location === "object" && typeof node.location.path === "string") {
+    if (
+      node.location &&
+      typeof node.location === "object" &&
+      typeof node.location.path === "string"
+    ) {
       const locLine = Number.isInteger(node.location.line) ? node.location.line : line;
       recordResultPath(index, node.location.path, findingId, locLine);
     }
@@ -291,25 +303,37 @@ function loadResultsPathIndex(resultsPath) {
   }
 }
 
-function resolveFromResultsIndex(rawUri, context) {
+function resolveFromResultsIndex(rawUri, context, allowLegacy = false) {
   const index = context?.resultsIndex;
   if (!index) return null;
   const cleanRaw = rawUri.replace(/\\/g, "/").replace(/^\.\//, "");
   if (context.findingId) {
     const exact = index.byFindingId.get(context.findingId);
-    if (exact && normalizeFallowUri(exact) === cleanRaw) {
+    if (exact && (encodeFallowUri(exact) === cleanRaw || normalizeFallowUri(exact) === cleanRaw)) {
       return exact;
     }
   }
   if (Number.isInteger(context.startLine) && context.startLine > 0) {
-    const candidates = index.byUriAndLine.get(`${cleanRaw}:${context.startLine}`);
-    if (candidates && candidates.size === 1) {
-      return [...candidates][0];
+    const encodedCandidates = index.byEncodedUriAndLine.get(`${cleanRaw}:${context.startLine}`);
+    if (encodedCandidates && encodedCandidates.size === 1) {
+      return [...encodedCandidates][0];
+    }
+    if (allowLegacy) {
+      const candidates = index.byUriAndLine.get(`${cleanRaw}:${context.startLine}`);
+      if (candidates && candidates.size === 1) {
+        return [...candidates][0];
+      }
     }
   }
-  const byUri = index.byNormalizedUri.get(cleanRaw);
-  if (byUri && byUri.size === 1) {
-    return [...byUri][0];
+  const byEncoded = index.byEncodedUri.get(cleanRaw);
+  if (byEncoded && byEncoded.size === 1) {
+    return [...byEncoded][0];
+  }
+  if (allowLegacy) {
+    const byUri = index.byNormalizedUri.get(cleanRaw);
+    if (byUri && byUri.size === 1) {
+      return [...byUri][0];
+    }
   }
   return null;
 }
@@ -344,7 +368,11 @@ export function rebaseArtifactUri(uri, prefixSegments, rootDir = "", context = n
   const rawSegments = normalizeSegments(uri, (seg) => seg);
   const bracketSegments = normalizeSegments(uri, decodeFallowBrackets);
   const uriDecodedSegments = normalizeSegments(uri, safeDecodeSegment);
-  const indexedPath = resolveFromResultsIndex(uri, context);
+  const indexedPath = resolveFromResultsIndex(
+    uri,
+    context,
+    !existsUnder(rootDir, uriDecodedSegments),
+  );
 
   if (HAS_COLON_SCHEME_RE.test(uri)) {
     const isLocalFile =
@@ -365,9 +393,15 @@ export function rebaseArtifactUri(uri, prefixSegments, rootDir = "", context = n
     );
   } else if (rawSegments.length === 0) {
     finalSegments = [...prefixSegments];
-  } else if (rawSegments[0] === "..") {
-    const baseSegments = existsUnder(rootDir, rawSegments) ? rawSegments : bracketSegments;
+  } else if (uriDecodedSegments[0] === "..") {
+    const baseSegments = existsUnder(rootDir, uriDecodedSegments)
+      ? uriDecodedSegments
+      : existsUnder(rootDir, rawSegments)
+        ? rawSegments
+        : uriDecodedSegments;
     finalSegments = combinePrefixAndSegments(prefixSegments, baseSegments);
+  } else if (existsUnder(rootDir, uriDecodedSegments)) {
+    finalSegments = [...prefixSegments, ...uriDecodedSegments];
   } else if (existsUnder(rootDir, rawSegments)) {
     finalSegments = [...prefixSegments, ...rawSegments];
   } else if (existsUnder(rootDir, bracketSegments)) {
@@ -377,15 +411,11 @@ export function rebaseArtifactUri(uri, prefixSegments, rootDir = "", context = n
     if (mixedBracket !== null) {
       finalSegments = [...prefixSegments, ...mixedBracket];
     } else if (startsWithSegments(uriDecodedSegments, prefixSegments)) {
-      finalSegments = existsUnder(rootDir, uriDecodedSegments)
-        ? [...prefixSegments, ...uriDecodedSegments]
-        : uriDecodedSegments;
-    } else if (existsUnder(rootDir, uriDecodedSegments)) {
-      finalSegments = [...prefixSegments, ...uriDecodedSegments];
+      finalSegments = uriDecodedSegments;
     } else if (startsWithSegments(bracketSegments, prefixSegments)) {
       finalSegments = bracketSegments;
     } else {
-      finalSegments = [...prefixSegments, ...bracketSegments];
+      finalSegments = [...prefixSegments, ...uriDecodedSegments];
     }
   }
 
@@ -421,6 +451,14 @@ function walkSarifNode(node, prefixSegments, rootDir, context) {
     if (SKIP_KEYS.has(key)) continue;
     if (key === "artifactLocation" || key === "analysisTarget") {
       rebaseArtifactLocation(value, prefixSegments, rootDir, nextContext);
+    } else if (key === "relatedLocations" || key === "codeFlows") {
+      // Primary finding IDs belong only to the primary result location, never
+      // to related callers or code-flow hops in other files.
+      walkSarifNode(value, prefixSegments, rootDir, {
+        ...nextContext,
+        findingId: null,
+        startLine: null,
+      });
     } else if (key === "results" && Array.isArray(value)) {
       for (const result of value) {
         const findingId = result?.partialFingerprints?.["fallowFinding/v1"] ?? null;

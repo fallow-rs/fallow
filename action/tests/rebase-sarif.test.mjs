@@ -157,7 +157,10 @@ test("rebases locations, relatedLocations, codeFlows, artifacts and spaces witho
   );
 
   const run1 = doc.runs[1];
-  assert.equal(run1.results[0].locations[0].physicalLocation.artifactLocation.uri, "nested/my%20app/src/a.ts");
+  assert.equal(
+    run1.results[0].locations[0].physicalLocation.artifactLocation.uri,
+    "nested/my%20app/src/a.ts",
+  );
   assert.equal(
     run1.results[0].relatedLocations[0].physicalLocation.artifactLocation.uri,
     "nested/my%20app/src/b.ts",
@@ -194,8 +197,8 @@ test("avoids double prefix unless the duplicated nested path exists under rootDi
   // Both literal and decoded percent-escape filenames exist side by side.
   writeFileSync(join(nestedRoot, "src", "branch-100%.ts"), "export const p1 = 1;\n");
   writeFileSync(join(nestedRoot, "src", "branch-100%25.ts"), "export const p2 = 2;\n");
-  const litUri = rebaseArtifactUri("src/branch-100%25.ts", prefix, nestedRoot);
-  const decUri = rebaseArtifactUri("src/branch-100%.ts", prefix, nestedRoot);
+  const litUri = rebaseArtifactUri("src/branch-100%2525.ts", prefix, nestedRoot);
+  const decUri = rebaseArtifactUri("src/branch-100%25.ts", prefix, nestedRoot);
   assert.equal(litUri, "nested/app/src/branch-100%2525.ts");
   assert.equal(decUri, "nested/app/src/branch-100%25.ts");
   assert.equal(decodeUriPath(litUri), "nested/app/src/branch-100%25.ts");
@@ -221,18 +224,15 @@ test("handles parent traversal, absolute URIs, uriBaseId, and special characters
     rebaseArtifactUri("src/file #1?.ts", ["nested", "my app"]),
     "nested/my%20app/src/file%20%231%3F.ts",
   );
-  assert.equal(
-    rebaseArtifactUri("src/item;1.ts", ["nested", "app"]),
-    "nested/app/src/item%3B1.ts",
-  );
+  assert.equal(rebaseArtifactUri("src/item;1.ts", ["nested", "app"]), "nested/app/src/item%3B1.ts");
 
   // Literal percent escapes in both root and source filenames must survive URI decoding.
   assert.equal(
-    rebaseArtifactUri("src/branch-100%25.ts", ["nested", "app"]),
+    rebaseArtifactUri("src/branch-100%2525.ts", ["nested", "app"]),
     "nested/app/src/branch-100%2525.ts",
   );
   assert.equal(
-    decodeUriPath(rebaseArtifactUri("src/branch-100%25.ts", ["nested", "dir-100%25"])),
+    decodeUriPath(rebaseArtifactUri("src/branch-100%2525.ts", ["nested", "dir-100%25"])),
     "nested/dir-100%25/src/branch-100%25.ts",
   );
   // Idempotent on second pass for literal percent escapes.
@@ -260,7 +260,10 @@ test("handles parent traversal, absolute URIs, uriBaseId, and special characters
     ],
   };
   rebaseSarifDocument(doc, "nested/app");
-  assert.equal(doc.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, "src/a.ts");
+  assert.equal(
+    doc.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri,
+    "src/a.ts",
+  );
 });
 
 test("resolves nested root prefix and preserves default dot and explicit prefix overrides", (t) => {
@@ -269,10 +272,7 @@ test("resolves nested root prefix and preserves default dot and explicit prefix 
   const nested = join(dir, "nested", "my app");
   mkdirSync(nested, { recursive: true });
 
-  assert.equal(
-    resolveSarifPrefix({ root: ".", workspace: dir, cwd: dir }).prefix,
-    "",
-  );
+  assert.equal(resolveSarifPrefix({ root: ".", workspace: dir, cwd: dir }).prefix, "");
   assert.equal(
     resolveSarifPrefix({ root: "nested/my app", workspace: dir, cwd: dir }).prefix,
     "nested/my app",
@@ -317,10 +317,7 @@ test("refuses symlink SARIF file and leaves default root file byte-identical", (
   const raw = '{"version":"2.1.0","runs":[{"results":[]}]}\n';
   writeFileSync(sarifPath, raw);
 
-  assert.equal(
-    rebaseSarifFile(sarifPath, { root: ".", workspace: dir, cwd: dir }),
-    false,
-  );
+  assert.equal(rebaseSarifFile(sarifPath, { root: ".", workspace: dir, cwd: dir }), false);
   assert.equal(readFileSync(sarifPath, "utf8"), raw);
 
   const linkPath = join(dir, "link.sarif");
@@ -388,12 +385,15 @@ fi
   // Nested root with spaces -> every location and relatedLocation resolves to a workspace file.
   const nestedRes = runAnalyze("nested/my app", ".fallow-nested");
   assert.equal(nestedRes.status, 0, nestedRes.stdout + nestedRes.stderr);
-  const rebased = JSON.parse(readFileSync(join(work, ".fallow-nested", "fallow-results.sarif"), "utf8"));
+  const rebased = JSON.parse(
+    readFileSync(join(work, ".fallow-nested", "fallow-results.sarif"), "utf8"),
+  );
   const uris = [
     rebased.runs[0].artifacts[0].location.uri,
     rebased.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri,
     rebased.runs[0].results[0].relatedLocations[0].physicalLocation.artifactLocation.uri,
-    rebased.runs[0].results[0].codeFlows[0].threadFlows[0].locations[0].location.physicalLocation.artifactLocation.uri,
+    rebased.runs[0].results[0].codeFlows[0].threadFlows[0].locations[0].location.physicalLocation
+      .artifactLocation.uri,
     rebased.runs[1].results[0].locations[0].physicalLocation.artifactLocation.uri,
     rebased.runs[1].results[0].relatedLocations[0].physicalLocation.artifactLocation.uri,
   ];
@@ -489,10 +489,7 @@ test("preserves pre-existing file on EEXIST temp collision, disambiguates bracke
   // 5. Symlinked root with `..` resolves symlink before parent traversal.
   mkdirSync(join(root, "real", "child"), { recursive: true });
   symlinkSync(join(root, "real", "child"), join(root, "alias"));
-  assert.equal(
-    resolveSarifPrefix({ root: "alias/..", workspace: root, cwd: root }).prefix,
-    "real",
-  );
+  assert.equal(resolveSarifPrefix({ root: "alias/..", workspace: root, cwd: root }).prefix, "real");
 
   // 6. External Git checkout outside GITHUB_WORKSPACE does not steal a prefix when cwd is inside workspace.
   const externalRepo = mkdtempSync(join(tmpdir(), "fallow-external-git-"));
@@ -507,4 +504,119 @@ test("preserves pre-existing file on EEXIST temp collision, disambiguates bracke
     }).prefix,
     "",
   );
+});
+
+test("rebases RFC 3986 CLI SARIF URIs without double-encoding in empty and non-empty prefix modes", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-sarif-rfc3986-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const nested = join(root, "packages", "a");
+  mkdirSync(join(nested, "src"), { recursive: true });
+
+  // Coexisting literal percent-escape and raw percent filenames plus brackets and special characters.
+  const files = [
+    ["src/percent%25.ts", "src/percent%2525.ts"],
+    ["src/percent%.ts", "src/percent%25.ts"],
+    ["src/[brackets].ts", "src/%5Bbrackets%5D.ts"],
+    ["src/#hash?query&equals=.ts", "src/%23hash%3Fquery&equals=.ts"],
+    ["src/what?query.ts", "src/what%3Fquery.ts"],
+    ["src/100% done.ts", "src/100%25%20done.ts"],
+    ["src/space name.ts", "src/space%20name.ts"],
+    ["src/日本語-é.ts", "src/%E6%97%A5%E6%9C%AC%E8%AA%9E-%C3%A9.ts"],
+  ];
+
+  for (const [relPath] of files) {
+    writeFileSync(join(nested, relPath), "export const orphan = 1;\n");
+  }
+
+  const prefix = ["packages", "a"];
+
+  // Non-empty prefix with rootDir: no double-encoding, exact disambiguation of coexisting percent files.
+  for (const [relPath, cliUri] of files) {
+    const rebased = rebaseArtifactUri(cliUri, prefix, nested);
+    assert.equal(rebased, `packages/a/${cliUri}`, `with rootDir for ${relPath}`);
+    assert.equal(decodeUriPath(rebased), `packages/a/${relPath}`, `decoded for ${relPath}`);
+    // Idempotent on second pass.
+    assert.equal(rebaseArtifactUri(rebased, prefix, nested), rebased, `idempotent for ${relPath}`);
+  }
+
+  // Non-empty prefix without rootDir: still no double-encoding.
+  for (const [relPath, cliUri] of files) {
+    const rebased = rebaseArtifactUri(cliUri, prefix);
+    assert.equal(rebased, `packages/a/${cliUri}`, `without rootDir for ${relPath}`);
+    assert.equal(
+      decodeUriPath(rebased),
+      `packages/a/${relPath}`,
+      `decoded without rootDir for ${relPath}`,
+    );
+  }
+
+  // Empty prefix: leaves already-encoded CLI SARIF URIs intact and decodable.
+  const emptyDoc = {
+    version: "2.1.0",
+    runs: [
+      {
+        results: files.map(([, cliUri]) => ({
+          ruleId: "fallow/unused-file",
+          locations: [{ physicalLocation: { artifactLocation: { uri: cliUri } } }],
+        })),
+      },
+    ],
+  };
+  assert.equal(rebaseSarifDocument(emptyDoc, "", nested), false);
+  for (const [index, [relPath, cliUri]] of files.entries()) {
+    const uri = emptyDoc.runs[0].results[index].locations[0].physicalLocation.artifactLocation.uri;
+    assert.equal(uri, cliUri);
+    assert.equal(decodeUriPath(uri), relPath);
+  }
+});
+
+test("rebaseSarifDocument preserves distinct primary and relatedLocations URIs for coexisting a%20b and a b", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-sarif-related-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pkg = join(root, "pkg");
+  mkdirSync(join(pkg, "src"), { recursive: true });
+  writeFileSync(join(pkg, "src", "a%20b.tsx"), "export function Card(props: { x?: string }) {}\n");
+  writeFileSync(join(pkg, "src", "a b.tsx"), "import { Card } from './a%20b'; Card({});\n");
+
+  const resultsIndex = buildResultsPathIndex({
+    findings: [{ finding_id: "dc1:absent-component-prop:1111", path: "src/a%20b.tsx", line: 1 }],
+  });
+  const doc = {
+    version: "2.1.0",
+    runs: [
+      {
+        results: [
+          {
+            ruleId: "fallow/absent-component-prop",
+            partialFingerprints: { "fallowFinding/v1": "dc1:absent-component-prop:1111" },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: "src/a%2520b.tsx" },
+                  region: { startLine: 1 },
+                },
+              },
+            ],
+            relatedLocations: [
+              {
+                id: 1,
+                physicalLocation: {
+                  artifactLocation: { uri: "src/a%20b.tsx" },
+                  region: { startLine: 1 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  assert.equal(rebaseSarifDocument(doc, "pkg", pkg, resultsIndex), true);
+  const primary = doc.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri;
+  const related = doc.runs[0].results[0].relatedLocations[0].physicalLocation.artifactLocation.uri;
+  assert.equal(primary, "pkg/src/a%2520b.tsx");
+  assert.equal(decodeUriPath(primary), "pkg/src/a%20b.tsx");
+  assert.equal(related, "pkg/src/a%20b.tsx");
+  assert.equal(decodeUriPath(related), "pkg/src/a b.tsx");
 });

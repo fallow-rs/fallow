@@ -617,7 +617,7 @@ fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json
                 crate::DiffRiskSeverity::Warn => "warning",
             };
             let mut physical = serde_json::json!({
-                "artifactLocation": { "uri": finding.path },
+                "artifactLocation": { "uri": crate::json_paths::encode_sarif_uri(&finding.path) },
             });
             if let Some(line) = finding.line {
                 physical["region"] = serde_json::json!({ "startLine": line });
@@ -635,7 +635,9 @@ fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json
                     .map(|location| {
                         serde_json::json!({
                             "physicalLocation": {
-                                "artifactLocation": { "uri": location.path },
+                                "artifactLocation": {
+                                    "uri": crate::json_paths::encode_sarif_uri(&location.path)
+                                },
                                 "region": { "startLine": location.line },
                             }
                         })
@@ -1029,5 +1031,44 @@ mod tests {
         });
 
         assert_eq!(value.as_array().expect("findings").len(), 4);
+    }
+
+    #[test]
+    fn diff_risk_sarif_percent_encodes_primary_and_related_uris() {
+        let report = crate::DiffRiskReport {
+            findings: vec![crate::DiffRiskFinding {
+                rule: crate::DiffRiskRule::AddedDependency,
+                kind: None,
+                severity: crate::DiffRiskSeverity::Warn,
+                path: "src/a #.ts".to_owned(),
+                line: Some(4),
+                message: "Added dependency".to_owned(),
+                evidence: "left-pad".to_owned(),
+                introduced: true,
+                related: vec![crate::DiffRiskLocation {
+                    path: "src/other?.ts".to_owned(),
+                    line: 2,
+                }],
+                actions: Vec::new(),
+                suppression: None,
+            }],
+            policy_changes: Vec::new(),
+        };
+        let sarif = build_audit_sarif(AuditSarifOutputInput {
+            dead_code: None,
+            duplication: None,
+            health: None,
+            diff_risk: Some(&report),
+            selected_runs: AuditSarifSelectedRuns::default(),
+        });
+        let result = &sarif["runs"][0]["results"][0];
+        assert_eq!(
+            result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/a%20%23.ts"
+        );
+        assert_eq!(
+            result["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/other%3F.ts"
+        );
     }
 }

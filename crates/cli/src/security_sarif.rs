@@ -411,7 +411,9 @@ pub(super) fn sarif_location(
     let column = sources.start_column(path, line, col);
     serde_json::json!({
         "physicalLocation": {
-            "artifactLocation": { "uri": path.to_string_lossy().replace('\\', "/") },
+            "artifactLocation": {
+                "uri": fallow_output::encode_sarif_uri(&path.to_string_lossy())
+            },
             "region": { "startLine": line.max(1), "startColumn": column }
         }
     })

@@ -446,3 +446,158 @@ fn audit_walkthrough_is_refused_before_the_analysis() {
     );
     assert!(!file.exists(), "the file is not created");
 }
+
+type BriefMutator = fn(&mut serde_json::Value);
+
+fn assert_malformed_brief_rejected(
+    dir: &Path,
+    root: &str,
+    base: &serde_json::Value,
+    label: &str,
+    edit: BriefMutator,
+) {
+    let mut value = base.clone();
+    edit(&mut value);
+    let path = dir.join(format!("{label}.json"));
+    fs::write(&path, value.to_string()).unwrap();
+    let out = run_fallow_raw(&[
+        "report",
+        "--from",
+        arg(&path),
+        "--root",
+        root,
+        "--format",
+        "github-summary",
+        "--quiet",
+    ]);
+    assert_eq!(
+        out.code, 2,
+        "{label}: expected exit 2, got {} (stderr: {})",
+        out.code, out.stderr
+    );
+    assert!(out.stdout.is_empty(), "{label}: stdout must be empty");
+}
+
+const MALFORMED_BRIEF_CASES: &[(&str, BriefMutator)] = &[
+    ("wrong-command", |v| {
+        v["command"] = serde_json::json!("audit");
+    }),
+    ("wrong-kind", |v| {
+        v["kind"] = serde_json::json!("audit");
+    }),
+    ("missing-triage", |v| {
+        v.as_object_mut().unwrap().remove("triage");
+    }),
+    ("bad-verdict", |v| {
+        v["verdict"] = serde_json::json!("bogus");
+    }),
+    ("legacy-bypass", |v| {
+        v.as_object_mut().unwrap().remove("health");
+        v["complexity"] = serde_json::json!({ "schema_version": 13 });
+        v["command"] = serde_json::json!("bad");
+    }),
+    ("bad-triage-files", |v| {
+        v["triage"]["files"] = serde_json::json!("not-a-number");
+    }),
+    ("empty-graph-facts", |v| {
+        v["graph_facts"] = serde_json::json!({});
+    }),
+    ("missing-partition", |v| {
+        v.as_object_mut().unwrap().remove("partition");
+    }),
+    ("contradictory-gates", |v| {
+        v["verdict"] = serde_json::json!("fail");
+        v["gate_outcomes"] = serde_json::json!({
+            "audit-verdict": { "status": "pass", "enforced": true }
+        });
+    }),
+];
+
+#[test]
+fn audit_brief_json_file_replays_through_report_from_and_rejects_malformed_envelopes() {
+    let repo = audit_repo();
+    let root = repo.path().to_str().unwrap().to_owned();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let saved = dir.path().join("brief.json");
+
+    let run = run_fallow_raw(&[
+        "audit",
+        "--brief",
+        "--root",
+        root.as_str(),
+        "--base",
+        "HEAD~1",
+        "--format",
+        "json",
+        "--json-file",
+        arg(&saved),
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+
+    let saved_json: serde_json::Value = serde_json::from_str(&read(&saved)).expect("valid brief");
+    assert_eq!(saved_json["kind"], "audit-brief");
+    assert_eq!(saved_json["command"], "audit-brief");
+    assert_eq!(saved_json["exit_code"], 0);
+    assert!(saved_json.get("gate_outcomes").is_none());
+
+    for &(label, edit) in MALFORMED_BRIEF_CASES {
+        assert_malformed_brief_rejected(dir.path(), root.as_str(), &saved_json, label, edit);
+    }
+
+    // A passing verdict with non-zero exit_code (type-aware-require failure)
+    // must never replay as a passing PR comment.
+    let mut failed_exit = saved_json;
+    failed_exit["verdict"] = serde_json::json!("pass");
+    failed_exit["exit_code"] = serde_json::json!(1);
+    let failed_exit_path = dir.path().join("failed-exit.json");
+    fs::write(&failed_exit_path, failed_exit.to_string()).unwrap();
+    let pr_comment = run_fallow_raw(&[
+        "report",
+        "--from",
+        arg(&failed_exit_path),
+        "--root",
+        root.as_str(),
+        "--format",
+        "pr-comment-github",
+        "--quiet",
+    ]);
+    assert_eq!(pr_comment.code, 0, "stderr: {}", pr_comment.stderr);
+    assert!(
+        pr_comment.stdout.contains("Quality gate failed"),
+        "non-zero exit_code brief must fail PR comment gate: {}",
+        pr_comment.stdout
+    );
+    assert!(
+        pr_comment.stdout.contains("type-aware-require"),
+        "non-zero exit_code brief must surface type-aware-require: {}",
+        pr_comment.stdout
+    );
+
+    // Markdown remains unsupported for saved audit-brief envelopes, matching audit.
+    let md = run_fallow_raw(&[
+        "report",
+        "--from",
+        arg(&saved),
+        "--root",
+        root.as_str(),
+        "--format",
+        "markdown",
+        "--quiet",
+    ]);
+    assert_eq!(md.code, 2, "stderr: {}", md.stderr);
+
+    // Valid brief envelope replays through report --from with exit 0.
+    let replay = run_fallow_raw(&[
+        "report",
+        "--from",
+        arg(&saved),
+        "--root",
+        root.as_str(),
+        "--format",
+        "sarif",
+        "--quiet",
+    ]);
+    assert_eq!(replay.code, 0, "stderr: {}", replay.stderr);
+}

@@ -6,7 +6,7 @@ use crate::{
     SarifDocument, SarifDocumentInput, SarifFindingFields as SarifFields, SarifFindingInput,
     SarifRelatedLocation, SarifResultSink, SarifSourceSnippetCache as SourceSnippetCache,
     append_sarif_findings as push_sarif_results, build_sarif_document, finding_output_contracts,
-    normalize_uri, sarif::sarif_utf16_column,
+    json_paths::encode_sarif_uri, sarif::sarif_utf16_column,
 };
 use fallow_config::{RulesConfig, Severity};
 #[path = "dead_code_sarif_members.rs"]
@@ -41,7 +41,7 @@ use caller_review::{
 };
 
 fn relative_uri(path: &Path, root: &Path) -> String {
-    normalize_uri(
+    encode_sarif_uri(
         &path
             .strip_prefix(root)
             .unwrap_or(path)

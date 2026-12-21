@@ -461,7 +461,7 @@ pub use inspect_envelopes::{
     serialize_explain_json_output, serialize_inspect_json_output,
 };
 pub use json_output::{CheckJsonExtraOutputs, CheckJsonPayloadInput, serialize_check_json_payload};
-pub use json_paths::{normalize_uri, strip_root_prefix};
+pub use json_paths::{decode_sarif_uri, encode_sarif_uri, normalize_uri, strip_root_prefix};
 pub use lean_pass::{LEAN_TABLE_CAP, apply_lean_profile};
 pub use lean_profile::{
     LEAN_PROFILE, LEAN_PROFILE_KINDS, LeanDiagnosticGroup, LeanMeta, LeanOutput, LeanOutputKind,
