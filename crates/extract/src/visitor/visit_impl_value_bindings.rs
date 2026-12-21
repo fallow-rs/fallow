@@ -258,7 +258,8 @@ impl ModuleInfoExtractor {
             Expression::AwaitExpression(await_expr) => (&await_expr.argument, true),
             _ => (init, false),
         };
-        let Some(callee_name) = Self::bare_call_callee_name(self.class_carrying_init(call)) else {
+        let Some(callee_name) = self.factory_call_callee_name(self.class_carrying_init(call))
+        else {
             return;
         };
 
@@ -291,6 +292,7 @@ impl ModuleInfoExtractor {
                         self.attach_captured_binding_value(id.name.as_str(), value);
                     }
                 }
+                self.record_scoped_factory_local(id.name.to_string(), callee_name.clone(), awaited);
                 self.factory_return_candidates
                     .push(crate::visitor::FactoryReturnCandidate {
                         local_name: id.name.to_string(),
@@ -381,18 +383,30 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// The callee of a bare `identifier(...)` call. A member-expression callee
-    /// (`obj.f()`) and a call-of-a-call (`f()()`) are deliberately not matched:
-    /// neither resolves to a proven factory export, so crediting through them would
-    /// be a guess.
-    pub(super) fn bare_call_callee_name(expression: &Expression<'_>) -> Option<String> {
-        let Expression::CallExpression(call) = expression else {
+    /// The callee of a bare `identifier(...)` call or an unshadowed
+    /// `namespace.exportName(...)` call where `namespace` is a proven
+    /// namespace import (`import * as ns from '...'`). Plain object method
+    /// calls and call-of-a-call (`f()()`) are never matched.
+    pub(super) fn factory_call_callee_name(&self, expression: &Expression<'_>) -> Option<String> {
+        let Expression::CallExpression(call) = expression.get_inner_expression() else {
             return None;
         };
-        let Expression::Identifier(callee) = &call.callee else {
-            return None;
-        };
-        Some(callee.name.to_string())
+        match call.callee.get_inner_expression() {
+            Expression::Identifier(callee) => Some(callee.name.to_string()),
+            Expression::StaticMemberExpression(member) => {
+                let Expression::Identifier(object) = member.object.get_inner_expression() else {
+                    return None;
+                };
+                let object_name = object.name.as_str();
+                if !self.namespace_import_locals.contains(object_name)
+                    || self.namespace_like_binding_is_shadowed(object_name)
+                {
+                    return None;
+                }
+                Some(format!("{object_name}.{}", member.property.name))
+            }
+            _ => None,
+        }
     }
 
     /// Record `const TOKEN = new InjectionToken<Interface>(...)` declarations

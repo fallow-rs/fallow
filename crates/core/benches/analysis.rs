@@ -1343,6 +1343,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_protected: false,
                         is_static: false,
                         pairs_with_symbol_dispose: false,
+                        is_declaration_only: false,
                     },
                     MemberInfo {
                         name: "listUsers".to_string(),
@@ -1356,6 +1357,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_protected: false,
                         is_static: false,
                         pairs_with_symbol_dispose: false,
+                        is_declaration_only: false,
                     },
                     MemberInfo {
                         name: "baseUrl".to_string(),
@@ -1369,6 +1371,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_protected: false,
                         is_static: false,
                         pairs_with_symbol_dispose: false,
+                        is_declaration_only: false,
                     },
                 ]);
                 export_info
@@ -1389,6 +1392,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_protected: false,
                         is_static: false,
                         pairs_with_symbol_dispose: false,
+                        is_declaration_only: false,
                     },
                     MemberInfo {
                         name: "Inactive".to_string(),
@@ -1402,6 +1406,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_protected: false,
                         is_static: false,
                         pairs_with_symbol_dispose: false,
+                        is_declaration_only: false,
                     },
                     MemberInfo {
                         name: "Pending".to_string(),
@@ -1415,6 +1420,7 @@ fn create_cache_round_trip_input() -> fallow_core::extract::ModuleInfo {
                         is_protected: false,
                         is_static: false,
                         pairs_with_symbol_dispose: false,
+                        is_declaration_only: false,
                     },
                 ]);
                 export_info

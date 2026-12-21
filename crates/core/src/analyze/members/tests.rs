@@ -176,6 +176,7 @@ fn make_member(name: &str, kind: MemberKind) -> MemberInfo {
         is_protected: false,
         is_static: false,
         pairs_with_symbol_dispose: false,
+        is_declaration_only: false,
     }
 }
 
@@ -1264,6 +1265,7 @@ fn decorated_class_member_not_flagged() {
                 is_protected: false,
                 is_static: false,
                 pairs_with_symbol_dispose: false,
+                is_declaration_only: false,
             }],
             Some(0),
         )],

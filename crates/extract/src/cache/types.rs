@@ -12,7 +12,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 4002;
+pub(super) const CACHE_VERSION: u32 = 4003;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -498,6 +498,8 @@ pub struct CachedMember<S = String> {
     /// True for a `dispose` method of a class that also declares
     /// `[Symbol.dispose]` or `[Symbol.asyncDispose]`.
     pub(crate) pairs_with_symbol_dispose: bool,
+    /// True for declaration-only class members (`declare class`, `abstract`, or bodyless).
+    pub(crate) is_declaration_only: bool,
 }
 
 /// Cached dynamic import pattern data (template literals, `import.meta.glob`).

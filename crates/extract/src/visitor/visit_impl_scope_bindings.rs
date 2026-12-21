@@ -384,7 +384,7 @@ impl ModuleInfoExtractor {
             || self.namespace_import_locals.contains(name)
             || self.default_import_locals.contains(name)
         {
-            return self.nested_scope_shadows(name);
+            return self.nested_scope_shadows(name) || self.is_catch_param_name(name);
         }
         self.namespace_binding_names
             .iter()
@@ -905,6 +905,7 @@ impl ModuleInfoExtractor {
             .push(FxHashSet::default());
         self.scoped_array_binding_element_types
             .push(array_element_scope);
+        self.scoped_factory_return_locals.push(FxHashMap::default());
         if let Some(map_scope) = self.scoped_map_binding_value_types.last_mut() {
             map_scope.extend(map_value_scope);
         }
@@ -924,6 +925,7 @@ impl ModuleInfoExtractor {
             .push(FxHashSet::default());
         self.scoped_array_binding_element_types
             .push(FxHashMap::default());
+        self.scoped_factory_return_locals.push(FxHashMap::default());
         if !self.literal_keys_inactive() {
             self.literal_keys.stack.push(FxHashMap::default());
         }
@@ -946,6 +948,7 @@ impl ModuleInfoExtractor {
         self.scoped_non_instance_bindings.pop();
         self.scoped_namespace_binding_names.pop();
         self.scoped_array_binding_element_types.pop();
+        self.scoped_factory_return_locals.pop();
         if !self.literal_keys_inactive() {
             self.literal_keys.stack.pop();
         }
@@ -1059,6 +1062,204 @@ impl ModuleInfoExtractor {
             .get(name)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Push a lexical type-parameter scope when `type_parameters` declares any
+    /// parameters, run `f`, and pop it.
+    pub(super) fn with_type_param_scope(
+        &mut self,
+        type_parameters: Option<&TSTypeParameterDeclaration<'_>>,
+        f: impl FnOnce(&mut Self),
+    ) {
+        let pushed = self.push_type_param_scope(type_parameters);
+        f(self);
+        if pushed {
+            self.active_type_param_scopes.pop();
+        }
+    }
+
+    pub(super) fn push_type_param_scope(
+        &mut self,
+        type_parameters: Option<&TSTypeParameterDeclaration<'_>>,
+    ) -> bool {
+        let Some(params) = type_parameters else {
+            return false;
+        };
+        if params.params.is_empty() {
+            return false;
+        }
+        self.active_type_param_scopes.push(
+            params
+                .params
+                .iter()
+                .map(|param| param.name.name.to_string())
+                .collect(),
+        );
+        true
+    }
+
+    pub(super) fn pop_type_param_scope(&mut self) {
+        self.active_type_param_scopes.pop();
+    }
+
+    fn is_active_type_param(&self, name: &str) -> bool {
+        self.active_type_param_scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.iter().any(|param| param == name))
+    }
+
+    /// Record literal indexed type access (`A['handler']`, `(typeof A)['m']`)
+    /// unless the referenced identifier is shadowed by an enclosing type
+    /// parameter or value binding.
+    pub(super) fn record_ts_indexed_access_type(&mut self, it: &TSIndexedAccessType<'_>) {
+        fn indexed_object<'b>(ty: &'b TSType<'b>) -> Option<(&'b str, bool)> {
+            match ty {
+                TSType::TSParenthesizedType(paren) => indexed_object(&paren.type_annotation),
+                TSType::TSTypeReference(type_ref) => match &type_ref.type_name {
+                    TSTypeName::IdentifierReference(ident) => Some((ident.name.as_str(), false)),
+                    _ => None,
+                },
+                TSType::TSTypeQuery(query) => match &query.expr_name {
+                    TSTypeQueryExprName::IdentifierReference(ident) => {
+                        Some((ident.name.as_str(), true))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        fn collect_literal_index_members<'b>(ty: &'b TSType<'b>, out: &mut Vec<String>) {
+            match ty {
+                TSType::TSParenthesizedType(paren) => {
+                    collect_literal_index_members(&paren.type_annotation, out);
+                }
+                TSType::TSLiteralType(lit) => {
+                    if let TSLiteral::StringLiteral(s) = &lit.literal {
+                        out.push(s.value.text().into_owned());
+                    }
+                }
+                TSType::TSUnionType(union) => {
+                    for member_ty in &union.types {
+                        collect_literal_index_members(member_ty, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some((object, is_typeof)) = indexed_object(&it.object_type) else {
+            return;
+        };
+        let shadowed = if is_typeof {
+            self.nested_scope_shadows(object) || self.is_catch_param_name(object)
+        } else {
+            self.is_active_type_param(object)
+        };
+        if shadowed {
+            return;
+        }
+        let mut members = Vec::new();
+        collect_literal_index_members(&it.index_type, &mut members);
+        for member in members {
+            self.member_accesses
+                .push(fallow_types::extract::MemberAccess {
+                    object: object.to_string(),
+                    member,
+                });
+        }
+    }
+
+    pub(super) fn record_ts_mapped_type(&mut self, it: &TSMappedType<'_>) {
+        if let TSType::TSTypeReference(type_ref) = &it.constraint
+            && let TSTypeName::IdentifierReference(ident) = &type_ref.type_name
+        {
+            self.push_whole_object_use(ident.name.to_string());
+        }
+        if let TSType::TSTypeOperatorType(op) = &it.constraint
+            && op.operator == TSTypeOperatorOperator::Keyof
+            && let TSType::TSTypeQuery(query) = &op.type_annotation
+            && let TSTypeQueryExprName::IdentifierReference(ident) = &query.expr_name
+        {
+            self.push_whole_object_use(ident.name.to_string());
+        }
+    }
+
+    pub(super) fn record_ts_type_reference(&mut self, it: &TSTypeReference<'_>) {
+        if let TSTypeName::IdentifierReference(name) = &it.type_name
+            && name.name == "Record"
+            && let Some(type_args) = &it.type_arguments
+            && let Some(first_arg) = type_args.params.first()
+            && let TSType::TSTypeReference(key_ref) = first_arg
+            && let TSTypeName::IdentifierReference(key_ident) = &key_ref.type_name
+        {
+            self.push_whole_object_use(key_ident.name.to_string());
+        }
+    }
+
+    /// Record a factory-result local binding (`const s = callee()`) in the
+    /// current lexical scope frame so sibling scopes never share bindings.
+    pub(super) fn record_scoped_factory_local(
+        &mut self,
+        local_name: String,
+        callee_name: String,
+        awaited: bool,
+    ) {
+        let binding = super::super::ScopedFactoryLocal {
+            callee_name,
+            awaited,
+        };
+        if let Some(scope) = self.scoped_factory_return_locals.last_mut() {
+            scope.insert(local_name, binding);
+        } else {
+            self.module_factory_return_locals
+                .insert(local_name, binding);
+        }
+    }
+
+    /// Resolve a member read (`s.member` or `s.orders.member`) against the
+    /// innermost unshadowed lexical factory binding of `s`.
+    pub(super) fn record_scoped_factory_member_access(&mut self, object_name: &str, member: &str) {
+        let (root, property_path) = match object_name.split_once('.') {
+            Some((root, path)) => (root, Some(path)),
+            None => (object_name, None),
+        };
+        if self.is_catch_param_name(root) {
+            return;
+        }
+        let binding = if let Some(owner) = self
+            .scoped_factory_return_locals
+            .iter()
+            .rposition(|scope| scope.contains_key(root))
+        {
+            if self
+                .nested_declaration_stack
+                .iter()
+                .skip(owner + 1)
+                .any(|scope| scope.contains(root))
+            {
+                return;
+            }
+            self.scoped_factory_return_locals[owner].get(root)
+        } else if !self.nested_scope_shadows(root) {
+            self.module_factory_return_locals.get(root)
+        } else {
+            None
+        };
+        let Some(local) = binding else {
+            return;
+        };
+        let callee_name = local.callee_name.clone();
+        let awaited = local.awaited;
+        if let Some(path) = property_path {
+            self.factory_scoped_object_property_accesses.push((
+                callee_name,
+                path.to_string(),
+                member.to_string(),
+            ));
+        } else {
+            self.factory_unnamed_result_accesses
+                .push((callee_name, member.to_string(), awaited));
+        }
     }
 }
 

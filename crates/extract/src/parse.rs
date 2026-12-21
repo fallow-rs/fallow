@@ -564,7 +564,10 @@ fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
         extractor.resolve_pending_local_export_specifiers();
         let retry_total =
             extractor.exports.len() + extractor.imports.len() + extractor.re_exports.len();
-        if retry_total <= input.total_extracted {
+        let retry_is_clean = degradation.error_count == 0 && !degradation.panicked;
+        if retry_total < input.total_extracted
+            || (retry_total == input.total_extracted && !retry_is_clean)
+        {
             return None;
         }
 

@@ -1185,3 +1185,141 @@ fn computed_read_with_unknown_key_uses_the_whole_namespace_import() {
     );
     assert!(info.whole_object_uses.contains(&"e".to_string()));
 }
+
+#[test]
+fn namespace_factory_call_emits_fact_and_plain_object_call_does_not() {
+    let info = parse_source(
+        "import * as z from './zod';\n\
+         const obj = { string: () => ({ email() {} }) };\n\
+         export function run() {\n\
+           z.string().email();\n\
+           obj.string().email();\n\
+         }",
+    );
+    let facts: Vec<(&str, &str)> = info
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => {
+                Some((access.callee_name.as_str(), access.member.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        facts.contains(&("z.string", "email")),
+        "namespace factory call must emit FactoryFnMemberAccess, found: {facts:?}"
+    );
+    assert!(
+        !facts.iter().any(|(callee, _)| callee.starts_with("obj.")),
+        "non-namespace object method call must not emit FactoryFnMemberAccess, found: {facts:?}"
+    );
+}
+
+#[test]
+fn indexed_access_on_shadowing_type_parameter_does_not_credit_imported_class() {
+    let info = parse_source(
+        "import { A } from './a';\n\
+         export type T<A extends { handler: string }> = A['handler'];\n\
+         export interface I<A extends { onClick: () => void }> { fn: A['onClick']; }\n\
+         export type Real = A['live'];\n",
+    );
+    assert!(
+        !info
+            .member_accesses
+            .iter()
+            .any(|a| a.object == "A" && (a.member == "handler" || a.member == "onClick")),
+        "type parameter A must shadow imported class A in indexed access, found: {:?}",
+        info.member_accesses
+    );
+    assert!(
+        info.member_accesses
+            .iter()
+            .any(|a| a.object == "A" && a.member == "live"),
+        "unshadowed indexed access on A must still be recorded, found: {:?}",
+        info.member_accesses
+    );
+}
+
+#[test]
+fn factory_result_variable_does_not_leak_across_sibling_scopes() {
+    let info = parse_source(
+        "import * as z from './zod';\n\
+         const obj = { string: () => ({ email() {} }) };\n\
+         export function f() {\n\
+           const s = z.string();\n\
+           s.trim();\n\
+         }\n\
+         export function g() {\n\
+           const s = obj.string();\n\
+           s.email();\n\
+         }\n",
+    );
+    let facts: Vec<(&str, &str)> = info
+        .semantic_facts
+        .iter()
+        .filter_map(|fact| match fact {
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access) => {
+                Some((access.callee_name.as_str(), access.member.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        facts.contains(&("z.string", "trim")),
+        "f() read on z.string() must be recorded, found: {facts:?}"
+    );
+    assert!(
+        !facts.contains(&("z.string", "email")),
+        "g() read on unrelated local s must not leak to f()'s z.string() binding, found: {facts:?}"
+    );
+}
+
+#[test]
+fn catch_parameter_shadowing_namespace_import_does_not_emit_factory_fact() {
+    let info = parse_source(
+        "import * as z from './zod';\n\
+         export function run() {\n\
+           try {\n\
+             throw new Error('boom');\n\
+           } catch (z: any) {\n\
+             z.string().email();\n\
+           }\n\
+         }\n",
+    );
+    let has_fact = info.semantic_facts.iter().any(|fact| {
+        matches!(
+            fact,
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access)
+                if access.callee_name == "z.string" && access.member == "email"
+        )
+    });
+    assert!(
+        !has_fact,
+        "catch (z) must shadow namespace import z and emit no FactoryFnMemberAccess"
+    );
+}
+
+#[test]
+fn plain_object_calls_do_not_exhaust_factory_candidate_cap() {
+    use std::fmt::Write;
+    let mut source = String::from(
+        "import { string } from './zod';\nconst obj = { get: () => 1 };\nexport function run() {\n",
+    );
+    for i in 0..4100 {
+        let _ = writeln!(source, "  const v{i} = obj.get();");
+    }
+    source.push_str("  const s = string();\n  s.email();\n}\n");
+    let info = parse_source(&source);
+    let has_fact = info.semantic_facts.iter().any(|fact| {
+        matches!(
+            fact,
+            fallow_types::extract::SemanticFact::FactoryFnMemberAccess(access)
+                if access.callee_name == "string" && access.member == "email"
+        )
+    });
+    assert!(
+        has_fact,
+        "plain object method calls must not fill the factory candidate cap before string()"
+    );
+}

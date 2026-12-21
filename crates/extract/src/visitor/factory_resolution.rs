@@ -350,6 +350,9 @@ impl ModuleInfoExtractor {
         for (callee, _, _) in &mut self.factory_unnamed_result_accesses {
             target_of(callee);
         }
+        for (callee, _, _) in &mut self.factory_scoped_object_property_accesses {
+            target_of(callee);
+        }
         for callee in &mut self.factory_whole_object_candidates {
             target_of(callee);
         }
@@ -417,6 +420,13 @@ impl ModuleInfoExtractor {
                 );
                 continue;
             }
+            // Names bound more than once in the module (for example `const s`
+            // in sibling functions) are resolved strictly in lexical scope by
+            // `record_scoped_factory_member_access` so reads never leak across
+            // sibling functions.
+            if self.binding_name_counts.get(&candidate.local_name) != Some(&1) {
+                continue;
+            }
             // Same-file factory returning `new Class()`: bind the local to the
             // class so `resolve_bound_member_accesses` credits `x.member` directly.
             if let Some(class_name) = self.factory_return_functions.get(&candidate.callee_name) {
@@ -465,7 +475,7 @@ impl ModuleInfoExtractor {
             // callee resolves to a proven exported factory return; for any other
             // callee (a real store, a plain helper) it is a harmless no-op.
             // See issue #1441 (Part A).
-            if !self.has_imported_local(&candidate.callee_name) {
+            if !self.is_imported_factory_callee(&candidate.callee_name) {
                 continue;
             }
             let index = member_access_index
@@ -493,16 +503,31 @@ impl ModuleInfoExtractor {
             }
         }
         drop(member_access_index);
-        for (local_name, class_name) in deferred_binding_targets {
+        self.flush_factory_candidate_resolutions(
+            deferred_binding_targets,
+            deferred_member_accesses,
+            deferred_factory_facts,
+            deferred_object_property_facts,
+        );
+    }
+
+    fn flush_factory_candidate_resolutions(
+        &mut self,
+        binding_targets: Vec<(String, String)>,
+        member_accesses: Vec<MemberAccess>,
+        factory_facts: Vec<(String, String, bool)>,
+        object_property_facts: Vec<(String, String, String)>,
+    ) {
+        for (local_name, class_name) in binding_targets {
             self.binding_target_names
                 .entry(local_name)
                 .or_insert(BindingTarget::Class(class_name));
         }
-        self.member_accesses.extend(deferred_member_accesses);
-        for (callee_name, member, awaited) in deferred_factory_facts {
+        self.member_accesses.extend(member_accesses);
+        for (callee_name, member, awaited) in factory_facts {
             self.record_factory_fn_member_fact(callee_name, member, awaited);
         }
-        for (callee_name, property_path, member) in deferred_object_property_facts {
+        for (callee_name, property_path, member) in object_property_facts {
             self.semantic_facts
                 .push(SemanticFact::FactoryReturnObjectPropertyAccess(
                     FactoryReturnObjectPropertyAccessFact {
@@ -601,7 +626,7 @@ impl ModuleInfoExtractor {
             }
             return;
         }
-        if !self.has_imported_local(&candidate.callee_name) {
+        if !self.is_imported_factory_callee(&candidate.callee_name) {
             return;
         }
         let index = member_access_index
@@ -656,12 +681,39 @@ impl ModuleInfoExtractor {
                 self.member_accesses.push(MemberAccess { object, member });
                 continue;
             }
-            if self.has_imported_local(&callee_name) {
+            if self.is_imported_factory_callee(&callee_name) {
                 deferred_facts.push((callee_name, member, awaited));
             }
         }
         for (callee_name, member, awaited) in deferred_facts {
             self.record_factory_fn_member_fact(callee_name, member, awaited);
+        }
+        let scoped_object_accesses =
+            std::mem::take(&mut self.factory_scoped_object_property_accesses);
+        let mut deferred_object_members = Vec::new();
+        let mut deferred_object_facts = Vec::new();
+        for (callee_name, property_path, member) in scoped_object_accesses {
+            if let Some(shape) = self.factory_return_object_shapes.get(&callee_name) {
+                if let Some(property) = shape.iter().find(|p| p.property_path == property_path) {
+                    deferred_object_members.push(MemberAccess {
+                        object: property.class_local_name.clone(),
+                        member,
+                    });
+                }
+            } else if self.is_imported_factory_callee(&callee_name) {
+                deferred_object_facts.push((callee_name, property_path, member));
+            }
+        }
+        self.member_accesses.extend(deferred_object_members);
+        for (callee_name, property_path, member) in deferred_object_facts {
+            self.semantic_facts
+                .push(SemanticFact::FactoryReturnObjectPropertyAccess(
+                    FactoryReturnObjectPropertyAccessFact {
+                        callee_name,
+                        property_path,
+                        member,
+                    },
+                ));
         }
     }
 
@@ -686,11 +738,22 @@ impl ModuleInfoExtractor {
             }
             // Cross-module: the analyze layer resolves the callee to the class it
             // returns and suppresses that export.
-            if self.has_imported_local(&callee_name) {
+            if self.is_imported_factory_callee(&callee_name) {
                 self.semantic_facts.push(SemanticFact::FactoryFnWholeObject(
                     FactoryFnWholeObjectFact { callee_name },
                 ));
             }
+        }
+    }
+
+    /// True when `callee_name` is either an imported local binding (`fn`) or a
+    /// proven namespace-import member (`ns.exportName` where `ns` is a
+    /// namespace import). Arbitrary `obj.method` callees return false.
+    fn is_imported_factory_callee(&self, callee_name: &str) -> bool {
+        if let Some((namespace_local, export_name)) = callee_name.split_once('.') {
+            !export_name.contains('.') && self.has_namespace_import_local(namespace_local)
+        } else {
+            self.has_imported_local(callee_name)
         }
     }
 

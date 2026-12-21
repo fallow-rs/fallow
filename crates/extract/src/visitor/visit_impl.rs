@@ -531,6 +531,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .type_parameters
             .as_deref()
             .is_some_and(|params| self.push_function_type_parameter_scope(params));
+        let active_type_params_pushed = self.push_type_param_scope(func.type_parameters.as_deref());
         self.record_function_member_destructuring(func);
         self.record_scoped_typed_parameter_accesses(
             &func.params,
@@ -571,6 +572,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.react_exit_component(component_pushed);
         self.function_depth -= 1;
         self.deferred_function_var_binding_roots.pop();
+        if active_type_params_pushed {
+            self.pop_type_param_scope();
+        }
         if type_parameter_scope_pushed {
             self.pop_function_type_alias_scope();
         }
@@ -588,6 +592,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             .type_parameters
             .as_deref()
             .is_some_and(|params| self.push_function_type_parameter_scope(params));
+        let active_type_params_pushed = self.push_type_param_scope(expr.type_parameters.as_deref());
         self.record_parameter_member_destructuring(&expr.params);
         self.record_scoped_typed_parameter_accesses(
             &expr.params,
@@ -622,6 +627,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.react_exit_component(component_pushed);
         self.function_depth -= 1;
         self.deferred_function_var_binding_roots.pop();
+        if active_type_params_pushed {
+            self.pop_type_param_scope();
+        }
         if type_parameter_scope_pushed {
             self.pop_function_type_alias_scope();
         }
@@ -1501,7 +1509,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         }
-        if let Some(callee_name) = Self::bare_call_callee_name(&expr.object)
+        if let Some(callee_name) = self.factory_call_callee_name(&expr.object)
             && Self::inline_store_factory_receiver(&expr.object).is_none()
         {
             // `useApi().member`, with no local ever naming the result. Only this
@@ -1522,6 +1530,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         } else if let Some(object_name) = call_receiver_name(&expr.object) {
+            self.record_scoped_factory_member_access(&object_name, expr.property.name.as_str());
             let root_span = visit_chain_names::receiver_root_span(&expr.object);
             self.record_named_member_access_at(
                 &object_name,
@@ -1623,32 +1632,63 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         walk::walk_ts_qualified_name(self, it);
     }
 
+    fn visit_ts_indexed_access_type(&mut self, it: &TSIndexedAccessType<'a>) {
+        self.record_ts_indexed_access_type(it);
+        walk::walk_ts_indexed_access_type(self, it);
+    }
+
+    fn visit_ts_type_alias_declaration(&mut self, it: &TSTypeAliasDeclaration<'a>) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_type_alias_declaration(v, it);
+        });
+    }
+
+    fn visit_ts_interface_declaration(&mut self, it: &TSInterfaceDeclaration<'a>) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_interface_declaration(v, it);
+        });
+    }
+
+    fn visit_ts_method_signature(&mut self, it: &TSMethodSignature<'a>) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_method_signature(v, it);
+        });
+    }
+
+    fn visit_ts_call_signature_declaration(&mut self, it: &TSCallSignatureDeclaration<'a>) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_call_signature_declaration(v, it);
+        });
+    }
+
+    fn visit_ts_construct_signature_declaration(
+        &mut self,
+        it: &TSConstructSignatureDeclaration<'a>,
+    ) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_construct_signature_declaration(v, it);
+        });
+    }
+
+    fn visit_ts_function_type(&mut self, it: &TSFunctionType<'a>) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_function_type(v, it);
+        });
+    }
+
+    fn visit_ts_constructor_type(&mut self, it: &TSConstructorType<'a>) {
+        self.with_type_param_scope(it.type_parameters.as_deref(), |v| {
+            walk::walk_ts_constructor_type(v, it);
+        });
+    }
+
     fn visit_ts_mapped_type(&mut self, it: &TSMappedType<'a>) {
-        if let TSType::TSTypeReference(type_ref) = &it.constraint
-            && let TSTypeName::IdentifierReference(ident) = &type_ref.type_name
-        {
-            self.push_whole_object_use(ident.name.to_string());
-        }
-        if let TSType::TSTypeOperatorType(op) = &it.constraint
-            && op.operator == TSTypeOperatorOperator::Keyof
-            && let TSType::TSTypeQuery(query) = &op.type_annotation
-            && let TSTypeQueryExprName::IdentifierReference(ident) = &query.expr_name
-        {
-            self.push_whole_object_use(ident.name.to_string());
-        }
+        self.record_ts_mapped_type(it);
         walk::walk_ts_mapped_type(self, it);
     }
 
     fn visit_ts_type_reference(&mut self, it: &TSTypeReference<'a>) {
-        if let TSTypeName::IdentifierReference(name) = &it.type_name
-            && name.name == "Record"
-            && let Some(type_args) = &it.type_arguments
-            && let Some(first_arg) = type_args.params.first()
-            && let TSType::TSTypeReference(key_ref) = first_arg
-            && let TSTypeName::IdentifierReference(key_ident) = &key_ref.type_name
-        {
-            self.push_whole_object_use(key_ident.name.to_string());
-        }
+        self.record_ts_type_reference(it);
         walk::walk_ts_type_reference(self, it);
     }
 
@@ -1759,6 +1799,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         let whole_object_start = self.whole_object_uses.len();
         let type_scope_pushed =
             self.push_class_type_scope(class.id.as_ref(), class.type_parameters.as_deref());
+        let active_type_params_pushed =
+            self.push_type_param_scope(class.type_parameters.as_deref());
         self.record_lit_custom_element(class);
         self.record_worker_env_bodies(class);
         self.record_decorator_metadata(class);
@@ -1816,6 +1858,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.class_scope_stack.pop();
         self.class_type_param_constraints.pop();
         self.class_super_stack.pop();
+        if active_type_params_pushed {
+            self.pop_type_param_scope();
+        }
         if type_scope_pushed {
             self.pop_function_type_alias_scope();
         }

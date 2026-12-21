@@ -222,6 +222,12 @@ impl ModuleInfoExtractor {
     }
 
     #[inline]
+    pub(in crate::visitor) fn has_namespace_import_local(&self, name: &str) -> bool {
+        self.imports_for_local(name)
+            .any(|import| matches!(import.imported_name(), crate::ImportedName::Namespace))
+    }
+
+    #[inline]
     pub(in crate::visitor) fn imports_for_local<'a>(
         &'a self,
         name: &str,

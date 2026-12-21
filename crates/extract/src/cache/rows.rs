@@ -232,6 +232,7 @@ fn cached_exports_to_module(exports: Vec<CachedExport>) -> Vec<crate::ExportInfo
                         is_protected: member.is_protected,
                         is_static: member.is_static,
                         pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
+                        is_declaration_only: member.is_declaration_only,
                     })
                     .collect(),
             );
@@ -557,6 +558,7 @@ fn module_exports_to_cached(exports: &[crate::ExportInfo]) -> Vec<CachedExport<&
                     is_protected: member.is_protected,
                     is_static: member.is_static,
                     pairs_with_symbol_dispose: member.pairs_with_symbol_dispose,
+                    is_declaration_only: member.is_declaration_only,
                 })
                 .collect(),
             super_class: export.super_class(),
