@@ -3,9 +3,11 @@ import path from "node:path";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { readConfigDocument } from "./project-state.mjs";
-import { isWithin } from "./read-scope.mjs";
+import { createRootConfinementCheck, isWithin, resolvesInside } from "./read-scope.mjs";
 
 const MAX_AUTO_PROJECTS = 256;
+export const MAX_EXPLICIT_LEAF_PROJECTS = 256;
+export const MAX_EXPLICIT_TRAVERSAL_VISITS = 1_024;
 const MAX_WALK_STEPS = 4_096;
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const MAX_PATTERNS = 512;
@@ -62,8 +64,8 @@ const readBoundedRootFile = (realRoot, filePath) => {
   }
 };
 
-const readBoundedConfigDocument = (realRoot, filePath) => {
-  if (!isInsideRoot(realRoot, filePath)) return undefined;
+const readBoundedConfigDocument = (isAllowed, filePath) => {
+  if (!isAllowed(filePath)) return undefined;
   const stats = statOrNull(filePath);
   if (!stats?.isFile() || stats.size > MAX_MANIFEST_BYTES) return undefined;
   return readConfigDocument(filePath);
@@ -196,8 +198,9 @@ const readPnpmWorkspacePatterns = (root, realRoot) => {
 };
 
 const readDenoWorkspacePatterns = (root, realRoot) => {
+  const inRoot = (candidate) => isInsideRoot(realRoot, candidate);
   for (const name of ["deno.json", "deno.jsonc"]) {
-    const document = readBoundedConfigDocument(realRoot, path.join(root, name));
+    const document = readBoundedConfigDocument(inRoot, path.join(root, name));
     if (Array.isArray(document?.workspace)) return document.workspace;
     if (Array.isArray(document?.workspace?.members)) return document.workspace.members;
   }
@@ -419,13 +422,136 @@ const discoverWorkspaceDirectories = (root, realRoot) => {
   );
 };
 
-const resolveReferenceConfig = (configFileName, specifier, realRoot) => {
+const resolveReferenceConfig = (configFileName, specifier, isAllowed) => {
   if (typeof specifier !== "string" || !specifier.trim()) return undefined;
   const target = path.resolve(path.dirname(configFileName), specifier);
   const candidates = [target, path.join(target, "tsconfig.json"), `${target}.json`];
-  return candidates.find(
-    (candidate) => isExistingFile(candidate) && isInsideRoot(realRoot, candidate),
-  );
+  return candidates.find((candidate) => isExistingFile(candidate) && isAllowed(candidate));
+};
+
+const resolveExplicitReferenceConfig = (configFileName, specifier, isAllowed) => {
+  if (typeof specifier !== "string" || !specifier.trim()) return undefined;
+  const target = path.resolve(path.dirname(configFileName), specifier);
+  const candidates = [target, path.join(target, "tsconfig.json")];
+  return candidates.find((candidate) => isExistingFile(candidate) && isAllowed(candidate));
+};
+
+/**
+ * Expand explicit project configs within their named scope. TypeScript's
+ * effective config parsing (`inspectBatch`) decides whether a config has root
+ * source files. Configs with source files stay unchanged. Empty configs with
+ * `references` expand only their in-root referenced configs with cycle
+ * detection and separate traversal and leaf limits.
+ */
+export const expandExplicitProjects = (
+  root,
+  projects,
+  inspectBatch,
+  { maxLeaves = MAX_EXPLICIT_LEAF_PROJECTS, maxVisited = MAX_EXPLICIT_TRAVERSAL_VISITS } = {},
+) => {
+  const withinRoot = createRootConfinementCheck(root);
+  const isAllowedExplicit = (candidate) => resolvesInside(root, candidate);
+  const isAllowedRef = (candidate) => withinRoot(candidate) && resolvesInside(root, candidate);
+  const selected = new Map();
+  const hasFilesCache = new Map();
+  const warnings = [];
+  const rootEntries = [];
+  let frontier = [];
+  let visitedCount = 0;
+  let leafCapHit = false;
+  let traversalCapHit = false;
+
+  for (const project of projects) {
+    const configPath = project.absolutePath;
+    if (!isExistingFile(configPath) || !isAllowedExplicit(configPath)) continue;
+    const rootEntry = {
+      path: project.path,
+      visited: new Set([canonicalFileIdentity(configPath)]),
+      isSolution: false,
+      leafCount: 0,
+    };
+    rootEntries.push(rootEntry);
+    frontier.push({ configPath, rootEntry, isExplicitTopLevel: true });
+  }
+
+  while (frontier.length > 0) {
+    const uncached = [];
+    const seenInBatch = new Set();
+    for (const item of frontier) {
+      const canonical = canonicalFileIdentity(item.configPath);
+      if (hasFilesCache.has(canonical) || seenInBatch.has(canonical)) continue;
+      seenInBatch.add(canonical);
+      uncached.push(item.configPath);
+    }
+    if (uncached.length > 0) {
+      const batchResults = inspectBatch(uncached);
+      for (const configPath of uncached) {
+        hasFilesCache.set(canonicalFileIdentity(configPath), batchResults.get(configPath) === true);
+      }
+    }
+
+    const nextFrontier = [];
+    for (const item of frontier) {
+      const { configPath, rootEntry, isExplicitTopLevel } = item;
+      const canonical = canonicalFileIdentity(configPath);
+      if (hasFilesCache.get(canonical) === true) {
+        if (!selected.has(canonical)) {
+          if (selected.size >= maxLeaves) {
+            leafCapHit = true;
+          } else {
+            selected.set(canonical, configPath);
+          }
+        }
+        rootEntry.leafCount += 1;
+        continue;
+      }
+
+      const isAllowedDoc = isExplicitTopLevel ? isAllowedExplicit : isAllowedRef;
+      const document = readBoundedConfigDocument(isAllowedDoc, configPath);
+      const references = Array.isArray(document?.references) ? document.references : [];
+      if (references.length === 0) continue;
+
+      rootEntry.isSolution = true;
+      for (const reference of references) {
+        const resolved = resolveExplicitReferenceConfig(configPath, reference?.path, isAllowedRef);
+        if (!resolved) continue;
+        const refCanonical = canonicalFileIdentity(resolved);
+        if (rootEntry.visited.has(refCanonical)) continue;
+        if (visitedCount >= maxVisited) {
+          traversalCapHit = true;
+          break;
+        }
+        rootEntry.visited.add(refCanonical);
+        visitedCount += 1;
+        nextFrontier.push({ configPath: resolved, rootEntry, isExplicitTopLevel: false });
+      }
+    }
+
+    frontier = nextFrontier;
+  }
+
+  for (const rootEntry of rootEntries) {
+    if (rootEntry.isSolution && rootEntry.leafCount === 0) {
+      warnings.push(
+        `Explicit solution config '${rootEntry.path}' references no valid leaf tsconfig files inside the project root. Select a leaf tsconfig that includes project source files.`,
+      );
+    }
+  }
+  if (leafCapHit) {
+    warnings.push(
+      `Explicit project expansion reached the ${maxLeaves}-project limit. Some referenced tsconfig files were skipped.`,
+    );
+  }
+  if (traversalCapHit) {
+    warnings.push(
+      `Explicit project reference traversal reached the ${maxVisited}-config limit. Some referenced tsconfig files were skipped.`,
+    );
+  }
+
+  return {
+    projects: [...selected.values()],
+    warnings,
+  };
 };
 
 /**
@@ -440,12 +566,13 @@ const resolveReferenceConfig = (configFileName, specifier, realRoot) => {
  */
 export const discoverConventionalProjects = (root) => {
   const realRoot = realOrResolved(root);
+  const inRoot = (candidate) => isInsideRoot(realRoot, candidate);
   const discovered = new Map();
   const queue = [];
 
   const enqueue = (configPath) => {
     if (discovered.size >= MAX_AUTO_PROJECTS) return;
-    if (!isExistingFile(configPath) || !isInsideRoot(realRoot, configPath)) return;
+    if (!isExistingFile(configPath) || !inRoot(configPath)) return;
     const canonical = canonicalFileIdentity(configPath);
     if (discovered.has(canonical)) return;
     discovered.set(canonical, configPath);
@@ -459,10 +586,10 @@ export const discoverConventionalProjects = (root) => {
 
   for (let index = 0; index < queue.length && discovered.size < MAX_AUTO_PROJECTS; index += 1) {
     const configPath = queue[index];
-    const document = readBoundedConfigDocument(realRoot, configPath);
+    const document = readBoundedConfigDocument(inRoot, configPath);
     if (!Array.isArray(document?.references)) continue;
     for (const reference of document.references) {
-      const resolved = resolveReferenceConfig(configPath, reference?.path, realRoot);
+      const resolved = resolveReferenceConfig(configPath, reference?.path, inRoot);
       if (resolved) enqueue(resolved);
     }
   }
