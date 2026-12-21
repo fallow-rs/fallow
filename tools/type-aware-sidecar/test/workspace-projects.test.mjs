@@ -7,7 +7,11 @@ import test from "node:test";
 import { ANALYSIS_OPERATION, WIRE_PROTOCOL_VERSION } from "../src/generated-protocol.mjs";
 import { createSemanticResponse, parseRequest } from "../src/protocol.mjs";
 import { analyzeSemanticQueries } from "../src/semantic.mjs";
-import { discoverConventionalProjects } from "../src/workspace-projects.mjs";
+import {
+  discoverConventionalProjects,
+  expandExplicitProjects,
+  MAX_EXPLICIT_LEAF_PROJECTS,
+} from "../src/workspace-projects.mjs";
 
 const runRequest = (body) =>
   createSemanticResponse({
@@ -346,10 +350,7 @@ test("explicit solution-style tsconfig follows nested and cyclic references with
       }),
       "tsconfig.mid.json": JSON.stringify({
         files: [],
-        references: [
-          { path: "./tsconfig.json" },
-          { path: "./packages/a" },
-        ],
+        references: [{ path: "./tsconfig.json" }, { path: "./packages/a" }],
       }),
       "packages/a/tsconfig.json": JSON.stringify({
         compilerOptions: { strict: true },
@@ -486,4 +487,208 @@ test("explicit tsconfig with empty files and empty references emits a warning wi
       );
     },
   );
+});
+
+test("explicit solution detection follows TypeScript effective config semantics", () => {
+  // 1. include: [] with references expands to the referenced leaf.
+  withFixture(
+    {
+      "tsconfig.json": JSON.stringify({
+        include: [],
+        references: [{ path: "./tsconfig.app.json" }],
+      }),
+      "tsconfig.app.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src"],
+      }),
+      "src/lib.ts": "export type Spare = string;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(root, [typeQuery(0, "src/lib.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+      );
+      assert.equal(response.results[0].status, "complete");
+      assert.deepEqual(response.selected_tsconfigs, ["tsconfig.app.json"]);
+      assert.deepEqual(response.warnings, []);
+    },
+  );
+
+  // 2. Inherited files: [] via extends with references expands to the referenced leaf.
+  withFixture(
+    {
+      "tsconfig.base.json": JSON.stringify({ files: [] }),
+      "tsconfig.json": JSON.stringify({
+        extends: "./tsconfig.base.json",
+        references: [{ path: "./tsconfig.app.json" }],
+      }),
+      "tsconfig.app.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src"],
+      }),
+      "src/lib.ts": "export type Spare = string;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(root, [typeQuery(0, "src/lib.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+      );
+      assert.equal(response.results[0].status, "complete");
+      assert.deepEqual(response.selected_tsconfigs, ["tsconfig.app.json"]);
+      assert.deepEqual(response.warnings, []);
+    },
+  );
+
+  // 3. Inherited include with local files: [] still includes root files in TS and stays selected.
+  withFixture(
+    {
+      "tsconfig.base.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src/a.ts"],
+      }),
+      "tsconfig.json": JSON.stringify({
+        extends: "./tsconfig.base.json",
+        files: [],
+        references: [{ path: "./tsconfig.other.json" }],
+      }),
+      "tsconfig.other.json": JSON.stringify({
+        compilerOptions: { composite: true, strict: true },
+        include: ["src/other.ts"],
+      }),
+      "src/a.ts": "export type Spare = string;\n",
+      "src/other.ts": "export const other = 1;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(root, [typeQuery(0, "src/a.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+      );
+      assert.equal(response.results[0].status, "complete");
+      assert.deepEqual(response.selected_tsconfigs, ["tsconfig.json"]);
+      assert.deepEqual(response.warnings, []);
+    },
+  );
+});
+
+test("explicit solution reference expansion stays confined to root even when FALLOW_TYPE_AWARE_SCOPE_ROOT is wider", () => {
+  const outer = mkdtempSync(path.join(os.tmpdir(), "fallow-ws-scope-root-"));
+  const previousScopeRoot = process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT;
+  process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT = outer;
+  try {
+    mkdirSync(path.join(outer, "lib/src"), { recursive: true });
+    writeFileSync(
+      path.join(outer, "lib/tsconfig.json"),
+      JSON.stringify({ compilerOptions: { strict: true }, include: ["src"] }),
+    );
+    writeFileSync(path.join(outer, "lib/src/lib.ts"), "export type Out = string;\n");
+
+    const root = path.join(outer, "app");
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    symlinkSync(path.join(outer, "lib"), path.join(root, "linked-lib"));
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        files: [],
+        references: [{ path: "../lib/tsconfig.json" }, { path: "./linked-lib/tsconfig.json" }],
+      }),
+    );
+    writeFileSync(path.join(root, "src/app.ts"), "export type Spare = string;\n");
+
+    const response = runRequest(
+      autoRequest(root, [typeQuery(0, "src/app.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+    );
+    assert.deepEqual(response.selected_tsconfigs, []);
+    assert.equal(response.results[0].status, "unavailable");
+    assert.ok(
+      response.warnings.some((warning) => warning.includes("tsconfig.json")),
+      `expected warning for out-of-root references, got: ${JSON.stringify(response.warnings)}`,
+    );
+  } finally {
+    if (previousScopeRoot === undefined) delete process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT;
+    else process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT = previousScopeRoot;
+    rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test("explicit solution reference does not guess a missing .json extension", () => {
+  withFixture(
+    {
+      "tsconfig.json": JSON.stringify({
+        files: [],
+        references: [{ path: "./tsconfig.app" }],
+      }),
+      "tsconfig.app.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src"],
+      }),
+      "src/lib.ts": "export type Spare = string;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(root, [typeQuery(0, "src/lib.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+      );
+      assert.deepEqual(response.selected_tsconfigs, []);
+      assert.equal(response.results[0].status, "unavailable");
+      assert.ok(
+        response.warnings.some((warning) => warning.includes("tsconfig.json")),
+        `expected warning when .json extension is omitted, got: ${JSON.stringify(response.warnings)}`,
+      );
+    },
+  );
+});
+
+test("expandExplicitProjects separates traversal and leaf caps and warns when a cap is hit", () => {
+  const files = {};
+  const refs = [];
+  for (let index = 0; index < MAX_EXPLICIT_LEAF_PROJECTS; index += 1) {
+    const name = `leaf-${String(index).padStart(3, "0")}.json`;
+    refs.push({ path: `./${name}` });
+    files[name] = JSON.stringify({ include: ["src"] });
+  }
+  files["tsconfig.json"] = JSON.stringify({ files: [], references: refs });
+
+  withFixture(files, (root) => {
+    const rootConfig = path.join(root, "tsconfig.json");
+    const inspectBatch = (configs) =>
+      new Map(configs.map((configPath) => [configPath, configPath !== rootConfig]));
+
+    // Exactly MAX_EXPLICIT_LEAF_PROJECTS (256) distinct leaves: all kept, no warning.
+    const exact = expandExplicitProjects(
+      root,
+      [{ path: "tsconfig.json", absolutePath: rootConfig }],
+      inspectBatch,
+    );
+    assert.equal(exact.projects.length, MAX_EXPLICIT_LEAF_PROJECTS);
+    assert.deepEqual(exact.warnings, []);
+
+    // Adding a 257th leaf hits the leaf cap and emits a warning.
+    const extraPath = path.join(root, "leaf-extra.json");
+    writeFileSync(extraPath, JSON.stringify({ include: ["src"] }));
+    writeFileSync(
+      rootConfig,
+      JSON.stringify({ files: [], references: [...refs, { path: "./leaf-extra.json" }] }),
+    );
+    const overLeafCap = expandExplicitProjects(
+      root,
+      [{ path: "tsconfig.json", absolutePath: rootConfig }],
+      inspectBatch,
+    );
+    assert.equal(overLeafCap.projects.length, MAX_EXPLICIT_LEAF_PROJECTS);
+    assert.ok(
+      overLeafCap.warnings.some((warning) =>
+        warning.includes(`${MAX_EXPLICIT_LEAF_PROJECTS}-project`),
+      ),
+      `expected leaf cap warning, got: ${JSON.stringify(overLeafCap.warnings)}`,
+    );
+
+    // Hitting the traversal cap emits a traversal warning.
+    const overTraversalCap = expandExplicitProjects(
+      root,
+      [{ path: "tsconfig.json", absolutePath: rootConfig }],
+      inspectBatch,
+      { maxLeaves: 10, maxVisited: 5 },
+    );
+    assert.equal(overTraversalCap.projects.length, 5);
+    assert.ok(
+      overTraversalCap.warnings.some((warning) => warning.includes("5-config limit")),
+      `expected traversal cap warning, got: ${JSON.stringify(overTraversalCap.warnings)}`,
+    );
+  });
 });

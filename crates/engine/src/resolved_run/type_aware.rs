@@ -196,6 +196,8 @@ pub struct TypeAwareConfigInput<'a> {
     pub audit: Option<bool>,
     /// The config file, for the source of a config value.
     pub file: Option<&'a Path>,
+    /// The analysis root used to deduplicate relative and absolute project paths.
+    pub root: Option<&'a Path>,
 }
 
 /// Decide the type-aware settings of a run of `command` from the given
@@ -273,17 +275,20 @@ pub(super) fn decision(
     };
     let projects = match (&given.projects, env.paths(EnvVar::TypeAwareProjects)) {
         (Some(given), _) => sourced(
-            deduplicate_project_paths(given.value.clone()),
+            deduplicate_project_paths(given.value.clone(), config.root),
             Source::Given {
                 origin: given.origin,
             },
         ),
         (None, Some(paths)) => sourced(
-            deduplicate_project_paths(paths),
+            deduplicate_project_paths(paths, config.root),
             environment(EnvVar::TypeAwareProjects),
         ),
         (None, None) if !config.section.projects.is_empty() => sourced(
-            deduplicate_project_paths(config.section.projects.iter().map(PathBuf::from).collect()),
+            deduplicate_project_paths(
+                config.section.projects.iter().map(PathBuf::from).collect(),
+                config.root,
+            ),
             config_key("typeAware.projects"),
         ),
         (None, None) => sourced(
@@ -341,12 +346,21 @@ fn normalize_project_path(path: &Path) -> PathBuf {
     }
 }
 
-fn deduplicate_project_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+fn deduplication_key(path: &Path, root: Option<&Path>) -> PathBuf {
+    let Some(root) = root else {
+        return path.to_path_buf();
+    };
+    let resolved = normalize_project_path(&root.join(path));
+    std::fs::canonicalize(&resolved).unwrap_or(resolved)
+}
+
+fn deduplicate_project_paths(paths: Vec<PathBuf>, root: Option<&Path>) -> Vec<PathBuf> {
     let mut seen = FxHashSet::default();
     let mut deduplicated = Vec::with_capacity(paths.len());
     for path in paths {
         let normalized = normalize_project_path(&path);
-        if seen.insert(normalized.clone()) {
+        let key = deduplication_key(&normalized, root);
+        if seen.insert(key) {
             deduplicated.push(normalized);
         }
     }

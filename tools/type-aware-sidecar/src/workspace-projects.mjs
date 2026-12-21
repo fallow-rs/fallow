@@ -3,9 +3,11 @@ import path from "node:path";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { readConfigDocument } from "./project-state.mjs";
-import { isWithin, resolvesInside } from "./read-scope.mjs";
+import { createRootConfinementCheck, isWithin, resolvesInside } from "./read-scope.mjs";
 
 const MAX_AUTO_PROJECTS = 256;
+export const MAX_EXPLICIT_LEAF_PROJECTS = 256;
+export const MAX_EXPLICIT_TRAVERSAL_VISITS = 1_024;
 const MAX_WALK_STEPS = 4_096;
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const MAX_PATTERNS = 512;
@@ -427,66 +429,123 @@ const resolveReferenceConfig = (configFileName, specifier, isAllowed) => {
   return candidates.find((candidate) => isExistingFile(candidate) && isAllowed(candidate));
 };
 
-const isSolutionConfig = (document) =>
-  Array.isArray(document?.files) &&
-  document.files.length === 0 &&
-  !(Array.isArray(document?.include) && document.include.length > 0) &&
-  Array.isArray(document?.references) &&
-  document.references.length > 0;
+const resolveExplicitReferenceConfig = (configFileName, specifier, isAllowed) => {
+  if (typeof specifier !== "string" || !specifier.trim()) return undefined;
+  const target = path.resolve(path.dirname(configFileName), specifier);
+  const candidates = [target, path.join(target, "tsconfig.json")];
+  return candidates.find((candidate) => isExistingFile(candidate) && isAllowed(candidate));
+};
 
 /**
- * Expand explicit project configs within their named scope. Regular configs
- * stay unchanged. Solution-style configs (`files: []` with `references`)
- * resolve only their in-scope referenced leaf configs with cycle detection.
+ * Expand explicit project configs within their named scope. TypeScript's
+ * effective config parsing (`inspectBatch`) decides whether a config has root
+ * source files. Configs with source files stay unchanged. Empty configs with
+ * `references` expand only their in-root referenced configs with cycle
+ * detection and separate traversal and leaf limits.
  */
-export const expandExplicitProjects = (root, projects) => {
-  const isAllowed = (candidate) => resolvesInside(root, candidate);
+export const expandExplicitProjects = (
+  root,
+  projects,
+  inspectBatch,
+  { maxLeaves = MAX_EXPLICIT_LEAF_PROJECTS, maxVisited = MAX_EXPLICIT_TRAVERSAL_VISITS } = {},
+) => {
+  const withinRoot = createRootConfinementCheck(root);
+  const isAllowedExplicit = (candidate) => resolvesInside(root, candidate);
+  const isAllowedRef = (candidate) => withinRoot(candidate) && resolvesInside(root, candidate);
   const selected = new Map();
+  const hasFilesCache = new Map();
   const warnings = [];
+  const rootEntries = [];
+  let frontier = [];
+  let visitedCount = 0;
+  let leafCapHit = false;
+  let traversalCapHit = false;
 
   for (const project of projects) {
     const configPath = project.absolutePath;
-    if (!isExistingFile(configPath) || !isAllowed(configPath)) continue;
-    const document = readBoundedConfigDocument(isAllowed, configPath);
-    if (!isSolutionConfig(document)) {
-      const canonical = canonicalFileIdentity(configPath);
-      if (!selected.has(canonical) && selected.size < MAX_AUTO_PROJECTS) {
-        selected.set(canonical, configPath);
+    if (!isExistingFile(configPath) || !isAllowedExplicit(configPath)) continue;
+    const rootEntry = {
+      path: project.path,
+      visited: new Set([canonicalFileIdentity(configPath)]),
+      isSolution: false,
+      leafCount: 0,
+    };
+    rootEntries.push(rootEntry);
+    frontier.push({ configPath, rootEntry, isExplicitTopLevel: true });
+  }
+
+  while (frontier.length > 0) {
+    const uncached = [];
+    const seenInBatch = new Set();
+    for (const item of frontier) {
+      const canonical = canonicalFileIdentity(item.configPath);
+      if (hasFilesCache.has(canonical) || seenInBatch.has(canonical)) continue;
+      seenInBatch.add(canonical);
+      uncached.push(item.configPath);
+    }
+    if (uncached.length > 0) {
+      const batchResults = inspectBatch(uncached);
+      for (const configPath of uncached) {
+        hasFilesCache.set(canonicalFileIdentity(configPath), batchResults.get(configPath) === true);
       }
-      continue;
     }
 
-    const visited = new Set([canonicalFileIdentity(configPath)]);
-    const queue = [configPath];
-    let leafCount = 0;
-
-    for (let index = 0; index < queue.length && selected.size < MAX_AUTO_PROJECTS; index += 1) {
-      const currentPath = queue[index];
-      const currentDoc =
-        index === 0 ? document : readBoundedConfigDocument(isAllowed, currentPath);
-      if (index > 0 && !isSolutionConfig(currentDoc)) {
-        const canonical = canonicalFileIdentity(currentPath);
-        if (!selected.has(canonical)) selected.set(canonical, currentPath);
-        leafCount += 1;
+    const nextFrontier = [];
+    for (const item of frontier) {
+      const { configPath, rootEntry, isExplicitTopLevel } = item;
+      const canonical = canonicalFileIdentity(configPath);
+      if (hasFilesCache.get(canonical) === true) {
+        if (!selected.has(canonical)) {
+          if (selected.size >= maxLeaves) {
+            leafCapHit = true;
+          } else {
+            selected.set(canonical, configPath);
+          }
+        }
+        rootEntry.leafCount += 1;
         continue;
       }
-      if (!Array.isArray(currentDoc?.references)) continue;
-      for (const reference of currentDoc.references) {
-        if (visited.size >= MAX_AUTO_PROJECTS) break;
-        const resolved = resolveReferenceConfig(currentPath, reference?.path, isAllowed);
+
+      const isAllowedDoc = isExplicitTopLevel ? isAllowedExplicit : isAllowedRef;
+      const document = readBoundedConfigDocument(isAllowedDoc, configPath);
+      const references = Array.isArray(document?.references) ? document.references : [];
+      if (references.length === 0) continue;
+
+      rootEntry.isSolution = true;
+      for (const reference of references) {
+        const resolved = resolveExplicitReferenceConfig(configPath, reference?.path, isAllowedRef);
         if (!resolved) continue;
-        const canonical = canonicalFileIdentity(resolved);
-        if (visited.has(canonical)) continue;
-        visited.add(canonical);
-        queue.push(resolved);
+        const refCanonical = canonicalFileIdentity(resolved);
+        if (rootEntry.visited.has(refCanonical)) continue;
+        if (visitedCount >= maxVisited) {
+          traversalCapHit = true;
+          break;
+        }
+        rootEntry.visited.add(refCanonical);
+        visitedCount += 1;
+        nextFrontier.push({ configPath: resolved, rootEntry, isExplicitTopLevel: false });
       }
     }
 
-    if (leafCount === 0) {
+    frontier = nextFrontier;
+  }
+
+  for (const rootEntry of rootEntries) {
+    if (rootEntry.isSolution && rootEntry.leafCount === 0) {
       warnings.push(
-        `Explicit solution config '${project.path}' references no valid leaf tsconfig files inside the project root. Select a leaf tsconfig that includes project source files.`,
+        `Explicit solution config '${rootEntry.path}' references no valid leaf tsconfig files inside the project root. Select a leaf tsconfig that includes project source files.`,
       );
     }
+  }
+  if (leafCapHit) {
+    warnings.push(
+      `Explicit project expansion reached the ${maxLeaves}-project limit. Some referenced tsconfig files were skipped.`,
+    );
+  }
+  if (traversalCapHit) {
+    warnings.push(
+      `Explicit project reference traversal reached the ${maxVisited}-config limit. Some referenced tsconfig files were skipped.`,
+    );
   }
 
   return {

@@ -146,7 +146,7 @@ pub fn type_aware_values(
     let settings = if let Some(run) = run.filter(|run| request.matches_run(run, section)) {
         run.type_aware().map_err(|err| err.message())?
     } else {
-        command_settings = command_type_aware_settings(run, request, section)?;
+        command_settings = command_type_aware_settings(run, request, section, root)?;
         &command_settings
     };
     validate_settings(run, settings, root)?;
@@ -198,6 +198,7 @@ fn command_type_aware_settings(
     run: Option<&ResolvedRun>,
     request: &TypeAwareRequest<'_>,
     section: &fallow_config::TypeAwareConfig,
+    root: &Path,
 ) -> Result<TypeAwareSettings, String> {
     let inputs = fallow_config::TypeAwareInputs {
         enabled: request.enabled.map(|on| given(on, "--type-aware")),
@@ -228,6 +229,7 @@ fn command_type_aware_settings(
             section,
             audit: request.config_override,
             file: run.and_then(|run| run.config_file().value().as_deref()),
+            root: Some(root),
         },
     )
     .map_err(|err| err.message())

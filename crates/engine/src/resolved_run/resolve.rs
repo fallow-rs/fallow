@@ -473,7 +473,7 @@ fn resolve_with(
         .env()
         .set_vars()
         .partition(|var| env.get(*var).is_some());
-    let type_aware = loaded.type_aware(inputs, &env);
+    let type_aware = loaded.type_aware(inputs, &env, root.value());
     let Loaded {
         snapshot,
         file,
@@ -649,7 +649,7 @@ impl Loaded {
         }
     }
 
-    fn type_aware(&self, inputs: &RunInputs, env: &EnvSnapshot) -> TypeAwareDecision {
+    fn type_aware(&self, inputs: &RunInputs, env: &EnvSnapshot, root: &Path) -> TypeAwareDecision {
         super::type_aware::decision(
             inputs.command,
             &inputs.type_aware,
@@ -658,6 +658,7 @@ impl Loaded {
                 section: &self.file.type_aware,
                 audit: self.file.audit.type_aware,
                 file: self.config_file.value().as_deref(),
+                root: Some(root),
             },
         )
     }

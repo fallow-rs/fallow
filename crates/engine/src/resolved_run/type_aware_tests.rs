@@ -14,6 +14,7 @@ fn config(section: &TypeAwareConfig, audit: Option<bool>) -> TypeAwareConfigInpu
         section,
         audit,
         file: Some(Path::new(FILE)),
+        root: Some(Path::new("/p")),
     }
 }
 
@@ -352,5 +353,40 @@ fn config_project_paths_are_normalized_and_deduplicated_in_order() {
             PathBuf::from("tsconfig.app.json"),
             PathBuf::from("packages/a/tsconfig.json"),
         ]
+    );
+}
+
+#[test]
+fn explicit_project_paths_deduplicate_relative_and_absolute_against_root() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tsconfig = dir.path().join("tsconfig.json");
+    std::fs::write(&tsconfig, "{}").expect("write tsconfig");
+
+    let given = TypeAwareInputs {
+        projects: Some(Given {
+            value: vec![
+                PathBuf::from("tsconfig.json"),
+                dir.path().join("tsconfig.json"),
+                PathBuf::from("./tsconfig.json"),
+            ],
+            origin: Origin::Flag("--type-aware-project"),
+        }),
+        ..TypeAwareInputs::default()
+    };
+    let settings = decide_type_aware(
+        CommandKind::DeadCode,
+        &given,
+        &EnvSnapshot::from_pairs(&[], None),
+        TypeAwareConfigInput {
+            section: &TypeAwareConfig::default(),
+            audit: None,
+            file: None,
+            root: Some(dir.path()),
+        },
+    )
+    .expect("settings");
+    assert_eq!(
+        settings.projects.value(),
+        &vec![PathBuf::from("tsconfig.json")]
     );
 }
