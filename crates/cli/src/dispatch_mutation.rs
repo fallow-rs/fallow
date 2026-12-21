@@ -100,9 +100,21 @@ fn mutation_input<'a>(
 
 /// Run `fallow similar-code`.
 pub(super) fn dispatch_similar_code(dispatch: &DispatchContext<'_>, command: Command) -> ExitCode {
-    let Command::SimilarCode { path, .. } = &command else {
+    let Command::SimilarCode {
+        path, subcommand, ..
+    } = &command
+    else {
         unreachable!("dispatch_similar_code gets only Command::SimilarCode");
     };
+    let is_stdin_diff = dispatch.cli.diff_stdin
+        || dispatch.cli.diff_file.as_deref() == Some(std::path::Path::new("-"));
+    if subcommand.is_none()
+        && is_stdin_diff
+        && let Some(error) =
+            stdin_diff_load_error(crate::report::ci::diff_filter::shared_diff_request_outcome())
+    {
+        return crate::error::emit_programmatic_error(&error, dispatch.output, dispatch.json_style);
+    }
     let scope = match crate::scope_path::resolve_command_scope(
         dispatch.root,
         dispatch.output,
@@ -112,6 +124,28 @@ pub(super) fn dispatch_similar_code(dispatch: &DispatchContext<'_>, command: Com
         Err(code) => return code,
     };
     similar_code_cli::run(similar_code_input(dispatch, command, scope))
+}
+
+fn stdin_diff_load_error(
+    outcome: Option<&fallow_output::RequestOutcome>,
+) -> Option<fallow_output::ProgrammaticError> {
+    let outcome = outcome?;
+    if outcome.status != fallow_output::RequestStatus::NotApplied {
+        return None;
+    }
+    let reason = outcome.reason.as_deref()?;
+    if !matches!(reason, "unreadable" | "oversize" | "not-utf8") {
+        return None;
+    }
+    let message = outcome
+        .message
+        .clone()
+        .unwrap_or_else(|| format!("failed to read diff from stdin ({reason})"));
+    Some(
+        fallow_output::ProgrammaticError::new(message, crate::exit_codes::INVALID_INPUT.get())
+            .with_code("FALLOW_INVALID_DIFF_FILE")
+            .with_context("analysis.diffFile"),
+    )
 }
 
 /// The input of `fallow similar-code` for the command line of `dispatch`.
@@ -132,6 +166,15 @@ fn similar_code_input<'a>(
         unreachable!("similar_code_input gets only Command::SimilarCode");
     };
     let cli = dispatch.cli;
+    let is_stdin_diff =
+        cli.diff_stdin || cli.diff_file.as_deref() == Some(std::path::Path::new("-"));
+    let (diff_file, diff_index) = if is_stdin_diff {
+        (None, crate::report::ci::diff_filter::shared_diff_index())
+    } else if cli.diff_file.is_some() {
+        (cli.diff_file.as_deref(), None)
+    } else {
+        (None, crate::report::ci::diff_filter::shared_diff_index())
+    };
     similar_code_cli::SimilarCodeCliInput {
         root: dispatch.root,
         config_path: cli.config.as_deref(),
@@ -143,7 +186,8 @@ fn similar_code_input<'a>(
         }),
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),
-        diff_file: cli.diff_file.as_deref(),
+        diff_file,
+        diff_index,
         workspace: cli.workspace.as_deref(),
         changed_workspaces: cli.changed_workspaces.as_deref(),
         output: dispatch.output,
@@ -231,5 +275,72 @@ mod tests {
         let run = crate::run_facts::test_run(&cli);
         let dispatch = context(&run, &cli, &run_inputs);
         assert_cli_host(similar_code_input(&dispatch, command, None).host);
+    }
+
+    #[test]
+    fn similar_code_dispatch_clears_diff_file_for_stdin_sources_and_keeps_explicit_paths() {
+        for argv in [
+            vec!["fallow", "similar-code", "--diff-stdin"],
+            vec!["fallow", "similar-code", "--diff-file", "-"],
+        ] {
+            let mut cli = Cli::try_parse_from(argv).expect("argv parses");
+            let run_inputs = inputs(&cli);
+            let command = cli.command.take().expect("the argv names a command");
+            let run = crate::run_facts::test_run(&cli);
+            let dispatch = context(&run, &cli, &run_inputs);
+            let input = similar_code_input(&dispatch, command, None);
+            assert!(
+                input.diff_file.is_none(),
+                "stdin diff must not forward literal diff_file path"
+            );
+        }
+
+        let mut cli = Cli::try_parse_from(["fallow", "similar-code", "--diff-file", "pr.diff"])
+            .expect("argv parses");
+        let run_inputs = inputs(&cli);
+        let command = cli.command.take().expect("the argv names a command");
+        let run = crate::run_facts::test_run(&cli);
+        let dispatch = context(&run, &cli, &run_inputs);
+        let input = similar_code_input(&dispatch, command, None);
+        assert_eq!(input.diff_file, Some(Path::new("pr.diff")));
+        assert!(input.diff_index.is_none());
+    }
+
+    #[test]
+    fn stdin_diff_load_error_rejects_read_failures_and_allows_placement_stand_downs() {
+        for reason in ["unreadable", "oversize", "not-utf8"] {
+            let outcome = fallow_output::RequestOutcome::not_applied(
+                fallow_output::RequestName::DiffFilter,
+                "--diff-stdin",
+                reason,
+                format!("failed ({reason})"),
+            );
+            let error =
+                stdin_diff_load_error(Some(&outcome)).expect("read/parse failure must be rejected");
+            assert_eq!(error.exit_code, 2);
+            assert_eq!(error.code.as_deref(), Some("FALLOW_INVALID_DIFF_FILE"));
+            assert!(error.message.contains(reason), "{}", error.message);
+        }
+
+        for reason in ["foreign-namespace", "ambiguous-base"] {
+            let outcome = fallow_output::RequestOutcome::not_applied(
+                fallow_output::RequestName::DiffFilter,
+                "--diff-stdin",
+                reason,
+                format!("stand down ({reason})"),
+            );
+            assert!(
+                stdin_diff_load_error(Some(&outcome)).is_none(),
+                "placement stand-down `{reason}` must keep documented full-scope fallback"
+            );
+        }
+
+        let applied = fallow_output::RequestOutcome::applied_with_scope_size(
+            fallow_output::RequestName::DiffFilter,
+            "--diff-stdin",
+            0,
+        );
+        assert!(stdin_diff_load_error(Some(&applied)).is_none());
+        assert!(stdin_diff_load_error(None).is_none());
     }
 }

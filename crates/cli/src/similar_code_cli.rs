@@ -21,7 +21,7 @@ use fallow_output::{
 };
 use fallow_similar::{
     MAX_CANDIDATE_INPUT_BYTES, SimilarCodeInspectInput, inspect_similar_code_input,
-    read_bounded_candidate_file, review_similar_code, run_similar_code,
+    read_bounded_candidate_file, review_similar_code, similar_code_with_preloaded_diff,
 };
 use fallow_types::envelope::ToolVersion;
 
@@ -108,6 +108,7 @@ pub struct SimilarCodeCliInput<'a> {
     pub(crate) threads: usize,
     pub(crate) changed_since: Option<&'a str>,
     pub(crate) diff_file: Option<&'a Path>,
+    pub(crate) diff_index: Option<&'a fallow_output::DiffIndex>,
     pub(crate) workspace: Option<&'a [String]>,
     pub(crate) changed_workspaces: Option<&'a str>,
     pub(crate) output: OutputFormat,
@@ -125,7 +126,7 @@ pub struct SimilarCodeCliInput<'a> {
     pub(crate) host: Option<fallow_config::HostInputs>,
 }
 
-pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
+pub fn run(mut input: SimilarCodeCliInput<'_>) -> ExitCode {
     if !matches!(input.output, OutputFormat::Human | OutputFormat::Json) {
         return failure(
             "`fallow similar-code` supports only human and json output; it is advisory and has no SARIF or CI gate",
@@ -134,12 +135,21 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
             input.json_style,
         );
     }
+    if input.subcommand.is_none() {
+        match validate_and_normalize_cli_files(input.root, &input.files) {
+            Ok(normalized_files) => input.files = normalized_files,
+            Err(error) => return programmatic_failure(&error, input.output, input.json_style),
+        }
+    }
     let similar_code_options = options(&input);
     match input.subcommand {
         Some(SimilarCodeSubcommand::Status) => run_status(input.output, input.json_style),
-        Some(SimilarCodeSubcommand::Setup { local: _, yes }) => {
-            run_setup(yes, input.output, input.json_style)
-        }
+        Some(SimilarCodeSubcommand::Setup { local: _, yes }) => run_setup(
+            yes,
+            input.flags.contains(SimilarCodeCliInputFlags::QUIET),
+            input.output,
+            input.json_style,
+        ),
         Some(SimilarCodeSubcommand::Inspect {
             candidate_id,
             candidates,
@@ -192,7 +202,7 @@ pub fn run(input: SimilarCodeCliInput<'_>) -> ExitCode {
                     );
                 }
             }
-            match run_similar_code(&similar_code_options) {
+            match similar_code_with_preloaded_diff(&similar_code_options, input.diff_index) {
                 Ok(output) => emit_discovery(
                     filter_discovery_to_scope(output, &input),
                     input.output,
@@ -371,7 +381,108 @@ fn run_status(output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     }
 }
 
-fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
+fn normalize_cli_file_path(raw: &Path) -> Result<PathBuf, fallow_output::ProgrammaticError> {
+    if raw.as_os_str().is_empty() {
+        return Err(invalid_file_error("--file path must not be empty"));
+    }
+    let slash_normalized = raw.to_string_lossy().replace('\\', "/");
+    let candidate = Path::new(&slash_normalized);
+    if fallow_types::path_util::is_absolute_path_any_platform(candidate) || candidate.is_absolute()
+    {
+        return Err(invalid_file_error(
+            "`file` paths must be project-root-relative and must not contain `..`",
+        ));
+    }
+    let mut normalized = PathBuf::new();
+    for component in candidate.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(part) => normalized.push(part),
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err(invalid_file_error(
+                    "`file` paths must be project-root-relative and must not contain `..`",
+                ));
+            }
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(invalid_file_error(format!(
+            "--file path is a directory, expected a file: {}",
+            raw.display()
+        )));
+    }
+    Ok(normalized)
+}
+
+fn validate_and_normalize_cli_files(
+    root: &Path,
+    files: &[PathBuf],
+) -> Result<Vec<PathBuf>, fallow_output::ProgrammaticError> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let canonical_root = dunce::canonicalize(root).map_err(|error| {
+        invalid_file_error(format!(
+            "failed to resolve project root {}: {error}",
+            root.display()
+        ))
+    })?;
+    let mut normalized_files = Vec::with_capacity(files.len());
+    for raw in files {
+        let normalized = normalize_cli_file_path(raw)?;
+        let resolved = root.join(&normalized);
+        let metadata = std::fs::metadata(&resolved).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                invalid_file_error(format!("--file path does not exist: {}", raw.display()))
+            } else {
+                invalid_file_error(format!(
+                    "--file path cannot be read: {} ({error})",
+                    raw.display()
+                ))
+            }
+        })?;
+        if metadata.is_dir() {
+            return Err(invalid_file_error(format!(
+                "--file path is a directory, expected a file: {}",
+                raw.display()
+            )));
+        }
+        if !metadata.is_file() {
+            return Err(invalid_file_error(format!(
+                "--file path is not a regular file: {}",
+                raw.display()
+            )));
+        }
+        let canonical = dunce::canonicalize(&resolved).map_err(|error| {
+            invalid_file_error(format!(
+                "--file path cannot be resolved: {} ({error})",
+                raw.display()
+            ))
+        })?;
+        if !canonical.starts_with(&canonical_root) {
+            return Err(invalid_file_error(format!(
+                "--file path resolves outside the project root: {}",
+                raw.display()
+            )));
+        }
+        normalized_files.push(normalized);
+    }
+    Ok(normalized_files)
+}
+
+fn invalid_file_error(message: impl Into<String>) -> fallow_output::ProgrammaticError {
+    fallow_output::ProgrammaticError::new(message, INVALID_INPUT.get())
+        .with_code("FALLOW_INVALID_SIMILAR_CODE_FILE")
+        .with_context("similarCode.files")
+}
+
+const fn should_emit_setup_progress(output: OutputFormat, quiet: bool) -> bool {
+    !quiet && !matches!(output, OutputFormat::Json)
+}
+
+fn run_setup(yes: bool, quiet: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     let download_bytes = fallow_similar::similar_code::model_download_bytes();
     let (model, revision, dimensions, license) = fallow_similar::similar_code::provider_identity();
     if !yes {
@@ -401,7 +512,7 @@ fn run_setup(yes: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode
             );
         }
     }
-    if !matches!(output, OutputFormat::Json) {
+    if should_emit_setup_progress(output, quiet) {
         eprintln!(
             "Downloading and verifying pinned model artifacts. This may take several minutes."
         );
@@ -949,6 +1060,7 @@ mod tests {
             threads: 1,
             changed_since: None,
             diff_file: None,
+            diff_index: None,
             workspace: None,
             changed_workspaces: None,
             output: fallow_config::OutputFormat::Json,
@@ -1238,6 +1350,105 @@ mod tests {
             &reviewed.candidate,
             root,
             &root.join("src-extra")
+        ));
+    }
+
+    #[test]
+    fn validate_cli_files_normalizes_separators_and_rejects_invalid_or_escaped_paths() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let project = dir.path().join("project");
+        std::fs::create_dir_all(project.join("src")).expect("src dir");
+        std::fs::write(project.join("src/a.ts"), "export const a = 1;\n").expect("src/a.ts");
+
+        let normalized = super::validate_and_normalize_cli_files(
+            &project,
+            &[
+                std::path::PathBuf::from("src/a.ts"),
+                std::path::PathBuf::from("./src/a.ts"),
+                std::path::PathBuf::from(r"src\a.ts"),
+            ],
+        )
+        .expect("normalized existing files must pass");
+        assert_eq!(
+            normalized,
+            vec![
+                std::path::PathBuf::from("src/a.ts"),
+                std::path::PathBuf::from("src/a.ts"),
+                std::path::PathBuf::from("src/a.ts"),
+            ]
+        );
+
+        let missing = super::validate_and_normalize_cli_files(
+            &project,
+            &[std::path::PathBuf::from("src/nope.ts")],
+        )
+        .expect_err("missing file must fail");
+        assert_eq!(
+            missing.code.as_deref(),
+            Some("FALLOW_INVALID_SIMILAR_CODE_FILE")
+        );
+        assert_eq!(missing.exit_code, 2);
+        assert!(
+            missing.message.contains("does not exist"),
+            "{}",
+            missing.message
+        );
+
+        let directory =
+            super::validate_and_normalize_cli_files(&project, &[std::path::PathBuf::from("src")])
+                .expect_err("directory must fail");
+        assert_eq!(
+            directory.code.as_deref(),
+            Some("FALLOW_INVALID_SIMILAR_CODE_FILE")
+        );
+        assert_eq!(directory.exit_code, 2);
+        assert!(
+            directory.message.contains("directory"),
+            "{}",
+            directory.message
+        );
+
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside.ts");
+            std::fs::write(&outside, "export const secret = 1;\n").expect("outside file");
+            let link = project.join("escaped.ts");
+            std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+            let escaped = super::validate_and_normalize_cli_files(
+                &project,
+                &[std::path::PathBuf::from("escaped.ts")],
+            )
+            .expect_err("symlink targeting outside root must fail");
+            assert_eq!(
+                escaped.code.as_deref(),
+                Some("FALLOW_INVALID_SIMILAR_CODE_FILE")
+            );
+            assert_eq!(escaped.exit_code, 2);
+            assert!(
+                escaped.message.contains("outside the project root"),
+                "{}",
+                escaped.message
+            );
+        }
+    }
+
+    #[test]
+    fn setup_progress_is_suppressed_for_quiet_or_json() {
+        assert!(super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Human,
+            false
+        ));
+        assert!(!super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Human,
+            true
+        ));
+        assert!(!super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Json,
+            false
+        ));
+        assert!(!super::should_emit_setup_progress(
+            fallow_config::OutputFormat::Json,
+            true
         ));
     }
 }
