@@ -2,9 +2,10 @@
 //!
 //! `tsc -p <path>` and `tsc --project <path>` read one project. `tsc -b
 //! <path>...` and `tsc --build <path>...` read one project for each
-//! positional argument. A path that ends in `.json` names the config file.
-//! Any other path names a directory, and the compiler reads the
-//! `tsconfig.json` file in that directory.
+//! positional argument. `tsc --noEmit` without a project flag or file
+//! arguments reads `tsconfig.json` in the current directory. A path that ends
+//! in `.json` names the config file. Any other path names a directory, and the
+//! compiler reads the `tsconfig.json` file in that directory.
 
 /// The flags whose value is one project path.
 const PROJECT_FLAGS: &[&str] = &["-p", "--project"];
@@ -12,6 +13,10 @@ const PROJECT_FLAGS: &[&str] = &["-p", "--project"];
 /// The flags that start build mode. The compiler accepts them only as the
 /// first argument.
 const BUILD_FLAGS: &[&str] = &["-b", "--build"];
+
+/// Flags that print information or initialize a project instead of checking
+/// source files.
+const NON_CHECK_FLAGS: &[&str] = &["-h", "--help", "-v", "--version", "--init", "--showConfig"];
 
 /// The config file name that the compiler reads in a project directory.
 const DEFAULT_CONFIG: &str = "tsconfig.json";
@@ -26,18 +31,24 @@ pub(super) fn take_project_configs(
     args: &[&str],
     file_args: &mut Vec<String>,
 ) -> Vec<String> {
-    let projects = project_args(binary, args);
-    file_args.retain(|arg| !projects.contains(&arg.as_str()));
-    projects.into_iter().filter_map(config_path).collect()
-}
-
-/// The project paths of the compiler command `binary` with `args`, as the
-/// command wrote them.
-fn project_args<'a>(binary: &str, args: &[&'a str]) -> Vec<&'a str> {
     let name = binary.rsplit('/').next().unwrap_or(binary);
     if !crate::plugins::tsc_project_entries::COMPILER_BINARIES.contains(&name) {
         return Vec::new();
     }
+    let projects = project_args(args);
+    if !projects.is_empty() {
+        file_args.retain(|arg| !projects.contains(&arg.as_str()));
+        return projects.into_iter().filter_map(config_path).collect();
+    }
+    if is_implicit_no_emit_check(args, file_args) {
+        return vec![DEFAULT_CONFIG.to_owned()];
+    }
+    Vec::new()
+}
+
+/// The project paths of a TypeScript compiler command with `args`, as the
+/// command wrote them.
+fn project_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
     if args.first().is_some_and(|arg| BUILD_FLAGS.contains(arg)) {
         args[1..]
             .iter()
@@ -47,6 +58,41 @@ fn project_args<'a>(binary: &str, args: &[&'a str]) -> Vec<&'a str> {
     } else {
         flag_values(args)
     }
+}
+
+/// Whether `args` runs a no-emit type-check against the default `tsconfig.json`
+/// in the current directory.
+///
+/// The compiler ignores `tsconfig.json` when positional input files are passed,
+/// and `-p`/`--project` or `-b`/`--build` select projects explicitly.
+fn is_implicit_no_emit_check(args: &[&str], file_args: &[String]) -> bool {
+    if !file_args.is_empty() {
+        return false;
+    }
+    let mut has_no_emit = false;
+    for &arg in args {
+        if BUILD_FLAGS.contains(&arg) || is_project_flag_arg(arg) {
+            return false;
+        }
+        if NON_CHECK_FLAGS
+            .iter()
+            .any(|flag| arg.eq_ignore_ascii_case(flag))
+        {
+            return false;
+        }
+        if arg.eq_ignore_ascii_case("--noEmit") || arg.eq_ignore_ascii_case("--noEmit=true") {
+            has_no_emit = true;
+        }
+    }
+    has_no_emit
+}
+
+fn is_project_flag_arg(arg: &str) -> bool {
+    PROJECT_FLAGS.contains(&arg)
+        || PROJECT_FLAGS.iter().any(|flag| {
+            arg.strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+        })
 }
 
 /// The values of the project flags in `args`, in the `-p <path>` and the
@@ -212,5 +258,24 @@ mod tests {
     fn other_binaries_read_no_project() {
         assert!(configs("ts-node -p types").is_empty());
         assert!(configs("vitest -p types").is_empty());
+    }
+
+    #[test]
+    fn implicit_no_emit_reads_default_tsconfig() {
+        assert_eq!(configs("tsc --noEmit"), vec!["tsconfig.json"]);
+        assert_eq!(
+            configs("tsgo --noEmit --skipLibCheck"),
+            vec!["tsconfig.json"]
+        );
+        assert_eq!(configs("tsrs --noEmit=true"), vec!["tsconfig.json"]);
+        assert!(configs("tsc --noEmit --help").is_empty());
+        assert!(configs("tsc --noEmit --version").is_empty());
+        assert!(configs("tsc --noEmit --showConfig").is_empty());
+        let (pairs, entries) = analyzed("tsc --noEmit src/index.ts");
+        assert!(
+            pairs.is_empty(),
+            "positional file args ignore tsconfig.json"
+        );
+        assert_eq!(entries, vec!["src/index.ts"]);
     }
 }

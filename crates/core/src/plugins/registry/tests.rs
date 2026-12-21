@@ -2678,13 +2678,15 @@ fn script_config_files_outside_the_project_root_are_not_read() {
         },
     ];
 
-    let result = PluginRegistry::default().resolve_script_config_files(
-        &config_files,
-        &package,
-        &project,
-        "packages/web",
-        &FxHashSet::default(),
-    );
+    let declared_deps = FxHashSet::default();
+    let result = PluginRegistry::default().resolve_script_config_files(&ScriptConfigResolveInput {
+        config_files: &config_files,
+        package_root: &package,
+        project_root: &project,
+        ws_prefix: "packages/web",
+        declared_deps: &declared_deps,
+        production_mode: false,
+    });
 
     assert!(
         !result
@@ -2725,13 +2727,15 @@ fn script_config_file_symlink_outside_the_project_root_is_not_read() {
         path: "vitest.e2e.config.ts".to_string(),
     }];
 
-    let result = PluginRegistry::default().resolve_script_config_files(
-        &config_files,
-        &project,
-        &project,
-        "",
-        &FxHashSet::default(),
-    );
+    let declared_deps = FxHashSet::default();
+    let result = PluginRegistry::default().resolve_script_config_files(&ScriptConfigResolveInput {
+        config_files: &config_files,
+        package_root: &project,
+        project_root: &project,
+        ws_prefix: "",
+        declared_deps: &declared_deps,
+        production_mode: false,
+    });
 
     assert!(
         !result

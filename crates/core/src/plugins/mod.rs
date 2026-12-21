@@ -1476,6 +1476,12 @@ pub trait Plugin: Send + Sync {
         &[]
     }
 
+    /// Whether `resolve_script_config` adds script-only facts for a config in
+    /// the package root that the normal plugin run already resolved.
+    fn resolves_root_script_config(&self) -> bool {
+        false
+    }
+
     /// The package.json key that holds the inline config of this tool, such as
     /// `"jest"`, and that [`fallow_config::INLINE_TOOL_CONFIG_KEYS`] lists. When a
     /// package has no config file of the tool, `resolve_config_in_project` gets it.

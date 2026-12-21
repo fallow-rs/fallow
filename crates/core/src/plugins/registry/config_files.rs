@@ -29,7 +29,9 @@ pub(super) fn matching_files<'a>(
 pub(super) enum ConfigMode {
     /// The index of the first file from the filesystem fallback.
     Discovered(usize),
-    Script,
+    Script {
+        production_mode: bool,
+    },
 }
 
 /// Each worker owns the arena for one file. Only the results cross threads.
@@ -85,8 +87,12 @@ impl ConfigMode {
         project_root: &Path,
     ) -> PluginResult {
         let mut result = match self {
-            Self::Script => {
-                let mut result = plugin.resolve_script_config(ast, root, project_root);
+            Self::Script { production_mode } => {
+                let mut result = if production_mode && plugin.resolves_root_script_config() {
+                    plugin.resolve_config_in_project(ast, root, project_root)
+                } else {
+                    plugin.resolve_script_config(ast, root, project_root)
+                };
                 config_scope::credit_script_config_package(plugin, &mut result, root, project_root);
                 result
             }

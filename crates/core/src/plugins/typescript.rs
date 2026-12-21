@@ -90,8 +90,12 @@ impl Plugin for TypeScriptPlugin {
         super::tsc_project_entries::COMPILER_BINARIES
     }
 
-    /// Read a tsconfig that a `tsc -p` or `tsc -b` script names. The files
-    /// that the project type-checks in place are entry points.
+    fn resolves_root_script_config(&self) -> bool {
+        true
+    }
+
+    /// Read a tsconfig that a `tsc -p`, `tsc -b`, or `tsc --noEmit` script
+    /// names. The files that the project type-checks in place are entry points.
     fn resolve_script_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,
