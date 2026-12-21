@@ -118,7 +118,7 @@ pub struct VizData {
     pub violations: Vec<VizViolation>,
     /// Architecture findings that do not fit the legacy graph overlays alone.
     pub architecture: VizFindingAnalysis,
-    /// Dependency and public-API findings, excluding unused dependencies.
+    /// Dependency and public-API findings, including unused package entries.
     pub dependencies: VizFindingAnalysis,
     /// Real health scoring and hotspot data from the shared analysis session.
     pub health: VizHealthData,

@@ -25,8 +25,8 @@ import type {
   SecurityBlindSpotView,
 } from "./data";
 import { closeButton, copyButton, copyIconButton, el } from "./dom";
-import { healthFileSection } from "./panel-health";
-import { deadCodeSection } from "./panel-unused";
+import { healthCardCount, healthFileHeading, healthFileSection } from "./panel-health";
+import * as unusedParts from "./panel-unused";
 import {
   SIGNAL_LABELS,
   availabilityMessage,
@@ -204,6 +204,7 @@ const genericCountForFile = (state: AppState, id: AnalysisId, fileIdx: number): 
   }
   if (id === "duplication") return state.data.files[fileIdx].clone_groups?.length ?? 0;
   if (id === "architecture") return findingsForFile(state.data, "architecture", fileIdx).length;
+  if (id === "health") return healthCardCount(findingsForFile(state.data, "health", fileIdx));
   return findingsForFile(state.data, id, fileIdx).length;
 };
 
@@ -940,7 +941,7 @@ const analysisContent = (
     ];
   }
   if (id === "unused") {
-    const finding = deadCodeSection(file);
+    const finding = unusedParts.deadCodeSection(file);
     if (finding) return [finding];
     const section = sectionEl("Unused");
     section.appendChild(availabilityMessage(id, analysisAvailability(state.data, id)));
@@ -1315,6 +1316,7 @@ const genericRankRows = (
       finding,
       why: finding.detail ?? finding.title,
       level: finding.severity ? (severityRank(finding.severity) >= 3 ? 2 : 1) : 1,
+      ...unusedParts.unusedPackageRowFields(finding, path),
     };
   });
 
@@ -1401,7 +1403,7 @@ const rankRowsForLens = (state: AppState, lens: Lens): RankLensView => {
       return {
         title: "Unused files and exports",
         rows,
-        empty: "Nothing is unreachable",
+        empty: unusedParts.unusedEmptyCopy(state),
         labelHead: "File",
         columns: [
           {
@@ -1486,7 +1488,7 @@ const rankRowsForLens = (state: AppState, lens: Lens): RankLensView => {
               },
             ],
             fileIndex: index,
-            why: healthReason(fileHealth, findings[0]?.title ?? "Health threshold exceeded"),
+            why: healthReason(fileHealth, healthFileHeading(findings)),
             level,
           };
         });
@@ -1952,6 +1954,7 @@ const triageFigure = (
     return figure;
   }
   if (rows.length === 0) {
+    if (unusedParts.appendUnusedPackageFigure(state, lens.id, figure)) return figure;
     figure.appendChild(el("span", "tc-ok", "No findings"));
     return figure;
   }
@@ -1976,7 +1979,8 @@ const triageCard = (state: AppState, lens: LensDef): HTMLElement => {
   const analyzed = analysisAvailability(state.data, lens.id as AnalysisId).state === "complete";
   const rows = analyzed ? rankRowsForLens(state, lens.id).rows : [];
   const counts = levelCounts(rows);
-  const card = el("button", `triage-card${rows.length === 0 ? " is-clean" : ""}`);
+  const clean = rows.length + unusedParts.unusedPackageCount(state, lens.id) === 0;
+  const card = el("button", `triage-card${clean ? " is-clean" : ""}`);
   (card as HTMLButtonElement).type = "button";
   const top = el("span", "tc-top");
   top.appendChild(el("span", "tc-name", lens.name));
@@ -2103,7 +2107,7 @@ const renderLensPanel = (
       section.querySelector(":scope > h3")?.remove();
     }
     section.appendChild(el("div", "sev-ok", empty));
-    panel.appendChild(section);
+    unusedParts.appendLensSection(state, panel, section, analysisId);
     if (analysisId === "architecture") {
       const loops = folderLoopsSection(state);
       if (loops) panel.appendChild(loops);
@@ -2127,7 +2131,7 @@ const renderLensPanel = (
     if (state.activeAnalysis === null) section.querySelector(":scope > h3")?.remove();
     section.appendChild(renderFindingList(rows, columns, pick));
   }
-  panel.appendChild(section);
+  unusedParts.appendLensSection(state, panel, section, analysisId);
   if (analysisId === "health") {
     const summary = healthSummarySection(state);
     if (summary) panel.appendChild(summary);

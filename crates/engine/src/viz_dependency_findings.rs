@@ -15,6 +15,23 @@ pub(super) fn build_dependencies(
             push_findings(&mut findings, $kind, $title, &results.$field, root, index);
         };
     }
+    // A manifest is not a graph node, so these records carry a path and a
+    // line but no file index.
+    add!(
+        unused_dependencies,
+        "unused-dependency",
+        "Unused dependency"
+    );
+    add!(
+        unused_dev_dependencies,
+        "unused-dev-dependency",
+        "Unused dev dependency"
+    );
+    add!(
+        unused_optional_dependencies,
+        "unused-optional-dependency",
+        "Unused optional dependency"
+    );
     add!(unresolved_imports, "unresolved-import", "Unresolved import");
     add!(
         unlisted_dependencies,

@@ -9,8 +9,20 @@ import {
   searchPanelModel,
   triageUnitText,
 } from "./panel";
-import { healthActionText } from "./panel-health";
-import { buildIndex } from "./data";
+import {
+  exceededRulesText,
+  groupHealthFunctions,
+  healthActionText,
+  healthFileHeading,
+} from "./panel-health";
+import {
+  shellQuote,
+  unusedExportVerifyCommand,
+  unusedFileVerifyCommand,
+  unusedPackageVerifyCommand,
+} from "./panel-unused";
+import { buildIndex, unusedPackageFindings } from "./data";
+import type { GenericFindingView } from "./data";
 import { getTheme } from "./theme";
 import type { AppState } from "./state";
 import type { Lens, VizData, VizFile } from "./types";
@@ -615,5 +627,229 @@ describe("healthActionText", () => {
   it("asks for a function that is easier to read, not for a split", () => {
     const text = healthActionText({ label: "refactor-function" });
     expect(text).toBe("Make it easier to read");
+  });
+});
+
+describe("Unused verify commands", () => {
+  it("traces an unused file with --trace-file", () => {
+    expect(unusedFileVerifyCommand("src/unused.ts")).toBe(
+      "fallow dead-code --trace-file src/unused.ts",
+    );
+  });
+
+  it("traces an unused export as one FILE:EXPORT argument", () => {
+    expect(unusedExportVerifyCommand("src/lib.ts", "unusedValue")).toBe(
+      "fallow dead-code --trace src/lib.ts:unusedValue",
+    );
+  });
+
+  it("keeps a path with spaces as one shell argument", () => {
+    expect(unusedFileVerifyCommand("src/with space/unused file.ts")).toBe(
+      "fallow dead-code --trace-file 'src/with space/unused file.ts'",
+    );
+    expect(unusedExportVerifyCommand("src/with space/used file.ts", "spacedUnused")).toBe(
+      "fallow dead-code --trace 'src/with space/used file.ts:spacedUnused'",
+    );
+  });
+
+  it("escapes a single quote inside a quoted argument", () => {
+    expect(shellQuote("src/it's.ts")).toBe("'src/it'\\''s.ts'");
+    expect(shellQuote("")).toBe("''");
+  });
+
+  it("traces an unused package by name", () => {
+    expect(unusedPackageVerifyCommand("@scope/left-pad")).toBe(
+      "fallow dead-code --trace-dependency @scope/left-pad",
+    );
+  });
+});
+
+const healthFinding = (over: Partial<GenericFindingView>): GenericFindingView => ({
+  kind: "health-finding",
+  title: "Health threshold exceeded",
+  detail: null,
+  severity: "warning",
+  fileIndex: 0,
+  fileIndices: [0],
+  path: "src/lib.ts",
+  paths: ["src/lib.ts"],
+  line: 3,
+  metrics: [],
+  actions: [],
+  ...over,
+});
+
+describe("healthFileHeading", () => {
+  const fileHealth = healthFinding({ kind: "file-health", title: "File health", line: null });
+  const fileGap = healthFinding({ kind: "coverage-gap-file", title: "File has no test path" });
+  const exportGap = healthFinding({
+    kind: "coverage-gap-export",
+    title: "Export has no test path",
+  });
+
+  it("does not call a file with only coverage gaps a threshold breach", () => {
+    expect(healthFileHeading([fileHealth, fileGap, exportGap])).toBe("No test reaches this file");
+    expect(healthFileHeading([fileHealth, exportGap, exportGap])).toBe("No test reaches 2 exports");
+  });
+
+  it("names the threshold when a limit is exceeded", () => {
+    expect(healthFileHeading([fileHealth, fileGap, healthFinding({})])).toBe(
+      "Health threshold exceeded",
+    );
+  });
+
+  it("reports no finding for a file with only scores", () => {
+    expect(healthFileHeading([fileHealth])).toBe("No Health findings");
+  });
+});
+
+describe("groupHealthFunctions", () => {
+  const record = (exceeded: string, actions: GenericFindingView["actions"]): GenericFindingView =>
+    healthFinding({
+      severity: exceeded === "crap" ? "critical" : "warning",
+      metrics: [
+        ["Name", "complex"],
+        ["Col", "7"],
+        ["Cyclomatic", "24"],
+        ["Exceeded", exceeded],
+      ],
+      actions,
+    });
+  const refactor = { label: "Refactor Function", description: "Refactor `complex`" };
+
+  it("merges one function over several limits into one card", () => {
+    const cards = groupHealthFunctions([
+      record("cyclomatic", [
+        refactor,
+        {
+          label: "Suppress Line",
+          command: "// fallow-ignore-next-line high-cyclomatic-complexity",
+        },
+      ]),
+      record("cognitive", [
+        refactor,
+        { label: "Suppress Line", command: "// fallow-ignore-next-line high-cognitive-complexity" },
+      ]),
+      record("crap", [
+        { label: "Add Tests", description: "Add test coverage for `complex`" },
+        refactor,
+        { label: "Suppress Line", command: "// fallow-ignore-next-line high-crap-score" },
+      ]),
+    ]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].name).toBe("complex");
+    expect(cards[0].line).toBe(3);
+    expect(cards[0].severity).toBe("critical");
+    expect(cards[0].rules).toEqual(["cyclomatic complexity", "cognitive complexity", "CRAP score"]);
+    expect(cards[0].actions.map((action) => action.label)).toEqual([
+      "Refactor Function",
+      "Suppress Line",
+      "Suppress Line",
+      "Add Tests",
+      "Suppress Line",
+    ]);
+    expect(exceededRulesText(cards[0].rules)).toBe(
+      "Exceeds the limit for cyclomatic complexity, cognitive complexity and CRAP score",
+    );
+  });
+
+  it("keeps functions with the same name at different positions apart", () => {
+    const other = { ...record("cyclomatic", []), line: 40 };
+    expect(groupHealthFunctions([record("cyclomatic", []), other])).toHaveLength(2);
+  });
+
+  it("counts one Health card per function on the file tab", () => {
+    const fnRecord = (exceeded: string) => ({
+      kind: "health-finding",
+      title: "Health threshold exceeded",
+      file: 0,
+      path: "src/lib.ts",
+      line: 3,
+      facts: [
+        { label: "name", value: "complex" },
+        { label: "col", value: "7" },
+        { label: "exceeded", value: exceeded },
+      ],
+      actions: [],
+    });
+    const state = stateFor("health", [file("src/lib.ts")]);
+    state.data.health.files = [
+      {
+        file: 0,
+        path: "src/lib.ts",
+        maintainability_index: 79,
+        crap_max: 600,
+        complexity_density: 2,
+        fan_in: 1,
+        fan_out: 0,
+      },
+    ];
+    state.data.health.findings = [
+      fnRecord("cyclomatic"),
+      fnRecord("cognitive"),
+      fnRecord("crap"),
+      {
+        kind: "coverage-gap-file",
+        title: "File has no test path",
+        file: 0,
+        path: "src/lib.ts",
+        actions: [],
+      },
+    ];
+    const health = filePanelModel(state, 0).signals.find((signal) => signal.id === "health");
+    expect(health?.count).toBe(2);
+  });
+});
+
+describe("unused packages", () => {
+  const packageFinding = (kind: string, title: string, name: string, line: number) => ({
+    kind,
+    title,
+    path: "package.json",
+    line,
+    facts: [
+      { label: "package_name", value: name },
+      { label: "location", value: "dependencies" },
+    ],
+    actions: [],
+  });
+
+  const dependencyOnly = (lens: Lens): AppState =>
+    stateFor(lens, [file("src/index.ts", { is_entry: true })], {
+      dependencies: {
+        availability: { state: "complete", count: 2, unit: "findings" },
+        findings: [
+          packageFinding("unused-dependency", "Unused dependency", "left-pad", 6),
+          packageFinding("unused-dev-dependency", "Unused dev dependency", "unused-dev-tool", 7),
+          {
+            kind: "unresolved-import",
+            title: "Unresolved import",
+            file: 0,
+            path: "src/index.ts",
+            line: 1,
+            actions: [],
+          },
+        ],
+      },
+    });
+
+  it("lists unused package entries without counting them as files", () => {
+    const state = dependencyOnly("unused");
+    expect(rankRowsFor(state).rows).toEqual([]);
+    expect(rankRowsFor(state).empty).toBe("No unused files or exports");
+    expect(
+      unusedPackageFindings(state.data).map((finding) => [finding.path, finding.line]),
+    ).toEqual([
+      ["package.json", 6],
+      ["package.json", 7],
+    ]);
+  });
+
+  it("labels Dependencies rows by package name with the manifest line", () => {
+    const state = { ...dependencyOnly("overview"), activeAnalysis: "dependencies" } as AppState;
+    const rows = rankRowsFor(state).rows;
+    expect(rows.map((row) => row.label)).toEqual(["left-pad", "unused-dev-tool", "index.ts"]);
+    expect(rows[0].why).toBe("No source file imports it, listed in package.json:6");
+    expect(rows[0].fileIndex).toBeNull();
   });
 });
