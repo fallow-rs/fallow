@@ -1,8 +1,17 @@
 /// Build the global analysis pool and register the stack of the main thread.
 /// A project with few files parses on the main thread, and a bounded parse on
 /// a thread with an unknown stack runs on a new thread each time.
-pub fn configure_global_pool(threads: usize) {
-    let _ = fallow_engine::programmatic::configure_global_analysis_pool(threads);
+///
+/// # Errors
+///
+/// Returns [`fallow_engine::thread_pool::ThreadPoolInitError`] when the global
+/// Rayon pool cannot be initialized. Callers must exit before invoking any
+/// Rayon API because Rayon consumes its single global-pool initialization slot
+/// even on spawn failure.
+pub fn configure_global_pool(
+    threads: usize,
+) -> Result<(), fallow_engine::thread_pool::ThreadPoolInitError> {
+    fallow_engine::thread_pool::try_init_rayon_pool(threads)?;
     // The size is the stack of the process main thread. Another thread that
     // calls this, for example a test thread, keeps an unknown stack.
     if std::thread::current().name() == Some("main")
@@ -10,6 +19,7 @@ pub fn configure_global_pool(threads: usize) {
     {
         fallow_engine::thread_pool::register_thread_stack(size);
     }
+    Ok(())
 }
 
 /// Stack to assume for a main thread without a stack limit.
@@ -128,5 +138,45 @@ mod tests {
         } else {
             1 + consume_stack(depth - 1)
         }
+    }
+
+    const SPAWN_FAIL_ENV: &str = "FALLOW_RAYON_SPAWN_FAIL_PROBE_CHILD";
+    const SPAWN_FAIL_TEST: &str =
+        "rayon_pool::tests::spawn_failure_returns_error_without_panicking";
+
+    #[test]
+    fn spawn_failure_returns_error_without_panicking() {
+        if std::env::var_os(SPAWN_FAIL_ENV).is_some() {
+            run_spawn_fail_probe_child();
+            return;
+        }
+
+        let current_exe = std::env::current_exe().expect("current test binary should be known");
+        let output = Command::new(current_exe)
+            .arg("--exact")
+            .arg(SPAWN_FAIL_TEST)
+            .arg("--nocapture")
+            .env(SPAWN_FAIL_ENV, "1")
+            .output()
+            .expect("spawn fail probe child should start");
+
+        assert!(
+            output.status.success(),
+            "spawn fail probe child failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn run_spawn_fail_probe_child() {
+        let builder = fallow_engine::thread_pool::worker_pool_builder(1)
+            .spawn_handler(|_| Err(std::io::Error::other("injected worker spawn failure")));
+        let err = fallow_engine::thread_pool::try_init_global_pool_with(|| builder.build_global())
+            .expect_err("injected spawn failure must return an initialization error");
+        assert!(matches!(
+            err,
+            fallow_engine::thread_pool::ThreadPoolInitError::Build(_)
+        ));
     }
 }

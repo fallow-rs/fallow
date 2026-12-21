@@ -635,6 +635,7 @@ pub struct GlobalArgs {
         hide_short_help = true,
         long,
         global = true,
+        value_parser = parse_threads,
         help_heading = "Performance"
     )]
     pub threads: Option<usize>,
@@ -671,4 +672,19 @@ pub struct JsonPresentationArgs {
         help_heading = "Output"
     )]
     pub full_tables: bool,
+}
+
+/// Maximum number of worker threads accepted by `--threads`.
+pub const MAX_THREADS: usize = fallow_engine::thread_pool::MAX_THREADS;
+
+fn parse_threads(s: &str) -> Result<usize, String> {
+    let value: usize = s
+        .parse()
+        .map_err(|_| format!("`{s}` is not a non-negative integer"))?;
+    if value > MAX_THREADS {
+        return Err(format!(
+            "must be at most {MAX_THREADS} (got {value}); pass 0 for automatic sizing"
+        ));
+    }
+    Ok(value)
 }
