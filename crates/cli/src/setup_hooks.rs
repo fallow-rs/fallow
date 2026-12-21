@@ -38,7 +38,7 @@ use render::posix_single_quote;
 #[cfg(test)]
 pub use render::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
 pub use render::{
-    is_generated_gate_script, is_strict_gate_script, is_unmodified_gate_script,
+    GateScope, is_generated_gate_script, is_strict_gate_script, is_unmodified_gate_script,
     is_user_scope_gate_script, render_event_script,
 };
 pub use script::strict_choice;
@@ -502,6 +502,7 @@ impl CodexTargets {
 #[path = "setup_hooks_files.rs"]
 mod files;
 use files::GateTargets;
+pub use files::gate_script_refusal;
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -561,10 +562,7 @@ pub enum ScriptOutcome {
     Updated,
     Unchanged,
     Removed,
-    #[expect(
-        dead_code,
-        reason = "preserved for hooks action JSON outcome compatibility"
-    )]
+    #[expect(dead_code, reason = "kept for hooks JSON compatibility")]
     UserEditedPreserved,
     NotPresent,
 }

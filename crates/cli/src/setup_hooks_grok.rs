@@ -1,4 +1,5 @@
 //! Grok Build runs project hooks from the workspace and user hooks from ~/.cursor.
+use super::files::{ensure_backup_slot_available, read_settings_for_merge, write_settings_backup};
 use super::{Mode, SettingsOutcome, read_optional_text, serialize_settings};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -25,6 +26,45 @@ pub(super) fn installed(raw: &str, user: bool) -> bool {
         })
 }
 
+struct LoadedGrokConfig {
+    config: Value,
+    existed: bool,
+    backup_payload: Option<Vec<u8>>,
+}
+
+fn load_config_for_update(
+    path: &Path,
+    mode: Mode,
+    force: bool,
+) -> Result<Option<LoadedGrokConfig>, String> {
+    let (raw, backup_bytes) = if mode == Mode::Install {
+        read_settings_for_merge(path, force)?
+    } else {
+        (
+            read_optional_text(path)
+                .map_err(|e| format!("Failed to read {}: {e}", path.display()))?,
+            None,
+        )
+    };
+    let existing = raw.as_deref().filter(|s| !s.trim().is_empty());
+    if existing.is_none() && backup_bytes.is_none() && mode == Mode::Uninstall {
+        return Ok(None);
+    }
+    let (config, needs_backup) = if backup_bytes.is_some() {
+        (json!({}), true)
+    } else {
+        parse_config(path, existing.unwrap_or("{}"), mode, force)?
+    };
+    let existed = existing.is_some() && !needs_backup;
+    let backup_payload =
+        backup_bytes.or_else(|| needs_backup.then(|| raw.map(String::into_bytes)).flatten());
+    Ok(Some(LoadedGrokConfig {
+        config,
+        existed,
+        backup_payload,
+    }))
+}
+
 pub(super) fn update(
     path: &Path,
     user: bool,
@@ -32,20 +72,16 @@ pub(super) fn update(
     dry_run: bool,
     force: bool,
 ) -> Result<SettingsOutcome, String> {
-    let raw =
-        read_optional_text(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-    let existing = raw.as_deref().filter(|s| !s.trim().is_empty());
-    if existing.is_none() && mode == Mode::Uninstall {
+    let Some(mut loaded) = load_config_for_update(path, mode, force)? else {
         return Ok(SettingsOutcome::NotPresent);
-    }
-    let mut config = parse_config(path, existing.unwrap_or("{}"), mode, force)?;
+    };
     let invalid = || {
         format!(
             "Expected a Grok Build version 1 hooks object with a {EVENT} array in {}",
             path.display()
         )
     };
-    let obj = config.as_object_mut().ok_or_else(invalid)?;
+    let obj = loaded.config.as_object_mut().ok_or_else(invalid)?;
     let needs_version = mode == Mode::Install && !obj.contains_key("version");
     if mode == Mode::Install && *obj.entry("version").or_insert(json!(1)) != 1 {
         return Err(invalid());
@@ -89,24 +125,32 @@ pub(super) fn update(
             obj.remove("hooks");
         }
     }
-    if !dry_run {
-        write_config(path, &config, mode)?;
-    }
-    Ok(if existing.is_none() {
-        SettingsOutcome::Created
+    if dry_run {
+        if loaded.backup_payload.is_some() {
+            ensure_backup_slot_available(path)?;
+        }
     } else {
+        if let Some(bytes) = loaded.backup_payload.as_deref() {
+            write_settings_backup(path, bytes)?;
+        }
+        write_config(path, &loaded.config, mode)?;
+    }
+    Ok(if loaded.existed {
         SettingsOutcome::Updated {
             handlers_added: added,
             handlers_removed: removed,
             handlers_preserved: preserved,
         }
+    } else {
+        SettingsOutcome::Created
     })
 }
 
-fn parse_config(path: &Path, raw: &str, mode: Mode, force: bool) -> Result<Value, String> {
-    match serde_json::from_str(raw) {
-        Ok(value) => Ok(value),
-        Err(_) if mode == Mode::Install && force => Ok(json!({})),
+fn parse_config(path: &Path, raw: &str, mode: Mode, force: bool) -> Result<(Value, bool), String> {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(value) if value.is_object() => Ok((value, false)),
+        Ok(_) | Err(_) if mode == Mode::Install && force => Ok((json!({}), true)),
+        Ok(value) => Ok((value, false)),
         Err(error) => {
             let hint = if mode == Mode::Install {
                 " Re-run with --force to overwrite."

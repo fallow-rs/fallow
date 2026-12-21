@@ -56,13 +56,127 @@ pub fn is_strict_gate_script(script: &str) -> bool {
     script.lines().any(|line| line == GATE_STRICT_ON_LINE)
 }
 
-/// True when `script` matches the managed gate template for its scope and event.
-/// Installer version, strict mode, and a valid user-scope binary path may vary.
-/// Every other byte must match, including LF line endings.
-pub fn is_unmodified_gate_script(script: &str, shell_event: bool) -> bool {
-    let user = is_user_scope_gate_script(script);
+/// Expected install scope of a gate script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateScope {
+    Project,
+    User,
+}
+
+/// Normalized SHA-256 digests of untouched historical gate templates, paired
+/// with their expected scope and `shell_event` flag.
+const KNOWN_HISTORICAL_GATE_SHA256: &[(&str, GateScope, bool)] = &[
+    // v3.59.1
+    (
+        "d561c3ced0d5d68ead83517aa2f08596fb6549db17a5216bfedd2b563b2ef2db",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "838e831eab95cf7913b998f8f1b7489a7217298d2f648500e7e9c4e3551380da",
+        GateScope::User,
+        false,
+    ),
+    // v4 (6af2602, before Grok Build)
+    (
+        "1df3408c573772a013c658062e188711958a5c151b5b9a86c9b2c3967698cc58",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "47149d975601bf0eb19d7395c5a517aff80d8ff133b4477fc2309be0a819c22d",
+        GateScope::User,
+        false,
+    ),
+    // v4 (7bdaee7, Grok Build added)
+    (
+        "5fdbc35f1fc0d041fdeb0ff9e0f63c28746c42f2c387f07320ff8215f437c24f",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "b5650358f95729b1ecf28e049f3aacff54c8290a291e3984b69b5930cdf22ba3",
+        GateScope::Project,
+        true,
+    ),
+    (
+        "53677fb196554bcd8305c1dad6031fb2ccc8447178b966758690601f4533801f",
+        GateScope::User,
+        false,
+    ),
+    (
+        "959792d4d35c42e3e3afa154b545cfc84473bf84ff71b61db52cc8142b623edb",
+        GateScope::User,
+        true,
+    ),
+    // v3/v4 sync (92f2751, #6958)
+    (
+        "930314fd1b539c562f0bd74230c03a22f5e4dacbb1d986e95b736bd925c8ac69",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "9d9ab3c67c81fe5589a10cb08c815f5323a6af1cb52f0b2a9284f0425c1b7450",
+        GateScope::User,
+        false,
+    ),
+    // v4 (2bd9b12, before #7124)
+    (
+        "a61f88832336fcd517a5ded311d494a53c5e38821f22de0fb44a34cf8f10b61c",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "06a14b099534ca7cd9b90de0d850022b609ed1a183a99a15648140bc0fb80842",
+        GateScope::Project,
+        true,
+    ),
+    (
+        "38396a8fd32c398c30ed3c467045953d85b26f8d8288ab393db14640b9499d55",
+        GateScope::User,
+        false,
+    ),
+    (
+        "6f46d99e10eb2df011d50f58a102966c0747fb92b6553144e3b12457311cd509",
+        GateScope::User,
+        true,
+    ),
+];
+
+/// True when `script` matches the current or a known historical managed gate
+/// template for `scope` and `shell_event`. Installer version, strict mode, and
+/// a valid user-scope binary path may vary. Every other byte must match.
+pub fn is_unmodified_gate_script(script: &str, scope: GateScope, shell_event: bool) -> bool {
+    let user = scope == GateScope::User;
     let trusted = render_event_script(user, None, false, shell_event);
-    gate_matches_template(script, &trusted, user)
+    if gate_matches_template(script, &trusted, user) {
+        return true;
+    }
+    let digest = normalized_gate_sha256(script, user);
+    KNOWN_HISTORICAL_GATE_SHA256
+        .iter()
+        .any(|&(known, known_scope, known_event)| {
+            known_scope == scope && known_event == shell_event && known == digest
+        })
+}
+
+fn normalized_gate_sha256(script: &str, user: bool) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let mut hasher = Sha256::new();
+    for (idx, line) in normalized_gate_lines(script, user).enumerate() {
+        if idx > 0 {
+            hasher.update(b"\n");
+        }
+        hasher.update(line.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 fn gate_matches_template(installed: &str, trusted: &str, user: bool) -> bool {

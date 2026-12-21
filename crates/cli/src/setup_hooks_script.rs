@@ -4,7 +4,8 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{
-    ScriptOutcome, is_generated_gate_script, is_strict_gate_script, is_unmodified_gate_script,
+    GateScope, ScriptOutcome, is_generated_gate_script, is_strict_gate_script,
+    is_unmodified_gate_script,
 };
 
 /// True when `path` holds a fallow-written gate script with strict mode on.
@@ -36,6 +37,7 @@ pub(super) fn write_executable_script(
     content: &str,
     force: bool,
     dry_run: bool,
+    scope: GateScope,
     shell_event: bool,
 ) -> Result<ScriptOutcome, String> {
     let existed = path.exists();
@@ -54,7 +56,7 @@ pub(super) fn write_executable_script(
         None => ScriptOutcome::Updated,
         Some(prev) if prev == content => ScriptOutcome::Unchanged,
         Some(prev) => {
-            if !is_unmodified_gate_script(prev, shell_event) && !force {
+            if !is_unmodified_gate_script(prev, scope, shell_event) && !force {
                 let reason = if is_generated_gate_script(prev) {
                     "was modified after fallow generated it"
                 } else {
@@ -91,6 +93,7 @@ pub(super) fn remove_gate_script(
     path: &Path,
     force: bool,
     dry_run: bool,
+    scope: GateScope,
     shell_event: bool,
 ) -> Result<ScriptOutcome, String> {
     if !path.exists() {
@@ -99,7 +102,7 @@ pub(super) fn remove_gate_script(
     if !force {
         let existing = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-        if !is_unmodified_gate_script(&existing, shell_event) {
+        if !is_unmodified_gate_script(&existing, scope, shell_event) {
             let reason = if is_generated_gate_script(&existing) {
                 "was modified after fallow generated it"
             } else {
