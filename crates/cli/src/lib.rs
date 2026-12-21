@@ -394,6 +394,30 @@ fn finalize_report_file(
     Ok(())
 }
 
+/// RAII guard that discards a staged `--output-file` on unwind or early return
+/// unless explicitly disarmed before finalization.
+struct StagedReportGuard {
+    armed: bool,
+}
+
+impl StagedReportGuard {
+    const fn new(armed: bool) -> Self {
+        Self { armed }
+    }
+
+    const fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StagedReportGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            report::sink::discard();
+        }
+    }
+}
+
 /// Finalize a staged `--output-file` after command dispatch. Discards the
 /// staged file when the command failed before rendering a report so existing
 /// files keep their content and missing paths are not created empty.
@@ -406,7 +430,7 @@ fn finalize_dispatched_report_file(
     let Some(path) = path else {
         return Ok(());
     };
-    if exit_code != ExitCode::SUCCESS && !report::sink::wrote() {
+    if exit_code != ExitCode::SUCCESS && !report::sink::wrote() && !report::sink::rendered() {
         report::sink::discard();
         return Ok(());
     }
@@ -945,10 +969,10 @@ fn dispatch_and_finalize(
     {
         return Err(code);
     }
+    let mut staged_report = StagedReportGuard::new(output_file.is_some());
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)
     {
-        report::sink::discard();
         return Err(emit_input_error(&message, output));
     }
 
@@ -968,6 +992,7 @@ fn dispatch_and_finalize(
         exit_code
     };
     let exit_code = json_file::finish(exit_code);
+    staged_report.disarm();
     finalize_dispatched_report_file(output_file, quiet, output, exit_code)?;
     Ok(exit_code)
 }

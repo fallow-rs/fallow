@@ -226,3 +226,100 @@ fn symlink_output_file_guard_remains_intact() {
         "symlink target outside project must remain untouched"
     );
 }
+
+#[test]
+fn compact_empty_report_with_parse_error_gate_exit_1_overwrites_existing_and_creates_missing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"parse-err-empty","main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"off"}}"#,
+    )
+    .expect("write config");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").expect("write index.ts");
+    std::fs::write(root.join("src/broken.ts"), "export const = ;\n").expect("write broken.ts");
+
+    let existing = root.join("existing.txt");
+    std::fs::write(&existing, "stale finding\n").expect("seed existing report");
+    let missing = root.join("missing.txt");
+
+    for target in [&existing, &missing] {
+        let result = run_fallow_raw_in_dir(
+            root,
+            &[
+                "dead-code",
+                "--no-cache",
+                "--fail-on-parse-error",
+                "--format",
+                "compact",
+                "--output-file",
+                target.to_str().expect("utf8 path"),
+            ],
+        );
+        assert_eq!(
+            result.code, 1,
+            "parse-error gate must exit 1, stdout={} stderr={}",
+            result.stdout, result.stderr
+        );
+        assert!(result.stdout.is_empty(), "stdout must stay empty");
+        assert_eq!(
+            std::fs::read_to_string(target).expect("empty compact report file must exist"),
+            "",
+            "valid empty report with exit 1 must commit empty content to {}",
+            target.display()
+        );
+    }
+}
+
+#[test]
+fn json_file_arm_failure_after_output_file_staging_preserves_existing_and_skips_missing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, b"x").expect("write blocker file");
+    let bad_json_file = blocker.join("report.json");
+
+    let existing = dir.path().join("existing.txt");
+    std::fs::write(&existing, "previous report\n").expect("seed existing report");
+    let missing = dir.path().join("missing.txt");
+
+    for (target, existed) in [(&existing, true), (&missing, false)] {
+        let result = run_fallow(
+            "dead-code",
+            FIXTURE,
+            &[
+                "--output-file",
+                target.to_str().expect("utf8 path"),
+                "--json-file",
+                bad_json_file.to_str().expect("utf8 path"),
+            ],
+        );
+        assert_eq!(
+            result.code, 2,
+            "invalid --json-file must exit 2, stdout={} stderr={}",
+            result.stdout, result.stderr
+        );
+        assert!(
+            result.stderr.contains("--json-file"),
+            "stderr should name --json-file, got: {}",
+            result.stderr
+        );
+        if existed {
+            assert_eq!(
+                std::fs::read(target).expect("existing file preserved"),
+                b"previous report\n",
+                "existing --output-file must stay untouched when --json-file arm fails"
+            );
+        } else {
+            assert!(
+                !target.exists(),
+                "missing --output-file must not be left behind when --json-file arm fails"
+            );
+        }
+    }
+}

@@ -1133,6 +1133,7 @@ fn print_flags_compact(
     config: &ResolvedConfig,
     retirement: Option<&FlagRetirementReport>,
 ) {
+    crate::report::sink::mark_rendered();
     for flag in flags {
         let relative = flag
             .path

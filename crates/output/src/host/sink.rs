@@ -29,6 +29,10 @@ struct SinkInner {
     /// suppress the "Report written" confirmation when a command errored out
     /// before rendering anything (the error went to stdout, the file is empty).
     wrote: bool,
+    /// Whether a report renderer completed for the current run, even when the
+    /// rendered report has zero lines (for example `--format compact` with no
+    /// findings and a failed parse-error gate).
+    rendered: bool,
     /// State of stdout after the last report write.
     stdout: StdoutState,
     /// `Some` while [`capture`] collects report content. Takes precedence over
@@ -52,6 +56,7 @@ const EMPTY_SINK: SinkInner = SinkInner {
     file: None,
     error: None,
     wrote: false,
+    rendered: false,
     stdout: StdoutState::Open,
     capture: None,
 };
@@ -80,6 +85,7 @@ pub fn set_file_sink(file: StagedFile) {
         inner.file = Some(BufWriter::new(file));
         inner.error = None;
         inner.wrote = false;
+        inner.rendered = false;
     });
 }
 
@@ -95,12 +101,23 @@ pub fn wrote() -> bool {
     with_sink(|inner| inner.wrote)
 }
 
+/// Record that a report renderer completed, even if it emitted zero bytes.
+pub fn mark_rendered() {
+    with_sink(|inner| inner.rendered = true);
+}
+
+/// Whether a report renderer recorded completion for the current run.
+pub fn rendered() -> bool {
+    with_sink(|inner| inner.rendered)
+}
+
 /// Discard the staged file sink without committing any content, leaving the
 /// destination as it was before the run. No-op when writing to stdout.
 pub fn discard() {
     with_sink(|inner| {
         inner.error = None;
         inner.wrote = false;
+        inner.rendered = false;
         if let Some(mut writer) = inner.file.take() {
             writer.get_mut().discard();
         }
@@ -547,6 +564,8 @@ mod tests {
         with_sink(|inner| {
             inner.file = None;
             inner.error = None;
+            inner.wrote = false;
+            inner.rendered = false;
         });
     }
 
@@ -805,6 +824,24 @@ mod tests {
             "",
             "flush must commit an empty report on a successful run"
         );
+        reset();
+    }
+
+    #[test]
+    fn mark_rendered_tracks_empty_report_independently_of_wrote() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty.txt");
+        set_file_sink(new_report(&path));
+        assert!(!wrote());
+        assert!(!rendered());
+
+        mark_rendered();
+        assert!(!wrote());
+        assert!(rendered());
+
+        discard();
+        assert!(!rendered());
         reset();
     }
 }

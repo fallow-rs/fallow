@@ -212,6 +212,7 @@ fn print_audit_format(
         }
         OutputFormat::Human | OutputFormat::Compact | OutputFormat::Markdown => {
             print_audit_human(result, quiet, explain, result.output);
+            crate::report::sink::mark_rendered();
             ExitCode::SUCCESS
         }
         OutputFormat::Sarif => print_audit_sarif(result),
