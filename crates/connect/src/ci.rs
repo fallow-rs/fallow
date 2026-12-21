@@ -10,7 +10,6 @@ use serde_json::Value;
 
 use crate::ci_input_file::{read_envelope, read_text_file};
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
-use crate::exit_codes::NETWORK_FAILURE;
 use crate::http::url_encode_path_segment;
 use crate::http::{
     RETRY_MAX_WAIT_SECONDS, ResponseBodyReader, SendCompactJson, sanitize_network_error,
@@ -311,7 +310,7 @@ fn reconcile_review(
             return emit_coded_error_with_style(
                 e.message(),
                 e.code(),
-                NETWORK_FAILURE,
+                e.exit_code(),
                 output,
                 json_style,
             );

@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use fallow_config::OutputFormat;
 use fallow_output::host::run_facts::*;
-use serde::{Deserialize, Serialize};
+use fallow_output::host::sink::outln;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{exit_codes, json_style::JsonStyle};
@@ -25,7 +26,7 @@ mod field_purposes;
 mod mcp_record;
 #[path = "telemetry_spool_drain.rs"]
 mod spool_drain;
-use config_file::{read_config_from, write_config_to};
+use config_file::{TelemetryConfig, load_or_default_for_write, read_config_from, write_config_to};
 use field_purposes::{field_purposes, transport_headers};
 pub use mcp_record::{McpCall, McpCommand};
 use spool_drain::{drain_spool_file, post_telemetry_payload};
@@ -237,35 +238,6 @@ enum ModeSource {
     Env,
     UserConfig,
     Default,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-struct TelemetryConfig {
-    schema_version: u8,
-    enabled: bool,
-    prompt_shown: bool,
-    #[serde(default)]
-    explicit_decision: bool,
-    /// Anonymous, random, install-scoped grouping token. Minted only after
-    /// explicit opt-in (or an explicit `FALLOW_TELEMETRY=on` first send), never
-    /// derived from machine, user, repository, path, environment, or cloud data,
-    /// and cleared on `telemetry disable`. `#[serde(default)]` keeps older
-    /// `telemetry.json` files (written before this field existed) parsing as
-    /// `None`; `skip_serializing_if` keeps an absent token from writing a null.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    install_id: Option<String>,
-}
-
-impl Default for TelemetryConfig {
-    fn default() -> Self {
-        Self {
-            schema_version: CONFIG_SCHEMA_VERSION,
-            enabled: false,
-            prompt_shown: false,
-            explicit_decision: false,
-            install_id: None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -482,13 +454,15 @@ pub fn maybe_print_opt_in_note(output: OutputFormat, quiet: bool) -> bool {
     let Some(path) = config_path() else {
         return false;
     };
-    let mut config = read_config_from(&path).unwrap_or_default();
+    let Ok(mut config) = load_or_default_for_write(&path) else {
+        return false;
+    };
     if config.enabled || config.prompt_shown {
         return false;
     }
     config.prompt_shown = true;
     let _ = write_config_to(&path, &config);
-    eprintln!(
+    crate::errln!(
         "Help improve Fallow's agent and CI workflows with minimal, allowlisted opt-in telemetry.\n\
          No repository names, paths, package names, source code, config values, or raw errors are collected.\n\
          Inspect the exact payload: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet\n\
@@ -567,11 +541,11 @@ fn print_status_json(status: &TelemetryStatus, json_style: JsonStyle) -> ExitCod
 }
 
 fn print_status_human(status: TelemetryStatus) -> ExitCode {
-    println!("Telemetry: {} ({})", status.state, status.source);
+    outln!("Telemetry: {} ({})", status.state, status.source);
     if let Some(path) = status.config_path {
-        println!("Config: {}", path.display());
+        outln!("Config: {}", path.display());
     }
-    println!(
+    outln!(
         "Install grouping token: {}",
         if status.install_grouping_token {
             "present (anonymous, random; sent as a private header, never an event property)"
@@ -579,7 +553,7 @@ fn print_status_human(status: TelemetryStatus) -> ExitCode {
             "none"
         }
     );
-    println!(
+    outln!(
         "Explicit decision: {}",
         if status.explicit_decision {
             "yes"
@@ -587,41 +561,61 @@ fn print_status_human(status: TelemetryStatus) -> ExitCode {
             "no"
         }
     );
-    println!("Enable:  fallow telemetry enable");
-    println!("Disable: fallow telemetry disable");
-    println!("Inspect an example: fallow telemetry inspect --example");
-    println!("Inspect a real command: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
-    println!("Docs: https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md");
+    outln!("Enable:  fallow telemetry enable");
+    outln!("Disable: fallow telemetry disable");
+    outln!("Inspect an example: fallow telemetry inspect --example");
+    outln!("Inspect a real command: FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
+    outln!("Docs: https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md");
     ExitCode::SUCCESS
 }
 
 fn set_enabled(enabled: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCode {
     if admin_disabled() && enabled {
-        return crate::error::emit_input_error(
+        return crate::error::emit_input_error_with_style(
             "telemetry is disabled by DO_NOT_TRACK or FALLOW_TELEMETRY_DISABLED",
             output,
+            json_style,
         );
     }
     let Some(path) = config_path() else {
-        return crate::error::emit_input_error("could not determine user config directory", output);
+        return crate::error::emit_input_error_with_style(
+            "could not determine user config directory",
+            output,
+            json_style,
+        );
     };
-    let mut config = read_config_from(&path).unwrap_or_default();
+    set_enabled_at(&path, enabled, output, json_style)
+}
+
+fn set_enabled_at(
+    path: &Path,
+    enabled: bool,
+    output: OutputFormat,
+    json_style: JsonStyle,
+) -> ExitCode {
+    let mut config = match load_or_default_for_write(path) {
+        Ok(config) => config,
+        Err(err) => {
+            return crate::error::emit_input_error_with_style(
+                &format!("refusing to overwrite {}: {err}", path.display()),
+                output,
+                json_style,
+            );
+        }
+    };
     config.enabled = enabled;
     config.prompt_shown = true;
     config.explicit_decision = true;
     if enabled {
-        // Mint the anonymous install grouping token on opt-in (stable across
-        // runs once written). The admin kill-switch guard above already blocks
-        // this branch, so the token is never created while telemetry is off.
         let _ = ensure_install_id(&mut config);
     } else {
-        // Disable means forget: drop the install grouping token entirely.
         config.install_id = None;
     }
-    if let Err(err) = write_config_to(&path, &config) {
-        return crate::error::emit_input_error(
+    if let Err(err) = write_config_to(path, &config) {
+        return crate::error::emit_input_error_with_style(
             &format!("failed to write telemetry config: {err}"),
             output,
+            json_style,
         );
     }
     let event = status_changed_event(enabled);
@@ -643,11 +637,11 @@ fn set_enabled(enabled: bool, output: OutputFormat, json_style: JsonStyle) -> Ex
             fallow_output::host::emit_report_json(value, "telemetry config", json_style)
         }
         _ => {
-            println!(
+            outln!(
                 "Telemetry {}.",
                 if enabled { "enabled" } else { "disabled" }
             );
-            println!("Config: {}", path.display());
+            outln!("Config: {}", path.display());
             ExitCode::SUCCESS
         }
     }
@@ -671,13 +665,13 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
                 );
             }
             _ => {
-                println!(
+                outln!(
                     "To inspect the exact payload for a real command, prefix it with FALLOW_TELEMETRY=inspect:"
                 );
-                println!("  FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
-                println!();
-                println!("To print documented example payloads:");
-                println!("  fallow telemetry inspect --example");
+                outln!("  FALLOW_TELEMETRY=inspect fallow audit --format json --quiet");
+                outln!();
+                outln!("To print documented example payloads:");
+                outln!("  fallow telemetry inspect --example");
                 return ExitCode::SUCCESS;
             }
         }
@@ -697,20 +691,20 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
             fallow_output::host::emit_report_json(value, "telemetry inspect", json_style)
         }
         _ => {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&event)
                     .unwrap_or_else(|_| "{\"error\":\"example serialization failed\"}".to_owned())
             );
-            println!();
-            println!("Field purposes:");
+            outln!();
+            outln!("Field purposes:");
             for (field, purpose) in field_purposes() {
-                println!("- {field}: {purpose}");
+                outln!("- {field}: {purpose}");
             }
-            println!();
-            println!("Private transport headers (never event properties):");
+            outln!();
+            outln!("Private transport headers (never event properties):");
             for (header, purpose) in transport_headers() {
-                println!("- {header}: {purpose}");
+                outln!("- {header}: {purpose}");
             }
             ExitCode::SUCCESS
         }
@@ -959,7 +953,9 @@ fn resolve_install_id_with(mode: EffectiveMode, config_path: Option<&Path>) -> O
     // file carries ONLY the token. Writing `enabled: true` here would escalate
     // a per-invocation `FALLOW_TELEMETRY=on` into a persistent user-config
     // opt-in that outlives the env var.
-    let mut config = read_config_from(path).unwrap_or_default();
+    let Ok(mut config) = load_or_default_for_write(path) else {
+        return Some(new_install_id());
+    };
     if let Some(existing) = config.install_id.as_deref() {
         return Some(existing.to_owned());
     }
@@ -2492,6 +2488,7 @@ mod tests {
             prompt_shown: true,
             explicit_decision: true,
             install_id: Some("inst_existing".to_owned()),
+            ..TelemetryConfig::default()
         };
         write_config_to(&path, &config).expect("seed config");
 
@@ -2522,6 +2519,7 @@ mod tests {
                 prompt_shown: true,
                 explicit_decision: true,
                 install_id: Some("inst_grouping".to_owned()),
+                ..TelemetryConfig::default()
             },
         )
         .expect("seed config");

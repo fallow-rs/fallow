@@ -66,7 +66,7 @@ fn post_github_pr_comment(
     let token = match github_token() {
         Ok(token) => token,
         Err(e) => {
-            return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+            return emit_input_error_with_style(&e, output, json_style);
         }
     };
     let api = input
@@ -125,7 +125,7 @@ fn post_gitlab_mr_comment(
     let token = match gitlab_token("MR comment") {
         Ok(token) => token,
         Err(e) => {
-            return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+            return emit_input_error_with_style(&e, output, json_style);
         }
     };
     let api = gitlab_api_url(input.api_url);

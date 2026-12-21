@@ -44,6 +44,13 @@ impl ProviderStateError {
     pub(super) fn code(&self) -> Option<&'static str> {
         matches!(self, Self::Lookup(_)).then_some(Self::LOOKUP_CODE)
     }
+
+    pub(super) fn exit_code(&self) -> crate::exit_codes::ErrorExitCode {
+        match self {
+            Self::Setup(_) => crate::exit_codes::INVALID_INPUT,
+            Self::Lookup(_) => crate::exit_codes::NETWORK_FAILURE,
+        }
+    }
 }
 
 /// Load existing provider review state (comments + threads/discussions) for the
