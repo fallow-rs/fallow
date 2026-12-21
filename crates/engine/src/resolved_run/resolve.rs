@@ -1050,7 +1050,7 @@ impl Context<'_> {
         let threads = inputs.threads.as_ref().map_or_else(
             || {
                 Sourced::new(
-                    super::available_threads(),
+                    crate::thread_pool::resolve_worker_threads(None),
                     default("available-parallelism"),
                     Scope::Global,
                 )

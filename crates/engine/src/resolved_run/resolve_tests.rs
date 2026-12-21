@@ -810,6 +810,17 @@ fn thread_fallback_is_one() {
     assert_eq!(super::threads_or_one(Ok(four)), 4);
 }
 
+#[test]
+fn default_threads_matches_rayon_ceiling_on_high_core_hosts() {
+    let high_core_host = std::num::NonZeroUsize::new(300).expect("non-zero");
+    let discovery_default = super::threads_or_one(Ok(high_core_host));
+    let rayon_omitted = crate::thread_pool::resolve_worker_threads_with_host(None, 300);
+    let rayon_zero = crate::thread_pool::resolve_worker_threads_with_host(Some(0), 300);
+    assert_eq!(discovery_default, crate::thread_pool::MAX_THREADS);
+    assert_eq!(discovery_default, rayon_omitted);
+    assert_eq!(discovery_default, rayon_zero);
+}
+
 /// A relative root starts at the current directory of the snapshot, as the
 /// caller spells it. A committed link in that spelling that leaves the
 /// checkout refuses the root.

@@ -3939,7 +3939,7 @@
       "name": "--threads",
       "type": "string",
       "required": false,
-      "description": "Number of worker threads to use (0 for automatic, max 256)",
+      "description": "Number of worker threads to use",
       "command_support": {
         "default": {
           "status": "supported"

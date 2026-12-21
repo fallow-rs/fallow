@@ -630,7 +630,7 @@ pub struct GlobalArgs {
     )]
     pub no_cache: bool,
 
-    /// Number of worker threads to use (0 for automatic, max 256).
+    /// Number of worker threads to use.
     #[arg(
         hide_short_help = true,
         long,

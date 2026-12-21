@@ -132,34 +132,28 @@ fn normalize_target_path(config: &ResolvedConfig, input: &str) -> Result<String,
         return Err(GuardError::OutsideRoot(input.to_string()));
     }
 
-    let canonical_root = std::fs::canonicalize(&config.root);
+    let canonical_root = std::fs::canonicalize(&config.root)
+        .map_err(|_| GuardError::OutsideRoot(input.to_string()))?;
     let relative = if path.is_absolute() {
-        strip_root_prefix(path, &config.root, canonical_root.as_deref().ok())
+        strip_root_prefix(path, &config.root, &canonical_root)
             .ok_or_else(|| GuardError::OutsideRoot(input.to_string()))?
     } else {
         path
     };
     let rel_path = normalize_relative_path(relative, input)?;
 
-    if let Ok(canonical_root) = canonical_root {
-        let candidate = canonical_root.join(&rel_path);
-        if fallow_io::path_guard::outside_link(&canonical_root, &candidate).is_some() {
-            return Err(GuardError::OutsideRoot(input.to_string()));
-        }
+    let candidate = canonical_root.join(&rel_path);
+    if fallow_io::path_guard::outside_link(&canonical_root, &candidate).is_some() {
+        return Err(GuardError::OutsideRoot(input.to_string()));
     }
 
     Ok(rel_path)
 }
 
-fn strip_root_prefix<'a>(
-    path: &'a Path,
-    root: &Path,
-    canonical_root: Option<&Path>,
-) -> Option<&'a Path> {
+fn strip_root_prefix<'a>(path: &'a Path, root: &Path, canonical_root: &Path) -> Option<&'a Path> {
     if let Ok(rel) = path.strip_prefix(root) {
         return Some(rel);
     }
-    let canonical_root = canonical_root?;
     if let Ok(rel) = path.strip_prefix(canonical_root) {
         return Some(rel);
     }
@@ -777,6 +771,17 @@ mod tests {
         let config = resolve(temp.path(), |_| {});
 
         let err = build_guard_report(&config, &["../outside.ts".to_string()]).unwrap_err();
+
+        assert!(matches!(err, GuardError::OutsideRoot(_)));
+    }
+
+    #[test]
+    fn uncanonicalizable_root_fails_closed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let missing_root = temp.path().join("does-not-exist");
+        let config = resolve(&missing_root, |_| {});
+
+        let err = build_guard_report(&config, &["src/a.ts".to_string()]).unwrap_err();
 
         assert!(matches!(err, GuardError::OutsideRoot(_)));
     }

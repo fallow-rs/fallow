@@ -526,17 +526,20 @@ impl WalkedFiles {
     }
 }
 
-/// The default thread count of a run: the available parallelism of the host,
-/// else 1.
+/// The default thread count of a run: the available parallelism of the host
+/// bounded to `1..=MAX_THREADS`, else 1.
 #[must_use]
 pub fn available_threads() -> usize {
     threads_or_one(std::thread::available_parallelism())
 }
 
-/// The thread count of an `available_parallelism` result. One thread when the
-/// host cannot tell, so a run never starts more workers than it can prove.
+/// The thread count of an `available_parallelism` result, bounded to
+/// `1..=MAX_THREADS` so discovery and the Rayon pool always agree. One thread
+/// when the host cannot tell, so a run never starts more workers than it can
+/// prove.
 fn threads_or_one(parallelism: std::io::Result<std::num::NonZeroUsize>) -> usize {
-    parallelism.map_or(1, std::num::NonZeroUsize::get)
+    let host = parallelism.map_or(1, std::num::NonZeroUsize::get);
+    crate::thread_pool::resolve_worker_threads_with_host(None, host)
 }
 
 /// The root of a path input: absolute paths stay, relative paths join `cwd`.
