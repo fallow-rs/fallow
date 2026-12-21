@@ -11,12 +11,28 @@ fn read(root: &Path, path: &str) -> Option<String> {
     fallow_io::read_guard::read_to_string_inside(root, &root.join(path), 1024 * 1024).ok()
 }
 
-fn inspect(checks: &mut Vec<DoctorCheck>, path: &str, command: &str, repair: Option<&str>) {
+fn inspect(
+    checks: &mut Vec<DoctorCheck>,
+    path: &str,
+    command: &str,
+    repair: Option<&str>,
+    wrapper: Option<&str>,
+) {
     let command = command.trim();
     let result = rewrite_command(command);
     let suggestion = match result.text {
-        Some(new) => format!("Replace `{command}` with `{new}`."),
-        None if !result.skipped.is_empty() => result.skipped.join(". "),
+        Some(new) => {
+            let before = restore_wrapper(command, wrapper);
+            let after = restore_wrapper(&new, wrapper);
+            format!("Replace `{before}` with `{after}`.")
+        }
+        None if !result.skipped.is_empty() => {
+            let joined = result.skipped.join(". ");
+            match wrapper {
+                Some(name) => joined.replace("`fallow ", &format!("`{name} ")),
+                None => joined,
+            }
+        }
         None => return,
     };
     let message = format!("{path}: {suggestion}");
@@ -34,6 +50,15 @@ fn inspect(checks: &mut Vec<DoctorCheck>, path: &str, command: &str, repair: Opt
     });
 }
 
+fn restore_wrapper(text: &str, wrapper: Option<&str>) -> String {
+    match wrapper {
+        Some(name) => text
+            .strip_prefix("fallow ")
+            .map_or_else(|| text.to_owned(), |rest| format!("{name} {rest}")),
+        None => text.to_owned(),
+    }
+}
+
 pub(super) fn check_managed_commands(root: &Path, checks: &mut Vec<DoctorCheck>) {
     for path in ["AGENTS.md", "CLAUDE.md"] {
         if let Some(text) = read(root, path)
@@ -45,7 +70,7 @@ pub(super) fn check_managed_commands(root: &Path, checks: &mut Vec<DoctorCheck>)
                     .map(str::trim)
                     .filter(|word| word.starts_with("fallow "))
                 {
-                    inspect(checks, path, part, Some("fallow setup agent install"));
+                    inspect(checks, path, part, Some("fallow setup agent install"), None);
                 }
             }
         }
@@ -58,7 +83,7 @@ pub(super) fn check_managed_commands(root: &Path, checks: &mut Vec<DoctorCheck>)
                 .pointer("/statusLine/command")
                 .and_then(serde_json::Value::as_str)
         {
-            inspect(checks, path, command, None);
+            inspect(checks, path, command, None, None);
         }
     }
 }
@@ -85,20 +110,35 @@ fn check_hook_commands(root: &Path, checks: &mut Vec<DoctorCheck>) {
             continue;
         };
         for line in text.lines() {
-            for command in extract_fallow_invocations(line) {
-                inspect(checks, path, command, Some(repair));
+            for invocation in extract_fallow_invocations(line) {
+                inspect(
+                    checks,
+                    path,
+                    &invocation.normalized,
+                    Some(repair),
+                    invocation.wrapper,
+                );
             }
         }
     }
 }
 
-/// Extract simple shell commands on `line` that invoke `fallow` in command
-/// position. Comments, quoted strings, variable assignments, array literals,
-/// and helper arguments are ignored.
-fn extract_fallow_invocations(line: &str) -> Vec<&str> {
+struct HookInvocation {
+    /// Command slice starting at the package runner or `fallow` launcher, with
+    /// leading shell keywords and environment assignments removed and
+    /// `run_fallow` normalized to `fallow`.
+    normalized: String,
+    /// Original wrapper name when the hook invoked `run_fallow`.
+    wrapper: Option<&'static str>,
+}
+
+/// Extract simple shell commands on `line` that invoke `fallow` or `run_fallow`
+/// in command position. Comments, quoted strings, variable assignments, array
+/// literals, and helper arguments are ignored.
+fn extract_fallow_invocations(line: &str) -> Vec<HookInvocation> {
     split_simple_commands(line)
         .into_iter()
-        .filter(|command| starts_fallow_command(&shell_words(command)))
+        .filter_map(extract_hook_invocation)
         .collect()
 }
 
@@ -158,8 +198,9 @@ fn split_simple_commands(line: &str) -> Vec<&str> {
     commands
 }
 
-/// Split one simple shell command into words while keeping quoted parts intact.
-fn shell_words(command: &str) -> Vec<&str> {
+/// Split one simple shell command into `(byte_offset, word)` pairs while
+/// keeping quoted parts intact.
+fn shell_words(command: &str) -> Vec<(usize, &str)> {
     let mut words = Vec::new();
     let mut word_start = None::<usize>;
     let mut quote = None::<u8>;
@@ -189,42 +230,58 @@ fn shell_words(command: &str) -> Vec<&str> {
         }
         if byte.is_ascii_whitespace() {
             if let Some(start) = word_start.take() {
-                words.push(&command[start..index]);
+                words.push((start, &command[start..index]));
             }
             continue;
         }
         word_start.get_or_insert(index);
     }
     if let Some(start) = word_start {
-        words.push(&command[start..]);
+        words.push((start, &command[start..]));
     }
     words
 }
 
-/// Report whether `words` invokes `fallow` with arguments in command position.
-fn starts_fallow_command(words: &[&str]) -> bool {
-    let Some(index) = skip_shell_prefixes(words) else {
-        return false;
-    };
-    let index = skip_package_runner(words, index);
-    let Some(&launcher) = words.get(index) else {
-        return false;
-    };
-    if !is_fallow_launcher(unquote_word(launcher)) {
-        return false;
+/// Build a [`HookInvocation`] when `command` invokes `fallow` or `run_fallow`
+/// with arguments in command position. Leading shell keywords and environment
+/// assignments are stripped from the returned command text.
+fn extract_hook_invocation(command: &str) -> Option<HookInvocation> {
+    let words = shell_words(command);
+    let command_start = skip_shell_prefixes(&words)?;
+    let launcher_index = skip_package_runner(&words, command_start);
+    let &(launcher_offset, launcher) = words.get(launcher_index)?;
+    let unquoted = unquote_word(launcher);
+    let wrapper =
+        (launcher_index == command_start && unquoted == "run_fallow").then_some("run_fallow");
+    if wrapper.is_none() && !is_fallow_launcher(unquoted) {
+        return None;
     }
-    let args = &words[index + 1..];
-    !args.is_empty()
-        && !args
+    let args = &words[launcher_index + 1..];
+    if args.is_empty()
+        || args
             .iter()
-            .all(|arg| matches!(*arg, "--" | "\"$@\"" | "$@" | "\"$*\"" | "$*"))
+            .all(|(_, arg)| matches!(*arg, "--" | "\"$@\"" | "$@" | "\"$*\"" | "$*"))
+    {
+        return None;
+    }
+    let normalized = if wrapper.is_some() {
+        let rest = &command[launcher_offset + launcher.len()..];
+        format!("fallow{rest}")
+    } else {
+        let start_offset = words[command_start].0;
+        command[start_offset..].to_owned()
+    };
+    Some(HookInvocation {
+        normalized,
+        wrapper,
+    })
 }
 
-/// Skip leading shell keywords, environment assignments, and `command` flags.
-/// Return `None` for `command -v` and `command -V` lookups.
-fn skip_shell_prefixes(words: &[&str]) -> Option<usize> {
+/// Skip leading shell keywords, environment assignments, `env` prefixes, and
+/// `command` flags. Return `None` for `command -v` and `command -V` lookups.
+fn skip_shell_prefixes(words: &[(usize, &str)]) -> Option<usize> {
     let mut index = 0;
-    while let Some(&word) = words.get(index) {
+    while let Some(&(_, word)) = words.get(index) {
         if matches!(
             word,
             "exec" | "time" | "if" | "then" | "elif" | "else" | "do" | "!"
@@ -233,6 +290,8 @@ fn skip_shell_prefixes(words: &[&str]) -> Option<usize> {
             index += 1;
         } else if word == "command" {
             index = skip_command_builtin(words, index + 1)?;
+        } else if word == "env" {
+            index = skip_env_builtin(words, index + 1);
         } else {
             break;
         }
@@ -240,8 +299,8 @@ fn skip_shell_prefixes(words: &[&str]) -> Option<usize> {
     Some(index)
 }
 
-fn skip_command_builtin(words: &[&str], mut index: usize) -> Option<usize> {
-    while let Some(&flag) = words.get(index) {
+fn skip_command_builtin(words: &[(usize, &str)], mut index: usize) -> Option<usize> {
+    while let Some(&(_, flag)) = words.get(index) {
         if !flag.starts_with('-') {
             break;
         }
@@ -253,24 +312,55 @@ fn skip_command_builtin(words: &[&str], mut index: usize) -> Option<usize> {
     Some(index)
 }
 
+fn skip_env_builtin(words: &[(usize, &str)], mut index: usize) -> usize {
+    while let Some(&(_, word)) = words.get(index) {
+        if word == "--" {
+            index += 1;
+            break;
+        }
+        if matches!(
+            word,
+            "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string"
+        ) {
+            index += 2;
+        } else if word.starts_with('-') || is_env_assignment(word) {
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    index
+}
+
 /// Advance past a package runner such as `npx` or `yarn exec` and its flags.
-fn skip_package_runner(words: &[&str], index: usize) -> usize {
-    let next = match words.get(index).copied() {
+fn skip_package_runner(words: &[(usize, &str)], index: usize) -> usize {
+    let next = match words.get(index).map(|&(_, word)| word) {
         Some("npx" | "bunx" | "pnpx") => index + 1,
         Some("pnpm" | "yarn") => {
-            if matches!(words.get(index + 1).copied(), Some("exec" | "dlx")) {
+            if matches!(
+                words.get(index + 1).map(|&(_, word)| word),
+                Some("exec" | "dlx")
+            ) {
                 index + 2
             } else {
                 index + 1
             }
         }
-        Some("npm" | "bun") if matches!(words.get(index + 1).copied(), Some("exec" | "x")) => {
+        Some("npm" | "bun")
+            if matches!(
+                words.get(index + 1).map(|&(_, word)| word),
+                Some("exec" | "x")
+            ) =>
+        {
             index + 2
         }
         _ => return index,
     };
     let mut cursor = next;
-    while words.get(cursor).is_some_and(|word| word.starts_with('-')) {
+    while words
+        .get(cursor)
+        .is_some_and(|(_, word)| word.starts_with('-'))
+    {
         cursor += 1;
     }
     cursor

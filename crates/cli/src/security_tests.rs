@@ -1478,16 +1478,7 @@ fn live_security_gate_new_emits_verdict_and_exits_eight() {
     let dir = tempfile::tempdir().expect("temp git repo");
     let root = dunce::canonicalize(dir.path()).expect("canonical root");
     let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(&root)
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.com")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.com")
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?} failed");
+        fallow_engine::git_fixture::fixture_git(&root, args);
     };
     git(&["init", "-q"]);
     std::fs::create_dir_all(root.join("src")).expect("create src");
@@ -1502,7 +1493,7 @@ fn live_security_gate_new_emits_verdict_and_exits_eight() {
     )
     .expect("write base app");
     git(&["add", "."]);
-    git(&["commit", "-q", "-m", "init"]);
+    git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
 
     std::fs::write(
         root.join("src/app.tsx"),
@@ -1510,7 +1501,14 @@ fn live_security_gate_new_emits_verdict_and_exits_eight() {
     )
     .expect("write head app");
     git(&["add", "."]);
-    git(&["commit", "-q", "-m", "add sink"]);
+    git(&[
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "add sink",
+    ]);
 
     let gate_opts = |format| {
         let mut opts = run_opts(&root, format, false);
