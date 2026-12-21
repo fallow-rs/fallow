@@ -1267,6 +1267,104 @@ fn the_header_says_that_tests_ran_only_when_a_mutant_ran() {
 }
 
 #[test]
+fn the_header_distinguishes_executed_cached_and_neutral_runs() {
+    let fake_runner = fallow_output::MutationRunnerOutput {
+        name: "vitest".to_owned(),
+        version: "4.1.5".to_owned(),
+        protocol_version: 1,
+        runtime: fallow_output::MutationRuntimeOutput {
+            name: "node".to_owned(),
+            version: "24.0.0".to_owned(),
+        },
+        concurrency: 2,
+        notes: Vec::new(),
+        worker_modes: None,
+    };
+
+    // Executed tests: mutant ran in this invocation.
+    let mut executed = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    executed.runner = Some(fake_runner.clone());
+    executed.cache = Some(fallow_output::MutationCacheOutput {
+        hits: 0,
+        stored: 1,
+        dry_run_hits: 0,
+        dry_run_misses: 1,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 1,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    });
+    assert!(
+        run_text(&executed, &OPTIONS).starts_with("Mutation testing (ran the project tests)\n"),
+        "{}",
+        run_text(&executed, &OPTIONS)
+    );
+
+    // Partial cache (all mutants cached, but one dry-run missed and executed).
+    let mut partial = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    partial.runner = Some(fake_runner.clone());
+    partial.cache = Some(fallow_output::MutationCacheOutput {
+        hits: 1,
+        stored: 0,
+        dry_run_hits: 0,
+        dry_run_misses: 1,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 0,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    });
+    assert!(
+        run_text(&partial, &OPTIONS).starts_with("Mutation testing (ran the project tests)\n"),
+        "{}",
+        run_text(&partial, &OPTIONS)
+    );
+
+    // Fully cached run: 0 mutants executed, 0 dry runs executed, all from cache.
+    let mut fully_cached = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            mutant("m2", "src/a.ts", 2, MutantStatus::Survived),
+        ],
+        Vec::new(),
+    );
+    fully_cached.runner = Some(fake_runner.clone());
+    fully_cached.cache = Some(fallow_output::MutationCacheOutput {
+        hits: 2,
+        stored: 0,
+        dry_run_hits: 3,
+        dry_run_misses: 0,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 0,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    });
+    assert!(
+        run_text(&fully_cached, &OPTIONS)
+            .starts_with("Mutation testing (all results from cache)\n"),
+        "{}",
+        run_text(&fully_cached, &OPTIONS)
+    );
+
+    // Runner present without execution evidence or cache hits -> neutral header.
+    let mut neutral = report(Vec::new(), Vec::new());
+    neutral.runner = Some(fake_runner);
+    assert!(
+        run_text(&neutral, &OPTIONS).starts_with("Mutation testing\n"),
+        "{}",
+        run_text(&neutral, &OPTIONS)
+    );
+}
+
+#[test]
 fn an_empty_scope_of_paths_or_all_has_no_widen_hint() {
     let mut empty = report(Vec::new(), Vec::new());
     empty.scope = MutationScopeOutput {

@@ -142,38 +142,28 @@ fn run_setup_hooks(opts: &SetupHooksOptions<'_>) -> ExitCode {
     run_setup_hooks_with_label(opts, "fallow setup hooks install --target agent")
 }
 
-/// Entry point used by the `fallow setup hooks ... --target agent` namespace while
-/// reusing the same installation engine and summary renderer.
-pub fn run_setup_hooks_with_label(opts: &SetupHooksOptions<'_>, command_label: &str) -> ExitCode {
+/// Entry point used by tests and human callers of the agent hook engine.
+#[cfg(test)]
+fn run_setup_hooks_with_label(opts: &SetupHooksOptions<'_>, command_label: &str) -> ExitCode {
     let mode = if opts.flags.contains(SetupHooksFlags::UNINSTALL) {
         Mode::Uninstall
     } else {
         Mode::Install
     };
-
-    let plan = match Plan::resolve(opts, mode) {
-        Ok(plan) => plan,
+    match execute_agent_hooks(opts, mode) {
+        Ok(Some(report)) => {
+            print_summary(&report, opts, mode, command_label);
+            ExitCode::SUCCESS
+        }
+        Ok(None) => {
+            eprintln!("No agent hooks found. Pass --agent claude, --agent codex, or --agent grok.");
+            crate::exit_codes::exit_invalid_input()
+        }
         Err(msg) => {
             eprintln!("{msg}");
-            return crate::exit_codes::exit_invalid_input();
+            crate::exit_codes::exit_invalid_input()
         }
-    };
-
-    if plan.is_empty() {
-        eprintln!("No agent hooks found. Pass --agent claude, --agent codex, or --agent grok.");
-        return crate::exit_codes::exit_invalid_input();
     }
-
-    let report = match plan.execute(opts, mode) {
-        Ok(report) => report,
-        Err(msg) => {
-            eprintln!("{msg}");
-            return crate::exit_codes::exit_invalid_input();
-        }
-    };
-
-    print_summary(&report, opts, mode, command_label);
-    ExitCode::SUCCESS
 }
 
 /// Render read-only status for all supported hook surfaces.
@@ -1246,7 +1236,12 @@ fn find_tooling_insertion_point(text: &str) -> Option<usize> {
     None
 }
 
-fn print_summary(report: &Report, opts: &SetupHooksOptions<'_>, mode: Mode, command_label: &str) {
+pub fn print_summary(
+    report: &Report,
+    opts: &SetupHooksOptions<'_>,
+    mode: Mode,
+    command_label: &str,
+) {
     let verb = match mode {
         Mode::Install => "install",
         Mode::Uninstall => "uninstall",

@@ -189,19 +189,27 @@ fn f_or_zero(value: &Value, key: &str) -> f64 {
     opt_f(value, key).unwrap_or_default()
 }
 
-/// For audit and security reports, shorten only absolute paths to
-/// their last three segments.
+/// Shorten only absolute paths to their last three segments so local prefixes
+/// never leak while repository-relative paths keep their workspace prefixes.
 fn rel_path_absolute_only(path: &str) -> String {
-    if path.starts_with('/') {
+    let bytes = path.as_bytes();
+    let is_windows_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\');
+    if path.starts_with('/') || path.starts_with('\\') || is_windows_drive {
         last_three_segments(path)
     } else {
         path.to_owned()
     }
 }
 
-/// Keep at most three path segments for a combined report.
+/// Keep at most three trailing path segments for an absolute path.
 fn last_three_segments(path: &str) -> String {
-    let segments: Vec<&str> = path.split('/').collect();
+    let segments: Vec<&str> = path
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
     if segments.len() > 3 {
         segments[segments.len() - 3..].join("/")
     } else {
@@ -653,7 +661,7 @@ fn plain_join(item: &Value, key: &str, separator: &str) -> String {
 }
 
 fn path_line_cell(it: &Value) -> String {
-    markdown_table_code_span(&format!("{}:{}", s(it, "path"), num(it, "line")))
+    rel_path_line_cell(it, "path")
 }
 
 fn component_detail_row(it: &Value, detail_key: &str) -> String {
@@ -727,7 +735,7 @@ fn render_check_summary(env: &Value) -> String {
 fn duplication_family_entry(family: &Value) -> String {
     let files: Vec<String> = arr(family, "files")
         .filter_map(Value::as_str)
-        .map(markdown_code_span)
+        .map(|file| markdown_code_span(&rel_path_absolute_only(file)))
         .collect();
     let shown = files[..files.len().min(3)].join(", ");
     let more = if files.len() > 3 {
@@ -768,7 +776,7 @@ fn duplication_family_entry(family: &Value) -> String {
 fn instance_location(instance: &Value) -> String {
     markdown_code_span(&format!(
         "{}:{}-{}",
-        s(instance, "file"),
+        rel_path_absolute_only(s(instance, "file")),
         num(instance, "start_line"),
         num(instance, "end_line"),
     ))
@@ -2134,33 +2142,6 @@ fn fix_detail_block(label: &str, entries: &[&Value], row: impl Fn(&Value) -> Str
 // ---------------------------------------------------------------------------
 // Combined summary
 // ---------------------------------------------------------------------------
-
-fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
-    let display = markdown_table_code_span(&format!("{}:{start}-{end}", last_three_segments(path)));
-    if links.repo.is_empty() || links.sha.is_empty() {
-        display
-    } else {
-        format!(
-            "[{display}](https://github.com/{}/blob/{}/{}{}#L{start}-L{end})",
-            links.repo,
-            links.sha,
-            links.prefix,
-            encode_link_path(path),
-        )
-    }
-}
-
-/// Percent-encode the characters that would break a Markdown link destination
-/// or the surrounding table cell.
-fn encode_link_path(path: &str) -> String {
-    path.replace('%', "%25")
-        .replace(' ', "%20")
-        .replace('(', "%28")
-        .replace(')', "%29")
-        .replace('<', "%3C")
-        .replace('>', "%3E")
-        .replace('|', "%7C")
-}
 
 fn exceeded_priority(it: &Value) -> u8 {
     match s(it, "exceeded") {

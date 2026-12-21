@@ -888,3 +888,98 @@ fn summary_distinguishes_file_lines_and_uses_singular_analyzed_labels() {
         "{out}"
     );
 }
+
+#[test]
+fn combined_summary_preserves_distinct_monorepo_prefixes_and_guards_absolute_paths() {
+    let env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": {
+            "stats": {
+                "total_files": 3,
+                "files_with_clones": 3,
+                "clone_groups": 1,
+                "clone_instances": 3,
+                "duplicated_lines": 39,
+                "total_lines": 120,
+                "duplication_percentage": 32.5
+            },
+            "clone_groups": [{
+                "line_count": 13,
+                "token_count": 90,
+                "instances": [
+                    { "file": "docs/src/pages/index.astro", "start_line": 6, "end_line": 18 },
+                    { "file": "packages/a/src/pages/index.astro", "start_line": 6, "end_line": 18 },
+                    { "file": "/Users/dev/private-repo/packages/b/src/pages/index.astro", "start_line": 6, "end_line": 18 }
+                ]
+            }]
+        },
+        "health": {
+            "summary": {
+                "files_analyzed": 3,
+                "functions_analyzed": 3,
+                "functions_above_threshold": 3,
+                "max_cyclomatic_threshold": 20,
+                "max_cognitive_threshold": 15,
+                "max_crap_threshold": 30
+            },
+            "findings": [
+                { "path": "docs/src/pages/index.astro", "line": 6, "col": 0, "name": "renderDocs", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 24, "cognitive": 10, "line_count": 40 },
+                { "path": "packages/a/src/pages/index.astro", "line": 6, "col": 0, "name": "renderPkgA", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 23, "cognitive": 10, "line_count": 40 },
+                { "path": "C:\\Users\\dev\\private-repo\\packages\\b\\src\\pages\\index.astro", "line": 6, "col": 0, "name": "renderPkgB", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 22, "cognitive": 10, "line_count": 40 }
+            ],
+            "runtime_coverage": {
+                "verdict": "hot-path-touched",
+                "findings": [
+                    { "path": "docs/src/pages/index.astro", "line": 12, "function": "deadDocs", "verdict": "safe_to_delete", "invocations": 0, "confidence": "high" },
+                    { "path": "packages/a/src/pages/index.astro", "line": 12, "function": "deadPkgA", "verdict": "safe_to_delete", "invocations": 0, "confidence": "high" }
+                ],
+                "hot_paths": [
+                    { "path": "docs/src/pages/index.astro", "line": 20, "function": "hotDocs", "invocations": 500, "percentile": 99 },
+                    { "path": "packages/a/src/pages/index.astro", "line": 20, "function": "hotPkgA", "invocations": 400, "percentile": 95 }
+                ]
+            }
+        }
+    });
+    let links = LinkContext {
+        prefix: String::new(),
+        repo: "acme/site".to_owned(),
+        sha: "abc1234".to_owned(),
+    };
+    let out = render_combined_summary(&env, &links);
+    assert!(out.contains("`docs/src/pages/index.astro:6-18`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:6-18`"),
+        "{out}"
+    );
+    assert!(out.contains("`docs/src/pages/index.astro:6`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:6`"),
+        "{out}"
+    );
+    assert!(out.contains("`docs/src/pages/index.astro:12`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:12`"),
+        "{out}"
+    );
+    assert!(out.contains("`docs/src/pages/index.astro:20`"), "{out}");
+    assert!(
+        out.contains("`packages/a/src/pages/index.astro:20`"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("/Users/dev") && !out.contains("private-repo"),
+        "absolute filesystem prefixes must never leak: {out}"
+    );
+    assert!(
+        !out.contains("C:\\Users") && !out.contains("Users\\dev"),
+        "Windows absolute prefixes must never leak: {out}"
+    );
+    assert!(
+        out.contains("`src/pages/index.astro:6-18`"),
+        "absolute path should still trim to trailing segments: {out}"
+    );
+    assert!(
+        out.contains("`src/pages/index.astro:6`"),
+        "Windows absolute path should still trim to trailing segments: {out}"
+    );
+}

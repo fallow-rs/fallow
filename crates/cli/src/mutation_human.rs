@@ -1500,14 +1500,53 @@ fn render_kill_matrix(out: &mut String, matrix: &MutationKillMatrix) {
     render_test_kill_rows(out, "Observed test kills", &other_rows);
 }
 
+/// Selects the header line for a mutation run based on execution and cache
+/// evidence rather than runner presence alone.
+fn run_header(report: &MutationReport) -> &'static str {
+    let tested = report.summary.counts.executed();
+    let cache_hits = report.cache.as_ref().map_or(0, |cache| cache.hits);
+    let dry_run_hits = report.cache.as_ref().map_or(0, |cache| cache.dry_run_hits);
+    let dry_run_misses = report
+        .cache
+        .as_ref()
+        .map_or(0, |cache| cache.dry_run_misses);
+    let dry_run_stored = report
+        .cache
+        .as_ref()
+        .map_or(0, |cache| cache.dry_run_stored);
+    let resumed_hits = report.resume.as_ref().map_or(0, |resume| resume.reused);
+    let carried_hits = report
+        .mutants
+        .iter()
+        .filter(|mutant| mutant.carried)
+        .count();
+    let reused_mutants = cache_hits
+        .saturating_add(resumed_hits)
+        .saturating_add(carried_hits);
+    let mutants_executed_now = tested.saturating_sub(reused_mutants);
+    let authored_executed_now = report
+        .authored
+        .as_ref()
+        .is_some_and(|authored| authored.counts.detected > 0 || authored.counts.survived > 0);
+    let ran_tests = mutants_executed_now > 0
+        || dry_run_misses > 0
+        || dry_run_stored > 0
+        || !report.baseline_failures.is_empty()
+        || authored_executed_now;
+    if ran_tests {
+        "Mutation testing (ran the project tests)\n"
+    } else if cache_hits > 0 || dry_run_hits > 0 {
+        "Mutation testing (all results from cache)\n"
+    } else if report.runner.is_some() || resumed_hits > 0 || carried_hits > 0 {
+        "Mutation testing\n"
+    } else {
+        "Mutation testing (no test ran)\n"
+    }
+}
+
 /// Renders the human report of a run.
 pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> String {
-    let tested = report.summary.counts.executed();
-    let mut out = if report.runner.is_some() || tested > 0 {
-        String::from("Mutation testing (ran the project tests)\n")
-    } else {
-        String::from("Mutation testing (no test ran)\n")
-    };
+    let mut out = String::from(run_header(report));
     let _ = writeln!(out, "Scope: {}", scope_line(&report.scope));
     let _ = writeln!(out, "{}", summary_line(report, options.min_score));
     render_status_lines(&mut out, report, options);

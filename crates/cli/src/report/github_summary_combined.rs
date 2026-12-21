@@ -328,6 +328,34 @@ fn combined_check_breakdown(env: &Value, counts: &CombinedCounts) -> String {
     )
 }
 
+fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
+    let safe_path = rel_path_absolute_only(path);
+    let display = markdown_table_code_span(&format!("{safe_path}:{start}-{end}"));
+    if links.repo.is_empty() || links.sha.is_empty() {
+        display
+    } else {
+        format!(
+            "[{display}](https://github.com/{}/blob/{}/{}{}#L{start}-L{end})",
+            links.repo,
+            links.sha,
+            links.prefix,
+            encode_link_path(&safe_path),
+        )
+    }
+}
+
+/// Percent-encode the characters that would break a Markdown link destination
+/// or the surrounding table cell.
+fn encode_link_path(path: &str) -> String {
+    path.replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+        .replace('|', "%7C")
+}
+
 fn combined_duplication_breakdown(
     env: &Value,
     counts: &CombinedCounts,
@@ -464,7 +492,7 @@ fn combined_complexity_breakdown(env: &Value, counts: &CombinedCounts) -> String
                     "| {} | {} | {} | {} | {}{crap_column} | {} |",
                     markdown_table_code_span(&format!(
                         "{}:{}",
-                        last_three_segments(s(it, "path")),
+                        rel_path_absolute_only(s(it, "path")),
                         num(it, "line")
                     )),
                     code_cell(it, "name"),
@@ -554,7 +582,7 @@ fn combined_runtime_breakdown(env: &Value, counts: &CombinedCounts) -> String {
                         "| {} | {} | {} | {invocations} | {} |",
                         markdown_table_code_span(&format!(
                             "{}:{}",
-                            last_three_segments(s(it, "path")),
+                            rel_path_absolute_only(s(it, "path")),
                             num(it, "line")
                         )),
                         code_cell(it, "function"),
@@ -579,7 +607,7 @@ fn combined_runtime_breakdown(env: &Value, counts: &CombinedCounts) -> String {
                         "| {} | {} | {} | {} |",
                         markdown_table_code_span(&format!(
                             "{}:{}",
-                            last_three_segments(s(it, "path")),
+                            rel_path_absolute_only(s(it, "path")),
                             num(it, "line")
                         )),
                         code_cell(it, "function"),

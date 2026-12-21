@@ -2291,3 +2291,96 @@ fn internal_file_boundary_annotation_names_the_public_entry_files() {
         "a finding without reason keeps the zone-rule text, got {rendered}"
     );
 }
+
+#[test]
+fn live_and_saved_github_summaries_preserve_distinct_monorepo_prefixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"mono","private":true,"workspaces":["docs","packages/*"]}"#,
+    )
+    .unwrap();
+    let repeated_fn = "export function renderPage(x: number, y: number, z: number): number {\n\
+        let total = 0;\n\
+        if (x > 0) { total += x; }\n\
+        if (x > 1) { total += x * 2; }\n\
+        if (x > 2) { total += x * 3; }\n\
+        if (x > 3) { total += x * 4; }\n\
+        if (x > 4) { total += x * 5; }\n\
+        if (y > 0) { total += y; }\n\
+        if (y > 1) { total += y * 2; }\n\
+        if (y > 2) { total += y * 3; }\n\
+        if (y > 3) { total += y * 4; }\n\
+        if (y > 4) { total += y * 5; }\n\
+        if (z > 0) { total += z; }\n\
+        if (z > 1) { total += z * 2; }\n\
+        if (z > 2) { total += z * 3; }\n\
+        if (z > 3) { total += z * 4; }\n\
+        if (z > 4) { total += z * 5; }\n\
+        if (x + y > 5) { total += 1; }\n\
+        if (y + z > 5) { total += 2; }\n\
+        if (x + z > 5) { total += 3; }\n\
+        if (x + y + z > 10) { total += 4; }\n\
+        if (x + y + z > 20) { total += 5; }\n\
+        if (x + y + z > 30) { total += 6; }\n\
+        return total;\n\
+    }\n";
+    for (ws_dir, pkg_name) in [("docs", "docs"), ("packages/a", "pkg-a")] {
+        let ws = root.join(ws_dir);
+        std::fs::create_dir_all(ws.join("src/pages")).unwrap();
+        std::fs::write(
+            ws.join("package.json"),
+            format!(r#"{{"name":"{pkg_name}","main":"src/pages/index.ts"}}"#),
+        )
+        .unwrap();
+        std::fs::write(ws.join("src/pages/index.ts"), repeated_fn).unwrap();
+    }
+
+    let root_str = root.to_str().unwrap();
+    let live = crate::common::run_fallow_raw(&[
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--quiet",
+    ]);
+    assert_eq!(live.code, 0, "stderr: {}", live.stderr);
+
+    let json_run =
+        crate::common::run_fallow_raw(&["--root", root_str, "--format", "json", "--quiet"]);
+    assert_eq!(json_run.code, 0, "stderr: {}", json_run.stderr);
+    let saved_path = root.join("combined.json");
+    std::fs::write(&saved_path, &json_run.stdout).unwrap();
+
+    let saved = crate::common::run_fallow_raw(&[
+        "--root",
+        root_str,
+        "report",
+        "--from",
+        saved_path.to_str().unwrap(),
+        "--format",
+        "github-summary",
+        "--quiet",
+    ]);
+    assert_eq!(saved.code, 0, "stderr: {}", saved.stderr);
+    assert_eq!(
+        live.stdout, saved.stdout,
+        "live and saved summaries must match"
+    );
+    assert!(
+        live.stdout.contains("`docs/src/pages/index.ts:"),
+        "docs workspace prefix must stay visible: {}",
+        live.stdout
+    );
+    assert!(
+        live.stdout.contains("`packages/a/src/pages/index.ts:"),
+        "packages/a workspace prefix must stay visible: {}",
+        live.stdout
+    );
+    assert!(
+        !live.stdout.contains("`src/pages/index.ts:"),
+        "truncated colliding path must not appear: {}",
+        live.stdout
+    );
+}
