@@ -81,7 +81,9 @@ fn has_blocks(path: &std::path::Path) -> bool {
         .is_some_and(|ext| ext == "mk" || ext == "yml" || ext == "yaml")
 }
 
-const ROOT_TASK_RUNNERS: &[&str] = &["mise.toml", ".mise.toml", "justfile", "Justfile"];
+fn is_root_task_runner_name(name: &str) -> bool {
+    matches!(name, "mise.toml" | ".mise.toml") || name.eq_ignore_ascii_case("justfile")
+}
 
 /// Project files can run Fallow from scripts with any name or extension.
 pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -103,10 +105,7 @@ pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.filter_map(Result::ok) {
             let file_name = entry.file_name();
-            if !file_name
-                .to_str()
-                .is_some_and(|name| ROOT_TASK_RUNNERS.contains(&name))
-            {
+            if !file_name.to_str().is_some_and(is_root_task_runner_name) {
                 continue;
             }
             let candidate = entry.path();
@@ -599,5 +598,27 @@ mod tests {
             .collect();
         assert_eq!(justfiles, vec![&root.join("justfile")]);
         assert!(files.contains(&root.join("mise.toml")));
+    }
+
+    #[test]
+    fn command_files_keeps_gitignored_uppercase_justfile_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join(".gitignore"), "JUSTFILE\n").unwrap();
+        std::fs::write(root.join("JUSTFILE"), "lint:\n\t@fallow dupes\n").unwrap();
+
+        let files = command_files(&root);
+        let justfiles: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("justfile"))
+            })
+            .collect();
+        assert_eq!(
+            justfiles,
+            vec![&root.join("JUSTFILE")],
+            "expected gitignored JUSTFILE once, got: {justfiles:?}"
+        );
     }
 }

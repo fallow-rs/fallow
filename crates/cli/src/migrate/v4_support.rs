@@ -318,6 +318,9 @@ fn check_legacy_production_scope(
     kind: BaselineKind,
     display_path: &str,
 ) -> Result<(), String> {
+    if !super::baseline::is_legacy_baseline_payload(source) {
+        return Ok(());
+    }
     let saved_mode = super::baseline::saved_baseline_mode(source)?;
     let analysis = match kind {
         BaselineKind::DeadCode => ProductionAnalysis::DeadCode,
@@ -330,10 +333,10 @@ fn check_legacy_production_scope(
     let save_command = baseline_save_command(kind);
     let guidance = match super::baseline::shell_baseline_arg(display_path) {
         Some(arg) => format!(
-            "Align the config production setting with the saved baseline, or save a fresh baseline with `{save_command} {arg}`."
+            "Align the config production setting with the saved baseline, or move or remove {display_path}, run `fallow migrate v4 --write`, and then run `{save_command} {arg}`."
         ),
         None => format!(
-            "Align the config production setting with the saved baseline, or save a fresh {} baseline from the project root.",
+            "Align the config production setting with the saved baseline, or move or remove {display_path}, run `fallow migrate v4 --write`, and then save a fresh {} baseline from the project root.",
             kind.as_str()
         ),
     };

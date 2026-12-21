@@ -2926,6 +2926,14 @@ fn migrate_v4_rejects_mismatched_production_baselines_without_writing() {
         assert!(message.contains("non-production"), "{message}");
         assert!(message.contains("production"), "{message}");
         assert!(
+            message.contains("move or remove dead.json"),
+            "recovery message should instruct removing the legacy file first: {message}"
+        );
+        assert!(
+            message.contains("fallow migrate v4 --write"),
+            "recovery message should instruct migrating config before saving: {message}"
+        );
+        assert!(
             message.contains("fallow dead-code --save-baseline dead.json"),
             "{message}"
         );
@@ -3039,4 +3047,33 @@ fn migrate_v4_accepts_matching_production_baselines_and_loads_in_subsequent_runs
         "standalone migrate --from must stay independent; stdout: {}\nstderr: {}",
         standalone.stdout, standalone.stderr
     );
+}
+
+#[test]
+fn migrate_v4_reports_invalid_baseline_not_production_mismatch_for_malformed_payloads() {
+    for payload in ["{}", "null"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"production":true,"baselines":{"deadCode":"dead.json"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("dead.json"), payload).unwrap();
+
+        let out = run_migrate_v4_write(root);
+        assert_eq!(
+            out.code, 2,
+            "payload {payload}: stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        let message = parse_json(&out)["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            !message.contains("does not match configured production mode"),
+            "malformed payload {payload} must not report production mismatch: {message}"
+        );
+    }
 }

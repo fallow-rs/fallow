@@ -53,9 +53,7 @@ impl ConvertError {
     }
 }
 
-pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
-    let source = fallow_engine::saved_file::read_saved_file(root, path).ok()?;
-    let data: Value = serde_json::from_str(&source).ok()?;
+pub(super) fn is_legacy_baseline_payload(data: &Value) -> bool {
     let known = [
         "unused_files",
         "identity_finding_counts",
@@ -65,12 +63,17 @@ pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, Strin
         "normalized_clone_fingerprints",
         "clone_fingerprints",
     ];
-    if !known.iter().any(|field| data.get(*field).is_some())
-        && !matches!(
+    known.iter().any(|field| data.get(*field).is_some())
+        || matches!(
             data["kind"].as_str(),
             Some("health" | "dupes" | "duplication" | "dead-code")
         )
-    {
+}
+
+pub(super) fn from_file(root: &Path, path: &Path) -> Option<Result<String, String>> {
+    let source = fallow_engine::saved_file::read_saved_file(root, path).ok()?;
+    let data: Value = serde_json::from_str(&source).ok()?;
+    if !is_legacy_baseline_payload(&data) {
         return None;
     }
     let shown = path
