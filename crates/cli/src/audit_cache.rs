@@ -125,7 +125,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4004 stores the installed files that the run read (#7016). A
 /// version-4003 snapshot has no such record, so an edit of an installed preset
 /// in place could reuse a stale base snapshot.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
+/// Version 4005 stores per-class scoped unused keys and canonical near-duplicate
+/// token pair keys in `styling`.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4005;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

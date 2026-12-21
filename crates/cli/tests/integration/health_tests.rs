@@ -7983,3 +7983,136 @@ fn health_hotspot_ownership_reads_the_configured_codeowners_path() {
     );
     assert_eq!(ownership["unowned"].as_bool(), Some(false));
 }
+
+#[test]
+fn health_min_score_rejects_non_finite_and_out_of_range_values() {
+    let dir = tempdir().unwrap();
+    write_file(
+        &dir.path().join("package.json"),
+        r#"{"name":"min-score-validation","main":"src/index.ts"}"#,
+    );
+    write_file(
+        &dir.path().join("src/index.ts"),
+        "export function ok(): number { return 1; }\n",
+    );
+
+    for raw in ["nan", "inf", "-inf", "-1", "120"] {
+        let arg = format!("--min-score={raw}");
+
+        let human = run_fallow_in_root("health", dir.path(), &[&arg, "--quiet"]);
+        assert_eq!(
+            human.code, 2,
+            "human {arg} must exit 2: stdout={} stderr={}",
+            human.stdout, human.stderr
+        );
+        assert!(
+            human.stderr.contains("--min-score"),
+            "human {arg} stderr must mention --min-score: {}",
+            human.stderr
+        );
+
+        let json_out =
+            run_fallow_in_root("health", dir.path(), &[&arg, "--format", "json", "--quiet"]);
+        assert_eq!(
+            json_out.code, 2,
+            "json {arg} must exit 2: stdout={} stderr={}",
+            json_out.stdout, json_out.stderr
+        );
+        let parsed = parse_json(&json_out);
+        assert_eq!(
+            parsed["error"], true,
+            "json {arg} must emit error: true: {parsed}"
+        );
+        assert_eq!(
+            parsed["exit_code"], 2,
+            "json {arg} must report exit_code 2: {parsed}"
+        );
+        assert_eq!(
+            parsed["code"], "FALLOW_INVALID_CLI_ARGUMENTS",
+            "json {arg} must report invalid CLI arguments: {parsed}"
+        );
+        assert!(
+            parsed["message"]
+                .as_str()
+                .is_some_and(|msg| msg.contains("--min-score")),
+            "json {arg} message must mention --min-score: {parsed}"
+        );
+        assert!(
+            parsed.get("gate_outcomes").is_none(),
+            "json {arg} must fail before analysis: {parsed}"
+        );
+    }
+}
+
+#[test]
+fn health_css_full_scan_reports_near_duplicate_theme_and_css_in_js_tokens() {
+    let tailwind_dir = tempdir().unwrap();
+    write_file(
+        &tailwind_dir.path().join("package.json"),
+        r#"{"name":"tw-drift","private":true,"main":"src/main.ts","dependencies":{"tailwindcss":"4.0.0"}}"#,
+    );
+    write_file(
+        &tailwind_dir.path().join("src/main.ts"),
+        "import './theme.css';\n",
+    );
+    write_file(
+        &tailwind_dir.path().join("src/theme.css"),
+        "@theme {\n  --color-brand-primary: #f05a28;\n  --color-brand-copy: rgb(240 90 41);\n}\n",
+    );
+
+    let tw_out = run_fallow_in_root(
+        "health",
+        tailwind_dir.path(),
+        &["--css", "--format", "json", "--quiet", "--no-cache"],
+    );
+    assert_eq!(tw_out.code, 0, "stderr: {}", tw_out.stderr);
+    let tw_json = crate::common::parse_analysis(&tw_out);
+    assert!(
+        tw_json["styling_findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|f| {
+                f["code"] == "css-token-drift" && f["sub_kind"] == "near-duplicate-theme-token"
+            }),
+        "full health --css must report near-duplicate-theme-token: {}",
+        tw_json["styling_findings"]
+    );
+
+    let stylex_dir = tempdir().unwrap();
+    write_file(
+        &stylex_dir.path().join("package.json"),
+        r#"{"name":"stylex-drift","private":true,"main":"src/main.ts","dependencies":{"@stylexjs/stylex":"0.1.0"}}"#,
+    );
+    write_file(
+        &stylex_dir.path().join("src/main.ts"),
+        "import { baseVars } from './base.stylex';\nimport { featureVars } from './feature.stylex';\nexport const tokens = [baseVars, featureVars];\n",
+    );
+    write_file(
+        &stylex_dir.path().join("src/base.stylex.ts"),
+        "import * as stylex from '@stylexjs/stylex';\nexport const baseVars = stylex.unstable_defineVarsNested({ color: { brand: '#33679a' } });\n",
+    );
+    write_file(
+        &stylex_dir.path().join("src/feature.stylex.ts"),
+        "import * as stylex from '@stylexjs/stylex';\nexport const featureVars = stylex.unstable_defineVarsNested({ color: { accent: '#33679b' } });\n",
+    );
+
+    let stylex_out = run_fallow_in_root(
+        "health",
+        stylex_dir.path(),
+        &["--css", "--format", "json", "--quiet", "--no-cache"],
+    );
+    assert_eq!(stylex_out.code, 0, "stderr: {}", stylex_out.stderr);
+    let stylex_json = crate::common::parse_analysis(&stylex_out);
+    assert!(
+        stylex_json["styling_findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|f| {
+                f["code"] == "css-token-drift" && f["sub_kind"] == "near-duplicate-css-in-js-token"
+            }),
+        "full health --css must report near-duplicate-css-in-js-token: {}",
+        stylex_json["styling_findings"]
+    );
+}

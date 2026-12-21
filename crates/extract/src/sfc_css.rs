@@ -14,8 +14,7 @@ use std::sync::LazyLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::ExportName;
-use crate::css::extract_css_module_exports;
+use crate::css::extract_css_class_occurrences;
 use crate::sfc_blocks::style_blocks;
 
 /// Returns `true` when an opening-`<style>` attribute string carries a bare
@@ -70,6 +69,15 @@ fn block_escapes_scope(body: &str) -> bool {
         || body.contains("@apply")
 }
 
+/// One unused `<style scoped>` class definition occurrence in an SFC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedUnusedClass {
+    /// Class name without a leading dot.
+    pub name: String,
+    /// 1-based line of this class definition in the SFC source.
+    pub line: u32,
+}
+
 /// The scoped classes of one SFC that appear nowhere else in the component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedUnusedClasses {
@@ -78,6 +86,8 @@ pub struct ScopedUnusedClasses {
     /// The 1-based line of the first definition of one of the classes in the
     /// SFC source.
     pub line: u32,
+    /// Each unused class occurrence with its 1-based line, sorted by `(name, line)`.
+    pub definitions: Vec<ScopedUnusedClass>,
 }
 
 /// Returns class names defined in `<style scoped>` blocks of an SFC that appear
@@ -92,8 +102,8 @@ pub fn scoped_unused_classes(source: &str) -> Vec<String> {
 /// when no scoped class is unused.
 #[must_use]
 pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
-    // The byte offset in `source` of the first definition of each class.
-    let mut scoped_classes: FxHashMap<String, usize> = FxHashMap::default();
+    // Byte offsets in `source` of every definition of each class.
+    let mut scoped_classes: FxHashMap<String, Vec<usize>> = FxHashMap::default();
     // Byte ranges of every `<style>` block, blanked out of the search text so a
     // class's own definition does not count as a use of itself.
     let mut style_ranges: Vec<(usize, usize)> = Vec::new();
@@ -105,14 +115,9 @@ pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
         if !has_scoped_attr(attrs) || has_non_css_lang(attrs) || block_escapes_scope(body) {
             continue;
         }
-        for export in extract_css_module_exports(body, false) {
-            if let ExportName::Named(name) = export.name {
-                let offset = block.body.start + export.span.start as usize;
-                scoped_classes
-                    .entry(name)
-                    .and_modify(|first| *first = (*first).min(offset))
-                    .or_insert(offset);
-            }
+        for (name, rel_offset) in extract_css_class_occurrences(body, false) {
+            let offset = block.body.start + rel_offset as usize;
+            scoped_classes.entry(name).or_default().push(offset);
         }
     }
 
@@ -122,22 +127,49 @@ pub fn scoped_unused_classes_at(source: &str) -> Option<ScopedUnusedClasses> {
 
     let search = blank_ranges(source, &style_ranges);
     let transition_classes = vue_transition_classes(&search);
-    let mut candidates: Vec<(String, usize)> = scoped_classes
+    let mut candidates: Vec<(String, Vec<usize>)> = scoped_classes
         .into_iter()
         .filter(|(class, _)| {
             !transition_classes.contains(class) && !class_token_appears(&search, class)
         })
         .collect();
-    let first_offset = candidates.iter().map(|(_, offset)| *offset).min()?;
-    candidates.sort_unstable();
+    let first_offset = candidates
+        .iter()
+        .flat_map(|(_, offsets)| offsets.iter().copied())
+        .min()?;
+    candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let line_offsets = fallow_types::extract::compute_line_offsets(source);
     let (line, _) = fallow_types::extract::byte_offset_to_line_col(
         &line_offsets,
         u32::try_from(first_offset).unwrap_or(u32::MAX),
     );
+    let mut classes = Vec::with_capacity(candidates.len());
+    let mut definitions = Vec::with_capacity(candidates.len());
+    for (class, offsets) in candidates {
+        classes.push(class.clone());
+        let mut class_lines: Vec<u32> = offsets
+            .into_iter()
+            .map(|offset| {
+                fallow_types::extract::byte_offset_to_line_col(
+                    &line_offsets,
+                    u32::try_from(offset).unwrap_or(u32::MAX),
+                )
+                .0
+            })
+            .collect();
+        class_lines.sort_unstable();
+        class_lines.dedup();
+        for class_line in class_lines {
+            definitions.push(ScopedUnusedClass {
+                name: class.clone(),
+                line: class_line,
+            });
+        }
+    }
     Some(ScopedUnusedClasses {
-        classes: candidates.into_iter().map(|(class, _)| class).collect(),
+        classes,
         line,
+        definitions,
     })
 }
 
@@ -395,6 +427,19 @@ mod tests {
         .expect("two classes are unused");
         assert_eq!(found.classes, vec!["card__badge", "card__old"]);
         assert_eq!(found.line, 9);
+        assert_eq!(
+            found.definitions,
+            vec![
+                ScopedUnusedClass {
+                    name: "card__badge".to_string(),
+                    line: 9,
+                },
+                ScopedUnusedClass {
+                    name: "card__old".to_string(),
+                    line: 12,
+                },
+            ]
+        );
         assert!(scoped_unused_classes_at("<style scoped>.a {}</style><p class=\"a\">").is_none());
     }
 

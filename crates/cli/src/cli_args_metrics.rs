@@ -142,7 +142,12 @@ pub struct HealthArgs {
     ///
     /// Pass `--report-only` to report without failing, or use
     /// `fallow audit --gate new-only` to gate only newly introduced complexity.
-    #[arg(long, value_name = "N", help_heading = "Gates")]
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = parse_min_score,
+        help_heading = "Gates"
+    )]
     pub min_score: Option<f64>,
 
     /// Fail only on findings at or above this severity (for example
@@ -649,4 +654,15 @@ impl AuditArgs {
         (!self.critical_entry.is_empty())
             .then_some("--critical-entry needs the review brief: add --brief")
     }
+}
+
+/// Parse `--min-score` and reject non-finite values or values outside `0..=100`.
+fn parse_min_score(s: &str) -> Result<f64, String> {
+    let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+        return Err(format!(
+            "must be a finite number between 0 and 100 (got `{s}`)"
+        ));
+    }
+    Ok(if value == 0.0 { 0.0 } else { value })
 }

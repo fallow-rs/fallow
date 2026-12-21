@@ -585,6 +585,11 @@ fn the_duplication_threshold_entry_carries_the_numbers_it_compared() {
 #[test]
 fn the_health_score_entry_carries_the_score_and_the_threshold() {
     let project = complex_project();
+    std::fs::write(
+        project.path().join("src/unused.ts"),
+        "export const unused = 1;\n",
+    )
+    .expect("unused.ts");
     let root = root_arg(&project);
     let output = run(&[
         "health",
@@ -594,7 +599,7 @@ fn the_health_score_entry_carries_the_score_and_the_threshold() {
         "json",
         "--quiet",
         "--min-score",
-        "101",
+        "100",
         "--complexity",
     ]);
     let envelope = parse_json(&output);
@@ -606,11 +611,11 @@ fn the_health_score_entry_carries_the_score_and_the_threshold() {
         entry["observed"], envelope["health_score"]["score"],
         "the entry reports the score the gate compared: {score}"
     );
-    assert_eq!(entry["threshold"], Value::from(101.0));
+    assert_eq!(entry["threshold"], Value::from(100.0));
     assert_eq!(
         entry["status"],
         Value::from("fail"),
-        "no project scores above 101"
+        "a complex project scores below 100"
     );
     assert_eq!(output.code, 1, "the gate fails the run: {}", output.stderr);
 }
