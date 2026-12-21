@@ -1,0 +1,4 @@
+### Fixed
+
+- **Programmatic analysis enforces the 256-thread ceiling before pool allocation.** `resolve_context` now rejects `threads > 256` with `FALLOW_INVALID_THREADS` before building a local Rayon pool, and bounds the automatic `None` default to `1..=256`.
+- **MCP tool schemas match runtime parameter bounds and validation.** Published schemas now advertise `threads` (`1..=256`), cloud `period_days` (`1..=90`), cloud `limit` (`1..=200`), `similar_code` bounds (`threshold` `0..=1`, `min_lines >= 1`, `top >= 1`), `mutation.max_mutants >= 1`, `trace` clone `line >= 1`, and the 20,000-byte UTF-8 limit on `code_execute.code`. Runtime validation rejects empty `guard.files` in both direct MCP and Code Mode, rejects empty or out-of-bounds `code_execute` arguments before evaluation, and returns `FALLOW_INVALID_TRACE_OPTIONS` for invalid `trace` clone targets.

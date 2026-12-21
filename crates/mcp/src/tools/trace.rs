@@ -26,7 +26,7 @@ use super::{
     },
     duplication_mode_from_param, min_occurrences_from_param, require_non_empty,
     run_inputs::{ToolProduction, TypedTool, typed_call},
-    validation_error_body,
+    typed_validation_error_body, validation_error_body,
 };
 
 fn export_report(options: &TraceExportOptions) -> super::embedded::Report {
@@ -401,11 +401,17 @@ fn trace_clone_target(params: &TraceCloneParams) -> Result<TraceCloneTarget, Str
         .is_some_and(|fp| !fp.trim().is_empty());
 
     match (has_location, has_fingerprint) {
-        (true, true) => Err(validation_error_body(
+        (true, true) => Err(typed_validation_error_body(
             "provide either file + line OR fingerprint, not both",
+            "FALLOW_INVALID_TRACE_OPTIONS",
+            "Pass file and line to trace a source location, or pass fingerprint from analyze (kind = duplication).",
+            "trace_clone",
         )),
-        (false, false) => Err(validation_error_body(
+        (false, false) => Err(typed_validation_error_body(
             "provide file + line (a clone location) or fingerprint (a dup:<id> from analyze with kind = duplication)",
+            "FALLOW_INVALID_TRACE_OPTIONS",
+            "Pass file and line to trace a source location, or pass fingerprint from analyze (kind = duplication).",
+            "trace_clone",
         )),
         (true, false) => trace_clone_location_target(params),
         (false, true) => Ok(TraceCloneTarget::Fingerprint(
@@ -422,12 +428,27 @@ fn trace_clone_target(params: &TraceCloneParams) -> Result<TraceCloneTarget, Str
 fn trace_clone_location_target(params: &TraceCloneParams) -> Result<TraceCloneTarget, String> {
     let file = params.file.as_deref().unwrap_or_default();
     if file.trim().is_empty() {
-        return Err(validation_error_body("file must not be empty"));
+        return Err(typed_validation_error_body(
+            "file must not be empty",
+            "FALLOW_INVALID_TRACE_OPTIONS",
+            "Pass a project-relative file path with line, or pass fingerprint.",
+            "trace_clone.file",
+        ));
     }
 
     match params.line {
-        None => Err(validation_error_body("line is required with file")),
-        Some(0) => Err(validation_error_body("line must be greater than 0")),
+        None => Err(typed_validation_error_body(
+            "line is required with file",
+            "FALLOW_INVALID_TRACE_OPTIONS",
+            "Pass a 1-based line number with file, or pass fingerprint.",
+            "trace_clone.line",
+        )),
+        Some(0) => Err(typed_validation_error_body(
+            "line must be greater than 0",
+            "FALLOW_INVALID_TRACE_OPTIONS",
+            "Pass a 1-based line number with file.",
+            "trace_clone.line",
+        )),
         Some(line) => Ok(TraceCloneTarget::Location {
             file: file.to_string(),
             line,
@@ -496,6 +517,55 @@ mod tests {
             body["help"].as_str().is_some_and(|help| !help.is_empty()),
             "a refusal without a help leaves the caller guessing: {body}"
         );
+    }
+
+    #[test]
+    fn trace_clone_target_refusals_carry_typed_error_code() {
+        for (params, expected_context) in [
+            (TraceCloneParams::default(), "trace_clone"),
+            (
+                TraceCloneParams {
+                    line: Some(10),
+                    ..TraceCloneParams::default()
+                },
+                "trace_clone.file",
+            ),
+            (
+                TraceCloneParams {
+                    file: Some("   ".to_string()),
+                    line: Some(10),
+                    ..TraceCloneParams::default()
+                },
+                "trace_clone.file",
+            ),
+            (
+                TraceCloneParams {
+                    file: Some("src/a.ts".to_string()),
+                    ..TraceCloneParams::default()
+                },
+                "trace_clone.line",
+            ),
+            (
+                TraceCloneParams {
+                    file: Some("src/a.ts".to_string()),
+                    line: Some(0),
+                    ..TraceCloneParams::default()
+                },
+                "trace_clone.line",
+            ),
+        ] {
+            let err = trace_clone_options_from_params(&params, None, EnvSnapshot::capture())
+                .expect_err("invalid clone target must fail");
+            let body: serde_json::Value = serde_json::from_str(&err).expect("refusal body is JSON");
+            assert_eq!(body["error"], true, "{body}");
+            assert_eq!(body["exit_code"], 2, "{body}");
+            assert_eq!(body["code"], "FALLOW_INVALID_TRACE_OPTIONS", "{body}");
+            assert_eq!(body["context"], expected_context, "{body}");
+            assert!(
+                body["help"].as_str().is_some_and(|help| !help.is_empty()),
+                "missing help: {body}"
+            );
+        }
     }
 
     #[test]

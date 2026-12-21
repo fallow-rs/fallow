@@ -670,9 +670,9 @@ fn combined_options_from_params(
             near: params.duplication_near,
             min_tokens: params.duplication_min_tokens.map(|value| value as usize),
             min_lines: params.duplication_min_lines.map(|value| value as usize),
-            min_occurrences: params
-                .duplication_min_occurrences
-                .map(|value| value as usize),
+            min_occurrences: super::super::min_occurrences_from_param(
+                params.duplication_min_occurrences,
+            )?,
             threshold: duplication_threshold_from_param(params.duplication_threshold)?,
             skip_local: params.duplication_skip_local,
             ignore_symlinks: params.duplication_ignore_symlinks,
@@ -1133,6 +1133,21 @@ mod tests {
             invalid_body["code"], "FALLOW_MCP_INVALID_ARGUMENT",
             "{invalid_body}"
         );
+    }
+
+    #[test]
+    fn code_mode_rejects_empty_guard_files_before_and_during_execution() {
+        let err = CodeModeTool::resolve("guard", &serde_json::json!({ "files": [] }))
+            .expect_err("Code Mode must reject empty guard.files at resolve");
+        assert!(err.contains("at least 1 item"), "{err}");
+
+        let err = run_api_tool(
+            CodeModeTool::Guard,
+            serde_json::json!({ "files": [] }),
+            None,
+        )
+        .expect_err("Code Mode guard execution must reject empty files");
+        assert!(err.contains("at least one path"), "{err}");
     }
 }
 
