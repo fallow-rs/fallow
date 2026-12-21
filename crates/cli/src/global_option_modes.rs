@@ -38,13 +38,15 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             "--walkthrough-guide",
             "--walkthrough-file",
         ])),
-        ("duplication", "--diff-file" | "--workspace" | "--changed-workspaces" | "--explain") => {
-            Some(Excludes(&["--trace"]))
-        }
+        (
+            "duplication",
+            "--diff-file" | "--diff-stdin" | "--workspace" | "--changed-workspaces" | "--explain",
+        ) => Some(Excludes(&["--trace"])),
         (
             "dead-code",
             "--changed-since"
             | "--diff-file"
+            | "--diff-stdin"
             | "--workspace"
             | "--changed-workspaces"
             | "--no-package-baselines",
@@ -90,7 +92,6 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             "dead-code",
             "--lean"
             | "--full-tables"
-            | "--diff-stdin"
             | "--baseline"
             | "--baseline-mode"
             | "--save-baseline"

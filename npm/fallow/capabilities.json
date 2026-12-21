@@ -1025,7 +1025,16 @@
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
             ]
           }
         }

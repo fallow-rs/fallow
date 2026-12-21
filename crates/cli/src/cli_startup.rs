@@ -1346,12 +1346,12 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
     if !run_check {
         if cli.baseline.is_some() {
             return Some(
-                "This run does not include the dead-code analysis, which reads `--baseline`, so the option has no effect. Include dead-code in the run, or use `--duplication-baseline`, `--health-baseline`, `fallow duplication --baseline`, or `fallow health --baseline`.".to_owned(),
+                "This run does not include the dead-code analysis, which reads `--baseline`, so the option has no effect. Include dead-code in the run, configure `baselines` in `.fallowrc.json`, or run `fallow duplication --baseline <file>` or `fallow health --baseline <file>`.".to_owned(),
             );
         }
         if cli.save_baseline.is_some() {
             return Some(
-                "This run does not include the dead-code analysis, which writes `--save-baseline`, so the option has no effect. Include dead-code in the run, or use `fallow duplication --save-baseline` or `fallow health --save-baseline`.".to_owned(),
+                "This run does not include the dead-code analysis, which writes `--save-baseline`, so the option has no effect. Include dead-code in the run, or run `fallow duplication --save-baseline <file>` or `fallow health --save-baseline <file>`.".to_owned(),
             );
         }
     }

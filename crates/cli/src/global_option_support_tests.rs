@@ -1242,3 +1242,78 @@ fn report_rejects_analysis_only_flags_and_preserves_supported_flags() {
         assert_eq!(rejection(args), None, "{args:?}");
     }
 }
+
+#[test]
+fn diff_stdin_matches_diff_file_trace_mode_restrictions() {
+    for base in [
+        &["dead-code", "--trace-file", "src/index.ts"][..],
+        &["dead-code", "--trace", "src/index.ts:main"],
+        &["dead-code", "--trace-dependency", "lodash"],
+        &["dead-code", "--symbol-impact", "src/index.ts:main"],
+        &["dead-code", "--impact-closure", "src/index.ts"],
+        &["duplication", "--trace", "src/index.ts:3"],
+    ] {
+        let mut with_file = base.to_vec();
+        with_file.extend(["--diff-file", "-"]);
+        let mut with_stdin = base.to_vec();
+        with_stdin.push("--diff-stdin");
+
+        let file_err = rejection(&with_file).unwrap_or_else(|| panic!("{with_file:?} rejected"));
+        let stdin_err = rejection(&with_stdin).unwrap_or_else(|| panic!("{with_stdin:?} rejected"));
+        assert!(
+            file_err.contains("--diff-file") && stdin_err.contains("--diff-stdin"),
+            "file={file_err}, stdin={stdin_err}"
+        );
+    }
+}
+
+#[test]
+fn env_selected_format_is_validated_before_dispatch_while_preserving_coerced_and_human_only_commands()
+ {
+    let root = Cli::command();
+    let check_env_format = |args: &[&str], resolved: OutputFormat, external: Option<&str>| {
+        let argv = std::iter::once("fallow").chain(args.iter().copied());
+        let matches = root
+            .clone()
+            .try_get_matches_from(argv)
+            .expect("the command line parses");
+        rejected_option(&root, &matches, resolved, external)
+    };
+
+    assert!(check_env_format(&["watch"], OutputFormat::Badge, None).is_some());
+    assert_eq!(
+        check_env_format(&["watch"], OutputFormat::Sarif, None),
+        None
+    );
+    assert!(check_env_format(&["config", "cache", "status"], OutputFormat::Badge, None).is_some());
+    assert_eq!(
+        check_env_format(&["config", "cache", "status"], OutputFormat::Json, None),
+        None
+    );
+    assert!(check_env_format(&["viz"], OutputFormat::Sarif, None).is_some());
+    assert!(check_env_format(&[], OutputFormat::Sarif, Some("license")).is_some());
+    assert!(check_env_format(&[], OutputFormat::Badge, Some("telemetry")).is_some());
+    assert!(check_env_format(&[], OutputFormat::Sarif, Some("coverage setup")).is_some());
+
+    // JSON-only commands coerce FALLOW_FORMAT=human to Json when --format is omitted.
+    assert_eq!(check_env_format(&[], OutputFormat::Json, Some("ci")), None);
+    assert_eq!(
+        check_env_format(&[], OutputFormat::Json, Some("coverage review-packet")),
+        None
+    );
+    assert_eq!(
+        check_env_format(&[], OutputFormat::Json, Some("coverage deployment-changes")),
+        None
+    );
+
+    // init and setup ci-template stay human-only when --format is omitted.
+    assert_eq!(check_env_format(&["init"], OutputFormat::Json, None), None);
+    assert_eq!(
+        check_env_format(
+            &["setup", "ci-template", "gitlab"],
+            OutputFormat::Json,
+            None
+        ),
+        None
+    );
+}

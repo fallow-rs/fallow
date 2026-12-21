@@ -1077,24 +1077,15 @@ pub fn rejected_option(
         {
             return Some(message);
         }
-        if leaf.value_source(id) != Some(ValueSource::CommandLine) {
+        let on_cli = leaf.value_source(id) == Some(ValueSource::CommandLine);
+        if !should_check_option(row.option, decided_by, on_cli) {
             return None;
         }
-        if let Some(message) = modes::rejection(command, leaf, row.option) {
+        if let Some(message) = mode_rejection_for_option(on_cli, command, leaf, row.option) {
             return Some(message);
         }
-        let effective_output = effective_output_for_option(row.option, leaf, id, output);
-        let message = match support {
-            Support::Rejected { message } => message,
-            Support::SupportedWithFormats { formats, message }
-                if !formats
-                    .iter()
-                    .any(|format| same_format(*format, effective_output)) =>
-            {
-                message
-            }
-            _ => return None,
-        };
+        let effective_output = effective_output_for_option(row.option, leaf, id, on_cli, output);
+        let message = rejected_support_message(support, effective_output)?;
         let analysis = modes::analysis_option(row.option);
         let path = if analysis && !decisions { command } else { decided_by };
         let message = render(message, row.option, path)
@@ -1111,14 +1102,50 @@ pub fn rejected_option(
     })
 }
 
+fn mode_rejection_for_option(
+    on_cli: bool,
+    command: &str,
+    leaf: &ArgMatches,
+    option: &str,
+) -> Option<String> {
+    if on_cli {
+        modes::rejection(command, leaf, option)
+    } else {
+        None
+    }
+}
+
+fn rejected_support_message(support: Support, output: OutputFormat) -> Option<&'static str> {
+    match support {
+        Support::Rejected { message } => Some(message),
+        Support::SupportedWithFormats { formats, message }
+            if !formats.iter().any(|format| same_format(*format, output)) =>
+        {
+            Some(message)
+        }
+        _ => None,
+    }
+}
+
+/// Whether `rejected_option` checks `option` on `command`.
+///
+/// Most options apply only when explicitly passed on the command line. For
+/// `--format`, commands that honor `FALLOW_FORMAT` also validate the resolved
+/// format when `--format` is omitted; `init` and `setup ci-template` stay
+/// human-only unless `--format` is explicit.
+fn should_check_option(option: &str, command: &str, on_cli: bool) -> bool {
+    on_cli || (option == "--format" && !matches!(command, "init" | "setup ci-template"))
+}
+
 /// Check the original explicit `--format` value before command-level JSON coercion.
 fn effective_output_for_option(
     option: &str,
     leaf: &ArgMatches,
     id: &str,
+    on_cli: bool,
     output: OutputFormat,
 ) -> OutputFormat {
-    if option == "--format" {
+    if option == "--format" && on_cli {
         leaf.get_one::<Format>(id)
             .copied()
             .map_or(output, OutputFormat::from)

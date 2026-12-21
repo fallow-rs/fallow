@@ -123,6 +123,14 @@ fn a_bare_run_without_the_reading_analysis_rejects_its_option() {
             message.starts_with("This run does not include the dead-code analysis"),
             "{message}"
         );
+        assert!(
+            !message.contains("--duplication-baseline") && !message.contains("--health-baseline"),
+            "hint must not recommend removed bare-run flags: {message}"
+        );
+        assert!(
+            message.contains("fallow duplication") && message.contains("fallow health"),
+            "hint must recommend standalone subcommands: {message}"
+        );
     }
     for args in [
         &[
@@ -201,6 +209,10 @@ fn spaced_negative_numeric_flags_parse_as_values_not_unknown_flags() {
         assert_eq!(
             err.kind(),
             clap::error::ErrorKind::ValueValidation,
+            "{args:?}: {err}"
+        );
+        assert!(
+            err.to_string().contains("not a non-negative integer"),
             "{args:?}: {err}"
         );
     }
