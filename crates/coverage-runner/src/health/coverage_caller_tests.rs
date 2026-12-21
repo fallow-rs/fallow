@@ -211,7 +211,8 @@ fn caller_count_uses_the_cloud_test_paths() {
 
 /// The inventory has the script functions of a Vue file, so a Vue importer with
 /// a script function is a production file for Fallow Cloud. A component with
-/// only a template expression and an MDX file have no inventory function.
+/// only a template expression, an Astro client script and an MDX file have no
+/// inventory function.
 #[test]
 fn caller_count_leaves_out_importers_outside_the_inventory() {
     let counts = request_counts(
@@ -229,6 +230,11 @@ fn caller_count_leaves_out_importers_outside_the_inventory() {
                 "src/Plain.vue",
                 "<script setup lang=\"ts\">\nimport { fromVue } from './lib';\n</script>\n\
                  <template><p v-if=\"a && b\">{{ fromVue() }}</p></template>\n",
+            ),
+            (
+                "src/client.astro",
+                "<script>\nimport { fromMdx } from './lib';\n\
+                 function run() { return fromMdx(); }\nrun();\n</script>\n",
             ),
             (
                 "src/page.mdx",

@@ -720,6 +720,11 @@ pub fn walk_source_with_complexity(
     primary
 }
 
+/// A component has at most two scripts. More matches are script text in the
+/// markup. The limit bounds the cost of the padded parse of each script, and it
+/// is the same in `@fallow-cli/beacon/coverage-plugin`.
+const MAX_COMPONENT_SCRIPTS: usize = 8;
+
 /// The inline scripts of a Vue, Svelte or Astro component, or `None` for a file
 /// of another type.
 fn component_scripts(path: &Path, source: &str) -> Option<Vec<SfcScript>> {
@@ -733,6 +738,7 @@ fn component_scripts(path: &Path, source: &str) -> Option<Vec<SfcScript>> {
     crate::sfc::is_sfc_file(path).then(|| {
         let mut scripts = crate::sfc::extract_sfc_scripts(source);
         scripts.retain(|script| script.src.is_none());
+        scripts.truncate(MAX_COMPONENT_SCRIPTS);
         scripts
     })
 }

@@ -110,6 +110,20 @@ impl CallerIndex {
     }
 }
 
+/// Whether the inventory has a function of the component at `path`. The
+/// complexity units of a component also hold template functions and the
+/// functions of an Astro client `<script>`, which are not in the inventory.
+/// Each other file type gives `true`: its units are its inventory functions.
+fn component_has_inventory_function(path: &Path) -> bool {
+    let is_component = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension, "vue" | "svelte" | "astro"));
+    !is_component
+        || std::fs::read_to_string(path)
+            .is_ok_and(|source| !crate::source::inventory::walk_source(path, &source).is_empty())
+}
+
 fn importer_files(input: &RuntimeInventoryInput<'_>) -> ImporterFiles {
     let mut paths = FxHashMap::default();
     let mut production = FxHashSet::default();
@@ -123,7 +137,8 @@ fn importer_files(input: &RuntimeInventoryInput<'_>) -> ImporterFiles {
                 !is_synthetic_module_unit(&function.name)
                     && !is_synthetic_template_unit(&function.name)
             });
-        if in_inventory && !is_cloud_test_path(&relative) {
+        if in_inventory && !is_cloud_test_path(&relative) && component_has_inventory_function(path)
+        {
             production.insert(relative.clone());
         }
         paths.insert(module.file_id, relative);
