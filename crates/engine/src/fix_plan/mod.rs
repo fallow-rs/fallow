@@ -120,7 +120,7 @@ pub struct ConfigHost {
     pub diff: fn(&str, &str, &str) -> String,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 /// The module graph facts that the export fixer reads.
 pub struct GraphFacts {
     /// Named re-exports, so the export fixer never removes an export that a
@@ -130,6 +130,34 @@ pub struct GraphFacts {
     /// the export fixer also removes each import binding that the file
     /// never reads (issue #5822).
     pub imports: Vec<crate::module_graph::NamedImport>,
+}
+
+impl GraphFacts {
+    /// Extract the re-exports and retained imports relevant to the unused
+    /// exports and types in `results`.
+    #[must_use]
+    pub fn from_graph(
+        graph: &crate::module_graph::RetainedModuleGraph,
+        results: &AnalysisResults,
+    ) -> Self {
+        let re_exports = crate::module_graph::named_re_exports(graph);
+        let export_paths: FxHashSet<&Path> = results
+            .unused_exports
+            .iter()
+            .map(|finding| finding.export.path.as_path())
+            .chain(
+                results
+                    .unused_types
+                    .iter()
+                    .map(|finding| finding.export.path.as_path()),
+            )
+            .collect();
+        let imports = crate::module_graph::named_imports_of(graph, &export_paths);
+        Self {
+            re_exports,
+            imports,
+        }
+    }
 }
 
 /// The project run or the kind of edit requested for one document.
@@ -211,6 +239,14 @@ impl<'a> PlanRequest<'a> {
             dry_run: true,
             output: OutputFormat::Json,
         }
+    }
+
+    /// Supply the module graph facts so single-document actions withhold
+    /// exports that other files still import or re-export.
+    #[must_use]
+    pub const fn with_graph(mut self, graph: &'a GraphFacts) -> Self {
+        self.graph = graph;
+        self
     }
 }
 
@@ -545,6 +581,7 @@ fn apply_unused_enum_member_fixes(input: &mut FixApplicationInput<'_, '_>) {
     let foldable = |path: &Path, name: &str| {
         !blocked.contains(&(path, name))
             && unused_exports
+                .values
                 .get(path)
                 .is_some_and(|names| names.contains(name))
     };

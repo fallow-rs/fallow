@@ -783,7 +783,8 @@ impl LanguageServer for FallowLspServer {
             uri,
             &params.range,
             code_actions::DocumentText::new(&file_content, &file_lines),
-        );
+        )
+        .with_graph(&analysis.graph_facts);
         // An action that takes its position from the last run needs a
         // buffer with the content that the run read.
         if run_read_buffer {
@@ -1651,6 +1652,7 @@ impl FallowLspServer {
                 output.analysis.duplication,
                 output.inline_complexity,
             )
+            .with_graph_facts(output.analysis.graph_facts)
             .with_evidence(evidence),
         );
         if self.open_document_lacks_last_run().await {

@@ -87,12 +87,12 @@ fn fix_removes_an_explicit_type_import_declaration_without_a_read_binding() {
         &[
             (
                 "src/index.ts",
-                "import { B } from './b';\nimport type { A } from './lib';\nimport { type D } from './lib';\n\nconsole.log(B);\n",
+                "import { B } from './b';\nimport type { A } from './lib';\n\nconsole.log(B);\n",
             ),
             ("src/b.ts", "export const B = 2;\n"),
             (
                 "src/lib.ts",
-                "export type A = number;\nexport type D = string;\nexport const C = 3;\n",
+                "export type A = number;\nexport const C = 3;\n",
             ),
             (
                 "src/c.ts",
@@ -109,12 +109,102 @@ fn fix_removes_an_explicit_type_import_declaration_without_a_read_binding() {
     apply(root);
     assert_eq!(
         read(root, "src/lib.ts"),
-        "type A = number;\ntype D = string;\nexport const C = 3;\n"
+        "type A = number;\nexport const C = 3;\n"
     );
     assert_eq!(
         read(root, "src/index.ts"),
         "import { B } from './b';\n\nconsole.log(B);\n"
     );
+}
+
+#[test]
+fn fix_withholds_inline_type_import_that_can_load_side_effects_under_verbatim_module_syntax() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import { type InlineGhost } from './lib.ts';\nimport type { DeclGhost } from './lib.ts';\nconsole.log('INDEX');\n",
+            ),
+            (
+                "src/lib.ts",
+                "console.log('SIDE');\nexport type InlineGhost = number;\nexport type DeclGhost = string;\n",
+            ),
+        ],
+    );
+
+    let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let envelope = parse_json(&output);
+    let inline = envelope["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["type"] == "remove_export" && fix["name"] == "InlineGhost")
+        .expect("an entry for InlineGhost");
+    assert_eq!(inline["skipped"], true, "{inline}");
+    assert_eq!(inline["skip_reason"], "kept_import", "{inline}");
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/index.ts"),
+        "import { type InlineGhost } from './lib.ts';\nconsole.log('INDEX');\n"
+    );
+    assert_eq!(
+        read(root, "src/lib.ts"),
+        "console.log('SIDE');\nexport type InlineGhost = number;\ntype DeclGhost = string;\n"
+    );
+}
+
+#[test]
+fn fix_preserves_side_effects_for_coupled_typescript_import_and_export_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "src/index.ts",
+                "import { live } from './barrel.ts';\nconsole.log(live);\n",
+            ),
+            (
+                "src/barrel.ts",
+                "import { ghost, other } from './lib.ts';\nexport { ghost };\nexport const live = 2;\n",
+            ),
+            (
+                "src/lib.ts",
+                "console.log('SIDE');\nexport const ghost = 1;\nexport const other = 2;\n",
+            ),
+        ],
+    );
+
+    let before = std::process::Command::new("node")
+        .arg("src/index.ts")
+        .current_dir(root)
+        .output()
+        .expect("node executes src/index.ts before fix");
+    assert!(before.status.success());
+    assert_eq!(String::from_utf8_lossy(&before.stdout), "SIDE\n2\n");
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/barrel.ts"),
+        "import './lib.ts';\nexport const live = 2;\n"
+    );
+
+    let after = std::process::Command::new("node")
+        .arg("src/index.ts")
+        .current_dir(root)
+        .output()
+        .expect("node executes src/index.ts after fix");
+    assert!(
+        after.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&after.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&after.stdout), "SIDE\n2\n");
 }
 
 #[test]
@@ -318,7 +408,7 @@ fn fix_removes_an_unread_binding_and_a_list_binding_of_one_import() {
     apply(root);
     assert_eq!(
         read(root, "src/barrel.ts"),
-        "import { used } from './used';\n\nexport { used };\n"
+        "import './a';\nimport { used } from './used';\n\nexport { used };\n"
     );
     // Nothing imports the forwarded `a`, so the forward credits nothing and
     // the same run also removes both exports in `a.ts` (#6694), leaving no

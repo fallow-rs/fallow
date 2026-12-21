@@ -243,6 +243,18 @@ impl SourceFacts {
         &self.exports
     }
 
+    /// Exported names that provide a runtime value or namespace binding.
+    #[must_use]
+    pub(crate) fn value_exports(&self) -> &FxHashSet<String> {
+        &self.value_exports
+    }
+
+    /// Exported names that provide a type-only declaration (interface or type alias).
+    #[must_use]
+    pub(crate) fn type_exports(&self) -> &FxHashSet<String> {
+        &self.type_exports
+    }
+
     /// Check `after`, the edited text of the file at `path`. `deleted` holds
     /// the byte ranges of the deletions in the text before the edit. A member
     /// or a declaration inside one of these ranges may go; each other member
@@ -400,7 +412,13 @@ impl SourceFacts {
         let mut removed_types: Vec<&String> =
             self.type_exports.difference(&facts.type_exports).collect();
         removed_types.sort();
-        if let Some(name) = removed_types.into_iter().find(|name| !removable_type(name)) {
+        if let Some(name) = removed_types.into_iter().find(|name| {
+            if self.value_exports.contains(*name) {
+                !removable_type(name)
+            } else {
+                !removable_type(name) && !removable_value(name)
+            }
+        }) {
             return Err(PostEditViolation::ExportInUse { name: name.clone() });
         }
         let mut removed: Vec<&String> = self.exports.difference(&facts.exports).collect();

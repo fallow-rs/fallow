@@ -1013,7 +1013,7 @@ fn fix_keeps_module_load_across_removed_or_type_elided_earlier_imports() {
         std::fs::read_to_string(type_elided_dir.path().join("src/barrel.ts")).unwrap();
     assert_eq!(
         elided_barrel,
-        "import {\n  SetupShape,\n} from './setup';\nimport {} from './setup';\nfunction identity(SetupShape: number) { return SetupShape; }\nimport './consumer';\nimport './setup';\nexport function run(_v: SetupShape) { return identity(1); }\n"
+        "import {\n  SetupShape,\n} from './setup';\nimport {\n  unread,\n} from './setup';\nimport {} from './setup';\nfunction identity(SetupShape: number) { return SetupShape; }\nimport './consumer';\nimport './setup';\nexport function run(_v: SetupShape) { return identity(1); }\n"
     );
 }
 

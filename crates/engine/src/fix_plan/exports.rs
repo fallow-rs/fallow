@@ -922,9 +922,9 @@ fn push_withheld_export_entry(
     if input.dry_run && !matches!(input.output, OutputFormat::Json) {
         let why = match reason {
             SkipReason::SharedDeclarationInUse => {
-                "the same `export` keyword also exports a name that is in use"
+                "this export shares its export status with a declaration that is in use"
             }
-            SkipReason::KeptImport => "a file imports it, and fix cannot remove that import",
+            SkipReason::KeptImport => "a file imports it, and fix cannot safely remove that import",
             _ => "a re-export that this run keeps still names it",
         };
         let text = format!(

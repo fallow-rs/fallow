@@ -46,6 +46,7 @@ pub struct CodeActionInput<'a> {
     file_lines: &'a [&'a str],
     source: &'a str,
     current_source: Option<&'a str>,
+    graph: Option<&'a fallow_engine::fix_plan::GraphFacts>,
 }
 
 impl<'a> CodeActionInput<'a> {
@@ -67,7 +68,15 @@ impl<'a> CodeActionInput<'a> {
             file_lines: document.lines,
             source: document.source,
             current_source: None,
+            graph: None,
         }
+    }
+    /// Supply the module graph facts so single-document export removals
+    /// withhold exports that other files still import or re-export.
+    #[must_use]
+    pub const fn with_graph(mut self, graph: &'a fallow_engine::fix_plan::GraphFacts) -> Self {
+        self.graph = Some(graph);
+        self
     }
     /// Enable the actions that put a line of the last run onto the document:
     /// the suppress actions for candidates and security findings. The caller
@@ -91,9 +100,13 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
         file_lines,
         source,
         current_source,
+        graph,
     } = input;
     let mut document = RemoveExportActionInput::new(results, file_path, uri, range, source);
     document.root = root.unwrap_or(file_path);
+    if let Some(graph) = graph {
+        document = document.with_graph(graph);
+    }
     let mut actions = build_remove_export_actions(document);
     actions.extend(quick_fix::delete_actions(document));
     if let Some(root) = root {

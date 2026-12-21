@@ -356,7 +356,7 @@ mod post_edit_check {
     }
 
     fn check(snapshots: &mut SourceSnapshots) -> Vec<DroppedEdit> {
-        let unused = rustc_hash::FxHashMap::default();
+        let unused = super::snapshots::UnusedExportNames::default();
         snapshots.check_edits(&PostEditInput {
             unused_exports: &unused,
             re_exports: &[],
