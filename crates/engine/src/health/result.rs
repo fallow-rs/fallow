@@ -12,7 +12,7 @@ use crate::results::HealthAnalysisResult;
 
 use super::HealthExecutionOptions;
 use super::css_analytics::{
-    HealthDeltaMode, HealthScanCtx, StylingAnalysisArtifacts,
+    CssAnalyticsReportInput, HealthDeltaMode, HealthScanCtx, StylingAnalysisArtifacts,
     compute_css_analytics_report_with_delta,
 };
 use super::pipeline::HealthScope;
@@ -180,52 +180,50 @@ pub(super) fn finalize_health_result<R>(
 
 fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<'_>) {
     if input.opts.flags.contains(HealthExecutionFlags::CSS) {
-        let scan_changed_files = if input.opts.flags.contains(HealthExecutionFlags::CSS_DEEP) {
-            None
-        } else {
-            input.changed_files
-        };
-        let output_changed_files = input
-            .opts
-            .flags
-            .contains(HealthExecutionFlags::CSS_DEEP)
-            .then_some(input.changed_files)
-            .flatten();
+        let css_deep = input.opts.flags.contains(HealthExecutionFlags::CSS_DEEP);
+        let scan_changed_files = if css_deep { None } else { input.changed_files };
+        let output_changed_files = css_deep.then_some(input.changed_files).flatten();
         let delta_mode = input.delta_mode.take();
         let source_overrides = delta_mode.as_ref().and_then(HealthDeltaMode::base_sources);
-        let computation = compute_css_analytics_report_with_delta(
-            input.files,
-            input.modules,
-            HealthScanCtx {
+        let computation = compute_css_analytics_report_with_delta(CssAnalyticsReportInput {
+            files: input.files,
+            modules: input.modules,
+            ctx: HealthScanCtx {
                 config: input.config,
                 ignore_set: input.ignore_set,
                 changed_files: scan_changed_files,
                 output_changed_files,
                 ws_roots: input.ws_roots,
             },
-            Some(input.workspaces),
-            input.styling_artifacts,
+            css_deep,
+            workspaces: Some(input.workspaces),
+            styling_artifacts: input.styling_artifacts,
             delta_mode,
-        );
+        });
         input.report.styling_health = computation.as_ref().map(|computation| {
             super::styling_score::compute_styling_health_with_inputs(
                 &computation.report,
                 &computation.scoring_inputs,
             )
         });
-        input.report.css_analytics = computation.map(|computation| computation.report);
+        let (css_analytics, scoped_unused_definitions) = match computation {
+            Some(computation) => (
+                Some(computation.report),
+                Some(computation.scoped_unused_definitions),
+            ),
+            None => (None, None),
+        };
+        input.report.css_analytics = css_analytics;
         // Graduation (chunk 2): map the descriptive css candidates into first-class
         // styling findings, honoring inline suppression at production time. Styling
         // stays in its own domain (HealthReport), not the dead-code AnalysisResults.
         input.report.styling_findings = build_styling_findings(&StylingFindingsInput {
             css: input.report.css_analytics.as_ref(),
+            scoped_unused_definitions: scoped_unused_definitions.as_ref(),
             modules: input.modules,
             files: input.files,
             config: input.config,
-            include_cross_file_reachability: input
-                .opts
-                .flags
-                .contains(HealthExecutionFlags::CSS_DEEP),
+            include_cross_file_reachability: css_deep,
             dead_code_results: input.dead_code_results,
             source_overrides,
         });
@@ -234,6 +232,8 @@ fn finalize_health_report_side_effects(input: &mut HealthReportSideEffectsInput<
 
 struct StylingFindingsInput<'a> {
     css: Option<&'a fallow_output::CssAnalyticsReport>,
+    scoped_unused_definitions:
+        Option<&'a rustc_hash::FxHashMap<String, Vec<fallow_extract::sfc_css::ScopedUnusedClass>>>,
     modules: &'a [fallow_types::extract::ModuleInfo],
     files: &'a [DiscoveredFile],
     config: &'a ResolvedConfig,
@@ -251,6 +251,7 @@ struct StylingFindingsInput<'a> {
 fn build_styling_findings(input: &StylingFindingsInput<'_>) -> Vec<fallow_output::StylingFinding> {
     let &StylingFindingsInput {
         css,
+        scoped_unused_definitions,
         modules,
         files,
         config,
@@ -265,6 +266,7 @@ fn build_styling_findings(input: &StylingFindingsInput<'_>) -> Vec<fallow_output
     let suppressions = StylingSuppressionIndex::new(modules, files, &config.root);
     let ctx = StylingFindingContext {
         css,
+        scoped_unused_definitions,
         config,
         include_cross_file_reachability,
         suppressions: &suppressions,
@@ -362,6 +364,8 @@ impl<'a> StylingSuppressionIndex<'a> {
 
 struct StylingFindingContext<'a, 's> {
     css: &'a fallow_output::CssAnalyticsReport,
+    scoped_unused_definitions:
+        Option<&'a rustc_hash::FxHashMap<String, Vec<fallow_extract::sfc_css::ScopedUnusedClass>>>,
     config: &'a ResolvedConfig,
     include_cross_file_reachability: bool,
     suppressions: &'s StylingSuppressionIndex<'a>,
@@ -773,14 +777,42 @@ fn append_scoped_unused_findings(
     ctx: &StylingFindingContext<'_, '_>,
 ) {
     for candidate in &ctx.css.scoped_unused {
-        let line = candidate.line.max(1);
-        if ctx.is_suppressed(
-            &candidate.path,
-            line,
-            fallow_types::suppress::Rule::CssDeadSurface,
-        ) {
-            continue;
-        }
+        let (line, classes): (u32, Vec<&str>) = if let Some(definitions) = ctx
+            .scoped_unused_definitions
+            .and_then(|map| map.get(&candidate.path))
+        {
+            let surviving: Vec<&fallow_extract::sfc_css::ScopedUnusedClass> = definitions
+                .iter()
+                .filter(|def| {
+                    !ctx.is_suppressed(
+                        &candidate.path,
+                        def.line.max(1),
+                        fallow_types::suppress::Rule::CssDeadSurface,
+                    )
+                })
+                .collect();
+            if surviving.is_empty() {
+                continue;
+            }
+            let first_line = surviving
+                .iter()
+                .map(|def| def.line.max(1))
+                .min()
+                .unwrap_or(1);
+            let mut names: Vec<&str> = surviving.iter().map(|def| def.name.as_str()).collect();
+            names.dedup();
+            (first_line, names)
+        } else {
+            let line = candidate.line.max(1);
+            if ctx.is_suppressed(
+                &candidate.path,
+                line,
+                fallow_types::suppress::Rule::CssDeadSurface,
+            ) {
+                continue;
+            }
+            (line, candidate.classes.iter().map(String::as_str).collect())
+        };
         findings.push(fallow_output::StylingFinding {
             internal: fallow_output::StylingFindingInternal::default(),
             code: "css-dead-surface".to_string(),
@@ -789,13 +821,13 @@ fn append_scoped_unused_findings(
             line,
             value: format!(
                 "{} scoped {} unused: {}",
-                candidate.classes.len(),
-                if candidate.classes.len() == 1 {
+                classes.len(),
+                if classes.len() == 1 {
                     "class"
                 } else {
                     "classes"
                 },
-                candidate.classes.join(", ")
+                classes.join(", ")
             ),
             effective_severity: styling_finding_severity(ctx.config.rules.css_dead_surface),
             blast_radius: None,

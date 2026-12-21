@@ -937,6 +937,8 @@ struct CssWalkAccum {
     file_reports: Vec<fallow_output::CssFileAnalytics>,
     summary: fallow_output::CssAnalyticsSummary,
     scoped_unused: Vec<fallow_output::ScopedUnusedClasses>,
+    scoped_unused_definitions:
+        rustc_hash::FxHashMap<String, Vec<fallow_extract::sfc_css::ScopedUnusedClass>>,
     tokens: CssTokenSets,
     scoring: CssGradeScoring,
 }
@@ -959,21 +961,27 @@ impl CssReportWalk<'_> {
         summary: fallow_output::CssAnalyticsSummary,
         raw_style_values: Vec<fallow_output::RawStyleValue>,
     ) -> CssReportOutput {
-        let (file_reports, scoped_unused) = match self {
-            Self::Cached(walk) => (walk.file_reports.clone(), walk.scoped_unused.clone()),
+        let (file_reports, scoped_unused, scoped_unused_definitions) = match self {
+            Self::Cached(walk) => (
+                walk.file_reports.clone(),
+                walk.scoped_unused.clone(),
+                walk.scoped_unused_definitions.clone(),
+            ),
             Self::Fresh(walk) => {
                 let CssWalkAccum {
                     file_reports,
                     scoped_unused,
+                    scoped_unused_definitions,
                     ..
                 } = *walk;
-                (file_reports, scoped_unused)
+                (file_reports, scoped_unused, scoped_unused_definitions)
             }
         };
         CssReportOutput {
             file_reports,
             summary,
             scoped_unused,
+            scoped_unused_definitions,
             raw_style_values,
         }
     }
@@ -983,6 +991,8 @@ struct CssReportOutput {
     file_reports: Vec<fallow_output::CssFileAnalytics>,
     summary: fallow_output::CssAnalyticsSummary,
     scoped_unused: Vec<fallow_output::ScopedUnusedClasses>,
+    scoped_unused_definitions:
+        rustc_hash::FxHashMap<String, Vec<fallow_extract::sfc_css::ScopedUnusedClass>>,
     raw_style_values: Vec<fallow_output::RawStyleValue>,
 }
 
@@ -1019,10 +1029,13 @@ struct CssTokenMetrics {
     unused_font_faces: Vec<fallow_output::UnusedFontFace>,
 }
 
-/// CSS analytics plus internal-only inputs for the styling-health grade.
+/// CSS analytics plus internal-only inputs for the styling-health grade and
+/// per-class scoped suppression filtering.
 pub(super) struct CssAnalyticsComputation {
     pub(super) report: fallow_output::CssAnalyticsReport,
     pub(super) scoring_inputs: super::styling_score::StylingScoringInputs,
+    pub(super) scoped_unused_definitions:
+        rustc_hash::FxHashMap<String, Vec<fallow_extract::sfc_css::ScopedUnusedClass>>,
 }
 
 struct ParsedCssItem {
@@ -1133,6 +1146,9 @@ fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
                 classes,
                 actions: vec![fallow_output::CssCandidateAction::verify_scoped_classes()],
             });
+        accum
+            .scoped_unused_definitions
+            .insert(parsed.rel.clone(), found.definitions);
     }
     if let Some(hints) = parsed.keyframe_hints {
         accum.tokens.record_keyframe_hints(hints);
@@ -1229,6 +1245,7 @@ fn walk_css_files_with_overrides(
         file_reports: Vec::new(),
         summary: fallow_output::CssAnalyticsSummary::default(),
         scoped_unused: Vec::new(),
+        scoped_unused_definitions: rustc_hash::FxHashMap::default(),
         tokens: CssTokenSets {
             reported_raw_style_values: ctx.output_changed_files.map(|_| Vec::new()),
             ..CssTokenSets::default()
@@ -1411,6 +1428,16 @@ fn annotated_raw_style_values(
     raw_style_values
 }
 
+pub(super) struct CssAnalyticsReportInput<'a> {
+    pub(super) files: &'a [fallow_types::discover::DiscoveredFile],
+    pub(super) modules: &'a [fallow_types::extract::ModuleInfo],
+    pub(super) ctx: HealthScanCtx<'a>,
+    pub(super) css_deep: bool,
+    pub(super) workspaces: Option<&'a [fallow_config::WorkspaceInfo]>,
+    pub(super) styling_artifacts: Option<&'a StylingAnalysisArtifacts>,
+    pub(super) delta_mode: Option<HealthDeltaMode<'a>>,
+}
+
 #[cfg(test)]
 fn compute_css_analytics_report_with_artifacts(
     files: &[fallow_types::discover::DiscoveredFile],
@@ -1418,35 +1445,38 @@ fn compute_css_analytics_report_with_artifacts(
     ctx: HealthScanCtx<'_>,
     styling_artifacts: Option<&StylingAnalysisArtifacts>,
 ) -> Option<CssAnalyticsComputation> {
-    compute_css_analytics_report_with_delta(files, modules, ctx, None, styling_artifacts, None)
+    compute_css_analytics_report_with_delta(CssAnalyticsReportInput {
+        files,
+        modules,
+        ctx,
+        css_deep: ctx.output_changed_files.is_some(),
+        workspaces: None,
+        styling_artifacts,
+        delta_mode: None,
+    })
 }
 
 pub(super) fn compute_css_analytics_report_with_delta(
-    files: &[fallow_types::discover::DiscoveredFile],
-    modules: &[fallow_types::extract::ModuleInfo],
-    ctx: HealthScanCtx<'_>,
-    workspaces: Option<&[fallow_config::WorkspaceInfo]>,
-    styling_artifacts: Option<&StylingAnalysisArtifacts>,
-    delta_mode: Option<HealthDeltaMode<'_>>,
+    input: CssAnalyticsReportInput<'_>,
 ) -> Option<CssAnalyticsComputation> {
-    let css_deep = ctx.output_changed_files.is_some();
-    let early_source_overrides = delta_mode.as_ref().and_then(HealthDeltaMode::base_sources);
+    let ctx = input.ctx;
+    let early_overrides = input
+        .delta_mode
+        .as_ref()
+        .and_then(HealthDeltaMode::base_sources);
     let css_in_js_definers =
-        collect_css_in_js_definers_for_run(files, modules, ctx.config, early_source_overrides);
+        collect_css_in_js_definers_for_run(input.files, input.modules, ctx.config, early_overrides);
     let uses_tailwind = project_uses_tailwind(&ctx.config.root);
     let published = std::cell::OnceCell::new();
-    let scan_css_in_js_sources = modules_use_css_in_js(modules);
+    let scan_css_in_js_sources = modules_use_css_in_js(input.modules);
 
-    let scope = delta::DeltaScope::for_scan(
-        ctx,
-        scan_css_in_js_sources,
-        css_deep || css_in_js_definers.is_some(),
-    );
-    let mut prepared_delta = delta::prepare_css_delta(delta_mode, scope);
+    let capture_only = input.css_deep || css_in_js_definers.is_some();
+    let scope = delta::DeltaScope::for_scan(ctx, scan_css_in_js_sources, capture_only);
+    let mut prepared_delta = delta::prepare_css_delta(input.delta_mode, scope);
     let (walk, walked_class_inventory, replay_pass2) = delta::prepare_css_walk_for_delta(
-        files,
+        input.files,
         ctx,
-        styling_artifacts,
+        input.styling_artifacts,
         scan_css_in_js_sources,
         &mut prepared_delta,
     );
@@ -1478,16 +1508,16 @@ pub(super) fn compute_css_analytics_report_with_delta(
         captured_fused,
     } = scan_markup_css_candidates(&mut MarkupCssCandidateInput {
         tokens: &walk_ref.tokens,
-        files,
+        files: input.files,
         css_in_js_definers: css_in_js_definers.as_ref(),
         config: ctx.config,
-        workspaces,
+        workspaces: input.workspaces,
         ignore_set: ctx.ignore_set,
         changed_files: ctx.changed_files,
         output_changed_files: ctx.output_changed_files,
-        css_deep,
+        css_deep: input.css_deep,
         ws_roots: ctx.ws_roots,
-        styling_artifacts,
+        styling_artifacts: input.styling_artifacts,
         walked_class_inventory: walked_class_inventory.as_ref(),
         uses_tailwind,
         published: &published,
@@ -1503,13 +1533,8 @@ pub(super) fn compute_css_analytics_report_with_delta(
         captured_fused,
         walked_class_inventory,
     ) {
-        delta::store_captured_css_delta(
-            slot,
-            walk_ref,
-            inv,
-            captured,
-            css_in_js_definers.is_none(),
-        );
+        let empty_definers = css_in_js_definers.is_none();
+        delta::store_captured_css_delta(slot, walk_ref, inv, captured, empty_definers);
     }
     finalize_css_analytics_computation(CssAnalyticsFinalizeInput {
         walk,
@@ -1521,10 +1546,10 @@ pub(super) fn compute_css_analytics_report_with_delta(
         theme_plan,
         theme_utility_located,
         candidates,
-        files,
-        modules,
+        files: input.files,
+        modules: input.modules,
         config: ctx.config,
-        workspaces,
+        workspaces: input.workspaces,
         css_in_js_definers: css_in_js_definers.as_ref(),
         output_changed_files: ctx.output_changed_files,
         is_replay,
@@ -1642,7 +1667,8 @@ fn finalize_css_analytics_computation(
         )
     };
     let scoring_inputs = css_report_scoring_inputs(walk_ref);
-    let output = walk.into_output(summary, raw_style_values);
+    let mut output = walk.into_output(summary, raw_style_values);
+    let scoped_unused_definitions = std::mem::take(&mut output.scoped_unused_definitions);
     let report = assemble_css_report(CssReportAssemblyInput {
         output,
         metrics,
@@ -1654,6 +1680,7 @@ fn finalize_css_analytics_computation(
     Some(CssAnalyticsComputation {
         report,
         scoring_inputs,
+        scoped_unused_definitions,
     })
 }
 

@@ -768,6 +768,34 @@ pub fn extract_css_module_exports(source: &str, is_scss: bool) -> Vec<ExportInfo
     css_module_exports(source, &mask_css_comments(source, is_scss), is_scss)
 }
 
+/// Extract every `.class` selector occurrence in `source` with its post-dot byte
+/// offset. Unlike [`extract_css_module_exports`], repeated selectors for the
+/// same class name are preserved so per-line suppressions can evaluate each
+/// occurrence independently.
+pub(crate) fn extract_css_class_occurrences(source: &str, is_scss: bool) -> Vec<(String, u32)> {
+    let comment_masked = mask_css_comments(source, is_scss);
+    let class_set = (!is_scss).then(|| lightningcss_class_set(source)).flatten();
+    let masked = mask_css_module_class_candidates(&comment_masked, class_set.is_some());
+    let mut occurrences = Vec::new();
+    for cap in CSS_CLASS_RE.captures_iter(&masked) {
+        if let Some(m) = cap.get(1) {
+            let class_name = m.as_str().to_string();
+            if class_set
+                .as_ref()
+                .is_some_and(|filter| !filter.contains(&class_name))
+            {
+                continue;
+            }
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "CSS files exceeding u32::MAX bytes are not a realistic input"
+            )]
+            occurrences.push((class_name, m.start() as u32));
+        }
+    }
+    occurrences
+}
+
 /// [`extract_css_module_exports`] with the comment mask of `source` from
 /// [`mask_css_comments`], so a caller that has the mask does not compute it
 /// again.
