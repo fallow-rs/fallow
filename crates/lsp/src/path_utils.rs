@@ -65,6 +65,28 @@ pub(crate) fn moved_root_reason(root: &Path) -> Option<String> {
     }
 }
 
+/// Why the analysis or an edit must skip the workspace when the logical
+/// workspace spelling no longer resolves to the pinned physical root.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "shared by sibling LSP modules through the private path_utils module"
+)]
+pub(crate) fn moved_alias_reason(logical: &Path, expected_physical: &Path) -> Option<String> {
+    match dunce::canonicalize(logical) {
+        Ok(resolved) if resolved == dunce::simplified(expected_physical) => None,
+        Ok(resolved) => Some(format!(
+            "the workspace root '{}' now resolves to '{}' instead of '{}'; fallow skips the analysis, restart the server to analyze the new location",
+            logical.display(),
+            resolved.display(),
+            expected_physical.display()
+        )),
+        Err(err) => Some(format!(
+            "the workspace root '{}' cannot be resolved: {err}; fallow skips the analysis, restart the server to analyze the new location",
+            logical.display()
+        )),
+    }
+}
+
 #[cfg(test)]
 mod spelling_tests {
     use super::*;
@@ -130,5 +152,26 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, &root).expect("link root");
         let reason = moved_root_reason(&root).expect("a moved root");
         assert!(reason.contains("now resolves to"), "got: {reason}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moved_alias_reason_detects_retargeted_symlink() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = dunce::canonicalize(temp.path()).unwrap();
+        let target_a = base.join("a");
+        let target_b = base.join("b");
+        let link = base.join("link");
+        std::fs::create_dir(&target_a).expect("dir a");
+        std::fs::create_dir(&target_b).expect("dir b");
+        std::os::unix::fs::symlink(&target_a, &link).expect("link to a");
+
+        assert_eq!(moved_alias_reason(&link, &target_a), None);
+
+        std::fs::remove_file(&link).expect("remove link");
+        std::os::unix::fs::symlink(&target_b, &link).expect("link to b");
+        let reason = moved_alias_reason(&link, &target_a).expect("retargeted link");
+        assert!(reason.contains("now resolves to"), "got: {reason}");
+        assert!(reason.contains("restart the server"), "got: {reason}");
     }
 }

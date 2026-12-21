@@ -176,9 +176,12 @@ use analysis::{ProjectRootAnalysisInput, analyze_project_root};
 use diagnostic_filter::filter_disabled_diagnostics;
 use diagnostic_filter::{attach_changed_since_data, attach_package_changed_since_data};
 #[cfg(test)]
+use document_state::DocumentState;
+#[cfg(test)]
 use document_state::partition_document_snapshot;
 use document_state::{
-    DocumentState, Documents, RunEvidence, RunStart, document_key, file_path as document_path,
+    Documents, RunEvidence, RunStart, WorkspaceRootAlias, document_key_with_alias,
+    file_path as document_path,
 };
 #[cfg(test)]
 use fallow_config::DetectionMode;
@@ -305,6 +308,7 @@ struct RootProblem {
 struct FallowLspServer {
     client: Client,
     root: Arc<RwLock<Option<PathBuf>>>,
+    root_alias: Arc<RwLock<Option<WorkspaceRootAlias>>>,
     /// The spelling of a workspace folder that did not exist at initialize.
     /// The first analysis after the folder appears validates and resolves
     /// it. See `analysis_root`.
@@ -339,6 +343,9 @@ struct FallowLspServer {
     /// document with the content that the last run read. See "Diagnostic
     /// metadata and document staleness" in `docs/reference/lsp-internals.md`.
     documents: Arc<RwLock<Documents>>,
+    /// Open document buffers keyed by the exact client URI spelling so
+    /// concurrent opens of logical and physical URIs do not clobber each other.
+    open_buffers: Arc<RwLock<Documents>>,
     /// Guards the first automatic analysis. Startup `initialized` is too early
     /// for VS Code and VS Codium, which can show provisional counts before open
     /// documents and project state are ready. The first open or save runs the
@@ -454,7 +461,7 @@ impl LanguageServer for FallowLspServer {
                     .and_then(|u| u.to_file_path().map(|path| path.into_owned()))
             });
         match root.as_deref().map(path_utils::resolve_folder) {
-            Some(path_utils::FolderRoot::Valid(path)) => *self.root.write().await = Some(path),
+            Some(path_utils::FolderRoot::Valid(path)) => self.set_workspace_root(root, path).await,
             Some(path_utils::FolderRoot::Absent) => *self.pending_root.write().await = root,
             Some(path_utils::FolderRoot::Refused(message)) => {
                 let message = format!("fallow does not analyze this workspace: {message}");
@@ -595,32 +602,38 @@ impl LanguageServer for FallowLspServer {
         &self,
         params: DocumentDiagnosticParams,
     ) -> Result<DocumentDiagnosticReportResult> {
-        let key = document_key(&params.text_document.uri);
+        let report = if self.ensure_workspace_alias_intact().await {
+            let uri = &params.text_document.uri;
+            let key = self.document_key(uri).await;
 
-        // The first pull request proves this client genuinely consumes pull
-        // diagnostics. On that transition, clear any push-model
-        // diagnostics emitted for open documents during startup (before the
-        // first pull) so they do not double with the pull namespace in clients
-        // like Neovim that surface both. The client re-pulls each open buffer,
-        // so the pull namespace stays authoritative.
-        if !self.client_pulls.swap(true, Ordering::SeqCst) {
-            let open_keys: Vec<Uri> = self.documents.read().await.keys().cloned().collect();
-            for key in &open_keys {
-                self.publish_to_client(key, vec![], None).await;
+            // The first pull request proves this client genuinely consumes pull
+            // diagnostics. On that transition, clear any push-model
+            // diagnostics emitted for open documents during startup (before the
+            // first pull) so they do not double with the pull namespace in clients
+            // like Neovim that surface both. The client re-pulls each open buffer,
+            // so the pull namespace stays authoritative.
+            if !self.client_pulls.swap(true, Ordering::SeqCst) {
+                let open_keys: Vec<Uri> = self.documents.read().await.keys().cloned().collect();
+                for key in &open_keys {
+                    self.publish_to_client(key, vec![], None).await;
+                }
             }
-        }
 
-        let buffer = self
-            .documents
-            .read()
-            .await
-            .get(&key)
-            .map(|document| document.content_hash);
-        let report = self.cached_diagnostics.read().await.pull(
-            &key,
-            buffer,
-            params.previous_result_id.as_deref(),
-        );
+            let buffer = self
+                .document_for_request(uri, &key)
+                .await
+                .map(|document| document.content_hash);
+            self.cached_diagnostics.read().await.pull(
+                &key,
+                buffer,
+                params.previous_result_id.as_deref(),
+            )
+        } else {
+            PullReport::Full {
+                result_id: None,
+                items: Vec::new(),
+            }
+        };
         Ok(DocumentDiagnosticReportResult::Report(match report {
             PullReport::Full { result_id, items } => {
                 DocumentDiagnosticReport::Full(RelatedFullDocumentDiagnosticReport {
@@ -643,8 +656,9 @@ impl LanguageServer for FallowLspServer {
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        let key = document_key(&params.text_document.uri);
-        self.mark_document_saved(&key).await;
+        let uri = &params.text_document.uri;
+        let key = self.document_key(uri).await;
+        self.mark_document_saved(uri, &key).await;
         if let Some(path) = document_path(&key) {
             // A save always starts a run. The record lets the watched-file
             // event of the same save start none.
@@ -679,21 +693,26 @@ impl LanguageServer for FallowLspServer {
         if changes.is_empty() {
             return;
         }
-        self.mark_documents_changed_on_disk(changes.iter().map(|change| document_key(&change.uri)))
+        let alias = self.root_alias.read().await.clone();
+        let keys: Vec<Uri> = changes
+            .iter()
+            .map(|change| document_key_with_alias(&change.uri, alias.as_ref()))
+            .collect();
+        self.mark_documents_changed_on_disk(keys.iter().cloned())
             .await;
         {
             let mut pending = self
                 .pending_type_aware_changes
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            for change in changes {
-                let Some(path) = change.uri.to_file_path() else {
+            for (change, key) in changes.into_iter().zip(keys) {
+                let Some(path) = document_path(&key) else {
                     continue;
                 };
                 if session_input_file(&path) {
                     self.lock_sessions().mark_stale();
                 }
-                record_type_aware_file_change(&mut pending, path.into_owned(), change.typ);
+                record_type_aware_file_change(&mut pending, path, change.typ);
             }
         }
         self.note_workspace_event();
@@ -703,57 +722,22 @@ impl LanguageServer for FallowLspServer {
         let TextDocumentItem {
             uri, version, text, ..
         } = params.text_document;
-        let key = document_key(&uri);
-        let document = DocumentState::new(version, text);
-        let buffer = document.content_hash;
-        self.documents.write().await.insert(key.clone(), document);
-        self.adopt_client_spelling(&key, &uri, version, buffer)
-            .await;
-
-        if self.client_pulls.load(Ordering::SeqCst) {
-            self.client
-                .publish_diagnostics(uri, vec![], Some(version))
-                .await;
-            self.spawn_diagnostic_refresh();
-        }
-
-        if !self.startup_analysis_started.swap(true, Ordering::SeqCst) {
-            self.spawn_analysis();
-        } else if self.diagnostics_are_for_other_content(&key, buffer).await {
-            // The last run did not prove the content of this file, for
-            // example because the file changed just before the run. A run
-            // with the document open reads its disk content at the start.
-            self.note_workspace_event();
-        }
+        self.handle_did_open(uri, version, text).await;
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         if let Some(change) = params.content_changes.into_iter().last() {
-            let key = document_key(&params.text_document.uri);
-            let document = DocumentState::new(params.text_document.version, change.text);
-            let buffer = document.content_hash;
-            self.documents.write().await.insert(key.clone(), document);
-            if self.last_run_read(&key, buffer).await
-                && self.diagnostics_are_for_other_content(&key, buffer).await
-            {
-                // The buffer differed from the file when the last run
-                // published, so the document did not get the results of
-                // that run, and now has the content that the run read
-                // again. Nothing else starts a run for a buffer that
-                // equals the file.
-                self.note_workspace_event();
-            }
+            self.handle_did_change(
+                &params.text_document.uri,
+                params.text_document.version,
+                change.text,
+            )
+            .await;
         }
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let key = document_key(&params.text_document.uri);
-        self.documents.write().await.remove(&key);
-        self.forget_unused_spelling(&key).await;
-        // For a pull client, `didOpen` and the first pull cleared the push
-        // diagnostics of an open document, and a closed document gets only
-        // pushes. The next run must push its diagnostics again.
-        self.cached_diagnostics.write().await.forget_push(&key);
+        self.handle_did_close(&params.text_document.uri).await;
     }
 
     #[expect(
@@ -761,6 +745,9 @@ impl LanguageServer for FallowLspServer {
         reason = "RwLock guard scope is intentional"
     )]
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        if !self.ensure_workspace_alias_intact().await {
+            return Ok(None);
+        }
         let analysis = self.analysis.read().await;
         let Some(analysis) = analysis.as_ref() else {
             return Ok(None);
@@ -769,25 +756,22 @@ impl LanguageServer for FallowLspServer {
         // The client spelling goes into the edits. The key gives the path as
         // the analysis reports it.
         let uri = &params.text_document.uri;
-        let key = document_key(uri);
+        let key = self.document_key(uri).await;
         let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
 
         // One read of the document gives the text and the staleness verdict,
         // so both describe the same buffer.
-        let (file_content, run_read_buffer) = {
-            let documents = self.documents.read().await;
-            match documents.get(&key) {
-                Some(document) => (
-                    document.text.clone(),
-                    analysis.evidence.proves(&key, document),
-                ),
-                None => (
-                    crate::position::read_document_text(&file_path).unwrap_or_default(),
-                    false,
-                ),
+        let (file_content, run_read_buffer) = match self.document_for_request(uri, &key).await {
+            Some(document) => {
+                let proves = analysis.evidence.proves(&key, &document);
+                (document.text, proves)
             }
+            None => (
+                crate::position::read_document_text(&file_path).unwrap_or_default(),
+                false,
+            ),
         };
         let file_lines: Vec<&str> = file_content.lines().collect();
         let root = self.root.read().await.clone();
@@ -813,17 +797,24 @@ impl LanguageServer for FallowLspServer {
         reason = "RwLock guard scope is intentional"
     )]
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        if !self.ensure_workspace_alias_intact().await {
+            return Ok(None);
+        }
         let analysis = self.analysis.read().await;
         let Some(analysis) = analysis.as_ref() else {
             return Ok(None);
         };
 
-        let key = document_key(&params.text_document.uri);
+        let uri = &params.text_document.uri;
+        let key = self.document_key(uri).await;
         let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
         // A lens sits on a line of the last run.
-        if !self.run_read_buffer(&analysis.evidence, &key).await {
+        if !self
+            .run_read_buffer_for_uri(&analysis.evidence, uri, &key)
+            .await
+        {
             return Ok(None);
         }
 
@@ -831,7 +822,7 @@ impl LanguageServer for FallowLspServer {
             &analysis.results,
             &analysis.inline_complexity,
             &file_path,
-            &params.text_document.uri,
+            uri,
         ));
 
         if lenses.is_empty() {
@@ -846,17 +837,24 @@ impl LanguageServer for FallowLspServer {
         reason = "RwLock guard scope is intentional"
     )]
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        if !self.ensure_workspace_alias_intact().await {
+            return Ok(None);
+        }
         let analysis = self.analysis.read().await;
         let Some(analysis) = analysis.as_ref() else {
             return Ok(None);
         };
 
-        let key = document_key(&params.text_document_position_params.text_document.uri);
+        let uri = &params.text_document_position_params.text_document.uri;
+        let key = self.document_key(uri).await;
         let Some(file_path) = document_path(&key) else {
             return Ok(None);
         };
         // A hover matches the position against a line of the last run.
-        if !self.run_read_buffer(&analysis.evidence, &key).await {
+        if !self
+            .run_read_buffer_for_uri(&analysis.evidence, uri, &key)
+            .await
+        {
             return Ok(None);
         }
 
@@ -876,6 +874,7 @@ impl FallowLspServer {
         Self {
             client,
             root: Arc::new(RwLock::new(None)),
+            root_alias: Arc::new(RwLock::new(None)),
             pending_root: Arc::new(RwLock::new(None)),
             refused_root: Arc::new(RwLock::new(None)),
             reported_root_problem: Arc::new(std::sync::Mutex::new(None)),
@@ -886,6 +885,7 @@ impl FallowLspServer {
             disk_generation: Arc::new(AtomicU64::new(0)),
             last_completed_epoch: Arc::new(AtomicU64::new(u64::MAX)),
             documents: Arc::new(RwLock::new(FxHashMap::default())),
+            open_buffers: Arc::new(RwLock::new(FxHashMap::default())),
             startup_analysis_started: Arc::new(AtomicBool::new(false)),
             disabled_diagnostic_codes: Arc::new(RwLock::new(FxHashSet::default())),
             changed_since: Arc::new(RwLock::new(None)),
@@ -1161,7 +1161,7 @@ impl FallowLspServer {
             match path_utils::resolve_folder(&spelled) {
                 path_utils::FolderRoot::Absent => return Ok(None),
                 path_utils::FolderRoot::Valid(root) => {
-                    *self.root.write().await = Some(root.clone());
+                    self.set_workspace_root(Some(spelled), root.clone()).await;
                     *self.pending_root.write().await = None;
                     self.clear_root_problem();
                     return Ok(Some(root));
@@ -1171,6 +1171,7 @@ impl FallowLspServer {
                         message: format!("fallow does not analyze this workspace: {message}"),
                         show: true,
                     };
+                    *self.root_alias.write().await = None;
                     *self.root.write().await = None;
                     *self.pending_root.write().await = None;
                     *self.refused_root.write().await = Some(problem.clone());
@@ -1181,15 +1182,22 @@ impl FallowLspServer {
         let Some(root) = self.root.read().await.clone() else {
             return Ok(None);
         };
-        match path_utils::moved_root_reason(&root) {
+        let moved = match path_utils::moved_root_reason(&root) {
+            Some(message) => Some(message),
+            None => self.workspace_alias_moved_reason().await,
+        };
+        match moved {
             None => {
                 self.clear_root_problem();
                 Ok(Some(root))
             }
-            Some(message) => Err(RootProblem {
-                message,
-                show: false,
-            }),
+            Some(message) => {
+                self.invalidate_for_moved_root().await;
+                Err(RootProblem {
+                    message,
+                    show: false,
+                })
+            }
         }
     }
 
@@ -1485,6 +1493,7 @@ impl FallowLspServer {
     /// deleted file, and a file that the server cannot read, always count.
     async fn changed_content_events(&self, events: Vec<FileEvent>) -> Vec<FileEvent> {
         let compare = events.len() <= disk_fingerprints::MAX_COMPARED_EVENTS;
+        let alias = self.root_alias.read().await.clone();
         let mut compared = Vec::new();
         {
             let mut store = self
@@ -1493,7 +1502,8 @@ impl FallowLspServer {
                 .unwrap_or_else(|error| error.into_inner());
             if compare {
                 for (index, event) in events.iter().enumerate() {
-                    let Some(path) = event.uri.to_file_path() else {
+                    let key = document_key_with_alias(&event.uri, alias.as_ref());
+                    let Some(path) = document_path(&key) else {
                         continue;
                     };
                     // A created file always counts, and its content is the
@@ -1502,7 +1512,7 @@ impl FallowLspServer {
                         store.forget(&path);
                     }
                     if event.typ != FileChangeType::DELETED {
-                        compared.push((index, path.into_owned()));
+                        compared.push((index, path));
                     }
                 }
             } else {
@@ -1533,17 +1543,21 @@ impl FallowLspServer {
     async fn log_watched_events(&self, changed: &[FileEvent], unchanged: usize) {
         const NAMED_FILES: usize = 3;
         let root = self.root.read().await.clone();
+        let alias = self.root_alias.read().await.clone();
         let names: Vec<String> = changed
             .iter()
             .take(NAMED_FILES)
-            .map(|event| match event.uri.to_file_path() {
-                Some(path) => root
-                    .as_deref()
-                    .and_then(|root| path.strip_prefix(root).ok())
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string(),
-                None => event.uri.as_str().to_string(),
+            .map(|event| {
+                let key = document_key_with_alias(&event.uri, alias.as_ref());
+                match document_path(&key) {
+                    Some(path) => root
+                        .as_deref()
+                        .and_then(|root| path.strip_prefix(root).ok())
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string(),
+                    None => event.uri.as_str().to_string(),
+                }
             })
             .collect();
         let mut parts = Vec::new();
@@ -1574,26 +1588,6 @@ impl FallowLspServer {
             // The event handler does not wait for the client to read the log.
             let client = self.client.clone();
             tokio::spawn(async move { client.log_message(MessageType::LOG, message).await });
-        }
-    }
-
-    /// The client saved the document `key`, so its buffer equals the file
-    /// on disk.
-    async fn mark_document_saved(&self, key: &Uri) {
-        if let Some(state) = self.documents.write().await.get_mut(key) {
-            state.known_clean = true;
-        }
-    }
-
-    /// The files of these document keys changed on disk, so an open buffer
-    /// for one of them is no longer known to match.
-    async fn mark_documents_changed_on_disk(&self, keys: impl Iterator<Item = Uri>) {
-        let mut documents = self.documents.write().await;
-        self.disk_generation.fetch_add(1, Ordering::SeqCst);
-        for key in keys {
-            if let Some(state) = documents.get_mut(&key) {
-                state.known_clean = false;
-            }
         }
     }
 
@@ -1737,11 +1731,19 @@ impl FallowLspServer {
             plan_clears(&mut cache, &previous_uris, &mut new_uris, &context)
         };
         let cache_changed = changed_uris > 0 || !clears.is_empty();
+        let cleared_closed_keys: Vec<Uri> = clears
+            .iter()
+            .filter(|planned| !planned.is_live)
+            .map(|planned| planned.key.clone())
+            .collect();
         for planned in clears {
             self.push_planned(planned).await;
         }
 
         *self.previous_diagnostic_uris.write().await = new_uris;
+        for key in &cleared_closed_keys {
+            self.forget_unused_spelling(key).await;
+        }
 
         // A pull client re-pulls on the refresh. When no cache entry changed,
         // what it holds is still current, so the refresh is skipped.
@@ -1968,6 +1970,10 @@ mod document_staleness_tests;
 #[cfg(test)]
 #[path = "tests_require_config.rs"]
 mod require_config_tests;
+
+#[cfg(test)]
+#[path = "tests_symlink_workspace.rs"]
+mod symlink_workspace_tests;
 
 #[cfg(test)]
 mod lifecycle_tests;

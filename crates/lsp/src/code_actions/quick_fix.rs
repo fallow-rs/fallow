@@ -205,7 +205,7 @@ pub(super) fn catalog_actions(
         .chain(groups)
         .filter_map(|target| {
             let (path, line) = target.location();
-            if Uri::from_file_path(root.join(path))? != *input.uri {
+            if root.join(path) != input.file_path {
                 return None;
             }
             let plan = selected(input, root, FixSelection::Catalog(target));
@@ -896,6 +896,44 @@ mod tests {
         let delete_ca = unwrap_code_action(&delete_actions[0]);
         assert!(export_ca.title.contains("Remove unused export"));
         assert!(delete_ca.title.contains("Delete"));
+    }
+
+    #[test]
+    fn catalog_action_matches_physical_path_and_edits_logical_request_uri() {
+        let root = test_root();
+        let file = root.join("pnpm-workspace.yaml");
+        let logical_uri: Uri = if cfg!(windows) {
+            "file:///C%3A/symlink-root/pnpm-workspace.yaml"
+                .parse()
+                .unwrap()
+        } else {
+            "file:///symlink-root/pnpm-workspace.yaml".parse().unwrap()
+        };
+        let source = "packages:\n  - packages/*\ncatalog:\n  lodash: ^4.17.21\n";
+
+        let mut results = AnalysisResults::default();
+        results.unused_catalog_entries.push(
+            crate::editor::editor_results::UnusedCatalogEntryFinding::with_actions(
+                crate::editor::editor_results::UnusedCatalogEntry {
+                    catalog_name: "default".to_string(),
+                    entry_name: "lodash".to_string(),
+                    hardcoded_consumers: Vec::new(),
+                    path: PathBuf::from("pnpm-workspace.yaml"),
+                    line: 4,
+                },
+            ),
+        );
+
+        let cursor = make_range(3, 3);
+        let input = RemoveExportActionInput::new(&results, &file, &logical_uri, &cursor, source);
+        let actions = catalog_actions(input, &root);
+        assert_eq!(actions.len(), 1);
+        let ca = unwrap_code_action(&actions[0]);
+        let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
+        assert_eq!(
+            changes.keys().cloned().collect::<Vec<_>>(),
+            vec![logical_uri]
+        );
     }
 
     use crate::editor::editor_results::{UnusedCatalogEntry, UnusedCatalogEntryFinding};

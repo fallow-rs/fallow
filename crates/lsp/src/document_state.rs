@@ -15,18 +15,90 @@ use fallow_types::source_fingerprint::SourceFingerprint;
 use ls_types::Uri;
 use rustc_hash::FxHashMap;
 
+/// Mapping between the client's logical workspace root spelling and the
+/// canonical physical root that the analysis engine walks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRootAlias {
+    logical: PathBuf,
+    physical: PathBuf,
+}
+
+impl WorkspaceRootAlias {
+    /// Build an alias when the client's workspace spelling differs from the
+    /// resolved physical root.
+    #[must_use]
+    pub fn new(logical: PathBuf, physical: PathBuf) -> Option<Self> {
+        let logical = normalize_path_spelling(logical);
+        if logical == physical {
+            return None;
+        }
+        Some(Self { logical, physical })
+    }
+
+    /// The client's logical workspace root path.
+    #[must_use]
+    pub fn logical(&self) -> &Path {
+        &self.logical
+    }
+
+    /// The pinned canonical physical workspace root path.
+    #[must_use]
+    pub fn physical(&self) -> &Path {
+        &self.physical
+    }
+
+    /// Rewrite a path under the logical workspace root to the corresponding
+    /// path under the physical workspace root.
+    ///
+    /// Rejects relative segments that could traverse outside the workspace
+    /// root, such as `..`.
+    #[must_use]
+    pub fn to_physical(&self, path: &Path) -> Option<PathBuf> {
+        let relative = path.strip_prefix(&self.logical).ok()?;
+        let mut mapped = self.physical.clone();
+        for component in relative.components() {
+            match component {
+                std::path::Component::Normal(part) => mapped.push(part),
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_) => return None,
+            }
+        }
+        Some(mapped)
+    }
+}
+
+fn normalize_path_spelling(path: PathBuf) -> PathBuf {
+    Uri::from_file_path(&path)
+        .and_then(|uri| file_path(&uri))
+        .unwrap_or(path)
+}
+
 /// The key of a document in every map of the server.
 ///
 /// A client can spell the URI of a file in more than one valid way: with or
-/// without percent-encoding for characters such as `(`, `+` and `@`, and on
-/// Windows with either case of the drive letter. `Uri` compares as a string,
-/// so the server keys its maps by the one spelling that
-/// [`Uri::from_file_path`] gives for the path of the file. The diagnostics of
-/// a run use the same function. A URI without a file path is its own key.
-pub fn document_key(uri: &Uri) -> Uri {
-    file_path(uri)
-        .and_then(Uri::from_file_path)
-        .unwrap_or_else(|| uri.clone())
+/// without percent-encoding for characters such as `(`, `+` and `@`, on
+/// Windows with either case of the drive letter, or through a symlinked
+/// workspace root. `Uri` compares as a string, so the server keys its maps by
+/// the one spelling that [`Uri::from_file_path`] gives for the physical path
+/// of the file. The diagnostics of a run use the same function. A URI without
+/// a file path is its own key.
+pub fn document_key_with_alias(uri: &Uri, alias: Option<&WorkspaceRootAlias>) -> Uri {
+    let Some(path) = file_path(uri) else {
+        return uri.clone();
+    };
+    let path = normalize_path_spelling(path);
+    let mapped = alias
+        .and_then(|alias| alias.to_physical(&path))
+        .unwrap_or(path);
+    Uri::from_file_path(mapped).unwrap_or_else(|| uri.clone())
+}
+
+/// The key of a document when no workspace root alias applies.
+#[cfg(test)]
+fn document_key(uri: &Uri) -> Uri {
+    document_key_with_alias(uri, None)
 }
 
 /// The path of a `file` URI. Another scheme, such as `untitled` or `git`,
@@ -78,7 +150,7 @@ impl DocumentState {
     }
 }
 
-/// The open documents, by [`document_key`].
+/// The open documents, by [`document_key_with_alias`].
 pub type Documents = FxHashMap<Uri, DocumentState>;
 
 /// The disk content of each document that was open when a run started, by
@@ -496,5 +568,44 @@ mod tests {
         let none = Documents::default();
         assert!(uri_is_stale(&key, &RunEvidence::for_text(&key, "x"), &none));
         assert!(!uri_is_stale(&key, &RunEvidence::default(), &none));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn workspace_root_alias_maps_logical_uris_and_blocks_traversal() {
+        let alias = WorkspaceRootAlias::new(
+            PathBuf::from("/tmp/link-ws"),
+            PathBuf::from("/private/tmp/real-ws"),
+        )
+        .expect("distinct roots produce an alias");
+
+        assert_eq!(
+            WorkspaceRootAlias::new(
+                PathBuf::from("/private/tmp/real-ws"),
+                PathBuf::from("/private/tmp/real-ws"),
+            ),
+            None
+        );
+
+        let logical: Uri = "file:///tmp/link-ws/src/(group)/+page.ts".parse().unwrap();
+        let physical: Uri = "file:///private/tmp/real-ws/src/%28group%29/%2Bpage.ts"
+            .parse()
+            .unwrap();
+        assert_eq!(document_key_with_alias(&logical, Some(&alias)), physical);
+        assert_eq!(document_key_with_alias(&physical, Some(&alias)), physical);
+
+        // Paths outside the logical root stay untouched.
+        let outside: Uri = "file:///tmp/other/src/a.ts".parse().unwrap();
+        assert_eq!(document_key_with_alias(&outside, Some(&alias)), outside);
+
+        // Path traversal past the logical root must not rewrite under the physical root.
+        assert_eq!(
+            alias.to_physical(Path::new("/tmp/link-ws/../secret.ts")),
+            None
+        );
+        assert_eq!(
+            alias.to_physical(Path::new("/tmp/link-ws/src/../../secret.ts")),
+            None
+        );
     }
 }
