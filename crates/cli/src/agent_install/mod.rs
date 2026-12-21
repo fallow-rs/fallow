@@ -547,6 +547,14 @@ pub fn run_agent_install(
     };
     let skip = |step: Step| opts.without.contains(&step);
 
+    if !skip(Step::Hooks) {
+        let blockers = hooks::preflight(&ctx, &harnesses);
+        if !blockers.is_empty() {
+            let report = preflight_blocker_report(&ctx, harnesses, detected, evidence, blockers);
+            return render(&report, output, json_style);
+        }
+    }
+
     let mut steps: Vec<StepReport> = Vec::new();
     if !skip(Step::Guide) {
         steps.extend(guide::install(&ctx, &harnesses));
@@ -674,6 +682,12 @@ pub fn run_agent_uninstall(
     let keep_shared_mcp_for_copilot = !ctx.flags.contains(CtxFlags::USER)
         && !harnesses.contains(&Harness::Copilot)
         && hosts::has_copilot_project_marker(&root);
+
+    let blockers = hooks::preflight(&ctx, &harnesses);
+    if !blockers.is_empty() {
+        let report = preflight_blocker_report(&ctx, harnesses, detected, evidence, blockers);
+        return render(&report, output, json_style);
+    }
 
     let mut steps: Vec<StepReport> = Vec::new();
     steps.extend(hooks::uninstall(&ctx, &harnesses));
@@ -918,6 +932,31 @@ fn has_config_file(root: &Path) -> bool {
     ]
     .iter()
     .any(|name| root.join(name).is_file())
+}
+
+fn preflight_blocker_report(
+    ctx: &Ctx,
+    harnesses: Vec<Harness>,
+    detected: bool,
+    evidence: Vec<hosts::Detection>,
+    steps: Vec<StepReport>,
+) -> Report {
+    Report {
+        kind: match ctx.mode {
+            Mode::Install => "agent-install",
+            Mode::Uninstall => "agent-uninstall",
+        },
+        schema_version: SCHEMA_VERSION,
+        fallow_version: env!("CARGO_PKG_VERSION"),
+        root: slashes(&ctx.root),
+        mode: ctx.mode,
+        dry_run: ctx.flags.contains(CtxFlags::DRY_RUN),
+        harnesses,
+        detected,
+        evidence,
+        steps,
+        next_actions: Vec::new(),
+    }
 }
 
 fn render(

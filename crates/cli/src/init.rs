@@ -774,14 +774,27 @@ fn build_pre_commit_hook_content(prune_baselines: bool) -> String {
 }
 
 /// Returns whether `bytes` exactly match an unmodified Fallow-managed Git hook template.
-fn is_unmodified_managed_git_hook(bytes: &[u8]) -> bool {
+pub fn is_unmodified_managed_git_hook(bytes: &[u8]) -> bool {
     [false, true].into_iter().any(|prune| {
         let current = build_pre_commit_hook_content(prune);
-        bytes == current.as_bytes()
-            || bytes
-                == current
-                    .replacen(GIT_HOOK_MARKER, V3_GIT_HOOK_MARKER, 1)
-                    .as_bytes()
+        if bytes == current.as_bytes() {
+            return true;
+        }
+        let v3 = current.replacen(GIT_HOOK_MARKER, V3_GIT_HOOK_MARKER, 1);
+        if bytes == v3.as_bytes() {
+            return true;
+        }
+        if prune {
+            let v3_prune = v3.replacen(
+                "elif run_fallow config baselines prune --quiet; then",
+                "elif run_fallow baselines prune --quiet; then",
+                1,
+            );
+            if bytes == v3_prune.as_bytes() {
+                return true;
+            }
+        }
+        false
     })
 }
 
