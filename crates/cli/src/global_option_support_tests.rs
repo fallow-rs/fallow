@@ -713,7 +713,10 @@ fn decision_report_preserves_the_standalone_options() {
     }
     for row in GLOBAL_OPTION_SUPPORT {
         let expected = modes::analysis_option(row.option)
-            || matches!(row.option, "--report-only" | "--type-aware-project")
+            || matches!(
+                row.option,
+                "--report-only" | "--type-aware-project" | "--diff-stdin"
+            )
             || !matches!(row.default, Support::Rejected { .. });
         assert_eq!(
             paths::decision_option(row.option),
@@ -1097,4 +1100,145 @@ fn project_impact_mutations_reject_unsupported_explicit_formats() {
         rejection(&["project", "impact", "statusline", "--format", "json"]),
         None
     );
+}
+
+#[test]
+fn watch_and_config_cache_reject_unsupported_formats() {
+    assert_eq!(
+        rejection(&["watch", "--format", "badge"]).as_deref(),
+        Some(
+            "`fallow watch` does not support `--format badge`. Use `--format badge` with `fallow health`."
+        )
+    );
+    assert_eq!(rejection(&["watch", "--format", "sarif"]), None);
+    assert_eq!(rejection(&["watch", "--format", "human"]), None);
+
+    for sub in [
+        &["config", "cache", "status"][..],
+        &["config", "cache", "prune"],
+        &["config", "cache", "clear"],
+    ] {
+        for bad in ["sarif", "badge", "markdown", "compact"] {
+            let mut argv = sub.to_vec();
+            argv.extend(["--format", bad]);
+            assert!(rejection(&argv).is_some(), "{argv:?} must be rejected");
+        }
+        for ok in ["human", "json"] {
+            let mut argv = sub.to_vec();
+            argv.extend(["--format", ok]);
+            assert_eq!(rejection(&argv), None, "{argv:?}");
+        }
+    }
+}
+
+#[test]
+fn extension_commands_reject_explicit_unsupported_formats_before_json_coercion() {
+    let root = Cli::command();
+    let check_ext = |command: &str, args: &[&str], resolved: OutputFormat| {
+        let argv = std::iter::once("fallow").chain(args.iter().copied());
+        let matches = root
+            .clone()
+            .try_get_matches_from(argv)
+            .expect("the command line parses");
+        rejected_option(&root, &matches, resolved, Some(command))
+    };
+
+    for (command, format, resolved) in [
+        ("license", "sarif", OutputFormat::Sarif),
+        ("telemetry", "badge", OutputFormat::Badge),
+        ("feedback", "codeclimate", OutputFormat::CodeClimate),
+        ("cloud", "markdown", OutputFormat::Markdown),
+        ("ci", "sarif", OutputFormat::Json),
+        ("ci", "human", OutputFormat::Json),
+        ("coverage", "sarif", OutputFormat::Sarif),
+        ("coverage setup", "badge", OutputFormat::Json),
+        (
+            "coverage upload-inventory",
+            "github-annotations",
+            OutputFormat::GithubAnnotations,
+        ),
+        ("coverage review-packet", "sarif", OutputFormat::Json),
+        ("coverage review-packet", "human", OutputFormat::Json),
+        ("coverage deployment-changes", "compact", OutputFormat::Json),
+    ] {
+        assert!(
+            check_ext(command, &["--format", format], resolved).is_some(),
+            "{command} --format {format} must be rejected"
+        );
+    }
+
+    for (command, args, resolved) in [
+        ("license", &["--format", "human"][..], OutputFormat::Human),
+        ("license", &["--format", "json"], OutputFormat::Json),
+        ("telemetry", &["--format", "json"], OutputFormat::Json),
+        ("feedback", &["--format", "json"], OutputFormat::Json),
+        ("cloud", &["--format", "human"], OutputFormat::Human),
+        ("ci", &[], OutputFormat::Json),
+        ("ci", &["--format", "json"], OutputFormat::Json),
+        (
+            "coverage setup",
+            &["--format", "human"],
+            OutputFormat::Human,
+        ),
+        (
+            "coverage upload-inventory",
+            &["--format", "json"],
+            OutputFormat::Json,
+        ),
+        ("coverage review-packet", &[], OutputFormat::Json),
+        (
+            "coverage review-packet",
+            &["--format", "json"],
+            OutputFormat::Json,
+        ),
+        ("coverage deployment-changes", &[], OutputFormat::Json),
+        (
+            "coverage deployment-changes",
+            &["--format", "json"],
+            OutputFormat::Json,
+        ),
+    ] {
+        assert_eq!(
+            check_ext(command, args, resolved),
+            None,
+            "{command} {args:?}"
+        );
+    }
+}
+
+#[test]
+fn viz_restricts_format_pretty_and_diff_stdin() {
+    assert_eq!(rejection(&["viz", "--format", "human"]), None);
+    assert_eq!(rejection(&["viz", "--format", "json"]), None);
+    let msg = rejection(&["viz", "--format", "sarif"]).expect("viz rejects sarif");
+    assert!(msg.contains("--viz-format"), "{msg}");
+    assert!(rejection(&["viz", "--pretty"]).is_some());
+    assert!(rejection(&["viz", "--diff-file", "d.patch"]).is_some());
+    assert!(rejection(&["viz", "--diff-stdin"]).is_some());
+    assert!(rejection(&["schema", "--diff-stdin"]).is_some());
+    assert!(rejection(&["init", "--diff-stdin"]).is_some());
+    assert_eq!(
+        rejection(&["report", "--from", "r.json", "--diff-stdin"]),
+        None
+    );
+    assert_eq!(rejection(&["watch", "--diff-stdin"]), None);
+}
+
+#[test]
+fn report_rejects_analysis_only_flags_and_preserves_supported_flags() {
+    for args in [
+        &["report", "--from", "r.json", "--group-by", "owner"][..],
+        &["report", "--from", "r.json", "--show-cascade"],
+        &["report", "--from", "r.json", "--fail-on-findings"],
+    ] {
+        assert!(rejection(args).is_some(), "{args:?} must be rejected");
+    }
+    for args in [
+        &["report", "--from", "r.json", "--ci"][..],
+        &["report", "--from", "r.json", "--workspace", "web"],
+        &["report", "--from", "r.json", "--threads", "2"],
+        &["report", "--from", "r.json", "--config", "f.json"],
+    ] {
+        assert_eq!(rejection(args), None, "{args:?}");
+    }
 }

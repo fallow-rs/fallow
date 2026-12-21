@@ -76,13 +76,13 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<similar_code_cli::SimilarCodeSubcommand>,
         /// Minimum cosine similarity score for a candidate pair.
-        #[arg(long, value_name = "0..1")]
+        #[arg(long, value_name = "0..1", allow_negative_numbers = true)]
         threshold: Option<f64>,
         /// Minimum source lines per extracted function.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", allow_negative_numbers = true)]
         min_lines: Option<usize>,
         /// Maximum number of candidate pairs to display.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", allow_negative_numbers = true)]
         top: Option<usize>,
         /// Only report pairs involving these project-relative files (repeatable).
         #[arg(long, value_name = "PATH")]

@@ -217,6 +217,112 @@
             "status": "supported_with_formats",
             "formats": [
               "human",
+              "json",
+              "sarif",
+              "compact",
+              "markdown",
+              "codeclimate",
+              "pr-comment-github",
+              "pr-comment-gitlab",
+              "review-github",
+              "review-gitlab",
+              "github-annotations",
+              "github-summary"
+            ],
+            "message": "`fallow watch` does not support `--format badge`. Use `--format badge` with `fallow health`.",
+            "command": "watch"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config cache"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "license"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "telemetry"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "feedback"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "cloud"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "ci"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "coverage"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "coverage review-packet"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "coverage deployment-changes"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow viz` supports only <formats> for `--format`. Use `--viz-format` to select `html`, `dot`, or `mermaid`.",
+            "command": "viz"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
               "json"
             ],
             "message": "`fallow <command>` supports only <formats>.",
@@ -292,7 +398,13 @@
         "default": {
           "status": "supported"
         },
-        "commands": []
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "`fallow viz` does not emit a JSON payload, so `--pretty` has no effect. Remove `--pretty`.",
+            "command": "viz"
+          }
+        ]
       }
     },
     {
@@ -792,23 +904,122 @@
       ],
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
           },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "supported",
+            "command": "report"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation verify-tests"
           }
         ],
         "mode_restrictions": {
@@ -1768,6 +1979,11 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -2320,6 +2536,11 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -3607,6 +3828,11 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
