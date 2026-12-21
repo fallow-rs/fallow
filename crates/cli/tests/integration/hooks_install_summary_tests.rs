@@ -481,3 +481,324 @@ fn agent_hooks_json_uninstall_preview_and_apply() {
     );
     assert!(!root.join(".claude/hooks/fallow-gate.sh").exists());
 }
+
+#[test]
+fn git_hooks_uninstall_preserves_edited_managed_hook_and_removes_unmodified() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).expect("create hooks dir");
+    let hook_path = root.join(".git/hooks/pre-commit");
+
+    // Unmodified `--prune-baselines` hook removes cleanly on dry-run and apply.
+    let install_prune = run_git_hooks(
+        root,
+        &[
+            "setup",
+            "hooks",
+            "install",
+            "--target",
+            "git",
+            "--prune-baselines",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(install_prune.code, 0, "stderr: {}", install_prune.stderr);
+    let preview_ok = run_git_hooks(
+        root,
+        &[
+            "setup",
+            "hooks",
+            "uninstall",
+            "--target",
+            "git",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(preview_ok.code, 0, "stderr: {}", preview_ok.stderr);
+    assert_eq!(crate::common::parse_json(&preview_ok)["outcome"], "removed");
+    assert!(hook_path.is_file());
+    let apply_ok = run_git_hooks(
+        root,
+        &[
+            "setup",
+            "hooks",
+            "uninstall",
+            "--target",
+            "git",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(apply_ok.code, 0, "stderr: {}", apply_ok.stderr);
+    assert!(!hook_path.exists());
+
+    // User-edited Fallow hook must be refused by both dry-run and apply without `--force`.
+    let install = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(install.code, 0, "stderr: {}", install.stderr);
+    let mut edited = std::fs::read_to_string(&hook_path).expect("read hook");
+    edited.push_str("\necho custom-check\n");
+    std::fs::write(&hook_path, &edited).expect("write edited hook");
+
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let mut args = vec!["setup", "hooks", "uninstall", "--target", "git"];
+        args.extend_from_slice(extra);
+        args.extend_from_slice(&["--format", "json", "--quiet"]);
+        let refused = run_git_hooks(root, &args);
+        assert_eq!(refused.code, 2, "stderr: {}", refused.stderr);
+        let json = crate::common::parse_json(&refused);
+        assert_eq!(json["error"], true);
+        assert!(
+            json["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("modified")),
+            "expected modified-hook reason: {json}"
+        );
+        assert_eq!(std::fs::read_to_string(&hook_path).unwrap(), edited);
+    }
+
+    // `--force` explicitly removes the edited hook.
+    let forced = run_git_hooks(
+        root,
+        &[
+            "setup",
+            "hooks",
+            "uninstall",
+            "--target",
+            "git",
+            "--force",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(forced.code, 0, "stderr: {}", forced.stderr);
+    assert!(!hook_path.exists());
+}
+
+#[test]
+fn git_hooks_install_force_replaces_non_utf8_hook() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).expect("create hooks dir");
+    let hook_path = root.join(".git/hooks/pre-commit");
+    let binary_bytes: &[u8] = &[0xff, 0xfe, 0x00, 0x80];
+    std::fs::write(&hook_path, binary_bytes).expect("write non-utf8 hook");
+
+    let refused_install = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(refused_install.code, 2);
+    assert_eq!(std::fs::read(&hook_path).unwrap(), binary_bytes);
+
+    let refused_uninstall = run_git_hooks(
+        root,
+        &[
+            "setup",
+            "hooks",
+            "uninstall",
+            "--target",
+            "git",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(refused_uninstall.code, 2);
+    assert_eq!(std::fs::read(&hook_path).unwrap(), binary_bytes);
+
+    let forced_install = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--force", "--format", "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(forced_install.code, 0, "stderr: {}", forced_install.stderr);
+    assert_eq!(
+        crate::common::parse_json(&forced_install)["outcome"],
+        "updated"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn git_hooks_repeat_install_repairs_non_executable_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).expect("create hooks dir");
+    let hook_path = root.join(".git/hooks/pre-commit");
+
+    let initial = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(initial.code, 0, "stderr: {}", initial.stderr);
+
+    let mut perms = std::fs::metadata(&hook_path).unwrap().permissions();
+    perms.set_mode(0o644);
+    std::fs::set_permissions(&hook_path, perms).unwrap();
+
+    let preview_repair = run_git_hooks(
+        root,
+        &[
+            "setup",
+            "hooks",
+            "install",
+            "--target",
+            "git",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(preview_repair.code, 0, "stderr: {}", preview_repair.stderr);
+    assert_eq!(
+        crate::common::parse_json(&preview_repair)["outcome"],
+        "updated"
+    );
+    assert_eq!(
+        std::fs::metadata(&hook_path).unwrap().permissions().mode() & 0o111,
+        0
+    );
+
+    let apply_repair = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(apply_repair.code, 0, "stderr: {}", apply_repair.stderr);
+    assert_eq!(
+        crate::common::parse_json(&apply_repair)["outcome"],
+        "updated"
+    );
+    assert_ne!(
+        std::fs::metadata(&hook_path).unwrap().permissions().mode() & 0o111,
+        0
+    );
+
+    let mut perms = std::fs::metadata(&hook_path).unwrap().permissions();
+    perms.set_mode(0o644);
+    std::fs::set_permissions(&hook_path, perms).unwrap();
+    let force_repair = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--force", "--format", "json",
+            "--quiet",
+        ],
+    );
+    assert_eq!(force_repair.code, 0, "stderr: {}", force_repair.stderr);
+    assert_eq!(
+        crate::common::parse_json(&force_repair)["outcome"],
+        "updated"
+    );
+    assert_ne!(
+        std::fs::metadata(&hook_path).unwrap().permissions().mode() & 0o111,
+        0
+    );
+
+    let repeat = run_git_hooks(
+        root,
+        &[
+            "setup", "hooks", "install", "--target", "git", "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(repeat.code, 0, "stderr: {}", repeat.stderr);
+    assert_eq!(crate::common::parse_json(&repeat)["outcome"], "unchanged");
+}
+
+#[test]
+fn saved_check_github_summary_strips_shallow_roots_and_unc() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","main":"src/index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::create_dir_all(root.join("src")).expect("create src");
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { usedA } from './used';\nexport const ok = usedA;\n",
+    )
+    .expect("write index.ts");
+    std::fs::write(
+        root.join("src/used.ts"),
+        "export const usedA = 1;\nexport const unusedA = 2;\n",
+    )
+    .expect("write used.ts");
+    for name in ["dead1.ts", "dead2.ts", "dead3.ts"] {
+        std::fs::write(root.join("src").join(name), "export const x = 1;\n").expect("write dead");
+    }
+
+    let live = crate::common::run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert!(live.code == 0 || live.code == 1, "stderr: {}", live.stderr);
+    let mut envelope = crate::common::parse_json(&live);
+    let replacements = ["C:/private/a.ts", r"\\server\share\a.ts", "/private/a.ts"];
+    let mut file_idx = 0;
+    for finding in envelope["findings"]
+        .as_array_mut()
+        .expect("canonical findings array")
+    {
+        if finding["rule"] == "unused-file" && file_idx < replacements.len() {
+            finding["location"]["path"] = serde_json::json!(replacements[file_idx]);
+            finding["details"]["path"] = serde_json::json!(replacements[file_idx]);
+            file_idx += 1;
+        } else if finding["rule"] == "unused-export" {
+            finding["location"]["path"] = serde_json::json!(r"packages\a\src\pages\index.astro");
+            finding["details"]["path"] = serde_json::json!(r"packages\a\src\pages\index.astro");
+        }
+    }
+    assert_eq!(file_idx, 3, "expected 3 unused-file findings: {envelope}");
+    let saved = root.join("check.json");
+    std::fs::write(&saved, envelope.to_string()).expect("write saved check json");
+    let out = crate::common::run_fallow_raw(&[
+        "report",
+        "--from",
+        saved.to_str().unwrap(),
+        "--format",
+        "github-summary",
+    ]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert!(out.stdout.contains("`private/a.ts`"), "{}", out.stdout);
+    assert!(out.stdout.contains("`a.ts`"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("`packages/a/src/pages/index.astro`"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains("C:")
+            && !out.stdout.contains("server/share")
+            && !out.stdout.contains("`/private/a.ts`")
+            && !out.stdout.contains('\\'),
+        "saved check github summary must strip roots/UNC and normalize separators:\n{}",
+        out.stdout
+    );
+}

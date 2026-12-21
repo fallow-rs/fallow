@@ -329,7 +329,7 @@ fn combined_check_breakdown(env: &Value, counts: &CombinedCounts) -> String {
 }
 
 fn file_link(links: &LinkContext, path: &str, start: &str, end: &str) -> String {
-    let safe_path = rel_path_absolute_only(path);
+    let safe_path = display_summary_path(path);
     let display = markdown_table_code_span(&format!("{safe_path}:{start}-{end}"));
     if links.repo.is_empty() || links.sha.is_empty() {
         display
@@ -492,7 +492,7 @@ fn combined_complexity_breakdown(env: &Value, counts: &CombinedCounts) -> String
                     "| {} | {} | {} | {} | {}{crap_column} | {} |",
                     markdown_table_code_span(&format!(
                         "{}:{}",
-                        rel_path_absolute_only(s(it, "path")),
+                        display_summary_path(s(it, "path")),
                         num(it, "line")
                     )),
                     code_cell(it, "name"),
@@ -582,7 +582,7 @@ fn combined_runtime_breakdown(env: &Value, counts: &CombinedCounts) -> String {
                         "| {} | {} | {} | {invocations} | {} |",
                         markdown_table_code_span(&format!(
                             "{}:{}",
-                            rel_path_absolute_only(s(it, "path")),
+                            display_summary_path(s(it, "path")),
                             num(it, "line")
                         )),
                         code_cell(it, "function"),
@@ -607,7 +607,7 @@ fn combined_runtime_breakdown(env: &Value, counts: &CombinedCounts) -> String {
                         "| {} | {} | {} | {} |",
                         markdown_table_code_span(&format!(
                             "{}:{}",
-                            rel_path_absolute_only(s(it, "path")),
+                            display_summary_path(s(it, "path")),
                             num(it, "line")
                         )),
                         code_cell(it, "function"),

@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use fallow_types::finding_meta::counted_result_finding_metas;
 
 use super::{
-    DEAD_CODE_CATEGORIES, LinkContext, render_audit_summary, render_combined_summary,
-    render_health_summary,
+    DEAD_CODE_CATEGORIES, LinkContext, display_summary_path, render_audit_summary,
+    render_check_summary, render_combined_summary, render_health_summary,
 };
 
 /// One listed complexity finding.
@@ -981,5 +981,98 @@ fn combined_summary_preserves_distinct_monorepo_prefixes_and_guards_absolute_pat
     assert!(
         out.contains("`src/pages/index.astro:6`"),
         "Windows absolute path should still trim to trailing segments: {out}"
+    );
+}
+
+#[test]
+fn summary_path_guard_strips_roots_unc_and_normalizes_separators() {
+    assert_eq!(display_summary_path("C:/private/a.ts"), "private/a.ts");
+    assert_eq!(display_summary_path(r"C:\private\a.ts"), "private/a.ts");
+    assert_eq!(display_summary_path("/private/a.ts"), "private/a.ts");
+    assert_eq!(display_summary_path(r"\\server\share\a.ts"), "a.ts");
+    assert_eq!(display_summary_path("//server/share/sub/a.ts"), "sub/a.ts");
+    assert_eq!(display_summary_path(r"\\?\UNC\server\share\a.ts"), "a.ts");
+    assert_eq!(display_summary_path(r"\\?\C:\private\a.ts"), "private/a.ts");
+    assert_eq!(
+        display_summary_path(r"packages\a\src\pages\index.astro"),
+        "packages/a/src/pages/index.astro"
+    );
+
+    let check_env = serde_json::json!({
+        "total_findings": 3,
+        "unused_files": [
+            { "path": "C:/private/a.ts" },
+            { "path": r"\\server\share\a.ts" },
+            { "path": r"packages\a\src\dead.ts" }
+        ],
+        "unused_exports": [
+            { "path": "/private/a.ts", "line": 4, "export_name": "unusedFn", "is_re_export": false }
+        ]
+    });
+    let check_out = render_check_summary(&check_env);
+    assert!(check_out.contains("`private/a.ts`"), "{check_out}");
+    assert!(check_out.contains("`a.ts`"), "{check_out}");
+    assert!(
+        check_out.contains("`packages/a/src/dead.ts`"),
+        "{check_out}"
+    );
+    assert!(
+        !check_out.contains("C:")
+            && !check_out.contains("server/share")
+            && !check_out.contains("`/private/a.ts`")
+            && !check_out.contains('\\'),
+        "single check rows must strip roots/UNC and normalize separators:\n{check_out}"
+    );
+
+    let combined_env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": {
+            "stats": {
+                "total_files": 3, "files_with_clones": 3, "clone_groups": 1,
+                "clone_instances": 3, "duplicated_lines": 10, "total_lines": 50,
+                "duplication_percentage": 20.0
+            },
+            "clone_groups": [{
+                "line_count": 5, "token_count": 40,
+                "instances": [
+                    { "file": "C:/private/a.ts", "start_line": 1, "end_line": 5 },
+                    { "file": r"\\server\share\a.ts", "start_line": 1, "end_line": 5 },
+                    { "file": r"packages\a\src\b.ts", "start_line": 1, "end_line": 5 }
+                ]
+            }]
+        },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 0 },
+            "findings": []
+        }
+    });
+    let links = LinkContext {
+        prefix: String::new(),
+        repo: "acme/site".to_owned(),
+        sha: "deadbeef".to_owned(),
+    };
+    let combined_out = render_combined_summary(&combined_env, &links);
+    assert!(
+        combined_out.contains(
+            "[`private/a.ts:1-5`](https://github.com/acme/site/blob/deadbeef/private/a.ts#L1-L5)"
+        ),
+        "{combined_out}"
+    );
+    assert!(
+        combined_out
+            .contains("[`a.ts:1-5`](https://github.com/acme/site/blob/deadbeef/a.ts#L1-L5)"),
+        "{combined_out}"
+    );
+    assert!(
+        combined_out.contains(
+            "[`packages/a/src/b.ts:1-5`](https://github.com/acme/site/blob/deadbeef/packages/a/src/b.ts#L1-L5)"
+        ),
+        "{combined_out}"
+    );
+    assert!(
+        !combined_out.contains("C:")
+            && !combined_out.contains("server/share")
+            && !combined_out.contains('\\'),
+        "combined links must never leak roots, UNC authorities, or backslashes:\n{combined_out}"
     );
 }

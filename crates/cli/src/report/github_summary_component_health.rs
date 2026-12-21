@@ -1,9 +1,8 @@
 use std::fmt::Write as _;
 
-use fallow_output::markdown_table_code_span;
 use serde_json::Value;
 
-use super::{AuditRow, arr, audit_row, code_cell, s, u};
+use super::{AuditRow, arr, audit_row, code_cell, path_cell, s, u};
 
 #[must_use]
 pub(super) fn prop_drilling_section(env: &Value) -> String {
@@ -13,7 +12,7 @@ pub(super) fn prop_drilling_section(env: &Value) -> String {
             let source = arr(item, "hops").next()?;
             Some(format!(
                 "| {} | {} | {} |",
-                markdown_table_code_span(s(source, "file")),
+                path_cell(source, "file"),
                 code_cell(item, "prop"),
                 u(item, "depth")
             ))
@@ -39,7 +38,7 @@ pub(super) fn component_shape_sections(env: &Value) -> String {
             .map(|item| {
                 format!(
                     "| {} | {} |",
-                    markdown_table_code_span(s(item, "file")),
+                    path_cell(item, "file"),
                     code_cell(item, "component")
                 )
             })
@@ -64,7 +63,7 @@ pub(super) fn push_audit_component_health_rows(dead_code: &Value, rows: &mut Vec
         };
         rows.push(audit_row(
             "Prop drilling",
-            markdown_table_code_span(s(source, "file")),
+            path_cell(source, "file"),
             code_cell(item, "prop"),
             item,
         ));
@@ -78,7 +77,7 @@ pub(super) fn push_audit_component_health_rows(dead_code: &Value, rows: &mut Vec
         {
             rows.push(audit_row(
                 title,
-                markdown_table_code_span(s(item, "file")),
+                path_cell(item, "file"),
                 code_cell(item, "component"),
                 item,
             ));

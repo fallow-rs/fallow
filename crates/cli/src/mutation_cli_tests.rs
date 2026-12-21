@@ -1365,6 +1365,109 @@ fn the_header_distinguishes_executed_cached_and_neutral_runs() {
 }
 
 #[test]
+fn the_header_handles_mixed_recheck_and_authored_provenance() {
+    use fallow_output::{
+        AuthoredMutantResult, AuthoredMutantStatus, MutationAuthoredOutput, MutationCacheOutput,
+        MutationRecheck,
+    };
+
+    let cache_dry_hit = |hits: usize| MutationCacheOutput {
+        hits,
+        stored: 0,
+        dry_run_hits: 1,
+        dry_run_misses: 0,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 0,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    };
+    let make_recheck = |killed: usize, carried: usize| MutationRecheck {
+        report_sha256: "a".repeat(64),
+        killed,
+        survived: 0,
+        no_coverage: 0,
+        tests_fail_on_original: 0,
+        unsettled: 0,
+        mutants: Vec::new(),
+        carried,
+        stale_files: Vec::new(),
+    };
+
+    // Mixed recheck: 1 fresh kill + 1 carried no_coverage + dry-run cache hit must say tests ran.
+    let mut carried_nc = mutant("m2", "src/a.ts", 2, MutantStatus::NoCoverage);
+    carried_nc.carried = true;
+    let mut mixed = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            carried_nc,
+        ],
+        Vec::new(),
+    );
+    mixed.recheck = Some(make_recheck(1, 1));
+    mixed.cache = Some(cache_dry_hit(0));
+    let mixed_out = run_text(&mixed, &OPTIONS);
+    assert!(
+        mixed_out.starts_with("Mutation testing (ran the project tests)\n"),
+        "fresh kill + carried no_coverage must report tests ran:\n{mixed_out}"
+    );
+
+    // Recheck with only carried kill + dry-run cache hit is not purely cached -> neutral header.
+    let mut carried_kill = mutant("m1", "src/a.ts", 1, MutantStatus::Killed);
+    carried_kill.carried = true;
+    let mut carried_only = report(vec![carried_kill], Vec::new());
+    carried_only.recheck = Some(make_recheck(0, 1));
+    carried_only.cache = Some(cache_dry_hit(0));
+    let carried_out = run_text(&carried_only, &OPTIONS);
+    assert!(
+        carried_out.starts_with("Mutation testing\n"),
+        "carried-only recheck must stay neutral:\n{carried_out}"
+    );
+
+    let authored_kill = || AuthoredMutantResult {
+        id: "a1".to_owned(),
+        author: "reviewer".to_owned(),
+        intent: "check guard".to_owned(),
+        file: "src/a.ts".to_owned(),
+        patch_sha256: "a".repeat(64),
+        source_sha256: Some("b".repeat(64)),
+        status: AuthoredMutantStatus::Killed,
+        reason: None,
+        result: None,
+    };
+
+    // Cached authored kill (0 fresh executions, cache.hits covers authored kill).
+    let mut cached_authored = report(Vec::new(), Vec::new());
+    cached_authored.authored = Some(MutationAuthoredOutput::new(vec![authored_kill()]));
+    cached_authored.cache = Some(cache_dry_hit(1));
+    let cached_authored_out = run_text(&cached_authored, &OPTIONS);
+    assert!(
+        cached_authored_out.starts_with("Mutation testing (all results from cache)\n"),
+        "cached authored kill must not claim tests ran:\n{cached_authored_out}"
+    );
+
+    // Carried authored kill during recheck has ambiguous execution provenance -> neutral header.
+    let mut carried_authored = report(Vec::new(), Vec::new());
+    carried_authored.authored = Some(MutationAuthoredOutput::new(vec![authored_kill()]));
+    carried_authored.recheck = Some(make_recheck(0, 1));
+    carried_authored.cache = Some(cache_dry_hit(0));
+    let carried_authored_out = run_text(&carried_authored, &OPTIONS);
+    assert!(
+        carried_authored_out.starts_with("Mutation testing\n"),
+        "carried authored kill in recheck must stay neutral:\n{carried_authored_out}"
+    );
+
+    // Fresh authored kill with no cache/recheck/resume proves tests ran.
+    let mut fresh_authored = report(Vec::new(), Vec::new());
+    fresh_authored.authored = Some(MutationAuthoredOutput::new(vec![authored_kill()]));
+    let fresh_authored_out = run_text(&fresh_authored, &OPTIONS);
+    assert!(
+        fresh_authored_out.starts_with("Mutation testing (ran the project tests)\n"),
+        "fresh uncached authored kill must report tests ran:\n{fresh_authored_out}"
+    );
+}
+
+#[test]
 fn an_empty_scope_of_paths_or_all_has_no_widen_hint() {
     let mut empty = report(Vec::new(), Vec::new());
     empty.scope = MutationScopeOutput {

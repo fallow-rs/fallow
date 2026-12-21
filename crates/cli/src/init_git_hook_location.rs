@@ -112,3 +112,18 @@ pub fn write_hook(path: &Path, content: &str) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// Returns whether `path` has at least one executable permission bit on Unix.
+/// Always returns `true` on non-Unix platforms where Git does not gate hooks on mode bits.
+pub(super) fn is_hook_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        true
+    }
+}
