@@ -2384,3 +2384,66 @@ fn live_and_saved_github_summaries_preserve_distinct_monorepo_prefixes() {
         live.stdout
     );
 }
+
+#[test]
+fn github_summary_applies_report_path_prefix_to_visible_labels_without_double_prefixing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"summary-prefix-test","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+    std::fs::write(root.join("src/orphan.ts"), "export const orphan = 1;\n").unwrap();
+
+    let root_str = root.to_str().unwrap();
+    let prefixed = crate::common::run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "apps/web",
+        "--report-only",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(prefixed.code, 0, "stderr: {}", prefixed.stderr);
+    assert!(
+        prefixed.stdout.contains("`apps/web/src/orphan.ts`"),
+        "visible github-summary table label must include --report-path-prefix:\n{}",
+        prefixed.stdout
+    );
+    assert!(
+        !prefixed.stdout.contains("apps/web/apps/web/"),
+        "github-summary must not double-prefix paths:\n{}",
+        prefixed.stdout
+    );
+
+    let empty_override = crate::common::run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "",
+        "--report-only",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(empty_override.code, 0, "stderr: {}", empty_override.stderr);
+    assert!(
+        empty_override.stdout.contains("`src/orphan.ts`"),
+        "empty --report-path-prefix must keep unprefixed paths:\n{}",
+        empty_override.stdout
+    );
+    assert!(
+        !empty_override.stdout.contains("apps/web/src/orphan.ts"),
+        "empty --report-path-prefix must not apply a prefix:\n{}",
+        empty_override.stdout
+    );
+}

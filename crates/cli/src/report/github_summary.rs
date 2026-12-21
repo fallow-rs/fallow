@@ -149,7 +149,12 @@ pub(crate) fn print_fix_summary(envelope: &Value) -> ExitCode {
 /// Pure renderer, dispatching on the envelope family.
 #[must_use]
 pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext) -> String {
-    match kind {
+    let prefix = if kind == EnvelopeKind::Fix {
+        ""
+    } else {
+        &links.prefix
+    };
+    with_summary_path_prefix(prefix, || match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => render_check_summary(envelope),
         EnvelopeKind::Duplication => render_duplication_summary(envelope),
         EnvelopeKind::Health => render_health_summary(envelope),
@@ -157,12 +162,10 @@ pub fn render_summary(kind: EnvelopeKind, envelope: &Value, links: &LinkContext)
         EnvelopeKind::Security => render_security_summary(envelope),
         EnvelopeKind::Combined => render_combined_summary(envelope, links),
         EnvelopeKind::Fix => render_fix_summary(envelope),
-    }
+    })
 }
 
-// ---------------------------------------------------------------------------
 // Number and path formats.
-// ---------------------------------------------------------------------------
 
 /// Round to one decimal place and omit a trailing `.0`.
 fn pct(value: f64) -> String {
@@ -189,10 +192,7 @@ fn f_or_zero(value: &Value, key: &str) -> f64 {
     opt_f(value, key).unwrap_or_default()
 }
 
-/// Normalize a report path for GitHub summary output through the shared guard.
-fn display_summary_path(path: &str) -> String {
-    github_summary_audit_rows::display_summary_path(path)
-}
+use github_summary_audit_rows::{display_summary_path, with_summary_path_prefix};
 
 fn plural_n(n: usize, word: &str) -> String {
     let suffix = if n == 1 { "" } else { "s" };

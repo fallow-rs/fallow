@@ -147,9 +147,30 @@ pub fn annotation_codeclimate_findings(
     resolver: Option<&OwnershipResolver>,
 ) -> Vec<CodeClimateFinding> {
     let options = resolve_render_options(root);
+    let security_finding_ids: Vec<Option<&str>> = if kind == EnvelopeKind::Security {
+        envelope
+            .get("security_findings")
+            .and_then(serde_json::Value::as_array)
+            .map(|findings| {
+                findings
+                    .iter()
+                    .filter(|finding| fallow_output::wire::security_rule(finding).is_some())
+                    .map(|finding| {
+                        finding
+                            .get("finding_id")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|id| !id.is_empty())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut cc_rows = collect_annotations(kind, envelope, options.pm)
         .into_iter()
-        .map(|annotation| {
+        .enumerate()
+        .map(|(index, annotation)| {
             let path = annotation.path;
             let line = annotation.line.unwrap_or(1).clamp(1, u64::from(u32::MAX)) as u32;
             let rule_id = annotation.rule_id;
@@ -167,7 +188,19 @@ pub fn annotation_codeclimate_findings(
             } else {
                 annotation_codeclimate_severity(annotation.level)
             };
-            let fingerprint = envelope_fingerprint(rule_id, &path, line, &annotation.message);
+            let fingerprint = if kind == EnvelopeKind::Security {
+                let finding_id = security_finding_ids.get(index).copied().flatten();
+                security_envelope_fingerprint(
+                    rule_id,
+                    &path,
+                    line,
+                    annotation.col,
+                    finding_id,
+                    &annotation.message,
+                )
+            } else {
+                envelope_fingerprint(rule_id, &path, line, &annotation.message)
+            };
             CodeClimateFinding {
                 kind: CodeClimateFindingKind::Finding,
                 check_name: rule_id.to_owned(),
@@ -789,10 +822,10 @@ fn validate_current_audit_brief_fields(
     })?;
     if !matches!(
         review_effort.as_str(),
-        Some("glance" | "review" | "deep-dive")
+        Some("glance" | "review" | "deep_dive" | "deep-dive")
     ) {
         return Err(
-            "saved audit-brief envelope field `triage.review_effort` must be `glance`, `review`, or `deep-dive`"
+            "saved audit-brief envelope field `triage.review_effort` must be `glance`, `review`, or `deep_dive`"
                 .to_owned(),
         );
     }
@@ -1024,6 +1057,28 @@ fn sarif_level_to_codeclimate(level: &str) -> CodeClimateSeverity {
         "error" => CodeClimateSeverity::Major,
         "warning" => CodeClimateSeverity::Minor,
         _ => CodeClimateSeverity::Info,
+    }
+}
+
+fn security_envelope_fingerprint(
+    rule_id: &str,
+    path: &str,
+    line: u32,
+    col: Option<u64>,
+    finding_id: Option<&str>,
+    message: &str,
+) -> String {
+    let line_text = line.to_string();
+    let col_text = col.map(|value| value.to_string());
+    match (col_text.as_deref(), finding_id.filter(|id| !id.is_empty())) {
+        (Some(col_text), Some(id)) => {
+            codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text, id])
+        }
+        (Some(col_text), None) => {
+            codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text])
+        }
+        (None, Some(id)) => codeclimate_fingerprint_hash(&[rule_id, path, &line_text, id]),
+        (None, None) => envelope_fingerprint(rule_id, path, line, message),
     }
 }
 

@@ -1076,3 +1076,93 @@ fn summary_path_guard_strips_roots_unc_and_normalizes_separators() {
         "combined links must never leak roots, UNC authorities, or backslashes:\n{combined_out}"
     );
 }
+
+#[test]
+fn report_path_prefix_applies_once_to_visible_summary_paths_and_preserves_guards() {
+    use super::render_summary;
+    use crate::report::github_annotations::EnvelopeKind;
+
+    let check_env = serde_json::json!({
+        "total_findings": 2,
+        "unused_files": [
+            { "path": "src/dead.ts" },
+            { "path": "/Users/dev/private-repo/packages/b/src/secret.ts" }
+        ]
+    });
+    let prefixed_plain = LinkContext {
+        prefix: "apps/web/".to_owned(),
+        repo: String::new(),
+        sha: String::new(),
+    };
+    let check_out = render_summary(EnvelopeKind::DeadCode, &check_env, &prefixed_plain);
+    assert!(check_out.contains("`apps/web/src/dead.ts`"), "{check_out}");
+    assert!(
+        !check_out.contains("`src/dead.ts`"),
+        "project-relative label must carry prefix: {check_out}"
+    );
+    assert!(
+        check_out.contains("`b/src/secret.ts`"),
+        "absolute path guard must trim to trailing segments without prefixing: {check_out}"
+    );
+    assert!(
+        !check_out.contains("apps/web/b/src/secret.ts") && !check_out.contains("/Users/dev"),
+        "absolute path must never be prefixed or leaked: {check_out}"
+    );
+
+    let combined_env = serde_json::json!({
+        "check": { "total_findings": 0 },
+        "duplication": {
+            "stats": {
+                "total_files": 2, "files_with_clones": 2, "clone_groups": 1,
+                "clone_instances": 2, "duplicated_lines": 10, "total_lines": 50,
+                "duplication_percentage": 20.0
+            },
+            "clone_groups": [{
+                "line_count": 5, "token_count": 40,
+                "instances": [
+                    { "file": "src/a.ts", "start_line": 1, "end_line": 5 },
+                    { "file": "src/b.ts", "start_line": 1, "end_line": 5 }
+                ]
+            }]
+        },
+        "health": {
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1, "functions_above_threshold": 1 },
+            "findings": [
+                { "path": "src/complex.ts", "line": 4, "col": 0, "name": "heavy", "severity": "high", "exceeded": "cyclomatic", "cyclomatic": 24, "cognitive": 10, "line_count": 40 }
+            ]
+        }
+    });
+    let prefixed_linked = LinkContext {
+        prefix: "apps/web/".to_owned(),
+        repo: "acme/site".to_owned(),
+        sha: "deadbeef".to_owned(),
+    };
+    let combined_out = render_combined_summary(&combined_env, &prefixed_linked);
+    assert!(
+        combined_out.contains(
+            "[`apps/web/src/a.ts:1-5`](https://github.com/acme/site/blob/deadbeef/apps/web/src/a.ts#L1-L5)"
+        ),
+        "linked label and URL must both apply prefix once: {combined_out}"
+    );
+    assert!(
+        !combined_out.contains("apps/web/apps/web/"),
+        "link URL must never double-prefix: {combined_out}"
+    );
+    assert!(
+        combined_out.contains("`apps/web/src/complex.ts:4`"),
+        "plain table row in combined summary must apply prefix: {combined_out}"
+    );
+
+    let empty_override = LinkContext {
+        prefix: String::new(),
+        repo: "acme/site".to_owned(),
+        sha: "deadbeef".to_owned(),
+    };
+    let unprefixed_out = render_combined_summary(&combined_env, &empty_override);
+    assert!(
+        unprefixed_out.contains(
+            "[`src/a.ts:1-5`](https://github.com/acme/site/blob/deadbeef/src/a.ts#L1-L5)"
+        ),
+        "empty prefix override must leave paths unprefixed: {unprefixed_out}"
+    );
+}

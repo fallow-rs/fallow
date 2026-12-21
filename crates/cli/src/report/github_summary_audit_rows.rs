@@ -220,12 +220,43 @@ pub(super) fn clone_row_anchor<'a>(instances: &[&'a Value]) -> Option<&'a Value>
         .copied()
 }
 
+std::thread_local! {
+    static ACTIVE_SUMMARY_PATH_PREFIX: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Scope a normalized `--report-path-prefix` for all visible summary path
+/// labels rendered within `f`.
+pub(super) fn with_summary_path_prefix<R>(prefix: &str, f: impl FnOnce() -> R) -> R {
+    struct Guard(String);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE_SUMMARY_PATH_PREFIX.with(|cell| {
+                *cell.borrow_mut() = std::mem::take(&mut self.0);
+            });
+        }
+    }
+
+    let normalized = prefix.replace('\\', "/");
+    let trimmed = normalized.trim_matches('/').to_owned();
+    let previous =
+        ACTIVE_SUMMARY_PATH_PREFIX.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), trimmed));
+    let _guard = Guard(previous);
+    f()
+}
+
 /// Normalize a report path for GitHub summary output: strip roots and UNC
 /// authorities from absolute paths before keeping at most three trailing
-/// segments, and normalize relative separators to `/`.
-pub(super) fn display_summary_path(path: &str) -> String {
+/// segments, normalize relative separators to `/`, and prepend `prefix` once
+/// to project-relative paths.
+pub(super) fn display_summary_path_with_prefix(path: &str, prefix: &str) -> String {
     let Some(remainder) = strip_absolute_prefix(path) else {
-        return path.replace('\\', "/");
+        let normalized = path.replace('\\', "/");
+        let trimmed_prefix = prefix.trim_matches('/');
+        if normalized.is_empty() || trimmed_prefix.is_empty() {
+            return normalized;
+        }
+        return fallow_output::apply_path_prefix(trimmed_prefix, &normalized);
     };
     let segments: Vec<&str> = remainder
         .split(['/', '\\'])
@@ -236,6 +267,11 @@ pub(super) fn display_summary_path(path: &str) -> String {
     } else {
         segments.join("/")
     }
+}
+
+/// Normalize a report path using the active scoped summary path prefix.
+pub(super) fn display_summary_path(path: &str) -> String {
+    ACTIVE_SUMMARY_PATH_PREFIX.with(|cell| display_summary_path_with_prefix(path, &cell.borrow()))
 }
 
 fn strip_unc_authority(after: &str) -> &str {
