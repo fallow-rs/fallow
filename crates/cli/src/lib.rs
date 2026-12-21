@@ -394,6 +394,25 @@ fn finalize_report_file(
     Ok(())
 }
 
+/// Finalize a staged `--output-file` after command dispatch. Discards the
+/// staged file when the command failed before rendering a report so existing
+/// files keep their content and missing paths are not created empty.
+fn finalize_dispatched_report_file(
+    path: Option<&std::path::Path>,
+    quiet: bool,
+    output: fallow_config::OutputFormat,
+    exit_code: ExitCode,
+) -> Result<(), ExitCode> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if exit_code != ExitCode::SUCCESS && !report::sink::wrote() {
+        report::sink::discard();
+        return Ok(());
+    }
+    finalize_report_file(path, quiet, output)
+}
+
 /// Run the full fallow CLI: parse argv, dispatch the selected command, and
 /// return the process exit code. This is the crate's single entry point; the
 /// `fallow` binary and the multicall `fallow-multicall` binary both delegate
@@ -929,6 +948,7 @@ fn dispatch_and_finalize(
     if let Some(path) = cli.json_file.as_deref()
         && let Err(message) = json_file::arm(path, cli.json.pretty, quiet)
     {
+        report::sink::discard();
         return Err(emit_input_error(&message, output));
     }
 
@@ -948,11 +968,7 @@ fn dispatch_and_finalize(
         exit_code
     };
     let exit_code = json_file::finish(exit_code);
-    if let Some(path) = output_file
-        && let Err(code) = finalize_report_file(path, quiet, output)
-    {
-        return Err(code);
-    }
+    finalize_dispatched_report_file(output_file, quiet, output, exit_code)?;
     Ok(exit_code)
 }
 

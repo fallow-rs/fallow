@@ -800,3 +800,118 @@ fn coverage_analyze_cloud_displays_unknown_project_candidates() {
         command_output.stderr
     );
 }
+
+#[test]
+fn coverage_analyze_cloud_http_error_preserves_output_file() {
+    let body = r#"{"error":{"code":"unauthorized","message":"Invalid API key"}}"#;
+    for format in ["json", "human"] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let existing = dir.path().join("report.json");
+        std::fs::write(&existing, "previous report\n").expect("seed existing report");
+        let missing = dir.path().join("missing.json");
+
+        for (target, existed) in [(&existing, true), (&missing, false)] {
+            let (endpoint, _request, handle) = serve_once_status("401 Unauthorized", body);
+            let output = std::process::Command::new(fallow_bin())
+                .args([
+                    "coverage",
+                    "analyze",
+                    "--cloud",
+                    "--repo",
+                    "acme/web",
+                    "--api-endpoint",
+                    &endpoint,
+                    "--format",
+                    format,
+                    "--output-file",
+                ])
+                .arg(target)
+                .arg("--root")
+                .arg(fixture_path("coverage-gaps"))
+                .env("NO_COLOR", "1")
+                .env("RUST_LOG", "")
+                .env("FALLOW_API_KEY", "fallow_live_test")
+                .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+                .output()
+                .expect("run fallow");
+            handle.join().expect("server joins");
+            let command_output = crate::common::CommandOutput::from_process(output);
+            assert_eq!(
+                command_output.code, 3,
+                "format={format} stderr={}",
+                command_output.stderr
+            );
+            assert!(
+                !command_output.stderr.contains("Report written to"),
+                "stderr={}",
+                command_output.stderr
+            );
+            if existed {
+                assert_eq!(
+                    std::fs::read(target).expect("existing file preserved"),
+                    b"previous report\n",
+                    "format={format} must preserve existing file bytes"
+                );
+            } else {
+                assert!(
+                    !target.exists(),
+                    "format={format} must not create missing output file on HTTP failure"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn coverage_analyze_cloud_missing_api_key_preserves_output_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("create fake home");
+    let existing = dir.path().join("report.json");
+    std::fs::write(&existing, "previous report\n").expect("seed existing report");
+    let missing = dir.path().join("missing.json");
+
+    for (target, existed) in [(&existing, true), (&missing, false)] {
+        let mut cmd = crate::common::fallow_command();
+        cmd.args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--repo",
+            "acme/web",
+            "--format",
+            "json",
+            "--output-file",
+        ])
+        .arg(target)
+        .arg("--root")
+        .arg(fixture_path("coverage-gaps"))
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("FALLOW_API_KEY")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE");
+        let command_output = crate::common::execute_command(cmd);
+        assert_eq!(
+            command_output.code, 3,
+            "stdout={} stderr={}",
+            command_output.stdout, command_output.stderr
+        );
+        assert!(
+            !command_output.stderr.contains("Report written to"),
+            "stderr={}",
+            command_output.stderr
+        );
+        if existed {
+            assert_eq!(
+                std::fs::read(target).expect("existing file preserved"),
+                b"previous report\n",
+                "must preserve existing file bytes when API key is missing"
+            );
+        } else {
+            assert!(
+                !target.exists(),
+                "must not create missing output file when API key is missing"
+            );
+        }
+    }
+}

@@ -242,6 +242,7 @@ mod mutation_test_run_tests;
 mod mutation_tests;
 mod non_gating_ci_level_tests;
 mod nx_run_commands_tests;
+mod output_file_failure_tests;
 mod output_file_tests;
 mod override_files_unmatched_tests;
 mod override_rule_ineffective_tests;

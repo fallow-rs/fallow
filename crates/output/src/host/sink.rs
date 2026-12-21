@@ -95,6 +95,18 @@ pub fn wrote() -> bool {
     with_sink(|inner| inner.wrote)
 }
 
+/// Discard the staged file sink without committing any content, leaving the
+/// destination as it was before the run. No-op when writing to stdout.
+pub fn discard() {
+    with_sink(|inner| {
+        inner.error = None;
+        inner.wrote = false;
+        if let Some(mut writer) = inner.file.take() {
+            writer.get_mut().discard();
+        }
+    });
+}
+
 /// Commit the file sink and surface the first write error, if any. No-op (Ok)
 /// when writing to stdout. Call after rendering, before the confirmation.
 ///
@@ -702,6 +714,97 @@ mod tests {
         assert!(!wrote());
         flush().expect("flush ok");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "");
+        reset();
+    }
+
+    #[test]
+    fn discard_preserves_existing_file_and_clears_sink_state() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("existing.json");
+        std::fs::write(&path, "previous report\n").expect("seed");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        set_file_sink(StagedFile::replacing(file, None));
+        assert!(is_redirected());
+        assert!(!wrote());
+
+        discard();
+        assert!(!is_redirected());
+        assert!(!wrote());
+        assert_eq!(
+            std::fs::read(&path).expect("read"),
+            b"previous report\n",
+            "discard must preserve existing file bytes"
+        );
+        reset();
+    }
+
+    #[test]
+    fn discard_removes_newly_created_empty_file() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("new.json");
+        let file = std::fs::File::create(&path).expect("create");
+        set_file_sink(StagedFile::replacing(file, Some(path.clone())));
+        assert!(path.exists());
+
+        discard();
+        assert!(!is_redirected());
+        assert!(
+            !path.exists(),
+            "discard must remove a newly created empty file"
+        );
+        reset();
+    }
+
+    #[test]
+    fn discard_drops_buffered_writes_without_modifying_existing_file() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("existing.json");
+        std::fs::write(&path, "previous report\n").expect("seed");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        set_file_sink(StagedFile::replacing(file, None));
+
+        outln!("uncommitted partial output");
+        assert!(wrote());
+        discard();
+
+        assert!(!is_redirected());
+        assert!(!wrote());
+        assert_eq!(
+            std::fs::read(&path).expect("read"),
+            b"previous report\n",
+            "discard must drop buffered bytes without modifying the destination"
+        );
+        reset();
+    }
+
+    #[test]
+    fn flush_commits_empty_report_when_nothing_was_written() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty.txt");
+        std::fs::write(&path, "previous report\n").expect("seed");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        set_file_sink(StagedFile::replacing(file, None));
+
+        assert!(!wrote());
+        flush().expect("flush ok");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "",
+            "flush must commit an empty report on a successful run"
+        );
         reset();
     }
 }
