@@ -61,11 +61,12 @@
     "build": "napi build --profile napi-release --platform --no-js && npm run publish:prepare",
     "build:debug": "napi build --platform --no-js && npm run publish:prepare",
     "publish:prepare": "node scripts/write-dts-entry.mjs",
+    "prepack": "npm run publish:prepare",
     "prepublishOnly": "npm run publish:prepare",
     "artifacts": "napi artifacts",
     "create-npm-dirs": "napi create-npm-dirs",
     "pretest": "npm run publish:prepare",
-    "test": "node test.mjs && node tests/package-imports.mjs"
+    "test": "node test.mjs && node tests/package-imports.mjs && node tests/pack-types.mjs"
   },
   "devDependencies": {
     "@napi-rs/cli": "3.12.0",
