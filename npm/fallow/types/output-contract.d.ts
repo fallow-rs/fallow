@@ -23411,6 +23411,11 @@ dead_code?: (DeadCodeSection | null)
  */
 duplication?: (DuplicationReportPayload | null)
 /**
+ * Diff-risk findings scoped to the audit changeset (for example
+ * `added-dependency`). Absent when the changeset has no diff-risk findings.
+ */
+diff_risk?: (DiffRiskReport | null)
+/**
  * Branching conservation across the changeset. Absent when no base
  * comparison ran.
  */
@@ -24805,6 +24810,7 @@ attribution: AuditAttribution
 _meta?: (Meta | null)
 dead_code?: DeadCodeCounts
 duplication?: CombinedDuplicationSectionSummary
+diff_risk?: DiffRiskCounts
 /**
  * Output discriminator. The root envelope always has the value `audit-brief`. An envelope nested in another envelope has no `kind`.
  */
