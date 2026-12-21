@@ -18,9 +18,10 @@ const MUTATION_TASKS_RUST_HELP: &str = "Call mutation with kind = inspect for on
 /// Return an unsupported-for-Rust error when `root` is a Cargo-only workspace
 /// and `(name, kind)` is a JavaScript-only operation.
 ///
-/// Mixed roots (`Cargo.toml` + `package.json`), supported Rust operations, and
-/// config-only or root-independent tools (`project` with `kind = boundaries`,
-/// `guard`, `explain`, `feedback`) return `None`.
+/// Mixed roots (`Cargo.toml` + `package.json` or JS/TS sources), supported Rust
+/// operations, Fallow Cloud coverage queries, and config-only or
+/// root-independent tools (`project` with `kind = boundaries`, `guard`,
+/// `explain`, `feedback`) return `None`.
 pub(super) fn unsupported_rust_dispatch(
     name: &str,
     kind: &str,
@@ -31,6 +32,7 @@ pub(super) fn unsupported_rust_dispatch(
         ("analyze", "dead-code" | "architecture" | "duplication" | "health")
         | ("mutation", "plan" | "inspect")
         | ("project", "boundaries")
+        | ("coverage", "cloud-context" | "cloud-review-packet" | "cloud-deployment-changes")
         | ("explain" | "feedback", _) => return None,
         ("project", "info") => (
             "project with kind = info".to_owned(),
