@@ -213,6 +213,84 @@ fn unmatched_call_evidence_of_a_tied_path_caps_each_candidate_file() {
     assert_eq!(verdict(&report, "cold", 8), LOW_REVIEW);
 }
 
+/// `/app` can stand for any folder of the repository, so a called row below it
+/// can come from each local file that has the same file name.
+#[test]
+fn call_evidence_of_an_unproven_path_caps_each_file_that_can_have_sent_it() {
+    let shared = "packages/shared/src/index.ts";
+    let web = "packages/web/src/index.ts";
+    let repo_path = |mut row: CloudRuntimeFunction, path: &str| {
+        row.repo_path = Some(path.to_owned());
+        row
+    };
+    let runtime = |path: &str| called(path, "init", 8, 12, 7000);
+    let anonymous = called("/app/src/index.ts", "(anonymous)", 8, 12, 7000);
+    let proven_prefix = repo_path(runtime("/app/src/index.ts"), "src/index.ts");
+
+    for (case, locals, row) in [
+        ("absolute", vec![shared, web], runtime("/app/src/index.ts")),
+        ("one candidate", vec![shared], runtime("/app/src/index.ts")),
+        (
+            "prefix without a slash",
+            vec![shared, web],
+            runtime("app/src/index.ts"),
+        ),
+        (
+            "prefix that looks like a local folder",
+            vec!["packages/api/index.ts", "packages/app/index.ts"],
+            runtime("/usr/src/app/index.ts"),
+        ),
+        ("anonymous", vec![shared, web], anonymous),
+        ("short repo_path", vec![shared, web], proven_prefix),
+        (
+            "row that joins the root file",
+            vec![shared, web, "src/index.ts"],
+            runtime("/app/src/index.ts"),
+        ),
+    ] {
+        let index = index_with_peers(
+            locals
+                .iter()
+                .map(|path| static_info(path, "init", 8, 12))
+                .collect(),
+        );
+        let mut rows: Vec<_> = locals
+            .iter()
+            .filter(|path| **path != "src/index.ts")
+            .map(|path| cold(path, "init", 8, 12))
+            .collect();
+        let expected = rows.len();
+        rows.push(row);
+        let report = report(&index, rows);
+        assert_eq!(report.findings.len(), expected, "{case}");
+        for finding in &report.findings {
+            assert_eq!(
+                (finding.verdict, finding.confidence),
+                LOW_REVIEW,
+                "{case}: {}",
+                finding.path.display()
+            );
+        }
+    }
+
+    // A proven path names its file, so it says nothing about another file.
+    let index = index_with_peers(vec![
+        static_info(shared, "init", 8, 12),
+        static_info(web, "init", 8, 12),
+    ]);
+    for (case, row) in [
+        ("relative", runtime(web)),
+        ("repo_path", repo_path(runtime("/app/src/index.ts"), web)),
+        (
+            "deleted file",
+            repo_path(runtime("/app/src/index.ts"), "packages/old/src/index.ts"),
+        ),
+    ] {
+        let report = report(&index, vec![cold(shared, "init", 8, 12), row]);
+        assert_eq!(verdict(&report, "init", 8), SAFE, "{case}");
+    }
+}
+
 /// The checkout is six lines ahead of the deployment, so each row of one
 /// method sits on the start line of another method with the same name.
 #[test]
@@ -323,6 +401,10 @@ fn report_with_header(header: &serde_json::Value) -> RuntimeCoverageReport {
     snapshot.actionable = header
         .get("actionable")
         .and_then(serde_json::Value::as_bool);
+    snapshot.verdict = header
+        .get("verdict")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
     if let Some(cap) = header.get("confidence_cap") {
         snapshot
             .extra
@@ -337,6 +419,27 @@ fn cloud_that_is_not_actionable_gives_no_safe_to_delete() {
     assert!(!report.actionable);
     assert_eq!(verdict(&report, "cold", 8), MEDIUM_REVIEW);
     assert_eq!(report.findings[0].actions[0].kind, "review-runtime");
+}
+
+#[test]
+fn non_action_verdict_of_the_cloud_gives_no_safe_to_delete() {
+    for header in [
+        json!({ "verdict": "insufficient_evidence" }),
+        json!({ "verdict": "insufficient_evidence", "actionable": true }),
+        json!({ "verdict": "newer_non_action_verdict" }),
+    ] {
+        let report = report_with_header(&header);
+        assert!(!report.actionable, "{header}");
+        assert_eq!(
+            report.actionability_verdict.as_deref(),
+            header["verdict"].as_str(),
+            "{header}"
+        );
+        assert_eq!(verdict(&report, "cold", 8), MEDIUM_REVIEW, "{header}");
+    }
+    let report = report_with_header(&json!({ "verdict": null }));
+    assert!(report.actionable);
+    assert_eq!(verdict(&report, "cold", 8), SAFE);
 }
 
 #[test]
@@ -364,6 +467,13 @@ fn low_or_unreadable_confidence_cap_gives_no_safe_to_delete() {
             true,
         ),
         (json!("low"), RuntimeCoverageConfidence::Low, true),
+        (json!(["high"]), RuntimeCoverageConfidence::Low, true),
+        (json!(["high", ["x"]]), RuntimeCoverageConfidence::Low, true),
+        (
+            json!({ "max": { "high": null } }),
+            RuntimeCoverageConfidence::Low,
+            true,
+        ),
     ] {
         let report = report_with_header(&json!({ "confidence_cap": cap }));
         assert_eq!(

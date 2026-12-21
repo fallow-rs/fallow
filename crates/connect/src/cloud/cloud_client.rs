@@ -222,10 +222,15 @@ impl CloudRuntimeContext {
     /// the exact server payload (including explicit `null` and extension keys).
     ///
     /// A cap that does not parse has the `Unknown` ceiling: the cloud set a
-    /// limit, and this version cannot read it.
+    /// limit, and this version cannot read it. The cap must be an object with a
+    /// text `max`, because serde also reads the list `["high"]` as this struct
+    /// and the object `{"high": null}` as a level.
     pub(crate) fn confidence_cap(&self) -> Option<CloudConfidenceCap> {
         let value = self.raw_confidence_cap()?;
-        Some(serde_json::from_value(value.clone()).unwrap_or_default())
+        let has_cap_shape =
+            value.is_object() && value.get("max").is_some_and(serde_json::Value::is_string);
+        let cap = has_cap_shape.then(|| serde_json::from_value(value.clone()).ok());
+        Some(cap.flatten().unwrap_or_default())
     }
 
     fn raw_confidence_cap(&self) -> Option<&Value> {
@@ -1231,6 +1236,10 @@ mod tests {
             serde_json::json!({ "max": "high", "reasons": 5 }),
             serde_json::json!({}),
             serde_json::json!("low"),
+            // Serde reads a list as the fields of a struct in order, and an
+            // object with one key as an enum variant.
+            serde_json::json!(["high"]),
+            serde_json::json!({ "max": { "high": null } }),
         ] {
             let applied = cap_of(&cap).map(|cap| cap.to_applied_output());
             assert_eq!(

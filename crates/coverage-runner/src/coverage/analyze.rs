@@ -23,7 +23,7 @@ use crate::coverage::cloud_join::{
     CloudMergeEntries, UnmatchedCloudFunction, collect_cloud_merge_entries,
 };
 
-use crate::coverage::cloud_safety::{CloudDecision, capped_warning};
+use crate::coverage::cloud_safety::{CloudDecision, capped_warning, cloud_is_actionable};
 use crate::coverage::upload_inventory::extension_supported;
 use crate::coverage::{RunContext, cloud_rows};
 use crate::health::optimization_target::StaticCost;
@@ -362,7 +362,7 @@ pub(super) struct StaticIndex {
     by_path_line: FxHashMap<(String, u32), Vec<StaticFunctionInfo>>,
     /// File name to repo-relative paths, used to rebase a runtime path that
     /// carries a container or bundle prefix onto the local tree.
-    paths_by_file_name: FxHashMap<String, Vec<String>>,
+    pub(super) paths_by_file_name: FxHashMap<String, Vec<String>>,
     /// Repo-relative path to the repo-relative paths of its direct importers.
     pub(super) importers: FxHashMap<String, Vec<String>>,
 }
@@ -633,7 +633,7 @@ pub(super) fn index_static_function(out: &mut StaticIndex, rel: &str, info: Stat
 }
 
 /// Last `/`-separated segment of an already normalized path.
-fn path_file_name(path: &str) -> &str {
+pub(super) fn path_file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
@@ -730,14 +730,6 @@ struct RuntimeTrustOutput {
     actionability_reason: Option<String>,
     actionability_verdict: Option<String>,
     provenance: RuntimeCoverageProvenance,
-}
-
-/// Whether the cloud evidence is enough to act on. An older cloud does not say
-/// so, and then one tracked function is enough.
-pub(super) fn cloud_is_actionable(snapshot: &CloudRuntimeContext) -> bool {
-    snapshot
-        .actionable
-        .unwrap_or(snapshot.summary.functions_tracked > 0)
 }
 
 fn cloud_runtime_trust_output(snapshot: &CloudRuntimeContext) -> RuntimeTrustOutput {
