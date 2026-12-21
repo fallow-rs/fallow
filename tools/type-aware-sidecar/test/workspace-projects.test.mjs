@@ -331,3 +331,159 @@ test("explicit projects option does not auto-open other workspaces", () => {
     },
   );
 });
+
+test("explicit solution-style tsconfig follows nested and cyclic references without opening other workspaces", () => {
+  withFixture(
+    {
+      "package.json": JSON.stringify({
+        name: "demo",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "tsconfig.json": JSON.stringify({
+        files: [],
+        references: [{ path: "./tsconfig.mid.json" }],
+      }),
+      "tsconfig.mid.json": JSON.stringify({
+        files: [],
+        references: [
+          { path: "./tsconfig.json" },
+          { path: "./packages/a" },
+        ],
+      }),
+      "packages/a/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src"],
+      }),
+      "packages/a/src/lib.ts": "export type Spare = string;\n",
+      "packages/b/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src"],
+      }),
+      "packages/b/src/lib.ts": "export const unused = 1;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(
+          root,
+          [typeQuery(0, "packages/a/src/lib.ts", "Spare", 1, 12)],
+          ["tsconfig.json"],
+        ),
+      );
+      assert.equal(response.results[0].status, "complete");
+      assert.equal(response.results[0].assertion, "confirmed-no-static-references");
+      assert.deepEqual(response.selected_tsconfigs, ["packages/a/tsconfig.json"]);
+      assert.deepEqual(response.warnings, []);
+    },
+  );
+});
+
+test("explicit solution-style tsconfig with no valid in-root leaf references emits an actionable warning", () => {
+  const outer = mkdtempSync(path.join(os.tmpdir(), "fallow-ws-outer-explicit-"));
+  try {
+    mkdirSync(path.join(outer, "escaped/src"), { recursive: true });
+    writeFileSync(
+      path.join(outer, "escaped/tsconfig.json"),
+      JSON.stringify({ compilerOptions: { strict: true }, include: ["src"] }),
+    );
+    writeFileSync(path.join(outer, "escaped/src/lib.ts"), "export type Out = string;\n");
+
+    const root = path.join(outer, "repo");
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({
+        files: [],
+        references: [{ path: "../escaped/tsconfig.json" }, { path: "./tsconfig.cycle.json" }],
+      }),
+    );
+    writeFileSync(
+      path.join(root, "tsconfig.cycle.json"),
+      JSON.stringify({
+        files: [],
+        references: [{ path: "./tsconfig.json" }],
+      }),
+    );
+    writeFileSync(path.join(root, "src/lib.ts"), "export type Spare = string;\n");
+
+    const response = runRequest(
+      autoRequest(root, [typeQuery(0, "src/lib.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+    );
+    assert.deepEqual(response.selected_tsconfigs, []);
+    assert.equal(response.results[0].status, "unavailable");
+    assert.equal(response.results[0].reason_code, "no-project");
+    assert.ok(
+      response.warnings.length > 0 &&
+        response.warnings.some((warning) => warning.includes("tsconfig.json")),
+      `expected actionable warning naming tsconfig.json, got: ${JSON.stringify(response.warnings)}`,
+    );
+    assert.ok(
+      response.results[0].actions.every(
+        (action) => !action.includes("Pass an explicit tsconfig with --type-aware-project"),
+      ),
+      `expected non-repeating action, got: ${JSON.stringify(response.results[0].actions)}`,
+    );
+  } finally {
+    rmSync(outer, { recursive: true, force: true });
+  }
+});
+
+test("explicit non-solution tsconfig with references stays bounded to the named project", () => {
+  withFixture(
+    {
+      "packages/a/tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ["src"],
+        references: [{ path: "../b" }],
+      }),
+      "packages/a/src/lib.ts": "export type Spare = string;\n",
+      "packages/b/tsconfig.json": JSON.stringify({
+        compilerOptions: { composite: true, strict: true },
+        include: ["src"],
+      }),
+      "packages/b/src/lib.ts": "export const other = 1;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(
+          root,
+          [typeQuery(0, "packages/a/src/lib.ts", "Spare", 1, 12)],
+          ["packages/a/tsconfig.json"],
+        ),
+      );
+      assert.equal(response.results[0].status, "complete");
+      assert.deepEqual(response.selected_tsconfigs, ["packages/a/tsconfig.json"]);
+      assert.deepEqual(response.warnings, []);
+    },
+  );
+});
+
+test("explicit tsconfig with empty files and empty references emits a warning without repeating advice", () => {
+  withFixture(
+    {
+      "tsconfig.json": JSON.stringify({
+        files: [],
+        references: [],
+      }),
+      "src/lib.ts": "export type Spare = string;\n",
+    },
+    (root) => {
+      const response = runRequest(
+        autoRequest(root, [typeQuery(0, "src/lib.ts", "Spare", 1, 12)], ["tsconfig.json"]),
+      );
+      assert.deepEqual(response.selected_tsconfigs, []);
+      assert.equal(response.results[0].status, "unavailable");
+      assert.equal(response.results[0].reason_code, "no-project");
+      assert.ok(
+        response.warnings.some((warning) => warning.includes("tsconfig.json")),
+        `expected warning naming tsconfig.json, got: ${JSON.stringify(response.warnings)}`,
+      );
+      assert.ok(
+        response.results[0].actions.every(
+          (action) => !action.includes("Pass an explicit tsconfig with --type-aware-project"),
+        ),
+        `expected non-repeating action, got: ${JSON.stringify(response.results[0].actions)}`,
+      );
+    },
+  );
+});

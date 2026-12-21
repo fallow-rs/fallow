@@ -1570,25 +1570,43 @@ const emptyQueryResult = (root, query, result) =>
     ? withEntryPointRows(result, apiSurfaceEntryPoints(root, query, [], discoverEntryPoints))
     : result;
 
-const emptySemanticAnalysis = (root, queries) => ({
-  selectedTsconfigs: [],
-  projectResults: [],
-  results: queries.map((query) =>
-    emptyQueryResult(
-      root,
-      query,
-      unavailable(
+const emptyProjectWarnings = (projects, warnings) => {
+  if (warnings.length > 0 || !projectsNamed(projects)) return warnings;
+  if (projects.length === 0) {
+    return [
+      "Explicit project selection matched no TypeScript projects inside the project root. Select a tsconfig inside the project root.",
+    ];
+  }
+  const names = projects.map((project) => project.path).join(", ");
+  return [
+    `Explicit project selection (${names}) matched no TypeScript projects with source files. Select a tsconfig that includes project source files.`,
+  ];
+};
+
+const emptySemanticAnalysis = (root, queries, projects = [], warnings = []) => {
+  const noProjectAction = projectsNamed(projects)
+    ? "Select a leaf tsconfig that includes source files inside the project root and retry."
+    : "Pass an explicit tsconfig with --type-aware-project and retry.";
+  return {
+    selectedTsconfigs: [],
+    projectResults: [],
+    results: queries.map((query) =>
+      emptyQueryResult(
+        root,
         query,
-        isSupportedSemanticQuery(query) ? "no-project" : "unsupported-syntax",
-        isSupportedSemanticQuery(query)
-          ? "Pass an explicit tsconfig with --type-aware-project and retry."
-          : "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+        unavailable(
+          query,
+          isSupportedSemanticQuery(query) ? "no-project" : "unsupported-syntax",
+          isSupportedSemanticQuery(query)
+            ? noProjectAction
+            : "Use a supported TypeScript or JavaScript declaration or retain the syntactic finding.",
+        ),
       ),
     ),
-  ),
-  phaseTimings: { project_setup: 0, diagnostics: 0, semantic_queries: 0 },
-  warnings: [],
-});
+    phaseTimings: { project_setup: 0, diagnostics: 0, semantic_queries: 0 },
+    warnings: emptyProjectWarnings(projects, warnings),
+  };
+};
 
 const resolveSemanticQueries = ({
   root,
@@ -1764,7 +1782,7 @@ const semanticProjectSelection = (snapshot, openProjects, openFiles, allowDefaul
 
 const semanticSetup = (root, projects, queries, api, sessionState) => {
   const openFiles = semanticOpenFiles(queries);
-  const openProjects = semanticOpenProjects(root, projects);
+  const { openProjects, warnings } = semanticOpenProjects(root, projects);
   const openFileSet = new Set(openFiles);
   const openProjectSet = new Set(openProjects);
   const newlyOpenedFiles = sessionState
@@ -1798,6 +1816,7 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     snapshot,
     openFiles,
     allowDefaultFallback,
+    warnings,
     ...semanticProjectSelection(snapshot, openProjects, openFiles, allowDefaultFallback),
   };
 };
@@ -1822,7 +1841,9 @@ const executeSemanticAnalysis = ({
   setupStartedAt,
   setup,
 }) => {
-  if (setup.selectedProjects.length === 0) return emptySemanticAnalysis(root, queries);
+  if (setup.selectedProjects.length === 0) {
+    return emptySemanticAnalysis(root, queries, projects, setup.warnings);
+  }
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
   const states = semanticStates(root, projects, setup.selectedProjects);
@@ -1871,7 +1892,7 @@ const executeSemanticAnalysis = ({
       diagnostics: diagnosticsMs,
       semantic_queries: performance.now() - queryStartedAt,
     },
-    warnings: [],
+    warnings: setup.warnings,
     sourceScanCount: symbolUseBatch.sourceScanCount,
     referenceScanCount: 0,
   };

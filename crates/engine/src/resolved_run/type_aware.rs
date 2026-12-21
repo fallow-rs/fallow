@@ -6,13 +6,14 @@
 //! `FALLOW_TYPE_AWARE_REQUIRE`), then the config. For an audit,
 //! `audit.typeAware` comes before `typeAware.enabled`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use fallow_config::{
     CommandKind, EnvProblem, EnvSnapshot, EnvVar, Surface, TypeAwareConfig, TypeAwareInputs,
     TypeAwareRequire, bool_env_value,
 };
 use fallow_types::sourced::{Given, Scope, Source, Sourced};
+use rustc_hash::FxHashSet;
 
 use super::resolve::{InputField, InputProblem, ResolveError};
 
@@ -79,18 +80,27 @@ impl TypeAwareSettings {
 ///
 /// # Errors
 ///
-/// Names the source and first missing entry, relative to the project root
-/// or at its absolute path.
+/// Names the source and first missing or directory entry, relative to the
+/// project root or at its absolute path.
 pub fn validate_project_paths(
     root: &Path,
     projects: &[PathBuf],
     source: &str,
 ) -> Result<(), String> {
-    if let Some(path) = projects.iter().find(|path| !root.join(path).exists()) {
-        return Err(format!(
-            "The project '{}' selected by {source} does not exist. Correct the path or remove the entry.",
-            path.display()
-        ));
+    for path in projects {
+        let resolved = root.join(path);
+        if !resolved.exists() {
+            return Err(format!(
+                "The project '{}' selected by {source} does not exist. Correct the path or remove the entry.",
+                path.display()
+            ));
+        }
+        if resolved.is_dir() {
+            return Err(format!(
+                "The project '{}' selected by {source} is a directory. Pass a tsconfig.json file path instead.",
+                path.display()
+            ));
+        }
     }
     Ok(())
 }
@@ -262,10 +272,18 @@ pub(super) fn decision(
         ),
     };
     let projects = match (&given.projects, env.paths(EnvVar::TypeAwareProjects)) {
-        (Some(given), _) => given_value(given),
-        (None, Some(paths)) => sourced(paths, environment(EnvVar::TypeAwareProjects)),
+        (Some(given), _) => sourced(
+            deduplicate_project_paths(given.value.clone()),
+            Source::Given {
+                origin: given.origin,
+            },
+        ),
+        (None, Some(paths)) => sourced(
+            deduplicate_project_paths(paths),
+            environment(EnvVar::TypeAwareProjects),
+        ),
         (None, None) if !config.section.projects.is_empty() => sourced(
-            config.section.projects.iter().map(PathBuf::from).collect(),
+            deduplicate_project_paths(config.section.projects.iter().map(PathBuf::from).collect()),
             config_key("typeAware.projects"),
         ),
         (None, None) => sourced(
@@ -299,6 +317,40 @@ pub(super) fn decision(
         },
         problem,
     }
+}
+
+fn normalize_project_path(path: &Path) -> PathBuf {
+    let mut components = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match components.last() {
+                Some(Component::Normal(_)) => {
+                    components.pop();
+                }
+                Some(Component::RootDir) => {}
+                _ => components.push(component),
+            },
+            _ => components.push(component),
+        }
+    }
+    if components.is_empty() {
+        PathBuf::from(".")
+    } else {
+        components.into_iter().collect()
+    }
+}
+
+fn deduplicate_project_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = FxHashSet::default();
+    let mut deduplicated = Vec::with_capacity(paths.len());
+    for path in paths {
+        let normalized = normalize_project_path(&path);
+        if seen.insert(normalized.clone()) {
+            deduplicated.push(normalized);
+        }
+    }
+    deduplicated
 }
 
 /// The parsed value, or `None` with the problem kept when no earlier

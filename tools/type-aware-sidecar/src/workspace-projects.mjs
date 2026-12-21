@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { readConfigDocument } from "./project-state.mjs";
-import { isWithin } from "./read-scope.mjs";
+import { isWithin, resolvesInside } from "./read-scope.mjs";
 
 const MAX_AUTO_PROJECTS = 256;
 const MAX_WALK_STEPS = 4_096;
@@ -62,8 +62,8 @@ const readBoundedRootFile = (realRoot, filePath) => {
   }
 };
 
-const readBoundedConfigDocument = (realRoot, filePath) => {
-  if (!isInsideRoot(realRoot, filePath)) return undefined;
+const readBoundedConfigDocument = (isAllowed, filePath) => {
+  if (!isAllowed(filePath)) return undefined;
   const stats = statOrNull(filePath);
   if (!stats?.isFile() || stats.size > MAX_MANIFEST_BYTES) return undefined;
   return readConfigDocument(filePath);
@@ -196,8 +196,9 @@ const readPnpmWorkspacePatterns = (root, realRoot) => {
 };
 
 const readDenoWorkspacePatterns = (root, realRoot) => {
+  const inRoot = (candidate) => isInsideRoot(realRoot, candidate);
   for (const name of ["deno.json", "deno.jsonc"]) {
-    const document = readBoundedConfigDocument(realRoot, path.join(root, name));
+    const document = readBoundedConfigDocument(inRoot, path.join(root, name));
     if (Array.isArray(document?.workspace)) return document.workspace;
     if (Array.isArray(document?.workspace?.members)) return document.workspace.members;
   }
@@ -419,13 +420,79 @@ const discoverWorkspaceDirectories = (root, realRoot) => {
   );
 };
 
-const resolveReferenceConfig = (configFileName, specifier, realRoot) => {
+const resolveReferenceConfig = (configFileName, specifier, isAllowed) => {
   if (typeof specifier !== "string" || !specifier.trim()) return undefined;
   const target = path.resolve(path.dirname(configFileName), specifier);
   const candidates = [target, path.join(target, "tsconfig.json"), `${target}.json`];
-  return candidates.find(
-    (candidate) => isExistingFile(candidate) && isInsideRoot(realRoot, candidate),
-  );
+  return candidates.find((candidate) => isExistingFile(candidate) && isAllowed(candidate));
+};
+
+const isSolutionConfig = (document) =>
+  Array.isArray(document?.files) &&
+  document.files.length === 0 &&
+  !(Array.isArray(document?.include) && document.include.length > 0) &&
+  Array.isArray(document?.references) &&
+  document.references.length > 0;
+
+/**
+ * Expand explicit project configs within their named scope. Regular configs
+ * stay unchanged. Solution-style configs (`files: []` with `references`)
+ * resolve only their in-scope referenced leaf configs with cycle detection.
+ */
+export const expandExplicitProjects = (root, projects) => {
+  const isAllowed = (candidate) => resolvesInside(root, candidate);
+  const selected = new Map();
+  const warnings = [];
+
+  for (const project of projects) {
+    const configPath = project.absolutePath;
+    if (!isExistingFile(configPath) || !isAllowed(configPath)) continue;
+    const document = readBoundedConfigDocument(isAllowed, configPath);
+    if (!isSolutionConfig(document)) {
+      const canonical = canonicalFileIdentity(configPath);
+      if (!selected.has(canonical) && selected.size < MAX_AUTO_PROJECTS) {
+        selected.set(canonical, configPath);
+      }
+      continue;
+    }
+
+    const visited = new Set([canonicalFileIdentity(configPath)]);
+    const queue = [configPath];
+    let leafCount = 0;
+
+    for (let index = 0; index < queue.length && selected.size < MAX_AUTO_PROJECTS; index += 1) {
+      const currentPath = queue[index];
+      const currentDoc =
+        index === 0 ? document : readBoundedConfigDocument(isAllowed, currentPath);
+      if (index > 0 && !isSolutionConfig(currentDoc)) {
+        const canonical = canonicalFileIdentity(currentPath);
+        if (!selected.has(canonical)) selected.set(canonical, currentPath);
+        leafCount += 1;
+        continue;
+      }
+      if (!Array.isArray(currentDoc?.references)) continue;
+      for (const reference of currentDoc.references) {
+        if (visited.size >= MAX_AUTO_PROJECTS) break;
+        const resolved = resolveReferenceConfig(currentPath, reference?.path, isAllowed);
+        if (!resolved) continue;
+        const canonical = canonicalFileIdentity(resolved);
+        if (visited.has(canonical)) continue;
+        visited.add(canonical);
+        queue.push(resolved);
+      }
+    }
+
+    if (leafCount === 0) {
+      warnings.push(
+        `Explicit solution config '${project.path}' references no valid leaf tsconfig files inside the project root. Select a leaf tsconfig that includes project source files.`,
+      );
+    }
+  }
+
+  return {
+    projects: [...selected.values()],
+    warnings,
+  };
 };
 
 /**
@@ -440,12 +507,13 @@ const resolveReferenceConfig = (configFileName, specifier, realRoot) => {
  */
 export const discoverConventionalProjects = (root) => {
   const realRoot = realOrResolved(root);
+  const inRoot = (candidate) => isInsideRoot(realRoot, candidate);
   const discovered = new Map();
   const queue = [];
 
   const enqueue = (configPath) => {
     if (discovered.size >= MAX_AUTO_PROJECTS) return;
-    if (!isExistingFile(configPath) || !isInsideRoot(realRoot, configPath)) return;
+    if (!isExistingFile(configPath) || !inRoot(configPath)) return;
     const canonical = canonicalFileIdentity(configPath);
     if (discovered.has(canonical)) return;
     discovered.set(canonical, configPath);
@@ -459,10 +527,10 @@ export const discoverConventionalProjects = (root) => {
 
   for (let index = 0; index < queue.length && discovered.size < MAX_AUTO_PROJECTS; index += 1) {
     const configPath = queue[index];
-    const document = readBoundedConfigDocument(realRoot, configPath);
+    const document = readBoundedConfigDocument(inRoot, configPath);
     if (!Array.isArray(document?.references)) continue;
     for (const reference of document.references) {
-      const resolved = resolveReferenceConfig(configPath, reference?.path, realRoot);
+      const resolved = resolveReferenceConfig(configPath, reference?.path, inRoot);
       if (resolved) enqueue(resolved);
     }
   }

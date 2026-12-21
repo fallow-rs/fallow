@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { discoverConventionalProjects } from "./workspace-projects.mjs";
+import { discoverConventionalProjects, expandExplicitProjects } from "./workspace-projects.mjs";
 
 /** Source extensions accepted by the semantic backend, including declaration-file suffixes. */
 export const MODULE_SOURCE_EXTENSIONS = [
@@ -33,8 +33,11 @@ export const projectsNamed = (projects) => projects.named ?? projects.length > 0
 
 /** Resolve explicit projects or the conventional root and workspace projects. */
 export const semanticOpenProjects = (root, projects) => {
-  if (projectsNamed(projects)) return projects.map((project) => project.absolutePath);
-  return discoverConventionalProjects(root);
+  if (projectsNamed(projects)) {
+    const expanded = expandExplicitProjects(root, projects);
+    return { openProjects: expanded.projects, warnings: expanded.warnings };
+  }
+  return { openProjects: discoverConventionalProjects(root), warnings: [] };
 };
 
 /** The projects of the graph queries: the explicit ones, else each project with files. */
