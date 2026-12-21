@@ -179,7 +179,7 @@ fn print_and_exit(
     payload["exit_code"] = exit.into();
     match json_style.serialize(&payload) {
         Ok(text) => {
-            println!("{text}");
+            fallow_output::stdoutln!("{text}");
             ExitCode::from(exit)
         }
         Err(err) => {
@@ -822,59 +822,61 @@ fn progress_line(data: &serde_json::Value) -> String {
 }
 
 fn print_human_plan(envelope: &fallow_output::CoverageSetupOutput) {
-    println!("fallow coverage setup --cloud");
-    println!();
-    println!("1. Install the beacon:");
+    fallow_output::stdoutln!("fallow coverage setup --cloud");
+    fallow_output::stdoutln!("");
+    fallow_output::stdoutln!("1. Install the beacon:");
     for command in &envelope.commands {
-        println!("   {command}");
+        fallow_output::stdoutln!("   {command}");
     }
-    println!();
-    println!("2. Start the beacon with the deployed commit SHA:");
+    fallow_output::stdoutln!("");
+    fallow_output::stdoutln!("2. Start the beacon with the deployed commit SHA:");
     for snippet in &envelope.snippets {
-        println!("   {} ({}):", snippet.path, snippet.label);
+        fallow_output::stdoutln!("   {} ({}):", snippet.path, snippet.label);
         for line in snippet.content.lines() {
-            println!("     {line}");
+            fallow_output::stdoutln!("     {line}");
         }
     }
     if let Some(dockerfile) = &envelope.dockerfile_snippet {
-        println!("   Dockerfile:");
+        fallow_output::stdoutln!("   Dockerfile:");
         for line in dockerfile.lines() {
-            println!("     {line}");
+            fallow_output::stdoutln!("     {line}");
         }
     }
     let Some(cloud) = &envelope.cloud else {
         return;
     };
-    println!();
-    println!("3. Add these steps to the CI job that builds and deploys:");
+    fallow_output::stdoutln!("");
+    fallow_output::stdoutln!("3. Add these steps to the CI job that builds and deploys:");
     if !cloud.ci.workflows_detected.is_empty() {
-        println!(
+        fallow_output::stdoutln!(
             "   Deploy workflows found: {}",
             cloud.ci.workflows_detected.join(", ")
         );
     }
     for line in cloud.ci.steps.lines() {
-        println!("     {line}");
+        fallow_output::stdoutln!("     {line}");
     }
-    println!("   {}", cloud.ci.instructions);
-    println!();
-    println!("4. Source maps: {}", cloud.source_maps.reason);
-    println!();
-    println!("5. Deploy, send traffic, then check the setup:");
-    println!("   {}", cloud.wait_command);
+    fallow_output::stdoutln!("   {}", cloud.ci.instructions);
+    fallow_output::stdoutln!("");
+    fallow_output::stdoutln!("4. Source maps: {}", cloud.source_maps.reason);
+    fallow_output::stdoutln!("");
+    fallow_output::stdoutln!("5. Deploy, send traffic, then check the setup:");
+    fallow_output::stdoutln!("   {}", cloud.wait_command);
     for warning in &envelope.warnings {
-        println!("warning: {warning}");
+        fallow_output::stdoutln!("warning: {warning}");
     }
 }
 
 fn print_wait_result(wait: &CoverageSetupWait) {
-    println!();
+    fallow_output::stdoutln!("");
     match wait.outcome {
-        CoverageSetupWaitOutcome::Complete => println!("Setup is complete."),
+        CoverageSetupWaitOutcome::Complete => fallow_output::stdoutln!("Setup is complete."),
         CoverageSetupWaitOutcome::Timeout => {
-            println!("Setup is not complete yet. Run the wait command again later.");
+            fallow_output::stdoutln!(
+                "Setup is not complete yet. Run the wait command again later."
+            );
         }
-        CoverageSetupWaitOutcome::Error => println!(
+        CoverageSetupWaitOutcome::Error => fallow_output::stdoutln!(
             "Could not read the setup state: {}",
             wait.message.as_deref().unwrap_or("unknown error")
         ),

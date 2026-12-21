@@ -127,6 +127,7 @@ pub struct CloudHttpFailure {
     pub code: Option<String>,
     pub message: String,
     pub candidates: Vec<ErrorCandidate>,
+    pub retry_after: Option<String>,
 }
 
 /// Result of [`send`]: the answer, a failed HTTP answer, or a transport error.
@@ -254,6 +255,7 @@ fn run_attempts(
             code: envelope.code().map(str::to_owned),
             message,
             candidates: envelope.candidates().to_vec(),
+            retry_after,
         }));
     }
 }
@@ -472,6 +474,32 @@ mod tests {
         assert!(is_retryable_status(504));
         assert!(!is_retryable_status(500));
         assert!(!is_retryable_status(429));
+    }
+
+    #[test]
+    fn http_429_preserves_retry_after_without_retrying() {
+        let mut attempts = 0;
+        let outcome = run_attempts("runtime-context", fast_timing(), || {
+            attempts += 1;
+            Ok((
+                429,
+                Some("45".to_owned()),
+                br#"{"message":"Rate limit exceeded"}"#.to_vec(),
+                false,
+            ))
+        });
+        assert_eq!(attempts, 1);
+        match outcome {
+            Ok(CloudOutcome::Http(failure)) => {
+                assert_eq!(failure.status, 429);
+                assert_eq!(failure.retry_after.as_deref(), Some("45"));
+                assert_eq!(failure.message, "Rate limit exceeded");
+            }
+            Ok(CloudOutcome::Success(response)) => {
+                panic!("expected HTTP 429 failure, got success: {response:?}");
+            }
+            Err(err) => panic!("expected HTTP 429 failure, got error: {err:?}"),
+        }
     }
 
     #[test]

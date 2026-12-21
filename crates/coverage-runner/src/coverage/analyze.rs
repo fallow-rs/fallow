@@ -66,6 +66,9 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
         return emit_input_error(super::cloud_client::ENVIRONMENT_UNSUPPORTED, ctx.output);
     }
     if cloud {
+        if let Err(message) = validate_cloud_local_only_flags(args) {
+            return emit_input_error(&message, ctx.output);
+        }
         return run_cloud(args, ctx);
     }
 
@@ -85,7 +88,7 @@ pub fn run(args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
 /// command does not yet implement; falling through to the JSON serializer
 /// would silently mislead consumers expecting SARIF or markdown. Reject them
 /// explicitly so the user gets an actionable error instead.
-fn validate_output_format(output: OutputFormat) -> Result<(), String> {
+pub(super) fn validate_output_format(output: OutputFormat) -> Result<(), String> {
     match output {
         OutputFormat::Json | OutputFormat::Human => Ok(()),
         OutputFormat::Compact
@@ -98,10 +101,36 @@ fn validate_output_format(output: OutputFormat) -> Result<(), String> {
         | OutputFormat::ReviewGitlab
         | OutputFormat::Badge
         | OutputFormat::GithubAnnotations
-        | OutputFormat::GithubSummary => Err(format!(
-            "fallow coverage analyze only supports --format json or --format human (got {output:?}). Use `fallow coverage analyze --format json` and pipe to your own converter for {output:?}."
-        )),
+        | OutputFormat::GithubSummary => {
+            let label = output.flag_label();
+            Err(format!(
+                "fallow coverage analyze only supports --format json or --format human (got {label}). Use `fallow coverage analyze --format json` and pipe to your own converter for {label}."
+            ))
+        }
     }
+}
+
+pub(super) fn validate_cloud_local_only_flags(args: &AnalyzeArgs) -> Result<(), String> {
+    let mut unsupported = Vec::new();
+    if args.min_observation_volume.is_some() {
+        unsupported.push("--min-observation-volume");
+    }
+    if args.low_traffic_threshold.is_some() {
+        unsupported.push("--low-traffic-threshold");
+    }
+    if unsupported.is_empty() {
+        return Ok(());
+    }
+    let verb = if unsupported.len() == 1 { "is" } else { "are" };
+    let noun = if unsupported.len() == 1 {
+        "this flag"
+    } else {
+        "these flags"
+    };
+    Err(format!(
+        "{} {verb} only supported with --runtime-coverage <path> (local captures), not --cloud. Remove {noun} to analyze cloud runtime coverage.",
+        unsupported.join(" and ")
+    ))
 }
 
 fn run_local(path: &Path, args: &AnalyzeArgs, ctx: &RunContext<'_>) -> ExitCode {
@@ -758,7 +787,8 @@ struct RuntimeTrustOutput {
 
 fn cloud_runtime_trust_output(snapshot: &CloudRuntimeContext) -> RuntimeTrustOutput {
     let functions_tracked = snapshot.summary.functions_tracked;
-    let functions_untracked = snapshot.summary.functions_untracked;
+    let (displayed_observed, displayed_untracked) =
+        super::partial_capture::displayed_capture_counts(snapshot);
     let fallback_actionable = functions_tracked > 0;
     let actionable = snapshot.actionable.unwrap_or(fallback_actionable);
     let (actionability_reason, actionability_verdict) = if actionable {
@@ -783,8 +813,8 @@ fn cloud_runtime_trust_output(snapshot: &CloudRuntimeContext) -> RuntimeTrustOut
         actionability_verdict,
         provenance: cloud_runtime_provenance(
             snapshot.provenance.as_ref(),
-            functions_tracked,
-            functions_untracked,
+            displayed_observed,
+            displayed_untracked,
         ),
     }
 }
@@ -845,7 +875,10 @@ pub(super) fn cloud_observation_days(
     snapshot: &CloudRuntimeContext,
     function: &CloudRuntimeFunction,
 ) -> u32 {
-    if function.period_tracking_state.is_some() {
+    if function
+        .period_tracking_state
+        .is_some_and(|state| state != CloudTrackingState::Unknown)
+    {
         return snapshot.window.period_days;
     }
     snapshot
@@ -891,14 +924,20 @@ pub(super) fn cloud_finding(
             observation_days,
             deployments_observed: cloud_rows::deployments_observed(function),
         },
-        actions: cloud_rows::with_period_reason(
-            function,
-            runtime_actions(
+        actions: {
+            let base_actions = runtime_actions(
                 verdict,
                 local.test_only_reference == Some(true),
                 local.is_callback.then_some(local.name.as_str()),
-            ),
-        ),
+            );
+            if function.period_tracking_state == Some(CloudTrackingState::Unknown) {
+                let mut normalized = function.clone();
+                normalized.period_tracking_state = None;
+                cloud_rows::with_period_reason(&normalized, base_actions)
+            } else {
+                cloud_rows::with_period_reason(function, base_actions)
+            }
+        },
         // The cloud-join path (analyze --cloud) does not carry the window
         // trace_count + thresholds here, so it omits the #321 discriminator
         // block; that surface's discriminator contract is #328 territory.
@@ -985,6 +1024,13 @@ pub(super) fn cloud_finding_decision(
     match function.tracking_state {
         CloudTrackingState::NeverCalled => match function.never_called_source {
             CloudNeverCalledSource::RuntimeObserved => {
+                if function.period_tracking_state == Some(CloudTrackingState::Unknown) {
+                    return (
+                        RuntimeCoverageVerdict::ReviewRequired,
+                        RuntimeCoverageConfidence::Low,
+                        Some(0),
+                    );
+                }
                 let review = local.static_used || local.test_only_reference == Some(true);
                 let (verdict, confidence) = cloud_rows::runtime_observed_decision(function, review);
                 (verdict, confidence, Some(0))
@@ -1081,15 +1127,16 @@ fn dedupe_warnings(warnings: Vec<RuntimeCoverageMessage>) -> Vec<RuntimeCoverage
 
 fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCoverageCaptureQuality> {
     let has_data = snapshot.summary.functions_tracked > 0
+        || snapshot.summary.functions_hit > 0
+        || snapshot.summary.functions_unhit > 0
         || snapshot.summary.functions_untracked > 0
         || snapshot.summary.trace_count > 0
         || snapshot.summary.deployments_seen > 0;
     if !has_data {
         return None;
     }
-    let tracked = snapshot.summary.functions_tracked;
-    let untracked = snapshot.summary.functions_untracked;
-    let total = tracked.saturating_add(untracked);
+    let (observed, untracked) = super::partial_capture::displayed_capture_counts(snapshot);
+    let total = observed.saturating_add(untracked);
     let untracked_ratio_percent = if total == 0 {
         0.0
     } else {
@@ -1099,7 +1146,7 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     Some(RuntimeCoverageCaptureQuality {
         window_seconds: u64::from(snapshot.window.period_days).saturating_mul(86_400),
         instances_observed: None,
-        lazy_parse_warning: untracked_ratio_percent > 30.0,
+        lazy_parse_warning: snapshot.capture_policy.is_none() && untracked_ratio_percent > 30.0,
         untracked_ratio_percent,
     })
 }
@@ -1393,7 +1440,13 @@ fn print_runtime_report(
     args: &AnalyzeArgs,
 ) -> ExitCode {
     match ctx.output {
-        OutputFormat::Human => print_runtime_human(report, elapsed, args, ctx.root),
+        OutputFormat::Human => print_runtime_human(
+            report,
+            elapsed,
+            args,
+            ctx.root,
+            ctx.flags.contains(RunContextFlags::QUIET),
+        ),
         _ => print_runtime_json(
             report,
             elapsed,
@@ -1503,7 +1556,10 @@ fn dir_contains_source_map(dir: &Path, depth: usize) -> bool {
 /// cases (it uploads maps for the current commit), so one hint covers both. The
 /// hint is human-only: JSON consumers already get the structured
 /// `coverage_unresolved` warning in `report.warnings`.
-fn source_map_upload_hint(warnings: &[RuntimeCoverageMessage], root: &Path) -> Option<String> {
+pub(super) fn source_map_upload_hint(
+    warnings: &[RuntimeCoverageMessage],
+    root: &Path,
+) -> Option<String> {
     if !warnings
         .iter()
         .any(|warning| warning.code.as_str() == "coverage_unresolved")
@@ -1521,6 +1577,7 @@ fn print_runtime_human(
     elapsed: std::time::Duration,
     args: &AnalyzeArgs,
     root: &Path,
+    quiet: bool,
 ) -> ExitCode {
     let display_limit = args.top.unwrap_or(HUMAN_DEFAULT_DISPLAY_LIMIT);
     super::partial_capture::print_runtime_summary(report);
@@ -1539,7 +1596,9 @@ fn print_runtime_human(
     if let Some(hint) = source_map_upload_hint(&report.warnings, root) {
         outln!("{hint}");
     }
-    eprintln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
+    if !quiet {
+        eprintln!("runtime coverage analyzed in {:.2}s", elapsed.as_secs_f64());
+    }
     ExitCode::SUCCESS
 }
 
@@ -1699,7 +1758,8 @@ pub(super) mod tests {
         let error = validate_output_format(OutputFormat::Sarif)
             .expect_err("sarif should be rejected for coverage analyze");
         assert!(error.contains("only supports --format json or --format human"));
-        assert!(error.contains("Sarif"));
+        assert!(error.contains("sarif"));
+        assert!(!error.contains("Sarif"));
     }
 
     #[test]
@@ -2948,55 +3008,6 @@ export const createStore = (rows: string[]) => {
         }
     }
 
-    fn unresolved_warning() -> Vec<RuntimeCoverageMessage> {
-        vec![RuntimeCoverageMessage {
-            code: "coverage_unresolved".to_owned(),
-            message: "100% of runtime functions with attempted source resolution could not be mapped to source. No source maps were uploaded for this commit.".to_owned(),
-        }]
-    }
-
-    #[test]
-    fn upload_hint_absent_without_coverage_unresolved_warning() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("dist")).unwrap();
-        std::fs::write(dir.path().join("dist").join("app.js.map"), "{}").unwrap();
-        // A different warning code must not trigger the hint even with local maps.
-        let warnings = vec![RuntimeCoverageMessage {
-            code: "no_runtime_data".to_owned(),
-            message: "no data".to_owned(),
-        }];
-        assert!(source_map_upload_hint(&warnings, dir.path()).is_none());
-    }
-
-    #[test]
-    fn upload_hint_names_the_build_dir_holding_maps() {
-        let dir = tempfile::tempdir().unwrap();
-        let chunks = dir.path().join(".next").join("static").join("chunks");
-        std::fs::create_dir_all(&chunks).unwrap();
-        std::fs::write(chunks.join("main.js.map"), "{}").unwrap();
-        let hint = source_map_upload_hint(&unresolved_warning(), dir.path()).expect("hint");
-        assert!(
-            hint.contains("fallow coverage upload-source-maps --dir .next"),
-            "{hint}"
-        );
-    }
-
-    #[test]
-    fn upload_hint_absent_when_unresolved_but_no_local_maps() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(source_map_upload_hint(&unresolved_warning(), dir.path()).is_none());
-    }
-
-    #[test]
-    fn source_map_scan_skips_node_modules() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("dist").join("node_modules").join("pkg");
-        std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(nested.join("vendor.js.map"), "{}").unwrap();
-        // The only .map lives under node_modules, which the scan skips.
-        assert!(source_map_upload_hint(&unresolved_warning(), dir.path()).is_none());
-    }
-
     #[test]
     fn cloud_finding_decision_keeps_code_called_in_an_earlier_deployment() {
         let unused = static_info("src/db.ts", "applyPragmas", 10, 20);
@@ -3017,23 +3028,6 @@ export const createStore = (rows: string[]) => {
             cloud_finding_decision(&function, &unused).0,
             RuntimeCoverageVerdict::SafeToDelete
         );
-    }
-
-    #[test]
-    fn cloud_observation_days_reads_the_real_evidence_span() {
-        let mut snapshot = cloud_context(1, 0);
-        snapshot.window.period_days = 30;
-        let mut function = cloud_function("src/a.ts", "a", Some(1), Some(1), Some(2));
-        assert_eq!(cloud_observation_days(&snapshot, &function), 30);
-
-        snapshot.evidence_window = Some(crate::coverage::cloud_client::CloudEvidenceWindow {
-            observed_hours: 2.9,
-            deployments_in_period: None,
-        });
-        assert_eq!(cloud_observation_days(&snapshot, &function), 1);
-
-        function.period_tracking_state = Some(CloudTrackingState::NeverCalled);
-        assert_eq!(cloud_observation_days(&snapshot, &function), 30);
     }
 
     #[test]
