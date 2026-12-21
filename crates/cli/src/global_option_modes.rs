@@ -1,6 +1,7 @@
 //! Restrictions within a command that the command-level support row cannot express.
 
 use clap::ArgMatches;
+use fallow_config::OutputFormat;
 use serde_json::{Value, json};
 
 const PROJECT: &str = "project info";
@@ -130,6 +131,23 @@ pub(super) fn describe(option: &str, support: &mut Value) {
             Rule::Excludes(flags) => json!({"conflicts_with": flags}),
         };
     }
+}
+
+pub(super) fn format_rejection(
+    command: &str,
+    leaf: &ArgMatches,
+    output: OutputFormat,
+) -> Option<String> {
+    if command == "duplication"
+        && leaf.value_source("trace") == Some(clap::parser::ValueSource::CommandLine)
+        && !matches!(output, OutputFormat::Human | OutputFormat::Json)
+    {
+        return Some(
+            "`fallow duplication --trace` supports only `--format human` or `--format json`."
+                .to_owned(),
+        );
+    }
+    None
 }
 
 pub(super) fn rejection(command: &str, leaf: &ArgMatches, option: &str) -> Option<String> {

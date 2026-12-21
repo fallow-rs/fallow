@@ -192,6 +192,7 @@ fn envelope_schema_versions_are_exact_and_independent() {
     for name in [
         "CoverageAnalyzeSchemaVersion",
         "CrossRepoImpactSchemaVersion",
+        "ImpactMutationSchemaVersion",
         "ImpactReportSchemaVersion",
         "SecuritySchemaVersion",
     ] {

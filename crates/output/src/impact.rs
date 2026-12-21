@@ -331,6 +331,88 @@ pub fn serialize_cross_repo_impact_json_output(
     Ok(value)
 }
 
+crate::wire::report_version!(ImpactMutationSchemaVersion);
+
+/// Mutation subcommand executed under `fallow project impact`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ImpactMutationAction {
+    /// Enabled Impact tracking for the current project.
+    Enable,
+    /// Disabled Impact tracking for the current project.
+    Disable,
+    /// Updated the user-global default for new projects.
+    Default,
+    /// Deleted stored Impact history.
+    Reset,
+}
+
+/// User-global Impact default setting (`on` or `off`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ImpactDefaultState {
+    /// Record Impact in new projects by default.
+    On,
+    /// Require per-project opt-in for new projects.
+    Off,
+}
+
+/// Scope of a `fallow project impact reset` mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum ImpactResetScope {
+    /// Reset only the current project's Impact history.
+    Project,
+    /// Reset Impact history for every project.
+    All,
+}
+
+/// Result of `fallow project impact enable|disable|default|reset --format json`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(title = "fallow project impact enable|disable|default|reset --format json")
+)]
+pub struct ImpactMutationOutput {
+    /// Output-shape version for this mutation result; currently `1`.
+    pub schema_version: ImpactMutationSchemaVersion,
+    /// Mutation subcommand that ran.
+    pub action: ImpactMutationAction,
+    /// Effective enabled state after `enable`, `disable`, or `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Whether the effective setting changed (`enable`, `disable`, `default`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<bool>,
+    /// User-global default setting after `default` (`"on"` or `"off"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<ImpactDefaultState>,
+    /// Scope of `reset` (`"project"` or `"all"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ImpactResetScope>,
+    /// Whether `reset` removed any stored Impact history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<bool>,
+}
+
+/// Serialize the `fallow project impact enable|disable|default|reset --format json` envelope.
+///
+/// # Errors
+///
+/// Returns a serde error when the mutation result cannot be converted to JSON.
+pub fn serialize_impact_mutation_json_output(
+    output: ImpactMutationOutput,
+    analysis_run_id: Option<&str>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let mut value = serialize_named_json_output(output, "impact")?;
+    attach_telemetry_meta(&mut value, analysis_run_id);
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +475,31 @@ mod tests {
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["project_count"], 1);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-2");
+    }
+
+    #[test]
+    fn impact_mutation_envelope_sets_kind_protocol_and_schema_version() {
+        let value = serialize_impact_mutation_json_output(
+            ImpactMutationOutput {
+                schema_version: ImpactMutationSchemaVersion::V1,
+                action: ImpactMutationAction::Enable,
+                enabled: Some(true),
+                changed: Some(true),
+                default: None,
+                scope: None,
+                removed: None,
+            },
+            None,
+        )
+        .expect("impact mutation output should serialize");
+        assert_eq!(value["kind"], "impact");
+        assert!(value["protocol_version"].is_u64());
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["action"], "enable");
+        assert_eq!(value["enabled"], true);
+        assert_eq!(value["changed"], true);
+        assert!(value.get("default").is_none());
+        assert!(value.get("scope").is_none());
+        assert!(value.get("removed").is_none());
     }
 }

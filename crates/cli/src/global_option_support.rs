@@ -527,6 +527,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--format",
         &[&[
             supported_with_formats("init", &[Format::Human], FORMAT_MESSAGE),
+            supported_with_formats("setup ci-template", &[Format::Human], FORMAT_MESSAGE),
             supported_with_formats(
                 "project info",
                 &[Format::Human, Format::Json],
@@ -539,6 +540,26 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             ),
             supported_with_formats(
                 "project boundaries",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact enable",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact disable",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact default",
+                &[Format::Human, Format::Json],
+                FORMAT_MESSAGE,
+            ),
+            supported_with_formats(
+                "project impact reset",
                 &[Format::Human, Format::Json],
                 FORMAT_MESSAGE,
             ),
@@ -1005,6 +1026,11 @@ pub fn rejected_option(
             row.lookup(command)
         };
         let id = global_arg_id(root, row.option)?;
+        if row.option == "--format"
+            && let Some(message) = modes::format_rejection(command, leaf, output)
+        {
+            return Some(message);
+        }
         if leaf.value_source(id) != Some(ValueSource::CommandLine) {
             return None;
         }

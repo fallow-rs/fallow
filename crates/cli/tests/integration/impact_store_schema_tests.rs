@@ -872,3 +872,214 @@ fn impact_disable_exits_2_when_the_store_folder_is_read_only() {
     assert!(!output.stdout.contains("disabled"), "{}", output.stdout);
     assert_eq!(read(&store), before, "the store is unchanged");
 }
+
+fn run_isolated_json(home: &Path, args: &[&str]) -> serde_json::Value {
+    let output = run_isolated(home, args);
+    assert_eq!(output.code, 0, "{args:?} stderr: {}", output.stderr);
+    serde_json::from_str(&output.stdout).expect("valid json output")
+}
+
+#[test]
+fn impact_mutations_emit_json_with_quiet_and_reject_unsupported_formats_before_writing() {
+    let home = tempfile::tempdir().expect("home tempdir");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let root = project.path().to_str().expect("utf8 root");
+
+    let rejected_enable = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "enable", "--root", root, "--format", "sarif", "--quiet",
+        ],
+    );
+    assert_eq!(
+        rejected_enable.code, 2,
+        "stderr: {}",
+        rejected_enable.stderr
+    );
+    let status_json = run_isolated_json(
+        home.path(),
+        &[
+            "project", "impact", "status", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(
+        status_json["enabled"], false,
+        "unsupported format must not mutate state: {status_json}"
+    );
+
+    let enable_json = run_isolated_json(
+        home.path(),
+        &[
+            "project", "impact", "enable", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(enable_json["action"], "enable");
+    assert_eq!(enable_json["enabled"], true);
+    assert_eq!(enable_json["changed"], true);
+
+    let store = find_store(home.path());
+    let before_reset = read(&store);
+    let rejected_reset = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "reset", "--all", "--root", root, "--format", "sarif",
+        ],
+    );
+    assert_eq!(rejected_reset.code, 2, "stderr: {}", rejected_reset.stderr);
+    assert_eq!(read(&store), before_reset);
+
+    let mut env = isolated_env(home.path());
+    env.push(("FALLOW_FORMAT", "sarif".to_owned()));
+    let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let env_rejected = run_fallow_raw_with_env(
+        &["project", "impact", "reset", "--all", "--root", root],
+        &env_refs,
+    );
+    assert_eq!(env_rejected.code, 2, "stderr: {}", env_rejected.stderr);
+    assert_eq!(read(&store), before_reset);
+
+    let disable_json = run_isolated_json(
+        home.path(),
+        &[
+            "project", "impact", "disable", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(disable_json["action"], "disable");
+    assert_eq!(disable_json["enabled"], false);
+    assert_eq!(disable_json["changed"], true);
+
+    let default_json = run_isolated_json(
+        home.path(),
+        &[
+            "project", "impact", "default", "on", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(default_json["action"], "default");
+    assert_eq!(default_json["default"], "on");
+    assert_eq!(default_json["enabled"], true);
+
+    let reset_json = run_isolated_json(
+        home.path(),
+        &[
+            "project", "impact", "reset", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(reset_json["kind"], "impact");
+    assert_eq!(reset_json["schema_version"], 1);
+    assert!(reset_json["protocol_version"].is_u64());
+    assert_eq!(reset_json["action"], "reset");
+    assert_eq!(reset_json["scope"], "project");
+    assert_eq!(reset_json["removed"], true);
+}
+
+#[test]
+fn impact_enable_and_disable_changed_reflects_global_default() {
+    let home = tempfile::tempdir().expect("home tempdir");
+    let project_disable = tempfile::tempdir().expect("project_disable tempdir");
+    let project_enable_with_default_on =
+        tempfile::tempdir().expect("project_enable_with_default_on tempdir");
+    let project_enable_with_default_off =
+        tempfile::tempdir().expect("project_enable_with_default_off tempdir");
+
+    let root_disable = project_disable.path().to_str().expect("utf8 root");
+    let root_on = project_enable_with_default_on
+        .path()
+        .to_str()
+        .expect("utf8 root");
+    let root_off = project_enable_with_default_off
+        .path()
+        .to_str()
+        .expect("utf8 root");
+
+    let default_on = run_isolated(
+        home.path(),
+        &["project", "impact", "default", "on", "-qfjson"],
+    );
+    assert_eq!(default_on.code, 0, "stderr: {}", default_on.stderr);
+
+    // With default on, disabling a fresh project flips effective status from enabled to disabled.
+    let first_disable = run_isolated(
+        home.path(),
+        &[
+            "project",
+            "impact",
+            "disable",
+            "--root",
+            root_disable,
+            "-qfjson",
+        ],
+    );
+    assert_eq!(first_disable.code, 0, "stderr: {}", first_disable.stderr);
+    let disable_json: serde_json::Value =
+        serde_json::from_str(&first_disable.stdout).expect("disable json");
+    assert_eq!(disable_json["kind"], "impact");
+    assert_eq!(disable_json["schema_version"], 1);
+    assert!(disable_json["protocol_version"].is_u64());
+    assert_eq!(disable_json["action"], "disable");
+    assert_eq!(disable_json["enabled"], false);
+    assert_eq!(disable_json["changed"], true, "{disable_json}");
+
+    // A second disable leaves effective status unchanged.
+    let second_disable = run_isolated(
+        home.path(),
+        &[
+            "project",
+            "impact",
+            "disable",
+            "--root",
+            root_disable,
+            "-qfjson",
+        ],
+    );
+    assert_eq!(second_disable.code, 0, "stderr: {}", second_disable.stderr);
+    let second_disable_json: serde_json::Value =
+        serde_json::from_str(&second_disable.stdout).expect("second disable json");
+    assert_eq!(
+        second_disable_json["changed"], false,
+        "{second_disable_json}"
+    );
+
+    // With default on, enabling a fresh project does not flip effective status (already enabled).
+    let enable_under_default_on = run_isolated(
+        home.path(),
+        &["project", "impact", "enable", "--root", root_on, "-qfjson"],
+    );
+    assert_eq!(
+        enable_under_default_on.code, 0,
+        "stderr: {}",
+        enable_under_default_on.stderr
+    );
+    let enable_on_json: serde_json::Value =
+        serde_json::from_str(&enable_under_default_on.stdout).expect("enable json");
+    assert_eq!(enable_on_json["enabled"], true);
+    assert_eq!(enable_on_json["changed"], false, "{enable_on_json}");
+
+    // With default off, enabling a fresh project flips effective status from disabled to enabled.
+    let default_off = run_isolated(
+        home.path(),
+        &["project", "impact", "default", "off", "-qfjson"],
+    );
+    assert_eq!(default_off.code, 0, "stderr: {}", default_off.stderr);
+    let enable_under_default_off = run_isolated(
+        home.path(),
+        &["project", "impact", "enable", "--root", root_off, "-qfjson"],
+    );
+    assert_eq!(
+        enable_under_default_off.code, 0,
+        "stderr: {}",
+        enable_under_default_off.stderr
+    );
+    let enable_off_json: serde_json::Value =
+        serde_json::from_str(&enable_under_default_off.stdout).expect("enable json");
+    assert_eq!(enable_off_json["enabled"], true);
+    assert_eq!(enable_off_json["changed"], true, "{enable_off_json}");
+
+    let second_enable = run_isolated(
+        home.path(),
+        &["project", "impact", "enable", "--root", root_off, "-qfjson"],
+    );
+    assert_eq!(second_enable.code, 0, "stderr: {}", second_enable.stderr);
+    let second_enable_json: serde_json::Value =
+        serde_json::from_str(&second_enable.stdout).expect("second enable json");
+    assert_eq!(second_enable_json["changed"], false, "{second_enable_json}");
+}

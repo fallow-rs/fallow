@@ -976,3 +976,125 @@ fn project_list_commands_reject_unsupported_explicit_formats() {
         }
     }
 }
+
+#[test]
+fn duplication_trace_rejects_formats_outside_human_and_json() {
+    for accepted in [
+        &["duplication", "--trace", "dup:abc"][..],
+        &["duplication", "--trace", "dup:abc", "--format", "human"],
+        &["duplication", "--trace", "dup:abc", "--format", "json"],
+        &[
+            "duplication",
+            "--trace",
+            "dup:abc",
+            "--ci",
+            "--format",
+            "json",
+        ],
+        &["duplication", "--trace", "src/a.js:3", "--format", "json"],
+        &["duplication", "--format", "sarif"],
+        &["duplication", "--format", "compact"],
+        &["duplication", "--format", "markdown"],
+        &["duplication", "--format", "codeclimate"],
+        &["duplication", "--format", "github-summary"],
+        &["duplication", "--ci"],
+    ] {
+        assert_eq!(rejection(accepted), None, "{accepted:?}");
+    }
+
+    for rejected_args in [
+        &["duplication", "--trace", "dup:abc", "--format", "compact"][..],
+        &["duplication", "--trace", "dup:abc", "--format", "markdown"],
+        &["duplication", "--trace", "dup:abc", "--format", "sarif"],
+        &[
+            "duplication",
+            "--trace",
+            "dup:abc",
+            "--format",
+            "codeclimate",
+        ],
+        &[
+            "duplication",
+            "--trace",
+            "dup:abc",
+            "--format",
+            "github-summary",
+        ],
+        &["duplication", "--trace", "src/a.js:3", "--format", "sarif"],
+        &["duplication", "--trace", "dup:abc", "--ci"],
+    ] {
+        let message = rejection(rejected_args)
+            .unwrap_or_else(|| panic!("{rejected_args:?} must be rejected"));
+        assert_eq!(
+            message,
+            "`fallow duplication --trace` supports only `--format human` or `--format json`.",
+            "{rejected_args:?}"
+        );
+    }
+}
+
+#[test]
+fn setup_ci_template_rejects_non_human_explicit_formats() {
+    assert_eq!(rejection(&["setup", "ci-template", "gitlab"]), None);
+    assert_eq!(
+        rejection(&["setup", "ci-template", "gitlab", "--format", "human"]),
+        None
+    );
+    for args in [
+        &["setup", "ci-template", "gitlab", "--format", "json"][..],
+        &["setup", "ci-template", "gitlab", "-f", "sarif"],
+        &["setup", "ci-template", "gitlab", "-qfjson"],
+        &["setup", "ci-template", "gitlab", "--format", "compact"],
+    ] {
+        let message = rejection(args).unwrap_or_else(|| panic!("{args:?} must be rejected"));
+        assert_eq!(
+            message, "`fallow setup ci-template` supports only `--format human`.",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn project_impact_mutations_reject_unsupported_explicit_formats() {
+    for (command, expected_name) in [
+        (
+            &["project", "impact", "enable"][..],
+            "project impact enable",
+        ),
+        (&["project", "impact", "disable"], "project impact disable"),
+        (
+            &["project", "impact", "default", "on"],
+            "project impact default",
+        ),
+        (&["project", "impact", "reset"], "project impact reset"),
+    ] {
+        assert_eq!(rejection(command), None, "{expected_name}");
+        for accepted in ["human", "json"] {
+            let mut argv = command.to_vec();
+            argv.extend(["--format", accepted]);
+            assert_eq!(
+                rejection(&argv),
+                None,
+                "{expected_name} --format {accepted}"
+            );
+        }
+        for rejected_format in ["sarif", "compact", "markdown", "codeclimate"] {
+            let mut argv = command.to_vec();
+            argv.extend(["--format", rejected_format]);
+            let message = rejection(&argv).unwrap_or_else(|| {
+                panic!("{expected_name} --format {rejected_format} must be rejected")
+            });
+            assert_eq!(
+                message,
+                format!(
+                    "`fallow {expected_name}` supports only `--format human` or `--format json`."
+                ),
+                "{expected_name} --format {rejected_format}"
+            );
+        }
+    }
+    assert_eq!(
+        rejection(&["project", "impact", "statusline", "--format", "json"]),
+        None
+    );
+}

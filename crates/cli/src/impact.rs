@@ -463,7 +463,7 @@ fn sweep_old_stores(keep_key: &str, max_age: std::time::Duration) {
 /// Fallow wrote it, when it cannot be read, or when the write fails.
 pub fn enable(root: &Path) -> Result<bool, StoreWriteError> {
     store::transact(root, OnInvalid::Replace, |store| {
-        let was_enabled = store.enabled;
+        let (was_enabled, _) = resolve_enabled(store);
         store.enabled = true;
         store.explicit_decision = true;
         Change::Write(!was_enabled)
@@ -481,7 +481,7 @@ pub fn enable(root: &Path) -> Result<bool, StoreWriteError> {
 /// Fallow wrote it, when it is not usable, or when the write fails.
 pub fn disable(root: &Path) -> Result<bool, StoreWriteError> {
     store::transact(root, OnInvalid::Stop, |store| {
-        let was_enabled = store.enabled;
+        let (was_enabled, _) = resolve_enabled(store);
         store.enabled = false;
         store.explicit_decision = true;
         Change::Write(was_enabled)

@@ -448,9 +448,11 @@ pub use health_vital_signs::{
 };
 pub use impact::{
     ContainmentEvent, CrossRepoImpactReport, CrossRepoImpactSchemaVersion, CrossRepoProjectEntry,
-    CrossRepoTotals, EnabledSource, GateRunCounts, ImpactCounts, ImpactReport,
-    ImpactReportSchemaVersion, ImpactTrendDirection, ResolutionEvent, TrendSummary,
-    serialize_cross_repo_impact_json_output, serialize_impact_json_output,
+    CrossRepoTotals, EnabledSource, GateRunCounts, ImpactCounts, ImpactDefaultState,
+    ImpactMutationAction, ImpactMutationOutput, ImpactMutationSchemaVersion, ImpactReport,
+    ImpactReportSchemaVersion, ImpactResetScope, ImpactTrendDirection, ResolutionEvent,
+    TrendSummary, serialize_cross_repo_impact_json_output, serialize_impact_json_output,
+    serialize_impact_mutation_json_output,
 };
 pub use inspect_envelopes::{
     ExplainExampleFile, ExplainOutput, InspectCloudCaller, InspectCloudErrors,
