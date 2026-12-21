@@ -95,7 +95,7 @@ pub use keep_export_tags::{KeepExportTag, KeepExportTags};
 pub use markup_extensions::{
     DEFAULT_MARKUP_EXTENSIONS, resolve_markup_extensions, template_markup_extension,
 };
-pub use merge::{ProductionSource, ProductionSources};
+pub use merge::{ConfigOrigin, ProductionSource, ProductionSources};
 pub use mutation::{
     MutationConfig, MutationOperatorName, MutationReachSelection, MutationRetryScope,
     MutationRunner,

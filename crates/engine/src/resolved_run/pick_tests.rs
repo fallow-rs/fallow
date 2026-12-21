@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use fallow_config::{
-    PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
-    ProductionAnalysis, ProductionConfig, ProductionSources,
+    ConfigOrigin, PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV,
+    PRODUCTION_HEALTH_ENV, PerAnalysisProductionConfig, ProductionAnalysis, ProductionConfig,
+    ProductionSources,
 };
 use fallow_types::sourced::{Given, Layer, Origin, Scope, Source, Sourced};
 use proptest::prelude::*;
@@ -123,7 +124,14 @@ fn every_case() -> Vec<Case> {
             Some(json) => {
                 let raw: serde_json::Value = serde_json::from_str(json).unwrap();
                 let config: ProductionConfig = serde_json::from_value(raw.clone()).unwrap();
-                let sources = ProductionSources::from_production_value(&raw, file.as_deref());
+                let sources = file
+                    .as_ref()
+                    .map_or_else(ProductionSources::default, |path| {
+                        ProductionSources::from_production_value(
+                            &raw,
+                            ConfigOrigin::Local(path.clone()),
+                        )
+                    });
                 (config, sources, json)
             }
             None => (
@@ -298,6 +306,90 @@ fn decide_production_equals_production_flags_for_every_input() {
             );
         }
     }
+}
+
+#[test]
+fn decide_production_cites_sanitized_remote_origin() {
+    let entry_file = PathBuf::from("project/.fallowrc.json");
+    let raw = serde_json::json!(true);
+    let config: ProductionConfig = serde_json::from_value(raw.clone()).unwrap();
+    let remote = "https://example.com/shared.json";
+    let sources =
+        ProductionSources::from_production_value(&raw, ConfigOrigin::Remote(remote.to_owned()));
+
+    let decided = decide_production(
+        &ProductionInputs::default(),
+        &config,
+        &sources,
+        Some(&entry_file),
+    );
+    let expected = Sourced::new(
+        true,
+        Source::ConfigFile {
+            file: PathBuf::from(remote),
+            key: "production",
+        },
+        Scope::Global,
+    );
+    assert_eq!(decided.dead_code, expected);
+    assert_eq!(decided.health, expected);
+    assert_eq!(decided.duplication, expected);
+}
+
+#[test]
+fn decide_production_preserves_true_when_sources_are_unpopulated() {
+    let entry_file = PathBuf::from("project/.fallowrc.json");
+    let empty_sources = ProductionSources::default();
+
+    let global = decide_production(
+        &ProductionInputs::default(),
+        &ProductionConfig::Global(true),
+        &empty_sources,
+        Some(&entry_file),
+    );
+    let expected_global = Sourced::new(
+        true,
+        Source::ConfigFile {
+            file: entry_file.clone(),
+            key: "production",
+        },
+        Scope::Global,
+    );
+    assert_eq!(global.dead_code, expected_global);
+    assert_eq!(global.health, expected_global);
+    assert_eq!(global.duplication, expected_global);
+
+    let per_analysis = decide_production(
+        &ProductionInputs::default(),
+        &ProductionConfig::PerAnalysis(PerAnalysisProductionConfig {
+            dead_code: true,
+            health: false,
+            duplication: false,
+            ignore: Vec::new(),
+        }),
+        &empty_sources,
+        Some(&entry_file),
+    );
+    assert_eq!(
+        per_analysis.dead_code,
+        Sourced::new(
+            true,
+            Source::ConfigFile {
+                file: entry_file,
+                key: "production.deadCode",
+            },
+            Scope::Analysis,
+        )
+    );
+    let default_off = Sourced::new(
+        false,
+        Source::Default {
+            rule: "production-off",
+        },
+        Scope::Global,
+    );
+    assert_eq!(per_analysis.health, default_off);
+    assert_eq!(per_analysis.duplication, default_off);
 }
 
 const LAYERS: [Layer; 4] = [

@@ -871,7 +871,7 @@ impl ExtendsResolver {
         if self.migrating {
             migration::canonicalize_source_aliases(&mut value);
         }
-        let own_sources = super::ProductionSources::from_raw_value(&value, Some(path));
+        let own_sources = super::ProductionSources::from_local_value(&value, path);
         if extends.is_empty() {
             self.production_sources = own_sources;
             return Ok(value);
@@ -980,7 +980,7 @@ impl ExtendsResolver {
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
         super::rule_groups::prepare(&mut value, self.migrating)?;
-        let own_sources = super::ProductionSources::from_raw_value(&value, None);
+        let own_sources = super::ProductionSources::from_remote_value(&value, &url_display);
         if extends.is_empty() {
             self.production_sources = own_sources;
             return Ok(value);

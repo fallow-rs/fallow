@@ -143,23 +143,43 @@ const fn production_config_key(analysis: ProductionAnalysis) -> &'static str {
 
 /// The config candidate when a config file explicitly set `production` for
 /// `analysis`. The bool form applies to every analysis; each key of the object
-/// form applies to one analysis.
+/// form applies to one analysis. When `sources` has no recorded origin (for
+/// example, a caller deserialized `FallowConfig` directly), a `true` value
+/// still cites `entry_file` so production mode is never silently dropped.
 fn production_config_value(
     config: &ProductionConfig,
     sources: &ProductionSources,
     entry_file: &Path,
     analysis: ProductionAnalysis,
 ) -> Option<Sourced<bool>> {
-    let source = sources.for_analysis(analysis)?;
-    let (key, scope) = if source.global {
-        ("production", Scope::Global)
-    } else {
-        (production_config_key(analysis), Scope::Analysis)
+    if let Some(source) = sources.for_analysis(analysis) {
+        let (key, scope) = if source.global {
+            ("production", Scope::Global)
+        } else {
+            (production_config_key(analysis), Scope::Analysis)
+        };
+        return Some(Sourced::new(
+            config.for_analysis(analysis),
+            Source::ConfigFile {
+                file: source.origin.to_path_buf(),
+                key,
+            },
+            scope,
+        ));
+    }
+    if !config.for_analysis(analysis) {
+        return None;
+    }
+    let (key, scope) = match config {
+        ProductionConfig::Global(_) => ("production", Scope::Global),
+        ProductionConfig::PerAnalysis(_) => (production_config_key(analysis), Scope::Analysis),
     };
-    let file = source.file.as_deref().unwrap_or(entry_file).to_path_buf();
     Some(Sourced::new(
-        config.for_analysis(analysis),
-        Source::ConfigFile { file, key },
+        true,
+        Source::ConfigFile {
+            file: entry_file.to_path_buf(),
+            key,
+        },
         scope,
     ))
 }
