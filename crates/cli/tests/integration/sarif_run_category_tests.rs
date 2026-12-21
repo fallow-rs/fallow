@@ -767,3 +767,164 @@ fn flags_and_security_sarif_percent_encode_special_filename_uris() {
         "security SARIF must percent-encode # in URIs: {sec_uris:?}"
     );
 }
+
+#[test]
+fn bare_sarif_file_matches_direct_and_replayed_combined_sarif() {
+    let tmp = project();
+    let canonical = tmp.path().canonicalize().expect("canonical root");
+    let root = canonical.to_str().expect("UTF-8 root");
+    let out_dir = TempDir::new().expect("output dir");
+    let sarif_path = canonical.join("out").join("combined.sarif");
+    let sarif_arg = sarif_path.to_str().expect("UTF-8 sarif path");
+
+    let json_out = run_ok(&[
+        "--root",
+        root,
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "json",
+        "--sarif-file",
+        sarif_arg,
+    ]);
+    let envelope = parse_json(&json_out);
+    let sarif_request = &envelope["request_outcomes"]["sarif-file"];
+    assert_eq!(
+        sarif_request["status"], "applied",
+        "sarif-file request outcome: {sarif_request}"
+    );
+    assert_eq!(sarif_request["requested"], sarif_arg);
+
+    let file_sarif: Value =
+        serde_json::from_str(&fs::read_to_string(&sarif_path).expect("read combined sarif file"))
+            .expect("parse combined sarif file");
+    let direct_sarif = parse_json(&run_ok(&bare_args(root, "sarif")));
+    let saved_json = out_dir.path().join("bare.json");
+    fs::write(&saved_json, &json_out.stdout).expect("write saved json");
+    let replayed_sarif = report_from(&saved_json, root);
+
+    assert_distinct_categories(&file_sarif, &BARE_CATEGORIES);
+    for run in file_sarif["runs"].as_array().expect("runs array") {
+        assert!(
+            !run["results"].as_array().expect("results array").is_empty(),
+            "each analysis run must carry its findings: {run}"
+        );
+    }
+    assert_eq!(
+        file_sarif, direct_sarif,
+        "--sarif-file must match direct combined --format sarif"
+    );
+    assert_eq!(
+        file_sarif, replayed_sarif,
+        "--sarif-file must match report --from --format sarif"
+    );
+}
+
+#[test]
+fn bare_sarif_file_includes_health_findings_when_dead_code_is_clean() {
+    let tmp = TempDir::new().expect("temp dir");
+    let root = tmp.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"health-only-sarif-file","main":"src/index.ts"}"#,
+    );
+    write(
+        root,
+        "src/index.ts",
+        "import { compute } from './compute';\nexport const result = compute([]);\n",
+    );
+    write(root, "src/compute.ts", &complex_function("compute"));
+
+    let canonical = root.canonicalize().expect("canonical root");
+    let root_str = canonical.to_str().expect("UTF-8 root");
+    let sarif_path = canonical.join("health-only.sarif");
+    let sarif_arg = sarif_path.to_str().expect("UTF-8 sarif path");
+
+    let json_out = run_ok(&[
+        "--root",
+        root_str,
+        "--quiet",
+        "--no-cache",
+        "--format",
+        "json",
+        "--sarif-file",
+        sarif_arg,
+    ]);
+    let envelope = parse_json(&json_out);
+    assert!(
+        envelope["health"]["findings"]
+            .as_array()
+            .is_some_and(|findings| !findings.is_empty())
+            || envelope["summary"]["total_findings"]
+                .as_u64()
+                .is_some_and(|n| n > 0),
+        "health-only fixture must report health findings in JSON: {envelope}"
+    );
+
+    let file_sarif: Value =
+        serde_json::from_str(&fs::read_to_string(&sarif_path).expect("read health-only sarif"))
+            .expect("parse health-only sarif");
+    let direct_sarif = parse_json(&run_ok(&bare_args(root_str, "sarif")));
+    assert_eq!(
+        file_sarif, direct_sarif,
+        "health-only --sarif-file must match direct combined --format sarif"
+    );
+    assert_distinct_categories(&file_sarif, &["fallow/dead-code/", "fallow/health/"]);
+    let health_run = file_sarif["runs"]
+        .as_array()
+        .expect("runs array")
+        .iter()
+        .find(|run| run["automationDetails"]["id"] == "fallow/health/")
+        .expect("health SARIF run");
+    assert!(
+        !health_run["results"]
+            .as_array()
+            .expect("health results")
+            .is_empty(),
+        "health run in --sarif-file must contain the health findings: {health_run}"
+    );
+}
+
+#[test]
+fn clean_duplication_only_combined_sarif_emits_empty_duplication_run() {
+    let tmp = clean_git_project();
+    let root = tmp.path().to_str().expect("UTF-8 root");
+    let saved_dir = TempDir::new().expect("saved dir");
+
+    let direct_out = run_ok(&[
+        "--root",
+        root,
+        "--quiet",
+        "--no-cache",
+        "--only-analyses",
+        "duplication",
+        "--format",
+        "sarif",
+    ]);
+    let direct = parse_json(&direct_out);
+    assert_distinct_categories(&direct, &["fallow/duplication/"]);
+    assert_all_runs_zero_results(&direct);
+    assert_eq!(
+        direct["runs"][0]["tool"]["driver"]["rules"][0]["id"],
+        "fallow/code-duplication"
+    );
+
+    let json_out = run_ok(&[
+        "--root",
+        root,
+        "--quiet",
+        "--no-cache",
+        "--only-analyses",
+        "duplication",
+        "--format",
+        "json",
+    ]);
+    let saved = saved_dir.path().join("duplication-only.json");
+    fs::write(&saved, &json_out.stdout).expect("write saved json");
+    let replayed = report_from(&saved, root);
+    assert_eq!(
+        replayed, direct,
+        "report --from must emit the same empty duplication run as direct combined SARIF"
+    );
+}

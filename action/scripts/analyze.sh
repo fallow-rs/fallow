@@ -441,7 +441,7 @@ fi
 valid_sarif() {
   [ -s "$1" ] && jq -e '
     .version == "2.1.0"
-    and (.runs | type == "array")
+    and (.runs | type == "array" and length > 0)
     and all(.runs[]?; ((.results // []) | type == "array"))
   ' "$1" > /dev/null 2>&1
 }

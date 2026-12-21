@@ -56,6 +56,14 @@ pub(super) fn print_combined_report(
     )?;
     print_section_ignore_list_notes(opts, check_result, duplication_result, health_result);
     record_unjudged_baselines(opts, check_result, duplication_result, health_result);
+    if let Some(sarif_path) = opts.sarif_file {
+        let sarif = build_combined_sarif(check_result, duplication_result, health_result);
+        report::sarif::write_sarif_document_to_file(
+            sarif_path,
+            opts.flags.contains(CombinedFlags::QUIET),
+            &sarif,
+        );
+    }
     crate::json_file::write(|style| {
         let sections = CombinedSections {
             check: check_result,
@@ -1378,12 +1386,12 @@ fn json_output_error(error: &serde_json::Error) -> ExitCode {
     )
 }
 
-/// Print combined SARIF with multiple runs (one per analysis).
-fn print_combined_sarif(
-    check: Option<&CheckResult>,
-    duplication: Option<&DuplicationResult>,
-    health: Option<&HealthResult>,
-) -> ExitCode {
+/// Build combined SARIF with one categorized run per completed analysis.
+fn build_combined_sarif<'a>(
+    check: Option<&'a CheckResult>,
+    duplication: Option<&'a DuplicationResult>,
+    health: Option<&'a HealthResult>,
+) -> fallow_output::SarifDocument<'a> {
     let mut combined = fallow_output::SarifDocument::without_runs();
 
     if let Some(result) = check {
@@ -1401,13 +1409,20 @@ fn print_combined_sarif(
         combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DEAD_CODE);
     }
 
-    if let Some(sarif) = duplication.and_then(|result| {
-        fallow_output::duplication_run_sarif_document(report::api_duplication_sarif_input(
-            &result.report,
-            &result.config.root,
-        ))
-    }) {
-        combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
+    if let Some(result) = duplication {
+        let input = report::api_duplication_sarif_input(&result.report, &result.config.root);
+        let sarif = fallow_output::duplication_run_sarif_document(input).or_else(|| {
+            (check.is_none() && health.is_none()).then(|| {
+                fallow_output::duplication_sarif_document(
+                    input.report,
+                    input.root,
+                    input.rule_builder,
+                )
+            })
+        });
+        if let Some(sarif) = sarif {
+            combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
+        }
     }
 
     if let Some(result) = health {
@@ -1417,6 +1432,16 @@ fn print_combined_sarif(
         );
     }
 
+    combined
+}
+
+/// Print combined SARIF with multiple runs (one per analysis).
+fn print_combined_sarif(
+    check: Option<&CheckResult>,
+    duplication: Option<&DuplicationResult>,
+    health: Option<&HealthResult>,
+) -> ExitCode {
+    let combined = build_combined_sarif(check, duplication, health);
     match report::write_pretty_report(&combined) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => emit_input_error(
