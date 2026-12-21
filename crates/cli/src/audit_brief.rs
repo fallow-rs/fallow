@@ -94,8 +94,7 @@ pub fn build_brief_output_with_diff(
     )
 }
 
-/// Build the reused "subtract" section (dead-code / duplication / complexity)
-/// for the brief JSON value, mirroring `fallow audit --format json`.
+/// Build the reused subtract sections for the brief JSON value.
 fn build_brief_subtract_sections(
     result: &AuditResult,
 ) -> Result<ReviewBriefSubtractSections, ExitCode> {
@@ -113,6 +112,7 @@ fn build_brief_subtract_sections(
         dead_code: obj.remove("dead_code"),
         duplication: obj.remove("duplication"),
         complexity: obj.remove("complexity"),
+        diff_risk: (!result.diff_risk.is_empty()).then(|| result.diff_risk.clone()),
     })
 }
 

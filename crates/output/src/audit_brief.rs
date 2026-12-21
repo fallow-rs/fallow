@@ -786,6 +786,10 @@ pub struct ReviewBriefWireOutput<
     /// `changed_files_count` is 0, because the audit then runs no analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<Complexity>,
+    /// Diff-risk findings scoped to the audit changeset (for example
+    /// `added-dependency`). Absent when the changeset has no diff-risk findings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_risk: Option<crate::DiffRiskReport>,
     /// Branching conservation across the changeset. Absent when no base
     /// comparison ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -822,6 +826,8 @@ pub struct ReviewBriefSubtractSections<DeadCode = Value, Duplication = Value, Co
     pub duplication: Option<Duplication>,
     /// Complexity subreport, when the CLI produced one for this changeset.
     pub complexity: Option<Complexity>,
+    /// Diff-risk subreport, when the changeset produced diff-risk findings.
+    pub diff_risk: Option<crate::DiffRiskReport>,
 }
 
 /// Build the complete `fallow audit --brief --format json` value.
@@ -884,6 +890,7 @@ where
         dead_code: subtract.dead_code,
         duplication: subtract.duplication,
         complexity: subtract.complexity,
+        diff_risk: subtract.diff_risk,
         branching: brief.branching,
         cleared_complexity: brief.cleared_complexity,
         test_reach: brief.test_reach,
@@ -920,7 +927,17 @@ pub fn serialize_review_brief_json_output<T: Serialize>(
     type_aware: Option<&TypeAwareMeta>,
     analysis_run_id: Option<&str>,
 ) -> Result<Value, serde_json::Error> {
-    serialize_agent_contract_json_output(output, "audit-brief", type_aware, analysis_run_id)
+    let mut value =
+        serialize_agent_contract_json_output(output, "audit-brief", type_aware, analysis_run_id)?;
+    if let (Some(meta), Some(root)) = (type_aware, value.as_object_mut()) {
+        let meta_entry = root
+            .entry("_meta".to_owned())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Some(meta_obj) = meta_entry.as_object_mut() {
+            meta_obj.insert("type_aware".to_owned(), serde_json::to_value(meta)?);
+        }
+    }
+    Ok(value)
 }
 
 /// Serialize the standalone decision-surface envelope.
@@ -1032,6 +1049,7 @@ mod tests {
                 dead_code: Some(json!({"findings": []})),
                 duplication: None,
                 complexity: None,
+                diff_risk: None,
             },
         )
         .expect("brief output should serialize")

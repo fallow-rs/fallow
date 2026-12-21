@@ -926,7 +926,7 @@ fn envelope_type_aware(envelope: &serde_json::Value) -> Option<&serde_json::Valu
 /// Resolves the owner of a result from its URI.
 fn owner_of_uri(resolver: &OwnershipResolver) -> impl Fn(&str) -> String + '_ {
     |uri| {
-        let decoded = uri.replace("%5B", "[").replace("%5D", "]");
+        let decoded = fallow_output::decode_sarif_uri(uri);
         grouping::resolve_owner(Path::new(&decoded), Path::new(""), resolver)
     }
 }

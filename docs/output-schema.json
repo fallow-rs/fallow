@@ -24918,6 +24918,17 @@
           ],
           "description": "Duplication findings scoped to the audit changeset. Absent when\n`changed_files_count` is 0, because the audit then runs no analysis."
         },
+        "diff_risk": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DiffRiskReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Diff-risk findings scoped to the audit changeset (for example\n`added-dependency`). Absent when the changeset has no diff-risk findings."
+        },
         "branching": {
           "anyOf": [
             {
@@ -59390,6 +59401,9 @@
         },
         "duplication": {
           "$ref": "#/definitions/CombinedDuplicationSectionSummary"
+        },
+        "diff_risk": {
+          "$ref": "#/definitions/DiffRiskCounts"
         },
         "kind": {
           "type": "string",

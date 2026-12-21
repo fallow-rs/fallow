@@ -5935,7 +5935,7 @@
           "name": "--from",
           "type": "string",
           "required": true,
-          "description": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, `fix`, or bare combined mode)"
+          "description": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `audit-brief`, `security`, `fix`, or bare combined mode)"
         },
         {
           "name": "--changed-files",

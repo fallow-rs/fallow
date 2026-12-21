@@ -234,7 +234,7 @@ pub enum Command {
     Report {
         /// Path to a JSON results file produced by `--format json`
         /// (`dead-code`, `architecture`, `duplication`, `health`, `audit`,
-        /// `security`, `fix`, or bare combined mode).
+        /// `audit-brief`, `security`, `fix`, or bare combined mode).
         #[arg(long, value_name = "PATH")]
         from: PathBuf,
         /// Scope the saved report to a JSON array of root-relative file paths.

@@ -195,6 +195,7 @@ pub fn serialize_audit_programmatic_json(
         dead_code,
         duplication,
         complexity,
+        diff_risk: _,
     } = audit_sections(&output)?;
     let gates = output.gate_outcomes;
     let exit_code = output.exit_code;
@@ -790,6 +791,7 @@ pub(super) fn audit_sections(
         dead_code,
         duplication,
         complexity,
+        diff_risk: (!output.diff_risk.is_empty()).then(|| output.diff_risk.clone()),
     })
 }
 

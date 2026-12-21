@@ -125,6 +125,95 @@ pub fn normalize_uri(path: &str) -> String {
         .replace(']', "%5D")
 }
 
+/// Percent-encode raw path segments per RFC 3986 for SARIF `artifactLocation.uri`.
+///
+/// Preserves `/` path separators (converting `\` to `/`) and percent-encodes
+/// reserved, unsafe, and non-ASCII UTF-8 bytes such as `%`, `#`, `?`, spaces,
+/// `[`, `]`, `;`, and `:`.
+#[must_use]
+pub fn encode_sarif_uri(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+
+    if path
+        .bytes()
+        .all(|byte| byte == b'/' || is_sarif_uri_segment_byte(byte))
+    {
+        return path.to_owned();
+    }
+
+    let mut encoded = String::with_capacity(path.len() + 8);
+    for byte in path.bytes() {
+        if byte == b'/' || byte == b'\\' {
+            encoded.push('/');
+        } else if is_sarif_uri_segment_byte(byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    encoded
+}
+
+/// Percent-decode an RFC 3986 SARIF URI once into a filesystem-style path.
+///
+/// Malformed percent sequences stay literal so the decoder never panics or
+/// drops bytes.
+#[must_use]
+pub fn decode_sarif_uri(uri: &str) -> String {
+    if !uri.contains('%') {
+        return uri.to_owned();
+    }
+    let bytes = uri.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+        {
+            out.push((high << 4) | low);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| uri.to_owned())
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    }
+}
+
+const fn is_sarif_uri_segment_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'-' | b'_'
+                | b'.'
+                | b'~'
+                | b'!'
+                | b'$'
+                | b'&'
+                | b'\''
+                | b'('
+                | b')'
+                | b'*'
+                | b'+'
+                | b','
+                | b'='
+                | b'@'
+        )
+}
+
 /// The filesystem path of a [`normalize_uri`] path: the brackets decoded.
 ///
 /// [`normalize_uri`] does not escape `%`, so a file name that holds a
@@ -269,5 +358,39 @@ mod tests {
             normalize_uri("app\\[lang]\\posts\\[id].tsx"),
             "app/%5Blang%5D/posts/%5Bid%5D.tsx"
         );
+    }
+
+    #[test]
+    fn encode_sarif_uri_encodes_rfc3986_segments_once_and_keeps_normalize_uri_untouched() {
+        let cases = [
+            (
+                "src/#hash?query&equals=.ts",
+                "src/%23hash%3Fquery&equals=.ts",
+            ),
+            ("src/what?query.ts", "src/what%3Fquery.ts"),
+            ("src/percent%25.ts", "src/percent%2525.ts"),
+            ("src/100% done.ts", "src/100%25%20done.ts"),
+            ("src/space name.ts", "src/space%20name.ts"),
+            (
+                "src/\u{65e5}\u{672c}\u{8a9e}-\u{e9}.ts",
+                "src/%E6%97%A5%E6%9C%AC%E8%AA%9E-%C3%A9.ts",
+            ),
+            ("src/[brackets].ts", "src/%5Bbrackets%5D.ts"),
+            ("src/item;1:2.ts", "src/item%3B1%3A2.ts"),
+            ("app\\[lang]\\my file.tsx", "app/%5Blang%5D/my%20file.tsx"),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(encode_sarif_uri(raw), expected, "raw path: {raw}");
+            assert_eq!(
+                decode_sarif_uri(expected),
+                raw.replace('\\', "/"),
+                "round-trip decode: {expected}"
+            );
+        }
+        assert_eq!(decode_sarif_uri("src/a%20b.ts"), "src/a b.ts");
+        assert_eq!(decode_sarif_uri("src/a%2520b.ts"), "src/a%20b.ts");
+        assert_eq!(decode_sarif_uri("src/100%done.ts"), "src/100%done.ts");
+        assert_eq!(normalize_uri("src/space name.ts"), "src/space name.ts");
+        assert_eq!(normalize_uri("src/percent%25.ts"), "src/percent%25.ts");
     }
 }

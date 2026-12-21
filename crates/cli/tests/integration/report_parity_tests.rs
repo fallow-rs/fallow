@@ -1861,3 +1861,208 @@ fn saved_type_aware_markdown_matches_or_is_refused() {
         assert_eq!(saved.stdout, direct.stdout, "{label}");
     }
 }
+
+#[test]
+fn saved_audit_brief_matches_direct_ci_formats_byte_for_byte() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-brief-parity","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+    crate::common::git(root, &["init", "-b", "main"]);
+    crate::common::commit_all(root, "base");
+    std::fs::write(root.join("src/unused.ts"), "export const orphan = 1;\n").unwrap();
+    crate::common::commit_all(root, "add unused file");
+
+    let saved_dir = tempfile::tempdir().expect("saved dir");
+    let saved_path = saved_dir.path().join("brief.saved.json");
+    let save_out = run(
+        root,
+        &[
+            "audit".to_owned(),
+            "--brief".to_owned(),
+            "--base".to_owned(),
+            "HEAD~1".to_owned(),
+            "--root".to_owned(),
+            root.display().to_string(),
+            "--format".to_owned(),
+            "json".to_owned(),
+            "--json-file".to_owned(),
+            saved_path.display().to_string(),
+            "--quiet".to_owned(),
+            "--no-cache".to_owned(),
+        ],
+    );
+    assert_eq!(
+        save_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&save_out.stderr)
+    );
+
+    for format in [
+        "sarif",
+        "codeclimate",
+        "github-summary",
+        "github-annotations",
+    ] {
+        let direct = run(
+            root,
+            &[
+                "audit".to_owned(),
+                "--brief".to_owned(),
+                "--base".to_owned(),
+                "HEAD~1".to_owned(),
+                "--root".to_owned(),
+                root.display().to_string(),
+                "--format".to_owned(),
+                format.to_owned(),
+                "--quiet".to_owned(),
+                "--no-cache".to_owned(),
+            ],
+        );
+        assert_eq!(
+            direct.status.code(),
+            Some(0),
+            "direct {format}: {}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+
+        let replayed = run(
+            root,
+            &[
+                "report".to_owned(),
+                "--from".to_owned(),
+                saved_path.display().to_string(),
+                "--root".to_owned(),
+                root.display().to_string(),
+                "--format".to_owned(),
+                format.to_owned(),
+                "--quiet".to_owned(),
+            ],
+        );
+        assert_eq!(
+            replayed.status.code(),
+            Some(0),
+            "replayed {format}: {}",
+            String::from_utf8_lossy(&replayed.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&replayed.stdout),
+            String::from_utf8_lossy(&direct.stdout),
+            "saved audit-brief {format} must match direct output byte-for-byte"
+        );
+        if matches!(format, "github-summary" | "github-annotations") {
+            let text = String::from_utf8_lossy(&replayed.stdout);
+            assert!(
+                text.contains("Gates: failed audit-verdict."),
+                "replayed {format} must include the audit-verdict gate note: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn saved_audit_brief_preserves_diff_risk_findings_across_ci_formats() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let root_arg = root.display().to_string();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-brief-diff-risk","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"added-dependency":"warn","unused-file":"warn"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+    crate::common::git(root, &["init", "-b", "main"]);
+    crate::common::commit_all(root, "base");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-brief-diff-risk","main":"src/index.ts","dependencies":{"left-pad":"^1.3.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/unused.ts"), "export const orphan = 1;\n").unwrap();
+    crate::common::commit_all(root, "add dependency and unused file");
+
+    let saved_dir = tempfile::tempdir().expect("saved dir");
+    let saved_path = saved_dir.path().join("brief.saved.json");
+    let save_out = run(
+        root,
+        &[
+            "audit",
+            "--brief",
+            "--base",
+            "HEAD~1",
+            "--root",
+            &root_arg,
+            "--format",
+            "json",
+            "--json-file",
+            &saved_path.display().to_string(),
+            "--quiet",
+            "--no-cache",
+        ]
+        .map(ToOwned::to_owned),
+    );
+    assert_eq!(save_out.status.code(), Some(0));
+
+    for format in [
+        "sarif",
+        "codeclimate",
+        "github-summary",
+        "github-annotations",
+    ] {
+        let direct = run(
+            root,
+            &[
+                "audit",
+                "--brief",
+                "--base",
+                "HEAD~1",
+                "--root",
+                &root_arg,
+                "--format",
+                format,
+                "--quiet",
+                "--no-cache",
+            ]
+            .map(ToOwned::to_owned),
+        );
+        assert_eq!(direct.status.code(), Some(0), "direct {format}");
+        let direct_text = String::from_utf8_lossy(&direct.stdout);
+        assert!(
+            direct_text.contains("added-dependency") || direct_text.contains("left-pad"),
+            "direct {format} must include added-dependency finding: {direct_text}"
+        );
+
+        let replayed = run(
+            root,
+            &[
+                "report",
+                "--from",
+                &saved_path.display().to_string(),
+                "--root",
+                &root_arg,
+                "--format",
+                format,
+                "--quiet",
+            ]
+            .map(ToOwned::to_owned),
+        );
+        assert_eq!(replayed.status.code(), Some(0), "replayed {format}");
+        assert_eq!(
+            String::from_utf8_lossy(&replayed.stdout),
+            direct_text,
+            "saved audit-brief {format} must preserve diff_risk findings byte-for-byte"
+        );
+    }
+}

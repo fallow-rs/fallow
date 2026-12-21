@@ -514,11 +514,12 @@ impl Serialize for FingerprintedFinding<'_> {
 /// `startColumn` counts UTF-16 code units of the `snippet` line.
 #[must_use]
 pub fn build_sarif_result(input: SarifResultInput<'_>) -> Value {
+    let uri = crate::json_paths::encode_sarif_uri(input.uri);
     build_sarif_finding(&SarifFindingInput::new(
         input.rule_id,
         input.level,
         input.message,
-        input.uri,
+        &uri,
         input.region,
         input.snippet,
     ))
