@@ -392,7 +392,8 @@ fn build_combined_check_options<'a>(
         diff_index: None,
         baseline: opts.baseline,
         save_baseline: opts.save_baseline,
-        sarif_file: opts.sarif_file,
+        // Combined mode writes the multi-run SARIF file once every selected analysis finishes.
+        sarif_file: None,
         run,
         handover: crate::check::RunHandover {
             walked_files: Some(walked_files),
