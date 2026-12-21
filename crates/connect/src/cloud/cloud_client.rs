@@ -82,12 +82,85 @@ struct RuntimeContextEnvelope {
     data: CloudRuntimeContext,
 }
 
+struct IsJsonObject(bool);
+
+impl<'de> Deserialize<'de> for IsJsonObject {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = IsJsonObject;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(IsJsonObject(true))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                IsJsonObject::deserialize(deserializer)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(IsJsonObject(false))
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 #[derive(Deserialize)]
 struct EnvelopeProbe {
     #[serde(default)]
-    data: Option<serde::de::IgnoredAny>,
-    #[serde(default)]
-    summary: Option<serde::de::IgnoredAny>,
+    data: Option<IsJsonObject>,
 }
 
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -460,9 +533,14 @@ pub fn fetch_runtime_context(request: &CloudRequest) -> Result<CloudRuntimeConte
 
 fn parse_runtime_context(body: &str) -> Result<CloudRuntimeContext, CloudError> {
     let parsed = match serde_json::from_str::<EnvelopeProbe>(body) {
-        Ok(probe) if probe.data.is_some() && probe.summary.is_none() => {
-            serde_json::from_str::<RuntimeContextEnvelope>(body).map(|envelope| envelope.data)
-        }
+        Ok(EnvelopeProbe {
+            data: Some(IsJsonObject(true)),
+        }) => match serde_json::from_str::<RuntimeContextEnvelope>(body) {
+            Ok(envelope) => Ok(envelope.data),
+            Err(envelope_err) => {
+                serde_json::from_str::<CloudRuntimeContext>(body).map_err(|_| envelope_err)
+            }
+        },
         _ => serde_json::from_str::<CloudRuntimeContext>(body),
     };
     parsed
@@ -1116,6 +1194,15 @@ mod tests {
             "error must not hide behind untagged enum name: {}",
             err.message()
         );
+    }
+
+    #[test]
+    fn envelope_data_takes_precedence_over_top_level_summary() {
+        let body = r#"{"summary":{},"data":{"summary":{"trace_count":5,"functions_tracked":1,"functions_hit":1}}}"#;
+        let context = parse_runtime_context(body).expect("envelope must win over outer summary");
+        assert_eq!(context.summary.trace_count, 5);
+        assert_eq!(context.summary.functions_tracked, 1);
+        assert_eq!(context.summary.functions_hit, 1);
     }
 
     #[test]

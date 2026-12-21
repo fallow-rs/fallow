@@ -4,13 +4,6 @@
     reason = "The command and sidecar report diagnostics on stderr"
 )]
 #![cfg_attr(
-    any(feature = "commands", test),
-    expect(
-        clippy::print_stdout,
-        reason = "Interactive coverage commands print terminal reports"
-    )
-)]
-#![cfg_attr(
     test,
     allow(
         clippy::unwrap_used,

@@ -91,6 +91,9 @@ pub fn report_verdict(
     if context.capture_policy.is_some() {
         return fallow_output::RuntimeCoverageReportVerdict::Unknown;
     }
+    if findings.is_empty() {
+        return fallow_output::RuntimeCoverageReportVerdict::Clean;
+    }
     let has_cold_code = findings.iter().any(|finding| {
         matches!(
             finding.verdict,
@@ -99,10 +102,8 @@ pub fn report_verdict(
     });
     if has_cold_code {
         fallow_output::RuntimeCoverageReportVerdict::ColdCodeDetected
-    } else if context.summary.functions_tracked == 0 || !findings.is_empty() {
-        fallow_output::RuntimeCoverageReportVerdict::Unknown
     } else {
-        fallow_output::RuntimeCoverageReportVerdict::Clean
+        fallow_output::RuntimeCoverageReportVerdict::Unknown
     }
 }
 
@@ -295,6 +296,16 @@ mod tests {
         assert_eq!(
             report_verdict(&ctx, &findings),
             RuntimeCoverageReportVerdict::Unknown
+        );
+    }
+
+    #[test]
+    fn report_verdict_returns_clean_for_empty_findings_even_with_zero_traces() {
+        let mut ctx = context(0, 0);
+        ctx.summary.trace_count = 0;
+        assert_eq!(
+            report_verdict(&ctx, &[]),
+            RuntimeCoverageReportVerdict::Clean
         );
     }
 
