@@ -2671,20 +2671,24 @@ fn script_config_files_outside_the_project_root_are_not_read() {
         scripts::BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "../../../outside/vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: scripts::TscEmitOverride::None,
         },
         scripts::BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "../../shared/vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: scripts::TscEmitOverride::None,
         },
     ];
 
-    let result = PluginRegistry::default().resolve_script_config_files(
-        &config_files,
-        &package,
-        &project,
-        "packages/web",
-        &FxHashSet::default(),
-    );
+    let declared_deps = FxHashSet::default();
+    let result = PluginRegistry::default().resolve_script_config_files(&ScriptConfigResolveInput {
+        config_files: &config_files,
+        package_root: &package,
+        project_root: &project,
+        ws_prefix: "packages/web",
+        declared_deps: &declared_deps,
+        production_mode: false,
+    });
 
     assert!(
         !result
@@ -2723,15 +2727,18 @@ fn script_config_file_symlink_outside_the_project_root_is_not_read() {
     let config_files = [scripts::BinaryConfigFile {
         binary: "vitest".to_string(),
         path: "vitest.e2e.config.ts".to_string(),
+        tsc_emit_override: scripts::TscEmitOverride::None,
     }];
 
-    let result = PluginRegistry::default().resolve_script_config_files(
-        &config_files,
-        &project,
-        &project,
-        "",
-        &FxHashSet::default(),
-    );
+    let declared_deps = FxHashSet::default();
+    let result = PluginRegistry::default().resolve_script_config_files(&ScriptConfigResolveInput {
+        config_files: &config_files,
+        package_root: &project,
+        project_root: &project,
+        ws_prefix: "",
+        declared_deps: &declared_deps,
+        production_mode: false,
+    });
 
     assert!(
         !result

@@ -90,19 +90,43 @@ impl Plugin for TypeScriptPlugin {
         super::tsc_project_entries::COMPILER_BINARIES
     }
 
-    /// Read a tsconfig that a `tsc -p` or `tsc -b` script names. The files
-    /// that the project type-checks in place are entry points.
+    fn resolves_root_script_config(&self) -> bool {
+        true
+    }
+
+    /// Read a tsconfig that a `tsc -p`, `tsc -b`, or `tsc --noEmit` script
+    /// names. The files that the project type-checks in place are entry points.
     fn resolve_script_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
         project_root: &Path,
     ) -> PluginResult {
+        self.resolve_script_config_with_emit(
+            ast,
+            root,
+            project_root,
+            crate::scripts::TscEmitOverride::None,
+        )
+    }
+
+    fn resolve_script_config_with_emit(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+        project_root: &Path,
+        emit_override: crate::scripts::TscEmitOverride,
+    ) -> PluginResult {
         let config_path = ast.path;
         let source = ast.source;
         let mut result = self.resolve_config_in_project(ast, root, project_root);
         if let Some(merged) = fallow_config::MergedTsconfig::read_with_source(config_path, source) {
-            super::tsc_project_entries::add_project_entries(&merged, root, &mut result);
+            super::tsc_project_entries::add_project_entries(
+                &merged,
+                root,
+                emit_override,
+                &mut result,
+            );
         }
         result
     }

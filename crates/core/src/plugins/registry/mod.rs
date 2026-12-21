@@ -774,6 +774,35 @@ impl AggregatedPluginResult {
     }
 }
 
+/// Inputs for resolving config files referenced by package scripts.
+pub(crate) struct ScriptConfigResolveInput<'a> {
+    pub(crate) config_files: &'a [scripts::BinaryConfigFile],
+    pub(crate) package_root: &'a Path,
+    pub(crate) project_root: &'a Path,
+    pub(crate) ws_prefix: &'a str,
+    pub(crate) declared_deps: &'a FxHashSet<String>,
+    pub(crate) production_mode: bool,
+}
+
+impl<'a> ScriptConfigResolveInput<'a> {
+    pub(crate) fn for_package(
+        config_files: &'a [scripts::BinaryConfigFile],
+        package_root: &'a Path,
+        ws_prefix: &'a str,
+        config: &'a fallow_config::ResolvedConfig,
+        declared_deps: &'a FxHashSet<String>,
+    ) -> Self {
+        Self {
+            config_files,
+            package_root,
+            project_root: &config.root,
+            ws_prefix,
+            declared_deps,
+            production_mode: config.production(),
+        }
+    }
+}
+
 impl PluginRegistry {
     /// Create a registry with all built-in plugins and optional external plugins.
     #[must_use]
@@ -1178,68 +1207,25 @@ impl PluginRegistry {
     /// because the normal plugin run resolves it already.
     pub(crate) fn resolve_script_config_files(
         &self,
-        config_files: &[scripts::BinaryConfigFile],
-        package_root: &Path,
-        project_root: &Path,
-        ws_prefix: &str,
-        declared_deps: &FxHashSet<String>,
+        input: &ScriptConfigResolveInput<'_>,
     ) -> AggregatedPluginResult {
         let mut aggregated = AggregatedPluginResult::default();
-        let mut matches = Vec::new();
-        for config_file in config_files {
-            let Some(rel_path) =
-                scripts::normalize_script_entry_pattern(ws_prefix, &config_file.path)
-            else {
-                continue;
-            };
-            let abs_path = package_root.join(config_file.path.trim_start_matches("./"));
-            // The normal plugin run reads a matched config with its own
-            // directory as the directory that the tool runs in. A script runs
-            // the tool in the package root, so a matched config below the
-            // package root is also read here, against the package root.
-            let in_package_root = abs_path.parent() == Some(package_root);
-            // A script can run a binary by its path, such as
-            // `node_modules/.bin/playwright`.
-            let binary = config_file
-                .binary
-                .rsplit('/')
-                .next()
-                .unwrap_or(&config_file.binary);
-            for plugin in &self.plugins {
-                let plugin = plugin.as_ref();
-                if !plugin.script_config_binaries().contains(&binary) {
-                    continue;
-                }
-                config_scope::record_tsconfig_script_target(
-                    plugin,
-                    package_root,
-                    &config_file.path,
-                    project_root,
-                    &mut aggregated,
-                );
-                let handled_by_normal_run = in_package_root
-                    && plugin
-                        .enablers()
-                        .iter()
-                        .any(|enabler| declared_deps.contains(*enabler))
-                    && cached_plugin_config_matchers(plugin)
-                        .iter()
-                        .any(|m| m.is_match(rel_path.as_str()));
-                if handled_by_normal_run {
-                    continue;
-                }
-                if !super::config_parser::is_inside_root(&abs_path, project_root) {
-                    continue;
-                }
-                matches.push((abs_path.clone(), plugin, rel_path.clone()));
-            }
-        }
+        let matches = self.collect_script_config_matches(input, &mut aggregated);
         let files: Vec<_> = matches
             .iter()
-            .map(|(path, plugin, _)| (path.as_path(), *plugin))
+            .map(|(path, plugin, _, _)| (path.as_path(), *plugin))
             .collect();
-        let results = resolve_files(&files, package_root, project_root, ConfigMode::Script);
-        for ((abs_path, plugin, rel_path), resolved) in matches.into_iter().zip(results) {
+        let emit_overrides: Vec<_> = matches.iter().map(|(_, _, _, emit)| *emit).collect();
+        let results = resolve_files(
+            &files,
+            input.package_root,
+            input.project_root,
+            ConfigMode::Script {
+                production_mode: input.production_mode,
+                emit_overrides: &emit_overrides,
+            },
+        );
+        for ((abs_path, plugin, rel_path, _), resolved) in matches.into_iter().zip(results) {
             let Some(plugin_result) = resolved else {
                 continue;
             };
@@ -1258,8 +1244,8 @@ impl PluginRegistry {
                 }
                 continue;
             }
-            if !ws_prefix.is_empty() {
-                file_result.apply_workspace_prefix(ws_prefix);
+            if !input.ws_prefix.is_empty() {
+                file_result.apply_workspace_prefix(input.ws_prefix);
             }
             // The tool loads the config module and reads its default export.
             file_result.used_exports.push(PluginUsedExportRule::new(
@@ -1269,6 +1255,64 @@ impl PluginRegistry {
             aggregated.merge_into(file_result);
         }
         aggregated
+    }
+
+    fn collect_script_config_matches<'a>(
+        &'a self,
+        input: &ScriptConfigResolveInput<'_>,
+        aggregated: &mut AggregatedPluginResult,
+    ) -> Vec<(PathBuf, &'a dyn Plugin, String, scripts::TscEmitOverride)> {
+        let mut matches = Vec::new();
+        for config_file in input.config_files {
+            let Some(rel_path) =
+                scripts::normalize_script_entry_pattern(input.ws_prefix, &config_file.path)
+            else {
+                continue;
+            };
+            let abs_path = input
+                .package_root
+                .join(config_file.path.trim_start_matches("./"));
+            let in_package_root = abs_path.parent() == Some(input.package_root);
+            let binary = config_file
+                .binary
+                .rsplit('/')
+                .next()
+                .unwrap_or(&config_file.binary);
+            for plugin in &self.plugins {
+                let plugin = plugin.as_ref();
+                if !plugin.script_config_binaries().contains(&binary) {
+                    continue;
+                }
+                config_scope::record_tsconfig_script_target(
+                    plugin,
+                    input.package_root,
+                    &config_file.path,
+                    input.project_root,
+                    aggregated,
+                );
+                let handled_by_normal_run = in_package_root
+                    && (input.production_mode || !plugin.resolves_root_script_config())
+                    && plugin
+                        .enablers()
+                        .iter()
+                        .any(|enabler| input.declared_deps.contains(*enabler))
+                    && cached_plugin_config_matchers(plugin)
+                        .iter()
+                        .any(|m| m.is_match(rel_path.as_str()));
+                if handled_by_normal_run
+                    || !super::config_parser::is_inside_root(&abs_path, input.project_root)
+                {
+                    continue;
+                }
+                matches.push((
+                    abs_path.clone(),
+                    plugin,
+                    rel_path.clone(),
+                    config_file.tsc_emit_override,
+                ));
+            }
+        }
+        matches
     }
 }
 

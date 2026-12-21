@@ -857,13 +857,14 @@ fn analyze_root_scripts(
         scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
     );
     plugin_result.script_used_packages = std::mem::take(&mut script_analysis.used_packages);
-    plugin_result.merge_into(deps.registry.resolve_script_config_files(
+    let resolve_input = plugins::registry::ScriptConfigResolveInput::for_package(
         &script_analysis.binary_config_files,
         &config.root,
-        &config.root,
         "",
+        config,
         deps.all_dep_set,
-    ));
+    );
+    plugin_result.merge_into(deps.registry.resolve_script_config_files(&resolve_input));
 
     for config_file in &script_analysis.config_files {
         if let Some(path) = scripts::normalize_script_entry_pattern("", config_file) {
@@ -948,13 +949,14 @@ fn analyze_one_workspace_scripts(
         scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
     );
     used_packages.extend(std::mem::take(&mut ws_analysis.used_packages));
-    let config_result = deps.registry.resolve_script_config_files(
+    let resolve_input = plugins::registry::ScriptConfigResolveInput::for_package(
         &ws_analysis.binary_config_files,
         &ws.root,
-        &config.root,
         &ws_prefix,
+        config,
         deps.all_dep_set,
     );
+    let config_result = deps.registry.resolve_script_config_files(&resolve_input);
 
     for config_file in &ws_analysis.config_files {
         if let Some(path) = scripts::normalize_script_entry_pattern(&ws_prefix, config_file) {
