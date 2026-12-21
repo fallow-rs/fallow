@@ -872,3 +872,114 @@ fn impact_disable_exits_2_when_the_store_folder_is_read_only() {
     assert!(!output.stdout.contains("disabled"), "{}", output.stdout);
     assert_eq!(read(&store), before, "the store is unchanged");
 }
+
+#[test]
+fn impact_mutations_emit_json_with_quiet_and_reject_unsupported_formats_before_writing() {
+    let home = tempfile::tempdir().expect("home tempdir");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let root = project.path().to_str().expect("utf8 root");
+
+    let rejected_enable = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "enable", "--root", root, "--format", "sarif", "--quiet",
+        ],
+    );
+    assert_eq!(
+        rejected_enable.code, 2,
+        "stderr: {}",
+        rejected_enable.stderr
+    );
+    let status_before = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "status", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(status_before.code, 0, "stderr: {}", status_before.stderr);
+    let status_json: serde_json::Value =
+        serde_json::from_str(&status_before.stdout).expect("status json");
+    assert_eq!(
+        status_json["enabled"], false,
+        "unsupported format must not mutate state: {status_json}"
+    );
+
+    let enable = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "enable", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(enable.code, 0, "stderr: {}", enable.stderr);
+    let enable_json: serde_json::Value = serde_json::from_str(&enable.stdout).expect("enable json");
+    assert_eq!(enable_json["action"], "enable");
+    assert_eq!(enable_json["enabled"], true);
+    assert_eq!(enable_json["changed"], true);
+
+    let store = find_store(home.path());
+    let before_reset = read(&store);
+    let rejected_reset = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "reset", "--all", "--root", root, "--format", "sarif",
+        ],
+    );
+    assert_eq!(rejected_reset.code, 2, "stderr: {}", rejected_reset.stderr);
+    assert_eq!(
+        read(&store),
+        before_reset,
+        "reset --all with unsupported format must not delete stored history"
+    );
+
+    let mut env = isolated_env(home.path());
+    env.push(("FALLOW_FORMAT", "sarif".to_owned()));
+    let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let env_rejected = run_fallow_raw_with_env(
+        &["project", "impact", "reset", "--all", "--root", root],
+        &env_refs,
+    );
+    assert_eq!(env_rejected.code, 2, "stderr: {}", env_rejected.stderr);
+    assert_eq!(
+        read(&store),
+        before_reset,
+        "reset --all with FALLOW_FORMAT=sarif must not delete stored history"
+    );
+
+    let disable = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "disable", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(disable.code, 0, "stderr: {}", disable.stderr);
+    let disable_json: serde_json::Value =
+        serde_json::from_str(&disable.stdout).expect("disable json");
+    assert_eq!(disable_json["action"], "disable");
+    assert_eq!(disable_json["enabled"], false);
+    assert_eq!(disable_json["changed"], true);
+
+    let default_on = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "default", "on", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(default_on.code, 0, "stderr: {}", default_on.stderr);
+    let default_json: serde_json::Value =
+        serde_json::from_str(&default_on.stdout).expect("default json");
+    assert_eq!(default_json["action"], "default");
+    assert_eq!(default_json["default"], "on");
+    assert_eq!(default_json["enabled"], true);
+
+    let reset = run_isolated(
+        home.path(),
+        &[
+            "project", "impact", "reset", "--root", root, "--format", "json", "--quiet",
+        ],
+    );
+    assert_eq!(reset.code, 0, "stderr: {}", reset.stderr);
+    let reset_json: serde_json::Value = serde_json::from_str(&reset.stdout).expect("reset json");
+    assert_eq!(reset_json["action"], "reset");
+    assert_eq!(reset_json["scope"], "project");
+    assert_eq!(reset_json["removed"], true);
+}

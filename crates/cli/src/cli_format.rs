@@ -216,6 +216,14 @@ pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static
         }
     }
     if cli.json.pretty && !fmt.payload_is_json && cli.json_file.is_none() {
+        if matches!(
+            cli.command.as_ref(),
+            Some(Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. }))
+        ) {
+            return Some(
+                "`fallow setup ci-template` outputs a YAML template, not JSON. Remove --pretty.",
+            );
+        }
         return Some(
             "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty.",
         );
@@ -287,14 +295,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
             .unwrap_or(matches!(selected, OutputFormat::Json)),
         Some(
             Command::Project(crate::cli_args::ProjectCli::Impact {
-                subcommand:
-                    Some(
-                        ImpactCli::Enable
-                        | ImpactCli::Disable
-                        | ImpactCli::Default { .. }
-                        | ImpactCli::Reset { .. }
-                        | ImpactCli::Statusline,
-                    ),
+                subcommand: Some(ImpactCli::Statusline),
                 ..
             })
             | Command::Init(_)

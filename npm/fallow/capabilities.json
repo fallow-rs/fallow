@@ -208,6 +208,14 @@
           {
             "status": "supported_with_formats",
             "formats": [
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "setup ci-template"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
               "human",
               "json"
             ],
@@ -231,6 +239,42 @@
             ],
             "message": "`fallow <command>` supports only <formats>.",
             "command": "project boundaries"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact enable"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact disable"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact default"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact reset"
           }
         ]
       }

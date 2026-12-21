@@ -138,7 +138,29 @@ fn human_output_prints_only_test_paths_on_stdout() {
     let output = list(tmp.path(), false);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert_eq!(output.stdout.trim(), "tests/other.test.ts");
+    assert!(
+        output
+            .stderr
+            .contains("1 test file reaches the files changed since main"),
+        "{}",
+        output.stderr
+    );
     assert!(output.stderr.contains("advisory"), "{}", output.stderr);
+
+    write(
+        tmp.path(),
+        "src/util.ts",
+        "export const double = (n: number) => n + n;\n",
+    );
+    let plural_output = list(tmp.path(), false);
+    assert_eq!(plural_output.code, 0, "stderr: {}", plural_output.stderr);
+    assert!(
+        plural_output
+            .stderr
+            .contains("2 test files reach the files changed since main"),
+        "{}",
+        plural_output.stderr
+    );
 }
 
 #[test]
