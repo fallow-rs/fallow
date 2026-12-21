@@ -54,7 +54,18 @@ fn filtered_root(command_path: &str) -> clap::Command {
                     arg
                 }
             }
-            Support::Supported => arg,
+            Support::Supported => {
+                if row.option == "--ci"
+                    && option_support("--fail-on-findings").is_some_and(|findings| {
+                        matches!(findings.support_for(command_path), Support::Rejected { .. })
+                    })
+                {
+                    arg.help("CI mode: equivalent to `--format sarif --quiet`.")
+                        .long_help(None)
+                } else {
+                    arg
+                }
+            }
         }
     })
 }

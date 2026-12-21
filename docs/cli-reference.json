@@ -654,8 +654,8 @@
           {
             "status": "supported_with_formats",
             "formats": [
-              "human",
-              "json"
+              "json",
+              "human"
             ],
             "message": "`fallow <command>` supports only <formats>.",
             "command": "coverage"
@@ -2698,11 +2698,6 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
-          },
-          {
-            "status": "rejected",
-            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
-            "command": "report"
           }
         ],
         "mode_restrictions": {

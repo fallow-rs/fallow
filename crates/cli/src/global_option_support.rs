@@ -574,7 +574,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             supported_with_formats("feedback", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
             supported_with_formats("cloud", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
             supported_with_formats("ci", JSON_ONLY_FORMATS, JSON_ONLY_FORMAT_MESSAGE),
-            supported_with_formats("coverage", HUMAN_AND_JSON_FORMATS, FORMAT_MESSAGE),
+            supported_with_formats("coverage", &[Format::Json, Format::Human], FORMAT_MESSAGE),
             supported_with_formats(
                 "coverage review-packet",
                 JSON_ONLY_FORMATS,
@@ -758,13 +758,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     row(
         "--group-by",
-        &[
-            LIST_AND_INSPECT,
-            SECURITY,
-            DOCTOR,
-            SIMILAR_CODE,
-            REPORT_ANALYSIS_ONLY,
-        ],
+        &[LIST_AND_INSPECT, SECURITY, DOCTOR, SIMILAR_CODE],
     ),
     GlobalOptionSupport {
         option: "--group",

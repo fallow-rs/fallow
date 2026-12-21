@@ -1227,14 +1227,14 @@ fn viz_restricts_format_pretty_and_diff_stdin() {
 #[test]
 fn report_rejects_analysis_only_flags_and_preserves_supported_flags() {
     for args in [
-        &["report", "--from", "r.json", "--group-by", "owner"][..],
-        &["report", "--from", "r.json", "--show-cascade"],
+        &["report", "--from", "r.json", "--show-cascade"][..],
         &["report", "--from", "r.json", "--fail-on-findings"],
     ] {
         assert!(rejection(args).is_some(), "{args:?} must be rejected");
     }
     for args in [
-        &["report", "--from", "r.json", "--ci"][..],
+        &["report", "--from", "r.json", "--group-by", "owner"][..],
+        &["report", "--from", "r.json", "--ci"],
         &["report", "--from", "r.json", "--workspace", "web"],
         &["report", "--from", "r.json", "--threads", "2"],
         &["report", "--from", "r.json", "--config", "f.json"],
