@@ -30,9 +30,12 @@ mod dependency_findings;
 mod files;
 #[path = "viz_framework_findings.rs"]
 mod framework_findings;
+#[path = "viz_path_keys.rs"]
+mod path_keys;
 use dependency_findings::build_dependencies;
 use files::build_files;
 use framework_findings::build_framework_findings;
+use path_keys::{is_path_collection_key, is_path_key};
 
 /// A file counts as a complexity hotspot at or above this cyclomatic score.
 const HOTSPOT_CYCLOMATIC_FLOOR: u16 = 10;
@@ -1199,40 +1202,6 @@ fn relativize_keyed_paths(value: &mut Value, root: &Path, is_path: bool) {
         }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
-}
-
-fn is_path_key(key: &str) -> bool {
-    matches!(
-        key,
-        "path"
-            | "file"
-            | "from_path"
-            | "to_path"
-            | "consumer_path"
-            | "source_path"
-            | "definition_path"
-            | "template_path"
-            | "inherited_from"
-            | "reachable_via"
-            | "new_path"
-            | "old_path"
-            | "cycle_path"
-            | "docs_path"
-            | "meta_docs_path"
-            | "full_report_path"
-    )
-}
-
-fn is_path_collection_key(key: &str) -> bool {
-    matches!(
-        key,
-        "files"
-            | "paths"
-            | "conflicting_paths"
-            | "used_in_workspaces"
-            | "hardcoded_consumers"
-            | "hot_paths"
-    )
 }
 
 fn serialized_label<T: Serialize>(value: &T) -> String {
