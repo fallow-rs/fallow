@@ -1164,3 +1164,210 @@ fn rule_list_errors_suggest_the_correct_name_and_option() {
         );
     }
 }
+
+#[test]
+fn architecture_and_combined_human_summary_list_boundary_coverage_and_calls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{ "name": "boundary-summary-fixture", "main": "src/domain/clock.ts" }"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{
+  "entry": ["src/domain/clock.ts"],
+  "rules": {
+    "boundary-coverage": "warn",
+    "boundary-call-violation": "error"
+  },
+  "boundaries": {
+    "zones": [
+      { "name": "domain", "patterns": ["src/domain/**"] }
+    ],
+    "rules": [
+      { "from": "domain", "allow": [] }
+    ],
+    "coverage": { "requireAllFiles": true },
+    "calls": {
+      "forbidden": [
+        { "from": "domain", "callee": "Date.now" }
+      ]
+    }
+  }
+}"#,
+    );
+    write(
+        root,
+        "src/domain/clock.ts",
+        "export const now = () => Date.now();\n",
+    );
+    write(root, "src/unzoned.ts", "export const orphan = 1;\n");
+
+    let parse_summary_rows = |stdout: &str| -> (Vec<(usize, String)>, usize) {
+        let mut rows = Vec::new();
+        let mut total = None;
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if let Some((count_str, label)) = trimmed.split_once("  ")
+                && let Ok(count) = count_str.trim().parse::<usize>()
+            {
+                let label = label.trim().to_string();
+                if label == "Total" {
+                    total = Some(count);
+                } else {
+                    rows.push((count, label));
+                }
+            }
+        }
+        (rows, total.expect("Total row in human summary"))
+    };
+
+    // Standalone `fallow architecture --summary` matches JSON totals.
+    let arch_json = parse_json(&run("architecture", root, &["--format", "json", "--quiet"]));
+    let expected_arch_total = arch_json["total_findings"].as_u64().unwrap() as usize;
+    assert_eq!(expected_arch_total, 2, "{arch_json}");
+
+    let arch_summary = run("architecture", root, &["--summary", "--quiet"]);
+    let (arch_rows, arch_total) = parse_summary_rows(&arch_summary.stdout);
+    assert_eq!(arch_total, expected_arch_total, "{}", arch_summary.stdout);
+    assert!(
+        arch_rows.contains(&(1, "Boundary coverage".to_string())),
+        "expected Boundary coverage row: {}",
+        arch_summary.stdout
+    );
+    assert!(
+        arch_rows.contains(&(1, "Boundary calls".to_string())),
+        "expected Boundary calls row: {}",
+        arch_summary.stdout
+    );
+    let arch_sum: usize = arch_rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        arch_sum, arch_total,
+        "displayed rows must sum to Total: {}",
+        arch_summary.stdout
+    );
+
+    // Combined bare `fallow --format human --summary` renders Architecture group
+    // with both boundary rows and sums cleanly to Total.
+    let bare_json = parse_json(&run_bare(
+        root,
+        &[
+            "--skip-analyses",
+            "duplication,health",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    ));
+    let expected_combined_total = (bare_json["dead_code"]["total_findings"].as_u64().unwrap()
+        + bare_json["architecture"]["total_findings"]
+            .as_u64()
+            .unwrap()) as usize;
+    assert_eq!(expected_combined_total, 3, "{bare_json}");
+
+    let bare_summary = run_bare(
+        root,
+        &[
+            "--skip-analyses",
+            "duplication,health",
+            "--format",
+            "human",
+            "--summary",
+            "--quiet",
+        ],
+    );
+    assert!(
+        bare_summary.stdout.contains("Architecture"),
+        "expected Architecture group heading: {}",
+        bare_summary.stdout
+    );
+    let (combined_rows, combined_total) = parse_summary_rows(&bare_summary.stdout);
+    assert_eq!(
+        combined_total, expected_combined_total,
+        "{}",
+        bare_summary.stdout
+    );
+    assert!(
+        combined_rows.contains(&(1, "Unused files".to_string())),
+        "expected Unused files row: {}",
+        bare_summary.stdout
+    );
+    assert!(
+        combined_rows.contains(&(1, "Boundary coverage".to_string())),
+        "expected Boundary coverage row: {}",
+        bare_summary.stdout
+    );
+    assert!(
+        combined_rows.contains(&(1, "Boundary calls".to_string())),
+        "expected Boundary calls row: {}",
+        bare_summary.stdout
+    );
+    let combined_sum: usize = combined_rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        combined_sum, combined_total,
+        "combined rows must sum to Total: {}",
+        bare_summary.stdout
+    );
+}
+
+#[test]
+fn dead_code_human_summary_lists_unused_dependency_overrides_and_sums_to_total() {
+    let fixture = crate::common::fixture_path("issue-336-unused-overrides");
+    let json = parse_json(&run(
+        "dead-code",
+        &fixture,
+        &[
+            "--only-rules",
+            "unused-dependency-override",
+            "--format",
+            "json",
+            "--quiet",
+        ],
+    ));
+    let expected_total = json["total_findings"].as_u64().unwrap() as usize;
+    assert!(expected_total > 0, "expected override findings: {json}");
+
+    let summary = run(
+        "dead-code",
+        &fixture,
+        &[
+            "--only-rules",
+            "unused-dependency-override",
+            "--format",
+            "human",
+            "--summary",
+            "--quiet",
+        ],
+    );
+    let mut rows = Vec::new();
+    let mut total = None;
+    for line in summary.stdout.lines() {
+        let trimmed = line.trim();
+        if let Some((count_str, label)) = trimmed.split_once("  ")
+            && let Ok(count) = count_str.trim().parse::<usize>()
+        {
+            let label = label.trim().to_string();
+            if label == "Total" {
+                total = Some(count);
+            } else {
+                rows.push((count, label));
+            }
+        }
+    }
+    let total = total.expect("Total row in human summary");
+    assert_eq!(total, expected_total, "{}", summary.stdout);
+    assert!(
+        rows.contains(&(expected_total, "Unused dependency overrides".to_string())),
+        "expected Unused dependency overrides row: {}",
+        summary.stdout
+    );
+    let sum: usize = rows.iter().map(|(count, _)| *count).sum();
+    assert_eq!(
+        sum, total,
+        "displayed rows must sum to Total: {}",
+        summary.stdout
+    );
+}
