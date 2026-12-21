@@ -1309,3 +1309,198 @@ fn positional_match_allows_anonymous_callback_and_equivalent_names() {
         crate::coverage::analyze::match_cloud_function(&exports_cloud, &static_index).is_some()
     );
 }
+
+#[test]
+fn cloud_join_keeps_normalized_alias_hits_alongside_exact_zero_hit_row() {
+    let mut static_index = StaticIndex::default();
+    index_static_function(
+        &mut static_index,
+        "src/a.ts",
+        static_info("src/a.ts", "indirectlyCovered", 10, 20),
+    );
+    let mut peers = Vec::new();
+    for (index, name) in ["b", "c", "d", "e"].into_iter().enumerate() {
+        let line = 30 + 10 * u32::try_from(index).expect("small");
+        index_static_function(
+            &mut static_index,
+            "src/a.ts",
+            static_info("src/a.ts", name, line, line + 5),
+        );
+        let mut peer = cloud_function("src/a.ts", name, Some(line), Some(line), Some(line + 5));
+        peer.tracking_state = CloudTrackingState::Called;
+        peer.hit_count = Some(50);
+        peers.push(peer);
+    }
+
+    let mut exact = cloud_function(
+        "src/a.ts",
+        "indirectlyCovered",
+        Some(10),
+        Some(10),
+        Some(20),
+    );
+    exact.tracking_state = CloudTrackingState::NeverCalled;
+    exact.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    exact.hit_count = Some(0);
+    exact.deployments_observed = 3;
+
+    let mut alias_called = cloud_function(
+        "src/a.ts",
+        "exports.indirectlyCovered",
+        Some(10),
+        Some(10),
+        Some(20),
+    );
+    alias_called.tracking_state = CloudTrackingState::Called;
+    alias_called.hit_count = Some(200);
+    alias_called.deployments_observed = 3;
+
+    for pair in [
+        vec![exact.clone(), alias_called.clone()],
+        vec![alias_called, exact.clone()],
+    ] {
+        let mut functions = pair;
+        functions.extend(peers.iter().cloned());
+        let mut snapshot = cloud_context(functions.len(), 0);
+        snapshot.functions = functions;
+
+        let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+        assert!(
+            report.findings.is_empty(),
+            "normalized alias with 200 hits must prevent safe_to_delete, got {:?}",
+            report.findings
+        );
+        assert_eq!(report.hot_paths.len(), 1);
+        assert_eq!(report.hot_paths[0].function, "indirectlyCovered");
+        assert_eq!(report.hot_paths[0].invocations, 200);
+        let entries = super::collect_cloud_merge_entries(&snapshot, &static_index, 100);
+        assert!(entries.unmatched_cloud_functions.is_empty());
+    }
+
+    let mut alias_earlier_deploy = cloud_function(
+        "src/a.ts",
+        "exports.indirectlyCovered",
+        Some(10),
+        Some(10),
+        Some(20),
+    );
+    alias_earlier_deploy.tracking_state = CloudTrackingState::NeverCalled;
+    alias_earlier_deploy.never_called_source = CloudNeverCalledSource::RuntimeObserved;
+    alias_earlier_deploy.hit_count = Some(0);
+    alias_earlier_deploy.deployments_observed = 4;
+    alias_earlier_deploy.extra.insert(
+        "previous_deployment_history".to_owned(),
+        serde_json::json!({
+            "deployments_called": 2,
+            "deployments_observed": 4
+        }),
+    );
+
+    let mut functions = vec![exact, alias_earlier_deploy];
+    functions.extend(peers);
+    let mut snapshot = cloud_context(functions.len(), 0);
+    snapshot.functions = functions;
+
+    let report = merge_cloud_snapshot(&snapshot, &static_index, 100).report;
+    assert_eq!(report.findings.len(), 1);
+    assert_ne!(
+        report.findings[0].verdict,
+        RuntimeCoverageVerdict::SafeToDelete,
+        "earlier-deployment call evidence on normalized alias must prevent safe_to_delete"
+    );
+    let entries = super::collect_cloud_merge_entries(&snapshot, &static_index, 100);
+    assert!(entries.unmatched_cloud_functions.is_empty());
+}
+
+#[test]
+fn positional_match_rejects_opposite_accessor_kinds_and_allows_bare_accessor() {
+    let static_index = static_index_with(vec![
+        static_info("src/buf.ts", "get binary", 10, 15),
+        static_info("src/buf.ts", "set binary", 20, 25),
+    ]);
+
+    let setter_on_getter = cloud_function("src/buf.ts", "set binary", Some(10), Some(10), Some(15));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&setter_on_getter, &static_index).is_none(),
+        "set binary must not match local get binary"
+    );
+
+    let bare_on_getter = cloud_function("src/buf.ts", "binary", Some(10), Some(10), Some(15));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&bare_on_getter, &static_index).is_some(),
+        "bare binary should still match local get binary"
+    );
+
+    let getter_on_setter = cloud_function("src/buf.ts", "get binary", Some(20), Some(20), Some(25));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&getter_on_setter, &static_index).is_none(),
+        "get binary must not match local set binary"
+    );
+
+    let bare_on_setter = cloud_function("src/buf.ts", "binary", Some(20), Some(20), Some(25));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&bare_on_setter, &static_index).is_some(),
+        "bare binary should still match local set binary"
+    );
+}
+
+#[test]
+fn positional_match_rejects_user_identifiers_starting_with_anonymous() {
+    let static_index = static_index_with(vec![static_info("src/auth.ts", "handleRequest", 10, 20)]);
+
+    let anon_admin = cloud_function(
+        "src/auth.ts",
+        "anonymous_admin",
+        Some(10),
+        Some(10),
+        Some(20),
+    );
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&anon_admin, &static_index).is_none(),
+        "explicit identifier anonymous_admin must not be treated as synthetic"
+    );
+
+    let anon_user = cloud_function("src/auth.ts", "anonymousUser", Some(10), Some(10), Some(20));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&anon_user, &static_index).is_none(),
+        "explicit identifier anonymousUser must not be treated as synthetic"
+    );
+}
+
+#[test]
+fn positional_match_handles_hash_member_separator_and_private_names() {
+    let static_index = static_index_with(vec![
+        static_info("src/store.ts", "save", 10, 18),
+        static_info("src/store.ts", "#secret", 20, 28),
+    ]);
+
+    let hash_member = cloud_function("src/store.ts", "Store#save", Some(10), Some(10), Some(18));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&hash_member, &static_index).is_some(),
+        "Store#save should normalize to save"
+    );
+
+    let private_on_public = cloud_function("src/store.ts", "#save", Some(10), Some(10), Some(18));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&private_on_public, &static_index).is_none(),
+        "private #save must not match public save"
+    );
+
+    let qualified_private = cloud_function(
+        "src/store.ts",
+        "Store.#secret",
+        Some(20),
+        Some(20),
+        Some(28),
+    );
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&qualified_private, &static_index).is_some(),
+        "Store.#secret should match private #secret"
+    );
+
+    let public_on_private = cloud_function("src/store.ts", "secret", Some(20), Some(20), Some(28));
+    assert!(
+        crate::coverage::analyze::match_cloud_function(&public_on_private, &static_index).is_none(),
+        "public secret must not match private #secret"
+    );
+}

@@ -13,9 +13,8 @@ use fallow_output::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::analyze::{
-    MatchTier, StaticFunctionInfo, StaticIndex, cloud_finding, cloud_finding_decision,
-    cloud_observation_days, importance_reason, match_cloud_function, resolve_function_path,
-    stable_runtime_id,
+    StaticFunctionInfo, StaticIndex, cloud_finding, cloud_finding_decision, cloud_observation_days,
+    importance_reason, match_cloud_function, resolve_function_path, stable_runtime_id,
 };
 use super::cloud_client::{
     CloudNeverCalledSource, CloudRuntimeContext, CloudRuntimeFunction, CloudTrackingState,
@@ -238,7 +237,7 @@ fn group_matched_cloud_functions<'a>(
             unmatched.push(unmatched_cloud_function(function, line));
             continue;
         };
-        if tier == MatchTier::Positional && exact_stable_ids.contains(&local.stable_id) {
+        if tier == MatchTier::UncertainPositional && exact_stable_ids.contains(&local.stable_id) {
             let line = function.start_line.or(function.line_number);
             tracing::debug!(
                 path = %function.file_path,
@@ -246,7 +245,7 @@ fn group_matched_cloud_functions<'a>(
                 local_function = %local.name,
                 line = ?line,
                 invocations = function.hit_count.unwrap_or(0),
-                "dropping positional cloud match because local function already has an exact match"
+                "dropping uncertain positional cloud match because local function already has an exact match"
             );
             unmatched.push(unmatched_cloud_function(function, line));
             continue;
@@ -744,19 +743,32 @@ fn cloud_importance(
     )
 }
 
+/// Which lookup tier matched a cloud runtime function to a local AST entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MatchTier {
+    /// Matched by stable id, exact `(path, name, line)`, or nearby `(path, name)`.
+    Exact,
+    /// Matched by `(path, line)` positional fallback with an equivalent
+    /// normalized explicit name (for example `exports.foo`, `Class.method`,
+    /// `Class#method`, `bound foo`, or bare `foo` vs `get foo`).
+    AliasPositional,
+    /// Matched by `(path, line)` positional fallback because at least one side
+    /// is anonymous, synthetic, or a callee-named callback.
+    UncertainPositional,
+}
+
 /// Pick the one static function that starts on the runtime function's line.
 ///
 /// Reached only after the name tiers missed, so the raw name is known to
 /// disagree. A single candidate on the line is that function; several mean
 /// nested definitions opening on one line, and the end line breaks the tie
 /// when the runtime reported one. Rejects the match when both sides carry
-/// distinct explicit non-anonymous identifier names, so shifted lines cannot
-/// attach one named function's metrics to a different named function.
+/// distinct explicit non-anonymous identifier names or opposite accessor kinds.
 pub(super) fn positional_cloud_candidate(
     candidates: &[StaticFunctionInfo],
     cloud_name: &str,
     end_line: Option<u32>,
-) -> Option<StaticFunctionInfo> {
+) -> Option<(StaticFunctionInfo, MatchTier)> {
     let selected = if let [only] = candidates {
         only
     } else {
@@ -783,21 +795,45 @@ pub(super) fn positional_cloud_candidate(
         }
         best?.0
     };
-    names_compatible_for_positional_match(cloud_name, selected).then(|| selected.clone())
+    positional_match_tier(cloud_name, selected).map(|tier| (selected.clone(), tier))
 }
 
-/// Allow positional fallback when either side is anonymous, synthetic, or a
-/// callee-named callback, or when both names normalize to the same identifier
-/// (for example `Class.method` vs `method`, `get foo` vs `foo`, or
-/// `exports.foo` vs `foo`). Block distinct explicit identifier names.
-fn names_compatible_for_positional_match(cloud_name: &str, candidate: &StaticFunctionInfo) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccessorKind {
+    Get,
+    Set,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NormalizedPositionalName<'a> {
+    accessor: Option<AccessorKind>,
+    ident: &'a str,
+}
+
+/// Classify a positional fallback pair as an equivalent normalized alias,
+/// an uncertain anonymous/callback fallback, or incompatible (`None`).
+fn positional_match_tier(cloud_name: &str, candidate: &StaticFunctionInfo) -> Option<MatchTier> {
     if candidate.is_callback
         || is_anonymous_or_synthetic_name(cloud_name)
         || is_anonymous_or_synthetic_name(&candidate.name)
     {
-        return true;
+        return Some(MatchTier::UncertainPositional);
     }
-    normalize_positional_name(cloud_name) == normalize_positional_name(&candidate.name)
+    let cloud = normalize_positional_name(cloud_name);
+    let local = normalize_positional_name(&candidate.name);
+    if cloud.ident == local.ident && accessors_compatible(cloud.accessor, local.accessor) {
+        Some(MatchTier::AliasPositional)
+    } else {
+        None
+    }
+}
+
+const fn accessors_compatible(left: Option<AccessorKind>, right: Option<AccessorKind>) -> bool {
+    !matches!(
+        (left, right),
+        (Some(AccessorKind::Get), Some(AccessorKind::Set))
+            | (Some(AccessorKind::Set), Some(AccessorKind::Get))
+    )
 }
 
 fn is_anonymous_or_synthetic_name(raw: &str) -> bool {
@@ -809,35 +845,71 @@ fn is_anonymous_or_synthetic_name(raw: &str) -> bool {
     {
         return true;
     }
-    let normalized = normalize_positional_name(trimmed);
+    let normalized = normalize_positional_name(trimmed).ident;
     normalized.is_empty()
         || (normalized.starts_with('<') && normalized.ends_with('>'))
         || (normalized.starts_with('(') && normalized.ends_with(')'))
         || normalized.eq_ignore_ascii_case("default")
         || normalized.eq_ignore_ascii_case("anonymous")
         || normalized.eq_ignore_ascii_case("anon")
-        || normalized
-            .get(..10)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("anonymous_"))
-        || normalized
-            .get(..10)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("anonymous "))
+        || is_numbered_anonymous_placeholder(normalized)
 }
 
-fn normalize_positional_name(raw: &str) -> &str {
-    let mut name = strip_name_prefixes(raw.trim());
+fn is_numbered_anonymous_placeholder(name: &str) -> bool {
+    let Some(prefix) = name.get(..10) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case("anonymous_") {
+        return false;
+    }
+    let suffix = &name[10..];
+    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn normalize_positional_name(raw: &str) -> NormalizedPositionalName<'_> {
+    let (mut accessor, name) = strip_name_prefixes(raw.trim(), None);
+    let qualified = strip_member_qualifier(name);
+    let (tail_accessor, ident) = strip_name_prefixes(qualified, accessor);
+    accessor = tail_accessor;
+    NormalizedPositionalName { accessor, ident }
+}
+
+fn strip_member_qualifier(name: &str) -> &str {
     if let Some((_, tail)) = name.rsplit_once('.')
         && !tail.is_empty()
     {
-        name = strip_name_prefixes(tail.trim());
+        return strip_hash_member_qualifier(tail.trim());
     }
-    name.trim_start_matches('#')
+    strip_hash_member_qualifier(name)
 }
 
-fn strip_name_prefixes(mut name: &str) -> &str {
+fn strip_hash_member_qualifier(name: &str) -> &str {
+    if let Some((owner, tail)) = name.rsplit_once('#')
+        && !owner.is_empty()
+        && !tail.is_empty()
+    {
+        return tail.trim();
+    }
+    name
+}
+
+fn strip_name_prefixes(
+    mut name: &str,
+    mut accessor: Option<AccessorKind>,
+) -> (Option<AccessorKind>, &str) {
     loop {
+        if let Some(rest) = name.strip_prefix("get ") {
+            accessor = Some(AccessorKind::Get);
+            name = rest.trim_start();
+            continue;
+        }
+        if let Some(rest) = name.strip_prefix("set ") {
+            accessor = Some(AccessorKind::Set);
+            name = rest.trim_start();
+            continue;
+        }
         let mut stripped = false;
-        for prefix in ["bound ", "async ", "static ", "get ", "set "] {
+        for prefix in ["bound ", "async ", "static "] {
             if let Some(rest) = name.strip_prefix(prefix) {
                 name = rest.trim_start();
                 stripped = true;
@@ -845,7 +917,7 @@ fn strip_name_prefixes(mut name: &str) -> &str {
             }
         }
         if !stripped {
-            return name;
+            return (accessor, name);
         }
     }
 }

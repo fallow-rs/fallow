@@ -1151,14 +1151,7 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     })
 }
 
-/// Which lookup tier matched a cloud runtime function to a local AST entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MatchTier {
-    /// Matched by stable id, exact `(path, name, line)`, or nearby `(path, name)`.
-    Exact,
-    /// Matched by `(path, line)` positional fallback after all name tiers missed.
-    Positional,
-}
+use super::cloud_join::MatchTier;
 
 pub(super) fn match_cloud_function(
     function: &CloudRuntimeFunction,
@@ -1206,7 +1199,6 @@ pub(super) fn match_cloud_function(
                 function.end_line,
             )
         })
-        .map(|info| (info, MatchTier::Positional))
 }
 
 /// Find the repo-relative path of a cloud function in the static index.
@@ -2489,7 +2481,7 @@ export const createStore = (rows: string[]) => {
 
         let (matched, tier) =
             match_cloud_function(&function, &static_index).expect("end line breaks tie");
-        assert_eq!(tier, MatchTier::Positional);
+        assert_eq!(tier, MatchTier::UncertainPositional);
         assert_eq!(matched.end_line, 14);
     }
 
