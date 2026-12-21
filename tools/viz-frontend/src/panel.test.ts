@@ -3,13 +3,13 @@ import {
   MAX_RENDERED_RANK_ROWS,
   filePanelModel,
   fileFindingRows,
-  healthActionText,
   panelRenderKey,
   rankRowsFor,
   rankRowsForRender,
   searchPanelModel,
   triageUnitText,
 } from "./panel";
+import { healthActionText } from "./panel-health";
 import { buildIndex } from "./data";
 import { getTheme } from "./theme";
 import type { AppState } from "./state";
