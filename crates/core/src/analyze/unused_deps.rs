@@ -24,6 +24,8 @@ use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
 
+#[path = "unused_deps_bundled.rs"]
+mod bundled;
 #[path = "unused_deps_dev_in_prod.rs"]
 mod dev_in_prod;
 #[path = "unused_deps_peer_closure.rs"]
@@ -38,6 +40,7 @@ mod required;
 mod unresolved_filters;
 #[path = "unused_deps_workspace_scope.rs"]
 mod workspace_scope;
+use bundled::collect_bundled_workspace_usage;
 pub use dev_in_prod::find_dev_dependencies_in_production;
 use peer_closure::{
     PeerDependencyResolver, PeerSeedInput, UnusedDependencyScanResult, closure_listed_names,
@@ -195,6 +198,10 @@ struct WorkspaceManifest<'a> {
     /// never published, so consumers inline its source instead of installing it
     /// from a registry.
     is_private: bool,
+    /// Manifest omits `"name"`. An unnamed workspace cannot be published to a
+    /// registry, so direct source imports into it are bundled like a private
+    /// workspace.
+    is_unnamed: bool,
     /// Every declared dependency name, in any category. Used to follow edges to
     /// private siblings: a sibling's source reaches this workspace whether it is
     /// pulled in for the shipped build or only for the local one.
@@ -223,6 +230,12 @@ struct WorkspaceManifest<'a> {
     script_programs: Vec<String>,
     /// Runtime packages invoked by this workspace's production startup scripts.
     runtime_hosts: FxHashSet<String>,
+}
+
+impl WorkspaceManifest<'_> {
+    const fn is_private_or_unnamed(&self) -> bool {
+        self.is_private || self.is_unnamed
+    }
 }
 
 /// The program file arguments that the scripts of `pkg` run with a node
@@ -324,6 +337,7 @@ fn read_workspace_manifests<'a>(
                 root: workspace.root.as_path(),
                 name: pkg.name.clone().unwrap_or_else(|| workspace.name.clone()),
                 is_private: pkg.private == Some(true),
+                is_unnamed: pkg.name.is_none(),
                 declared: pkg.all_dependency_names().into_iter().collect(),
                 production: pkg.production_dependency_names(),
                 installed: pkg
@@ -347,101 +361,6 @@ fn read_workspace_manifests<'a>(
 
 fn dependency_owning_workspace_roots<'a>(manifests: &[WorkspaceManifest<'a>]) -> Vec<&'a Path> {
     manifests.iter().map(|manifest| manifest.root).collect()
-}
-
-/// Reverse index: workspace root -> third-party packages that workspace inherits
-/// from the private siblings its build inlines.
-///
-/// A private, unpublished sibling is never installed from a registry, so a
-/// consumer that depends on it bundles its source. The package manager then has
-/// to resolve that sibling's own packages from the consumer's manifest, which is
-/// why hoisting them into the consumer is correct rather than dead weight. See
-/// discussion #2244.
-///
-/// The walk follows private siblings only, transitively, because a published
-/// package brings its own dependency tree and needs no hoisting. Crediting a
-/// published sibling's packages would suppress a genuine finding. Workspace
-/// graphs can be cyclic, so each walk carries a visited set.
-///
-/// A consumer in `externalizing` leaves every package out of its bundle, so it
-/// does not inline a sibling and gets no credit.
-fn collect_bundled_workspace_usage<'a>(
-    manifests: &[WorkspaceManifest<'a>],
-    workspace_used_packages: &FxHashMap<&'a Path, FxHashSet<&'a str>>,
-    externalizing: &FxHashSet<usize>,
-) -> FxHashMap<&'a Path, FxHashSet<&'a str>> {
-    let private_by_name: FxHashMap<&str, usize> = manifests
-        .iter()
-        .enumerate()
-        .filter(|(_, manifest)| manifest.is_private)
-        .map(|(index, manifest)| (manifest.name.as_str(), index))
-        .collect();
-    if private_by_name.is_empty() {
-        return FxHashMap::default();
-    }
-
-    use rayon::prelude::*;
-    manifests
-        .par_iter()
-        .enumerate()
-        .filter(|(index, _)| !externalizing.contains(index))
-        .map(|(index, consumer)| {
-            let bundled = bundled_packages_for(
-                index,
-                consumer,
-                manifests,
-                &private_by_name,
-                workspace_used_packages,
-            );
-            (consumer.root, bundled)
-        })
-        .filter(|(_, bundled)| !bundled.is_empty())
-        .collect()
-}
-
-/// Walk the private-sibling closure reachable from one consumer workspace and
-/// return the packages those siblings actually import.
-///
-/// A package is credited only when the sibling both imports it and declares it
-/// in a shipped category, so a sibling's own unused declaration cannot mask a
-/// finding in the consumer, and a sibling's `devDependencies` stay out.
-fn bundled_packages_for<'a>(
-    consumer_index: usize,
-    consumer: &WorkspaceManifest<'a>,
-    manifests: &[WorkspaceManifest<'a>],
-    private_by_name: &FxHashMap<&str, usize>,
-    workspace_used_packages: &FxHashMap<&'a Path, FxHashSet<&'a str>>,
-) -> FxHashSet<&'a str> {
-    let private_siblings = |manifest: &WorkspaceManifest<'a>| -> Vec<usize> {
-        manifest
-            .declared
-            .iter()
-            .filter_map(|dep| private_by_name.get(dep.as_str()).copied())
-            .collect()
-    };
-
-    let mut bundled: FxHashSet<&str> = FxHashSet::default();
-    let mut visited: FxHashSet<usize> = FxHashSet::default();
-    visited.insert(consumer_index);
-    let mut pending = private_siblings(consumer);
-
-    while let Some(index) = pending.pop() {
-        if !visited.insert(index) {
-            continue;
-        }
-        let sibling = &manifests[index];
-        if let Some(imported) = workspace_used_packages.get(&sibling.root) {
-            bundled.extend(
-                imported
-                    .iter()
-                    .copied()
-                    .filter(|package| sibling.shipped.contains(*package)),
-            );
-        }
-        pending.extend(private_siblings(sibling));
-    }
-
-    bundled
 }
 
 /// Indices of the workspaces whose build leaves every package external.
@@ -1365,8 +1284,13 @@ fn collect_dependency_usage_indices<'a>(
     let workspace_used_packages =
         collect_workspace_used_packages(graph, &workspace_roots, &ownership);
     let externalizing = collect_externalizing_workspaces(graph, &manifests, &ownership);
-    let bundled_workspace_usage =
-        collect_bundled_workspace_usage(&manifests, &workspace_used_packages, &externalizing);
+    let bundled_workspace_usage = collect_bundled_workspace_usage(
+        graph,
+        &manifests,
+        &ownership,
+        &workspace_used_packages,
+        &externalizing,
+    );
     let ancestor_credited_packages =
         collect_ancestor_credited_packages(graph, config, &manifests, &ownership);
     let root_credited_packages = collect_root_credited_packages(graph, &manifests, &ownership);
