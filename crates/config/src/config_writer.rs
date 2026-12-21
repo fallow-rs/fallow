@@ -150,6 +150,11 @@ pub fn add_ignore_exports_rule_to_string(
 }
 
 /// Render the config and return the rules that were appended, in input order.
+///
+/// An own `ignoreExports` list replaces the list that the config inherits
+/// through `extends`. When the edit adds the first own list, it writes the
+/// inherited rules before the new rules. The returned rules do not include
+/// the inherited rules.
 pub fn render_ignore_exports_edit(
     path: &Path,
     content: &str,
@@ -158,10 +163,23 @@ pub fn render_ignore_exports_edit(
     let had_bom = content.starts_with(BOM);
     let body = content.strip_prefix(BOM).unwrap_or(content);
     let config_dir = path.parent().unwrap_or_else(|| Path::new(""));
-    let rendered = if is_json_config(path) {
-        append_json_ignore_exports(body, &mut entries, config_dir)?
+    let append = |text: &str, rules: &mut Vec<IgnoreExportRule>| {
+        if is_json_config(path) {
+            append_json_ignore_exports(text, rules, config_dir)
+        } else {
+            append_toml_ignore_exports(text, rules, config_dir)
+        }
+    };
+    let mut inherited = inherited_ignore_exports(path, body)?;
+    let rendered = if inherited.is_empty() {
+        append(body, &mut entries)?
     } else {
-        append_toml_ignore_exports(body, &mut entries, config_dir)?
+        let copied = append(body, &mut inherited)?;
+        let rendered = append(&copied, &mut entries)?;
+        if entries.is_empty() {
+            return Ok((content.to_owned(), entries));
+        }
+        rendered
     };
     let with_endings = preserve_line_endings(&rendered, body);
     let content = if had_bom {
@@ -173,6 +191,34 @@ pub fn render_ignore_exports_edit(
         with_endings
     };
     Ok((content, entries))
+}
+
+/// The `ignoreExports` rules that the config at `path` inherits and that an own
+/// list would replace. Empty when the config has its own list or no `extends`.
+fn inherited_ignore_exports(path: &Path, body: &str) -> ConfigWriteResult<Vec<IgnoreExportRule>> {
+    let (extends, own) = if is_json_config(path) {
+        let root = CstRootNode::parse(body, &crate::jsonc::parse_options())
+            .map_err(ConfigWriteError::JsonParse)?;
+        let has = |key: &str| {
+            root.object_value()
+                .is_some_and(|object| object.get(key).is_some())
+        };
+        (has("extends"), has("ignoreExports"))
+    } else {
+        let doc = parse_toml_document(body)?;
+        (
+            doc.contains_key("extends"),
+            doc.contains_key("ignoreExports"),
+        )
+    };
+    if !extends || own {
+        return Ok(Vec::new());
+    }
+    crate::FallowConfig::inherited_ignore_exports(path).map_err(|reason| {
+        ConfigWriteError::InvalidShape(format!(
+            "cannot copy the ignoreExports rules that this config inherits through extends ({reason}). Add ignoreExports to this config by hand"
+        ))
+    })
 }
 
 #[expect(
@@ -753,5 +799,51 @@ mod tests {
             "writer must not add a relative duplicate of an existing absolute TOML entry"
         );
         assert_eq!(output.matches("file = \"/project/src/a.ts\"").count(), 1);
+    }
+
+    #[test]
+    fn the_first_own_list_keeps_the_inherited_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let rule = |file: &str| IgnoreExportRule {
+            file: file.to_owned(),
+            exports: vec!["keepMe".to_owned()],
+        };
+        std::fs::write(
+            dir.path().join("base.json"),
+            r#"{"ignoreExports":[{"file":"src/z.ts","exports":["keepMe"]}]}"#,
+        )
+        .unwrap();
+        for (name, source) in [
+            (".fallowrc.json", "{\n  \"extends\": \"./base.json\"\n}\n"),
+            ("fallow.toml", "extends = [\"./base.json\"]\n"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, source).unwrap();
+            let (content, added) =
+                render_ignore_exports_edit(&path, source, vec![rule("src/a.ts")]).unwrap();
+            assert_eq!(added, [rule("src/a.ts")]);
+            std::fs::write(&path, &content).unwrap();
+            let config = crate::FallowConfig::load(&path).unwrap();
+            assert_eq!(config.ignore_exports, [rule("src/z.ts"), rule("src/a.ts")]);
+
+            // The inherited rule already covers the file.
+            let (content, added) =
+                render_ignore_exports_edit(&path, source, vec![rule("src/z.ts")]).unwrap();
+            assert_eq!((content.as_str(), added.len()), (source, 0));
+        }
+    }
+
+    #[test]
+    fn an_unreadable_parent_withholds_the_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".fallowrc.json");
+        let source = r#"{"extends":"https://example.com/fallow.json"}"#;
+        std::fs::write(&path, source).unwrap();
+        let entry = IgnoreExportRule {
+            file: "src/a.ts".to_owned(),
+            exports: vec!["*".to_owned()],
+        };
+        let error = render_ignore_exports_edit(&path, source, vec![entry]).unwrap_err();
+        assert!(error.to_string().contains("inherits through extends"));
     }
 }

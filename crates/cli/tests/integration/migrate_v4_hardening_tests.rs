@@ -1,4 +1,4 @@
-use crate::common::{parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, git, parse_json, run_fallow_raw};
 use std::fs;
 use tempfile::TempDir;
 
@@ -487,4 +487,245 @@ export function computeTwo(a: number, b: number, c: number) {
             }
         }
     }
+}
+
+/// Write a project with `files` and run `migrate v4` with `args` in it.
+fn migrate_project(files: &[(&str, &str)], args: &[&str]) -> (TempDir, CommandOutput) {
+    let dir = TempDir::new().unwrap();
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let output = migrate_again(&dir, args);
+    (dir, output)
+}
+
+fn migrate_again(dir: &TempDir, args: &[&str]) -> CommandOutput {
+    let mut all = vec!["migrate", "v4", "--quiet", "--root"];
+    all.push(dir.path().to_str().unwrap());
+    all.extend(args);
+    run_fallow_raw(&all)
+}
+
+#[test]
+fn a_migrated_v3_config_has_no_weakening_signals() {
+    for args in [&["--write"][..], &["--write", "--preserve-v3-defaults"][..]] {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{
+  "rules": {
+    "unused-exports": "off",
+    "unused-files": "warn",
+    "boundary-violation": "off",
+    "coverage-gaps": "error",
+    "security-sink": "error"
+  },
+  "overrides": [{ "files": ["src/**"], "rules": { "unused-types": "off", "security-sink": "warn" } }],
+  "duplicates": { "threshold": 5 },
+  "security": { "categories": { "exclude": ["ssrf"] } },
+  "audit": { "failOnWeakening": true }
+}
+"#,
+        )
+        .unwrap();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "v3"]);
+        let migrated = migrate_again(&dir, args);
+        assert_eq!(migrated.code, 0, "{}", migrated.stderr);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "v4"]);
+
+        let audit = |root: &std::path::Path| {
+            run_fallow_raw(&[
+                "audit",
+                "--root",
+                root.to_str().unwrap(),
+                "--base",
+                "HEAD~1",
+                "--format",
+                "json",
+                "--quiet",
+            ])
+        };
+        let clean = audit(root);
+        assert_eq!(clean.code, 0, "{args:?}: {}", clean.stdout);
+        assert!(!clean.stdout.contains("weakened-test"), "{}", clean.stdout);
+
+        // The same gate still fails on a rule that the next commit turns off.
+        let config = root.join(".fallowrc.json");
+        let text = fs::read_to_string(&config).unwrap();
+        let weaker = text.replacen(r#""unused-file": "warn""#, r#""unused-file": "off""#, 1);
+        assert_ne!(text, weaker, "{text}");
+        fs::write(&config, weaker).unwrap();
+        git(root, &["commit", "-q", "-a", "--amend", "-m", "weaker"]);
+        let weak = audit(root);
+        assert_eq!(weak.code, 1, "{args:?}: {}", weak.stdout);
+        assert!(
+            weak.stdout.contains("unused-file: warn -> off"),
+            "{}",
+            weak.stdout
+        );
+    }
+}
+
+#[test]
+fn quoted_and_hook_commands_never_report_a_finished_migration() {
+    let (_dir, output) = migrate_project(
+        &[
+            (
+                "package.json",
+                r#"{"name":"app","lint-staged":{"*.ts":"fallow dupes"}}"#,
+            ),
+            (
+                ".codex/hooks.json",
+                r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"fallow check"}]}]}}"#,
+            ),
+        ],
+        &[],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    for expected in [
+        "fallow duplication",
+        ".codex/hooks.json:1: ",
+        "`fallow dead-code`",
+    ] {
+        assert!(output.stdout.contains(expected), "{}", output.stdout);
+    }
+    assert!(!output.stdout.contains("No v4 migration changes required"));
+}
+
+#[test]
+fn a_child_keeps_its_v3_mode_after_an_earlier_migration_of_the_parent() {
+    let (dir, output) = migrate_project(
+        &[
+            ("package.json", r#"{"name":"app"}"#),
+            (
+                "base.json",
+                r#"{"duplication":{"mode":"exact","normalization":{"ignoreIdentifiers":true,"ignoreStringValues":true}}}"#,
+            ),
+            (
+                ".fallowrc.json",
+                r#"{"extends":"./base.json","duplication":{"mode":"mild"}}"#,
+            ),
+        ],
+        &["--write"],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let text = fs::read_to_string(dir.path().join(".fallowrc.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(config["duplication"]["mode"], "exact", "{text}");
+    for flag in ["ignoreIdentifiers", "ignoreStringValues"] {
+        assert_eq!(
+            config["duplication"]["normalization"][flag], false,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_truncated_baseline_names_its_key_and_file() {
+    for (key, name) in [
+        ("deadCode", "dead_code"),
+        ("health", "health"),
+        ("dupes", "duplication"),
+    ] {
+        let config = format!(r#"{{"baselines":{{"{key}":"saved/old.json"}}}}"#);
+        let (_dir, output) = migrate_project(
+            &[
+                ("package.json", r#"{"name":"app"}"#),
+                (".fallowrc.json", &config),
+                ("saved/old.json", "{"),
+            ],
+            &[],
+        );
+        assert_eq!(output.code, 2, "{}", output.stdout);
+        let expected = format!("baselines.{name}: The file is not valid JSON");
+        assert!(output.stderr.contains(&expected), "{}", output.stderr);
+        assert!(output.stderr.contains("--save-baseline saved/old.json"));
+        assert!(!output.stderr.contains("migrate v4"), "{}", output.stderr);
+    }
+}
+
+#[test]
+fn a_required_step_is_the_last_part_of_the_report() {
+    let files = [
+        ("package.json", r#"{"name":"app"}"#),
+        (".fallowrc.json", r#"{"baselines":{"health":"old.json"}}"#),
+        ("old.json", r#"{"findings":["src/a.ts:run"]}"#),
+    ];
+    let (_dir, output) = migrate_project(&files, &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let (_, steps) = output
+        .stdout
+        .split_once("\nRequired steps after the migration:\n")
+        .unwrap_or_else(|| panic!("{}", output.stdout));
+    assert!(steps.contains("fallow health --save-baseline old.json"));
+    assert!(!steps.contains("Note: "), "{steps}");
+
+    let (_dir, output) = migrate_project(&files, &["--format", "json"]);
+    let notes = parse_json(&output)["notes"].clone();
+    let last = notes.as_array().unwrap().last().unwrap().clone();
+    assert!(last.as_str().unwrap().contains("--save-baseline old.json"));
+}
+
+#[test]
+fn an_empty_toml_config_takes_the_v3_defaults() {
+    let (dir, output) = migrate_project(
+        &[("package.json", r#"{"name":"app"}"#), ("fallow.toml", "")],
+        &["--preserve-v3-defaults", "--write"],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let text = fs::read_to_string(dir.path().join("fallow.toml")).unwrap();
+    assert!(text.contains("unresolved-import = \"error\""), "{text}");
+}
+
+#[test]
+fn managed_agent_files_get_one_note_and_no_edit() {
+    let (dir, _) = migrate_project(&[("package.json", r#"{"name":"app"}"#)], &[]);
+    let root = dir.path();
+    let install = run_fallow_raw(&[
+        "setup",
+        "agent",
+        "install",
+        "--harness",
+        "claude",
+        "--root",
+        root.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(install.code, 0, "{}", install.stderr);
+    let guide = fs::read_to_string(root.join("AGENTS.md")).unwrap();
+    let output = migrate_again(&dir, &["--format", "json", "--write"]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let report = parse_json(&output);
+    let notes: Vec<&str> = report["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|note| {
+            ["AGENTS.md", "CLAUDE.md", ".agents/", ".claude/"]
+                .iter()
+                .any(|file| note.starts_with(file))
+        })
+        .collect();
+    assert!(notes.len() <= 1, "{notes:#?}");
+    assert!(
+        notes
+            .iter()
+            .all(|note| note.contains("fallow setup agent install")),
+        "{notes:#?}"
+    );
+    assert_eq!(fs::read_to_string(root.join("AGENTS.md")).unwrap(), guide);
 }

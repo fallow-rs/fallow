@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
 
 use super::config_chain::{ConfigChain, Lookup};
-use super::rule_severity::names_key;
+use super::rule_severity::{is_v3, names_key};
 use super::text::added_lines;
 
 /// A path segment that no real glob names as a literal. A head glob whose
@@ -388,9 +388,10 @@ pub(super) fn nested<'a>(map: &'a Map<String, Value>, path: &[&str]) -> Option<&
 /// current name so a section rename alone does not count as a new exclusion.
 fn base_value<'a>(base: &'a ConfigChain, path: &[&str]) -> Lookup<'a> {
     base.lookup(|map| match path {
-        ["duplication", field] if !map.contains_key("duplication") => {
-            nested(map, &["duplicates", field])
-        }
+        ["duplication", field @ ..] if !map.contains_key("duplication") => map
+            .get("duplicates")
+            .and_then(Value::as_object)
+            .and_then(|section| nested(section, field)),
         _ => nested(map, path),
     })
 }
@@ -425,25 +426,45 @@ fn normalize(entry: &str) -> String {
     }
 }
 
+/// The test files that v3 left out of duplication with its built-in ignores.
+/// V4 leaves them out through `duplication.tests.ignore`.
+const DUPLICATION_TEST_PATTERNS: [&str; 4] = [
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/__tests__/**",
+    "**/__mocks__/**",
+];
+
 /// The built-in globs that hide paths on the base side for one key.
-fn base_defaults(key: &ListKey, base: &ConfigChain) -> &'static [&'static str] {
+fn base_defaults(key: &ListKey, base: &ConfigChain) -> Vec<&'static str> {
     match key.name {
-        "ignorePatterns" => fallow_config::DEFAULT_IGNORE_PATTERNS,
+        "ignorePatterns" => fallow_config::DEFAULT_IGNORE_PATTERNS.to_vec(),
         "duplication.ignore" => {
-            let defaults_off = matches!(
-                base_value(base, &["duplication", "ignoreDefaults"]),
-                Lookup::Set {
-                    value: Value::Bool(false),
-                    ..
-                }
-            );
-            if defaults_off {
-                &[]
+            let is_off = |path: &[&str]| {
+                matches!(
+                    base_value(base, path),
+                    Lookup::Set {
+                        value: Value::Bool(false),
+                        ..
+                    }
+                )
+            };
+            let defaults_off = is_off(&["duplication", "ignoreDefaults"]);
+            let tests_read = if is_v3(base) {
+                defaults_off
             } else {
-                crate::duplication::DUPLICATION_DEFAULT_IGNORES
+                is_off(&["duplication", "tests", "ignore"])
+            };
+            let mut patterns = Vec::new();
+            if !defaults_off {
+                patterns.extend_from_slice(crate::duplication::DUPLICATION_DEFAULT_IGNORES);
             }
+            if !tests_read {
+                patterns.extend(DUPLICATION_TEST_PATTERNS);
+            }
+            patterns
         }
-        _ => &[],
+        _ => Vec::new(),
     }
 }
 
@@ -460,7 +481,7 @@ fn ignore_weakenings(root: &Path, base: &ConfigChain, head: &ConfigChain) -> Vec
         let base_list = IgnoreList::new(key, &base_entries);
         let head_list = IgnoreList::new(key, &head_entries);
         let defaults = base_defaults(key, base);
-        let mut entry_changes = list_changes(key.name, defaults, &base_list, &head_list);
+        let mut entry_changes = list_changes(key.name, &defaults, &base_list, &head_list);
         if key.name == "ignoreWorkspaces" {
             append_workspace_exception_weakenings(
                 root,
@@ -820,6 +841,26 @@ mod tests {
             super::rel_path(Path::new("/repo/app/cfg/a.json"), Path::new("/repo/app")),
             "cfg/a.json"
         );
+    }
+
+    #[test]
+    fn the_v3_test_patterns_hide_nothing_new() {
+        let patterns =
+            r#""ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]"#;
+        let head = format!(r#"{{"duplication": {{"tests": {{"ignore": false}}, {patterns}}}}}"#);
+        for base in [
+            r#"{"duplicates": {"threshold": 5}}"#,
+            r#"{"duplication": {"threshold": 5}}"#,
+        ] {
+            assert_eq!(single_file_hits(base, &head), [], "{base}");
+        }
+        // These configs analyze test files, so the patterns hide them.
+        for base in [
+            r#"{"duplicates": {"ignoreDefaults": false}}"#,
+            r#"{"duplication": {"tests": {"ignore": false}}}"#,
+        ] {
+            assert_eq!(single_file_hits(base, &head).len(), 4, "{base}");
+        }
     }
 
     #[test]

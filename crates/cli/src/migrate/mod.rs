@@ -120,7 +120,7 @@ pub fn run_migrate(
                 eprintln!(
                     "Review the analysis settings before use. Missing settings use the defaults."
                 );
-                println!("{json}");
+                crate::report::sink::stdoutln!("{json}");
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -156,7 +156,7 @@ pub fn run_migrate(
     };
 
     if dry_run {
-        println!("{output_content}");
+        crate::report::sink::stdoutln!("{output_content}");
     } else if let Err(code) = write_migration_file(root, format.filename(), &output_content) {
         return code;
     }

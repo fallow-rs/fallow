@@ -453,6 +453,29 @@ pub(super) fn reconcile_inherited_normalization(
     Ok(())
 }
 
+/// Keep the v3 meaning of the mode that a config sets itself. A parent from
+/// an earlier migration has explicit normalization flags, and the v3 mode of
+/// the child did not inherit them.
+pub(super) fn keep_own_v3_mode(
+    config: &mut Value,
+    before: &Value,
+    effective: &Value,
+) -> Result<(), String> {
+    if before.get("extends").is_none() {
+        return Ok(());
+    }
+    let mut own = before.clone();
+    super::config_names::to_v4(&mut own)?;
+    let section = own["duplication"].take();
+    if !matches!(
+        section["mode"].as_str(),
+        Some("strict" | "mild" | "weak" | "semantic")
+    ) {
+        return Ok(());
+    }
+    reconcile_inherited_normalization(config, effective, &json!({"duplication": section}))
+}
+
 fn preserve_v3_test_opt_in(
     config: &mut Value,
     current: &Value,

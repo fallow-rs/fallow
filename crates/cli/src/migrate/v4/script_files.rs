@@ -3,10 +3,13 @@
 
 use super::super::health_gates::HealthGateOptions;
 use super::super::invocations::{
-    bare_duplication_override_notes, command_notes, rewrite_command_for_migration,
+    bare_duplication_override_notes, command_notes, quoted_commands, rewrite_command_for_migration,
 };
 use super::threshold_notes::script_threshold;
-use super::{Disabled, Requests, manual_note, manual_replacements};
+use super::{
+    Disabled, Requests, manual_note, manual_replacements, path_replacements, removed_inputs,
+    string_end, support,
+};
 
 /// Folders that hold no hand-written command of the project.
 const SKIPPED_DIRS: &[&str] = &[
@@ -33,42 +36,84 @@ pub(super) fn other_files(
     shared: &mut super::super::config_paths::SharedConfigs,
 ) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
-    for path in candidates {
-        if !handled.contains(&path) {
-            let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, &path, 1024 * 1024)
-            else {
-                continue;
-            };
-            if !source.contains("fallow") || source.contains('\0') {
-                continue;
-            }
-            if disabled.needs_check() {
-                let mut requests = Requests::default();
-                requests.script(&source);
-                disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
-            }
-            for (line, note) in shared.source_notes(root, &path, &source) {
-                found.push((path.clone(), line, note));
-            }
-            for (line, suggestion) in old_selection_lines_for_path(&path, &source, gates) {
-                found.push((path.clone(), line, suggestion));
-            }
-            // A document explains a command and does not gate a build.
-            if !path
-                .extension()
-                .is_some_and(|ext| ext == "md" || ext == "mdx")
-            {
-                let notes = command_notes::file_notes(&source, has_blocks(&path));
-                found.extend(
-                    notes
-                        .into_iter()
-                        .map(|(line, note)| (path.clone(), line, note)),
-                );
-            }
+    let mut managed: Vec<std::path::PathBuf> = Vec::new();
+    for path in candidates
+        .into_iter()
+        .filter(|path| !handled.contains(path))
+    {
+        let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, &path, 1024 * 1024)
+        else {
+            continue;
+        };
+        if !source.contains("fallow") || source.contains('\0') {
+            continue;
         }
+        if support::is_managed_agent_file(root, &path, &source) {
+            managed.push(path);
+            continue;
+        }
+        if disabled.needs_check() {
+            let mut requests = Requests::default();
+            requests.script(&source);
+            disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
+        }
+        let mut notes = shared.source_notes(root, &path, &source);
+        notes.extend(file_notes(&path, &source, gates));
+        found.extend(
+            notes
+                .into_iter()
+                .map(|(line, note)| (path.clone(), line, note)),
+        );
     }
     found.sort();
+    managed.sort();
+    if let Some(first) = managed.into_iter().next() {
+        found.push((first, 1, MANAGED_FILES_NOTE.to_owned()));
+    }
     Ok(found)
+}
+
+/// The notes for the commands and the inputs in one file.
+fn file_notes(
+    path: &std::path::Path,
+    source: &str,
+    gates: HealthGateOptions,
+) -> Vec<(usize, String)> {
+    let mut notes = old_selection_lines_for_path(path, source, gates);
+    notes.extend(removed_input_notes(path, source));
+    // A document explains a command and does not gate a build.
+    if !path
+        .extension()
+        .is_some_and(|ext| ext == "md" || ext == "mdx")
+    {
+        notes.extend(command_notes::file_notes(source, has_blocks(path)));
+    }
+    notes
+}
+
+/// One note stands for all files that the next install replaces.
+const MANAGED_FILES_NOTE: &str = "Fallow writes this file and the other Fallow agent files. Run `fallow setup agent install` to update them.";
+
+/// The removed wrapper inputs of a composite action, a reusable pipeline or
+/// another YAML file that the migration does not edit.
+fn removed_input_notes(path: &std::path::Path, source: &str) -> Vec<(usize, String)> {
+    if path
+        .extension()
+        .is_none_or(|ext| ext != "yml" && ext != "yaml")
+    {
+        return Vec::new();
+    }
+    let Ok(document) = support::yaml::parse_with_locations(source) else {
+        return Vec::new();
+    };
+    [
+        removed_inputs::Wrapper::Action,
+        removed_inputs::Wrapper::GitLab,
+    ]
+    .into_iter()
+    .flat_map(|wrapper| removed_inputs::find(source, document.root(), wrapper))
+    .map(removed_inputs::Found::into_note)
+    .collect()
 }
 
 fn has_blocks(path: &std::path::Path) -> bool {
@@ -480,16 +525,55 @@ fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -
                 .then(|| manual_note(&rewrite.skipped.join(". "), candidate))
         })
         .or_else(|| {
-            if !candidate.contains("--") {
-                return None;
-            }
-            let hints = manual_replacements(candidate);
+            let hints = if candidate.contains("--") {
+                manual_replacements(candidate)
+            } else if quoted_commands::code_spans(candidate).next().is_some() {
+                path_replacements(candidate).join(" ")
+            } else {
+                String::new()
+            };
             (!hints.is_empty()).then_some(hints)
-        });
+        })
+        .or_else(|| quoted_commands::argument_list_note(candidate));
     let mut notices = rewrite.notices;
     notices.extend(script_threshold(continuation, gates));
     notices.extend(bare_duplication_override_notes(continuation));
     notices.extend(suggestion);
+    notices
+}
+
+/// The notes for the string values on one line of a JSON file, such as the
+/// `command` of a hook in an agent settings file.
+fn json_notices(line: &str, gates: HealthGateOptions) -> Vec<String> {
+    let bytes = line.as_bytes();
+    let mut notices = Vec::new();
+    let mut index = 0;
+    let mut key = "";
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            index += 1;
+            continue;
+        }
+        let end = string_end(bytes, index);
+        let is_key = line
+            .get(end..)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'));
+        if is_key {
+            key = line.get(index..end).unwrap_or_default();
+        } else if let Some(text) = line
+            .get(index..end)
+            .filter(|text| text.contains("fallow"))
+            .and_then(|text| serde_json::from_str::<String>(text).ok())
+            .filter(|text| key == "\"command\"" || quoted_commands::can_run_fallow(text))
+        {
+            for notice in line_notices(&text, &text, gates) {
+                if !notices.contains(&notice) {
+                    notices.push(notice);
+                }
+            }
+        }
+        index = end;
+    }
     notices
 }
 
@@ -517,6 +601,9 @@ fn old_selection_lines_for_path(
         }
         return results;
     }
+    let json = path
+        .extension()
+        .is_some_and(|ext| ext == "json" || ext == "jsonc" || ext == "json5");
     let lines: Vec<&str> = source.lines().collect();
     lines
         .iter()
@@ -530,7 +617,10 @@ fn old_selection_lines_for_path(
                 .position(|line| !line.trim_end().ends_with('\\'))
                 .map_or(lines.len(), |count| index + count + 1);
             let continuation = lines[index..end].join("\n");
-            let notices = line_notices(line, &continuation, gates);
+            let notices = json
+                .then(|| json_notices(line, gates))
+                .filter(|notices| !notices.is_empty())
+                .unwrap_or_else(|| line_notices(line, &continuation, gates));
             (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
         })
         .collect()
@@ -620,5 +710,72 @@ mod tests {
             vec![&root.join("JUSTFILE")],
             "expected gitignored JUSTFILE once, got: {justfiles:?}"
         );
+    }
+
+    #[test]
+    fn agent_hook_settings_report_removed_commands() {
+        for (path, line) in [
+            (
+                ".claude/settings.json",
+                r#"{"type": "command", "command": "fallow check --format json"}"#,
+            ),
+            (".codex/hooks.json", r#"{"command": "npx fallow dupes"}"#),
+            (
+                ".cursor/hooks.json",
+                r#"{"command": "sh -c \"fallow check\""}"#,
+            ),
+            (
+                ".lintstagedrc.json",
+                r#"{"*.ts": ["eslint", "fallow check"]}"#,
+            ),
+        ] {
+            let notes = old_selection_lines_for_path(
+                std::path::Path::new(path),
+                line,
+                HealthGateOptions::default(),
+            );
+            assert_eq!(notes.len(), 1, "{path}: {notes:?}");
+            assert!(
+                notes[0].1.contains("fallow dead-code")
+                    || notes[0].1.contains("fallow duplication"),
+                "{path}: {notes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_json_message_about_fallow_gets_no_note() {
+        for line in [
+            r#"  "statusMessage": "Checking fallow agent command guard...","#,
+            r#"  "note": "Add \"react\" to ignoreDependencies in fallow config""#,
+        ] {
+            assert!(
+                json_notices(line, HealthGateOptions::default()).is_empty(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_view_flag_belongs_to_the_command_path() {
+        for (line, expected) in [
+            (
+                "Run `fallow list --boundaries --format json`.",
+                "Use `fallow project boundaries`.",
+            ),
+            ("- Use `fallow dupes` first.", "Use `fallow duplication`."),
+            (
+                "See `fallow review --base main`.",
+                "Use `fallow audit --brief`.",
+            ),
+        ] {
+            assert_eq!(
+                old_selection_lines(line, HealthGateOptions::default()),
+                vec![(1, expected.to_owned())],
+                "{line}"
+            );
+        }
+        let prose = "The fallow config file and `fallow dead-code` stay.";
+        assert!(old_selection_lines(prose, HealthGateOptions::default()).is_empty());
     }
 }

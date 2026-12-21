@@ -322,6 +322,15 @@ pub struct NextAction {
     pub mutating: bool,
 }
 
+/// Whether `setup agent install` wrote the file and replaces it on the next
+/// run. A file with local edits is not in this set, because install keeps it.
+pub fn is_managed_file(root: &Path, path: &Path, text: &str) -> bool {
+    let guide = path.parent() == Some(root) && guide::authored_unmodified(text);
+    guide
+        || crate::setup_hooks::is_generated_gate_script(text)
+        || skill::is_managed_path(root, path)
+}
+
 /// Render a path relative to the project root, as `~/...` under the home
 /// directory, and absolute only when it is under neither.
 pub fn display_path(root: &Path, home: Option<&Path>, path: &Path) -> String {
@@ -910,6 +919,27 @@ fn next_actions(
                 mutating: true,
             });
         }
+    }
+    // The guide is a project file, so a user-scope install leaves it alone.
+    let guide_ran = steps
+        .iter()
+        .any(|step| step.step == Step::Guide && step.reason != Some(Reason::UserScopeUnsupported));
+    let stale = if guide_ran {
+        guide::stale_lines(ctx)
+    } else {
+        Vec::new()
+    };
+    if !stale.is_empty() {
+        let lines: Vec<String> = stale.iter().map(ToString::to_string).collect();
+        next.push(NextAction {
+            id: "update-agents-guide",
+            command: format!("fallow migrate v4{}", follow_up.root_arg()),
+            reason: format!(
+                "AGENTS.md has your own text, so agent install did not rewrite it. These lines name commands that v4 removed: {}. The preview shows each replacement.",
+                lines.join(", ")
+            ),
+            mutating: false,
+        });
     }
     if !has_config_file(&ctx.root) {
         next.push(NextAction {

@@ -734,7 +734,43 @@ fn managed_files(skill: &ReleasedSkill) -> Vec<String> {
             files.push(known.to_string());
         }
     }
+    files.extend(
+        RETIRED_FILES
+            .iter()
+            .filter(|(name, _)| *name == skill.name)
+            .map(|(_, file)| (*file).to_string()),
+    );
     files
+}
+
+/// Files that an earlier version wrote into a skill directory. Install and
+/// uninstall remove them, because their commands no longer exist.
+const RETIRED_FILES: &[(&str, &str)] = &[
+    ("fallow", "references/cli/config-schema.md"),
+    ("fallow", "references/cli/dupes.md"),
+    ("fallow", "references/cli/plugin-schema.md"),
+    ("fallow", "references/cli/rule-pack-schema.md"),
+];
+
+/// Whether `path` is in an unmodified skill directory that install wrote.
+pub fn is_managed_path(root: &Path, path: &Path) -> bool {
+    path.ancestors()
+        .skip(1)
+        .take_while(|dir| *dir != root)
+        .find(|dir| {
+            RELEASED_SKILLS
+                .iter()
+                .any(|skill| dir.file_name().is_some_and(|name| name == skill.name))
+        })
+        .is_some_and(|dir| {
+            matches!(
+                inspect(dir),
+                SkillState::Managed {
+                    modified: false,
+                    ..
+                }
+            )
+        })
 }
 
 /// Every subdirectory a managed skill directory may contain, deepest first,

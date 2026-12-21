@@ -138,7 +138,32 @@ fn format_unmigrated_extends_error(root: &Path, source_path: &Path) -> miette::R
     )
 }
 
+/// The refusal of the resolver for a source outside the root of the run.
+const OUTSIDE_EXTENDS: &str = "Cannot migrate a config with an extends source outside the project";
+
+/// Add the command that works for a config below the project root.
+fn name_config_form(error: miette::Report) -> miette::Report {
+    if error.to_string() != OUTSIDE_EXTENDS {
+        return error;
+    }
+    miette::miette!(
+        "{OUTSIDE_EXTENDS}. From the project root, run `fallow migrate v4 --write --config <file>` with the path of this config"
+    )
+}
+
 impl FallowConfig {
+    /// The `ignoreExports` rules of a config that has no own list. The load
+    /// has no fetcher, so a remote source is an error.
+    pub(crate) fn inherited_ignore_exports(
+        path: &Path,
+    ) -> Result<Vec<crate::IgnoreExportRule>, String> {
+        let config = Self::load(path).map_err(|error| error.to_string())?;
+        if config.outside_keys.covers("ignoreExports") {
+            return Err("a config outside the project supplies them".into());
+        }
+        Ok(config.ignore_exports)
+    }
+
     /// Return the local in-repo `extends` ancestors of `path` in topological order
     /// (parents before children), excluding `path` itself and `node_modules` packages,
     /// alongside the pre-upgrade merged JSON for each resolved local config.
@@ -162,7 +187,9 @@ impl FallowConfig {
         let mut resolver = ExtendsResolver::new(ConfigLoadOptions::new(false))
             .with_confined_root(confined_root.clone());
         resolver.migrating = true;
-        resolver.resolve_local(&canonical, 0)?;
+        resolver
+            .resolve_local(&canonical, 0)
+            .map_err(name_config_form)?;
         let ancestors = resolver
             .local_topo
             .into_iter()
@@ -275,7 +302,7 @@ impl FallowConfig {
             .with_overrides(overrides.clone())
             .with_confined_root(confined_root.clone());
         resolver.migrating = true;
-        let mut merged = resolver.resolve_local(path, 0)?;
+        let mut merged = resolver.resolve_local(path, 0).map_err(name_config_form)?;
         // A v3 child can override individual fields of a migrated parent.
         // Reject unmigrated parents below. The CLI checks conflicts in the child.
         for (pointer, old) in OLD_DUPLICATION_KEYS {
@@ -294,9 +321,7 @@ impl FallowConfig {
         }
         for source in resolver.local_values.iter().skip(1) {
             if !source.path.starts_with(&confined_root) {
-                return Err(miette::miette!(
-                    "Cannot migrate a config with an extends source outside the project"
-                ));
+                return Err(name_config_form(miette::miette!("{OUTSIDE_EXTENDS}")));
             }
             let value = &source.value;
             if let Some(local) = resolver.local_values.first() {
@@ -344,5 +369,67 @@ impl FallowConfig {
             }
         }
         Ok((merged, packages))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ConfigLoadOptions, RemoteExtendsFetcher};
+    use crate::FallowConfig;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    struct NpmConfig;
+
+    impl RemoteExtendsFetcher for NpmConfig {
+        fn fetch(&self, _url: &str, _timeout: Duration) -> Result<serde_json::Value, String> {
+            Ok(serde_json::json!({"extends": "npm:shared-config"}))
+        }
+    }
+
+    #[test]
+    fn a_remote_config_finds_an_npm_package_from_the_project_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let package = root.join("node_modules/shared-config");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"shared-config","main":"c.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(package.join("c.json"), r#"{"entry":["src/shared.ts"]}"#).unwrap();
+        let config = root.join(".fallowrc.json");
+        std::fs::write(&config, r#"{"extends":"https://example.com/base.json"}"#).unwrap();
+
+        // The test process runs in the crate directory, not in `root`.
+        let options = || ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NpmConfig));
+        for loaded in [
+            FallowConfig::load_for_root(&config, root, options()),
+            FallowConfig::load_with_options(&config, options()),
+        ] {
+            assert_eq!(loaded.unwrap().entry, ["src/shared.ts"]);
+        }
+    }
+
+    #[test]
+    fn a_refused_parent_names_the_config_option() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("packages/web");
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::write(dir.path().join(".fallowrc.json"), "{}").unwrap();
+        let config = child.join(".fallowrc.json");
+        std::fs::write(&config, r#"{"extends":"../../.fallowrc.json"}"#).unwrap();
+        for error in [
+            FallowConfig::migration_extends_order(&child, &config).unwrap_err(),
+            FallowConfig::migration_input(&child, &config, |_, _, _| Ok(())).unwrap_err(),
+        ] {
+            let error = error.to_string();
+            assert!(
+                error.contains("fallow migrate v4 --write --config <file>"),
+                "{error}"
+            );
+        }
     }
 }

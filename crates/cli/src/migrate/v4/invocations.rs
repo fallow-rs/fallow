@@ -1488,13 +1488,13 @@ fn audit_notices(options: &[Token<'_>], preserve: bool, notices: &mut Vec<String
 
 /// Preview the default rewrite for one command.
 pub fn rewrite_command(line: &str) -> Rewrite {
-    rewrite_command_inner(line, false, false)
+    rewrite_command_inner(line, quoted_commands::Mode::default())
 }
 
 /// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
 /// gate notes and `--preserve-v3-defaults` `--no-findings-gate` rewrites.
 pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
-    rewrite_command_inner(line, true, preserve)
+    rewrite_command_inner(line, quoted_commands::Mode::gates(preserve))
 }
 
 fn check_invocation(
@@ -1528,6 +1528,10 @@ pub mod unread_args;
 
 #[path = "command_notes.rs"]
 pub(super) mod command_notes;
+
+#[path = "quoted_commands.rs"]
+pub(super) mod quoted_commands;
+pub use quoted_commands::removed_command_lines;
 
 fn invocation_launcher(
     line: &str,
@@ -1574,12 +1578,34 @@ fn manual_skip_reason(invocation: &str, launcher: &str, args: &[Token<'_>]) -> O
     None
 }
 
-fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
+fn rewrite_command_inner(line: &str, mode: quoted_commands::Mode) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
-    let mut skipped = Vec::new();
-    let mut notices = Vec::new();
+    let mut out = Rewrite::default();
+    let commands = commands(line);
+    for tokens in &commands {
+        quoted_commands::check(line, tokens, mode, &mut changes, &mut out);
+    }
+    rewrite_invocations(line, commands, mode, &mut changes, &mut out);
+    if changes.is_empty() && out.skipped.is_empty() {
+        out.skipped = quoted_commands::substitutions(line, mode);
+    }
+    out.text = apply_command_changes(line, changes);
+    out
+}
+
+/// Rewrite the commands of a line that name Fallow outside quotes.
+fn rewrite_invocations(
+    line: &str,
+    commands: Vec<Vec<Token<'_>>>,
+    mode: quoted_commands::Mode,
+    changes: &mut Vec<Change>,
+    Rewrite {
+        notices, skipped, ..
+    }: &mut Rewrite,
+) {
+    let preserve = mode.preserve;
     let continued = line.trim_end().ends_with('\\');
-    for tokens in commands(line) {
+    for tokens in commands {
         let invocation = invocation_text(line, &tokens);
         let launcher = match invocation_launcher(line, &tokens, invocation, continued, preserve) {
             Ok(Some(index)) => index,
@@ -1595,7 +1621,7 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         // Prose and comments that name Fallow have backticks too.
         let expanded = starts_command && tokens.iter().any(|token| expands(token.text));
         if starts_command {
-            audit_notices(options_part(args), preserve, &mut notices);
+            audit_notices(options_part(args), preserve, notices);
             if let Some(reason) = manual_skip_reason(invocation, tokens[launcher].text, args) {
                 skipped.push(reason);
                 continue;
@@ -1627,14 +1653,9 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
             }
             Err(reason) => skipped.push(reason),
         }
-        if include_health_gates && starts_command {
-            apply_health_gate_migration(args, expanded, preserve, &mut changes, &mut skipped);
+        if mode.health_gates && starts_command {
+            apply_health_gate_migration(args, expanded, preserve, changes, skipped);
         }
-    }
-    Rewrite {
-        text: apply_command_changes(line, changes),
-        notices,
-        skipped,
     }
 }
 
