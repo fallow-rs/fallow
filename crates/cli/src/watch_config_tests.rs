@@ -105,3 +105,33 @@ fn watch_filter_allows_default_plugins_when_fallow_dir_is_gitignored() {
     assert!(!filter.allows(&root.join(".fallow/cache.bin")));
     assert!(!filter.allows(&root.join(".fallow/.gitignore")));
 }
+
+#[test]
+fn watch_filter_allows_pnpm_include_files_even_under_hidden_dir_and_before_creation() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("pnpm-workspace.yaml"),
+        "packages:\n  - 'packages/*'\ninclude:\n  ./.config/pnpm/catalog.yaml: '*'\n",
+    )
+    .expect("write pnpm-workspace.yaml");
+    let config = FallowConfig::default().resolve(
+        root.to_path_buf(),
+        OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    let filter =
+        WatchFilter::new_with_global_gitignore(&config, ignore::gitignore::Gitignore::empty());
+    let include_path = root.join(".config/pnpm/catalog.yaml");
+    assert!(
+        filter.allows(&include_path),
+        "watch filter must admit declared pnpm include targets even before creation"
+    );
+    assert!(
+        filter.selected_configs.contains(&include_path),
+        "watch filter must track declared pnpm include targets in selected_configs"
+    );
+}

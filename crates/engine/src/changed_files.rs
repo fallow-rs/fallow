@@ -1720,6 +1720,7 @@ mod tests {
                 catalog_name: "legacy".to_owned(),
                 path: PathBuf::from("pnpm-workspace.yaml"),
                 line: 4,
+                delegated: false,
             }));
 
         let mut changed = FxHashSet::default();

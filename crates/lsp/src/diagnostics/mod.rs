@@ -1264,6 +1264,7 @@ mod severity_gate {
                                 path: root.join("pnpm-workspace.yaml"),
                                 line: 1,
                                 hardcoded_consumers: vec![],
+                                delegated: false,
                             },
                         ),
                     );
@@ -1279,6 +1280,7 @@ mod severity_gate {
                                 catalog_name: "ui".to_string(),
                                 path: root.join("pnpm-workspace.yaml"),
                                 line: 1,
+                                delegated: false,
                             },
                         ),
                     );

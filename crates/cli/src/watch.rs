@@ -167,9 +167,21 @@ impl WatchFilter {
     ) -> Self {
         let ignore_workspaces = fallow_config::refresh_ignore_workspaces_snapshot(config);
         let gitignores = build_project_gitignores(config, &ignore_workspaces);
+        let mut selected_configs = FxHashSet::default();
+        let canonical_root =
+            dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
+        for relative in fallow_config::pnpm_workspace_include_paths(&config.root) {
+            let joined = config.root.join(&relative);
+            selected_configs.insert(joined.clone());
+            selected_configs.insert(canonical_root.join(&relative));
+            selected_configs.extend(path_in_canonical_parent(&joined));
+            if let Ok(target) = dunce::canonicalize(&joined) {
+                selected_configs.insert(target);
+            }
+        }
         Self {
             root: config.root.clone(),
-            selected_configs: FxHashSet::default(),
+            selected_configs,
             bin_scripts: FxHashSet::default(),
             ignore_patterns: config.ignore_patterns.clone(),
             ignore_workspaces,

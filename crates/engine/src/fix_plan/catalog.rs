@@ -39,7 +39,11 @@ impl<'a> CatalogTarget<'a> {
     }
 
     fn removal(self) -> Result<CatalogRemoval<'a>, CatalogSkip> {
-        if !is_pnpm_catalog_source(self.location().0) {
+        let is_delegated = match self {
+            Self::Entry(entry) => entry.delegated,
+            Self::Group(group) => group.delegated,
+        };
+        if is_delegated || !is_pnpm_catalog_source(self.location().0) {
             return Err(CatalogSkip::UnsupportedSource);
         }
         match self {
@@ -217,10 +221,46 @@ struct CatalogFile<'a, 'b, 'reader> {
     summary: &'b mut CatalogFixSummary,
 }
 
+/// Whether `relative_path` is targeted by a pnpm `include:` directive in the
+/// root `pnpm-workspace.yaml` or an ancestor project's `pnpm-workspace.yaml`,
+/// matching by both relative path and canonical file identity.
+fn is_delegated_pnpm_catalog_source(root: &Path, relative_path: &Path) -> bool {
+    let candidate_canon = dunce::canonicalize(root.join(relative_path)).ok();
+    for ancestor in relative_path.ancestors().skip(1) {
+        let workspace_dir = if ancestor.as_os_str().is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(ancestor)
+        };
+        let Ok(candidate_rel) = relative_path.strip_prefix(ancestor) else {
+            continue;
+        };
+        for included in fallow_config::pnpm_workspace_include_paths(&workspace_dir) {
+            if included == candidate_rel {
+                return true;
+            }
+            if let Some(ref target) = candidate_canon
+                && dunce::canonicalize(workspace_dir.join(&included))
+                    .ok()
+                    .as_ref()
+                    == Some(target)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Plan, record and stage the catalog fixes of one file.
 fn fix_catalog_file(file: &mut CatalogFile<'_, '_, '_>) {
     let FileFindings { entries, groups } = file.findings;
-    if !is_pnpm_catalog_source(file.relative_path) {
+    let has_delegated =
+        entries.iter().any(|entry| entry.delegated) || groups.iter().any(|group| group.delegated);
+    if has_delegated
+        || !is_pnpm_catalog_source(file.relative_path)
+        || is_delegated_pnpm_catalog_source(file.root, file.relative_path)
+    {
         skip_unsupported_catalog_source_entries(entries, file);
         skip_unsupported_empty_catalog_groups(groups, file);
         return;
@@ -400,17 +440,28 @@ fn refusal_reason(refusal: CatalogEditRefusal) -> (&'static str, &'static str) {
 }
 
 const UNSUPPORTED_SOURCE_DESCRIPTION: &str = "Skipped: fallow fix only edits pnpm-workspace.yaml catalog entries; edit Bun package.json catalogs manually";
+const DELEGATED_SOURCE_DESCRIPTION: &str =
+    "Skipped: fallow fix does not edit delegated pnpm catalog files; edit this catalog manually";
+
+fn unsupported_source_description(relative_path: &Path) -> &'static str {
+    if relative_path.file_name() == Some(std::ffi::OsStr::new("package.json")) {
+        UNSUPPORTED_SOURCE_DESCRIPTION
+    } else {
+        DELEGATED_SOURCE_DESCRIPTION
+    }
+}
 
 fn skip_unsupported_catalog_source_entries(
     entries: &[&UnusedCatalogEntry],
     file: &mut CatalogFile<'_, '_, '_>,
 ) {
+    let description = unsupported_source_description(file.relative_path);
     for entry in entries {
         file.summary.skipped += 1;
         file.records.entries.push(skip_record(
             entry,
             "unsupported_catalog_source",
-            UNSUPPORTED_SOURCE_DESCRIPTION,
+            description,
             file.output,
             &mut file.plan.messages,
             file.relative_path,
@@ -422,12 +473,13 @@ fn skip_unsupported_empty_catalog_groups(
     groups: &[&EmptyCatalogGroup],
     file: &mut CatalogFile<'_, '_, '_>,
 ) {
+    let description = unsupported_source_description(file.relative_path);
     for group in groups {
         file.summary.skipped += 1;
         file.records.groups.push(skip_group_record(
             group,
             "unsupported_catalog_source",
-            UNSUPPORTED_SOURCE_DESCRIPTION,
+            description,
             file.output,
             &mut file.plan.messages,
             file.relative_path,
@@ -652,6 +704,7 @@ mod tests {
             path: PathBuf::from("pnpm-workspace.yaml"),
             line,
             hardcoded_consumers: vec![],
+            delegated: false,
         })
     }
 
@@ -667,6 +720,7 @@ mod tests {
             path: PathBuf::from("pnpm-workspace.yaml"),
             line,
             hardcoded_consumers: consumers,
+            delegated: false,
         })
     }
 
@@ -677,6 +731,7 @@ mod tests {
             path: PathBuf::from("package.json"),
             line,
             hardcoded_consumers: vec![],
+            delegated: false,
         })
     }
 
@@ -707,6 +762,7 @@ mod tests {
             catalog_name: name.to_string(),
             path: PathBuf::from("pnpm-workspace.yaml"),
             line,
+            delegated: false,
         })
     }
 
@@ -715,6 +771,7 @@ mod tests {
             catalog_name: name.to_string(),
             path: PathBuf::from("package.json"),
             line,
+            delegated: false,
         })
     }
 
@@ -869,6 +926,153 @@ mod tests {
         );
         assert_eq!(fixes[0]["skip_reason"], "unsupported_catalog_source");
         assert_eq!(fixes[0]["file"], "package.json");
+    }
+
+    #[test]
+    fn skips_delegated_pnpm_catalog_entries_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let delegated_rel = std::path::PathBuf::from(".config/pnpm/catalog.yaml");
+        let delegated_abs = dir.path().join(&delegated_rel);
+        std::fs::create_dir_all(delegated_abs.parent().unwrap()).unwrap();
+        let delegated_content = "catalogs:\n  ui:\n    unused-ui: ^1.0.0\n";
+        std::fs::write(&delegated_abs, delegated_content).unwrap();
+        seed_workspace_file(
+            dir.path(),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./.config/pnpm/catalog.yaml: [catalogs]\n",
+        );
+
+        let entries = vec![UnusedCatalogEntryFinding::with_actions(
+            UnusedCatalogEntry {
+                entry_name: "unused-ui".to_string(),
+                catalog_name: "ui".to_string(),
+                path: delegated_rel,
+                line: 3,
+                hardcoded_consumers: Vec::new(),
+                delegated: false,
+            },
+        )];
+        let mut fixes = Vec::new();
+        let summary = run_catalog_entry_fix(
+            dir.path(),
+            &entries,
+            CatalogPrecedingCommentPolicy::Auto,
+            OutputFormat::Json,
+            false,
+            &mut fixes,
+        );
+
+        assert_eq!(summary.applied, 0);
+        assert_eq!(summary.skipped, 1);
+        assert!(!summary.write_error);
+        assert_eq!(
+            std::fs::read_to_string(&delegated_abs).unwrap(),
+            delegated_content
+        );
+        assert_eq!(fixes[0]["skip_reason"], "unsupported_catalog_source");
+    }
+
+    #[test]
+    fn skips_delegated_file_named_pnpm_workspace_yaml_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let delegated_rel = std::path::PathBuf::from("sub/pnpm-workspace.yaml");
+        let delegated_abs = dir.path().join(&delegated_rel);
+        std::fs::create_dir_all(delegated_abs.parent().unwrap()).unwrap();
+        let delegated_content = "catalog:\n  unused-pkg: ^1.0.0\n";
+        std::fs::write(&delegated_abs, delegated_content).unwrap();
+        seed_workspace_file(
+            dir.path(),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./sub/pnpm-workspace.yaml: [catalog]\n",
+        );
+
+        let entries = vec![UnusedCatalogEntryFinding::with_actions(
+            UnusedCatalogEntry {
+                entry_name: "unused-pkg".to_string(),
+                catalog_name: "default".to_string(),
+                path: delegated_rel,
+                line: 2,
+                hardcoded_consumers: Vec::new(),
+                delegated: false,
+            },
+        )];
+        let mut fixes = Vec::new();
+        let summary = run_catalog_entry_fix(
+            dir.path(),
+            &entries,
+            CatalogPrecedingCommentPolicy::Auto,
+            OutputFormat::Json,
+            false,
+            &mut fixes,
+        );
+
+        assert_eq!(summary.applied, 0);
+        assert_eq!(summary.skipped, 1);
+        assert!(!summary.write_error);
+        assert_eq!(
+            std::fs::read_to_string(&delegated_abs).unwrap(),
+            delegated_content
+        );
+        assert_eq!(fixes[0]["skip_reason"], "unsupported_catalog_source");
+    }
+
+    #[test]
+    fn catalog_plan_refuses_delegated_pnpm_workspace_target() {
+        let entry = UnusedCatalogEntry {
+            entry_name: "unused-pkg".to_string(),
+            catalog_name: "default".to_string(),
+            path: std::path::PathBuf::from("sub/pnpm-workspace.yaml"),
+            line: 2,
+            hardcoded_consumers: Vec::new(),
+            delegated: true,
+        };
+        let plan = CatalogPlan::new(
+            "catalog:\n  unused-pkg: ^1.0.0\n",
+            [CatalogTarget::Entry(&entry)],
+            CatalogPrecedingCommentPolicy::Auto,
+        );
+        assert!(matches!(
+            plan.decisions().next(),
+            Some(Err(CatalogSkip::UnsupportedSource))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinked_shared_pnpm_workspace_yaml_by_canonical_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs_yaml = dir.path().join("docs/pnpm-workspace.yaml");
+        std::fs::create_dir_all(docs_yaml.parent().unwrap()).unwrap();
+        let docs_content = "packages:\n  - 'site'\ncatalog:\n  root-only: ^1.0.0\n";
+        std::fs::write(&docs_yaml, docs_content).unwrap();
+        std::os::unix::fs::symlink(&docs_yaml, dir.path().join("shared.yaml")).unwrap();
+        seed_workspace_file(
+            dir.path(),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./shared.yaml: [catalogs]\n",
+        );
+
+        let entries = vec![UnusedCatalogEntryFinding::with_actions(
+            UnusedCatalogEntry {
+                entry_name: "root-only".to_string(),
+                catalog_name: "default".to_string(),
+                path: std::path::PathBuf::from("docs/pnpm-workspace.yaml"),
+                line: 4,
+                hardcoded_consumers: Vec::new(),
+                delegated: false,
+            },
+        )];
+        let mut fixes = Vec::new();
+        let summary = run_catalog_entry_fix(
+            dir.path(),
+            &entries,
+            CatalogPrecedingCommentPolicy::Auto,
+            OutputFormat::Json,
+            false,
+            &mut fixes,
+        );
+
+        assert_eq!(summary.applied, 0);
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(std::fs::read_to_string(&docs_yaml).unwrap(), docs_content);
+        assert_eq!(fixes[0]["skip_reason"], "unsupported_catalog_source");
     }
 
     #[test]

@@ -44,10 +44,7 @@ pub use npm_overrides::{parse_bun_package_json_resolutions, parse_npm_package_js
 pub use package_json::{INLINE_TOOL_CONFIG_KEYS, NapiConfig, PackageEntryField, PackageJson};
 pub use parsers::parse_tsconfig_root_dir;
 use parsers::{expand_patterns_to_workspaces, parse_tsconfig_references_with_diagnostics};
-pub use pnpm_catalog::{
-    PnpmCatalog, PnpmCatalogData, PnpmCatalogEntry, PnpmCatalogGroup,
-    parse_package_json_catalog_data, parse_pnpm_catalog_data,
-};
+pub use pnpm_catalog::*;
 pub use pnpm_overrides::{
     MisconfigReason, OverrideDependencyGroup, OverrideSource, ParsedOverrideKey, PnpmOverrideData,
     PnpmOverrideEntry, is_valid_override_value, override_misconfig_reason, override_source_label,

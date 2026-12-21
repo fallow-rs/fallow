@@ -339,6 +339,13 @@ fn collect_input_files(
         for name in PACKAGE_MANIFESTS.iter().chain(INSTALL_STATE_FILES) {
             insert_if_file(&mut inputs, dir.join(name));
         }
+        let pnpm_workspace = dir.join("pnpm-workspace.yaml");
+        if pnpm_workspace.is_file() {
+            inputs.insert(pnpm_workspace);
+            for include_rel in fallow_config::pnpm_workspace_include_paths(dir) {
+                insert_if_file(&mut inputs, dir.join(include_rel));
+            }
+        }
         // The output-path fallback reads every root-level `tsconfig*.json`.
         for config in root_level_tsconfigs(dir) {
             inputs.insert(config);
@@ -655,5 +662,31 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("package.json"), root.join("package.json"))
             .expect("link");
         assert!(package_entry_target_states(&root, &[]).is_empty());
+    }
+
+    #[test]
+    fn resolution_inputs_hash_tracks_pnpm_workspace_include_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        write(
+            &root.join("pnpm-workspace.yaml"),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./.config/pnpm/catalog.yaml: [catalogs]\n",
+        );
+        write(
+            &root.join(".config/pnpm/catalog.yaml"),
+            "catalogs:\n  ui:\n    react: ^18.0.0\n",
+        );
+        let before = resolution_inputs_hash(root, &[], &[]);
+        assert_eq!(before, resolution_inputs_hash(root, &[], &[]));
+
+        write(
+            &root.join(".config/pnpm/catalog.yaml"),
+            "catalogs:\n  ui:\n    react: ^19.0.0\n",
+        );
+        let after = resolution_inputs_hash(root, &[], &[]);
+        assert_ne!(
+            before, after,
+            "editing an included pnpm catalog file must invalidate resolution_inputs_hash"
+        );
     }
 }

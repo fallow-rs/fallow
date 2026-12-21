@@ -393,6 +393,7 @@ mod tests {
                     path: PathBuf::from("/project/pnpm-workspace.yaml"),
                     line: 5,
                     hardcoded_consumers: Vec::new(),
+                    delegated: false,
                 },
             ));
         filter_results_by_diff(&mut results, &diff, root);

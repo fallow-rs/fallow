@@ -338,6 +338,7 @@ fn fill_dependency_collections(results: &mut AnalysisResults, changed: &Path, un
                     path: manifest.to_path_buf(),
                     line: 3,
                     hardcoded_consumers: Vec::new(),
+                    delegated: false,
                 },
             ));
     }
@@ -412,6 +413,7 @@ fn a_relative_catalog_anchor_resolves_against_the_root() {
                 path: PathBuf::from(path),
                 line: 3,
                 hardcoded_consumers: Vec::new(),
+                delegated: false,
             },
         )
     };

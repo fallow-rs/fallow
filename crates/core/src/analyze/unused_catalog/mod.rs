@@ -69,13 +69,16 @@ use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+use fallow_config::parse_pnpm_catalog_data;
 use fallow_config::{
     CompiledIgnoreCatalogReferenceRule, KeyLocation, ManifestPatternMatcher,
     OverrideDependencyGroup, PackageJson, PnpmCatalogData, PnpmOverrideData, ResolvedConfig,
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, WorkspaceInfo, is_independent_pnpm_project,
     nested_member_dirs_missing, parse_bun_package_json_resolutions, parse_override_key,
-    parse_package_json_catalog_data, parse_pnpm_catalog_data, parse_pnpm_package_json_overrides,
-    parse_pnpm_workspace_overrides, record_workspace_diagnostics,
+    parse_package_json_catalog_data, parse_pnpm_catalog_data_with_includes,
+    parse_pnpm_package_json_overrides, parse_pnpm_workspace_overrides,
+    record_workspace_diagnostics,
 };
 use fallow_types::results::{EmptyCatalogGroup, UnresolvedCatalogReference, UnusedCatalogEntry};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -91,7 +94,7 @@ use super::package_manager::{
 mod suppressions;
 
 use crate::discover::project_read::read_project_file;
-use suppressions::suppressed_yaml_catalog_entries;
+use suppressions::suppressed_yaml_catalog_entries_for_source;
 
 const PNPM_WORKSPACE_FILE: &str = "pnpm-workspace.yaml";
 const PACKAGE_JSON_FILE: &str = "package.json";
@@ -102,22 +105,40 @@ pub struct PnpmCatalogState {
     data: PnpmCatalogData,
     consumers: CatalogConsumers,
     source_path: PathBuf,
-    catalog_suppressions: suppressions::CatalogSuppressions,
+    included_sources: Vec<PathBuf>,
+    /// True when `source_path` resolves to the same canonical file as an
+    /// `include:` delegate of another pnpm project in the repository.
+    source_is_delegated: bool,
+    catalog_suppressions: FxHashMap<PathBuf, suppressions::CatalogSuppressions>,
     /// Whether this run sees every package that can consume the catalog, so
     /// that an entry with no consumer is proven unused.
     can_prove_unused: bool,
 }
 
 impl PnpmCatalogState {
+    fn entry_source_path(&self, delegated_source: Option<&Path>) -> PathBuf {
+        match delegated_source {
+            Some(rel) => match self.source_path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent.join(rel),
+                _ => rel.to_path_buf(),
+            },
+            None => self.source_path.clone(),
+        }
+    }
+
     pub(super) fn unknown_targets(
         &self,
         root: &Path,
     ) -> impl Iterator<Item = fallow_types::results::StaleSuppression> {
-        let path = root.join(&self.source_path);
-        self.catalog_suppressions
-            .unknown
-            .iter()
-            .map(move |target| crate::suppress::unknown_kind_stale_entry(&path, target))
+        let mut paths: Vec<&PathBuf> = self.catalog_suppressions.keys().collect();
+        paths.sort();
+        paths.into_iter().flat_map(move |source_path| {
+            let path = root.join(source_path);
+            self.catalog_suppressions[source_path]
+                .unknown
+                .iter()
+                .map(move |target| crate::suppress::unknown_kind_stale_entry(&path, target))
+        })
     }
 }
 
@@ -171,6 +192,20 @@ pub fn gather_pnpm_catalog_states(
             can_prove_unused,
         ));
     }
+    let delegated_canonical: FxHashSet<PathBuf> = states
+        .iter()
+        .flat_map(|state| state.included_sources.iter())
+        .filter_map(|rel| dunce::canonicalize(config.root.join(rel)).ok())
+        .collect();
+    if !delegated_canonical.is_empty() {
+        for state in &mut states {
+            if dunce::canonicalize(config.root.join(&state.source_path))
+                .is_ok_and(|canon| delegated_canonical.contains(&canon))
+            {
+                state.source_is_delegated = true;
+            }
+        }
+    }
     states
 }
 
@@ -178,14 +213,20 @@ pub fn gather_pnpm_catalog_states(
 /// reads: the one of the project root and the one of each independent pnpm
 /// project below it.
 pub fn pnpm_catalog_files(config: &ResolvedConfig, workspaces: &[WorkspaceInfo]) -> Vec<PathBuf> {
-    gather_pnpm_catalog_states(config, workspaces)
-        .into_iter()
-        .map(|state| config.root.join(state.source_path))
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name == PNPM_WORKSPACE_FILE)
-        })
-        .collect()
+    let mut files = Vec::new();
+    for state in gather_pnpm_catalog_states(config, workspaces) {
+        let primary = config.root.join(&state.source_path);
+        if primary
+            .file_name()
+            .is_some_and(|name| name == PNPM_WORKSPACE_FILE)
+        {
+            files.push(primary);
+            for included in state.included_sources {
+                files.push(config.root.join(included));
+            }
+        }
+    }
+    files
 }
 
 /// Finds the independent pnpm project that contains a workspace, with one
@@ -224,6 +265,34 @@ impl<'a> ProjectOwners<'a> {
     }
 }
 
+fn collect_yaml_catalog_suppressions(
+    source_path: &Path,
+    yaml_source: &str,
+    data: &PnpmCatalogData,
+    included_files: &[(PathBuf, String)],
+) -> (
+    Vec<PathBuf>,
+    FxHashMap<PathBuf, suppressions::CatalogSuppressions>,
+) {
+    let mut by_path = FxHashMap::default();
+    let primary = suppressed_yaml_catalog_entries_for_source(yaml_source, data, None);
+    if !primary.entries.is_empty() || !primary.unknown.is_empty() {
+        by_path.insert(source_path.to_path_buf(), primary);
+    }
+    let parent = source_path.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut included_sources = Vec::with_capacity(included_files.len());
+    for (rel_path, inc_source) in included_files {
+        let project_rel = parent.map_or_else(|| rel_path.clone(), |dir| dir.join(rel_path));
+        let supps =
+            suppressed_yaml_catalog_entries_for_source(inc_source, data, Some(rel_path.as_path()));
+        if !supps.entries.is_empty() || !supps.unknown.is_empty() {
+            by_path.insert(project_rel.clone(), supps);
+        }
+        included_sources.push(project_rel);
+    }
+    (included_sources, by_path)
+}
+
 /// The catalog state of the independent pnpm project at `project`: its
 /// `pnpm-workspace.yaml` catalog, its overrides, and the `package.json` of
 /// each member. The findings name the files relative to the project root.
@@ -236,14 +305,22 @@ fn gather_nested_pnpm_catalog_state(
     let root = config.root.as_path();
     let yaml_path = project.join(PNPM_WORKSPACE_FILE);
     let yaml_source = read_project_file(root, &yaml_path)?;
-    let data = match parse_pnpm_catalog_data(&yaml_source) {
-        Ok(data) => data,
+    let loaded = match parse_pnpm_catalog_data_with_includes(project, &yaml_source) {
+        Ok(loaded) => loaded,
         Err(error) => {
             report_malformed_pnpm_workspace_yaml(config, &yaml_path, error);
             return None;
         }
     };
-    let catalog_suppressions = suppressed_yaml_catalog_entries(&yaml_source, &data);
+    let source_path = yaml_path
+        .strip_prefix(root)
+        .map_or_else(|_| yaml_path.clone(), Path::to_path_buf);
+    let (included_sources, catalog_suppressions) = collect_yaml_catalog_suppressions(
+        &source_path,
+        &yaml_source,
+        &loaded.data,
+        &loaded.included_files,
+    );
     let mut consumer_pkg_paths: Vec<PathBuf> = members
         .iter()
         .map(|ws| ws.root.join(PACKAGE_JSON_FILE))
@@ -254,13 +331,12 @@ fn gather_nested_pnpm_catalog_state(
     }
     let mut consumers = collect_catalog_consumers(&consumer_pkg_paths, root);
     collect_pnpm_override_consumers(project, &mut consumers);
-    let source_path = yaml_path
-        .strip_prefix(root)
-        .map_or_else(|_| yaml_path.clone(), Path::to_path_buf);
     Some(PnpmCatalogState {
-        data,
+        data: loaded.data,
         consumers,
         source_path,
+        included_sources,
+        source_is_delegated: false,
         catalog_suppressions,
         can_prove_unused,
     })
@@ -281,17 +357,23 @@ fn gather_pnpm_catalog_state(
     can_prove_unused: bool,
 ) -> Option<PnpmCatalogState> {
     let yaml_path = config.root.join(PNPM_WORKSPACE_FILE);
-    let (data, source_path, catalog_suppressions) =
+    let (data, source_path, included_sources, catalog_suppressions) =
         if let Some(yaml_source) = read_project_file(&config.root, &yaml_path) {
-            let data = match parse_pnpm_catalog_data(&yaml_source) {
-                Ok(data) => data,
+            let loaded = match parse_pnpm_catalog_data_with_includes(&config.root, &yaml_source) {
+                Ok(loaded) => loaded,
                 Err(error) => {
                     report_malformed_pnpm_workspace_yaml(config, &yaml_path, error);
                     return None;
                 }
             };
-            let suppressed = suppressed_yaml_catalog_entries(&yaml_source, &data);
-            (data, PathBuf::from(PNPM_WORKSPACE_FILE), suppressed)
+            let source_path = PathBuf::from(PNPM_WORKSPACE_FILE);
+            let (included_sources, suppressed) = collect_yaml_catalog_suppressions(
+                &source_path,
+                &yaml_source,
+                &loaded.data,
+                &loaded.included_files,
+            );
+            (loaded.data, source_path, included_sources, suppressed)
         } else {
             let package_json_path = config.root.join(PACKAGE_JSON_FILE);
             let package_json_source = PackageJson::read_source(&package_json_path).ok()?;
@@ -302,7 +384,8 @@ fn gather_pnpm_catalog_state(
             (
                 data,
                 PathBuf::from(PACKAGE_JSON_FILE),
-                suppressions::CatalogSuppressions::default(),
+                Vec::new(),
+                FxHashMap::default(),
             )
         };
     let consumer_pkg_paths = collect_consumer_pkg_paths(config, workspaces);
@@ -315,6 +398,8 @@ fn gather_pnpm_catalog_state(
         data,
         consumers,
         source_path,
+        included_sources,
+        source_is_delegated: false,
         catalog_suppressions,
         can_prove_unused,
     })
@@ -369,16 +454,20 @@ fn unused_catalog_entries_of(state: &PnpmCatalogState) -> Vec<UnusedCatalogEntry
     let mut findings = Vec::new();
     for catalog in &state.data.catalogs {
         for entry in &catalog.entries {
-            if !owns_reported_line(state, entry.location) {
+            let entry_path = state.entry_source_path(entry.delegated_source.as_deref());
+            let delegated = entry.delegated_source.is_some() || state.source_is_delegated;
+            if !owns_reported_line_for(&entry_path, delegated, entry.location) {
                 continue;
             }
             let key = ConsumerKey {
                 package_name: entry.package_name.as_str(),
                 catalog_name: catalog.name.as_str(),
             };
-            if state.catalog_suppressions.entries.contains(&entry.line)
-                || state.consumers.references.contains(&key.owned())
-            {
+            let suppressed = state
+                .catalog_suppressions
+                .get(&entry_path)
+                .is_some_and(|supps| supps.entries.contains(&entry.line));
+            if suppressed || state.consumers.references.contains(&key.owned()) {
                 continue;
             }
 
@@ -393,9 +482,10 @@ fn unused_catalog_entries_of(state: &PnpmCatalogState) -> Vec<UnusedCatalogEntry
             findings.push(UnusedCatalogEntry {
                 entry_name: entry.package_name.clone(),
                 catalog_name: catalog.name.clone(),
-                path: state.source_path.clone(),
+                path: entry_path,
                 line: entry.line,
                 hardcoded_consumers,
+                delegated,
             });
         }
     }
@@ -414,9 +504,11 @@ pub fn find_empty_catalog_groups(states: &[PnpmCatalogState]) -> Vec<EmptyCatalo
 ///
 /// `fallow fix` and the editor quick fix delete the reported line of a
 /// `pnpm-workspace.yaml` finding. A key in a flow mapping shares its
-/// line with other keys, so it gives no finding.
-fn owns_reported_line(state: &PnpmCatalogState, location: KeyLocation) -> bool {
-    !fallow_types::catalog_source::is_pnpm_catalog_source(&state.source_path)
+/// line with other keys, so it gives no finding. Delegated catalog files
+/// are read-only for `fallow fix`, so their findings report their line.
+fn owns_reported_line_for(source_path: &Path, is_delegated: bool, location: KeyLocation) -> bool {
+    is_delegated
+        || !fallow_types::catalog_source::is_pnpm_catalog_source(source_path)
         || matches!(location, KeyLocation::Block { .. })
 }
 
@@ -425,19 +517,23 @@ fn empty_catalog_groups_of(state: &PnpmCatalogState) -> Vec<EmptyCatalogGroup> {
         .data
         .empty_named_catalog_groups
         .iter()
-        .filter(|group| {
+        .filter_map(|group| {
+            let group_path = state.entry_source_path(group.delegated_source.as_deref());
+            let delegated = group.delegated_source.is_some() || state.source_is_delegated;
             // The fix deletes only the header line of an empty group, so a
             // group whose value spans more lines (`old: {\n}`) gives no finding.
             let one_line = match group.location {
                 KeyLocation::Block { line, end_line } => line == end_line,
                 _ => true,
             };
-            one_line && owns_reported_line(state, group.location)
-        })
-        .map(|group| EmptyCatalogGroup {
-            catalog_name: group.name.clone(),
-            path: state.source_path.clone(),
-            line: group.line,
+            (one_line && owns_reported_line_for(&group_path, delegated, group.location)).then(
+                || EmptyCatalogGroup {
+                    catalog_name: group.name.clone(),
+                    path: group_path,
+                    line: group.line,
+                    delegated,
+                },
+            )
         })
         .collect()
 }

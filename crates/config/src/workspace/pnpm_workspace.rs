@@ -5,9 +5,26 @@
 //! and the overrides can use the flat form or the grouped form of pnpm 12
 //! (`catalog.entries`, `overrides.rules`).
 
-use super::pnpm_catalog::{PnpmCatalog, PnpmCatalogData, PnpmCatalogEntry, PnpmCatalogGroup};
+use std::path::{Component, Path, PathBuf};
+
+use super::pnpm_catalog::{
+    LoadedPnpmCatalogs, PnpmCatalog, PnpmCatalogData, PnpmCatalogEntry, PnpmCatalogGroup,
+};
 use super::pnpm_overrides::{PnpmOverrideData, PnpmOverrideEntry, parse_override_key};
 use crate::yaml::{self, YamlError, YamlMapping, YamlNode};
+
+/// One entry of the top-level `include` mapping in `pnpm-workspace.yaml`.
+///
+/// pnpm 12 maps a relative YAML file path to the setting selectors that
+/// the file may contribute (for example `"catalog"`, `"catalog.entries"`,
+/// `"catalogs"`, or `"catalogs.react18"`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PnpmWorkspaceInclude {
+    /// Relative path to the included YAML file, as written.
+    pub path: String,
+    /// Setting selectors allowed from that file.
+    pub selectors: Vec<String>,
+}
 
 /// Where the key of a `pnpm-workspace.yaml` entry is in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,6 +55,7 @@ pub struct PnpmWorkspaceDoc {
     packages: Vec<String>,
     catalogs: PnpmCatalogData,
     overrides: PnpmOverrideData,
+    includes: Vec<PnpmWorkspaceInclude>,
 }
 
 impl PnpmWorkspaceDoc {
@@ -55,6 +73,7 @@ impl PnpmWorkspaceDoc {
             packages: packages_of(root),
             catalogs: catalogs_of(source, &lines, root),
             overrides: overrides_of(source, &lines, root),
+            includes: includes_of(root),
         })
     }
 
@@ -62,6 +81,12 @@ impl PnpmWorkspaceDoc {
     #[must_use]
     pub fn packages(&self) -> &[String] {
         &self.packages
+    }
+
+    /// The top-level `include` file-to-selectors entries.
+    #[must_use]
+    pub fn includes(&self) -> &[PnpmWorkspaceInclude] {
+        &self.includes
     }
 
     /// The default catalog and the named catalogs.
@@ -288,6 +313,7 @@ fn catalog_entries(
                 } else {
                     location
                 },
+                delegated_source: None,
             })
         })
         .collect()
@@ -321,6 +347,7 @@ fn catalogs_of(source: &str, lines: &LineStarts, root: YamlNode<'_>) -> PnpmCata
                 name: name.to_string(),
                 line,
                 location,
+                delegated_source: None,
             });
             continue;
         }
@@ -374,6 +401,340 @@ fn packages_of(root: YamlNode<'_>) -> Vec<String> {
         .filter(|pattern| !pattern.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+fn includes_of(root: YamlNode<'_>) -> Vec<PnpmWorkspaceInclude> {
+    let Some(mapping) = root.get("include").and_then(YamlNode::as_mapping) else {
+        return Vec::new();
+    };
+    mapping
+        .iter()
+        .filter_map(|(key, value)| {
+            let path = key.scalar_text()?.trim();
+            if path.is_empty() {
+                return None;
+            }
+            let selectors: Vec<String> = if let Some(scalar) = value.scalar_text() {
+                let trimmed = scalar.trim();
+                if trimmed.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![trimmed.to_string()]
+                }
+            } else if let Some(seq) = value.as_sequence() {
+                seq.filter_map(YamlNode::scalar_text)
+                    .map(str::trim)
+                    .filter(|selector| !selector.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (!selectors.is_empty()).then(|| PnpmWorkspaceInclude {
+                path: path.to_string(),
+                selectors,
+            })
+        })
+        .collect()
+}
+
+/// Normalize a relative pnpm `include:` path and reject unsafe or non-YAML targets.
+///
+/// Rejects empty strings, URLs, absolute paths, parent-directory escapes above
+/// the workspace root, and paths that do not end with `.yaml` or `.yml`.
+fn normalize_pnpm_include_relative_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("://")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+    {
+        return None;
+    }
+    let candidate = Path::new(trimmed);
+    if candidate.is_absolute() {
+        return None;
+    }
+    let mut normalized = PathBuf::new();
+    for component in candidate.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => normalized.push(part),
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return None;
+    }
+    let ext = normalized.extension()?.to_str()?;
+    if !ext.eq_ignore_ascii_case("yaml") && !ext.eq_ignore_ascii_case("yml") {
+        return None;
+    }
+    Some(normalized)
+}
+
+/// Whether `selector` can admit any catalog entry or empty catalog group.
+///
+/// pnpm 12.30.1 recognizes `*`, `catalogs`, `catalog`, `catalogs.default`,
+/// and `catalogs.<name>` (whole-catalog ownership).
+fn selector_admits_any_catalog(selector: &str) -> bool {
+    matches!(selector, "*" | "catalog" | "catalogs") || selector.starts_with("catalogs.")
+}
+
+/// Read an included pnpm YAML file with canonical containment inside `workspace_dir`.
+fn read_pnpm_include_file(workspace_dir: &Path, raw: &str) -> Option<(PathBuf, String)> {
+    let relative = normalize_pnpm_include_relative_path(raw)?;
+    match fallow_io::read_guard::read_to_string_inside(
+        workspace_dir,
+        &relative,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) {
+        Ok(content) => Some((relative, content)),
+        Err(refusal) if refusal.is_not_found() => None,
+        Err(refusal) => {
+            tracing::warn!("{refusal}");
+            None
+        }
+    }
+}
+
+/// Extract the catalog sections from an included YAML document that `selectors`
+/// allow, stamping each entry and empty group with `delegated_source`.
+fn selected_catalogs_of(
+    source: &str,
+    lines: &LineStarts,
+    root: YamlNode<'_>,
+    selectors: &[String],
+    delegated_source: &Path,
+) -> PnpmCatalogData {
+    let mut data = PnpmCatalogData::default();
+    if let Some(default_catalog) =
+        selected_default_catalog(source, lines, root, selectors, delegated_source)
+    {
+        data.catalogs.push(default_catalog);
+    }
+    selected_named_catalogs(source, lines, root, selectors, delegated_source, &mut data);
+    data
+}
+
+fn selects_default_catalog(selectors: &[String]) -> bool {
+    selectors.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "*" | "catalogs" | "catalog" | "catalogs.default"
+        )
+    })
+}
+
+fn selects_named_catalog(selectors: &[String], name: &str) -> bool {
+    selectors.iter().any(|s| {
+        s == "*"
+            || s == "catalogs"
+            || (name == "default" && s == "catalog")
+            || s.strip_prefix("catalogs.") == Some(name)
+    })
+}
+
+fn selected_default_catalog(
+    source: &str,
+    lines: &LineStarts,
+    root: YamlNode<'_>,
+    selectors: &[String],
+    delegated_source: &Path,
+) -> Option<PnpmCatalog> {
+    if !selects_default_catalog(selectors) {
+        return None;
+    }
+    let (section_key, section) = top_level_entry(root, "catalog")?;
+    let (value, aliased) = section_entries(section_key, section, GROUPED_CATALOG_KEY);
+    let entries: Vec<PnpmCatalogEntry> = catalog_entries(source, lines, value, aliased)
+        .into_iter()
+        .map(|mut entry| {
+            entry.delegated_source = Some(delegated_source.to_path_buf());
+            entry
+        })
+        .collect();
+    (!entries.is_empty()).then(|| PnpmCatalog {
+        name: "default".to_string(),
+        entries,
+    })
+}
+
+fn selected_named_catalogs(
+    source: &str,
+    lines: &LineStarts,
+    root: YamlNode<'_>,
+    selectors: &[String],
+    delegated_source: &Path,
+    data: &mut PnpmCatalogData,
+) {
+    let Some((_, named)) = top_level_entry(root, "catalogs") else {
+        return;
+    };
+    let Some(named_map) = named.as_mapping() else {
+        return;
+    };
+    for (name_key, value) in named_map.iter() {
+        let Some(name) = name_key.scalar_text() else {
+            continue;
+        };
+        if !selects_named_catalog(selectors, name) {
+            continue;
+        }
+        if value.is_null() || value.as_mapping().is_some_and(YamlMapping::is_empty) {
+            let (line, location) = locate_key(source, lines, named, name_key, value);
+            data.empty_named_catalog_groups.push(PnpmCatalogGroup {
+                name: name.to_string(),
+                line,
+                location,
+                delegated_source: Some(delegated_source.to_path_buf()),
+            });
+            continue;
+        }
+        let entries: Vec<PnpmCatalogEntry> =
+            catalog_entries(source, lines, value, is_alias(name_key, value))
+                .into_iter()
+                .map(|mut entry| {
+                    entry.delegated_source = Some(delegated_source.to_path_buf());
+                    entry
+                })
+                .collect();
+        if !entries.is_empty() {
+            data.catalogs.push(PnpmCatalog {
+                name: name.to_string(),
+                entries,
+            });
+        }
+    }
+}
+
+fn merge_catalog_data(
+    target: &mut PnpmCatalogData,
+    owned_catalogs: &mut rustc_hash::FxHashSet<String>,
+    incoming: PnpmCatalogData,
+    delegated_source: &Path,
+) -> Result<(), String> {
+    for incoming_catalog in incoming.catalogs {
+        if !owned_catalogs.insert(incoming_catalog.name.clone()) {
+            return Err(format!(
+                "overlapping catalog owner for '{}' in '{}'",
+                incoming_catalog.name,
+                delegated_source.display()
+            ));
+        }
+        target.catalogs.push(incoming_catalog);
+    }
+    for group in incoming.empty_named_catalog_groups {
+        if !owned_catalogs.insert(group.name.clone()) {
+            return Err(format!(
+                "overlapping catalog owner for '{}' in '{}'",
+                group.name,
+                delegated_source.display()
+            ));
+        }
+        target.empty_named_catalog_groups.push(group);
+    }
+    Ok(())
+}
+
+/// Parse `pnpm-workspace.yaml` catalogs and merge any local `include:` catalog
+/// delegates contained inside `workspace_dir`.
+///
+/// # Errors
+///
+/// Returns an error when `source` is not valid YAML or when two catalog
+/// sources claim ownership of the same catalog name.
+pub(super) fn load_pnpm_catalogs_with_includes(
+    workspace_dir: &Path,
+    source: &str,
+) -> Result<LoadedPnpmCatalogs, String> {
+    let doc = PnpmWorkspaceDoc::parse(source).map_err(|error| error.to_string())?;
+    let includes = doc.includes.clone();
+    let mut data = doc.into_catalogs();
+    let mut owned_catalogs: rustc_hash::FxHashSet<String> = data
+        .catalogs
+        .iter()
+        .map(|catalog| catalog.name.clone())
+        .chain(
+            data.empty_named_catalog_groups
+                .iter()
+                .map(|group| group.name.clone()),
+        )
+        .collect();
+    let mut included_files: Vec<(PathBuf, String)> = Vec::new();
+
+    for include in &includes {
+        if !include
+            .selectors
+            .iter()
+            .any(|selector| selector_admits_any_catalog(selector))
+        {
+            continue;
+        }
+        let Some((relative_path, inc_source)) =
+            read_pnpm_include_file(workspace_dir, &include.path)
+        else {
+            continue;
+        };
+        let Ok(inc_doc) = yaml::parse_with_locations(&inc_source) else {
+            continue;
+        };
+        let inc_lines = LineStarts::of(&inc_source);
+        let selected = selected_catalogs_of(
+            &inc_source,
+            &inc_lines,
+            inc_doc.root(),
+            &include.selectors,
+            &relative_path,
+        );
+        merge_catalog_data(&mut data, &mut owned_catalogs, selected, &relative_path)?;
+        if !included_files
+            .iter()
+            .any(|(path, _)| path == &relative_path)
+        {
+            included_files.push((relative_path, inc_source));
+        }
+    }
+
+    Ok(LoadedPnpmCatalogs {
+        data,
+        included_files,
+    })
+}
+
+/// Relative paths of valid `include:` YAML files declared by `source`.
+///
+/// Paths that escape the workspace root or do not end with `.yaml`/`.yml` are
+/// omitted. Files do not need to exist yet so cache snapshots detect when a
+/// declared include file is created or removed.
+#[must_use]
+pub fn pnpm_workspace_include_paths_from_source(source: &str) -> Vec<PathBuf> {
+    let Ok(doc) = PnpmWorkspaceDoc::parse(source) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for include in doc.includes() {
+        if let Some(relative) = normalize_pnpm_include_relative_path(&include.path)
+            && !paths.contains(&relative)
+        {
+            paths.push(relative);
+        }
+    }
+    paths
+}
+
+/// Relative paths of valid `include:` YAML files declared by
+/// `workspace_dir/pnpm-workspace.yaml`.
+#[must_use]
+pub fn pnpm_workspace_include_paths(workspace_dir: &Path) -> Vec<PathBuf> {
+    read_pnpm_workspace(workspace_dir)
+        .map(|source| pnpm_workspace_include_paths_from_source(&source))
+        .unwrap_or_default()
 }
 
 /// The `packages` patterns of a `pnpm-workspace.yaml` source.

@@ -1199,7 +1199,7 @@ pub(super) fn find_unused_dependencies_with_peers(
     let root_flagged = root_flagged_dependencies(&prod, &dev, &optional, &scan.usage.used_packages);
     let inputs = scan.workspace_inputs(config, &root_flagged);
     append_workspace_unused_dependencies(
-        &walked_workspaces(&config.root, workspaces, graph),
+        &walked_workspaces(config, workspaces, graph),
         &inputs,
         &mut prod,
         &mut dev,
