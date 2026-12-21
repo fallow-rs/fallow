@@ -1043,3 +1043,28 @@ fn rejected_scope_cannot_overwrite_a_map() {
     );
     assert_eq!(std::fs::read_to_string(map).unwrap(), "original");
 }
+
+#[test]
+fn fallow_format_badge_exits_2_before_watch_and_config_cache() {
+    let project = copy_fixture("basic-project");
+    for args in [&["watch"][..], &["config", "cache", "status"]] {
+        let mut cmd = Command::new(fallow_bin());
+        scrub_analysis_env(&mut cmd);
+        let output = output_bounded(
+            cmd.current_dir(project.path())
+                .env("FALLOW_FORMAT", "badge")
+                .args(args),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?} with FALLOW_FORMAT=badge must exit 2: stdout={}, stderr={stderr}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            !stderr.contains(WATCH_READY),
+            "{args:?} must not enter watch loop: {stderr}"
+        );
+    }
+}

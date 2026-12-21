@@ -635,6 +635,7 @@ pub struct GlobalArgs {
         hide_short_help = true,
         long,
         global = true,
+        allow_negative_numbers = true,
         value_parser = parse_threads,
         help_heading = "Performance"
     )]

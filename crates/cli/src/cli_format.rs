@@ -299,6 +299,7 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
                 ..
             })
             | Command::Init(_)
+            | Command::Viz(_)
             | Command::Setup(
                 crate::cli_args::SetupCli::CiTemplate { .. }
                 | crate::cli_args::SetupCli::Hooks {

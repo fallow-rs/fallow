@@ -33,6 +33,11 @@ pub use analysis::*;
 mod metrics;
 pub use metrics::*;
 
+fn parse_non_negative_usize(s: &str) -> Result<usize, String> {
+    s.parse::<usize>()
+        .map_err(|_| format!("`{s}` is not a non-negative integer"))
+}
+
 #[derive(Subcommand)]
 pub enum Command {
     #[command(external_subcommand)]
@@ -76,13 +81,23 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<similar_code_cli::SimilarCodeSubcommand>,
         /// Minimum cosine similarity score for a candidate pair.
-        #[arg(long, value_name = "0..1")]
+        #[arg(long, value_name = "0..1", allow_negative_numbers = true)]
         threshold: Option<f64>,
         /// Minimum source lines per extracted function.
-        #[arg(long, value_name = "N")]
+        #[arg(
+            long,
+            value_name = "N",
+            allow_negative_numbers = true,
+            value_parser = parse_non_negative_usize
+        )]
         min_lines: Option<usize>,
         /// Maximum number of candidate pairs to display.
-        #[arg(long, value_name = "N")]
+        #[arg(
+            long,
+            value_name = "N",
+            allow_negative_numbers = true,
+            value_parser = parse_non_negative_usize
+        )]
         top: Option<usize>,
         /// Only report pairs involving these project-relative files (repeatable).
         #[arg(long, value_name = "PATH")]
