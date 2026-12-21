@@ -2782,3 +2782,45 @@ fn migrate_v4_extends_extensionless_toml_version_floor_and_regression_collision(
         );
     }
 }
+
+#[test]
+fn migrate_dry_run_format_json_emits_strict_json_without_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("knip.json"), r#"{"entry":["src/index.ts"]}"#).unwrap();
+
+    let json_out = run_fallow_raw(&[
+        "migrate",
+        "--dry-run",
+        "--format",
+        "json",
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        json_out.code, 0,
+        "stdout: {}\nstderr: {}",
+        json_out.stdout, json_out.stderr
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&json_out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "migrate --dry-run --format json must emit strict JSON ({err}):\n{}",
+            json_out.stdout
+        )
+    });
+    assert_eq!(parsed["entry"], serde_json::json!(["src/index.ts"]));
+    assert!(parsed.get("$schema").is_some(), "{parsed}");
+    assert!(!json_out.stdout.contains("// Migrated from"));
+
+    let jsonc_out = run_fallow_raw(&["migrate", "--dry-run", "--root", root.to_str().unwrap()]);
+    assert_eq!(
+        jsonc_out.code, 0,
+        "stdout: {}\nstderr: {}",
+        jsonc_out.stdout, jsonc_out.stderr
+    );
+    assert!(
+        jsonc_out.stdout.contains("// Migrated from knip.json"),
+        "default preview must preserve JSONC comment:\n{}",
+        jsonc_out.stdout
+    );
+}

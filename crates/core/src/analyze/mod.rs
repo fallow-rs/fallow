@@ -828,7 +828,9 @@ fn populate_stale_suppression_findings(input: &mut PostDetectionInput<'_, '_>) {
             .extend(input.suppressions.find_missing_reasons(input.graph));
     }
     input.results.suppression_count = input.suppressions.used_count();
-    input.results.active_suppressions = input.suppressions.all_suppressions(input.graph);
+    input.results.active_suppressions = input
+        .suppressions
+        .all_suppressions(input.graph, input.config);
 }
 
 /// Run the framework-convention detectors that share the resolved-graph and

@@ -244,6 +244,10 @@ fn section_dependency_footer_text(title: &str) -> Option<(&'static str, &'static
             "Suppression comments or JSDoc tags that no longer match any finding",
             "https://fallow.tools/docs/rules/stale-suppression/",
         )),
+        "Missing suppression reasons" => Some((
+            "Suppression comments or JSDoc tags that omit the required `-- <reason>` explanation",
+            "https://fallow.tools/docs/rules/missing-suppression-reason/",
+        )),
         "Unused catalog entries" => Some((
             "pnpm-workspace.yaml catalog entries not referenced by any workspace package via the `catalog:` protocol",
             "https://fallow.tools/docs/rules/unused-catalog-entry/",

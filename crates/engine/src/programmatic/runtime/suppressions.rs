@@ -146,6 +146,7 @@ fn scope_suppressed_candidates(
 ) {
     let scoped_markers: rustc_hash::FxHashSet<(&Path, u32)> = active
         .iter()
+        .filter(|s| s.kind_known && s.range_problem.is_none())
         .map(|s| (s.path.as_path(), s.comment_line))
         .collect();
     results.suppressed_semantic_groups.retain(|group| {

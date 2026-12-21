@@ -283,14 +283,16 @@ fn print_suppressions_human(
             .iter()
             .map(String::as_str)
             .partition(|kind| {
-                fallow_types::suppress::Rule::parse(kind)
-                    .is_some_and(fallow_types::suppress::Rule::is_non_core_stale_kind)
-                    || fallow_types::suppress::RuleGroup::parse(kind).is_some_and(|group| {
-                        group
-                            .members()
-                            .iter()
-                            .all(fallow_types::suppress::Rule::is_non_core_stale_kind)
+                use fallow_types::rules::RuleSurface;
+                fallow_types::suppress::Rule::parse(kind).is_some_and(|rule| {
+                    rule.is_non_core_stale_kind()
+                        || matches!(rule.descriptor().surface(), Some(RuleSurface::Security))
+                }) || fallow_types::suppress::RuleGroup::parse(kind).is_some_and(|group| {
+                    group.members().iter().all(|rule| {
+                        rule.is_non_core_stale_kind()
+                            || matches!(rule.descriptor().surface(), Some(RuleSurface::Security))
                     })
+                })
             });
         if let Some(note) = format_non_core_unchecked_note(&non_core_unchecked) {
             eprintln!("  {}", note.dimmed());
@@ -361,11 +363,15 @@ fn print_suppression_file(file: &SuppressionInventoryFile) {
 /// The dimmed scope tag after the kind: file-wide, the range end, or a
 /// range marker with a problem.
 fn inventory_level_tag(entry: &fallow_output::SuppressionInventoryEntry) -> String {
-    match (entry.level, entry.end_line) {
-        (SuppressionInventoryLevel::File, _) => " (file-wide)".to_string(),
-        (SuppressionInventoryLevel::Range, Some(end)) => format!(" (range to :{end})"),
-        (SuppressionInventoryLevel::Range, None) => " (range marker, no effect)".to_string(),
-        (SuppressionInventoryLevel::Line, _) => String::new(),
+    match (entry.level, entry.end_line, entry.kind_known) {
+        (SuppressionInventoryLevel::File, _, false) => {
+            " (file-wide, unknown kind, no effect)".to_string()
+        }
+        (SuppressionInventoryLevel::Line, _, false) => " (unknown kind, no effect)".to_string(),
+        (SuppressionInventoryLevel::File, _, true) => " (file-wide)".to_string(),
+        (SuppressionInventoryLevel::Range, Some(end), _) => format!(" (range to :{end})"),
+        (SuppressionInventoryLevel::Range, None, _) => " (range marker, no effect)".to_string(),
+        (SuppressionInventoryLevel::Line, _, true) => String::new(),
     }
 }
 

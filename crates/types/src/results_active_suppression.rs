@@ -33,4 +33,11 @@ pub struct ActiveSuppression {
     pub range_end_line: Option<u32>,
     /// What is wrong with a range marker that has no effect.
     pub range_problem: Option<crate::suppress::RangeMarkerProblemKind>,
+    /// Whether `kind` parsed to a known rule, rule group, or policy target.
+    /// `false` for unknown suppression tokens; such entries do not match
+    /// findings and are reported as stale.
+    pub kind_known: bool,
+    /// Whether dead-code stale detection skipped this marker because its
+    /// security rule or security group is `off` for the marker's file.
+    pub stale_unchecked: bool,
 }

@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use crate::exit_codes::exit_invalid_input;
 use crate::setup_hooks::symlink_guard::{check_refusal_message, refusal_message};
 use jscpd::migrate_jscpd;
-use jsonc::generate_jsonc;
+use jsonc::{generate_json, generate_jsonc};
 use knip::migrate_knip;
 use stylelint::migrate_stylelint;
 use toml_gen::generate_toml;
@@ -112,6 +112,7 @@ pub fn run_migrate(
     use_jsonc: bool,
     dry_run: bool,
     from: Option<&Path>,
+    report_format: fallow_config::OutputFormat,
 ) -> ExitCode {
     if let Some(result) = from.and_then(|path| baseline::from_file(root, path)) {
         return match result {
@@ -157,16 +158,24 @@ pub fn run_migrate(
     duplication::pin_duplication_mode(&mut result.config);
     let format = OutputFormat::pick(use_toml, use_jsonc, &result);
 
-    let output_content = match format {
-        OutputFormat::Toml => match generate_toml(&result) {
-            Ok(content) => content,
-            Err(error) => {
-                eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
-                return exit_invalid_input();
+    let output_content = if dry_run
+        && matches!(report_format, fallow_config::OutputFormat::Json)
+        && !use_toml
+        && !use_jsonc
+    {
+        generate_json(&result, crate::init::has_local_schema_file(root))
+    } else {
+        match format {
+            OutputFormat::Toml => match generate_toml(&result) {
+                Ok(content) => content,
+                Err(error) => {
+                    eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
+                    return exit_invalid_input();
+                }
+            },
+            OutputFormat::Jsonc | OutputFormat::Json => {
+                generate_jsonc(&result, crate::init::has_local_schema_file(root))
             }
-        },
-        OutputFormat::Jsonc | OutputFormat::Json => {
-            generate_jsonc(&result, crate::init::has_local_schema_file(root))
         }
     };
 

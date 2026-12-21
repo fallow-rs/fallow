@@ -1335,3 +1335,27 @@ fn cli_and_typed_security_agree_on_workspace_and_path_scope() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn security_help_lists_all_accepted_output_formats() {
+    let help = crate::security_help::render_security_help(
+        crate::security_help::SecurityHelpTarget::Parent,
+    );
+    let description = help
+        .split("\nUsage:")
+        .next()
+        .expect("security help should include description before Usage:");
+    for format in [
+        "human",
+        "json",
+        "sarif",
+        "codeclimate",
+        "github-annotations",
+        "github-summary",
+    ] {
+        assert!(
+            description.contains(format),
+            "security --help description must mention accepted format `{format}`:\n{description}"
+        );
+    }
+}

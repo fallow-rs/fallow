@@ -25460,6 +25460,12 @@ reason?: (string | null)
  * Whether a human-authored reason is present.
  */
 reason_present: boolean
+/**
+ * Whether `kind` parses to a known rule, rule group, or policy target.
+ * Omitted when `true`; serialized as `false` for unknown tokens that have
+ * no effect on suppression matching.
+ */
+kind_known?: boolean
 }
 /**
  * Versioned readiness envelope emitted by `fallow doctor --format json`.

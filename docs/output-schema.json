@@ -24732,6 +24732,10 @@
         "reason_present": {
           "type": "boolean",
           "description": "Whether a human-authored reason is present."
+        },
+        "kind_known": {
+          "type": "boolean",
+          "description": "Whether `kind` parses to a known rule, rule group, or policy target.\nOmitted when `true`; serialized as `false` for unknown tokens that have\nno effect on suppression matching."
         }
       },
       "required": [

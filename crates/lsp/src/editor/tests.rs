@@ -1309,6 +1309,8 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
             comment_line: 37,
             range_end_line: None,
             range_problem: None,
+            kind_known: true,
+            stale_unchecked: false,
         }],
         feature_flags: vec![super::editor_results::FeatureFlag {
             path: "/f.ts".into(),
