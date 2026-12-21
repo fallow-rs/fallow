@@ -170,7 +170,7 @@ fn filter_duplication(
     Ok(())
 }
 
-fn filter_health(value: &mut Value, scope: &ChangeScope) {
+fn filter_health_arrays(value: &mut Value, scope: &ChangeScope) {
     for key in [
         "findings",
         "threshold_findings",
@@ -205,7 +205,10 @@ fn filter_health(value: &mut Value, scope: &ChangeScope) {
             }
         }
     }
-    let retained_units = value["findings"].as_array().map_or(0, |rows| {
+}
+
+fn distinct_finding_units(value: &Value) -> usize {
+    value["findings"].as_array().map_or(0, |rows| {
         let mut units: FxHashSet<(&str, u64, u64, &str)> = FxHashSet::default();
         for row in rows {
             units.insert((
@@ -216,7 +219,26 @@ fn filter_health(value: &mut Value, scope: &ChangeScope) {
             ));
         }
         units.len()
-    });
+    })
+}
+
+fn filter_health(value: &mut Value, scope: &ChangeScope) {
+    filter_health_arrays(value, scope);
+    let mut retained_units = distinct_finding_units(value);
+    if let Some(groups) = value.get_mut("groups").and_then(Value::as_array_mut) {
+        let mut group_units = 0;
+        for group in groups {
+            filter_health_arrays(group, scope);
+            let units = distinct_finding_units(group);
+            if group.get("functions_above_threshold").is_some() {
+                group["functions_above_threshold"] = json!(units);
+            }
+            group_units += units;
+        }
+        if value["findings"].as_array().is_none() {
+            retained_units = group_units;
+        }
+    }
     value["summary"]["functions_above_threshold"] = json!(retained_units);
     if let Some(staleness) = value
         .pointer_mut("/summary/baseline_staleness")
@@ -437,5 +459,68 @@ mod tests {
                 .collect::<Vec<_>>()),
             Some(vec!["src/changed.ts"])
         );
+    }
+
+    #[test]
+    fn filter_health_scopes_grouped_targets_and_findings() {
+        let mut health = json!({
+            "grouped_by": "directory",
+            "groups": [
+                {
+                    "key": "src",
+                    "functions_above_threshold": 2,
+                    "findings": [
+                        { "path": "src/changed.ts", "line": 1, "col": 0, "name": "a", "exceeded": "cyclomatic" },
+                        { "path": "src/unchanged.ts", "line": 1, "col": 0, "name": "b", "exceeded": "cyclomatic" }
+                    ],
+                    "targets": [
+                        { "path": "src/changed.ts", "priority": 80.0, "effort": "low", "confidence": "high", "recommendation": "Keep" },
+                        { "path": "src/unchanged.ts", "priority": 90.0, "effort": "high", "confidence": "high", "recommendation": "Drop" }
+                    ],
+                    "refactoring_targets": [
+                        { "path": "src/changed.ts", "priority": 80.0, "effort": "low", "confidence": "high", "recommendation": "Keep" },
+                        { "path": "src/unchanged.ts", "priority": 90.0, "effort": "high", "confidence": "high", "recommendation": "Drop" }
+                    ]
+                },
+                {
+                    "key": "lib",
+                    "functions_above_threshold": 1,
+                    "findings": [
+                        { "path": "lib/other.ts", "line": 1, "col": 0, "name": "c", "exceeded": "cyclomatic" }
+                    ],
+                    "targets": [
+                        { "path": "lib/other.ts", "priority": 75.0, "effort": "medium", "confidence": "high", "recommendation": "Drop" }
+                    ]
+                }
+            ],
+            "summary": {
+                "functions_above_threshold": 3
+            }
+        });
+
+        let changed: FxHashSet<PathBuf> =
+            std::iter::once(PathBuf::from("src/changed.ts")).collect();
+        filter_health(&mut health, &ChangeScope::changed_files(&changed));
+
+        let src_group = &health["groups"][0];
+        assert_eq!(src_group["functions_above_threshold"], json!(1));
+        assert_eq!(
+            src_group["targets"].as_array().map(|rows| rows
+                .iter()
+                .filter_map(|row| row["path"].as_str())
+                .collect::<Vec<_>>()),
+            Some(vec!["src/changed.ts"])
+        );
+        assert_eq!(
+            src_group["refactoring_targets"].as_array().map(|rows| rows
+                .iter()
+                .filter_map(|row| row["path"].as_str())
+                .collect::<Vec<_>>()),
+            Some(vec!["src/changed.ts"])
+        );
+        let lib_group = &health["groups"][1];
+        assert_eq!(lib_group["functions_above_threshold"], json!(0));
+        assert_eq!(lib_group["targets"].as_array().map(Vec::len), Some(0));
+        assert_eq!(health["summary"]["functions_above_threshold"], json!(1));
     }
 }

@@ -64,24 +64,45 @@ const ROOT_SHORT_VALUE_OPTIONS = new Set(["r", "c", "f", "w", "o"]);
 // Root long options that accept an optional non-flag value.
 const ROOT_OPTIONAL_VALUE_OPTIONS = new Set(["--save-regression-baseline"]);
 
-function isVersionQuery(argv) {
+function isJsonFormat(value) {
+  return typeof value === "string" && value.trim().toLowerCase() === "json";
+}
+
+function isVersionQuery(argv, env = process.env) {
   // The root command answers --version, -V, and -v, including after leading
   // root flags or options such as --quiet or --root <dir>. Stop at `--`, help,
-  // or a subcommand or positional argument.
+  // or a subcommand or positional argument. Suppress the plain-text verified
+  // status line when JSON output is requested so stdout stays valid JSON.
   const tail = argv.slice(2);
+  let formatValue = env?.FALLOW_FORMAT;
+  let foundVersion = false;
+
   for (let i = 0; i < tail.length; i += 1) {
     const arg = tail[i];
     if (arg === "--version" || arg === "-V" || arg === "-v") {
-      return true;
+      foundVersion = true;
+      continue;
     }
     if (arg === "--" || arg === "-h" || arg === "--help") {
-      return false;
+      if (arg === "-h" || arg === "--help") {
+        return false;
+      }
+      break;
     }
     if (!arg.startsWith("-") || arg === "-") {
-      return false;
+      break;
     }
     if (arg.startsWith("--")) {
+      if (arg.startsWith("--format=")) {
+        formatValue = arg.slice("--format=".length);
+        continue;
+      }
       if (arg.includes("=")) {
+        continue;
+      }
+      if (arg === "--format") {
+        formatValue = tail[i + 1];
+        i += 1;
         continue;
       }
       if (ROOT_VALUE_OPTIONS.has(arg)) {
@@ -99,10 +120,21 @@ function isVersionQuery(argv) {
     for (let j = 1; j < arg.length; j += 1) {
       const ch = arg[j];
       if (ch === "v" || ch === "V") {
-        return true;
+        foundVersion = true;
+        continue;
       }
       if (ch === "h") {
         return false;
+      }
+      if (ch === "f") {
+        if (j === arg.length - 1) {
+          formatValue = tail[i + 1];
+          i += 1;
+        } else {
+          const rest = arg.slice(j + 1);
+          formatValue = rest.startsWith("=") ? rest.slice(1) : rest;
+        }
+        break;
       }
       if (ROOT_SHORT_VALUE_OPTIONS.has(ch)) {
         if (j === arg.length - 1) {
@@ -112,7 +144,7 @@ function isVersionQuery(argv) {
       }
     }
   }
-  return false;
+  return foundVersion && !isJsonFormat(formatValue);
 }
 
 // Signing status of the resolved CLI version, appended to the `verified:` line.
