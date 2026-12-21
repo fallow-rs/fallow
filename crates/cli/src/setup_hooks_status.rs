@@ -1,8 +1,8 @@
 //! The public hook report and the local diagnostics for agent status.
 
 use super::{
-    GROK_GATE_DIR, HOOK_SCRIPT_MARKER, display_rel, extract_installer_version,
-    extract_min_version_floor, grok, read_in_root, read_optional_text, settings_has_fallow_handler,
+    GROK_GATE_DIR, display_rel, extract_installer_version, extract_min_version_floor, grok,
+    is_unmodified_gate_script, read_in_root, read_optional_text, settings_has_fallow_handler,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -48,7 +48,13 @@ pub fn grok_status(root: &Path, user: bool) -> HookSurfaceStatus {
     };
     let managed = read(&dir.join("hooks.json")).is_some_and(|raw| grok::installed(&raw, user));
     let script_path = dir.join("hooks/fallow-gate.sh");
-    script_status(root, &script_path, managed, read(&script_path).as_deref())
+    script_status(
+        root,
+        &script_path,
+        managed,
+        read(&script_path).as_deref(),
+        true,
+    )
 }
 
 fn script_status(
@@ -56,12 +62,13 @@ fn script_status(
     script_path: &Path,
     settings_has_handler: bool,
     script: Option<&str>,
+    shell_event: bool,
 ) -> HookSurfaceStatus {
-    let script_managed = script.is_some_and(|text| text.contains(HOOK_SCRIPT_MARKER));
+    let script_unmodified = script.is_some_and(|text| is_unmodified_gate_script(text, shell_event));
     HookSurfaceStatus {
-        installed: settings_has_handler && script_managed,
+        installed: settings_has_handler && script_unmodified,
         managed_block_present: settings_has_handler,
-        user_edited: script.is_some() && !script_managed,
+        user_edited: script.is_some() && !script_unmodified,
         path: display_rel(root, script_path),
         script_version: script.and_then(extract_installer_version),
         min_version_floor: script.and_then(extract_min_version_floor),
@@ -88,6 +95,7 @@ pub(super) fn gate_hook_status(
             script_path,
             settings_has_handler,
             read_in_root(root, script_path).ok().flatten().as_deref(),
+            false,
         ),
         handler_stale,
     )

@@ -113,7 +113,7 @@ fn native_gate_probe(
     root: &Path,
     status: &crate::setup_hooks::HookSurfaceStatus,
 ) -> Option<(String, NativeGateState)> {
-    if !status.installed {
+    if !(status.installed || (status.managed_block_present && status.user_edited)) {
         return None;
     }
     let script = root.join(&status.path);
@@ -123,68 +123,10 @@ fn native_gate_probe(
     if !text.contains("# Native JSON protocol: fallow-gate-json-v1") {
         return None;
     }
-    // A user-scope gate records the path of its fallow. The comparison
-    // accepts any recorded path in the exact line that the install writes.
-    let user = crate::setup_hooks::is_user_scope_gate_script(&text);
-    let trusted = crate::setup_hooks::render_event_script(
-        user,
-        None,
-        false,
-        status.path.starts_with(".cursor/"),
-    );
-    if !gate_matches_template(&text, &trusted, user) {
+    if !crate::setup_hooks::is_unmodified_gate_script(&text, status.path.starts_with(".cursor/")) {
         return Some((status.path.clone(), NativeGateState::Modified));
     }
     Some((status.path.clone(), native_reader_inventory(root)))
-}
-
-/// Header comment that records which fallow version wrote the gate.
-const INSTALLER_VERSION_LINE: &str = "# Installer version: ";
-
-/// Compares an installed gate with the managed template line by line. The
-/// installer version comment changes with each fallow release, so it does not
-/// make a gate modified. Every other byte must match. CRLF line endings count
-/// as an edit, because bash cannot run a script with them.
-/// The start of the line of a user-scope gate that records its fallow.
-const GATE_BIN_LINE: &str = "GATE_FALLOW_BIN=";
-/// The two strict mode lines that `--strict` and `--no-strict` write. Either
-/// value matches the template.
-const GATE_STRICT_ON: &str = "GATE_STRICT='1'";
-const GATE_STRICT_OFF: &str = "GATE_STRICT=''";
-
-fn gate_matches_template(installed: &str, trusted: &str, user: bool) -> bool {
-    normalized_gate_lines(installed, user).eq(normalized_gate_lines(trusted, user))
-}
-
-/// True for the exact line that the install writes for a user-scope gate:
-/// `GATE_FALLOW_BIN='<path>'`, with an empty or absolute path (`/...` or
-/// `X:/...`) and no quote or line end in it.
-fn is_recorded_bin_line(line: &str) -> bool {
-    let Some(value) = line
-        .strip_prefix("GATE_FALLOW_BIN='")
-        .and_then(|rest| rest.strip_suffix('\''))
-    else {
-        return false;
-    };
-    let bytes = value.as_bytes();
-    let absolute = value.is_empty()
-        || value.starts_with('/')
-        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/");
-    absolute && !value.contains(['\'', '\n', '\r'])
-}
-
-fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
-    text.split('\n').map(move |line| {
-        if line.starts_with(INSTALLER_VERSION_LINE) {
-            INSTALLER_VERSION_LINE
-        } else if user && is_recorded_bin_line(line) {
-            GATE_BIN_LINE
-        } else if line == GATE_STRICT_ON || line == GATE_STRICT_OFF {
-            GATE_STRICT_OFF
-        } else {
-            line
-        }
-    })
 }
 
 fn native_reader_inventory(root: &Path) -> NativeGateState {
@@ -858,7 +800,9 @@ fn hook_row(
     // block is managed prose and carries no script version.
     let script_version = status.script_version.as_deref();
     let blocker = match script_version {
-        Some(_) if status.installed => runtime.blocker(&status.path),
+        Some(_) if status.installed || (status.managed_block_present && status.user_edited) => {
+            runtime.blocker(&status.path)
+        }
         _ => None,
     };
     let script_stale = script_version.is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
@@ -869,6 +813,8 @@ fn hook_row(
         } else {
             SurfaceState::Installed
         }
+    } else if blocker == Some(GateBlocker::ModifiedNativeGate) {
+        SurfaceState::Stale
     } else if status.user_edited {
         SurfaceState::Foreign
     } else {

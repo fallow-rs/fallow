@@ -38,7 +38,8 @@ use render::posix_single_quote;
 #[cfg(test)]
 pub use render::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
 pub use render::{
-    is_generated_gate_script, is_strict_gate_script, is_user_scope_gate_script, render_event_script,
+    is_generated_gate_script, is_strict_gate_script, is_unmodified_gate_script,
+    is_user_scope_gate_script, render_event_script,
 };
 pub use script::strict_choice;
 
@@ -243,11 +244,13 @@ fn git_hook_status(root: &Path) -> HookSurfaceStatus {
     let husky = root.join(".husky").join("pre-commit");
     let path = if husky.exists() { husky } else { git_hook };
     let raw = read_in_root(root, &path).ok().flatten();
-    let managed = raw.as_deref().is_some_and(crate::init::is_managed_git_hook);
+    let unmodified = raw
+        .as_deref()
+        .is_some_and(|text| crate::init::is_unmodified_managed_git_hook(text.as_bytes()));
     HookSurfaceStatus {
-        installed: managed,
-        managed_block_present: managed,
-        user_edited: raw.is_some() && !managed,
+        installed: unmodified,
+        managed_block_present: unmodified,
+        user_edited: raw.is_some() && !unmodified,
         path: display_rel(root, &path),
         script_version: None,
         min_version_floor: None,
@@ -558,6 +561,10 @@ pub enum ScriptOutcome {
     Updated,
     Unchanged,
     Removed,
+    #[expect(
+        dead_code,
+        reason = "preserved for hooks action JSON outcome compatibility"
+    )]
     UserEditedPreserved,
     NotPresent,
 }
@@ -585,89 +592,7 @@ fn merge_claude_settings(
     dry_run: bool,
 ) -> Result<SettingsOutcome, String> {
     let desired = desired_claude_settings(user)?;
-    merge_hook_settings(path, &desired, CLAUDE_HOOK_MATCHER, force, dry_run)
-}
-
-/// Merge the desired gate handler into an existing hook config file
-/// (`.claude/settings.json` or `.codex/hooks.json`), or write the file fresh
-/// if none exists. Preserves unrelated keys, events, and handlers, and avoids
-/// duplicate handlers on repeat runs.
-fn merge_hook_settings(
-    path: &Path,
-    desired: &serde_json::Value,
-    matcher: &str,
-    force: bool,
-    dry_run: bool,
-) -> Result<SettingsOutcome, String> {
-    let existing_raw = match read_optional_text(path) {
-        Ok(contents) => contents,
-        Err(_) if force => None,
-        Err(err) => {
-            return Err(format!(
-                "Failed to read {}: {err}; re-run with --force to overwrite.",
-                path.display()
-            ));
-        }
-    };
-    let (serialized, outcome) =
-        merge_hook_settings_content(path, existing_raw.as_deref(), desired, matcher, force)?;
-
-    if dry_run {
-        return Ok(outcome);
-    }
-
-    if matches!(outcome, SettingsOutcome::Unchanged { .. }) {
-        return Ok(outcome);
-    }
-
-    std::fs::write(path, serialized)
-        .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
-    Ok(outcome)
-}
-
-/// Compute the serialized settings text and the resulting [`SettingsOutcome`]
-/// from the existing on-disk content (if any) and the desired settings.
-fn merge_hook_settings_content(
-    path: &Path,
-    existing_raw: Option<&str>,
-    desired: &serde_json::Value,
-    matcher: &str,
-    force: bool,
-) -> Result<(String, SettingsOutcome), String> {
-    let Some(raw) = existing_raw.filter(|raw| !raw.trim().is_empty()) else {
-        return Ok((serialize_settings(desired)?, SettingsOutcome::Created));
-    };
-
-    let current: Option<serde_json::Value> = match serde_json::from_str(raw) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            if !force {
-                return Err(format!(
-                    "{} is not valid JSON ({e}); re-run with --force to overwrite.",
-                    path.display()
-                ));
-            }
-            None
-        }
-    };
-    let Some(current) = current else {
-        return Ok((serialize_settings(desired)?, SettingsOutcome::Created));
-    };
-
-    let (value, added, removed, preserved) = merge_settings_value(&current, desired, matcher)?;
-    let serialized = serialize_settings(&value)?;
-    let outcome = if raw == serialized {
-        SettingsOutcome::Unchanged {
-            handlers_preserved: preserved,
-        }
-    } else {
-        SettingsOutcome::Updated {
-            handlers_added: added,
-            handlers_removed: removed,
-            handlers_preserved: preserved,
-        }
-    };
-    Ok((serialized, outcome))
+    files::merge_hook_settings(path, &desired, CLAUDE_HOOK_MATCHER, force, dry_run)
 }
 
 fn serialize_settings(value: &serde_json::Value) -> Result<String, String> {
@@ -1373,7 +1298,8 @@ pub fn describe_script(outcome: &ScriptOutcome, dry_run: bool, mode: Mode) -> St
         (ScriptOutcome::Removed, _, false) => "removed".to_string(),
         (ScriptOutcome::Removed, _, true) => "would remove".to_string(),
         (ScriptOutcome::UserEditedPreserved, _, _) => {
-            "preserved (no fallow marker; re-run with --force to remove)".to_string()
+            "preserved (modified or not fallow-generated; re-run with --force to remove)"
+                .to_string()
         }
         (ScriptOutcome::NotPresent, _, _) => "not present".to_string(),
     }
@@ -1689,7 +1615,11 @@ mod tests {
         let tmp = tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".claude/hooks")).unwrap();
         let script_path = tmp.path().join(".claude/hooks/fallow-gate.sh");
-        let prior = "#!/usr/bin/env bash\n# Generated by fallow setup-hooks.\nexit 0\n";
+        let prior = rendered_gate_script().replacen(
+            concat!("# Installer version: ", env!("CARGO_PKG_VERSION")),
+            "# Installer version: 2.85.0",
+            1,
+        );
         std::fs::write(&script_path, prior).unwrap();
 
         let mut o = opts(tmp.path());
@@ -1712,14 +1642,13 @@ mod tests {
     fn hooks_status_reports_managed_surfaces() {
         let tmp = tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git/hooks")).unwrap();
-        std::fs::write(
-            tmp.path().join(".git/hooks/pre-commit"),
-            format!(
-                "#!/bin/sh\n{}\nfallow audit --quiet --gate-marker pre-commit\n",
-                crate::init::GIT_HOOK_MARKER
-            ),
-        )
-        .unwrap();
+        let git_opts = crate::init::GitHooksInstallOptions {
+            root: tmp.path(),
+            dry_run: false,
+            force: false,
+            prune_baselines: false,
+        };
+        crate::init::execute_git_hooks_install(&git_opts).unwrap();
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Claude);
         assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
@@ -2322,7 +2251,7 @@ mod tests {
         let mut o = opts(tmp.path());
         o.agent = Some(HookAgentArg::Claude);
         o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
-        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        assert_eq!(run_setup_hooks(&o), crate::exit_codes::exit_invalid_input());
         assert!(script_path.is_file());
         let kept = std::fs::read_to_string(&script_path).unwrap();
         assert_eq!(kept, "#!/bin/sh\necho user-owned\n");
@@ -2550,16 +2479,22 @@ mod tests {
     fn codex_uninstall_keeps_a_user_edited_script() {
         let tmp = tempdir().unwrap();
         assert_eq!(run_setup_hooks(&codex_opts(tmp.path())), ExitCode::SUCCESS);
+        let hooks_json = tmp.path().join(".codex/hooks.json");
+        let original_hooks = std::fs::read_to_string(&hooks_json).unwrap();
         let script = tmp.path().join(".codex/hooks/fallow-gate.sh");
         std::fs::write(&script, "#!/bin/sh\necho mine\n").unwrap();
         let mut o = codex_opts(tmp.path());
         o.flags = o.flags.with(SetupHooksFlags::UNINSTALL);
-        let report = execute_agent_hooks(&o, Mode::Uninstall).unwrap().unwrap();
-        assert!(matches!(
-            report.codex.unwrap().gate.script_outcome,
-            ScriptOutcome::UserEditedPreserved
-        ));
+        let err = execute_agent_hooks(&o, Mode::Uninstall).unwrap_err();
+        assert!(
+            err.contains("fallow-gate.sh") && err.contains("--force"),
+            "{err}"
+        );
         assert!(script.is_file());
+        assert_eq!(
+            std::fs::read_to_string(&hooks_json).unwrap(),
+            original_hooks
+        );
     }
 
     #[test]
@@ -2629,6 +2564,10 @@ mod tests {
         assert_eq!(json["codex_gate"]["installed"], true);
     }
 }
+
+#[cfg(test)]
+#[path = "setup_hooks_safety_tests.rs"]
+mod safety_tests;
 
 // Tests for the audit root of the generated gate script.
 #[cfg(all(test, unix))]

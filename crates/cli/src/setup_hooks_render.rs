@@ -42,12 +42,72 @@ const GATE_SCOPE_PLACEHOLDER: &str = "@@FALLOW_GATE_SCOPE@@";
 const GATE_BIN_PLACEHOLDER: &str = "@@FALLOW_GATE_BIN@@";
 /// Marker for the strict mode value that the install writes.
 const GATE_STRICT_PLACEHOLDER: &str = "@@FALLOW_GATE_STRICT@@";
+/// Header comment that records which fallow version wrote the gate.
+const INSTALLER_VERSION_LINE: &str = "# Installer version: ";
+/// Normalized line for a user-scope gate that records its fallow path.
+const GATE_BIN_LINE: &str = "GATE_FALLOW_BIN=";
 /// The line of a gate script that `--strict` wrote.
 const GATE_STRICT_ON_LINE: &str = "GATE_STRICT='1'";
+/// The line of a gate script that `--no-strict` or the default wrote.
+const GATE_STRICT_OFF_LINE: &str = "GATE_STRICT=''";
 
 /// True when `script` is a gate script with strict mode on.
 pub fn is_strict_gate_script(script: &str) -> bool {
     script.lines().any(|line| line == GATE_STRICT_ON_LINE)
+}
+
+/// True when `script` matches the managed gate template for its scope and event.
+/// Installer version, strict mode, and a valid user-scope binary path may vary.
+/// Every other byte must match, including LF line endings.
+pub fn is_unmodified_gate_script(script: &str, shell_event: bool) -> bool {
+    let user = is_user_scope_gate_script(script);
+    let trusted = render_event_script(user, None, false, shell_event);
+    gate_matches_template(script, &trusted, user)
+}
+
+fn gate_matches_template(installed: &str, trusted: &str, user: bool) -> bool {
+    normalized_gate_lines(installed, user).eq(normalized_gate_lines(trusted, user))
+}
+
+fn is_installer_version_line(line: &str) -> bool {
+    line.strip_prefix(INSTALLER_VERSION_LINE)
+        .is_some_and(|version| {
+            !version.is_empty()
+                && version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        })
+}
+
+/// True for the exact line that install writes for a user-scope gate:
+/// `GATE_FALLOW_BIN='<path>'`, with an empty or absolute path (`/...` or
+/// `X:/...`) and no quote or line end.
+fn is_recorded_bin_line(line: &str) -> bool {
+    let Some(value) = line
+        .strip_prefix("GATE_FALLOW_BIN='")
+        .and_then(|rest| rest.strip_suffix('\''))
+    else {
+        return false;
+    };
+    let bytes = value.as_bytes();
+    let absolute = value.is_empty()
+        || value.starts_with('/')
+        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/");
+    absolute && !value.contains(['\'', '\n', '\r'])
+}
+
+fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
+    text.split('\n').map(move |line| {
+        if is_installer_version_line(line) {
+            INSTALLER_VERSION_LINE
+        } else if user && is_recorded_bin_line(line) {
+            GATE_BIN_LINE
+        } else if line == GATE_STRICT_ON_LINE || line == GATE_STRICT_OFF_LINE {
+            GATE_STRICT_OFF_LINE
+        } else {
+            line
+        }
+    })
 }
 
 /// Render the gate script for one install scope. A project-scope gate runs

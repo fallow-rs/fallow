@@ -145,7 +145,8 @@ fn gate_steps(
         .path(ctx, &gate.script_path)
         .detail("gate script");
     if matches!(gate.script_outcome, ScriptOutcome::UserEditedPreserved) {
-        script.detail = Some("no fallow marker; pass --force to replace it".to_string());
+        script.detail =
+            Some("modified or not fallow-generated; pass --force to replace it".to_string());
     }
     script.reason = reason;
     vec![handler, script]
