@@ -1151,14 +1151,16 @@ fn cloud_capture_quality(snapshot: &CloudRuntimeContext) -> Option<RuntimeCovera
     })
 }
 
+use super::cloud_join::MatchTier;
+
 pub(super) fn match_cloud_function(
     function: &CloudRuntimeFunction,
     static_index: &StaticIndex,
-) -> Option<StaticFunctionInfo> {
+) -> Option<(StaticFunctionInfo, MatchTier)> {
     if let Some(stable_id) = function.stable_id.as_deref()
         && let Some(info) = static_index.by_stable_id.get(stable_id)
     {
-        return Some(info.clone());
+        return Some((info.clone(), MatchTier::Exact));
     }
     let path = resolve_function_path(function, static_index)?.to_owned();
     let line = function.start_line.or(function.line_number)?;
@@ -1178,19 +1180,25 @@ pub(super) fn match_cloud_function(
                 "stable_id present on both sides but diverged; matched by path/name/line"
             );
         }
-        return Some(info.clone());
+        return Some((info.clone(), MatchTier::Exact));
     }
     if let Some(info) = static_index
         .by_path_name
         .get(&(path.clone(), function.function_name.clone()))
         .and_then(|candidates| nearest_cloud_candidate(candidates, line, function.end_line))
     {
-        return Some(info);
+        return Some((info, MatchTier::Exact));
     }
     static_index
         .by_path_line
         .get(&(path, line))
-        .and_then(|candidates| positional_cloud_candidate(candidates, function.end_line))
+        .and_then(|candidates| {
+            super::cloud_join::positional_cloud_candidate(
+                candidates,
+                &function.function_name,
+                function.end_line,
+            )
+        })
 }
 
 /// Find the repo-relative path of a cloud function in the static index.
@@ -1265,44 +1273,6 @@ fn resolve_cloud_path<'index>(
         None
     } else {
         best.map(|(path, _)| path)
-    }
-}
-
-/// Pick the one static function that starts on the runtime function's line.
-///
-/// Reached only after the name tiers missed, so the name is known to disagree.
-/// A single candidate on the line is that function; several mean nested
-/// definitions opening on one line, and the end line breaks the tie when the
-/// runtime reported one. Anything still ambiguous stays unmatched.
-fn positional_cloud_candidate(
-    candidates: &[StaticFunctionInfo],
-    end_line: Option<u32>,
-) -> Option<StaticFunctionInfo> {
-    if let [only] = candidates {
-        return Some(only.clone());
-    }
-    let end_line = end_line?;
-    let mut best: Option<(&StaticFunctionInfo, u32)> = None;
-    let mut tied = false;
-    for candidate in candidates {
-        let distance = candidate.end_line.abs_diff(end_line);
-        match best {
-            None => {
-                best = Some((candidate, distance));
-                tied = false;
-            }
-            Some((_, current)) if distance < current => {
-                best = Some((candidate, distance));
-                tied = false;
-            }
-            Some((_, current)) if distance == current => tied = true,
-            Some(_) => {}
-        }
-    }
-    if tied {
-        None
-    } else {
-        best.map(|(candidate, _)| candidate.clone())
     }
 }
 
@@ -1970,7 +1940,9 @@ pub(super) mod tests {
         let static_index = static_index_with(vec![static_info("src/api.ts", "handler", 10, 20)]);
         let function = cloud_function("src/api.ts", "handler", Some(12), Some(12), Some(22));
 
-        let matched = match_cloud_function(&function, &static_index).expect("nearby line matches");
+        let (matched, tier) =
+            match_cloud_function(&function, &static_index).expect("nearby line matches");
+        assert_eq!(tier, MatchTier::Exact);
         assert_eq!(matched.start_line, 10);
         assert_eq!(matched.end_line, 20);
     }
@@ -2507,7 +2479,9 @@ export const createStore = (rows: string[]) => {
         ]);
         let function = cloud_function("src/api.ts", "then", Some(10), Some(10), Some(14));
 
-        let matched = match_cloud_function(&function, &static_index).expect("end line breaks tie");
+        let (matched, tier) =
+            match_cloud_function(&function, &static_index).expect("end line breaks tie");
+        assert_eq!(tier, MatchTier::UncertainPositional);
         assert_eq!(matched.end_line, 14);
     }
 

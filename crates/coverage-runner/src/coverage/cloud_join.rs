@@ -10,7 +10,7 @@ use fallow_output::{
     RuntimeCoverageConfidence, RuntimeCoverageFinding, RuntimeCoverageHotPath,
     RuntimeCoverageMessage, RuntimeCoverageVerdict,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::analyze::{
     StaticFunctionInfo, StaticIndex, cloud_finding, cloud_finding_decision, cloud_observation_days,
@@ -112,7 +112,10 @@ pub(super) fn collect_cloud_merge_entries(
     static_index: &StaticIndex,
     min_invocations_hot: u64,
 ) -> CloudMergeEntries {
-    let matches: Vec<(&CloudRuntimeFunction, Option<StaticFunctionInfo>)> = snapshot
+    let matches: Vec<(
+        &CloudRuntimeFunction,
+        Option<(StaticFunctionInfo, MatchTier)>,
+    )> = snapshot
         .functions
         .iter()
         .map(|function| (function, match_cloud_function(function, static_index)))
@@ -122,7 +125,7 @@ pub(super) fn collect_cloud_merge_entries(
     for (function, local) in &matches {
         let hits = function.hit_count.unwrap_or(0);
         match local {
-            Some(local) => traffic.add(&local.path, hits),
+            Some((local, _)) => traffic.add(&local.path, hits),
             None => {
                 if let Some(path) = resolve_function_path(function, static_index) {
                     traffic.add(Path::new(path), hits);
@@ -206,13 +209,23 @@ pub(super) fn collect_cloud_merge_entries(
 type MatchedCloudGroup<'a> = (StaticFunctionInfo, Vec<&'a CloudRuntimeFunction>);
 
 fn group_matched_cloud_functions<'a>(
-    matches: Vec<(&'a CloudRuntimeFunction, Option<StaticFunctionInfo>)>,
+    matches: Vec<(
+        &'a CloudRuntimeFunction,
+        Option<(StaticFunctionInfo, MatchTier)>,
+    )>,
 ) -> (Vec<MatchedCloudGroup<'a>>, Vec<UnmatchedCloudFunction>) {
+    let exact_stable_ids: FxHashSet<String> = matches
+        .iter()
+        .filter_map(|(_, matched)| match matched {
+            Some((local, MatchTier::Exact)) => Some(local.stable_id.clone()),
+            _ => None,
+        })
+        .collect();
     let mut unmatched = Vec::new();
     let mut groups: Vec<MatchedCloudGroup<'a>> = Vec::new();
     let mut indices: FxHashMap<String, usize> = FxHashMap::default();
-    for (function, local) in matches {
-        let Some(local) = local else {
+    for (function, matched) in matches {
+        let Some((local, tier)) = matched else {
             let line = function.start_line.or(function.line_number);
             tracing::debug!(
                 path = %function.file_path,
@@ -221,14 +234,22 @@ fn group_matched_cloud_functions<'a>(
                 invocations = function.hit_count.unwrap_or(0),
                 "cloud runtime function has no local counterpart; omitted from findings"
             );
-            unmatched.push(UnmatchedCloudFunction {
-                path: function.file_path.clone(),
-                name: function.function_name.clone(),
-                line,
-                invocations: function.hit_count.unwrap_or(0),
-            });
+            unmatched.push(unmatched_cloud_function(function, line));
             continue;
         };
+        if tier == MatchTier::UncertainPositional && exact_stable_ids.contains(&local.stable_id) {
+            let line = function.start_line.or(function.line_number);
+            tracing::debug!(
+                path = %function.file_path,
+                function = %function.function_name,
+                local_function = %local.name,
+                line = ?line,
+                invocations = function.hit_count.unwrap_or(0),
+                "dropping uncertain positional cloud match because local function already has an exact match"
+            );
+            unmatched.push(unmatched_cloud_function(function, line));
+            continue;
+        }
         if let Some(&idx) = indices.get(&local.stable_id) {
             groups[idx].1.push(function);
         } else {
@@ -238,6 +259,18 @@ fn group_matched_cloud_functions<'a>(
         }
     }
     (groups, unmatched)
+}
+
+fn unmatched_cloud_function(
+    function: &CloudRuntimeFunction,
+    line: Option<u32>,
+) -> UnmatchedCloudFunction {
+    UnmatchedCloudFunction {
+        path: function.file_path.clone(),
+        name: function.function_name.clone(),
+        line,
+        invocations: function.hit_count.unwrap_or(0),
+    }
 }
 
 const fn tracking_state_rank(state: CloudTrackingState) -> u8 {
@@ -708,6 +741,185 @@ fn cloud_importance(
         },
         local.owner_count,
     )
+}
+
+/// Which lookup tier matched a cloud runtime function to a local AST entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MatchTier {
+    /// Matched by stable id, exact `(path, name, line)`, or nearby `(path, name)`.
+    Exact,
+    /// Matched by `(path, line)` positional fallback with an equivalent
+    /// normalized explicit name (for example `exports.foo`, `Class.method`,
+    /// `Class#method`, `bound foo`, or bare `foo` vs `get foo`).
+    AliasPositional,
+    /// Matched by `(path, line)` positional fallback because at least one side
+    /// is anonymous, synthetic, or a callee-named callback.
+    UncertainPositional,
+}
+
+/// Pick the one static function that starts on the runtime function's line.
+///
+/// Reached only after the name tiers missed, so the raw name is known to
+/// disagree. A single candidate on the line is that function; several mean
+/// nested definitions opening on one line, and the end line breaks the tie
+/// when the runtime reported one. Rejects the match when both sides carry
+/// distinct explicit non-anonymous identifier names or opposite accessor kinds.
+pub(super) fn positional_cloud_candidate(
+    candidates: &[StaticFunctionInfo],
+    cloud_name: &str,
+    end_line: Option<u32>,
+) -> Option<(StaticFunctionInfo, MatchTier)> {
+    let selected = if let [only] = candidates {
+        only
+    } else {
+        let end_line = end_line?;
+        let mut best: Option<(&StaticFunctionInfo, u32)> = None;
+        let mut tied = false;
+        for candidate in candidates {
+            let distance = candidate.end_line.abs_diff(end_line);
+            match best {
+                None => {
+                    best = Some((candidate, distance));
+                    tied = false;
+                }
+                Some((_, current)) if distance < current => {
+                    best = Some((candidate, distance));
+                    tied = false;
+                }
+                Some((_, current)) if distance == current => tied = true,
+                Some(_) => {}
+            }
+        }
+        if tied {
+            return None;
+        }
+        best?.0
+    };
+    positional_match_tier(cloud_name, selected).map(|tier| (selected.clone(), tier))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccessorKind {
+    Get,
+    Set,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NormalizedPositionalName<'a> {
+    accessor: Option<AccessorKind>,
+    ident: &'a str,
+}
+
+/// Classify a positional fallback pair as an equivalent normalized alias,
+/// an uncertain anonymous/callback fallback, or incompatible (`None`).
+fn positional_match_tier(cloud_name: &str, candidate: &StaticFunctionInfo) -> Option<MatchTier> {
+    if candidate.is_callback
+        || is_anonymous_or_synthetic_name(cloud_name)
+        || is_anonymous_or_synthetic_name(&candidate.name)
+    {
+        return Some(MatchTier::UncertainPositional);
+    }
+    let cloud = normalize_positional_name(cloud_name);
+    let local = normalize_positional_name(&candidate.name);
+    if cloud.ident == local.ident && accessors_compatible(cloud.accessor, local.accessor) {
+        Some(MatchTier::AliasPositional)
+    } else {
+        None
+    }
+}
+
+const fn accessors_compatible(left: Option<AccessorKind>, right: Option<AccessorKind>) -> bool {
+    !matches!(
+        (left, right),
+        (Some(AccessorKind::Get), Some(AccessorKind::Set))
+            | (Some(AccessorKind::Set), Some(AccessorKind::Get))
+    )
+}
+
+fn is_anonymous_or_synthetic_name(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || (trimmed.starts_with('<') && trimmed.ends_with('>'))
+        || (trimmed.starts_with('(') && trimmed.ends_with(')'))
+        || trimmed.eq_ignore_ascii_case("module.exports")
+    {
+        return true;
+    }
+    let normalized = normalize_positional_name(trimmed).ident;
+    normalized.is_empty()
+        || (normalized.starts_with('<') && normalized.ends_with('>'))
+        || (normalized.starts_with('(') && normalized.ends_with(')'))
+        || normalized.eq_ignore_ascii_case("default")
+        || normalized.eq_ignore_ascii_case("anonymous")
+        || normalized.eq_ignore_ascii_case("anon")
+        || is_numbered_anonymous_placeholder(normalized)
+}
+
+fn is_numbered_anonymous_placeholder(name: &str) -> bool {
+    let Some(prefix) = name.get(..10) else {
+        return false;
+    };
+    if !prefix.eq_ignore_ascii_case("anonymous_") {
+        return false;
+    }
+    let suffix = &name[10..];
+    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn normalize_positional_name(raw: &str) -> NormalizedPositionalName<'_> {
+    let (mut accessor, name) = strip_name_prefixes(raw.trim(), None);
+    let qualified = strip_member_qualifier(name);
+    let (tail_accessor, ident) = strip_name_prefixes(qualified, accessor);
+    accessor = tail_accessor;
+    NormalizedPositionalName { accessor, ident }
+}
+
+fn strip_member_qualifier(name: &str) -> &str {
+    if let Some((_, tail)) = name.rsplit_once('.')
+        && !tail.is_empty()
+    {
+        return strip_hash_member_qualifier(tail.trim());
+    }
+    strip_hash_member_qualifier(name)
+}
+
+fn strip_hash_member_qualifier(name: &str) -> &str {
+    if let Some((owner, tail)) = name.rsplit_once('#')
+        && !owner.is_empty()
+        && !tail.is_empty()
+    {
+        return tail.trim();
+    }
+    name
+}
+
+fn strip_name_prefixes(
+    mut name: &str,
+    mut accessor: Option<AccessorKind>,
+) -> (Option<AccessorKind>, &str) {
+    loop {
+        if let Some(rest) = name.strip_prefix("get ") {
+            accessor = Some(AccessorKind::Get);
+            name = rest.trim_start();
+            continue;
+        }
+        if let Some(rest) = name.strip_prefix("set ") {
+            accessor = Some(AccessorKind::Set);
+            name = rest.trim_start();
+            continue;
+        }
+        let mut stripped = false;
+        for prefix in ["bound ", "async ", "static "] {
+            if let Some(rest) = name.strip_prefix(prefix) {
+                name = rest.trim_start();
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            return (accessor, name);
+        }
+    }
 }
 
 #[cfg(test)]
