@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use fallow_config::{
     PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
-    ProductionAnalysis, ProductionConfig,
+    ProductionAnalysis, ProductionConfig, ProductionSources,
 };
 use fallow_types::sourced::{Given, Layer, Origin, Scope, Source, Sourced};
 use proptest::prelude::*;
@@ -56,6 +56,7 @@ struct Case {
     own_env: [Option<bool>; 3],
     file: Option<PathBuf>,
     config: ProductionConfig,
+    sources: ProductionSources,
     config_json: &'static str,
 }
 
@@ -84,25 +85,27 @@ fn reference(case: &Case, analysis: ProductionAnalysis) -> (bool, Winner) {
     if let Some(value) = case.global_env {
         return (value, Winner::GlobalEnv);
     }
-    match &case.config {
-        _ if case.file.is_none() => (case.config.for_analysis(analysis), Winner::Fallback),
-        ProductionConfig::Global(value) => (*value, Winner::ConfigGlobal),
-        ProductionConfig::PerAnalysis(_) => {
-            (case.config.for_analysis(analysis), Winner::ConfigAnalysis)
-        }
+    if case.file.is_none() {
+        return (case.config.for_analysis(analysis), Winner::Fallback);
+    }
+    match case.sources.for_analysis(analysis) {
+        None => (false, Winner::Fallback),
+        Some(source) if source.global => (case.config.for_analysis(analysis), Winner::ConfigGlobal),
+        Some(_) => (case.config.for_analysis(analysis), Winner::ConfigAnalysis),
     }
 }
 
-/// The config forms: no file, the bool forms, the object form, and an
-/// in-memory config without a file.
-fn config_forms() -> Vec<(Option<PathBuf>, &'static str)> {
+/// The config forms: no file, config omitting `production`, the bool forms, the
+/// object form, and an in-memory config without a file.
+fn config_forms() -> Vec<(Option<PathBuf>, Option<&'static str>)> {
     let file = || Some(PathBuf::from("project/.fallowrc.json"));
     vec![
-        (None, "false"),
-        (file(), "true"),
-        (file(), "false"),
-        (file(), r#"{"deadCode":true,"health":false}"#),
-        (None, "true"),
+        (None, None),
+        (file(), None),
+        (file(), Some("true")),
+        (file(), Some("false")),
+        (file(), Some(r#"{"deadCode":true,"health":false}"#)),
+        (None, Some("true")),
     ]
 }
 
@@ -116,7 +119,19 @@ fn triples() -> impl Iterator<Item = [Option<bool>; 3]> {
 fn every_case() -> Vec<Case> {
     let mut cases = Vec::new();
     for (file, config_json) in config_forms() {
-        let config: ProductionConfig = serde_json::from_str(config_json).unwrap();
+        let (config, sources, label) = match config_json {
+            Some(json) => {
+                let raw: serde_json::Value = serde_json::from_str(json).unwrap();
+                let config: ProductionConfig = serde_json::from_value(raw.clone()).unwrap();
+                let sources = ProductionSources::from_production_value(&raw, file.as_deref());
+                (config, sources, json)
+            }
+            None => (
+                ProductionConfig::default(),
+                ProductionSources::default(),
+                "<omitted>",
+            ),
+        };
         for global_flag in TRI {
             for own_flags in triples() {
                 for global_env in TRI {
@@ -128,7 +143,8 @@ fn every_case() -> Vec<Case> {
                             own_env,
                             file: file.clone(),
                             config: config.clone(),
-                            config_json,
+                            sources: sources.clone(),
+                            config_json: label,
                         });
                     }
                 }
@@ -244,7 +260,7 @@ fn expected(case: &Case, analysis: ProductionAnalysis) -> Sourced<bool> {
         ),
         Winner::ConfigAnalysis => (config_file(OWN_KEYS[at]), Scope::Analysis),
         Winner::ConfigGlobal => (config_file("production"), Scope::Global),
-        Winner::Fallback if case.config == ProductionConfig::default() => (
+        Winner::Fallback if case.file.is_some() || case.config == ProductionConfig::default() => (
             Source::Default {
                 rule: "production-off",
             },
@@ -259,7 +275,12 @@ fn expected(case: &Case, analysis: ProductionAnalysis) -> Sourced<bool> {
 fn decide_production_equals_production_flags_for_every_input() {
     for case in every_case() {
         let wrapper = wrapper_modes(&case);
-        let decided = decide_production(&inputs(&case), &case.config, case.file.as_deref());
+        let decided = decide_production(
+            &inputs(&case),
+            &case.config,
+            &case.sources,
+            case.file.as_deref(),
+        );
         let decided = [decided.dead_code, decided.health, decided.duplication];
         for analysis in ANALYSES {
             let (value, _) = reference(&case, analysis);

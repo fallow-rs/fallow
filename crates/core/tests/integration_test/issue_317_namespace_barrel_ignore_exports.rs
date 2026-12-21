@@ -68,6 +68,7 @@ fn make_config(
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
+        production_sources: fallow_config::ProductionSources::default(),
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }

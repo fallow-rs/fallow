@@ -107,9 +107,14 @@ impl ProductionFlags {
         analysis: ProductionAnalysis,
         config: &fallow_config::ProductionConfig,
     ) -> bool {
-        *decide_production(&self.as_inputs(), config, None)
-            .get(analysis)
-            .value()
+        *decide_production(
+            &self.as_inputs(),
+            config,
+            &fallow_config::ProductionSources::default(),
+            None,
+        )
+        .get(analysis)
+        .value()
     }
 
     /// The effective production mode of each analysis.
@@ -119,7 +124,12 @@ impl ProductionFlags {
         self,
         config: &fallow_config::ProductionConfig,
     ) -> ProductionModes {
-        let decided = decide_production(&self.as_inputs(), config, None);
+        let decided = decide_production(
+            &self.as_inputs(),
+            config,
+            &fallow_config::ProductionSources::default(),
+            None,
+        );
         ProductionModes {
             dead_code: decided.dead_code.into_value(),
             health: decided.health.into_value(),
@@ -146,7 +156,12 @@ impl ProductionFlags {
             },
             ..self.as_inputs()
         };
-        let decided = decide_production(&inputs, &fallow_config::ProductionConfig::default(), None);
+        let decided = decide_production(
+            &inputs,
+            &fallow_config::ProductionConfig::default(),
+            &fallow_config::ProductionSources::default(),
+            None,
+        );
         let given = |decision: &Sourced<bool>| {
             (decision.source().layer() != Layer::Default).then_some(*decision.value())
         };

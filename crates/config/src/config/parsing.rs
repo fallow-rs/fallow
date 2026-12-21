@@ -121,25 +121,7 @@ impl ConfigFormat {
     }
 }
 
-/// Deep-merge two JSON values. `base` is lower-priority, `overlay` is higher.
-/// Objects: merge field by field. Arrays/scalars: overlay replaces base.
-fn deep_merge_json(base: &mut serde_json::Value, overlay: serde_json::Value) {
-    match (base, overlay) {
-        (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) => {
-            super::rule_groups::apply_sink_group(base_map, &overlay_map);
-            for (key, value) in overlay_map {
-                if let Some(base_value) = base_map.get_mut(&key) {
-                    deep_merge_json(base_value, value);
-                } else {
-                    base_map.insert(key, value);
-                }
-            }
-        }
-        (base, overlay) => {
-            *base = overlay;
-        }
-    }
-}
+use super::merge::deep_merge_json;
 
 pub(super) fn parse_config_to_value(path: &Path) -> Result<serde_json::Value, miette::Report> {
     parse_config_to_value_in(path, true)
@@ -672,6 +654,8 @@ struct ExtendsResolver {
     overrides: FxHashMap<PathBuf, serde_json::Value>,
     /// When set, refuse any `extends` target outside this canonical root before reading it.
     confined_root: Option<PathBuf>,
+    /// Per-analysis `production` provenance of the most recently resolved config.
+    production_sources: super::ProductionSources,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -705,6 +689,8 @@ struct ResolvedConfig {
     /// cached value again. It is empty when the walk does not record the
     /// merge order.
     merge_order: MergeOrder,
+    /// Per-analysis `production` provenance of this resolved config.
+    production_sources: super::ProductionSources,
 }
 
 impl ExtendsResolver {
@@ -723,6 +709,7 @@ impl ExtendsResolver {
             local_topo: Vec::new(),
             overrides: FxHashMap::default(),
             confined_root: None,
+            production_sources: super::ProductionSources::default(),
         }
     }
 
@@ -841,6 +828,7 @@ impl ExtendsResolver {
     fn reuse_resolved(&mut self, identity: &ConfigResourceId) -> Option<serde_json::Value> {
         let resolved = self.resolved.get(identity)?;
         let value = resolved.value.clone();
+        self.production_sources = resolved.production_sources.clone();
         if self.record_merge_order {
             let order = resolved.merge_order.clone();
             self.append_to_parent_order(&order);
@@ -859,6 +847,7 @@ impl ExtendsResolver {
             ResolvedConfig {
                 value: value.clone(),
                 merge_order,
+                production_sources: self.production_sources.clone(),
             },
         );
     }
@@ -882,7 +871,9 @@ impl ExtendsResolver {
         if self.migrating {
             migration::canonicalize_source_aliases(&mut value);
         }
+        let own_sources = super::ProductionSources::from_raw_value(&value, Some(path));
         if extends.is_empty() {
+            self.production_sources = own_sources;
             return Ok(value);
         }
 
@@ -918,14 +909,16 @@ impl ExtendsResolver {
         let targets = keep_last_entries(targets, extends_target_key);
         check_extends_count(targets.len(), &path.display().to_string()).map_err(outside_error)?;
         let mut merged = serde_json::Value::Object(serde_json::Map::new());
+        let mut sources = super::ProductionSources::default();
         for target in targets {
             let base = match target {
                 ExtendsTarget::Remote(url) => self.resolve_remote(url, depth + 1)?,
                 ExtendsTarget::Local(target) => self.resolve_local(&target, depth + 1)?,
             };
-            deep_merge_json(&mut merged, base);
+            sources.take_and_merge(&mut merged, base, &mut self.production_sources);
         }
-        deep_merge_json(&mut merged, value);
+        sources.merge_into(&mut merged, value, own_sources);
+        self.production_sources = sources;
         Ok(merged)
     }
     fn resolve_remote(
@@ -987,7 +980,9 @@ impl ExtendsResolver {
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
         super::rule_groups::prepare(&mut value, self.migrating)?;
+        let own_sources = super::ProductionSources::from_raw_value(&value, None);
         if extends.is_empty() {
+            self.production_sources = own_sources;
             return Ok(value);
         }
 
@@ -1000,6 +995,7 @@ impl ExtendsResolver {
         });
         check_extends_count(extends.len(), &format!("remote config {url_display}"))?;
         let mut merged = serde_json::Value::Object(serde_json::Map::new());
+        let mut sources = super::ProductionSources::default();
         for entry in &extends {
             let base = if starts_with_url_prefix(entry, HTTPS_PREFIX) {
                 self.resolve_remote(entry, depth + 1)?
@@ -1028,9 +1024,10 @@ impl ExtendsResolver {
                      instead. Got: '{entry}'"
                 ));
             };
-            deep_merge_json(&mut merged, base);
+            sources.take_and_merge(&mut merged, base, &mut self.production_sources);
         }
-        deep_merge_json(&mut merged, value);
+        sources.merge_into(&mut merged, value, own_sources);
+        self.production_sources = sources;
         Ok(merged)
     }
 }
@@ -1411,15 +1408,17 @@ impl FallowConfig {
         let base = super::path_base::checkout_base(&root, source_root, &policy_base);
         let mut resolver = ExtendsResolver::new(options);
         let mut merged = resolver.resolve_local(path, 0)?;
+        let production_sources = std::mem::take(&mut resolver.production_sources);
         if base == root {
             super::path_base::normalize_anchors(&mut merged);
-            return Self::from_merged(path, merged, &resolver.local_values);
+            return Self::from_merged(path, merged, &resolver.local_values, production_sources);
         }
         // Validate the authored document first. Projection must not hide a
         // malformed glob or an unknown key in a rule outside this package.
         let mut authored = merged.clone();
         super::path_base::normalize_anchors(&mut authored);
-        let original = Self::from_merged(path, authored, &resolver.local_values)?;
+        let original =
+            Self::from_merged(path, authored, &resolver.local_values, production_sources)?;
         let paths = super::path_base::project(
             &mut merged,
             base,
@@ -1431,6 +1430,7 @@ impl FallowConfig {
             .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
         config.outside_keys = original.outside_keys;
         config.type_aware.require_explicit = original.type_aware.require_explicit;
+        config.production_sources = original.production_sources;
         config.paths = paths;
         config.check_merged_values()?;
         Ok(config)
@@ -1476,6 +1476,7 @@ impl FallowConfig {
         path: &Path,
         merged: serde_json::Value,
         local_values: &[super::outside_root::LocalValue],
+        production_sources: super::ProductionSources,
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
         assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
@@ -1517,6 +1518,7 @@ impl FallowConfig {
         })?;
         config.outside_keys = outside_keys;
         config.type_aware.require_explicit = require_explicit;
+        config.production_sources = production_sources;
         warn_on_unknown_workspace_keys(path, config.workspaces.as_ref(), &config.outside_keys);
         config.check_merged_values()?;
         Ok(config)

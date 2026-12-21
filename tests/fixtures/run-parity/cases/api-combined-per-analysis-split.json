@@ -47,7 +47,7 @@
     },
     "analyses.health.production": {
       "value": false,
-      "source": "config-file:production.health"
+      "source": "default:production-off"
     }
   },
   "deviations": {

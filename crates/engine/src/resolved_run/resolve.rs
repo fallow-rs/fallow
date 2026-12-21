@@ -777,8 +777,12 @@ impl Context<'_> {
     ) -> Result<Loaded, ResolveError> {
         let path = config_file.value().clone();
         let plan = self.plan(&file)?;
-        let production =
-            decide_production(&self.production_inputs(), &file.production, path.as_deref());
+        let production = decide_production(
+            &self.production_inputs(),
+            &file.production,
+            &file.production_sources,
+            path.as_deref(),
+        );
         let selection = plan_selections(plan, self.inputs, path.as_deref());
         let decisions = PerAnalysis {
             dead_code: AnalysisDecision {

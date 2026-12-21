@@ -18,6 +18,7 @@ mod ignore_patterns;
 mod ignore_workspaces;
 mod keep_export_tags;
 mod markup_extensions;
+mod merge;
 mod mutation;
 mod outside_root;
 mod outside_values;
@@ -94,6 +95,7 @@ pub use keep_export_tags::{KeepExportTag, KeepExportTags};
 pub use markup_extensions::{
     DEFAULT_MARKUP_EXTENSIONS, resolve_markup_extensions, template_markup_extension,
 };
+pub use merge::{ProductionSource, ProductionSources};
 pub use mutation::{
     MutationConfig, MutationOperatorName, MutationReachSelection, MutationRetryScope,
     MutationRunner,
@@ -890,6 +892,12 @@ pub struct FallowConfig {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub paths: ConfigPaths,
+
+    /// Per-analysis provenance of `production` settings from loaded config files.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[doc(hidden)]
+    pub production_sources: ProductionSources,
 }
 
 /// Evidence and request sources for the security analysis.
