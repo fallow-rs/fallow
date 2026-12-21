@@ -40,7 +40,8 @@ mod unresolved_filters;
 mod workspace_scope;
 pub use dev_in_prod::find_dev_dependencies_in_production;
 use peer_closure::{
-    PeerDependencyResolver, PeerSeedInput, closure_listed_names, peer_closure_shared_seeds,
+    PeerDependencyResolver, PeerSeedInput, UnusedDependencyScanResult, closure_listed_names,
+    peer_closure_shared_seeds,
 };
 pub use peer_closure::{peer_closure_seeds, peer_dependency_hosts};
 pub use production_only::{credit_production_ignores, find_type_only_dependencies};
@@ -1168,52 +1169,43 @@ fn script_used_set(
         .unwrap_or_default()
 }
 
-/// Find dependencies in package.json that are never imported.
-///
-/// Checks both the root package.json and each workspace's package.json.
-/// For workspace deps, only files within that workspace are considered when
-/// determining whether a dependency is used (mirroring `find_unlisted_dependencies`).
-pub fn find_unused_dependencies(
+/// Find unused dependencies together with the manifest paths whose
+/// peer-dependency closure was incomplete due to missing installed manifests.
+pub(super) fn find_unused_dependencies_with_peers(
     graph: &ModuleGraph,
     pkg: &PackageJson,
     config: &ResolvedConfig,
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     workspaces: &[fallow_config::WorkspaceInfo],
-) -> (
-    Vec<UnusedDependency>,
-    Vec<UnusedDependency>,
-    Vec<UnusedDependency>,
-) {
+) -> UnusedDependencyScanResult {
     let root_declared = pkg.all_dependency_names();
-    let scan =
-        build_unused_dependency_scan(graph, config, plugin_result, workspaces, &root_declared);
+    let scan = build_unused_dependency_scan(
+        graph,
+        config,
+        plugin_result,
+        workspaces,
+        pkg.name.as_deref(),
+        &root_declared,
+    );
     let shared = scan.root_shared(config);
-
     let linked_workspaces = fallow_config::link_only_workspace_dependencies(
         &config.root,
         &config.ignore_patterns,
         workspaces,
         &config.workspace_patterns,
     );
-    let (mut unused_deps, mut unused_dev_deps, mut unused_optional_deps) =
+    let (mut prod, mut dev, mut optional) =
         collect_root_unused_dependencies(pkg, config, &shared, &scan.usage, &linked_workspaces);
-    let root_flagged = root_flagged_dependencies(
-        &unused_deps,
-        &unused_dev_deps,
-        &unused_optional_deps,
-        &scan.usage.used_packages,
-    );
-
+    let root_flagged = root_flagged_dependencies(&prod, &dev, &optional, &scan.usage.used_packages);
     let inputs = scan.workspace_inputs(config, &root_flagged);
     append_workspace_unused_dependencies(
         &walked_workspaces(&config.root, workspaces, graph),
         &inputs,
-        &mut unused_deps,
-        &mut unused_dev_deps,
-        &mut unused_optional_deps,
+        &mut prod,
+        &mut dev,
+        &mut optional,
     );
-
-    (unused_deps, unused_dev_deps, unused_optional_deps)
+    UnusedDependencyScanResult::from_parts(prod, dev, optional, scan.usage.peer_resolver)
 }
 
 struct UnusedDependencyScan<'a> {
@@ -1272,6 +1264,7 @@ fn build_unused_dependency_scan<'a>(
     config: &'a ResolvedConfig,
     plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
     workspaces: &'a [fallow_config::WorkspaceInfo],
+    root_name: Option<&str>,
     root_declared: &'a [String],
 ) -> UnusedDependencyScan<'a> {
     let peer_extra_seeds = plugin_result
@@ -1288,6 +1281,7 @@ fn build_unused_dependency_scan<'a>(
         graph,
         config,
         workspaces,
+        root_name,
         root_declared,
         &root_peer_seeds,
     );
@@ -1346,6 +1340,7 @@ fn collect_dependency_usage_indices<'a>(
     graph: &'a ModuleGraph,
     config: &ResolvedConfig,
     workspaces: &'a [fallow_config::WorkspaceInfo],
+    root_name: Option<&str>,
     root_declared: &[String],
     root_peer_seeds: &PeerSeedInput<'_, 'a>,
 ) -> DependencyUsageIndices<'a> {
@@ -1357,10 +1352,12 @@ fn collect_dependency_usage_indices<'a>(
             .iter()
             .flat_map(|manifest| manifest.declared.iter()),
     );
-    let peer_resolver = PeerDependencyResolver::new(&config.root);
-    let root_peer_used = peer_resolver.peer_dependency_closure(
+    let peer_resolver = PeerDependencyResolver::for_project(&config.root, root_name, workspaces);
+    let root_peer_used = peer_resolver.peer_dependency_closure_checked(
         &config.root,
-        used_packages.iter().copied().chain(root_peer_seeds.iter()),
+        &used_packages,
+        root_peer_seeds.iter(),
+        root_declared,
         &closure_listed,
     );
     let workspace_roots = dependency_owning_workspace_roots(&manifests);
@@ -1554,9 +1551,11 @@ fn collect_workspace_unused_dependencies<'a>(
         .flatten()
         .copied()
         .collect();
-    let ws_peer_used = inputs.peer_resolver.peer_dependency_closure(
+    let ws_peer_used = inputs.peer_resolver.peer_dependency_closure_checked(
         ws_root,
-        ws_used_packages.iter().copied().chain(ws_peer_seeds.iter()),
+        &ws_used_packages,
+        ws_peer_seeds.iter(),
+        &ws_pkg.all_dependency_names(),
         inputs.closure_listed,
     );
     let usage = workspace_dependency_usage(

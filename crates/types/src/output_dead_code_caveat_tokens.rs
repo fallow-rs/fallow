@@ -8,6 +8,7 @@ fn token_labels_match_the_typed_labels() {
     let typed = [
         ReachabilityCaveat::IncompleteFileAnalysis,
         ReachabilityCaveat::IncompleteImportGraph,
+        ReachabilityCaveat::IncompletePeerDependencies,
     ];
     let tokens: Vec<&str> = typed.iter().map(|c| c.token()).collect();
 
@@ -35,6 +36,7 @@ fn no_tokens_means_nothing_to_say() {
 fn a_rendered_suffix_is_recognised_by_the_marker() {
     for caveats in [
         &[ReachabilityCaveat::IncompleteImportGraph][..],
+        &[ReachabilityCaveat::IncompletePeerDependencies][..],
         &[
             ReachabilityCaveat::IncompleteFileAnalysis,
             ReachabilityCaveat::IncompleteImportGraph,
@@ -70,6 +72,7 @@ fn no_caveat_message_names_a_single_cause() {
     for caveat in [
         ReachabilityCaveat::IncompleteFileAnalysis,
         ReachabilityCaveat::IncompleteImportGraph,
+        ReachabilityCaveat::IncompletePeerDependencies,
     ] {
         let message = caveat.message();
         assert!(

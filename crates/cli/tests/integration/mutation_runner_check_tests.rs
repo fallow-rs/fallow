@@ -12,14 +12,16 @@ use super::common::{CommandOutput, commit_all, git, parse_json, run_fallow_in_ro
 
 const HELP: &str = "install vitest 4.1.0 or a later version below 6.0.0; a vitest 4.x release from 4.1.0 is in the range";
 
-/// A git project that declares Vitest, with one source file and one test.
+/// A git project that declares Vitest with `declared_range`, with one source file and one test.
 /// `installed` is the version in `node_modules`, or `None` for no install.
-fn vitest_project(installed: Option<&str>) -> tempfile::TempDir {
+fn vitest_project_with_range(declared_range: &str, installed: Option<&str>) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();
     fs::write(
         root.join("package.json"),
-        r#"{"name":"runner-check","private":true,"type":"module","devDependencies":{"vitest":"3.2.4"}}"#,
+        format!(
+            r#"{{"name":"runner-check","private":true,"type":"module","devDependencies":{{"vitest":"{declared_range}"}}}}"#
+        ),
     )
     .expect("package.json");
     fs::create_dir_all(root.join("src")).expect("src");
@@ -45,6 +47,12 @@ fn vitest_project(installed: Option<&str>) -> tempfile::TempDir {
         .expect("vitest package.json");
     }
     dir
+}
+
+/// A git project that declares Vitest 3.2.4, with one source file and one test.
+/// `installed` is the version in `node_modules`, or `None` for no install.
+fn vitest_project(installed: Option<&str>) -> tempfile::TempDir {
+    vitest_project_with_range("3.2.4", installed)
 }
 
 fn json_plan(root: &Path) -> (CommandOutput, serde_json::Value) {
@@ -215,5 +223,122 @@ fn doctor_checks_a_vitest_that_a_workspace_package_declares_and_the_root_install
     assert_eq!(
         check["remediation"]["command"],
         "npm install --save-dev vitest@^4.1.0"
+    );
+}
+
+#[test]
+fn doctor_recommends_install_rather_than_downgrade_for_declared_vitest_5_without_node_modules() {
+    let project = vitest_project_with_range("^5.1.0", None);
+    let root = project.path();
+    fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").expect("pnpm-lock.yaml");
+
+    let (output, doctor) = json_doctor(root);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let check = runner_check(&doctor);
+    assert_eq!(check["status"], "warn", "{doctor}");
+    assert_eq!(check["required"], false, "{doctor}");
+    assert_eq!(
+        check["remediation"]["command"], "pnpm install",
+        "declared supported Vitest 5 must recommend install, not downgrading to ^4.1.0: {doctor}"
+    );
+    assert_eq!(check["remediation"]["mutating"], true);
+    let message = check["message"].as_str().expect("message");
+    assert!(
+        message.contains("^5.1.0") && message.contains("not installed"),
+        "{message}"
+    );
+
+    // Installing Vitest 5.1.0 makes the check pass with no manifest change.
+    fs::create_dir_all(root.join("node_modules/vitest")).expect("vitest");
+    fs::write(
+        root.join("node_modules/vitest/package.json"),
+        r#"{"name":"vitest","version":"5.1.0"}"#,
+    )
+    .expect("vitest package.json");
+    let (_, after_install) = json_doctor(root);
+    let after_check = runner_check(&after_install);
+    assert_eq!(after_check["status"], "pass", "{after_install}");
+    assert!(after_check.get("remediation").is_none(), "{after_install}");
+}
+
+#[test]
+fn doctor_keeps_add_command_for_unsupported_or_undeclared_uninstalled_vitest() {
+    // Explicitly declared unsupported range without node_modules keeps the upgrade/add command.
+    let unsupported = vitest_project_with_range("3.2.4", None);
+    let (_, doctor) = json_doctor(unsupported.path());
+    let check = runner_check(&doctor);
+    assert_eq!(check["status"], "warn", "{doctor}");
+    assert_eq!(
+        check["remediation"]["command"], "npm install --save-dev vitest@^4.1.0",
+        "{doctor}"
+    );
+
+    // Explicitly configured Vitest with no declaration keeps the add command.
+    let undeclared = tempfile::tempdir().expect("temp dir");
+    fs::write(
+        undeclared.path().join("package.json"),
+        r#"{"name":"undeclared","private":true}"#,
+    )
+    .expect("package.json");
+    fs::write(
+        undeclared.path().join(".fallowrc.json"),
+        r#"{"mutation":{"runner":"vitest"}}"#,
+    )
+    .expect(".fallowrc.json");
+    let (_, doctor) = json_doctor(undeclared.path());
+    let check = runner_check(&doctor);
+    assert_eq!(check["status"], "warn", "{doctor}");
+    assert_eq!(
+        check["remediation"]["command"], "npm install --save-dev vitest@^4.1.0",
+        "{doctor}"
+    );
+}
+
+#[test]
+fn doctor_recommends_install_for_workspace_declared_vitest_5_without_node_modules() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").expect("pnpm-lock.yaml");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"monorepo","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .expect("package.json");
+    fs::create_dir_all(root.join("packages/app")).expect("packages/app");
+    fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"app","devDependencies":{"vitest":"^5.1.0"}}"#,
+    )
+    .expect("app package.json");
+
+    let (output, doctor) = json_doctor(root);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let check = runner_check(&doctor);
+    assert_eq!(
+        check["status"], "warn",
+        "workspace-declared Vitest must not be skipped when uninstalled: {doctor}"
+    );
+    assert_eq!(check["required"], false, "{doctor}");
+    assert_eq!(
+        check["remediation"]["command"], "pnpm install",
+        "workspace-declared supported Vitest 5 must recommend install: {doctor}"
+    );
+    let message = check["message"].as_str().expect("message");
+    assert!(
+        message.contains("^5.1.0") && message.contains("not installed"),
+        "{message}"
+    );
+
+    fs::create_dir_all(root.join("node_modules/vitest")).expect("vitest");
+    fs::write(
+        root.join("node_modules/vitest/package.json"),
+        r#"{"name":"vitest","version":"5.1.0"}"#,
+    )
+    .expect("vitest package.json");
+    let (_, after_install) = json_doctor(root);
+    assert_eq!(
+        runner_check(&after_install)["status"],
+        "pass",
+        "{after_install}"
     );
 }
