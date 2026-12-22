@@ -8,9 +8,10 @@ workflows take them to `main` without a maintainer in most cases.
 1. Dependabot opens a pull request. The cooldown in `.github/dependabot.yml`
    waits 7 days after each upstream release.
 2. `dependabot-auto-merge.yml` arms GitHub auto-merge for every update that is
-   not a major version. It uses the token of the fallow-dependabot GitHub App,
-   so a merge of a workflow change works and starts CI on `main`. When the
-   checks already passed, it merges at once.
+   not a major version. It runs on `pull_request`, because GitHub restricts
+   `pull_request_target` on public repositories by default. It uses the token
+   of the fallow-dependabot GitHub App, so a merge of a workflow change works
+   and starts CI on `main`. When the checks already passed, it merges at once.
 3. `dependabot.yml` calls the org-wide workflow in
    [`fallow-rs/.github`](https://github.com/fallow-rs/.github/blob/main/dependabot/README.md)
    after each CI or CodeQL run on a Dependabot branch, and every three hours:

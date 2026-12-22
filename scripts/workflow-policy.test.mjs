@@ -5268,9 +5268,16 @@ test("only reviewed workflows run on pull requests", () => {
   );
 });
 
-// `pull_request_target` runs with write tokens. `github.actor` names the
-// account that caused the event, so the merge job must also check the author
-// of the pull request.
+// GitHub blocks `pull_request_target` on a public repository by default, so
+// the workflow runs on `pull_request`. `github.actor` names the account that
+// caused the event, so the merge job must also check the author of the pull
+// request.
+test("the Dependabot auto-merge workflow runs on pull_request, not pull_request_target", () => {
+  const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
+  assert.match(workflow, /^on:\n  pull_request:\n    branches: \[main\]$/mu);
+  assert.doesNotMatch(workflow, /^ {2}pull_request_target:/mu);
+});
+
 test("the Dependabot auto-merge job runs only for a pull request that Dependabot wrote", () => {
   const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
   assert.match(workflow, /github\.actor == 'dependabot\[bot\]'/u);
