@@ -1899,12 +1899,14 @@ receiver_allowlist = ["req", "  "]
             .iter()
             .find(|s| s.id == "framework-handler-input" && s.enabler.as_deref() == Some("express"))
             .expect("express handler source present");
-        assert!(source.matches_with_extra_receivers("framework.request", &FxHashSet::default()));
+        assert!(
+            source.matches_with_extra_receivers("framework.request-input", &FxHashSet::default())
+        );
 
         let empty = FxHashSet::default();
         assert!(!source.enabler_satisfied(&empty));
         assert!(
-            source_for(cat, "framework.request", &empty).is_none(),
+            source_for(cat, "framework.request-input", &empty).is_none(),
             "framework handler params require an enabler"
         );
 
@@ -1912,7 +1914,7 @@ receiver_allowlist = ["req", "  "]
         deps.insert("express".to_string());
         assert!(source.enabler_satisfied(&deps));
         assert_eq!(
-            source_for(cat, "framework.request", &deps),
+            source_for(cat, "framework.request-input", &deps),
             Some(("framework-handler-input", "Framework handler input"))
         );
     }
@@ -1922,25 +1924,25 @@ receiver_allowlist = ["req", "  "]
         let cat = catalogue();
         let empty = FxHashSet::default();
         assert!(
-            source_for(cat, "graphql.args", &empty).is_none(),
+            source_for(cat, "graphql.resolver-args", &empty).is_none(),
             "GraphQL resolver args require a matching package"
         );
         assert!(
-            source_for(cat, "trpc.input", &empty).is_none(),
+            source_for(cat, "trpc.procedure-input", &empty).is_none(),
             "tRPC procedure input requires a matching package"
         );
 
         let mut graphql_deps = FxHashSet::default();
         graphql_deps.insert("@apollo/server".to_string());
         assert_eq!(
-            source_for(cat, "graphql.args", &graphql_deps),
+            source_for(cat, "graphql.resolver-args", &graphql_deps),
             Some(("graphql-resolver-args", "GraphQL resolver args"))
         );
 
         let mut trpc_deps = FxHashSet::default();
         trpc_deps.insert("@trpc/server".to_string());
         assert_eq!(
-            source_for(cat, "trpc.input", &trpc_deps),
+            source_for(cat, "trpc.procedure-input", &trpc_deps),
             Some(("trpc-procedure-input", "tRPC procedure input"))
         );
     }

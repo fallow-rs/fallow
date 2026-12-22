@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{ResolvedConfig, RulesConfig, Severity};
-use fallow_types::extract::{ExportName, ModuleInfo};
+use fallow_types::extract::{ExportName, ModuleInfo, SecurityControlSite};
 use fallow_types::output::{FindingAction, FixAction, FixActionType};
 use fallow_types::output_dead_code::{
     BoundaryViolationFinding, UnusedExportFinding, UnusedFileFinding,
@@ -301,6 +301,7 @@ struct SecurityRankingContext<'a> {
     path_to_id: FxHashMap<&'a Path, FileId>,
     source_index: UntrustedSourceIndex,
     modules_by_path: FxHashMap<&'a Path, &'a ModuleInfo>,
+    declared_deps: &'a FxHashSet<String>,
 }
 
 impl<'a> SecurityRankingContext<'a> {
@@ -340,6 +341,7 @@ impl<'a> SecurityRankingContext<'a> {
             path_to_id,
             source_index,
             modules_by_path,
+            declared_deps: input.declared_deps,
         }
     }
 }
@@ -367,6 +369,7 @@ fn enrich_ranked_security_finding(
         finding,
         &context.modules_by_path,
         context.line_offsets_by_file,
+        context.declared_deps,
     );
     finding.severity = derive_security_severity(finding);
 }
@@ -499,6 +502,7 @@ fn build_attack_surface(
     finding: &SecurityFinding,
     modules_by_path: &FxHashMap<&Path, &ModuleInfo>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
+    declared_deps: &FxHashSet<String>,
 ) -> Option<SecurityAttackSurfaceEntry> {
     let flow = finding.taint_flow.as_ref()?;
     let reach = finding.reachability.as_ref()?;
@@ -506,7 +510,8 @@ fn build_attack_surface(
     if path.is_empty() {
         return None;
     }
-    let controls = defensive_controls_for_path(&path, modules_by_path, line_offsets_by_file);
+    let controls =
+        defensive_controls_for_path(&path, modules_by_path, line_offsets_by_file, declared_deps);
     let verification_prompt = if controls.is_empty() {
         ZERO_CONTROL_PROMPT
     } else {
@@ -525,10 +530,40 @@ fn build_attack_surface(
     })
 }
 
+/// Whether the project uses the framework that gives `control` its meaning.
+/// A value import or a `require` counts when no manifest declares the package.
+fn control_framework_present(
+    control: &SecurityControlSite,
+    module: &ModuleInfo,
+    declared_deps: &FxHashSet<String>,
+) -> bool {
+    let packages = control.framework_packages();
+    let is_framework = |source: &str| {
+        packages.iter().any(|package| {
+            source
+                .strip_prefix(package)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    };
+    packages.is_empty()
+        || packages
+            .iter()
+            .any(|package| declared_deps.contains(*package))
+        || module
+            .imports
+            .iter()
+            .any(|import| !import.is_type_only && is_framework(&import.source))
+        || module
+            .require_calls
+            .iter()
+            .any(|require| is_framework(&require.source))
+}
+
 fn defensive_controls_for_path(
     path: &[TraceHop],
     modules_by_path: &FxHashMap<&Path, &ModuleInfo>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
+    declared_deps: &FxHashSet<String>,
 ) -> Vec<SecurityDefensiveControl> {
     let mut controls = Vec::new();
     let mut seen_files = FxHashSet::default();
@@ -540,6 +575,9 @@ fn defensive_controls_for_path(
             continue;
         };
         for control in module.security_control_sites() {
+            if !control_framework_present(control, module, declared_deps) {
+                continue;
+            }
             let (line, col) =
                 byte_offset_to_line_col(line_offsets_by_file, module.file_id, control.span_start);
             controls.push(SecurityDefensiveControl {
@@ -835,9 +873,7 @@ mod tests {
     use super::*;
 
     use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
-    use fallow_types::extract::{
-        MemberAccess, SecurityControlKind, SecurityControlSite, TaintedBinding,
-    };
+    use fallow_types::extract::{MemberAccess, SecurityControlKind, TaintedBinding};
     use fallow_types::output::{FindingAction, FixActionType};
     use fallow_types::output_dead_code::{UnusedExportFinding, UnusedFileFinding};
     use fallow_types::results::{
@@ -1120,6 +1156,26 @@ mod tests {
                 .verification_prompt
                 .contains("Their presence alone does not establish protection")
         );
+    }
+
+    #[test]
+    fn a_procedure_control_needs_a_value_import_a_require_or_a_dependency() {
+        let kept = |imports: &str, deps: &[&str]| {
+            let module = fallow_extract::parse_from_content(
+                FileId(0),
+                Path::new("router.ts"),
+                &format!("{imports}\nstoredProcedure.input(schema).query(run);"),
+            );
+            let deps = deps.iter().map(|dep| (*dep).to_owned()).collect();
+            let sites = module.security_control_sites();
+            assert_eq!(sites.len(), 1, "{imports}");
+            control_framework_present(&sites[0], &module, &deps)
+        };
+        assert!(kept("import { initTRPC } from '@trpc/server';", &[]));
+        assert!(kept("const { initTRPC } = require('@trpc/server');", &[]));
+        assert!(kept("", &["@trpc/server"]));
+        assert!(!kept("import type { AnyRouter } from '@trpc/server';", &[]));
+        assert!(!kept("import { x } from '@trpc/server-other';", &["mssql"]));
     }
 
     #[test]

@@ -44,6 +44,29 @@ pub struct SecurityControlSite {
     pub span_end: u32,
 }
 
+/// The `callee_path` of an `.input(schema)` call on an oRPC procedure.
+pub const ORPC_INPUT_CONTROL: &str = "orpc.procedure.input";
+/// The `callee_path` of an `.input(schema)` call on a tRPC procedure.
+pub const TRPC_INPUT_CONTROL: &str = "trpc.procedure.input";
+
+impl SecurityControlSite {
+    /// The packages of the framework that gives this site its meaning.
+    ///
+    /// Extraction records a procedure control on the shape of the call chain,
+    /// because the file that holds the procedure often imports the builder
+    /// from a shared module. Such a site counts only in a project that uses
+    /// one of these packages. The list is empty for a site that needs no such
+    /// check.
+    #[must_use]
+    pub fn framework_packages(&self) -> &'static [&'static str] {
+        match self.callee_path.as_str() {
+            ORPC_INPUT_CONTROL => &["@orpc/server", "@orpc/contract"],
+            TRPC_INPUT_CONTROL => &["@trpc/server"],
+            _ => &[],
+        }
+    }
+}
+
 /// Sanitizer output domain. Kept intentionally narrow so a sanitizer for one
 /// domain cannot suppress a different sink family.
 #[derive(

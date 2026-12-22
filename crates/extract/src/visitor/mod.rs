@@ -1276,6 +1276,9 @@ pub(crate) struct ModuleInfoExtractor {
     sanitized_sink_args: Vec<SanitizedSinkArg>,
     /// Defensive control call sites for security surface output.
     security_control_sites: Vec<SecurityControlSite>,
+    /// End offset of each `.input(...)` call that the walk of an oRPC handler
+    /// chain recorded. The start is equal for every call of one chain.
+    orpc_input_call_ends: FxHashSet<u32>,
     /// Statically flattenable callee paths, one entry per path and form with
     /// the start of every site. Consumed by the callee rules.
     callee_uses: Vec<CalleeUse>,

@@ -142,3 +142,41 @@ fn trpc_procedure_input_is_source_backed() {
         finding.evidence
     );
 }
+
+#[test]
+fn orpc_procedures_report_their_input_source_and_validation() {
+    let results = analyze_fixture("security-orpc-procedures");
+    let finding = |file: &str| {
+        results
+            .security_findings
+            .iter()
+            .find(|finding| finding.path.ends_with(file))
+            .unwrap_or_else(|| panic!("finding in {file}"))
+    };
+    let controls = |file: &str| {
+        finding(file)
+            .attack_surface
+            .as_ref()
+            .expect("attack surface entry")
+            .defensive_boundary
+            .controls
+            .iter()
+            .map(|control| (control.callee.clone(), control.line))
+            .collect::<Vec<_>>()
+    };
+
+    for file in ["src/unvalidated.ts", "src/validated.ts"] {
+        assert!(finding(file).source_backed, "{file}");
+        assert!(
+            finding(file).evidence.contains("orpc procedure input"),
+            "{}",
+            finding(file).evidence
+        );
+    }
+    assert_eq!(controls("src/unvalidated.ts"), []);
+    assert_eq!(
+        controls("src/validated.ts"),
+        [("orpc.procedure.input".to_string(), 5)]
+    );
+    assert!(!finding("src/other.ts").source_backed);
+}

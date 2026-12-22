@@ -12,13 +12,13 @@ use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
     MAX_TAINTED_BINDINGS_PER_MODULE, MCP_TOOL_INPUT_SOURCE, NEXT_FORM_DATA_SOURCE,
-    NEXT_REQUEST_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE, apply_source_return_path,
-    binding_source_path_candidates, callback_params, callee_method_name,
+    NEXT_REQUEST_SOURCE, ORPC_INPUT_SOURCE, QUEUE_JOB_SOURCE, TRPC_INPUT_SOURCE,
+    apply_source_return_path, binding_source_path_candidates, callback_params, callee_method_name,
     collect_chained_taint_idents, destructure_source_path, extract_function_body_final_return_expr,
-    extract_object_pattern_bindings, function_body_has_use_server, function_like_params,
-    is_framework_route_receiver_path, is_http_route_handler_name, is_route_registration_method,
-    is_trpc_procedure_callee, is_trpc_procedure_method, last_callback_params,
-    route_callback_params, source_returning_helper, unwrap_parens,
+    function_body_has_use_server, function_like_params, is_framework_route_receiver_path,
+    is_http_route_handler_name, is_route_registration_method, is_trpc_procedure_callee,
+    is_trpc_procedure_method, last_callback_params, route_callback_params, source_returning_helper,
+    unwrap_parens,
 };
 
 /// The root operation types of a GraphQL schema.
@@ -129,7 +129,7 @@ impl ModuleInfoExtractor {
             TaintedBinding {
                 local: name.to_string(),
                 source_path: source_path.to_string(),
-                // Synthetic framework-handler-param source (e.g. `framework.request`);
+                // Synthetic framework-handler-param source (e.g. `framework.request-input`);
                 // no concrete member-access read expression, so the analyze layer
                 // anchors at the sink rather than a spurious line. `0` signals "no
                 // captured read span".
@@ -289,17 +289,31 @@ impl ModuleInfoExtractor {
                 {
                     self.record_tainted_param_binding(id.name.as_str(), source_path);
                 }
-                BindingPattern::ObjectPattern(obj_pat) => {
-                    for (local, key) in extract_object_pattern_bindings(obj_pat) {
-                        if names
-                            .iter()
-                            .any(|name| key == *name || key.starts_with(&format!("{name}.")))
-                        {
-                            self.record_tainted_param_binding(&local, source_path);
-                        }
-                    }
+                pattern => self.record_named_pattern_source(pattern, names, source_path),
+            }
+        }
+    }
+
+    /// Record every local that an object pattern binds from a top-level key in
+    /// `names`, also through a nested, default, array or rest pattern.
+    fn record_named_pattern_source(
+        &mut self,
+        pattern: &BindingPattern<'_>,
+        names: &[&str],
+        source_path: &'static str,
+    ) {
+        let BindingPattern::ObjectPattern(obj_pat) = pattern else {
+            return;
+        };
+        for prop in &obj_pat.properties {
+            let is_named = prop
+                .key
+                .static_name()
+                .is_some_and(|key| names.contains(&crate::js_text::static_name_text(key).as_ref()));
+            if is_named {
+                for id in prop.value.get_binding_identifiers() {
+                    self.record_tainted_param_binding(id.name.as_str(), source_path);
                 }
-                _ => {}
             }
         }
     }
@@ -479,6 +493,17 @@ impl ModuleInfoExtractor {
             && let Some(params) = last_callback_params(&call.arguments)
         {
             self.record_named_param_source(params, &["input"], TRPC_INPUT_SOURCE);
+            return;
+        }
+        // An oRPC handler takes one options object. Real projects build their
+        // procedures in a shared module, so the chain root says nothing about
+        // the framework. The `orpc.procedure-input` source row needs `@orpc/server` as a
+        // declared dependency.
+        if method == "handler"
+            && let Some(param) =
+                last_callback_params(&call.arguments).and_then(|params| params.items.first())
+        {
+            self.record_named_pattern_source(&param.pattern, &["input"], ORPC_INPUT_SOURCE);
         }
     }
 

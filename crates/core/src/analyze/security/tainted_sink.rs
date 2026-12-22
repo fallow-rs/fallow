@@ -1211,7 +1211,7 @@ mod tests {
 
     #[test]
     fn direct_source_path_precedes_broader_tainted_local_source() {
-        let bindings = vec![binding("req", "framework.request")];
+        let bindings = vec![binding("req", "framework.request-input")];
         let mut deps = FxHashSet::default();
         deps.insert("express".to_string());
         let tainted = source_tainted_locals(&bindings, &deps, &empty_receivers());
