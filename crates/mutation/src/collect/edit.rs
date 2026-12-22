@@ -92,6 +92,8 @@ impl Candidate {
             edit,
             change,
             in_logger_call: false,
+            skip: None,
+            repeats: None,
         }
     }
 }

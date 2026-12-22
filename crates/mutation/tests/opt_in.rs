@@ -345,8 +345,8 @@ fn nullish_fallback_removes_the_fallback_operand() {
         vec!["const x = a /* ?? */ ;"]
     );
     assert_eq!(
-        mutated("const x = \"é€\" ?? b;", Operator::NullishFallback),
-        vec!["const x = \"é€\" ;"]
+        mutated("const x = é[\"€\"] ?? b;", Operator::NullishFallback),
+        vec!["const x = é[\"€\"] ;"]
     );
     assert_cases(
         Operator::NullishFallback,

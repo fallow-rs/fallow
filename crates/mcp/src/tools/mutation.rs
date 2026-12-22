@@ -187,6 +187,7 @@ pub fn mutation_plan_options(
         max_mutants: params.max_mutants,
         mutants_per_line: params.mutants_per_line,
         function_scope: params.function_scope == Some(true),
+        skipped: params.skipped == Some(true),
         ..MutationRunOptions::default()
     })
 }
@@ -357,6 +358,7 @@ mod tests {
                 "max_mutants": 25,
                 "mutants_per_line": 2,
                 "function_scope": true,
+                "skipped": true,
                 "operators": ["relational-operator", "return-value"],
             })),
             None,
@@ -366,6 +368,7 @@ mod tests {
         assert_eq!(options.max_mutants, Some(25));
         assert_eq!(options.mutants_per_line, Some(2));
         assert!(options.function_scope);
+        assert!(options.skipped);
         assert_eq!(
             options.operators,
             Some(vec![Operator::RelationalOperator, Operator::ReturnValue])

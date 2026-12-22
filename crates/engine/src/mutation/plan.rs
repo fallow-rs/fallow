@@ -124,6 +124,7 @@ struct FileOutcome {
     /// The BOM-stripped source text, kept only for files with an overlay edit.
     overlay_source: Option<std::sync::Arc<str>>,
     mutants: Vec<RankEntry>,
+    equivalents: Vec<super::EquivalentMutant>,
     skipped: Option<SkippedFile>,
     reverts_skipped: Vec<super::RevertSkip>,
     authored: Vec<super::AuthoredOutcome>,
@@ -310,10 +311,15 @@ pub(super) fn build_staged(
         }
     }
     add_child_entries(&mut context, &candidates);
-    let outcomes: Vec<FileOutcome> = candidates
+    let mut outcomes: Vec<FileOutcome> = candidates
         .par_iter()
         .map(|candidate| plan_file(&context, candidate))
         .collect();
+    let mut equivalents: Vec<_> = outcomes
+        .iter_mut()
+        .flat_map(|outcome| std::mem::take(&mut outcome.equivalents))
+        .collect();
+    equivalents.sort_by(|a, b| (&a.file, a.mutant.span).cmp(&(&b.file, b.mutant.span)));
 
     let (
         mut files,
@@ -369,6 +375,7 @@ pub(super) fn build_staged(
         files,
         counts: count(&mutants),
         mutants,
+        equivalents,
         reach_files,
         test_file_reach,
         support_files: support.all.files,
@@ -933,7 +940,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         std::mem::take(&mut instrumented.mutants),
     );
     prune_base_sinks(context, candidate, &instrumented, &mut mutants);
-    let (instrumented, options) =
+    let (mut instrumented, options) =
         match without_pruned(candidate, source, options, &mutants, instrumented) {
             Ok(result) => result,
             Err(error) => return instrumentation_failure(&candidate.rel, error),
@@ -958,6 +965,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     FileOutcome {
         fault: None,
         probe,
+        equivalents: take_equivalents(&candidate.rel, &mut instrumented),
         overlay_source: overlay_source_for(&authored.outcomes, source),
         file: Some(planned_file(
             candidate,
@@ -970,6 +978,18 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         reverts_skipped,
         authored: authored.outcomes,
     }
+}
+
+/// Moves the equivalent mutants out of the instrumented `file`.
+fn take_equivalents(file: &str, instrumented: &mut Instrumented) -> Vec<super::EquivalentMutant> {
+    std::mem::take(&mut instrumented.skipped)
+        .into_iter()
+        .map(|entry| super::EquivalentMutant {
+            file: file.to_owned(),
+            mutant: entry.mutant,
+            reason: entry.reason,
+        })
+        .collect()
 }
 
 fn overlay_source_for(

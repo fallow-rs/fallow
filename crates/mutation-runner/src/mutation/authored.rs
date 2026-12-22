@@ -534,6 +534,7 @@ mod tests {
             id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             files: Vec::new(),
             mutants: Vec::new(),
+            equivalents: Vec::new(),
             test_files: Vec::new(),
             reach_files: Vec::new(),
             test_file_reach: std::collections::BTreeMap::new(),

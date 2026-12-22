@@ -26,8 +26,8 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 
 use crate::{
-    Instrumented, MutationError, MutationOptions, SourceKind, SpliceMap, SpliceSegment, TextInput,
-    instrument_text, line_column, line_starts,
+    Instrumented, Mutant, MutationError, MutationOptions, SkippedMutant, SourceKind, SpliceMap,
+    SpliceSegment, TextInput, instrument_text, line_column, line_starts,
 };
 
 /// The role of a script block in a component file.
@@ -92,6 +92,7 @@ pub fn instrument_blocks(
     let mut table = crate::id::IdTable::default();
     let mut output = Instrumented {
         mutants: Vec::new(),
+        skipped: Vec::new(),
         code: String::with_capacity(source.len() * 2),
         map: SpliceMap::default(),
         reverts_skipped: Vec::new(),
@@ -127,6 +128,7 @@ pub fn instrument_blocks(
     }
     copy_original(source, (cursor, source.len() as u32), &mut output);
     output.mutants.sort_by_key(|mutant| mutant.span);
+    output.skipped.sort_by_key(|entry| entry.mutant.span);
     if u32::try_from(output.code.len()).is_err() {
         return Err(MutationError::TooLarge);
     }
@@ -200,14 +202,23 @@ fn append_block(
             len: segment.len,
         }));
     output.code.push_str(&block.code);
-    for mut mutant in block.mutants {
+    let to_file = |mut mutant: Mutant| {
         mutant.span = (mutant.span.0 + start, mutant.span.1 + start);
         (mutant.line, mutant.column) = line_column(starts, mutant.span.0);
         if let Some(function) = &mut mutant.enclosing_function {
             function.span = (function.span.0 + start, function.span.1 + start);
         }
-        output.mutants.push(mutant);
-    }
+        mutant
+    };
+    output
+        .mutants
+        .extend(block.mutants.into_iter().map(to_file));
+    output
+        .skipped
+        .extend(block.skipped.into_iter().map(|entry| SkippedMutant {
+            mutant: to_file(entry.mutant),
+            ..entry
+        }));
     Ok(())
 }
 

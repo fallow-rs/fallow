@@ -6,6 +6,7 @@ mod mutation_claims;
 mod mutation_divergence;
 mod mutation_laws;
 mod mutation_observe;
+mod mutation_plan;
 mod mutation_reach;
 mod mutation_record;
 mod mutation_replay;
@@ -23,9 +24,10 @@ mod mutation_worktree;
 mod similar_code_runtime;
 
 pub use mutation::run_with_typechecker;
-pub use mutation::{plan_mutation, run_mutation, run_mutation_with_progress};
+pub use mutation::{run_mutation, run_mutation_with_progress};
 pub use mutation_claims::validate_mutation_claims;
 pub use mutation_laws::validate_mutation_laws;
+pub use mutation_plan::plan_mutation;
 pub use mutation_replay::replay_mutation;
 pub use mutation_report::{
     MutationReportOptions, WitnessValues, inspect_mutation, list_mutation_tasks,
