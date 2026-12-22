@@ -424,6 +424,7 @@ pub(crate) fn find_duplication_touching_files_with_defaults(
     })
 }
 
+pub(crate) use detector::token_cache_corpus_size;
 pub use detector::{AuditDupeDeltaSlot, AuditDupeDeltaState, SharedParseTokens};
 
 /// [`find_duplication_with_defaults`], or with `changed_files`

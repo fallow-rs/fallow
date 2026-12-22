@@ -42,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use globset::{GlobSet, GlobSetBuilder};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use cache::{TokenCache, TokenCacheEntry, TokenCacheMode};
@@ -238,12 +239,28 @@ fn tokenize_corpus_for_duplication_with_plan(
         "duplication tokenization config"
     );
 
-    let token_cache_mode = TokenCacheMode::new(normalization, type_stripping, skip_imports);
+    let mut ctx = DuplicationTokenizeContext {
+        root: input.root,
+        config,
+        extra_ignores: input.extra_ignores,
+        default_skip_counts: input.default_skip_counts,
+        token_cache_mode: TokenCacheMode::new(normalization, type_stripping, skip_imports),
+        normalization,
+        type_stripping,
+        skip_imports,
+        shared_parse: None,
+        symlinks: input.symlinks,
+    };
+    let kept: Vec<&DiscoveredFile> = files
+        .par_iter()
+        .filter(|file| !should_skip_duplicate_file(file, &ctx))
+        .collect();
+
     // Near detection reads the names, the literals and the function spans of
     // every file. The cache does not store them, so it saves no work there.
     let cache_root = input
         .cache_root
-        .filter(|_| !config.near && files.len() >= config.min_corpus_size_for_token_cache);
+        .filter(|_| !config.near && kept.len() >= config.min_corpus_size_for_token_cache);
     let token_cache = cache_root.map(|cache_root| {
         TokenCache::load(
             cache_root,
@@ -258,21 +275,11 @@ fn tokenize_corpus_for_duplication_with_plan(
         fallow_types::source_fingerprint::now_ns,
         SharedParseTokens::read_started_ns,
     );
-    let ctx = DuplicationTokenizeContext {
-        root: input.root,
-        config,
-        extra_ignores: input.extra_ignores,
-        default_skip_counts: input.default_skip_counts,
-        token_cache_mode,
-        normalization,
-        type_stripping,
-        skip_imports,
-        shared_parse,
-        symlinks: input.symlinks,
-    };
+    ctx.shared_parse = shared_parse;
 
     if let Some(corpus) = focused_stream::maybe_tokenize_focused_streaming(
         &input,
+        &kept,
         &ctx,
         cache_root.is_some(),
         shared_parse.is_some(),
@@ -282,6 +289,7 @@ fn tokenize_corpus_for_duplication_with_plan(
 
     let (file_data, small_files) = focused_stream::tokenize_duplication_files(
         &input,
+        &kept,
         &ctx,
         token_cache.map(|cache| (cache, read_started_ns)),
     );
@@ -662,16 +670,6 @@ pub fn detect_duplication_sharing_parse_with_delta(
     }
 }
 
-fn tokenize_duplication_file(
-    file: &DiscoveredFile,
-    ctx: &DuplicationTokenizeContext<'_>,
-) -> Option<TokenizeOutcome> {
-    if should_skip_duplicate_file(file, ctx) {
-        return None;
-    }
-    tokenize_uncached_file(file, ctx, None)
-}
-
 /// Tokenize a file that the token cache does not hold.
 fn tokenize_uncached_file(
     file: &DiscoveredFile,
@@ -688,6 +686,30 @@ fn tokenize_uncached_file(
     }
     let entry = focused_stream::read_token_cache_entry(file, ctx)?;
     shared_parse::tokenized_file_from_entry(&file.path, entry, metadata, ctx.config.min_tokens)
+}
+
+/// The number of files that count for `minCorpusSizeForTokenCache`. The count
+/// can include symlinks that the run then skips. A project below the minimum
+/// gives its file count without a check of the ignore patterns.
+pub fn token_cache_corpus_size(
+    root: &Path,
+    files: &[DiscoveredFile],
+    config: &DuplicationConfig,
+) -> usize {
+    if files.len() < config.min_corpus_size_for_token_cache {
+        return files.len();
+    }
+    let local = std::sync::OnceLock::new();
+    let Some(ignores) = shared_parse::detection_ignores(config, None, &local) else {
+        return files.len();
+    };
+    files
+        .par_iter()
+        .filter(|file| {
+            let relative = file.path.strip_prefix(root).unwrap_or(&file.path);
+            ignores.match_path(relative, &mut Vec::new()).is_none()
+        })
+        .count()
 }
 
 fn should_skip_duplicate_file(file: &DiscoveredFile, ctx: &DuplicationTokenizeContext<'_>) -> bool {

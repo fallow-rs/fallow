@@ -1153,6 +1153,44 @@ mod tests {
     }
 
     #[test]
+    fn ignored_files_do_not_count_for_the_token_cache_minimum() {
+        use crate::discover::{DiscoveredFile, FileId};
+        use crate::duplication::DuplicationConfig;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let files: Vec<DiscoveredFile> = ["a.ts", "b.ts", "c.test.ts"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let path = dir.path().join(name);
+                std::fs::write(&path, "export const value = 1;\n").expect("write source");
+                DiscoveredFile {
+                    id: FileId(u32::try_from(index).expect("small index")),
+                    path,
+                    size_bytes: 24,
+                }
+            })
+            .collect();
+        for (minimum, writes_cache) in [(3, false), (2, true)] {
+            let config = DuplicationConfig {
+                min_corpus_size_for_token_cache: minimum,
+                ..DuplicationConfig::default()
+            };
+            let cache = tempfile::tempdir().expect("cache root");
+            super::super::detect_duplication(dir.path(), &files, &config, None, Some(cache.path()));
+            assert_eq!(
+                cache.path().join("cache").exists(),
+                writes_cache,
+                "{minimum}"
+            );
+            assert_eq!(
+                super::super::token_cache_corpus_size(dir.path(), &files, &config),
+                2
+            );
+        }
+    }
+
+    #[test]
     fn packed_spans_round_trip() {
         let spans = [
             Span::new(3, 8),

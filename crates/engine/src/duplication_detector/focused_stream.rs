@@ -17,8 +17,7 @@ use super::{
     DuplicationTokenizeContext, TokenCacheEntry, TokenizeOutcome, TokenizedCorpus, TokenizedFile,
     cache::{TokenCache, TokenPayload},
     normalize::{NormalizationPlan, normalize_and_hash_plan},
-    range_mask, shingle_filter, should_skip_duplicate_file, tokenize, tokenize_duplication_file,
-    tokenize_uncached_file,
+    range_mask, shingle_filter, tokenize, tokenize_uncached_file,
 };
 
 const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::CorpusTotals {
@@ -54,7 +53,7 @@ fn compact(outcome: &mut TokenizeOutcome) {
     }
 }
 
-/// Tokenize the files, and keep the `code-duplication` markers of the files
+/// Tokenize `files`, and keep the `code-duplication` markers of the files
 /// too small to hold a clone.
 ///
 /// A run with a token cache saves the cache first and then moves the cached
@@ -63,23 +62,23 @@ fn compact(outcome: &mut TokenizeOutcome) {
 /// took file metadata and read sources.
 pub(super) fn tokenize_duplication_files(
     input: &super::TokenizeCorpusInput<'_>,
+    files: &[&DiscoveredFile],
     ctx: &DuplicationTokenizeContext<'_>,
     cache: Option<(TokenCache, u64)>,
 ) -> (Vec<TokenizedFile>, Vec<SmallFileMarkers>) {
     let can_compact = can_compact(input, ctx.normalization);
     let outcomes: Vec<TokenizeOutcome> = match cache {
         Some((cache, read_started_ns)) => {
-            tokenize_with_cache(input, ctx, cache, read_started_ns, can_compact)
+            tokenize_with_cache(input, files, ctx, cache, read_started_ns, can_compact)
         }
         // Drop unused token data on the worker that allocated it. The next
         // file can reuse that memory before the corpus reaches the shingle
         // filter. Keep `file_tokens.source` here so standalone runs never
         // re-read surviving clone files from disk; only
         // `SharedParseTokens::new_compact` omits source text during parse.
-        None => input
-            .files
+        None => files
             .par_iter()
-            .filter_map(|file| tokenize_duplication_file(file, ctx))
+            .filter_map(|file| tokenize_uncached_file(file, ctx, None))
             .map(|mut outcome| {
                 if can_compact {
                     compact(&mut outcome);
@@ -101,18 +100,15 @@ pub(super) fn tokenize_duplication_files(
 
 fn tokenize_with_cache(
     input: &super::TokenizeCorpusInput<'_>,
+    files: &[&DiscoveredFile],
     ctx: &DuplicationTokenizeContext<'_>,
     mut cache: TokenCache,
     read_started_ns: u64,
     can_compact: bool,
 ) -> Vec<TokenizeOutcome> {
-    let steps: Vec<FileStep<'_>> = input
-        .files
+    let steps: Vec<FileStep<'_>> = files
         .par_iter()
-        .filter_map(|file| {
-            if should_skip_duplicate_file(file, ctx) {
-                return None;
-            }
+        .filter_map(|&file| {
             let metadata = std::fs::metadata(&file.path).ok()?;
             if cache
                 .get(&file.path, &metadata, ctx.token_cache_mode)
@@ -222,6 +218,7 @@ pub(super) fn read_token_cache_entry(
 /// Stream-tokenize a focused uncached exact-clone run when eligible.
 pub(super) fn maybe_tokenize_focused_streaming(
     input: &super::TokenizeCorpusInput<'_>,
+    files: &[&DiscoveredFile],
     ctx: &DuplicationTokenizeContext<'_>,
     has_cache: bool,
     has_shared_parse: bool,
@@ -231,11 +228,11 @@ pub(super) fn maybe_tokenize_focused_streaming(
         || has_shared_parse
         || input.retain_full_corpus
         || input.config.near
-        || input.files.len() < input.config.min_corpus_size_for_shingle_filter
+        || files.len() < input.config.min_corpus_size_for_shingle_filter
     {
         return None;
     }
-    let corpus = tokenize_focused_streaming(input.files, focus_files, ctx);
+    let corpus = tokenize_focused_streaming(files, focus_files, ctx);
     tracing::info!(
         files = corpus.totals.files,
         kept_candidates = corpus.files.len(),
@@ -248,7 +245,7 @@ pub(super) fn maybe_tokenize_focused_streaming(
 /// that share no rolling shingle with any focus file drop immediately after
 /// contributing to corpus totals.
 fn tokenize_focused_streaming(
-    files: &[DiscoveredFile],
+    files: &[&DiscoveredFile],
     focus_files: &FxHashSet<PathBuf>,
     ctx: &DuplicationTokenizeContext<'_>,
 ) -> TokenizedCorpus {
@@ -256,7 +253,7 @@ fn tokenize_focused_streaming(
     let window = ctx.config.min_tokens.max(1);
     let mut focus_entries = Vec::new();
     let mut other_entries = Vec::with_capacity(files.len());
-    for (idx, file) in files.iter().enumerate() {
+    for (idx, &file) in files.iter().enumerate() {
         if shingle_filter::is_focus_path(&file.path, focus_files, &normalized_focus) {
             focus_entries.push((idx, file));
         } else {
@@ -267,7 +264,7 @@ fn tokenize_focused_streaming(
     let focus_outcomes: Vec<(usize, TokenizeOutcome)> = focus_entries
         .par_iter()
         .filter_map(|&(idx, file)| {
-            tokenize_duplication_file(file, ctx).map(|outcome| (idx, outcome))
+            tokenize_uncached_file(file, ctx, None).map(|outcome| (idx, outcome))
         })
         .collect();
 
@@ -300,7 +297,7 @@ fn tokenize_focused_streaming(
             || (Vec::<(usize, TokenizedFile)>::new(), ZERO_TOTALS),
             |(mut local_kept, mut local_totals), &(idx, file)| {
                 if let Some(TokenizeOutcome::Tokenized(tokenized)) =
-                    tokenize_duplication_file(file, ctx)
+                    tokenize_uncached_file(file, ctx, None)
                 {
                     if !tokenized.file_suppressed {
                         local_totals.files += 1;

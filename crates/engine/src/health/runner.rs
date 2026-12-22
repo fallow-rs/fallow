@@ -138,11 +138,16 @@ fn parse_with_duplication(
     Option<Arc<DuplicationReport>>,
 ) {
     use crate::duplication::{
-        SharedParseDuplicationRequest, SharedParseTokens, find_duplication_sharing_parse_with_delta,
+        SharedParseDuplicationRequest, SharedParseTokens,
+        find_duplication_sharing_parse_with_delta, token_cache_corpus_size,
     };
 
     let config = session.config();
-    let cache_dir = health_token_cache_dir(options.flags, config, session.files().len());
+    let cache_dir = health_token_cache_dir(
+        options.flags,
+        config,
+        token_cache_corpus_size(&config.root, session.files(), &config.duplication),
+    );
     let tokens = match cache_dir {
         Some(_) => SharedParseTokens::new(&config.root, &config.duplication),
         None => SharedParseTokens::new_compact(&config.root, &config.duplication),

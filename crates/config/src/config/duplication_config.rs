@@ -277,10 +277,11 @@ pub struct DuplicationConfig {
     #[serde(default = "default_min_corpus_size_for_shingle_filter")]
     pub min_corpus_size_for_shingle_filter: usize,
 
-    /// Minimum source file count before the persistent duplication token cache
-    /// activates (default: `5000`). Below this threshold, loading and saving
-    /// the cache costs more than re-tokenizing, so the cache stays disabled
-    /// even without `--no-cache`.
+    /// Minimum number of files that duplication analysis reads before the
+    /// persistent duplication token cache activates (default: `5000`). Files
+    /// that `ignore`, `ignoreDefaults` or `tests.ignore` skips do not count.
+    /// Below this threshold, loading and saving the cache costs more than
+    /// re-tokenizing, so the cache stays disabled even without `--no-cache`.
     #[serde(default = "default_min_corpus_size_for_token_cache")]
     pub min_corpus_size_for_token_cache: usize,
 
