@@ -128,12 +128,8 @@ pub fn prepare(
 }
 
 pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitCode {
-    if !matches!(input.output, OutputFormat::Human | OutputFormat::Json) {
-        return crate::error::emit_input_error_with_style(
-            "`fallow mutation` supports only human and json output",
-            input.output,
-            input.json_style,
-        );
+    if let Err(message) = check_output_format(input) {
+        return crate::error::emit_input_error_with_style(message, input.output, input.json_style);
     }
     // Before the run: the extension saves its report, so a destination that
     // does not open must stop the command before that.
@@ -152,7 +148,12 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
     };
     crate::signal::commit_exit_code(response.exit_code);
     let value = response.document;
-    if matches!(input.output, OutputFormat::Human) && value["kind"] == "mutation-plan" {
+    if matches!(input.output, OutputFormat::Sarif) {
+        if let Err(error) = crate::report::sarif_mutation::print_mutation_sarif(value, input.root) {
+            crate::report::sink::discard();
+            return crate::error::emit_programmatic_error(&error, input.output, input.json_style);
+        }
+    } else if matches!(input.output, OutputFormat::Human) && value["kind"] == "mutation-plan" {
         crate::report::sink::outln!(
             "Mutation plan: {} planned, {} pending",
             value["counts"]["planned"],

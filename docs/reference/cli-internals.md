@@ -1265,8 +1265,8 @@ direct `--format` run, with two exceptions:
 that root, not the absolute path of the runner. The order is:
 
 1. `report_target`, then `validate_mutation_target`. A format other than the
-   pr-comment, review, `github-summary`, `github-annotations` and
-   `codeclimate` formats exits 2 before `--from` is read.
+   pr-comment, review, `github-summary`, `github-annotations`, `codeclimate`
+   and `sarif` formats exits 2 before `--from` is read.
 2. The envelope load and the kind detection, then `validate_mutation_kind`.
    A saved `fallow fix` envelope exits 2.
 3. `validate_report_target` and `validate_saved_report_envelope`. An invalid
@@ -1282,8 +1282,15 @@ that root, not the absolute path of the runner. The order is:
    (`diff_filter::filter_findings_from_env`), caps them at
    `MUTATION_MAX_INLINE`, and sets `inline_overflow` in the view. The filter
    runs before the cap, so a survivor outside the diff never takes an inline
-   slot.
+   slot. The SARIF target skips this step.
 6. `print_saved_target` renders the target.
+
+`MutationEvidence::sarif_input` gives each fresh survivor, before the filter
+and the cap. `crates/cli/src/report/sarif_mutation.rs` adds it to the saved
+analysis document as one run, and `fallow mutation --format sarif` prints the
+same run from the JSON report of the run. Both mutation hosts call it, so the
+extension needs no SARIF code. A state without a report gives no run, because
+an empty run closes the alerts of live survivors.
 
 `crates/cli/src/report/mutation_evidence.rs` and the mutation runner use
 `SavedReport` from `fallow_engine::programmatic::mutation_report`.

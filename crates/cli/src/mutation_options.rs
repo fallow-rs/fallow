@@ -781,6 +781,18 @@ pub(super) fn absolute_output_path(path: &Path) -> PathBuf {
     std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
 }
 
+/// Refuses an output format that the command cannot write. Only a run has the
+/// survivors that SARIF reports.
+pub(super) const fn check_output_format(input: &MutationCliInput<'_>) -> Result<(), &'static str> {
+    match input.output {
+        OutputFormat::Sarif if input.args.plan || input.subcommand.is_some() => Err(
+            "`--format sarif` reports the survivors of a `fallow mutation` run; --plan and the subcommands support only human and json output",
+        ),
+        OutputFormat::Human | OutputFormat::Json | OutputFormat::Sarif => Ok(()),
+        _ => Err("`fallow mutation` supports only human, json and sarif output"),
+    }
+}
+
 /// Refuses a run flag together with `--plan`.
 pub(super) fn refuse_run_flags_in_plan(args: &MutationArgs) -> Result<(), ProgrammaticError> {
     let refused = if args.verdicts.is_some() {

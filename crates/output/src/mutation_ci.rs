@@ -13,6 +13,7 @@
 
 use std::fmt::Write as _;
 
+use crate::codeclimate::codeclimate_fingerprint_hash;
 use crate::gate_outcomes::{GateOutcome, GateStatus};
 use crate::markdown_prose::markdown_code_span;
 use crate::mutation::{
@@ -254,6 +255,16 @@ pub fn mutation_decision_row(view: &MutationCiView) -> PrDecisionGate {
         threshold: None,
         scope: decision_scope(view.scope).to_owned(),
     }
+}
+
+/// The rule of a survived mutant finding.
+pub const MUTATION_SURVIVED_RULE: &str = "fallow/mutation-survived";
+
+/// The stable fingerprint of a survived mutant in CodeClimate and SARIF. It
+/// has no line, so an edit above the mutant keeps the alert open.
+#[must_use]
+pub fn mutation_survivor_fingerprint(file: &str, operator: &str, mutant_id: &str) -> String {
+    codeclimate_fingerprint_hash(&[MUTATION_SURVIVED_RULE, file, operator, mutant_id])
 }
 
 /// The plain-text description of a survived mutant, for the finding of the

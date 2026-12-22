@@ -30,7 +30,7 @@ const UNCHANGED_LINE: u32 = 2;
 const ADDED_LINE: u32 = 6;
 
 const SURVIVED_RULE: &str = "fallow/mutation-survived";
-const FORMATS_ONLY: &str = "--mutation-report and --mutation-not-run apply to the pr-comment, review, github-summary, github-annotations and codeclimate formats only";
+const FORMATS_ONLY: &str = "--mutation-report and --mutation-not-run apply to the pr-comment, review, github-summary, github-annotations, codeclimate and sarif formats only";
 const NOT_FOR_FIX: &str =
     "--mutation-report and --mutation-not-run do not apply to a saved fallow fix envelope";
 
@@ -919,25 +919,248 @@ fn codeclimate_appends_the_survivors_for_each_flag() {
 }
 
 #[test]
-fn sarif_and_markdown_refuse_each_flag() {
+fn markdown_refuses_each_flag() {
     let fixture = Fixture::new();
     let report = gate_failing_report(&fixture);
     let report_arg = report.display().to_string();
-    for format in ["sarif", "markdown"] {
-        for flag in [
-            ["--mutation-report", report_arg.as_str()],
-            ["--mutation-not-run", "event-refused"],
-        ] {
-            let output = fixture.report(format, &flag, &[]);
-            assert_eq!(output.status.code(), Some(2), "{format} {flag:?}");
-            assert!(
-                stderr(&output).contains(FORMATS_ONLY),
-                "{format} {flag:?}: {}",
-                stderr(&output)
-            );
-            assert!(output.stdout.is_empty(), "{format} {flag:?}");
-        }
+    for flag in [
+        ["--mutation-report", report_arg.as_str()],
+        ["--mutation-not-run", "event-refused"],
+    ] {
+        let output = fixture.report("markdown", &flag, &[]);
+        assert_eq!(output.status.code(), Some(2), "{flag:?}");
+        assert!(
+            stderr(&output).contains(FORMATS_ONLY),
+            "{flag:?}: {}",
+            stderr(&output)
+        );
+        assert!(output.stdout.is_empty(), "{flag:?}");
     }
+}
+
+/// The SARIF render with `extra`, and its last run.
+fn sarif(fixture: &Fixture, extra: &[&str], env: &[(&str, &Path)]) -> (Value, Value) {
+    let output = fixture.report("sarif", extra, env);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let document: Value = serde_json::from_slice(&output.stdout).expect("SARIF JSON");
+    let runs = document["runs"].as_array().expect("runs");
+    let last = runs.last().expect("a run").clone();
+    (document, last)
+}
+
+fn result_ids(run: &Value) -> Vec<&str> {
+    run["results"]
+        .as_array()
+        .expect("results")
+        .iter()
+        .map(|result| {
+            result["properties"]["mutant_id"]
+                .as_str()
+                .expect("mutant id")
+        })
+        .collect()
+}
+
+/// The PR comment caps the survivors at 20 and drops those outside the diff.
+/// Code scanning closes an alert that the run does not list, so SARIF has
+/// each one.
+#[test]
+fn sarif_adds_a_run_with_every_survivor_without_the_cap_and_the_diff_filter() {
+    let fixture = Fixture::new();
+    let mutants: Vec<Value> = (0..25)
+        .map(|index| {
+            let line = if index < 5 {
+                UNCHANGED_LINE
+            } else {
+                ADDED_LINE
+            };
+            mutant(&format!("aaaa{index:04}"), line, "survived")
+        })
+        .chain([mutant("bbbb0001", ADDED_LINE, "killed")])
+        .collect();
+    let report = fixture.write_report(
+        "many.json",
+        &mutation_report(fixture.root(), &mutants, Some(80.0)),
+    );
+    let diff = fixture.diff();
+    let env = [
+        ("FALLOW_DIFF_FILE", diff.as_path()),
+        ("FALLOW_DIFF_FILTER", Path::new("added")),
+    ];
+    let (plain, _) = sarif(&fixture, &[], &env);
+    let (joined, run) = sarif(
+        &fixture,
+        &["--mutation-report", &report.display().to_string()],
+        &env,
+    );
+
+    let plain_runs = plain["runs"].as_array().expect("runs");
+    let runs = joined["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), plain_runs.len() + 1);
+    assert_eq!(
+        runs[..plain_runs.len()],
+        plain_runs[..],
+        "the analysis runs"
+    );
+
+    let ids = result_ids(&run);
+    assert_eq!(ids.len(), 25, "{ids:?}");
+    assert!(ids.contains(&"aaaa0000"), "a survivor outside the diff");
+    assert_eq!(run["automationDetails"]["id"], "fallow/mutation/");
+    assert_eq!(
+        run["properties"],
+        json!({ "staleFiles": 0, "completion": { "status": "complete", "reasons": [] } })
+    );
+    assert_eq!(run["tool"]["driver"]["rules"][0]["id"], SURVIVED_RULE);
+    let result = &run["results"][0];
+    assert_eq!(result["ruleId"], SURVIVED_RULE);
+    assert_eq!(result["level"], "note");
+    assert_eq!(
+        result["locations"][0]["physicalLocation"],
+        json!({
+            "artifactLocation": { "uri": "src/age.ts" },
+            "region": { "startLine": UNCHANGED_LINE, "startColumn": 14 }
+        })
+    );
+    let prints = &result["partialFingerprints"];
+    assert_eq!(prints["fallowFinding/v1"], "aaaa0000");
+    assert_eq!(
+        prints["tools.fallow.fingerprint/v1"],
+        prints["primaryLocationLineHash/v1"]
+    );
+}
+
+/// Each run of one document needs its own category, or code scanning rejects
+/// the file.
+#[test]
+fn each_run_of_a_combined_sarif_document_has_its_own_category() {
+    let fixture = Fixture::new();
+    let output = run(
+        fixture.root(),
+        &["--quiet", "--format", "json"].map(str::to_owned),
+        &[],
+    );
+    fs::write(&fixture.results, &output.stdout).expect("combined results");
+    let report = gate_failing_report(&fixture);
+    let (document, _) = sarif(
+        &fixture,
+        &["--mutation-report", &report.display().to_string()],
+        &[],
+    );
+    let mut categories: Vec<&str> = document["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .map(|run| run["automationDetails"]["id"].as_str().expect("category"))
+        .collect();
+    categories.sort_unstable();
+    assert_eq!(
+        categories,
+        ["fallow/dead-code/", "fallow/health/", "fallow/mutation/"],
+        "the fixture has no clone group, so it has no duplication run"
+    );
+}
+
+#[test]
+fn sarif_leaves_out_reverted_changes_and_stale_files() {
+    let fixture = Fixture::new();
+    let mut reverted = mutant("cccc0002", ADDED_LINE, "survived");
+    reverted["operator"] = json!("reverted-change");
+    let mut stale = mutant("cccc0003", 1, "survived");
+    stale["file"] = json!("src/unused.ts");
+    let report = mutation_report(
+        fixture.root(),
+        &[mutant("cccc0001", ADDED_LINE, "survived"), reverted, stale],
+        None,
+    );
+    let report = fixture.write_report("stale.json", &report);
+    let args = ["--mutation-report", &report.display().to_string()];
+
+    let (_, fresh) = sarif(&fixture, &args, &[]);
+    assert_eq!(result_ids(&fresh), ["cccc0001", "cccc0003"]);
+    assert_eq!(fresh["properties"]["staleFiles"], 0);
+
+    fs::write(
+        fixture.root().join("src/unused.ts"),
+        format!("// changed\n{UNUSED}"),
+    )
+    .expect("change the file");
+    let (_, run) = sarif(&fixture, &args, &[]);
+    assert_eq!(result_ids(&run), ["cccc0001"]);
+    assert_eq!(run["properties"]["staleFiles"], 1);
+}
+
+/// A comment above the mutant moves its line. The fingerprint must not move,
+/// or code scanning closes the alert and opens a new one.
+#[test]
+fn a_moved_survivor_keeps_its_sarif_fingerprints() {
+    let fixture = Fixture::new();
+    let prints = |line: u32| {
+        let report = mutation_report(
+            fixture.root(),
+            &[mutant("dddd0001", line, "survived")],
+            None,
+        );
+        let report = fixture.write_report("moved.json", &report);
+        let (_, run) = sarif(
+            &fixture,
+            &["--mutation-report", &report.display().to_string()],
+            &[],
+        );
+        let result = &run["results"][0];
+        assert_eq!(
+            result["locations"][0]["physicalLocation"]["region"]["startLine"],
+            line
+        );
+        result["partialFingerprints"].to_string()
+    };
+    let before = prints(UNCHANGED_LINE);
+    assert_eq!(prints(UNCHANGED_LINE), before, "a second render");
+    fs::write(
+        fixture.root().join("src/age.ts"),
+        format!("// a comment\n{AGE_HEAD}"),
+    )
+    .expect("add a comment");
+    assert_eq!(prints(UNCHANGED_LINE + 1), before, "after the edit");
+}
+
+/// An empty run closes the alerts of fixed survivors. Without a readable
+/// report there is no evidence, so there is no run.
+#[test]
+fn sarif_has_an_empty_mutation_run_only_for_a_readable_report() {
+    let fixture = Fixture::new();
+    let (plain, _) = sarif(&fixture, &[], &[]);
+
+    let mut clean = mutation_report(
+        fixture.root(),
+        &[mutant("eeee0001", ADDED_LINE, "killed")],
+        None,
+    );
+    clean["completion"] = json!({ "status": "partial", "reasons": ["time-budget"] });
+    let clean_path = fixture.write_report("clean.json", &clean);
+    let (_, run) = sarif(
+        &fixture,
+        &["--mutation-report", &clean_path.display().to_string()],
+        &[],
+    );
+    assert_eq!(run["automationDetails"]["id"], "fallow/mutation/");
+    assert_eq!(run["results"], json!([]));
+    assert_eq!(run["properties"]["completion"], clean["completion"]);
+
+    clean["mutants"][0]["line"] = json!("six");
+    let unreadable = fixture.write_report("unreadable.json", &clean);
+    let unreadable = unreadable.display().to_string();
+    let output = fixture.report("sarif", &["--mutation-report", &unreadable], &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("warning: FALLOW_MUTATION_REPORT_INVALID: "),
+        "{}",
+        stderr(&output)
+    );
+    let document: Value = serde_json::from_slice(&output.stdout).expect("SARIF JSON");
+    assert_eq!(document, plain);
+    let (not_run, _) = sarif(&fixture, &["--mutation-not-run", "fork-refused"], &[]);
+    assert_eq!(not_run, plain);
 }
 
 #[test]

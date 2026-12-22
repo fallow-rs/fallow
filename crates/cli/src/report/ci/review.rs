@@ -635,7 +635,7 @@ mod tests {
         let findings = vec![
             finding("fallow/unused-file", "minor", "src/a.ts", 1, "aaa"),
             finding(
-                crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
+                fallow_output::MUTATION_SURVIVED_RULE,
                 "minor",
                 "src/age.ts",
                 14,
@@ -689,7 +689,7 @@ mod tests {
         );
 
         let survivor = finding(
-            crate::report::mutation_evidence::MUTATION_SURVIVED_RULE,
+            fallow_output::MUTATION_SURVIVED_RULE,
             "minor",
             "src/a.ts",
             3,

@@ -177,6 +177,7 @@ pub mod mutation_headline;
 mod mutation_plan_runner;
 mod mutation_replay;
 mod mutation_revert;
+mod mutation_sarif;
 mod mutation_skipped;
 mod mutation_tasks;
 mod mutation_test_run;
@@ -559,9 +560,10 @@ pub use mutation_cause::{
 };
 pub use mutation_ci::{
     MUTATION_MESSAGE_MAX_CHARS, MUTATION_NO_COVERAGE_ITEMS, MUTATION_SECTION_MAX_CHARS,
-    MutationCiLocation, MutationCiState, MutationCiView, MutationHeading, MutationNotRunReason,
-    MutationRunNotice, mutation_decision_row, mutation_run_notice, mutation_scope_was_empty,
-    render_mutation_section, survived_description,
+    MUTATION_SURVIVED_RULE, MutationCiLocation, MutationCiState, MutationCiView, MutationHeading,
+    MutationNotRunReason, MutationRunNotice, mutation_decision_row, mutation_run_notice,
+    mutation_scope_was_empty, mutation_survivor_fingerprint, render_mutation_section,
+    survived_description,
 };
 pub use mutation_replay::{
     MutantWitness, MutationNotReplayable, MutationRecordMode, MutationRecordedFunction,
@@ -574,6 +576,7 @@ pub use mutation_revert::{
     MutationRevertSkipOutput, MutationRevertedChange, MutationRevertedChanges,
     REVERTED_CHANGE_OPERATOR, is_reverted_change,
 };
+pub use mutation_sarif::{MutationSarifInput, MutationSarifSurvivor, mutation_sarif_document};
 pub use mutation_skipped::{
     MutationPlanSkipped, MutationSkipReason, MutationSkippedByReason, MutationSkippedLocation,
 };
@@ -627,11 +630,12 @@ pub use root_envelopes::{
 pub use sarif::{
     GHAS_SARIF_FINGERPRINT_KEY, SARIF_CATEGORY_AUDIT_DEAD_CODE, SARIF_CATEGORY_AUDIT_DIFF_RISK,
     SARIF_CATEGORY_AUDIT_DUPLICATION, SARIF_CATEGORY_AUDIT_HEALTH, SARIF_CATEGORY_DEAD_CODE,
-    SARIF_CATEGORY_DUPLICATION, SARIF_CATEGORY_HEALTH, SARIF_FINDING_ID_KEY, SARIF_FINGERPRINT_KEY,
-    SarifDocumentInput, SarifFindingFields, SarifFindingInput, SarifRelatedLocation,
-    SarifResultInput, SarifRuleInput, SarifSourceSnippetCache, append_sarif_findings,
-    build_sarif_document, build_sarif_result, build_sarif_rule, ensure_unique_result_fingerprints,
-    extend_sarif_runs_with_category, sarif_finding_fingerprint,
+    SARIF_CATEGORY_DUPLICATION, SARIF_CATEGORY_HEALTH, SARIF_CATEGORY_MUTATION,
+    SARIF_FINDING_ID_KEY, SARIF_FINGERPRINT_KEY, SarifDocumentInput, SarifFindingFields,
+    SarifFindingInput, SarifRelatedLocation, SarifResultInput, SarifRuleInput,
+    SarifSourceSnippetCache, append_sarif_findings, build_sarif_document, build_sarif_result,
+    build_sarif_rule, ensure_unique_result_fingerprints, extend_sarif_runs_with_category,
+    sarif_finding_fingerprint,
 };
 pub use sarif_document::{SarifDocument, SarifResultSink};
 pub use saved_health::health_report_from_saved_value;

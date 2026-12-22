@@ -90,11 +90,12 @@ build.
   The global `--no-cache` flag also turns off the result cache (see "Result
   cache"). `--resume` continues an interrupted or partial run (see "Outcome
   journal and resume").
-- Only `--format human` and `--format json` are valid. `tasks` also accepts
-  `--format markdown`. `export` writes JSON with both values (see
-  [Export](#export)). The command has no SARIF or LSP surface. `fallow
-  report --mutation-report` renders a saved report into the CI formats,
-  CodeClimate included, next to an analysis result. `report --from` refuses
+- A run accepts `--format human`, `--format json` and `--format sarif` (see
+  [SARIF](#sarif)). `--plan` and the subcommands accept only `human` and
+  `json`. `tasks` also accepts `--format markdown`. `export` writes JSON with
+  both values (see [Export](#export)). The command has no LSP surface.
+  `fallow report --mutation-report` renders a saved report into the CI
+  formats, CodeClimate and SARIF included, next to an analysis result. `report --from` refuses
   a `mutation` report as its primary input. The GitHub Action and the GitLab
   template run the command and render its result (see [CI](#ci)).
 - Each run saves its full JSON report to
@@ -6286,10 +6287,10 @@ The posting steps pass one of two flags to `fallow report --from <results>`:
 
 The two flags conflict. They apply to the `pr-comment-github`,
 `pr-comment-gitlab`, `review-github`, `review-gitlab`, `github-summary`,
-`github-annotations` and `codeclimate` formats. With another format, or with
-a saved `fallow fix` envelope, `report` exits 2. The paths in the report are
-relative to the root of the mutation run, so the `--root` of the `report`
-call must be the same root.
+`github-annotations`, `codeclimate` and `sarif` formats. With another format,
+or with a saved `fallow fix` envelope, `report` exits 2. The paths in the
+report are relative to the root of the mutation run, so the `--root` of the
+`report` call must be the same root.
 
 `report` exits 2 with `FALLOW_MUTATION_REPORT_INVALID` for these input
 errors only:
@@ -6450,6 +6451,54 @@ Changing >= to > in isAdult made no test fail. Mutant 9f3c2a1b.
   annotation budget. The line has no column.
 - `no_coverage` mutants are not findings. They stay in the capped list of the
   section.
+
+### SARIF
+
+Two commands write the survivors as SARIF 2.1.0:
+
+- `fallow mutation --format sarif` runs the tests and writes a document with
+  one run. The exit codes are the same as with `--format json`. The run also
+  saves its JSON report, so `fallow mutation inspect` works after it.
+- `fallow report --from <results> --mutation-report <file> --format sarif`
+  adds the same run after the analysis runs. The analysis runs do not change.
+
+The linked runner and the signed extension give the same document, because
+the CLI renders both from the JSON report.
+
+- The run has the category `fallow/mutation/` (`automationDetails.id`), so
+  its alerts are separate from the analysis alerts.
+- The run has one result for each survivor, without the inline cap and
+  without the diff filter. GitHub code scanning closes each alert that a new
+  run does not list, so a shorter list would close the alerts of live
+  survivors.
+- `reverted-change` mutants are not in the run. A survivor in a file that
+  changed after the mutation run is not in it either. The run property
+  `staleFiles` counts these files.
+- The run property `completion` has the `status` and the `reasons` of the
+  report. A partial run can lack a survivor that an earlier run found, and
+  code scanning then closes its alert. Read `completion` before you upload
+  the document of a partial run.
+- A report without survivors gives a run with `results: []`, which closes the
+  old alerts. A failed run, a report that Fallow cannot read and
+  `--mutation-not-run` give no run, so the old alerts stay open. A
+  `fallow mutation` run that exits 2 writes no SARIF.
+- Each result has the rule `fallow/mutation-survived` and the level `note`.
+  `startColumn` counts UTF-16 code units.
+- The fingerprints `tools.fallow.fingerprint/v1` and
+  `primaryLocationLineHash/v1` are the CodeClimate fingerprint: a hash of the
+  rule, the path, the operator and the mutant id, not of the line.
+  `fallowFinding/v1` is the mutant id.
+- The result properties are `mutant_id`, `operator`, `original`,
+  `replacement` and `covering_tests` (the number of covering tests).
+  `original` and `replacement` are absent when the report has no `change`.
+
+The default scope of a run is the changed code. For the alerts of a default
+branch, use `--all`, because a changed scope closes the alerts of the other
+files:
+
+```bash
+fallow mutation --all --format sarif -o mutation.sarif
+```
 
 `fallow explain fallow/mutation-survived` shows the rule. `fallow schema`
 lists it with the command `mutation`.
@@ -6810,6 +6859,7 @@ Fallow 3.55.0 on 2026-12-09. Each rate has a Wilson 95% interval.
 | Rule `fallow/mutation-survived` | `crates/output/src/explain/mod.rs` (`MUTATION_RULES`) |
 | CI section, decision row and survivor text | `crates/output/src/mutation_ci.rs` |
 | Report reader for `report --mutation-report` | `crates/cli/src/report/mutation_evidence.rs` |
+| SARIF run of the survivors | `crates/output/src/mutation_sarif.rs`, `crates/cli/src/report/sarif_mutation.rs` |
 | Join of the mutation evidence to the render | `crates/cli/src/cli_report.rs` |
 | CI step, status file, render flags and cache digest | `ci/scripts/mutation_common.sh` |
 | GitHub Action change scope | `action/scripts/scope.sh` |

@@ -62,6 +62,50 @@ fn skipped_section(cli: &Path, root: &Path) -> String {
     output.stdout[start..].to_owned()
 }
 
+/// The SARIF of a real run. The project has a `node:test` suite that kills
+/// the mutant of `add` and not the mutant of `scale`.
+fn run_sarif(cli: &Path, root: &Path) -> Value {
+    let mut command = Command::new(cli);
+    scrub_analysis_env(&mut command);
+    command.arg("mutation").arg("--root").arg(root).args([
+        "--all",
+        "--operators",
+        OPERATOR,
+        "--no-cache",
+        "--allow-dirty",
+        "--format",
+        "sarif",
+        "--quiet",
+    ]);
+    let output = execute_command(command);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    parse_json(&output)
+}
+
+fn node_test_project() -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    for (path, text) in [
+        (
+            "package.json",
+            r#"{"name":"p","type":"module","main":"src/math.ts","scripts":{"test":"node --test"}}"#,
+        ),
+        (
+            "src/math.ts",
+            "export const add = (a: number, b: number) => a + b;\nexport const scale = (a: number) => a * 2;\n",
+        ),
+        (
+            "test/math.test.ts",
+            "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { add, scale } from \"../src/math.ts\";\n\ntest(\"add\", () => {\n  assert.equal(add(1, 2), 3);\n  assert.equal(scale(0), 0);\n});\n",
+        ),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    project
+}
+
 fn install_binary(source: &Path, destination: &Path) {
     fs::copy(source, destination)
         .unwrap_or_else(|error| panic!("copy {}: {error}", source.display()));
@@ -169,4 +213,16 @@ fn signed_mutation_extension_matches_builtin_plan() {
     );
     assert!(section.contains("src/equivalent.ts:1:38"), "{section}");
     assert_eq!(skipped_section(&host, project.path()), section);
+
+    let project = node_test_project();
+    let expected = run_sarif(&builtin, project.path());
+    let results = expected["runs"][0]["results"].as_array().unwrap();
+    assert!(!results.is_empty(), "{expected}");
+    assert!(
+        results
+            .iter()
+            .all(|result| result["locations"][0]["physicalLocation"]["region"]["startLine"] == 2),
+        "{expected}"
+    );
+    assert_eq!(run_sarif(&host, project.path()), expected);
 }
