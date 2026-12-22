@@ -16,6 +16,9 @@ const REFUSAL = unitRefusal(process.versions.node, [], "");
 const EXIT_BOUND_MS = 5000;
 // The cold runs that a file can need before its mode check on a slow host.
 const MAX_WARM_RUNS = 25;
+// On a loaded host, a dry run can be too slow for a unit, or a mode check can
+// pass its time limit. The file then stays cold until the next dry run.
+const MAX_DRY_RUNS = 3;
 
 const testFile = (body, imports = "") =>
   [
@@ -117,10 +120,13 @@ const startRunner = async (project, setEnv = {}) => {
     options: { env: { FALLOW_TEST_LOG: project.log } },
   });
   assert.equal(ready.type, "ready", JSON.stringify(ready));
-  const dryRun = await request({ type: "dry_run" });
-  assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
-  assert.deepEqual(dryRun.unhandled_errors, []);
-  project.takeLog();
+  const dryRun = async () => {
+    const result = await request({ type: "dry_run" });
+    assert.equal(result.type, "dry_run_result", JSON.stringify(result));
+    assert.deepEqual(result.unhandled_errors, []);
+    project.takeLog();
+  };
+  await dryRun();
   const run = async (mutantId, testIds, fields = {}) => {
     const result = await request({
       type: "run",
@@ -136,9 +142,10 @@ const startRunner = async (project, setEnv = {}) => {
   };
   /** Runs with no mutant until the test files share a process, so each one can join a unit. */
   const warm = async (testIds) => {
-    for (let count = 0; count < MAX_WARM_RUNS; count += 1) {
+    for (let count = 1; count <= MAX_DRY_RUNS * MAX_WARM_RUNS; count += 1) {
       const { processes } = await run(null, testIds);
       if (processes.length === 1 && processes[0].length === testIds.length) return;
+      if (count % MAX_WARM_RUNS === 0) await dryRun();
     }
     assert.fail("the files never shared a process");
   };
