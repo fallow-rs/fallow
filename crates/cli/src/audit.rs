@@ -880,12 +880,17 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
         (BaselineKind::Duplication, opts.duplication_baseline),
     ] {
         let Some(path) = path else { continue };
+        let shown = fallow_output::display_path(path);
         let content =
             fallow_engine::saved_file::read_saved_file(opts.root, path).map_err(|error| {
                 emit_input_error(&format!("failed to read baseline: {error}"), opts.output)
             })?;
-        let file =
-            BaselineFile::parse(&content).map_err(|error| emit_input_error(&error, opts.output))?;
+        let file = BaselineFile::parse(&content).map_err(|error| {
+            emit_input_error(
+                &format!("failed to parse baseline {shown}: {error}"),
+                opts.output,
+            )
+        })?;
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
             BaselineKind::Health => file.health.is_some(),
@@ -893,7 +898,10 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
         };
         if !present {
             return Err(emit_input_error(
-                &format!("no {} section in the baseline", kind.as_str()),
+                &format!(
+                    "failed to parse baseline {shown}: no {} section in the baseline",
+                    kind.as_str()
+                ),
                 opts.output,
             ));
         }

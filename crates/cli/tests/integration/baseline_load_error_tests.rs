@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::common::{parse_json, run_fallow_in_root};
+use crate::common::{parse_json, run_fallow_in_root, run_fallow_raw_in_dir_with_env};
 use tempfile::TempDir;
 
 const BASELINE: &str = "saved-baseline.json";
@@ -74,4 +74,121 @@ fn a_baseline_without_the_section_of_the_command_names_the_file() {
             "{command}: {message}"
         );
     }
+}
+
+/// `FALLOW_CI_BASELINE` parses the baseline once for the bare run. Its parse
+/// and missing-section errors must name the file.
+#[test]
+fn a_ci_baseline_error_names_the_file() {
+    let (project, baseline) = project();
+    let root = project.path();
+    let env = [
+        ("FALLOW_CI_FINDINGS", "true"),
+        ("FALLOW_CI_BASELINE", baseline.as_str()),
+    ];
+
+    std::fs::write(&baseline, "{").expect("malformed baseline");
+    let malformed = run_fallow_raw_in_dir_with_env(root, &["--format", "json", "--quiet"], &env);
+    assert_eq!(malformed.code, 2, "{}", malformed.stderr);
+    let malformed_msg = parse_json(&malformed)["message"]
+        .as_str()
+        .expect("error message")
+        .replace('\\', "/");
+    assert!(
+        malformed_msg.contains(&format!("/{BASELINE}: the baseline is not valid JSON")),
+        "{malformed_msg}"
+    );
+
+    std::fs::remove_file(&baseline).expect("clear malformed baseline");
+    let saved = run_fallow_in_root("health", root, &["--save-baseline", &baseline, "--quiet"]);
+    assert!(saved.code <= 1, "{}", saved.stderr);
+    let missing = run_fallow_raw_in_dir_with_env(
+        root,
+        &["--skip-analyses", "health", "--format", "json", "--quiet"],
+        &env,
+    );
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+    let missing_msg = parse_json(&missing)["message"]
+        .as_str()
+        .expect("error message")
+        .replace('\\', "/");
+    assert!(
+        missing_msg.contains(&format!(
+            "/{BASELINE} has no section for the selected analyses"
+        )),
+        "{missing_msg}"
+    );
+}
+
+/// An empty diff skips the analysis passes in `fallow audit`. Its upfront
+/// baseline validation must still name the file on parse and missing-section
+/// errors.
+#[test]
+fn an_empty_diff_audit_baseline_error_names_the_file() {
+    let (project, baseline) = project();
+    let root = project.path();
+    std::fs::write(root.join(".gitignore"), format!("{BASELINE}\n")).expect("gitignore");
+    let git = |args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q"]);
+    git(&["add", ".gitignore", "package.json", "index.ts"]);
+    git(&["commit", "-q", "-m", "init", "--no-gpg-sign"]);
+
+    let run = |path: &str| {
+        run_fallow_in_root(
+            "audit",
+            root,
+            &[
+                "--changed-since",
+                "HEAD",
+                "--health-baseline",
+                path,
+                "--format",
+                "json",
+                "--quiet",
+                "--no-cache",
+            ],
+        )
+    };
+
+    std::fs::write(&baseline, "{").expect("malformed baseline");
+    let malformed = run(&baseline);
+    assert_eq!(malformed.code, 2, "{}", malformed.stderr);
+    let malformed_msg = parse_json(&malformed)["message"]
+        .as_str()
+        .expect("error message")
+        .replace('\\', "/");
+    assert!(
+        malformed_msg.starts_with("failed to parse baseline ")
+            && malformed_msg.contains(&format!("/{BASELINE}: the baseline is not valid JSON")),
+        "{malformed_msg}"
+    );
+
+    std::fs::remove_file(&baseline).expect("clear malformed baseline");
+    let saved = run_fallow_in_root(
+        "dead-code",
+        root,
+        &["--save-baseline", &baseline, "--quiet"],
+    );
+    assert!(saved.code <= 1, "{}", saved.stderr);
+    let missing = run(&baseline);
+    assert_eq!(missing.code, 2, "{}", missing.stderr);
+    let missing_msg = parse_json(&missing)["message"]
+        .as_str()
+        .expect("error message")
+        .replace('\\', "/");
+    assert!(
+        missing_msg.contains(&format!("/{BASELINE}: no health section in the baseline")),
+        "{missing_msg}"
+    );
 }
