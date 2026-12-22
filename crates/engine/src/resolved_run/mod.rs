@@ -10,6 +10,7 @@ mod adjustments;
 mod audit_base;
 mod env_policy;
 mod notices;
+mod option_values;
 #[cfg(any(test, feature = "testing"))]
 pub mod parity;
 mod pick;
@@ -22,6 +23,7 @@ mod view;
 
 pub use adjustments::{SessionAdjustments, SessionAdjustmentsFlags};
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
+pub use option_values::{validate_max_crap, validate_tolerance};
 pub(crate) use resolve::resolve_policy_run;
 pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,

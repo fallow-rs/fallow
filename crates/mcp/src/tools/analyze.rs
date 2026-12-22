@@ -79,6 +79,8 @@ pub(super) fn dead_code_options_from_params(
             .map_err(super::validation_error_body)?;
     params.findings.apply(&mut gates);
     gates.baselines.dead_code = super::api_runtime::non_empty_path(params.baseline.as_deref());
+    fallow_engine::resolved_run::validate_tolerance(params.tolerance.as_deref())
+        .map_err(super::validation_error_body)?;
     gates
         .regression(
             params.fail_on_regression.unwrap_or(false),

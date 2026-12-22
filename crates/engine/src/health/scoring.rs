@@ -1,5 +1,7 @@
 #[path = "scoring_changed.rs"]
 mod changed;
+#[path = "scoring_coverage_error.rs"]
+mod coverage_error;
 #[path = "scoring_crap_estimated.rs"]
 mod crap_estimated;
 #[path = "scoring_unused.rs"]
@@ -1611,12 +1613,8 @@ pub(super) fn load_istanbul_coverage_for_sources(
     let resolved = resolve_relative_to_root(path, project_root);
     let (raw, coverage_root, format) = match read_coverage_input(&resolved, project_root)? {
         CoverageInput::Istanbul { file_path, json } => {
-            let raw = parse_coverage_map_tolerantly(&json).map_err(|e| {
-                format!(
-                    "failed to parse coverage data from {}: {e}",
-                    file_path.display()
-                )
-            })?;
+            let raw = parse_coverage_map_tolerantly(&json)
+                .map_err(|e| coverage_error::parse_error(&file_path, project_root, &e))?;
             (
                 raw,
                 coverage_root,
@@ -1740,18 +1738,20 @@ fn read_discovered_source(
 /// the strict one has already failed.
 fn parse_coverage_map_tolerantly(
     json: &str,
-) -> Result<std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>, String> {
+) -> Result<std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>, serde_json::Error>
+{
     match oxc_coverage_types::parse_coverage_map(json) {
         Ok(raw) => Ok(raw),
         Err(strict_error) => {
-            let mut value: serde_json::Value =
-                serde_json::from_str(json).map_err(|_| strict_error.to_string())?;
+            let Ok(mut value) = serde_json::from_str::<serde_json::Value>(json) else {
+                return Err(strict_error);
+            };
             let positions = clamp_negative_positions(&mut value);
             let counts = clamp_negative_counts(&mut value);
             if !positions && !counts {
-                return Err(strict_error.to_string());
+                return Err(strict_error);
             }
-            serde_json::from_value(value).map_err(|_| strict_error.to_string())
+            serde_json::from_value(value).map_err(|_| strict_error)
         }
     }
 }

@@ -329,6 +329,37 @@ async fn clean_buffer_gets_the_finding_with_its_version() {
     assert_eq!(server.lib_publishes(), vec![(Some(1), vec![FINDING_LINE])]);
 }
 
+/// A client without watched files reports the deleted file only through the
+/// close of its document.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_close_of_a_deleted_file_clears_its_diagnostics() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    assert!(server.full_run().await);
+    std::fs::remove_file(&server.lib).unwrap();
+    server.close(&uri).await;
+    assert!(server.full_run().await);
+    assert_eq!(
+        server.lib_publishes(),
+        vec![(Some(1), vec![FINDING_LINE]), (None, vec![])]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_close_of_a_file_on_disk_starts_no_run() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    assert!(server.full_run().await);
+    let epoch = server.backend().analysis_epoch.load(Ordering::SeqCst);
+    server.close(&uri).await;
+    assert_eq!(
+        server.backend().analysis_epoch.load(Ordering::SeqCst),
+        epoch
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn buffer_edited_during_the_run_gets_no_publish() {
     let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;

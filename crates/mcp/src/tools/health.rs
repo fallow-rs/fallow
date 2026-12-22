@@ -160,7 +160,7 @@ pub(super) fn health_options_from_params(
         },
         max_cyclomatic: params.max_cyclomatic,
         max_cognitive: params.max_cognitive,
-        max_crap: params.max_crap,
+        max_crap: super::max_crap_from_param(params.max_crap)?,
         max_file_lines: params.max_file_lines,
         top: params.top,
         sort: complexity_sort_from_param(params.sort.as_deref())?,

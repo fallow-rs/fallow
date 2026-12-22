@@ -17,6 +17,11 @@ workspace = true
 crate-type = ["cdylib"]
 doctest = false
 
+[features]
+# Keep the deliberate panic of `FALLOW_NAPI_TEST_PANIC` in a build without
+# debug assertions.
+test-hooks = []
+
 [dependencies]
 fallow-output = { workspace = true }
 fallow-config = { workspace = true }

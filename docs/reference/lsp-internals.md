@@ -345,6 +345,10 @@ content:
 - a file that was never open is not stale. Its diagnostics describe the file
   on disk, for example a `package.json` with an unlisted dependency.
 
+`didClose` starts a run when the server holds diagnostics for the file and the
+file is gone from the disk. A client without watched files reports the
+deletion in no other way.
+
 A stale document gets no publish and keeps its last cache entry. A publish
 for an open document carries the version of the buffer at publish time. The
 withdrawal of every finding under `requireConfigFile` does not depend on the

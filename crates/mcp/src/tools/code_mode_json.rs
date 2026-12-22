@@ -1,22 +1,37 @@
-use rquickjs::{Ctx, Error as JsError, Exception, Function, Object, Value};
+//! The JSON boundary of a snippet: the result that it returns, the parameters
+//! of its host calls, and the text of the errors that it throws.
 
-const MAX_PARAM_INSPECT_DEPTH: usize = 64;
+use rquickjs::{Ctx, Error as JsError, Exception, FromJs, Function, IntoJs, Object, Value};
 
-/// Single-pass `JSON.stringify` wrapper captured before user code runs so
-/// snippets cannot override intrinsics (`JSON.stringify`, `Number.isFinite`,
-/// `Function.prototype.call`, `Symbol.hasInstance`), boxed `Number` wrappers
-/// are coerced once via `ToNumber`, and property getters are evaluated at most
-/// once.
-const RESULT_STRINGIFIER_JS: &str = r#"
-(() => {
+/// Most values that the parameters of one host call can hold. An object that
+/// repeats its children (`{ a: q, b: q }` at each level) has exponentially
+/// many values, so the read stops at this count.
+const MAX_PARAM_VALUES: u32 = 100_000;
+
+/// How many thrown values the error text follows when the getters of a thrown
+/// value throw again.
+const MAX_THROWN_READS: usize = 4;
+
+/// The functions of the boundary. The script runs before user code and keeps
+/// each intrinsic that it needs, so a snippet cannot override
+/// `JSON.stringify`, `Number.isFinite`, `Function.prototype.call` or
+/// `Symbol.hasInstance`.
+///
+/// One `JSON.stringify` pass serializes and checks a value. It reads each
+/// getter one time, and it coerces a boxed `Number` one time with `ToNumber`.
+const BOUNDARY_JS: &str = r#"
+(maxParamValues) => {
     const apply = Reflect.apply;
     const stringify = JSON.stringify;
+    const isArray = Array.isArray;
     const isFiniteNumber = Number.isFinite;
     const numberValueOf = Number.prototype.valueOf;
+    const slice = String.prototype.slice;
     const toNumber = Number;
     const promiseThen = Promise.prototype.then;
     const ErrorCtor = Error;
     const RangeErrorCtor = RangeError;
+    const TypeErrorCtor = TypeError;
     const noop = () => {};
     const asyncError = "async Code Mode snippets are not supported; use synchronous fallow host calls";
     const isGenuinePromise = (val) => {
@@ -38,124 +53,230 @@ const RESULT_STRINGIFIER_JS: &str = r#"
             return false;
         }
     };
-    return (value) => {
-        if (isGenuinePromise(value)) {
-            throw new ErrorCtor(asyncError);
+    // `frame` is the entry of `holder`, linked to the entries above it. The
+    // entry of the root value has no parent.
+    const pathOf = (frame, holder, key) => {
+        let path = "";
+        while (frame !== null) {
+            path = (isArray(holder) ? `[${key}]` : `.${key}`) + path;
+            ({ parent: frame, holder, key } = frame);
         }
+        return path[0] === "." ? apply(slice, path, [1]) : path;
+    };
+    const serialize = (value, place, maxValues, visit) => {
+        let count = 0;
+        let frame = null;
         return stringify(value, function (key, val) {
-            if (this === value && key === "then" && typeof val === "function") {
-                throw new ErrorCtor(asyncError);
+            count += 1;
+            if (count > maxValues) {
+                throw new RangeErrorCtor(`${place} must not hold more than ${maxValues} values`);
             }
-            if (typeof val === "number") {
-                if (!isFiniteNumber(val)) {
-                    throw new RangeErrorCtor(`non-finite number \`${val}\` is not allowed in code mode result`);
-                }
-                return val;
+            visit(this, key, val);
+            while (frame !== null && frame.value !== this) {
+                frame = frame.parent;
             }
-            if (val !== null && typeof val === "object" && isBoxedNumber(val)) {
-                const primitive = toNumber(val);
-                if (!isFiniteNumber(primitive)) {
-                    throw new RangeErrorCtor(`non-finite number \`${primitive}\` is not allowed in code mode result`);
-                }
-                return primitive;
+            const plain =
+                val !== null && typeof val === "object" && isBoxedNumber(val) ? toNumber(val) : val;
+            if (typeof plain === "number" && !isFiniteNumber(plain)) {
+                const path = pathOf(frame, this, key);
+                const at = path === "" ? "" : ` at \`${path}\``;
+                throw new RangeErrorCtor(`non-finite number \`${plain}\`${at} is not allowed in ${place}`);
             }
-            return val;
+            if (plain !== null && typeof plain === "object") {
+                frame = { parent: frame, holder: this, key, value: plain };
+            }
+            return plain;
         });
     };
-})()
+    let readingParams = false;
+    const readParams = (value) => {
+        if (readingParams) {
+            throw new ErrorCtor(
+                "a host call cannot run while fallow reads the parameters of another host call; " +
+                    "make the inner call first and pass its result"
+            );
+        }
+        if (value === undefined || value === null) {
+            return "{}";
+        }
+        readingParams = true;
+        try {
+            const json = serialize(value, "fallow host call parameters", maxParamValues, noop);
+            if (json === undefined) {
+                throw new TypeErrorCtor("fallow host call parameters must be JSON values");
+            }
+            return json;
+        } finally {
+            readingParams = false;
+        }
+    };
+    return {
+        execute: (makeUser) => {
+            const user = makeUser();
+            if (typeof user !== "function") {
+                throw new ErrorCtor("code must evaluate to a function or function body");
+            }
+            const value = user({ fallow: globalThis.fallow, root: globalThis.root });
+            if (isGenuinePromise(value)) {
+                throw new ErrorCtor(asyncError);
+            }
+            return serialize(value, "code mode result", Infinity, (holder, key, val) => {
+                if (holder === value && key === "then" && typeof val === "function") {
+                    throw new ErrorCtor(asyncError);
+                }
+            });
+        },
+        run: (native) => (tool, params) => native(tool, readParams(params)),
+        alias: (native) => (params) => native(readParams(params)),
+        all: (native) => (requests) =>
+            native(isArray(requests) ? readParams(requests) : undefined),
+    };
+}
 "#;
 
-pub(super) fn eval_and_stringify_result(ctx: &Ctx<'_>, source: &str) -> rquickjs::Result<String> {
-    let stringify: Function<'_> = ctx.eval(RESULT_STRINGIFIER_JS)?;
-    let value: Value<'_> = ctx.eval(source)?;
-    let serialized: Value<'_> = stringify.call((value,))?;
-    if serialized.is_undefined() {
-        return Err(JsError::new_from_js_message(
-            "undefined",
-            "json",
-            "value is not JSON",
-        ));
+/// The boundary functions of one engine context.
+pub(super) struct Boundary<'js>(Object<'js>);
+
+impl<'js> Boundary<'js> {
+    pub(super) fn new(ctx: &Ctx<'js>) -> rquickjs::Result<Self> {
+        let create: Function<'js> = ctx.eval(BOUNDARY_JS)?;
+        create.call((MAX_PARAM_VALUES,)).map(Self)
     }
-    serialized
-        .into_string()
-        .ok_or_else(|| JsError::new_from_js_message("value", "json", "value is not JSON"))
-        .and_then(|value| value.to_string())
+
+    /// `fallow.run` over `native`, which takes the tool name and the
+    /// parameters as JSON text.
+    pub(super) fn run(&self, native: impl IntoJs<'js>) -> rquickjs::Result<Function<'js>> {
+        self.wrap("run", native)
+    }
+
+    /// One alias such as `fallow.analyze` over `native`, which takes the
+    /// parameters as JSON text.
+    pub(super) fn alias(&self, native: impl IntoJs<'js>) -> rquickjs::Result<Function<'js>> {
+        self.wrap("alias", native)
+    }
+
+    /// `fallow.all` over `native`, which takes the requests as JSON text, or
+    /// `undefined` when the argument is not an array.
+    pub(super) fn all(&self, native: impl IntoJs<'js>) -> rquickjs::Result<Function<'js>> {
+        self.wrap("all", native)
+    }
+
+    fn wrap(&self, kind: &str, native: impl IntoJs<'js>) -> rquickjs::Result<Function<'js>> {
+        self.0.get::<_, Function<'js>>(kind)?.call((native,))
+    }
+
+    /// Run the snippet `code` and give its result as JSON text.
+    pub(super) fn execute(&self, ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<String> {
+        let snippet = compile_snippet(ctx, code)?;
+        self.0
+            .get::<_, Function<'js>>("execute")?
+            .call::<_, Option<String>>((snippet,))?
+            .ok_or_else(|| JsError::new_from_js_message("undefined", "json", "value is not JSON"))
+    }
 }
 
-pub(super) fn stringify_params<'js>(
-    ctx: &Ctx<'js>,
-    params: Value<'js>,
-) -> rquickjs::Result<String> {
-    if params.is_undefined() || params.is_null() {
-        return Ok("{}".to_string());
+/// Compile `code` to a function that gives the user function.
+///
+/// The snippet is a function expression or a function body. A body can start
+/// with the same tokens as an expression, so the expression form is only a
+/// first attempt. The compile runs no user code, so a snippet runs one time.
+fn compile_snippet<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Function<'js>> {
+    let code = code.trim();
+    if ["(", "function", "async "]
+        .iter()
+        .any(|start| code.starts_with(start))
+    {
+        let expression = code.trim_end_matches(|c: char| c == ';' || c.is_whitespace());
+        match ctx.eval(format!("(() => ({expression}\n))")) {
+            Ok(snippet) => return Ok(snippet),
+            Err(_) => drop(ctx.catch()),
+        }
     }
-    if let Err(err) = reject_non_finite_js_numbers(&params, &mut Vec::new(), &mut Vec::new()) {
-        return Err(Exception::throw_message(ctx, &err));
-    }
-    stringify_json(ctx, params)
+    ctx.eval(format!("(() => (({{ fallow, root }}) => {{\n{code}\n}}))"))
 }
 
-pub(super) fn stringify_json<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<String> {
+/// Parse the JSON text of a snippet result.
+///
+/// The response holds the result one level deep, so the parse includes that
+/// level: a client with the same nesting limit can then read the response.
+pub(super) fn parse_result(json: &str) -> Result<serde_json::Value, String> {
+    let nested = format!("[{}]", replace_lone_surrogates(json.to_owned()));
+    serde_json::from_str::<[serde_json::Value; 1]>(&nested)
+        .map(|[value]| value)
+        .map_err(|err| {
+            format!(
+                "the code mode result cannot be read as JSON ({err}); return a smaller \
+                 projection that is not nested as deep"
+            )
+        })
+}
+
+/// Replace each `\uXXXX` escape of a lone surrogate with `\ufffd`.
+///
+/// A JS string can hold half of a surrogate pair, for example after `slice`
+/// inside an emoji. `JSON.stringify` writes such a half as an escape, which
+/// is not valid Unicode, so `serde_json` refuses the full text. The engine
+/// writes a complete pair as the character, never as two escapes.
+pub(super) fn replace_lone_surrogates(mut json: String) -> String {
+    let mut from = 0;
+    while let Some(offset) = json[from..].find('\\') {
+        let start = from + offset;
+        let escape = json.as_bytes().get(start + 1..start + 6);
+        let is_surrogate = escape.is_some_and(|escape| {
+            escape[0] == b'u'
+                && escape[1].eq_ignore_ascii_case(&b'd')
+                && matches!(escape[2], b'8' | b'9' | b'a'..=b'f' | b'A'..=b'F')
+        });
+        if is_surrogate {
+            json.replace_range(start..start + 6, "\\ufffd");
+            from = start + 6;
+        } else {
+            from = start + 2;
+        }
+    }
+    json
+}
+
+/// The text of the error that the engine raised for `err`.
+///
+/// A thrown value can have getters, and a read of one can throw too. The text
+/// is then the text of that second error, so a getter that never ends gives
+/// the `interrupted` error of the deadline.
+pub(super) fn js_error_message(ctx: &Ctx<'_>, err: &JsError) -> String {
+    if err.is_exception() {
+        for _ in 0..MAX_THROWN_READS {
+            match thrown_text(ctx, ctx.catch()) {
+                Ok(Some(text)) => return text,
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+    }
+    err.to_string()
+}
+
+/// The message of a thrown `Error`, or another thrown value as JSON text.
+fn thrown_text<'js>(ctx: &Ctx<'js>, thrown: Value<'js>) -> rquickjs::Result<Option<String>> {
+    if let Ok(exception) = Exception::from_js(ctx, thrown.clone()) {
+        let message: Value<'js> = exception.get("message")?;
+        if message.is_string()
+            && let Some(json) = json_text(ctx, message)?
+        {
+            return Ok(serde_json::from_str(&json).ok());
+        }
+    }
+    json_text(ctx, thrown)
+}
+
+fn json_text<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Option<String>> {
     ctx.json_stringify(value)?
-        .ok_or_else(|| JsError::new_from_js_message("undefined", "json", "value is not JSON"))
-        .and_then(|value| value.to_string())
+        .map(|json| json.to_string().map(replace_lone_surrogates))
+        .transpose()
 }
 
-/// Reject non-finite JS numbers (`NaN`, `Infinity`, `-Infinity`) before
-/// `JSON.stringify` silently coerces them to `null`.
-pub(super) fn reject_non_finite_js_numbers<'js>(
-    value: &Value<'js>,
-    path: &mut Vec<String>,
-    seen: &mut Vec<Object<'js>>,
-) -> Result<(), String> {
-    if path.len() >= MAX_PARAM_INSPECT_DEPTH {
-        return Ok(());
-    }
-    if let Some(number) = value.as_float() {
-        if !number.is_finite() {
-            let location = if path.is_empty() {
-                "params".to_owned()
-            } else {
-                path.join(".")
-            };
-            return Err(format!(
-                "non-finite number `{number}` at `{location}` is not allowed"
-            ));
-        }
-        return Ok(());
-    }
-    if let Some(array) = value.as_array() {
-        let obj = array.as_object().clone();
-        if seen.iter().any(|prev| prev == &obj) {
-            return Ok(());
-        }
-        seen.push(obj);
-        for (index, item) in array.iter::<Value<'js>>().enumerate() {
-            let Ok(item) = item else { continue };
-            path.push(format!("[{index}]"));
-            let res = reject_non_finite_js_numbers(&item, path, seen);
-            path.pop();
-            res?;
-        }
-        seen.pop();
-        return Ok(());
-    }
-    if let Some(obj) = value.as_object() {
-        if seen.iter().any(|prev| prev == obj) {
-            return Ok(());
-        }
-        seen.push(obj.clone());
-        for entry in obj.props::<String, Value<'js>>() {
-            let Ok((key, item)) = entry else { continue };
-            path.push(key);
-            let res = reject_non_finite_js_numbers(&item, path, seen);
-            path.pop();
-            res?;
-        }
-        seen.pop();
-    }
-    Ok(())
-}
+#[cfg(test)]
+#[path = "code_mode_snippet_tests.rs"]
+mod snippet_tests;
 
 #[cfg(test)]
 mod tests {

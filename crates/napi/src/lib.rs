@@ -565,9 +565,10 @@ impl ToApiOptions for DuplicationOptions {
             min_lines: value.min_lines.map(|n| n as usize),
             min_occurrences: match value.min_occurrences {
                 Some(n) if n < 2 => {
-                    return Err(napi::Error::from_reason(format!(
-                        "min_occurrences must be at least 2 (got {n})"
-                    )));
+                    return Err(napi::Error::new(
+                        Status::InvalidArg,
+                        format!("minOccurrences must be at least 2 (got {n})"),
+                    ));
                 }
                 Some(n) => Some(n as usize),
                 None => None,
@@ -728,7 +729,7 @@ impl ToApiOptions for ComplexityOptions {
                 .max_cognitive
                 .map(|n| narrow_to_u16("maxCognitive", n))
                 .transpose()?,
-            max_crap: value.max_crap,
+            max_crap: analysis_input::max_crap(value.max_crap)?,
             max_file_lines: value.max_file_lines,
             top: value.top.map(|n| n as usize),
             sort: parse_complexity_sort(value.sort)?,
@@ -820,6 +821,7 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
         };
 
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(any(test, debug_assertions, feature = "test-hooks"))]
             assert!(
                 std::env::var_os("FALLOW_NAPI_TEST_PANIC").is_none(),
                 "FALLOW_NAPI_TEST_PANIC set: deliberate test panic"
@@ -993,7 +995,7 @@ impl AuditInput {
             gate_test_files: self.gate_test_files,
             css: self.css,
             css_deep: self.css_deep,
-            max_crap: self.max_crap,
+            max_crap: analysis_input::max_crap(self.max_crap)?,
             coverage: self.coverage,
             coverage_root: self.coverage_root,
             ..Default::default()
@@ -1180,6 +1182,7 @@ fn dead_code_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTas
     gates.baselines.dead_code = input.baseline;
     input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
+    analysis_input::check_tolerance(input.tolerance.as_deref())?;
     options
         .analysis
         .gates
@@ -1223,7 +1226,7 @@ fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> 
     options.analysis.gates = gates;
     let options = api::HealthReportOptions {
         complexity: options,
-        min_score: input.min_score,
+        min_score: analysis_input::min_score(input.min_score)?,
         min_severity: input.min_severity,
         churn_file: input.churn_file,
         trend_from: input.trend_from,
@@ -1526,7 +1529,71 @@ mod tests {
             ..DuplicationOptions::default()
         }));
 
-        assert_eq!(reason, "min_occurrences must be at least 2 (got 1)");
+        assert_eq!(reason, "minOccurrences must be at least 2 (got 1)");
+    }
+
+    /// The status and the message of the error that `run` gives for `options`.
+    fn refusal(
+        run: fn(Value, EnvSnapshot) -> napi::Result<ProgrammaticTask>,
+        options: Value,
+    ) -> (Status, String) {
+        match run(options, EnvSnapshot::none()) {
+            Ok(_) => panic!("option validation should fail"),
+            Err(error) => (error.status, error.reason),
+        }
+    }
+
+    #[test]
+    fn a_number_that_cannot_work_is_an_invalid_argument_with_its_option_name() {
+        type Run = fn(Value, EnvSnapshot) -> napi::Result<ProgrammaticTask>;
+        let audit: Run = |options, env| {
+            decode::<AuditInput>(options)?
+                .options(env)
+                .map(|_| ProgrammaticTask::new(|| Ok(Value::Null)))
+        };
+        let cases: [(Run, Value, &str); 5] = [
+            (
+                health_task,
+                serde_json::json!({ "minScore": 101 }),
+                "minScore",
+            ),
+            (
+                health_task,
+                serde_json::json!({ "minScore": -1 }),
+                "minScore",
+            ),
+            (health_task, serde_json::json!({ "maxCrap": -1 }), "maxCrap"),
+            (audit, serde_json::json!({ "maxCrap": -1 }), "maxCrap"),
+            (
+                duplication_task,
+                serde_json::json!({ "minOccurrences": 1 }),
+                "minOccurrences",
+            ),
+        ];
+        for (run, options, name) in cases {
+            let (status, reason) = refusal(run, options);
+            assert_eq!(status, Status::InvalidArg, "{reason}");
+            assert!(reason.contains(name), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_tolerance_is_checked_without_the_regression_gate() {
+        for tolerance in ["zz-bogus", "-1", "NaN%"] {
+            let (status, reason) = refusal(
+                dead_code_task,
+                serde_json::json!({ "tolerance": tolerance }),
+            );
+            assert_eq!(status, Status::InvalidArg, "{reason}");
+            assert!(reason.contains("tolerance"), "{reason}");
+        }
+        assert!(
+            dead_code_task(
+                serde_json::json!({ "tolerance": "2%" }),
+                EnvSnapshot::none()
+            )
+            .is_ok()
+        );
     }
 
     #[test]

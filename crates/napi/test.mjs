@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -224,6 +225,15 @@ function makeAdversarialFixture() {
   return root;
 }
 
+/** Whether the addon has the deliberate panic. A release build leaves it out. */
+function addonHasPanicHook() {
+  const addons = readdirSync(napiRoot).filter((name) => name.endsWith(".node"));
+  assert.ok(addons.length > 0, "build the addon first");
+  return addons.some((name) =>
+    readFileSync(join(napiRoot, name)).includes("FALLOW_NAPI_TEST_PANIC"),
+  );
+}
+
 function runPanicBoundaryChild() {
   const script = String.raw`
 const { mkdtempSync, mkdirSync, writeFileSync } = require("node:fs");
@@ -239,7 +249,7 @@ writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
 (async () => {
   try {
     await analyze({ kind: "dead-code",  root });
-    throw new Error("expected FALLOW_NAPI_TEST_PANIC to reject");
+    console.log("NO_PANIC");
   } catch (error) {
     if (error.name !== "FallowError" || error.code !== "FALLOW_PANIC") {
       throw error;
@@ -697,6 +707,24 @@ for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["archit
   assert.ok(findingsFor(report.dead_code, "unused-export").length > 0);
 }
 await assert.rejects(analyze({ kind: "duplication", minScore: 90 }), /minScore/);
+for (const [run, options, message] of [
+  [analyze, { kind: "health", minScore: 101 }, /minScore/],
+  [analyze, { kind: "health", minScore: Number.NaN }, /minScore/],
+  [analyze, { kind: "health", maxCrap: Number.POSITIVE_INFINITY }, /maxCrap/],
+  [analyze, { kind: "health", maxCrap: -1 }, /maxCrap/],
+  [audit, { maxCrap: -1 }, /maxCrap/],
+  [analyze, { kind: "duplication", threshold: Number.NaN }, /threshold/],
+  [analyze, { kind: "duplication", minOccurrences: 1 }, /minOccurrences/],
+  [analyze, { kind: "dead-code", tolerance: "zz-bogus" }, /tolerance/],
+  [analyze, { typeAware: { projects: [Number.NaN] } }, /typeAware\.projects\[0\]/],
+]) {
+  await assert.rejects(run({ root, ...options }), {
+    name: "FallowError",
+    code: "FALLOW_INVALID_INPUT",
+    exitCode: 2,
+    message,
+  });
+}
 await assert.rejects(analyze({ kind: "health", failOnRegression: true }), /failOnRegression/);
 const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
 assert.equal(selected.health, undefined);
@@ -970,8 +998,9 @@ try {
 {
   const child = runPanicBoundaryChild();
   assert.equal(child.status, 0, child.stderr);
-  assert.match(child.stdout, /CAUGHT:FALLOW_PANIC:FallowError/);
-  console.log("  [PASS] panic boundary");
+  const hasHook = addonHasPanicHook();
+  assert.match(child.stdout, hasHook ? /CAUGHT:FALLOW_PANIC:FallowError/ : /NO_PANIC/);
+  console.log(`  [PASS] panic boundary (${hasHook ? "panic" : "release build without the hook"})`);
 }
 
 {

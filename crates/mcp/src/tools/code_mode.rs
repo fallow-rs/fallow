@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rquickjs::{Context, Ctx, Error as JsError, Exception, FromJs, Object, Runtime, Value};
+use rquickjs::{Context, Ctx, Exception, Object, Runtime, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -93,9 +93,7 @@ use code_mode_envelope::{
     SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
     reject_file_write_params, rejected_before_dispatch,
 };
-use code_mode_json::{
-    eval_and_stringify_result, reject_non_finite_js_numbers, stringify_json, stringify_params,
-};
+use code_mode_json::{Boundary, js_error_message, parse_result, replace_lone_surrogates};
 use code_mode_rust::reject_rust_root;
 #[cfg(test)]
 use code_mode_subprocess::normalize_output;
@@ -192,16 +190,24 @@ fn execute_code_mode_with(
             "limits": limits
         })
         .to_string()),
-        Ok(result_json) => Ok(json!({
-            "schema_version": "mcp-code-execute/v1",
-            "ok": true,
-            "result": serde_json::from_str::<serde_json::Value>(&result_json)
-                .unwrap_or(serde_json::Value::Null),
-            "calls": calls,
-            "calls_omitted": omitted_field(calls_omitted),
-            "limits": limits
-        })
-        .to_string()),
+        Ok(result_json) => match parse_result(&result_json) {
+            Ok(value) => Ok(json!({
+                "schema_version": "mcp-code-execute/v1",
+                "ok": true,
+                "result": value,
+                "calls": calls,
+                "calls_omitted": omitted_field(calls_omitted),
+                "limits": limits
+            })
+            .to_string()),
+            Err(error) => Err(error_envelope(
+                &error,
+                calls,
+                calls_omitted,
+                &limits,
+                error_limit,
+            )),
+        },
         Err(err) => Err(error_envelope(
             &normalize_code_mode_error(&err, deadline, borrowed.request.as_ref()),
             calls,
@@ -233,8 +239,8 @@ fn run_code_mode_eval(
     code: &str,
 ) -> Result<String, String> {
     context.with(|ctx| -> Result<String, String> {
-        install_globals(&ctx, state).map_err(|err| js_error_message(&ctx, &err))?;
-        eval_and_stringify_result(&ctx, &user_source(code))
+        install_globals(&ctx, state)
+            .and_then(|boundary| boundary.execute(&ctx, code))
             .map_err(|err| js_error_message(&ctx, &err))
     })
 }
@@ -271,12 +277,17 @@ fn normalize_code_mode_error(
     err.to_string()
 }
 
-fn install_globals(ctx: &Ctx<'_>, state: &Rc<RefCell<CodeModeState>>) -> rquickjs::Result<()> {
+fn install_globals<'js>(
+    ctx: &Ctx<'js>,
+    state: &Rc<RefCell<CodeModeState>>,
+) -> rquickjs::Result<Boundary<'js>> {
     let globals = ctx.globals();
     harden_globals(&globals)?;
     ctx.eval::<(), _>(HARDEN_INTRINSICS)?;
 
-    globals.set("fallow", code_mode_api::host_api(ctx, state)?)
+    let boundary = Boundary::new(ctx)?;
+    globals.set("fallow", code_mode_api::host_api(ctx, state, &boundary)?)?;
+    Ok(boundary)
 }
 
 fn harden_globals(globals: &Object<'_>) -> rquickjs::Result<()> {
@@ -331,9 +342,9 @@ fn run_host_call<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<RefCell<CodeModeState>>,
     tool: &str,
-    params: Value<'js>,
+    params_json: String,
 ) -> rquickjs::Result<Value<'js>> {
-    let params_json = stringify_params(ctx, params)?;
+    let params_json = replace_lone_surrogates(params_json);
     let stdout = {
         let mut state = state.borrow_mut();
         state.run_tool(tool, &params_json)
@@ -362,10 +373,10 @@ struct BatchRequest {
 fn run_host_batch<'js>(
     ctx: &Ctx<'js>,
     state: &Rc<RefCell<CodeModeState>>,
-    requests: Value<'js>,
+    requests_json: Option<String>,
 ) -> rquickjs::Result<Value<'js>> {
     let requests =
-        parse_batch_requests(ctx, requests).map_err(|err| Exception::throw_message(ctx, &err))?;
+        parse_batch_requests(requests_json).map_err(|err| Exception::throw_message(ctx, &err))?;
     let elements = {
         let mut state = state.borrow_mut();
         state.run_batch(&requests)
@@ -378,15 +389,10 @@ fn run_host_batch<'js>(
 /// Normalize the snippet's argument into `(tool name, params JSON)` pairs.
 /// Element shape is a whole-batch problem: nothing has run yet, so refusing
 /// the call is clearer than returning a batch of identical shape errors.
-fn parse_batch_requests<'js>(
-    ctx: &Ctx<'js>,
-    requests: Value<'js>,
-) -> Result<Vec<(String, String)>, String> {
-    if !requests.is_array() {
-        return Err(BATCH_SHAPE_ERROR.to_string());
-    }
-    reject_non_finite_js_numbers(&requests, &mut Vec::new(), &mut Vec::new())?;
-    let json = stringify_json(ctx, requests).map_err(|_| BATCH_SHAPE_ERROR.to_string())?;
+///
+/// `requests_json` is `None` when the argument is not an array.
+fn parse_batch_requests(requests_json: Option<String>) -> Result<Vec<(String, String)>, String> {
+    let json = replace_lone_surrogates(requests_json.ok_or(BATCH_SHAPE_ERROR)?);
     let parsed: Vec<BatchRequest> =
         serde_json::from_str(&json).map_err(|err| format!("{BATCH_SHAPE_ERROR}: {err}"))?;
 
@@ -400,55 +406,6 @@ fn parse_batch_requests<'js>(
             (request.tool, params)
         })
         .collect())
-}
-
-fn js_error_message(ctx: &Ctx<'_>, err: &JsError) -> String {
-    if err.is_exception() {
-        let caught = ctx.catch();
-        if let Ok(exception) = Exception::from_js(ctx, caught.clone())
-            && let Some(message) = exception.message()
-        {
-            return message;
-        }
-        if let Ok(json) = stringify_json(ctx, caught) {
-            return json;
-        }
-    }
-    err.to_string()
-}
-
-fn user_source(code: &str) -> String {
-    let trimmed = code.trim();
-    let function_expr = trimmed.starts_with('(')
-        || trimmed.starts_with("function")
-        || trimmed.starts_with("async ");
-    let user = if function_expr {
-        format!("({trimmed})")
-    } else {
-        format!(
-            "(({{
-                fallow,
-                root
-            }}) => {{
-                {trimmed}
-            }})"
-        )
-    };
-
-    format!(
-        r#"
-        "use strict";
-        const __codeModeUser = {user};
-        if (typeof __codeModeUser !== "function") {{
-            throw new Error("code must evaluate to a function or function body");
-        }}
-        const __codeModeResult = __codeModeUser({{ fallow: globalThis.fallow, root: globalThis.root }});
-        if (__codeModeResult instanceof Promise) {{
-            throw new Error("async Code Mode snippets are not supported; use synchronous fallow host calls");
-        }}
-        __codeModeResult;
-        "#
-    )
 }
 
 /// The route of the host calls of a snippet.
@@ -1381,25 +1338,6 @@ mod tests {
     }
 
     #[test]
-    fn statement_body_is_wrapped_as_function_body() {
-        let source = user_source("return { ok: true };");
-        assert!(source.contains("return { ok: true };"));
-        assert!(source.contains("__codeModeUser({ fallow: globalThis.fallow"));
-    }
-
-    #[test]
-    fn function_expression_is_preserved() {
-        let source = user_source("({ fallow }) => fallow.project({ sections: ['files'] })");
-        assert!(source.contains("({ fallow }) => fallow.project({ sections: ['files'] })"));
-    }
-
-    #[test]
-    fn async_snippets_are_rejected_explicitly() {
-        let source = user_source("async ({ fallow }) => fallow.project({ sections: ['files'] })");
-        assert!(source.contains("async Code Mode snippets are not supported"));
-    }
-
-    #[test]
     fn oversized_code_is_rejected_before_runtime() {
         let output = execute_code_mode_off_rust(
             "fallow".to_string(),
@@ -2106,14 +2044,6 @@ mod tests {
             .unwrap();
         let result = normalize_code_mode_error("some other error", past_deadline, None);
         assert_eq!(result, "some other error");
-    }
-
-    // ---- user_source -------------------------------------------------------
-
-    #[test]
-    fn function_keyword_expression_is_preserved() {
-        let source = user_source("function myFn() { return 42; }");
-        assert!(source.contains("function myFn()"), "source was: {source}");
     }
 
     // ---- normalize_output --------------------------------------------------

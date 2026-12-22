@@ -683,7 +683,7 @@ fn combined_options_from_params(
         health_options: ComplexityOptions {
             max_cyclomatic: params.max_cyclomatic,
             max_cognitive: params.max_cognitive,
-            max_crap: params.max_crap,
+            max_crap: super::super::max_crap_from_param(params.max_crap)?,
             max_file_lines: params.max_file_lines,
             coverage: non_empty_path(params.coverage.as_deref()),
             coverage_root: non_empty_path(params.coverage_root.as_deref()),

@@ -75,9 +75,23 @@ const similarCodeProviderError = (cause) => {
 configureTypeAwareCompanion();
 const native = require("./index.js");
 
+// The native conversion rejects NaN and Infinity without the option name.
+function assertFiniteNumbers(value, name, seen = new Set()) {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error(`Invalid ${name}: must be a finite number (got ${value})`);
+  }
+  if (value === null || typeof value !== "object" || seen.has(value)) return;
+  seen.add(value);
+  for (const [key, child] of Object.entries(value)) {
+    const step = Array.isArray(value) ? `[${key}]` : name ? `.${key}` : key;
+    assertFiniteNumbers(child, `${name}${step}`, seen);
+  }
+}
+
 function wrap(run) {
   return async (options = {}) => {
     try {
+      assertFiniteNumbers(options, "");
       return await run(options);
     } catch (error) {
       if (error.name === "FallowError") throw error;
