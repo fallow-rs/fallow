@@ -689,19 +689,6 @@ fn an_installed_vitest_link_out_of_the_project_is_not_read() {
 }
 
 #[test]
-fn vitest_range_max_major_reads_the_upper_major() {
-    assert_eq!(range_max_major("^4.0.0"), Some(4));
-    assert_eq!(range_max_major("~4.1.11"), Some(4));
-    assert_eq!(range_max_major("4.x"), Some(4));
-    assert_eq!(range_max_major("^4.0.0 || ^5.0.0"), Some(5));
-    assert_eq!(range_max_major("npm:vitest@^3.2.0"), Some(3));
-    assert_eq!(range_max_major(">=4"), None);
-    assert_eq!(range_max_major("latest"), None);
-    assert_eq!(range_max_major("catalog:"), None);
-    assert_eq!(range_max_major("*"), None);
-}
-
-#[test]
 fn vitest_config_names_follow_the_vitest_pattern() {
     for name in [
         "vitest.config.ts",

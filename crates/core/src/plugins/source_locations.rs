@@ -9,10 +9,28 @@
 use std::path::Path;
 
 use super::{Plugin, PluginResult, UsedExportRule, config_parser};
+use crate::discover::project_read;
 
 /// Extensions of a location that names one source file, not a directory or an
 /// extensionless module path.
 const SOURCE_EXTENSIONS: &[&str] = &[".js", ".ts", ".mjs", ".mts", ".cjs", ".cts"];
+
+/// Whether the tool loads the config at `config_path`: no sibling comes before
+/// it in `names`, the search order of the tool. A config with another name loads
+/// only when the user names it.
+pub(super) fn is_active_config(config_path: &Path, names: &[&str]) -> bool {
+    let Some(name) = config_path.file_name().and_then(|name| name.to_str()) else {
+        return true;
+    };
+    names
+        .iter()
+        .position(|other| *other == name)
+        .is_none_or(|position| {
+            !names[..position]
+                .iter()
+                .any(|other| project_read::is_probed_file(&config_path.with_file_name(other)))
+        })
+}
 
 /// One default location and the locations that the config gives for it.
 struct Location {
@@ -112,6 +130,7 @@ impl<'a> SourceLocations<'a> {
             for pattern in self.patterns(&rule.pattern) {
                 let mut moved = rule.clone();
                 moved.parent_relative = pattern.starts_with("../");
+                moved.package_relative = !moved.parent_relative;
                 moved.default_name = (pattern == rule.pattern).then(|| pattern.clone());
                 moved.pattern = pattern;
                 result.entry_patterns.push(moved);
@@ -121,6 +140,7 @@ impl<'a> SourceLocations<'a> {
             for pattern in self.patterns(&rule.path.pattern) {
                 let mut moved = UsedExportRule::new(pattern, rule.exports.iter().cloned());
                 moved.path.parent_relative = moved.path.pattern.starts_with("../");
+                moved.path.package_relative = !moved.path.parent_relative;
                 result.used_exports.push(moved);
             }
         }
@@ -145,7 +165,8 @@ impl<'a> SourceLocations<'a> {
             .filter_map(|path| {
                 let names_file = SOURCE_EXTENSIONS
                     .iter()
-                    .any(|extension| path.ends_with(extension));
+                    .any(|extension| path.ends_with(extension))
+                    && !project_read::is_probed_dir(&self.root.join(path));
                 match rest.strip_prefix('/') {
                     Some(_) if names_file => None,
                     Some(tail) => {
@@ -168,22 +189,20 @@ impl<'a> SourceLocations<'a> {
             .max_by_key(|(entry, _)| entry.default.len())
     }
 
-    /// `value` relative to the plugin root. `None` for a path that names no
-    /// project location.
+    /// `value` relative to the plugin root. A leading slash starts a filesystem
+    /// path. `None` for a path that names no project location.
     fn resolve(&self, value: &str) -> Option<String> {
-        if let Some(path) = config_parser::normalize_config_path(value, self.config_path, self.root)
+        config_parser::normalize_filesystem_config_path(value, self.config_path, self.root)
             .or_else(|| {
                 config_parser::parent_relative_config_path(value, self.config_path, self.root)
             })
-        {
-            return Some(path);
-        }
-        let directory = self.config_path.parent().unwrap_or(self.root);
-        let is_root = !value.is_empty()
-            && !value.starts_with('/')
-            && config_parser::lexical_normalize(&directory.join(value))
-                == config_parser::lexical_normalize(self.root);
-        is_root.then(String::new)
+            .or_else(|| {
+                let directory = self.config_path.parent().unwrap_or(self.root);
+                let is_root = !value.is_empty()
+                    && config_parser::lexical_normalize(&directory.join(value))
+                        == config_parser::lexical_normalize(self.root);
+                is_root.then(String::new)
+            })
     }
 }
 

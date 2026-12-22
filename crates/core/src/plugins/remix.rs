@@ -2,7 +2,7 @@
 //!
 //! Detects Remix projects and marks route files, root layout, and entry points.
 //! Recognizes conventional route exports (loader, action, meta, etc.).
-//! `appDirectory` in `remix.config` or in the Vite plugin call moves `app`.
+//! `appDirectory` in `remix.config.*` or in the Vite plugin call moves `app`.
 
 use super::config_parser_option_paths::option_paths;
 use super::source_locations::SourceLocations;
@@ -24,16 +24,16 @@ const ENTRY_PATTERNS: &[&str] = &[
 ];
 
 const CONFIG_PATTERNS: &[&str] = &[
-    "remix.config.{ts,js,mjs}",
+    "remix.config.{ts,js,cjs,mjs}",
     "vite.config.{ts,js,mts,mjs,cts,cjs}",
 ];
 
 const APP_DIR: &str = "app";
 const APP_DIR_OPTION: &[&str] = &["appDirectory"];
 
-const ALWAYS_USED: &[&str] = &["remix.config.{ts,js,mjs}"];
+const ALWAYS_USED: &[&str] = &["remix.config.{ts,js,cjs,mjs}"];
 
-const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[("remix.config.{ts,js,mjs}", &["default"])];
+const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[("remix.config.{ts,js,cjs,mjs}", &["default"])];
 
 const TOOLING_DEPENDENCIES: &[&str] = &[
     "@remix-run/dev",
