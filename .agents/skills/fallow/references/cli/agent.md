@@ -53,7 +53,7 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "fallow_version": "3.59.1",
+  "fallow_version": "4.0.0",
   "root": "/abs/path",
   "mode": "install",
   "dry_run": false,
