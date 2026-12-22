@@ -38,6 +38,7 @@ fn malformed_lines_get_one_parse_error_each_and_the_session_continues() {
             b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
               {not json\n\
               \n\
+              {}x\n\
               {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\n\
               {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n",
         )
@@ -55,10 +56,19 @@ fn malformed_lines_get_one_parse_error_each_and_the_session_continues() {
         .iter()
         .filter(|message| message["error"]["code"] == -32700)
         .collect();
-    assert_eq!(parse_errors.len(), 2, "{messages:?}");
+    assert_eq!(parse_errors.len(), 3, "{messages:?}");
+    assert_eq!(
+        messages.len(),
+        5,
+        "two results and one error for each malformed line: {messages:?}"
+    );
+    // The `id` of an MCP error is a string or a number. It is absent when the
+    // server cannot read it, and a `null` id does not match the schema.
     assert!(
-        parse_errors.iter().all(|message| message["id"].is_null()),
-        "the id of a line that does not parse is unknown: {parse_errors:?}"
+        parse_errors
+            .iter()
+            .all(|message| message.get("id").is_none()),
+        "{parse_errors:?}"
     );
     assert!(
         messages

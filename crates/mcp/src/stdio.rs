@@ -1,14 +1,15 @@
 //! The stdio transport of the server.
 //!
-//! `rmcp` skips a line that is not JSON and tells the client nothing, so a
-//! client with a framing error waits for an answer that never comes. This
-//! transport answers each such line with one JSON-RPC parse error and keeps
-//! the session open. All other framing stays with `rmcp`.
+//! `rmcp` sends no answer for most lines that are not JSON. A client with a
+//! framing error then waits without end. This transport removes each such line
+//! before `rmcp` reads it. It answers the line with one JSON-RPC
+//! parse error, and the session stays open. All other framing stays with
+//! `rmcp`.
 
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::task::{Context, Poll};
+use std::task::{Context, Poll, ready};
 
 use rmcp::ErrorData;
 use rmcp::RoleServer;
@@ -20,12 +21,12 @@ use tokio::task::JoinHandle;
 
 /// The `rmcp` line transport with an answer for each line that is not JSON.
 pub struct StdioTransport<R: AsyncRead + Unpin, W: AsyncWrite> {
-    inner: AsyncRwTransport<RoleServer, LineCheck<R>, W>,
+    inner: AsyncRwTransport<RoleServer, LineFilter<R>, W>,
     /// The malformed lines that have no answer yet.
     malformed: Arc<AtomicUsize>,
     /// The write of the last parse error. A task owns the write, because the
-    /// service loop can drop a `receive` call at each await point, and a
-    /// dropped write could hold the writer lock or lose the answer.
+    /// service loop can drop a `receive` call at each await point. A dropped
+    /// write could lose the answer.
     report: Option<JoinHandle<()>>,
     /// The client closed the stream.
     closed: bool,
@@ -38,11 +39,9 @@ where
 {
     pub fn new(read: R, write: W) -> Self {
         let malformed = Arc::new(AtomicUsize::new(0));
-        let read = LineCheck {
+        let read = LineFilter {
             inner: read,
-            line: Vec::new(),
-            oversized: false,
-            malformed: Arc::clone(&malformed),
+            lines: FilteredLines::new(Arc::clone(&malformed)),
         };
         Self {
             inner: AsyncRwTransport::new(read, write),
@@ -92,14 +91,15 @@ where
 
     async fn receive(&mut self) -> Option<RxJsonRpcMessage<RoleServer>> {
         loop {
-            // One write at a time, so a client that sends only malformed
-            // lines and reads nothing cannot make the answers pile up.
+            // One write at a time. A client that sends only malformed lines
+            // and reads nothing then cannot fill the memory with answers.
             if let Some(report) = self.report.as_mut() {
                 let _ = report.await;
                 self.report = None;
             }
             if self.take_malformed() {
-                // The MCP schema has no `null` id, so the error has no `id`.
+                // JSON-RPC 2.0 uses a `null` id here. The MCP schema permits
+                // only a string or a number, or no `id`, so the error has none.
                 let write = self.inner.send(TxJsonRpcMessage::<RoleServer>::error(
                     ErrorData::parse_error("Parse error", None),
                     None,
@@ -127,50 +127,97 @@ where
     }
 }
 
-/// A reader that counts the lines that are not JSON while the bytes pass
-/// through unchanged.
-struct LineCheck<R> {
+/// The size of one read from the client.
+const READ_SIZE: usize = 8 * 1024;
+
+/// A reader that passes on only the lines that `rmcp` can answer.
+struct LineFilter<R> {
     inner: R,
-    /// The bytes of the current line.
-    line: Vec<u8>,
-    /// The current line is longer than `rmcp` accepts. `rmcp` answers it.
-    oversized: bool,
-    malformed: Arc<AtomicUsize>,
+    lines: FilteredLines,
 }
 
-impl<R> LineCheck<R> {
-    fn feed(&mut self, bytes: &[u8]) {
-        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
-            if self.oversized || self.line.len() + part.len() > DEFAULT_MAX_LINE_LENGTH {
-                self.oversized = true;
-                self.line.clear();
-            } else {
-                self.line.extend_from_slice(part);
-            }
-            if part.ends_with(b"\n") {
-                if !self.oversized && is_malformed(&self.line) {
-                    self.malformed.fetch_add(1, Ordering::Relaxed);
-                }
-                self.line.clear();
-                self.oversized = false;
-            }
-        }
-    }
-}
-
-impl<R: AsyncRead + Unpin> AsyncRead for LineCheck<R> {
+impl<R: AsyncRead + Unpin> AsyncRead for LineFilter<R> {
     fn poll_read(
         self: Pin<&mut Self>,
         context: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
-        let before = buffer.filled().len();
-        let read = Pin::new(&mut this.inner).poll_read(context, buffer);
-        if matches!(read, Poll::Ready(Ok(()))) {
-            this.feed(&buffer.filled()[before..]);
+        // An empty result means the end of the stream. So read on until a line
+        // is accepted or the client closes.
+        while !this.lines.has_accepted() {
+            let mut bytes = [0; READ_SIZE];
+            let mut chunk = ReadBuf::new(&mut bytes);
+            ready!(Pin::new(&mut this.inner).poll_read(context, &mut chunk))?;
+            if chunk.filled().is_empty() {
+                return Poll::Ready(Ok(()));
+            }
+            this.lines.feed(chunk.filled());
         }
-        read
+        this.lines.take_into(buffer);
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// The lines of the client, without the lines that are not JSON.
+struct FilteredLines {
+    /// The start of a line whose end did not arrive yet.
+    line: Vec<u8>,
+    /// The accepted bytes. The first `taken` of them are with `rmcp`.
+    accepted: Vec<u8>,
+    taken: usize,
+    /// The current line is longer than `rmcp` accepts. It passes unchecked,
+    /// because `rmcp` drops it and can answer its id.
+    oversized: bool,
+    /// The number of removed lines that have no answer yet.
+    malformed: Arc<AtomicUsize>,
+}
+
+impl FilteredLines {
+    const fn new(malformed: Arc<AtomicUsize>) -> Self {
+        Self {
+            line: Vec::new(),
+            accepted: Vec::new(),
+            taken: 0,
+            oversized: false,
+            malformed,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        for part in bytes.split_inclusive(|byte| *byte == b'\n') {
+            self.line.extend_from_slice(part);
+            self.oversized |= self.line.len() > DEFAULT_MAX_LINE_LENGTH;
+            let ended = part.ends_with(b"\n");
+            if self.oversized {
+                self.accepted.append(&mut self.line);
+            } else if ended {
+                if is_malformed(&self.line) {
+                    self.malformed.fetch_add(1, Ordering::Relaxed);
+                    self.line.clear();
+                } else {
+                    self.accepted.append(&mut self.line);
+                }
+            }
+            if ended {
+                self.oversized = false;
+            }
+        }
+    }
+
+    const fn has_accepted(&self) -> bool {
+        self.taken < self.accepted.len()
+    }
+
+    fn take_into(&mut self, buffer: &mut ReadBuf<'_>) {
+        let rest = &self.accepted[self.taken..];
+        let count = rest.len().min(buffer.remaining());
+        buffer.put_slice(&rest[..count]);
+        self.taken += count;
+        if !self.has_accepted() {
+            self.accepted.clear();
+            self.taken = 0;
+        }
     }
 }
 
@@ -187,7 +234,7 @@ mod tests {
 
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    /// Send `input` in one write, close the stream, and give the ids of the
+    /// Send `input` in one write and close the stream. Give the ids of the
     /// received messages and the lines that the transport wrote.
     async fn exchange(input: &[u8]) -> (Vec<String>, Vec<serde_json::Value>) {
         let (mut client, server_read) = tokio::io::duplex(1 << 16);
@@ -215,7 +262,7 @@ mod tests {
     #[tokio::test]
     async fn each_malformed_line_gets_one_parse_error_and_no_message_is_lost() {
         let (ids, answers) = exchange(
-            b"{not json\n\n  \r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\"\xff\"\n{\"id\":2,\"method\":5,bad\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n{bad\n",
+            b"{not json\n\n  \r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\"\xff\"\n{\"id\":2,\"method\":5,bad\n{}x\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n{bad\n",
         )
         .await;
         assert_eq!(ids, ["1", "3"]);
@@ -226,7 +273,7 @@ mod tests {
                     "jsonrpc": "2.0",
                     "error": { "code": -32700, "message": "Parse error" }
                 });
-                4
+                5
             ]
         );
     }
@@ -242,20 +289,33 @@ mod tests {
         assert_eq!(codes, [-32600, -32600]);
     }
 
+    /// `rmcp` answers a JSON value of the wrong shape before it reads the text
+    /// after the value. Such a line must not reach it, or it gets two answers.
+    #[tokio::test]
+    async fn a_json_value_with_text_after_it_gets_only_the_parse_error() {
+        for line in ["{}x\n", "[1] 2\n", "{\"jsonrpc\":\"2.0\",\"id\":4}}\n"] {
+            let (ids, answers) = exchange(line.as_bytes()).await;
+            assert!(ids.is_empty(), "{line}: {ids:?}");
+            let codes: Vec<_> = answers
+                .iter()
+                .map(|answer| answer["error"]["code"].clone())
+                .collect();
+            assert_eq!(codes, [-32700], "{line}");
+        }
+    }
+
     #[test]
     fn a_line_over_the_length_limit_is_left_to_rmcp() {
         let malformed = Arc::new(AtomicUsize::new(0));
-        let mut check = LineCheck {
-            inner: (),
-            line: Vec::new(),
-            oversized: false,
-            malformed: Arc::clone(&malformed),
-        };
-        check.feed(&vec![b'x'; DEFAULT_MAX_LINE_LENGTH]);
-        check.feed(b"x\n");
+        let mut lines = FilteredLines::new(Arc::clone(&malformed));
+        lines.feed(&vec![b'x'; DEFAULT_MAX_LINE_LENGTH]);
+        lines.feed(b"x\n");
+        assert_eq!(lines.accepted.len(), DEFAULT_MAX_LINE_LENGTH + 2);
         assert_eq!(malformed.load(Ordering::Relaxed), 0);
-        check.feed(b"{ba");
-        check.feed(b"d\n");
+        lines.accepted.clear();
+        lines.feed(b"{ba");
+        lines.feed(b"d\n");
         assert_eq!(malformed.load(Ordering::Relaxed), 1);
+        assert!(!lines.has_accepted());
     }
 }

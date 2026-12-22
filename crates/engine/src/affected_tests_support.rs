@@ -122,9 +122,14 @@ impl RunnerSupport {
             let Some(id) = support_entry(graph, entry) else {
                 continue;
             };
+            // The runner config names an alias target itself. That is better
+            // evidence than a path such as `test/mock-config.ts`.
+            if alias_seeds.contains(&id) {
+                continue;
+            }
             if is_config_path(entry.path.strip_prefix(root).unwrap_or(&entry.path)) {
                 config_seeds.push(id);
-            } else if !alias_seeds.contains(&id) {
+            } else {
                 setup_seeds.push(id);
             }
         }
