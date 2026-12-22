@@ -1056,8 +1056,12 @@ fn each_run_of_a_combined_sarif_document_has_its_own_category() {
     categories.sort_unstable();
     assert_eq!(
         categories,
-        ["fallow/dead-code/", "fallow/health/", "fallow/mutation/"],
-        "the fixture has no clone group, so it has no duplication run"
+        [
+            "fallow/dead-code/",
+            "fallow/duplication/",
+            "fallow/health/",
+            "fallow/mutation/"
+        ]
     );
 }
 
@@ -1161,6 +1165,97 @@ fn sarif_has_an_empty_mutation_run_only_for_a_readable_report() {
     assert_eq!(document, plain);
     let (not_run, _) = sarif(&fixture, &["--mutation-not-run", "fork-refused"], &[]);
     assert_eq!(not_run, plain);
+}
+
+/// The analysis document must stay as it is without the flag, and stderr must
+/// have `warning`.
+fn assert_no_mutation_run(fixture: &Fixture, name: &str, report: &Value, warning: &str) {
+    let (plain, _) = sarif(fixture, &[], &[]);
+    let path = fixture.write_report(name, report).display().to_string();
+    let output = fixture.report("sarif", &["--mutation-report", &path], &[]);
+    let stderr = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{name}: {stderr}");
+    assert!(stderr.contains(warning), "{name}: {stderr}");
+    let document: Value = serde_json::from_slice(&output.stdout).expect("SARIF JSON");
+    assert_eq!(document, plain, "{name}");
+}
+
+/// A failed run can write a report. Its list of survivors is not reliable,
+/// and a run without them closes their alerts in code scanning.
+#[test]
+fn the_report_of_a_failed_run_adds_no_sarif_run() {
+    let fixture = Fixture::new();
+    let uncovered = mutant("ffff0001", ADDED_LINE, "no_coverage");
+
+    let mut exit_2 = mutation_report(fixture.root(), std::slice::from_ref(&uncovered), None);
+    exit_2["exit_code"] = json!(2);
+    assert_no_mutation_run(&fixture, "exit-2.json", &exit_2, "exit code 2");
+
+    // The gates decide `exit_code`, so a blocked run has the value 0.
+    let mut blocked = mutation_report(fixture.root(), &[uncovered], None);
+    blocked["exit_code"] = json!(0);
+    blocked["completion"] = json!({ "status": "partial", "reasons": ["baseline-failure"] });
+    blocked["baseline_failures"] = json!([{ "file": "test/age.test.ts" }]);
+    assert_no_mutation_run(
+        &fixture,
+        "blocked.json",
+        &blocked,
+        "the test suite fails with no active mutant",
+    );
+
+    let mut violated = mutation_report(
+        fixture.root(),
+        &[mutant("ffff0002", ADDED_LINE, "survived")],
+        None,
+    );
+    violated["cache"] = json!({ "hits": 0, "reach_selection": { "violations": [
+        { "test_file": "test/age.test.ts", "mutant_id": "ffff0002" }
+    ] } });
+    assert_no_mutation_run(
+        &fixture,
+        "violated.json",
+        &violated,
+        "--reach-selection check",
+    );
+}
+
+/// A baseline failure does not fail a run in which a mutant has a test
+/// result. A verdict can replace the status of that mutant.
+#[test]
+fn a_run_with_a_test_result_and_a_baseline_failure_adds_its_sarif_run() {
+    let fixture = Fixture::new();
+    let mut equivalent = mutant("ffff0003", ADDED_LINE, "equivalent");
+    equivalent["covering_tests"] = json!(["test/age.test.ts::adult"]);
+    for tested in [mutant("ffff0004", ADDED_LINE, "killed"), equivalent] {
+        let mut report = mutation_report(fixture.root(), &[tested], None);
+        report["exit_code"] = json!(0);
+        report["baseline_failures"] = json!([{ "file": "test/other.test.ts" }]);
+        let path = fixture.write_report("tested.json", &report);
+        let args = ["--mutation-report", &path.display().to_string()];
+        let (_, run) = sarif(&fixture, &args, &[]);
+        assert_eq!(run["automationDetails"]["id"], "fallow/mutation/");
+        assert_eq!(run["results"], json!([]));
+    }
+}
+
+#[test]
+fn a_mutant_without_a_status_makes_the_report_unreadable() {
+    let fixture = Fixture::new();
+    let mut report = mutation_report(
+        fixture.root(),
+        &[mutant("ffff0005", ADDED_LINE, "survived")],
+        None,
+    );
+    report["mutants"][0]
+        .as_object_mut()
+        .expect("a mutant")
+        .remove("status");
+    assert_no_mutation_run(
+        &fixture,
+        "no-status.json",
+        &report,
+        "warning: FALLOW_MUTATION_REPORT_INVALID: the mutant `ffff0005` has no `status`",
+    );
 }
 
 #[test]

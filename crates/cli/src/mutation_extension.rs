@@ -149,7 +149,7 @@ pub fn run(input: &MutationCliInput<'_>, extension: &VerifiedExtension) -> ExitC
     crate::signal::commit_exit_code(response.exit_code);
     let value = response.document;
     if matches!(input.output, OutputFormat::Sarif) {
-        if let Err(error) = crate::report::sarif_mutation::print_mutation_sarif(value, input.root) {
+        if let Err(error) = write_run_sarif(input, &value) {
             crate::report::sink::discard();
             return crate::error::emit_programmatic_error(&error, input.output, input.json_style);
         }

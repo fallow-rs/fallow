@@ -274,9 +274,7 @@ fn write_report(
     }
     let written = match input.output {
         OutputFormat::Json => emit_json(value.clone(), input.json_style),
-        OutputFormat::Sarif => {
-            crate::report::sarif_mutation::print_mutation_sarif(value.clone(), input.root)
-        }
+        OutputFormat::Sarif => write_run_sarif(input, value),
         _ => {
             emit_human(input, report, thresholds, saved);
             Ok(())

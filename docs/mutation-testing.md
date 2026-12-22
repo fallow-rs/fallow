@@ -92,7 +92,8 @@ build.
   journal and resume").
 - A run accepts `--format human`, `--format json` and `--format sarif` (see
   [SARIF](#sarif)). `--plan` and the subcommands accept only `human` and
-  `json`. `tasks` also accepts `--format markdown`. `export` writes JSON with
+  `json`. `test-run` ignores `--format`, because it prints only the output of
+  the test command. `tasks` also accepts `--format markdown`. `export` writes JSON with
   both values (see [Export](#export)). The command has no LSP surface.
   `fallow report --mutation-report` renders a saved report into the CI
   formats, CodeClimate and SARIF included, next to an analysis result. `report --from` refuses
@@ -6481,7 +6482,13 @@ the CLI renders both from the JSON report.
 - A report without survivors gives a run with `results: []`, which closes the
   old alerts. A failed run, a report that Fallow cannot read and
   `--mutation-not-run` give no run, so the old alerts stay open. A
-  `fallow mutation` run that exits 2 writes no SARIF.
+  `fallow mutation` run that exits 2, or that a signal stops, writes no SARIF
+  and does not change the `--output-file`.
+- A failed run can still write a JSON report. `report` adds no run for it and
+  prints a warning. A report is from a failed run in one of these cases:
+  - its `exit_code` is not `0` or `1`
+  - baseline failures left each mutant without a test result
+  - `--reach-selection check` found a violation
 - Each result has the rule `fallow/mutation-survived` and the level `note`.
   `startColumn` counts UTF-16 code units.
 - The fingerprints `tools.fallow.fingerprint/v1` and

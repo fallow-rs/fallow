@@ -152,6 +152,8 @@ pub struct MutationEvidence {
     survivors: Vec<SurvivorFinding>,
     /// The files with at least one survivor that `view.stale_hidden` counts.
     stale_files: usize,
+    /// Why the run of the report failed. The view still has the report.
+    failed_run: Option<String>,
 }
 
 impl MutationEvidence {
@@ -182,7 +184,7 @@ impl MutationEvidence {
                 )));
             }
         };
-        Self::from_document(value, root)
+        Self::from_document(&value, root)
     }
 
     /// The evidence of a parsed `fallow mutation --format json` document.
@@ -191,12 +193,12 @@ impl MutationEvidence {
     /// # Errors
     ///
     /// Returns the errors of [`Self::load`] that are not read errors.
-    pub fn from_document(value: Value, root: &Path) -> Result<Self, ProgrammaticError> {
-        if is_error_envelope(&value) {
-            return Self::from_error_envelope(&value);
+    pub fn from_document(value: &Value, root: &Path) -> Result<Self, ProgrammaticError> {
+        if is_error_envelope(value) {
+            return Self::from_error_envelope(value);
         }
-        check_document(&value)?;
-        let report: SavedReport = match Deserialize::deserialize(&value) {
+        check_document(value)?;
+        let report: SavedReport = match Deserialize::deserialize(value) {
             Ok(report) => report,
             Err(error) => return Ok(Self::unreadable(&error.to_string())),
         };
@@ -229,6 +231,9 @@ impl MutationEvidence {
             .ok_or_else(|| "the report has no `summary`".to_owned())?;
         let min_score_gate = named_gate(report.gate_outcomes.as_ref(), MIN_SCORE_GATE)?;
         let min_coverage_gate = named_gate(report.gate_outcomes.as_ref(), MIN_COVERAGE_GATE)?;
+        if let Some(mutant) = report.mutants.iter().find(|row| row.status.is_none()) {
+            return Err(format!("the mutant `{}` has no `status`", mutant.mutant_id));
+        }
         let mut digests = FileDigests::new(report, root);
         let mut survivors = Vec::new();
         let mut no_coverage = Vec::new();
@@ -300,6 +305,7 @@ impl MutationEvidence {
             },
             survivors,
             stale_files: digests.stale_files(),
+            failed_run: report.failed_run_reason(),
         })
     }
 
@@ -326,6 +332,7 @@ impl MutationEvidence {
             view: MutationCiView::new(state),
             survivors: Vec::new(),
             stale_files: 0,
+            failed_run: None,
         }
     }
 
@@ -348,6 +355,13 @@ impl MutationEvidence {
     #[must_use]
     pub const fn view(&self) -> &MutationCiView {
         &self.view
+    }
+
+    /// Why the run that wrote the report failed, `None` for a usable run and
+    /// for each state without a report.
+    #[must_use]
+    pub fn failed_run(&self) -> Option<&str> {
+        self.failed_run.as_deref()
     }
 
     /// The input of the SARIF run: every fresh survivor, before the inline cap

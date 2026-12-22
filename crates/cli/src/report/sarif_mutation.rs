@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::mutation_evidence::MutationEvidence;
 use super::sarif::sarif_rule;
+use crate::exit_codes::INVALID_INPUT;
 
 fn document<'a>(evidence: &'a MutationEvidence, root: &'a Path) -> Option<SarifDocument<'a>> {
     let input = evidence.sarif_input(root)?;
@@ -18,13 +19,22 @@ fn document<'a>(evidence: &'a MutationEvidence, root: &'a Path) -> Option<SarifD
 }
 
 /// Add the mutation run to the end of `sarif`. The analysis runs do not
-/// change. Evidence without a readable report adds no run.
+/// change. Evidence without a readable report adds no run. The report of a
+/// failed run adds no run either, because its list of survivors is not
+/// reliable and code scanning closes each alert that a run does not list.
 pub(super) fn append_mutation_run(
     sarif: &mut Value,
     evidence: Option<&MutationEvidence>,
     root: &Path,
 ) {
-    let Some(document) = evidence.and_then(|evidence| document(evidence, root)) else {
+    let Some(evidence) = evidence else {
+        return;
+    };
+    if let Some(reason) = evidence.failed_run() {
+        eprintln!("warning: {reason}; the SARIF document has no mutation run");
+        return;
+    }
+    let Some(document) = document(evidence, root) else {
         return;
     };
     let mut document = document.to_value();
@@ -36,22 +46,52 @@ pub(super) fn append_mutation_run(
     }
 }
 
-/// Print the SARIF document of the JSON report of a `fallow mutation` run.
-/// `root` is the root of the run.
+/// The evidence for the SARIF document of a `fallow mutation` run. `report` is
+/// the JSON report of the run, `root` is the root of the run and `exit_code`
+/// is the exit code of the run.
+///
+/// Call this before [`print_mutation_sarif`], so a failed run writes nothing.
 ///
 /// # Errors
 ///
-/// Returns an exit-2 error when the report is not a readable report of a run,
-/// or when the document cannot be written.
-pub fn print_mutation_sarif(report: Value, root: &Path) -> Result<(), ProgrammaticError> {
+/// Returns an exit-2 error when the run failed, or when the document is not a
+/// readable report of a run.
+pub fn mutation_run_evidence(
+    report: &Value,
+    root: &Path,
+    exit_code: u8,
+) -> Result<MutationEvidence, ProgrammaticError> {
+    let evidence = MutationEvidence::from_document(report, root)?;
+    if exit_code >= INVALID_INPUT.get() {
+        let reason = evidence
+            .failed_run()
+            .unwrap_or("the mutation run failed")
+            .to_owned();
+        return Err(
+            ProgrammaticError::new(format!("{reason}; no SARIF is written"), exit_code)
+                .with_help("run the command with `--format json` to read the full report"),
+        );
+    }
+    Ok(evidence)
+}
+
+/// Print the SARIF document of `evidence`. `root` is the root of the run.
+///
+/// # Errors
+///
+/// Returns an exit-2 error when the evidence has no readable report, or when
+/// the document cannot be written.
+pub fn print_mutation_sarif(
+    evidence: &MutationEvidence,
+    root: &Path,
+) -> Result<(), ProgrammaticError> {
     let failed = |reason: String| {
         ProgrammaticError::new(
             format!("failed to render the mutation report as SARIF: {reason}"),
-            crate::exit_codes::INVALID_INPUT.get(),
+            INVALID_INPUT.get(),
         )
     };
-    let evidence = MutationEvidence::from_document(report, root)?;
-    let document = document(&evidence, root)
+    let document = document(evidence, root)
         .ok_or_else(|| failed("the document has no readable run".to_owned()))?;
     super::write_pretty_report(&document).map_err(|error| failed(error.to_string()))
 }

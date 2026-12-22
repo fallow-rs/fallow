@@ -139,13 +139,7 @@ pub fn run_report(
         Ok(evidence) => evidence,
         Err(code) => return code,
     };
-    // The survivor findings set the inline overflow of the view, so they are
-    // built before any surface reads the view. SARIF reads the evidence itself.
-    let survivors = evidence
-        .as_mut()
-        .filter(|_| !matches!(target, ReportTarget::Sarif))
-        .map(MutationEvidence::codeclimate_findings)
-        .unwrap_or_default();
+    let survivors = inline_survivors(evidence.as_mut(), target);
     let mutation = evidence.as_ref().map(|evidence| MutationSurface {
         view: evidence.view(),
         survivors: &survivors,
@@ -182,6 +176,19 @@ pub fn run_report(
         },
         mutation,
     )
+}
+
+/// The survivor findings of the inline surfaces. They set the inline overflow
+/// of the view, so call this before a surface reads the view. SARIF reads the
+/// evidence itself and gets none.
+fn inline_survivors(
+    evidence: Option<&mut MutationEvidence>,
+    target: ReportTarget,
+) -> Vec<fallow_output::CodeClimateFinding> {
+    evidence
+        .filter(|_| !matches!(target, ReportTarget::Sarif))
+        .map(MutationEvidence::codeclimate_findings)
+        .unwrap_or_default()
 }
 
 /// The parsed input of one saved render, shared by every target.

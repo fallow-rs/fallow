@@ -793,6 +793,28 @@ pub(super) const fn check_output_format(input: &MutationCliInput<'_>) -> Result<
     }
 }
 
+/// Writes the SARIF document of a run to the report sink. `report` is the JSON
+/// report of the run, with the exit code of the process. The caller opens the
+/// `--output-file`, and discards it after an error.
+///
+/// # Errors
+///
+/// Returns an error for a run that failed or that a signal stopped. Nothing is
+/// written in that case.
+pub(super) fn write_run_sarif(
+    input: &MutationCliInput<'_>,
+    report: &serde_json::Value,
+) -> Result<(), ProgrammaticError> {
+    use crate::report::sarif_mutation::{mutation_run_evidence, print_mutation_sarif};
+
+    let exit_code = report["exit_code"]
+        .as_u64()
+        .and_then(|code| u8::try_from(code).ok())
+        .unwrap_or(crate::exit_codes::INVALID_INPUT.get());
+    let evidence = mutation_run_evidence(report, input.root, exit_code)?;
+    print_mutation_sarif(&evidence, input.root)
+}
+
 /// Refuses a run flag together with `--plan`.
 pub(super) fn refuse_run_flags_in_plan(args: &MutationArgs) -> Result<(), ProgrammaticError> {
     let refused = if args.verdicts.is_some() {
