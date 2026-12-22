@@ -220,6 +220,39 @@ mod tests {
     }
 
     #[test]
+    fn ignores_a_local_path_helper() {
+        let source = r#"
+            import path from "node:path";
+            let folder = (x) => path.join(import.meta.dirname, "stale", x);
+            folder = (x) => path.join(import.meta.dirname, "real", x);
+            export default { client: "pg", migrations: { directory: folder("db") } };
+        "#;
+        assert!(patterns(source).is_empty(), "{:?}", patterns(source));
+    }
+
+    /// A helper lookup reads the top-level statements, so one lookup for each
+    /// directory makes the work quadratic in the size of the config.
+    #[test]
+    fn many_directories_look_up_no_local_helper() {
+        let statements = "setup();\n".repeat(200);
+        let directories = r#"resolve("db"), "#.repeat(200);
+        let source = format!(
+            "import {{ resolve }} from \"node:path\";\n{statements}\
+             export default {{ migrations: {{ directory: [{directories}], loadExtensions: [\".js\"] }} }};"
+        );
+        // A large source can parse on another thread, and the count is
+        // thread-local, so the closure reads it.
+        let (patterns, lookups) =
+            config_parser::ParsedConfigAst::with(&source, Path::new("/repo/knexfile.js"), |ast| {
+                config_parser::take_helper_lookups();
+                let patterns = configured_entry_patterns(ast, Path::new("/repo"));
+                (patterns, config_parser::take_helper_lookups())
+            });
+        assert_eq!(patterns, ["db/*.js"]);
+        assert_eq!(lookups, 0);
+    }
+
+    #[test]
     fn reads_each_environment_block() {
         let source = r#"
             const migrations = { directory: "./db/migrations", loadExtensions: [ext] };

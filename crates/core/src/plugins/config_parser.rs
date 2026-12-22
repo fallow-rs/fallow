@@ -34,6 +34,8 @@ use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
 #[path = "config_parser_path_helper.rs"]
 mod path_helper;
 use path_helper::local_helper_call_path;
+#[cfg(test)]
+pub(crate) use path_helper::take_helper_lookups;
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
@@ -42,7 +44,7 @@ pub(crate) use visitors::{
 };
 #[path = "config_parser_path_values.rs"]
 mod path_values;
-use path_values::is_dirname_constant;
+use path_values::{PathScope, is_dirname_constant};
 pub(crate) use path_values::{expression_to_path_values, expression_to_path_values_in_program};
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
@@ -1144,17 +1146,6 @@ fn dynamic_template_boundary_splits_static_token(before: &str, after: &str) -> b
 
 fn is_command_token_char(ch: char) -> bool {
     !ch.is_whitespace() && !matches!(ch, '&' | '|' | ';' | '"' | '\'')
-}
-
-/// The identifiers that a path expression can resolve.
-#[derive(Clone, Copy)]
-enum PathScope<'p> {
-    /// No identifier resolves.
-    Bare,
-    /// A call to a module-level path helper of this program resolves.
-    Program(&'p Program<'p>),
-    /// Inside a helper body, the parameter `name` holds the literal `value`.
-    Param { name: &'p str, value: &'p str },
 }
 
 /// Convert an expression to a path-like string if it's statically recoverable.

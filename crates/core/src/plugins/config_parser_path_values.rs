@@ -9,13 +9,27 @@ use oxc_ast::ast::{
     BindingPattern, Expression, ImportDeclarationSpecifier, Program, Statement,
     VariableDeclarationKind,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::const_inline::{ProgramKey, program_key, stable_values};
+use super::const_inline::{NameCount, ProgramKey, binding_counts, program_key};
 use super::{
-    PathScope, is_import_meta_url_expression, path_from_config_string, path_string_in,
+    is_import_meta_url_expression, path_from_config_string, path_string_in,
     top_level_variable_declarations,
 };
+
+/// The identifiers that a path expression can resolve.
+#[derive(Clone, Copy)]
+pub(super) enum PathScope<'p> {
+    /// No identifier resolves.
+    Bare,
+    /// A call to a module-level path helper of this program resolves, and a
+    /// stable directory constant is an anchor.
+    Program(&'p Program<'p>),
+    /// Only a stable directory constant of this program is an anchor.
+    DirnameConstants(&'p Program<'p>),
+    /// Inside a helper body, the parameter `name` holds the literal `value`.
+    Param { name: &'p str, value: &'p str },
+}
 
 /// Convert a path-like expression to zero or more statically recoverable paths.
 pub fn expression_to_path_values(expr: &Expression<'_>) -> Vec<PathBuf> {
@@ -24,12 +38,13 @@ pub fn expression_to_path_values(expr: &Expression<'_>) -> Vec<PathBuf> {
 
 /// Like [`expression_to_path_values`], and also resolves a stable top-level
 /// directory constant of `program`, as in
-/// `const dirname = path.dirname(fileURLToPath(import.meta.url))`.
+/// `const dirname = path.dirname(fileURLToPath(import.meta.url))`. A call to a
+/// local path helper does not resolve.
 pub fn expression_to_path_values_in_program(
     expr: &Expression<'_>,
     program: &Program<'_>,
 ) -> Vec<PathBuf> {
-    path_values_in(expr, PathScope::Program(program))
+    path_values_in(expr, PathScope::DirnameConstants(program))
 }
 
 fn path_values_in(expr: &Expression<'_>, scope: PathScope<'_>) -> Vec<PathBuf> {
@@ -52,7 +67,10 @@ fn path_values_in(expr: &Expression<'_>, scope: PathScope<'_>) -> Vec<PathBuf> {
 ///
 /// Only a scope that holds the program can resolve a name.
 pub(super) fn is_dirname_constant(expr: &Expression, scope: PathScope<'_>) -> bool {
-    let (Expression::Identifier(id), PathScope::Program(program)) = (expr, scope) else {
+    let Expression::Identifier(id) = expr else {
+        return false;
+    };
+    let (PathScope::Program(program) | PathScope::DirnameConstants(program)) = scope else {
         return false;
     };
     let key = program_key(program);
@@ -84,7 +102,8 @@ pub(super) fn clear_dirname_constants() {
 }
 
 /// The names of the top-level constants that hold the directory of the config
-/// file. Each name is the only binding of that name, with no write to it.
+/// file. Each name is the only binding of that name, with no write to it, and
+/// no write changes the module object that the constant reads a function from.
 fn dirname_constants(program: &Program<'_>) -> FxHashSet<String> {
     let dirname = NodeImports::collect(program, &DIRNAME);
     if dirname.is_empty() {
@@ -104,16 +123,34 @@ fn dirname_constants(program: &Program<'_>) -> FxHashSet<String> {
                 return None;
             };
             let init = declarator.init.as_ref()?;
-            let url = file_url_to_path.call_argument(dirname.call_argument(init)?)?;
-            is_import_meta_url_expression(url).then_some((id.name.as_str(), init))
+            let outer = dirname.call(init)?;
+            let inner = file_url_to_path.call(outer.argument)?;
+            is_import_meta_url_expression(inner.argument).then_some((
+                id.name.as_str(),
+                outer.reads_object,
+                inner.reads_object,
+            ))
         })
         .collect();
     if candidates.is_empty() {
         return FxHashSet::default();
     }
-    stable_values(program, candidates, false)
+    let names = candidates
+        .iter()
+        .map(|(name, ..)| *name)
+        .chain(dirname.holders())
+        .chain(file_url_to_path.holders());
+    let counts = binding_counts(program, names, false);
+    let path_changed = dirname.is_changed(&counts);
+    let url_changed = file_url_to_path.is_changed(&counts);
+    candidates
         .into_iter()
-        .map(str::to_string)
+        .filter(|(name, reads_path, reads_url)| {
+            counts.get(name).is_some_and(|count| count.is_stable(false))
+                && !(*reads_path && path_changed)
+                && !(*reads_url && url_changed)
+        })
+        .map(|(name, ..)| name.to_string())
         .collect()
 }
 
@@ -149,9 +186,20 @@ struct NodeImports<'p> {
     function: &'static NodeFunction,
     /// Names of the function itself, as in `import { dirname as dir }`.
     callables: FxHashSet<&'p str>,
-    /// Names of an object with the function as a member, as in
-    /// `import path` or `import * as path`.
+    /// Names of a module object with the function as a member, as in
+    /// `import path`. A program can write to the members of this object.
     objects: FxHashSet<&'p str>,
+    /// Names of a module namespace, as in `import * as path`. A program can
+    /// not write to the members of a namespace, but it can change the module
+    /// object through `path.default`.
+    namespaces: FxHashSet<&'p str>,
+}
+
+/// A call of a [`NodeFunction`] with one argument.
+struct NodeCall<'e, 'a> {
+    argument: &'e Expression<'a>,
+    /// The callee is a member of the module object, which a write can change.
+    reads_object: bool,
 }
 
 impl<'p> NodeImports<'p> {
@@ -160,6 +208,7 @@ impl<'p> NodeImports<'p> {
             function,
             callables: FxHashSet::default(),
             objects: FxHashSet::default(),
+            namespaces: FxHashSet::default(),
         };
         for statement in &program.body {
             let Statement::ImportDeclaration(declaration) = statement else {
@@ -198,40 +247,58 @@ impl<'p> NodeImports<'p> {
                 self.objects.insert(default.local.name.as_str());
             }
             ImportDeclarationSpecifier::ImportNamespaceSpecifier(namespace) => {
-                self.objects.insert(namespace.local.name.as_str());
+                self.namespaces.insert(namespace.local.name.as_str());
             }
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.callables.is_empty() && self.objects.is_empty()
+        self.callables.is_empty() && self.objects.is_empty() && self.namespaces.is_empty()
     }
 
-    /// The argument of `expr` when it is a call of the imported function with
-    /// one argument. The caller passes an expression of the module scope, where
+    /// The names that give access to the module object.
+    fn holders(&self) -> impl Iterator<Item = &'p str> {
+        self.objects.iter().chain(&self.namespaces).copied()
+    }
+
+    /// Whether a write changes the module object. Each import of the module
+    /// gives the same object, so a write through one name changes all of them.
+    fn is_changed(&self, counts: &FxHashMap<&str, NameCount>) -> bool {
+        self.holders()
+            .any(|name| counts.get(name).is_some_and(|count| !count.is_unchanged()))
+    }
+
+    /// `expr` as a call of the imported function with one argument. The caller
+    /// passes an expression of the module scope, where
     /// no other binding can shadow an import.
-    fn call_argument<'e, 'a>(&self, expr: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
+    fn call<'e, 'a>(&self, expr: &'e Expression<'a>) -> Option<NodeCall<'e, 'a>> {
         let Expression::CallExpression(call) = expr.get_inner_expression() else {
             return None;
         };
-        let is_function = match call.callee.get_inner_expression() {
-            Expression::Identifier(id) => self.callables.contains(id.name.as_str()),
-            Expression::StaticMemberExpression(member) => {
-                member.property.name == self.function.name
-                    && matches!(
-                        member.object.get_inner_expression(),
-                        Expression::Identifier(object) if self.objects.contains(object.name.as_str())
-                    )
+        let reads_object = match call.callee.get_inner_expression() {
+            Expression::Identifier(id) if self.callables.contains(id.name.as_str()) => false,
+            Expression::StaticMemberExpression(member)
+                if member.property.name == self.function.name =>
+            {
+                let Expression::Identifier(holder) = member.object.get_inner_expression() else {
+                    return None;
+                };
+                let holder = holder.name.as_str();
+                let reads_object = self.objects.contains(holder);
+                if !reads_object && !self.namespaces.contains(holder) {
+                    return None;
+                }
+                reads_object
             }
-            _ => false,
+            _ => return None,
         };
         let [argument] = call.arguments.as_slice() else {
             return None;
         };
-        is_function
-            .then(|| argument.as_expression())
-            .flatten()
-            .map(Expression::get_inner_expression)
+        Some(NodeCall {
+            argument: argument.as_expression()?.get_inner_expression(),
+            reads_object,
+        })
     }
 }
 
@@ -351,6 +418,53 @@ mod tests {
                  export default {{ entry: path.join(here, \"db/migrations\") }};"
             );
             assert!(entries(&source).is_empty(), "{declarations}\n{init}");
+        }
+    }
+
+    #[test]
+    fn changed_node_module_object_gives_no_anchor() {
+        for change in [
+            "path.dirname = () => \"/real\";",
+            "path[\"dirname\"] = () => \"/real\";",
+            "Object.assign(path, { dirname: () => \"/real\" });",
+            "const alias = path;\nalias.dirname = () => \"/real\";",
+            // The default export is one object, also under another name.
+            "import other from \"node:path\";\nother.dirname = () => \"/real\";",
+            "import * as all from \"node:path\";\nall.default.dirname = () => \"/real\";",
+            "url.fileURLToPath = () => \"/real/config.js\";",
+        ] {
+            let source = format!(
+                "import path from \"node:path\";\nimport url from \"node:url\";\n{change}\n\
+                 const here = path.dirname(url.fileURLToPath(import.meta.url));\n\
+                 export default {{ entry: path.join(here, \"db/migrations\") }};"
+            );
+            assert!(entries(&source).is_empty(), "{change}");
+        }
+    }
+
+    /// A write to the default export does not change a named export or a
+    /// namespace member. A parameter with the name of the import is no write.
+    #[test]
+    fn dirname_that_no_write_reaches_stays_an_anchor() {
+        for (rest, init) in [
+            (
+                "path.dirname = () => \"/real\";",
+                "dirname(fileURLToPath(import.meta.url))",
+            ),
+            (
+                "import * as all from \"node:path\";\npath.dirname = () => \"/real\";",
+                "all.dirname(fileURLToPath(import.meta.url))",
+            ),
+            (
+                "const isTest = (path) => path.endsWith(\".test.js\");",
+                "path.dirname(fileURLToPath(import.meta.url))",
+            ),
+        ] {
+            let source = format!(
+                "{NODE_IMPORTS}{rest}\nconst here = {init};\n\
+                 export default {{ entry: resolve(here, \"db/migrations\") }};"
+            );
+            assert_eq!(entries(&source), ["db/migrations"], "{rest}\n{init}");
         }
     }
 

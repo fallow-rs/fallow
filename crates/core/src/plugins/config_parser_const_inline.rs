@@ -528,7 +528,7 @@ pub(super) fn stable_values<'n, 'e, 'a: 'e>(
 
 /// The [`NameCount`] of each name, with the changes through aliases and
 /// through calls to local functions added as mutating calls.
-fn binding_counts<'n>(
+pub(super) fn binding_counts<'n>(
     program: &Program<'_>,
     names: impl IntoIterator<Item = &'n str>,
     require_top_level: bool,
@@ -624,7 +624,7 @@ fn declares_top_level_const_or_let(program: &Program<'_>, name: &str) -> bool {
 /// number of those writes that assign a new value to the name itself, and the
 /// number of calls such as `name.push(...)` that change it.
 #[derive(Default)]
-struct NameCount {
+pub(super) struct NameCount {
     bindings: usize,
     writes: usize,
     rebinds: usize,
@@ -633,8 +633,14 @@ struct NameCount {
 
 impl NameCount {
     /// One binding, no writes, and no mutating calls unless they are allowed.
-    fn is_stable(&self, allow_mutating_calls: bool) -> bool {
+    pub(super) fn is_stable(&self, allow_mutating_calls: bool) -> bool {
         self.bindings == 1 && self.writes == 0 && (allow_mutating_calls || self.mutating_calls == 0)
+    }
+
+    /// No writes and no mutating calls. The name can have more than one
+    /// binding, as an import and a parameter of the same name.
+    pub(super) fn is_unchanged(&self) -> bool {
+        self.writes == 0 && self.mutating_calls == 0
     }
 }
 
