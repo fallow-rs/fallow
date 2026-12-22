@@ -337,6 +337,24 @@ fn package_json_selects_the_builder_without_a_read_config() {
     }
 }
 
+/// Assert the credit of an app with `scripts`, and with `config` as its
+/// `nitro.config.ts`.
+fn assert_script_credit(
+    scripts: &str,
+    config: Option<&str>,
+    files: &[(&str, &str)],
+    expected: &[&str],
+) {
+    let (_dir, root) = builder_project(scripts, files);
+    let result = if let Some(source) = config {
+        NitroPlugin.resolve_fixture(&root.join("nitro.config.ts"), source, &root)
+    } else {
+        let pkg = project_read::package_json(&root, &root).expect("read manifest");
+        NitroPlugin.resolve_package_json(&pkg, &root)
+    };
+    assert_eq!(credited(&result), expected, "{scripts} {files:?}");
+}
+
 #[test]
 fn scripts_select_the_builder_of_each_command() {
     let config = Some("export default { builder: 'rspack' };");
@@ -408,13 +426,120 @@ fn scripts_select_the_builder_of_each_command() {
             &["rolldown"],
         ),
     ] {
-        let (_dir, root) = builder_project(scripts, files);
-        let result = if let Some(source) = config {
-            NitroPlugin.resolve_fixture(&root.join("nitro.config.ts"), source, &root)
-        } else {
-            let pkg = project_read::package_json(&root, &root).expect("read manifest");
-            NitroPlugin.resolve_package_json(&pkg, &root)
-        };
-        assert_eq!(credited(&result), expected, "{scripts} {files:?}");
+        assert_script_credit(scripts, config, files, expected);
+    }
+}
+
+#[test]
+fn a_command_can_ignore_the_configured_builder() {
+    let config = Some("export default { builder: 'rolldown' };");
+    for (scripts, config, files, expected) in [
+        // `nitro serve` and `nitro start` run the sources without a builder.
+        (r#"{ "start": "nitro serve" }"#, None, &[][..], &[][..]),
+        (r#"{ "start": "nitro start --dev" }"#, config, &[], &[]),
+        // The `nitro()` plugin replaces the `builder` option.
+        (
+            r#"{ "dev": "vite", "build": "vite build --mode production" }"#,
+            config,
+            &[NITRO_VITE_CONFIG],
+            &[],
+        ),
+        (
+            r#"{ "dev": "pnpm vite dev", "build": "nitro build" }"#,
+            config,
+            &[NITRO_VITE_CONFIG],
+            &["rolldown"],
+        ),
+        (
+            r#"{ "build": "vite build" }"#,
+            config,
+            &[("vite.config.ts", "export default {};")],
+            &["rolldown"],
+        ),
+        // `nitro dev` has no `--builder` flag. `nitro deploy` has it.
+        (
+            r#"{ "dev": "nitro dev --builder rollup" }"#,
+            None,
+            &[],
+            &["rolldown"],
+        ),
+        (
+            r#"{ "deploy": "nitro deploy --builder rollup -- --builder rspack" }"#,
+            None,
+            &[],
+            &["rollup"],
+        ),
+    ] {
+        assert_script_credit(scripts, config, files, expected);
+    }
+}
+
+/// An assignment before a command applies to that command only.
+#[test]
+fn only_an_exported_variable_applies_to_later_commands() {
+    for (script, expected) in [
+        (
+            "NITRO_BUILDER=rollup nitro build && nitro build",
+            &["rolldown", "rollup"][..],
+        ),
+        ("NITRO_BUILDER=rollup && nitro build", &["rolldown"]),
+        (
+            "export NITRO_BUILDER=rollup && NITRO_BUILDER=rspack nitro build && nitro build",
+            &["@rspack/core", "rollup"],
+        ),
+        ("set NITRO_BUILDER=rollup&& nitro build", &["rollup"]),
+        (
+            "export NITRO_BUILDER=rollup && npm run build:app",
+            &["rollup"],
+        ),
+    ] {
+        let scripts = format!(r#"{{ "build": "{script}" }}"#);
+        assert_script_credit(&scripts, None, &[], expected);
+    }
+}
+
+/// A script in the root manifest can run an app in another directory. The
+/// config of that directory selects the builder.
+#[test]
+fn a_directory_argument_selects_the_app() {
+    const RSPACK: (&str, &str) = (
+        "packages/app/nitro.config.ts",
+        "export default { builder: 'rspack' };",
+    );
+    const VITE: (&str, &str) = (
+        "packages/app/vite.config.ts",
+        "export default { plugins: [nitro()] };",
+    );
+    for (script, files, expected) in [
+        ("nitro build --dir packages/app", &[RSPACK][..], &[][..]),
+        ("nitro build --dir=./packages/app/", &[RSPACK], &[]),
+        (
+            "nitro build --preset node packages/app > log",
+            &[RSPACK],
+            &[],
+        ),
+        ("vite build packages/app", &[VITE], &[]),
+        // `--dir` wins over the positional argument.
+        ("nitro build . --dir packages/app", &[RSPACK], &[]),
+        ("nitro build --preset node > log", &[RSPACK], &["rolldown"]),
+        ("nitro build --dir $APP", &[RSPACK], &["rolldown"]),
+        (
+            "nitro build --dir packages/app && nitro build",
+            &[RSPACK],
+            &["rolldown"],
+        ),
+        // No config exists in the directory, so no config hook runs for it.
+        ("nitro build --dir packages/app", &[], &["rolldown"]),
+        (
+            "nitro build packages/app --builder rollup",
+            &[],
+            &["rollup"],
+        ),
+    ] {
+        let scripts = format!(r#"{{ "build": "{script}" }}"#);
+        let (_dir, root) = builder_project(&scripts, files);
+        let pkg = project_read::package_json(&root, &root).expect("read manifest");
+        let result = NitroPlugin.resolve_package_json(&pkg, &root);
+        assert_eq!(credited(&result), expected, "{script} {files:?}");
     }
 }

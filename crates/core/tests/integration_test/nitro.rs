@@ -346,8 +346,7 @@ fn only_the_builder_that_nitro_selects_is_used() {
         "vite.config.ts",
         "import { nitro } from 'nitro/vite'; export default { plugins: [nitro()] };",
     );
-    type Files<'a> = &'a [(&'a str, &'a str)];
-    let cases: [(&str, &str, Files, &[&str]); 8] = [
+    let cases: [BuilderCase; 8] = [
         ("nitro", BUILD, &[starter], &["rollup"]),
         ("nitro", BUILD, &[], &["rollup"]),
         (
@@ -380,6 +379,66 @@ fn only_the_builder_that_nitro_selects_is_used() {
         ),
         ("nitropack", "nitropack build", &[], &["rolldown", "rollup"]),
     ];
+    assert_unused_builders(&cases);
+}
+
+/// A command or a config with a higher priority replaces the builder that a
+/// config names.
+#[test]
+fn a_replaced_builder_is_unused() {
+    const BUILD: &str = "nitro build";
+    let vite = (
+        "vite.config.ts",
+        "import { nitro } from 'nitro/vite'; export default { plugins: [nitro()] };",
+    );
+    let cases: [BuilderCase; 6] = [
+        (
+            "nitro",
+            "vite build",
+            &[
+                vite,
+                ("nitro.config.ts", "export default { builder: 'rolldown' };"),
+            ],
+            &["rolldown", "rollup"],
+        ),
+        (
+            "nitro",
+            BUILD,
+            &[("nitro.config.ts", "export default { builder: 'vite' };")],
+            &["rolldown", "rollup"],
+        ),
+        ("nitro", "nitro serve", &[], &["rolldown", "rollup"]),
+        (
+            "nitro",
+            "NITRO_BUILDER=rollup nitro build && nitro build",
+            &[],
+            &[],
+        ),
+        // c12 reads the TypeScript config before the JSON config.
+        (
+            "nitro",
+            BUILD,
+            &[
+                ("nitro.config.json", r#"{ "builder": "rolldown" }"#),
+                ("nitro.config.ts", "export default { builder: 'rollup' };"),
+            ],
+            &["rolldown"],
+        ),
+        (
+            "nitro",
+            BUILD,
+            &[("nitro.config.json", r#"{ "builder": "rollup" }"#)],
+            &["rolldown"],
+        ),
+    ];
+    assert_unused_builders(&cases);
+}
+
+/// The Nitro package, the build script, the config files and the builders that
+/// the project does not use.
+type BuilderCase<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+
+fn assert_unused_builders(cases: &[BuilderCase]) {
     for (package, script, configs, unused_builders) in cases {
         let manifest = format!(
             r#"{{
@@ -391,7 +450,7 @@ fn only_the_builder_that_nitro_selects_is_used() {
             }}"#
         );
         let mut files = vec![("package.json", manifest.as_str())];
-        files.extend(configs);
+        files.extend(*configs);
         let mut unused = unused_dev_dependencies(&files);
         unused.retain(|name| name != "package.json:vite");
         let expected: Vec<String> = unused_builders
@@ -440,6 +499,46 @@ fn the_builder_credit_stays_in_the_manifests_of_the_app() {
             unused_dev_dependencies(&files),
             ["packages/lib/package.json:rolldown"],
             "{root} {configs:?}"
+        );
+    }
+}
+
+/// A root script can name the directory of the app. The config of that
+/// directory selects the builder, for a workspace package and for a directory
+/// without a manifest.
+#[test]
+fn a_root_script_uses_the_config_of_the_app_that_it_names() {
+    const APP: (&str, &str) = (
+        "packages/app/package.json",
+        r#"{ "name": "app", "private": true }"#,
+    );
+    const ROLLUP: (&str, &str) = (
+        "packages/app/nitro.config.ts",
+        "export default { builder: 'rollup' };",
+    );
+    for (script, files, unused) in [
+        (
+            "nitro build --dir packages/app",
+            &[APP, ROLLUP][..],
+            "rolldown",
+        ),
+        ("nitro build packages/app", &[ROLLUP], "rolldown"),
+        ("nitro build --dir packages/app", &[APP], "rollup"),
+        ("nitro build packages/app", &[], "rollup"),
+    ] {
+        let manifest = format!(
+            r#"{{
+                "name": "root", "private": true, "workspaces": ["packages/*"],
+                "scripts": {{ "build": "{script}" }},
+                "devDependencies": {{ "nitro": "^3.0.0", "rolldown": "^1", "rollup": "^4" }}
+            }}"#
+        );
+        let mut project = vec![("package.json", manifest.as_str())];
+        project.extend(files);
+        assert_eq!(
+            unused_dev_dependencies(&project),
+            [format!("package.json:{unused}")],
+            "{script} {files:?}"
         );
     }
 }
