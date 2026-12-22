@@ -1546,6 +1546,7 @@ mod end_to_end {
         assert_eq!(broken["status"], "compile_error", "{report}");
         assert_eq!(broken["type_error_codes"], serde_json::json!([2322]));
         assert!(broken.get("duration_ms").is_none(), "{broken}");
+        assert_eq!(broken["rejected_before_tests"], true, "{broken}");
         let relational: Vec<&serde_json::Value> = mutants
             .iter()
             .filter(|mutant| {
@@ -1566,7 +1567,31 @@ mod end_to_end {
             typecheck["compile_errors_before_tests"], report["summary"]["counts"]["compile_error"],
             "{report}"
         );
+        assert_eq!(
+            typecheck["compile_errors_before_tests"],
+            report["summary"]["counts"]["compile_error_before_tests"],
+            "{report}"
+        );
         assert_eq!(report["completion"]["status"], "complete", "{report}");
+
+        let saved = root.join("node_modules/report.json");
+        fs::write(&saved, &output.stdout).expect("report");
+        let (export, document) = json_mutation(
+            &root,
+            &["export", "--report", saved.to_str().expect("UTF-8 path")],
+        );
+        assert_eq!(export.code, 0, "{}", export.stderr);
+        let exported = document["files"]["src/math.ts"]["mutants"]
+            .as_array()
+            .expect("exported mutants")
+            .iter()
+            .find(|mutant| mutant["id"] == broken["mutant_id"])
+            .expect("the exported mutant");
+        assert_eq!(
+            exported["statusReason"],
+            "No test ran: the type check before the tests rejected the mutated file (TS2322).",
+            "{exported}"
+        );
     }
 
     /// A hinted survivor stays `survived`: no `equivalent` mutant, the same

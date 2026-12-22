@@ -131,10 +131,15 @@ pub struct MutationStatusCounts {
     pub pending: usize,
     /// Mutants that a verdict marks as equivalent.
     pub equivalent: usize,
-    /// Survived mutants that do not type-check. A report from a version
-    /// before `--typecheck` has no such field, so it reads as 0.
+    /// Mutants that do not type-check. A report from a version before
+    /// `--typecheck` has no such field, so it reads as 0.
     #[serde(default)]
     pub compile_error: usize,
+    /// The `compile_error` mutants that ran no test, because the type check
+    /// before the tests rejected them (`--typecheck=all`). They are part of
+    /// `compile_error`. Absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub compile_error_before_tests: usize,
     /// Mutants that no target test kills in the target-first mode of
     /// `--kill-matrix-for`. A report from a version before this mode has no
     /// such field, so it reads as 0.
@@ -145,7 +150,8 @@ pub struct MutationStatusCounts {
 impl MutationStatusCounts {
     /// The mutants that ran against the tests: `killed`, `timeout`,
     /// `survived`, `runtime_error`, `flaky`, `compile_error` and
-    /// `not_killed_by_target`.
+    /// `not_killed_by_target`. A `compile_error` mutant that the type check
+    /// before the tests rejected did not run.
     #[must_use]
     pub const fn executed(&self) -> usize {
         self.killed
@@ -153,11 +159,23 @@ impl MutationStatusCounts {
             .saturating_add(self.survived)
             .saturating_add(self.runtime_error)
             .saturating_add(self.flaky)
-            .saturating_add(self.compile_error)
+            .saturating_add(
+                self.compile_error
+                    .saturating_sub(self.compile_error_before_tests),
+            )
             .saturating_add(self.not_killed_by_target)
     }
 
-    /// Adds one mutant with `status`.
+    /// Adds the mutant of `result`.
+    pub const fn add_result(&mut self, result: &MutantResult) {
+        self.add(result.status);
+        if result.rejected_before_tests {
+            self.compile_error_before_tests += 1;
+        }
+    }
+
+    /// Adds one mutant with `status`. [`Self::add_result`] also counts a
+    /// mutant that ran no test.
     pub const fn add(&mut self, status: MutantStatus) {
         self.total += 1;
         match status {
@@ -539,6 +557,11 @@ pub struct MutantResult {
     /// `compile_error` mutant, sorted, at most 8.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_error_codes: Vec<u32>,
+    /// True for a `compile_error` mutant that ran no test, because the type
+    /// check before the tests rejected it (`--typecheck=all`). Absent for a
+    /// `compile_error` mutant that survived its tests first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rejected_before_tests: bool,
     /// An advisory hint that the mutant may be equivalent to the original
     /// code. The hint never changes the status: the mutant stays `survived`
     /// and counts in the score. A person decides, and records the decision in
@@ -833,7 +856,7 @@ impl MutationSummary {
             .iter()
             .filter(|result| !crate::mutation_revert::is_reverted_change(result))
         {
-            counts.add(result.status);
+            counts.add_result(result);
             if result.status == MutantStatus::Timeout
                 && result.timeout_cause == Some(MutantTimeoutCause::Clock)
             {

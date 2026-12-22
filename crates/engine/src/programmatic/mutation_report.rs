@@ -105,6 +105,10 @@ pub struct SavedCache {
 
 /// One operator mutant in a saved report or plan.
 #[derive(Debug, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "The JSON format defines separate fields for these values"
+)]
 pub struct SavedMutant {
     /// Stable ID of the mutant.
     pub mutant_id: String,
@@ -188,6 +192,9 @@ pub struct SavedMutant {
     /// TypeScript diagnostics for this change.
     #[serde(default)]
     pub type_error_codes: Vec<u32>,
+    /// Whether the type check rejected the mutant before its tests ran.
+    #[serde(default)]
+    pub rejected_before_tests: bool,
 }
 
 fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(

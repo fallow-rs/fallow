@@ -388,6 +388,7 @@ mod tests {
             resumed: false,
             carried: false,
             type_error_codes: Vec::new(),
+            rejected_before_tests: false,
             equivalence_hint: None,
             witness: None,
             timeout_cause: None,

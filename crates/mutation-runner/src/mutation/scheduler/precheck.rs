@@ -10,8 +10,7 @@ use rustc_hash::FxHashSet;
 
 use super::dry_phase::phase_files;
 use super::{
-    Job, JobFlags, MutantOutcome, MutantOutcomeFlags, PhaseRunner, ScheduleConfig,
-    ScheduleConfigFlags, ScheduleOutcome, reserve,
+    Job, JobFlags, MutantOutcome, MutantOutcomeFlags, PhaseRunner, ScheduleOutcome, reserve,
 };
 use crate::mutation::MutationProgress;
 
@@ -37,18 +36,14 @@ pub trait MutantPrecheck: std::fmt::Debug + Send + Sync {
 
 /// The result of a mutant that does not compile. The result cache does not
 /// store it, because no part of its key covers the types that the mutant
-/// reads from files outside the reach of its tests.
-fn compile_error(config: &ScheduleConfig, job: Job) -> MutantOutcome {
+/// reads from files outside the reach of its tests. The kill evidence is
+/// incomplete: no run shows which tests kill the mutant.
+fn compile_error(job: Job) -> MutantOutcome {
     let mut covering_tests = job.tests;
     covering_tests.sort_unstable();
-    let collects_evidence =
-        config.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || !config.targets.is_empty();
     MutantOutcome {
         flags: fallow_types::flag_set!(MutantOutcomeFlags {
             STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
-            // The run requests no test of the mutant, so no result is missing
-            // from the kill evidence.
-            KILL_MATRIX_COMPLETE: collects_evidence,
         }),
         status: MutantStatus::CompileError,
         covering_tests,
@@ -86,9 +81,7 @@ pub(super) fn settle_uncompilable(
         .into_iter()
         .partition(|job| uncompilable.contains(&job.id));
     for job in settled {
-        outcome
-            .results
-            .insert(job.id.clone(), compile_error(config, job));
+        outcome.results.insert(job.id.clone(), compile_error(job));
     }
     let files = phase_files(&jobs);
     (jobs, files)

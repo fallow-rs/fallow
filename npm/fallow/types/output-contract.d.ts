@@ -15533,10 +15533,16 @@ pending: number
  */
 equivalent: number
 /**
- * Survived mutants that do not type-check. A report from a version
- * before `--typecheck` has no such field, so it reads as 0.
+ * Mutants that do not type-check. A report from a version before
+ * `--typecheck` has no such field, so it reads as 0.
  */
 compile_error?: number
+/**
+ * The `compile_error` mutants that ran no test, because the type check
+ * before the tests rejected them (`--typecheck=all`). They are part of
+ * `compile_error`. Absent when zero.
+ */
+compile_error_before_tests?: number
 /**
  * Mutants that no target test kills in the target-first mode of
  * `--kill-matrix-for`. A report from a version before this mode has no
@@ -27939,6 +27945,12 @@ carried?: boolean
  * `compile_error` mutant, sorted, at most 8.
  */
 type_error_codes?: number[]
+/**
+ * True for a `compile_error` mutant that ran no test, because the type
+ * check before the tests rejected it (`--typecheck=all`). Absent for a
+ * `compile_error` mutant that survived its tests first.
+ */
+rejected_before_tests?: boolean
 /**
  * An advisory hint that the mutant may be equivalent to the original
  * code. The hint never changes the status: the mutant stays `survived`

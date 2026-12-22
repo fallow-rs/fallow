@@ -1037,7 +1037,8 @@ from project code, so keep the report local when the inputs are private.
   `coverage = covered / (covered + no_coverage)` over the whole plan.
   `covered` counts each executed mutant (`killed`, `timeout`, `survived`,
   `runtime_error`, `flaky`, `compile_error`, `not_killed_by_target`) with a
-  covering test, and each
+  covering test. It also counts each `compile_error` mutant that
+  `--typecheck=all` rejected before its tests, and each
   `pending` mutant
   that a passing dry-run test covers. The dry run loads each mutant of the
   plan, also a mutant after the `--max-mutants` limit. A test covers a
@@ -4569,6 +4570,17 @@ are the same mode, and they check the survivors only.
   `checked`, `compile_errors` and `skipped` count the check after the tests
   only, so the total of the type errors is `compile_errors` plus
   `compile_errors_before_tests`. `hinted` counts all the hints.
+- A mutant that the check removes has `rejected_before_tests: true`. The
+  counts of the report and of its function have the number of these mutants in
+  `compile_error_before_tests`, as a part of `compile_error`. Each field is
+  absent when no such mutant exists. The CI summary does not count these
+  mutants as mutants that ran.
+- A kill matrix needs a test run of each mutant. With `--kill-matrix`, a
+  mutant that the check removes has `kill_matrix_complete: false`. The matrix
+  then has the status `incomplete` with the reason
+  `incomplete-mutant-results`, and it has no redundant test candidates. With
+  `--kill-matrix-for`, this applies to each target with a test that covers
+  the mutant. Use `--typecheck` without `all` for matrix evidence.
 - `timings.typecheck_ms` includes `precheck_ms`. `timings.mutants_ms` does
   not.
 
@@ -5665,7 +5677,7 @@ that a mutant counts as killed or survived only when the run showed it:
 | `survived` | `Survived` | none, or the partial-run note |
 | `no_coverage` | `NoCoverage` | none, or the partial-run note |
 | `runtime_error` | `RuntimeError` | the runner failed outside the tests |
-| `compile_error` | `CompileError` | the mutated file does not type-check, with the TypeScript codes |
+| `compile_error` | `CompileError` | each covering test passed but the mutated file does not type-check, or no test ran because the type check came first; with the TypeScript codes |
 | `flaky` | `Ignored` | `Flaky:` a second run changed the result |
 | `pruned` | `Ignored` | `Pruned:` the static rule, or `Ignored:` for `ignored-static` |
 | `equivalent` | `Ignored` | `Equivalent:` a verdict marks the mutant |
@@ -5896,7 +5908,9 @@ reads files only. It runs no test.
   errors in the mutated file are counted.
 - With `--typecheck=all`, one line for the type check before the tests: the
   checked count, the count that does not type-check and ran no test, and the
-  count that was not checked.
+  count that was not checked. The line of the survivor type check then shows
+  only when a survivor had no result from before its tests. The hints of both
+  checks have their own line.
 - One line for the survivor type check: the checked count, the count that
   does not type-check, and the skipped count by reason. A failed check says
   that the survivors keep the status `survived`.

@@ -883,10 +883,9 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
         });
     }
     if let Some(typecheck) = &report.typecheck {
-        if let Some(line) = precheck_line(typecheck) {
+        for line in typecheck_lines(typecheck) {
             let _ = writeln!(out, "{line}");
         }
-        let _ = writeln!(out, "{}", typecheck_line(typecheck));
     }
     render_run_facts(out, report, concurrency_source);
 }
@@ -1206,6 +1205,35 @@ fn resume_line(resume: &MutationResumeOutput) -> String {
     line
 }
 
+/// The lines of the type check. With `--typecheck=all`, a hint can come from
+/// the check before the tests or after them, so the hints have their own
+/// line. The line of the survivor check is then absent when each survivor has
+/// a result from before its tests.
+fn typecheck_lines(typecheck: &MutationTypecheckOutput) -> Vec<String> {
+    let hints = (typecheck.hinted > 0).then(|| {
+        format!(
+            "{} {} an equivalence hint",
+            typecheck.hinted,
+            plural(typecheck.hinted, "has", "have")
+        )
+    });
+    let Some(precheck) = precheck_line(typecheck) else {
+        return vec![survivor_check_line(typecheck, hints.as_deref())];
+    };
+    let mut lines = vec![precheck];
+    if typecheck.survivors > 0 || !typecheck.completed {
+        lines.push(survivor_check_line(typecheck, None));
+    }
+    if typecheck.hinted > 0 {
+        lines.push(format!(
+            "Type check hints: {} {} an equivalence hint",
+            typecheck.hinted,
+            plural(typecheck.hinted, "survivor has", "survivors have")
+        ));
+    }
+    lines
+}
+
 /// The line of the type check before the tests (`--typecheck=all`).
 fn precheck_line(typecheck: &MutationTypecheckOutput) -> Option<String> {
     let checked = typecheck.prechecked?;
@@ -1220,8 +1248,8 @@ fn precheck_line(typecheck: &MutationTypecheckOutput) -> Option<String> {
     Some(line)
 }
 
-/// The line of the survivor type check (`--typecheck`).
-fn typecheck_line(typecheck: &MutationTypecheckOutput) -> String {
+/// The line of the type check after the tests, with the text of the `hints`.
+fn survivor_check_line(typecheck: &MutationTypecheckOutput, hints: Option<&str>) -> String {
     if !typecheck.completed {
         return format!(
             "Survivor type check: failed, so the {} {} keep the status survived",
@@ -1235,13 +1263,8 @@ fn typecheck_line(typecheck: &MutationTypecheckOutput) -> String {
         typecheck.compile_errors,
         plural(typecheck.compile_errors, "does", "do")
     );
-    if typecheck.hinted > 0 {
-        let _ = write!(
-            line,
-            ", {} {} an equivalence hint",
-            typecheck.hinted,
-            plural(typecheck.hinted, "has", "have")
-        );
+    if let Some(hints) = hints {
+        let _ = write!(line, ", {hints}");
     }
     if !typecheck.skipped.is_empty() {
         let reasons: Vec<String> = typecheck

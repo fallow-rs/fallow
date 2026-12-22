@@ -2,9 +2,9 @@
 
 use fallow_output::{AuthoredMutantStatus, MutantResult, MutantStatus, MutationReport};
 
-const fn is_executed_mutant_status(status: MutantStatus) -> bool {
+const fn is_executed_mutant(mutant: &MutantResult) -> bool {
     matches!(
-        status,
+        mutant.status,
         MutantStatus::Killed
             | MutantStatus::Timeout
             | MutantStatus::Survived
@@ -12,7 +12,7 @@ const fn is_executed_mutant_status(status: MutantStatus) -> bool {
             | MutantStatus::Flaky
             | MutantStatus::CompileError
             | MutantStatus::NotKilledByTarget
-    )
+    ) && !mutant.rejected_before_tests
 }
 
 const fn is_executed_authored_status(status: AuthoredMutantStatus) -> bool {
@@ -31,7 +31,7 @@ fn count_executed_with(report: &MutationReport, pred: fn(&MutantResult) -> bool)
     report
         .mutants
         .iter()
-        .filter(|m| pred(m) && is_executed_mutant_status(m.status))
+        .filter(|m| pred(m) && is_executed_mutant(m))
         .count()
 }
 

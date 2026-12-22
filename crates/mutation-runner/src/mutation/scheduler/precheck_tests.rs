@@ -5,12 +5,16 @@ use std::sync::PoisonError;
 
 use fallow_engine::mutation::MutationPlan;
 use fallow_output::{
-    MutantEquivalenceHint, MutantResult, MutationTypecheckOutput, MutationTypecheckSkipReason,
+    MutantEquivalenceHint, MutantResult, MutationCompletion, MutationKillMatrixStatus,
+    MutationSummary, MutationTypecheckOutput, MutationTypecheckSkipReason,
 };
 use fallow_types::mutation_typecheck::TypecheckMode;
 
+use super::matrix_tests::all_failed;
 use super::*;
+use crate::mutation::kill_matrix;
 use crate::mutation::report::mutant_results;
+use crate::mutation::scheduler::ScheduleConfigFlags;
 use crate::mutation::typecheck::tests::plan_with;
 use crate::mutation::typecheck_precheck::{TypecheckPrecheck, typecheck_after_tests};
 use crate::type_aware::{TypecheckFile, TypecheckOutcome, Typechecker};
@@ -181,6 +185,50 @@ fn a_mutant_that_does_not_type_check_runs_no_test_in_the_all_mode_only() {
     assert_eq!(survivors.typecheck.compile_errors, 1);
     assert_eq!(survivors.typecheck.prechecked, None);
     assert_eq!(checker.requests(), [["m1", "m2"]]);
+}
+
+/// The report must not count a mutant without a test run as a mutant that
+/// ran. In the `Survivors` mode, the same mutant ran its tests.
+#[test]
+fn a_mutant_that_is_rejected_before_its_tests_is_not_an_executed_mutant() {
+    for (mode, executed) in [(TypecheckMode::All, 1), (TypecheckMode::Survivors, 2)] {
+        let run = run_in(mode, &surviving(), &FakeChecker::new(m1_breaks), config(1));
+        let counts = MutationSummary::from_results(&run.results).counts;
+        assert_eq!(counts.compile_error, 1, "{mode:?}");
+        assert_eq!(counts.executed(), executed, "{mode:?}");
+    }
+}
+
+/// `t1` and `t2` both kill `m2`, so each looks redundant. `t1` also covers
+/// `m1`, which runs no test, so no run shows whether `t1` alone kills it.
+/// The matrix is then incomplete and names no redundant test.
+#[test]
+fn a_mutant_that_is_rejected_before_its_tests_gives_no_complete_kill_evidence() {
+    let matrix = |checker: &Arc<FakeChecker>| {
+        let spawner = FakeSpawner::new(script(|_| standard_dry(), |_, run| Ok(all_failed(run))));
+        let mut config = config(1);
+        config.flags = config.flags.with(ScheduleConfigFlags::KILL_MATRIX);
+        let run = run_in(TypecheckMode::All, &spawner, checker, config);
+        let matrix = kill_matrix::build(
+            &kill_matrix::Mode::Full { duplicate_ids: &[] },
+            &run.results,
+            &[],
+            &MutationCompletion::from_reasons(Vec::new()),
+            &[],
+            Some(&run.outcome.test_files),
+        );
+        (run, matrix)
+    };
+    let (rejected, incomplete) = matrix(&FakeChecker::new(m1_breaks));
+    assert!(!rejected.result("m1").kill_matrix_complete);
+    assert!(rejected.result("m2").kill_matrix_complete);
+    assert_eq!(incomplete.status, MutationKillMatrixStatus::Incomplete);
+    assert_eq!(incomplete.reasons, ["incomplete-mutant-results"]);
+    assert!(incomplete.candidates.is_empty(), "{incomplete:?}");
+
+    let (_, complete) = matrix(&FakeChecker::new(|_, _| Ok(TypecheckOutcome::Compiles)));
+    assert_eq!(complete.status, MutationKillMatrixStatus::Complete);
+    assert_eq!(complete.candidates, [tid("t2")]);
 }
 
 #[test]

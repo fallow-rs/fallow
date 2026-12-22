@@ -37353,7 +37353,11 @@
         },
         "compile_error": {
           "type": "integer",
-          "description": "Survived mutants that do not type-check. A report from a version\nbefore `--typecheck` has no such field, so it reads as 0."
+          "description": "Mutants that do not type-check. A report from a version before\n`--typecheck` has no such field, so it reads as 0."
+        },
+        "compile_error_before_tests": {
+          "type": "integer",
+          "description": "The `compile_error` mutants that ran no test, because the type check\nbefore the tests rejected them (`--typecheck=all`). They are part of\n`compile_error`. Absent when zero."
         },
         "not_killed_by_target": {
           "type": "integer",
@@ -37805,6 +37809,10 @@
             "type": "integer"
           },
           "description": "The TypeScript diagnostic codes of the new errors of a\n`compile_error` mutant, sorted, at most 8."
+        },
+        "rejected_before_tests": {
+          "type": "boolean",
+          "description": "True for a `compile_error` mutant that ran no test, because the type\ncheck before the tests rejected it (`--typecheck=all`). Absent for a\n`compile_error` mutant that survived its tests first."
         },
         "equivalence_hint": {
           "anyOf": [

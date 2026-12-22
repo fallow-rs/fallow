@@ -243,11 +243,18 @@ fn the_recount_keeps_a_mutant_of_an_outer_callback_that_spans_the_inner_one() {
 #[test]
 fn a_carried_mutant_moves_in_its_own_callback_of_one_line() {
     let mut functions = vec![callback(Some(FIRST), 1), callback(Some(SECOND), 1)];
-    let second = callback_mutant("second", (36, 37), Some(SECOND), "pruned");
-    merge::move_in_function(&mut functions, &second, MutantStatus::Survived);
+    let second = |status| callback_mutant("second", (36, 37), Some(SECOND), status);
+    merge::move_in_function(&mut functions, &second("pruned"), &second("survived"));
     assert_eq!(functions[0].counts.pruned, 1);
     assert_eq!(functions[1].counts.pruned, 0);
     assert_eq!(functions[1].survived, ["second"]);
+
+    let mut functions = vec![callback(Some(SECOND), 1)];
+    let mut rejected = second("compile_error");
+    rejected.rejected_before_tests = true;
+    merge::move_in_function(&mut functions, &second("pruned"), &rejected);
+    assert_eq!(functions[0].counts.compile_error, 1);
+    assert_eq!(functions[0].counts.executed(), 0, "it ran no test");
 }
 
 #[test]
@@ -259,8 +266,8 @@ fn a_report_without_spans_keeps_the_first_entry_of_the_key() {
     assert_eq!(functions[1].counts.killed, 0);
 
     let mut functions = vec![callback(Some(FIRST), 1), callback(Some(SECOND), 1)];
-    let older = callback_mutant("second", (36, 37), None, "pruned");
-    merge::move_in_function(&mut functions, &older, MutantStatus::Killed);
+    let older = |status| callback_mutant("second", (36, 37), None, status);
+    merge::move_in_function(&mut functions, &older("pruned"), &older("killed"));
     assert_eq!(functions[0].counts.killed, 1, "a mutant without a span");
 }
 
