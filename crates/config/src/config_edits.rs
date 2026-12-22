@@ -157,7 +157,7 @@ fn edit_json(
                                 .ok_or_else(invalid_shape)?
                                 .set_raw_value(raw);
                         }
-                        EntryEdit::Remove => remove_json_entry(entry),
+                        EntryEdit::Remove => remove_json_entry(&entry)?,
                     }
                 }
             }
@@ -362,40 +362,58 @@ fn entry_edits<'a>(
     rest.next().is_none().then_some(edits)
 }
 
-/// Remove a string entry from a JSON array. `CstNode::remove` also removes a
-/// comment at the end of the same line, so keep that comment here.
-fn remove_json_entry(entry: CstNode) {
-    let is_token = |node: &CstNode, value| node.as_token().is_some_and(|t| t.value() == value);
-    let line: Vec<_> = entry
-        .next_siblings()
-        .take_while(|node| !node.is_newline())
-        .collect();
-    let has_comment = line.iter().any(CstNode::is_comment)
-        && line
-            .iter()
-            .all(|node| node.is_trivia() || is_token(node, ',') || is_token(node, ']'));
-    let (true, Some(text)) = (has_comment, entry.as_string_lit()) else {
-        entry.remove();
-        return;
-    };
+/// Remove a string entry and its comma from a JSON array. `CstNode::remove`
+/// also removes the comments next to the entry, so remove single tokens here.
+fn remove_json_entry(entry: &CstNode) -> ConfigWriteResult<()> {
+    let text = entry.as_string_lit().ok_or_else(invalid_shape)?;
+    let after: Vec<_> = entry.next_siblings().collect();
+    let next = after.iter().find(|node| !node.is_trivia());
     // Without a comma after the last entry, the entry before it loses its own.
-    let comma = line.iter().find(|node| is_token(node, ',')).cloned();
-    let comma = comma.or_else(|| entry.previous_siblings().find(|node| is_token(node, ',')));
-    for node in line.iter().take_while(|node| !node.is_comment()) {
-        if let Some(space) = node.as_whitespace() {
-            space.remove();
+    let comma = next
+        .filter(|node| node.is_comma())
+        .cloned()
+        .or_else(|| entry.previous_siblings().find(CstNode::is_comma));
+    let mut spaces: Vec<_> = after
+        .iter()
+        .take_while(|node| node.is_whitespace() || node.is_comma())
+        .cloned()
+        .collect();
+    if let Some(newline) = after.get(spaces.len()).filter(|node| node.is_newline()) {
+        let before: Vec<_> = entry
+            .previous_siblings()
+            .take_while(|node| !node.is_newline())
+            .collect();
+        // Remove the complete line when it has no other text.
+        if before.iter().all(|node| node.to_string().trim().is_empty()) {
+            spaces.extend(before);
+            spaces.push(newline.clone());
         }
     }
-    if let Some(comma) = comma.and_then(|node| node.as_token()) {
+    text.set_raw_value(String::new());
+    for node in spaces.into_iter().filter(|node| node.is_trivia()) {
+        node.remove();
+    }
+    if let Some(comma) = comma {
         comma.remove();
     }
-    text.set_raw_value(String::new());
+    Ok(())
+}
+
+/// Join the text around a removed TOML entry with the text that follows it. A
+/// comment stays on its line, and an entry keeps its own line and indent.
+fn join_toml_text(removed: &str, next: &str) -> String {
+    let rest = next.trim_start();
+    if next[..next.len() - rest.len()].contains('\n') {
+        format!("{}{next}", removed.trim_end())
+    } else {
+        format!("{removed}{rest}")
+    }
 }
 
 /// Edit the entries of a TOML array in place. TOML keeps a comment in the
 /// text around an entry, so the text of a removed entry moves to the next
 /// entry or to the end of the array.
-fn edit_toml_entries(array: &mut toml_edit::Array, edits: Vec<EntryEdit<'_>>) {
+fn edit_toml_entries(array: &mut Array, edits: Vec<EntryEdit<'_>>) {
     fn text(raw: Option<&toml_edit::RawString>) -> &str {
         raw.and_then(toml_edit::RawString::as_str)
             .unwrap_or_default()
@@ -407,13 +425,12 @@ fn edit_toml_entries(array: &mut toml_edit::Array, edits: Vec<EntryEdit<'_>>) {
             return;
         };
         let mut prefix = text(entry.decor().prefix()).to_owned();
-        if let Some(before) = moved.take() {
-            prefix = before + prefix.trim_start();
+        if let Some(removed) = moved.take() {
+            prefix = join_toml_text(&removed, &prefix);
         }
         match edit {
             EntryEdit::Remove => {
-                prefix.push_str(text(entry.decor().suffix()).trim_start());
-                moved = Some(prefix);
+                moved = Some(join_toml_text(&prefix, text(entry.decor().suffix())));
                 array.remove(index);
                 continue;
             }
@@ -427,15 +444,16 @@ fn edit_toml_entries(array: &mut toml_edit::Array, edits: Vec<EntryEdit<'_>>) {
         }
         index += 1;
     }
-    if let Some(before) = moved.filter(|text| text.contains('#')) {
-        let trailing = array.trailing().as_str().unwrap_or_default();
-        let trailing = if trailing.contains('#') {
-            before + trailing.trim_start()
-        } else {
-            format!("{}\n", before.trim_end())
-        };
-        array.set_trailing(trailing);
+    let Some(removed) = moved else { return };
+    let mut trailing = join_toml_text(&removed, array.trailing().as_str().unwrap_or_default());
+    // The closing bracket cannot share the line of a comment.
+    if !trailing.contains('#') {
+        return;
     }
+    if !trailing.trim_end_matches([' ', '\t']).ends_with('\n') {
+        trailing.push('\n');
+    }
+    array.set_trailing(trailing);
 }
 
 #[cfg(test)]
@@ -478,74 +496,114 @@ mod tests {
         assert_eq!(toml, "# About old\nnew = {a = 2}\nlast = true\n");
     }
 
+    fn check_entry_edits(
+        format: ConfigFormat,
+        source: &str,
+        old: &Value,
+        new: &Value,
+        expected: &str,
+    ) {
+        let rendered = render_config_edits(
+            source,
+            format,
+            &object(json!({"a": old})),
+            &object(json!({"a": new})),
+            &|key| (key == "short").then(|| "full".to_owned()),
+        )
+        .unwrap();
+        let parsed: Value = match format {
+            ConfigFormat::Json => crate::jsonc::parse_to_value(&rendered).unwrap(),
+            ConfigFormat::Toml => toml::from_str(&rendered).unwrap(),
+        };
+        assert_eq!(parsed, json!({"a": new}), "{rendered}");
+        assert_eq!(rendered, expected);
+    }
+
     #[test]
-    fn string_entries_change_in_place_and_keep_every_comment() {
-        let rename = |key: &str| (key == "short").then(|| "full".to_owned());
-        for (format, source, old, new, expected) in [
+    fn string_entries_of_json_change_in_place_and_keep_every_comment() {
+        for (source, old, new, expected) in [
             (
-                ConfigFormat::Json,
                 "{\n  \"a\": [\n    // one\n    \"x\", // same x\n    // two\n    \"short\", // same short\n    // three\n    \"y\"\n    // end\n  ]\n}\n",
                 json!(["x", "short", "y"]),
                 json!(["full"]),
                 "{\n  \"a\": [\n    // one\n    // same x\n    // two\n    \"full\" // same short\n    // three\n    // end\n  ]\n}\n",
             ),
             (
-                ConfigFormat::Json,
                 "{\"a\": [\"x\", /* short */ \"short\", \"y\" /* y */]}",
                 json!(["x", "short", "y"]),
                 json!(["full"]),
-                "{\"a\": [ /* short */ \"full\" /* y */]}",
+                "{\"a\": [/* short */ \"full\" /* y */]}",
             ),
             (
-                ConfigFormat::Toml,
+                "{\"a\": [/* why */ \"x\", \"short\"]}",
+                json!(["x", "short"]),
+                json!(["full"]),
+                "{\"a\": [/* why */ \"full\"]}",
+            ),
+            (
+                "{\"a\": [\"x\" // why\n, \"short\"\n, \"y\"]}",
+                json!(["x", "short", "y"]),
+                json!(["full"]),
+                "{\"a\": [// why\n \"full\"\n ]}",
+            ),
+            (
+                "{\"a\": [\n  \"short\", // one\n  \"x\",\n  \"y\"\n]}",
+                json!(["short", "x", "y"]),
+                json!(["full"]),
+                "{\"a\": [\n  \"full\" // one\n]}",
+            ),
+        ] {
+            check_entry_edits(ConfigFormat::Json, source, &old, &new, expected);
+        }
+    }
+
+    #[test]
+    fn string_entries_of_toml_change_in_place_and_keep_every_comment() {
+        for (source, old, new, expected) in [
+            (
                 "a = [\n  # one\n  \"x\", # same x\n  # two\n  \"short\", # same short\n  # three\n  \"y\", # same y\n  # end\n]\n",
                 json!(["x", "short", "y"]),
                 json!(["full"]),
                 "a = [\n  # one\n  # same x\n  # two\n  \"full\", # same short\n  # three\n  # same y\n  # end\n]\n",
             ),
             (
-                ConfigFormat::Toml,
                 "a = [\n  \"short\",\n  # gone\n  \"x\" # same x\n]\n",
                 json!(["short", "x"]),
                 json!(["full"]),
                 "a = [\n  \"full\"\n  # gone\n  # same x\n]\n",
             ),
             (
-                ConfigFormat::Toml,
+                "a = [\"short\", \"x\",\n  # next\n  \"y\",\n]\n",
+                json!(["short", "x", "y"]),
+                json!(["full", "y"]),
+                "a = [\"full\",\n  # next\n  \"y\",\n]\n",
+            ),
+            (
+                "a = [\n  \"short\",\n  \"x\", # same x\n]\n",
+                json!(["short", "x"]),
+                json!(["full"]),
+                "a = [\n  \"full\",\n  # same x\n]\n",
+            ),
+            (
                 "# list\na = [\"x\", \"short\"] # after\n",
                 json!(["x", "short"]),
                 json!(["full"]),
                 "# list\na = [\"full\"] # after\n",
             ),
             (
-                ConfigFormat::Toml,
                 "a = [\n  # one\n  \"x\",\n]\n",
                 json!(["x"]),
                 json!([]),
                 "a = [\n  # one\n]\n",
             ),
             (
-                ConfigFormat::Toml,
                 "# mode\na = \"mild\" # same line\n",
                 json!("mild"),
                 json!("exact"),
                 "# mode\na = \"exact\" # same line\n",
             ),
         ] {
-            let rendered = render_config_edits(
-                source,
-                format,
-                &object(json!({"a": old})),
-                &object(json!({"a": new})),
-                &rename,
-            )
-            .unwrap();
-            let parsed: Value = match format {
-                ConfigFormat::Json => crate::jsonc::parse_to_value(&rendered).unwrap(),
-                ConfigFormat::Toml => toml::from_str(&rendered).unwrap(),
-            };
-            assert_eq!(parsed, json!({"a": new}), "{rendered}");
-            assert_eq!(rendered, expected);
+            check_entry_edits(ConfigFormat::Toml, source, &old, &new, expected);
         }
     }
 

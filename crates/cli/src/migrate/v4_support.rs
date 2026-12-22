@@ -212,7 +212,7 @@ impl RecoveredClones {
                 "keys"
             };
             notes.push(format!(
-                "{display_path}: omits {} {noun} from duplication.ignoredClones ({}). No single clone group in the current sources has such a key, so fallow can report a clone that it hid before. After the migration, run `fallow duplication --format json --quiet`. Review the reported clones. To hide a clone again, add `<fingerprint>:<instance count>` to duplication.ignoredClones.",
+                "{display_path}: omits {} {noun} from duplication.ignoredClones ({}). No single clone group in the current sources has such a key. After the migration, run `fallow duplication --format json --quiet` and review the reported clones. To hide a clone, add `<fingerprint>:<instance count>` to duplication.ignoredClones.",
                 self.omitted.len(),
                 self.omitted.join(", ")
             ));
@@ -489,7 +489,7 @@ fn unupgradable_dead_code_note(display_path: &str, categories: &[(String, usize)
         None => "save a new dead-code baseline".to_owned(),
     };
     format!(
-        "{display_path} is a v3 dead-code baseline with entries that do not name their source file ({counts}). The migration left the complete file unchanged. Move the file out of the project. Then, from the project root, {save} after upgrading. The new baseline accepts all current findings, so review them first."
+        "{display_path} is a v3 dead-code baseline with entries that do not contain all data of a v4 key, for example the source file ({counts}). The migration left the complete file unchanged. Move the file out of the project. Then, from the project root, {save} after upgrading. The new baseline accepts all current findings, so review them first."
     )
 }
 

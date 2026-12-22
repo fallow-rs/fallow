@@ -255,7 +255,9 @@ fn convert_dead_code(
         .as_object_mut()
         .ok_or_else(|| invalid("invalid dead-code baseline"))?;
     fields.remove("kind");
-    if !fields.contains_key("identity") {
+    // V3 also reads a null identity as no identity.
+    if fields.get("identity").is_none_or(Value::is_null) {
+        fields.remove("identity");
         let mut missing_source = Vec::new();
         for (category, entries) in fields.iter_mut() {
             if category == "scope_reasons" || category == "analysis_identity" {

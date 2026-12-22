@@ -2014,10 +2014,13 @@ fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
 /// Write two files with one clone group. Return its full v4 key.
 fn write_clone_pair(root: &std::path::Path) -> String {
     let body = |name: &str| {
-        let lines: String = (0..14)
+        let lines: Vec<String> = (0..14)
             .map(|i| format!("  const v{i} = items.filter((x) => x.id === {i}).length;\n"))
             .collect();
-        format!("export function {name}(items) {{\n{lines}  return v0 + v13;\n}}\n")
+        format!(
+            "export function {name}(items) {{\n{}  return v0 + v13;\n}}\n",
+            lines.concat()
+        )
     };
     fs::create_dir_all(root).unwrap();
     fs::write(root.join("package.json"), r#"{"name":"app","main":"a.js"}"#).unwrap();
@@ -2077,12 +2080,14 @@ fn migrate_v4_omits_unmatched_ignored_clones_and_keeps_the_comments() {
             assert_eq!(run.code, 0, "{edited}: {} {}", run.stdout, run.stderr);
             run
         };
+        let prefix = format!("{shown}: omits 2 keys from duplication.ignoredClones (");
         let omitted = |text: &str| {
-            text.contains(&format!(
-                "{shown}: omits 2 keys from duplication.ignoredClones ("
-            )) && text.contains(&handle)
-                && text.contains("dup:deadbeef:2")
-                && text.contains("fallow duplication --format json --quiet")
+            text.split_once(&prefix)
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .is_some_and(|(keys, rest)| {
+                    keys == format!("{handle}, dup:deadbeef:2")
+                        && rest.contains("fallow duplication --format json --quiet")
+                })
         };
         let before = fs::read_to_string(dir.path().join(edited)).unwrap();
         for (options, unchanged) in [
@@ -2124,6 +2129,34 @@ fn migrate_v4_omits_unmatched_ignored_clones_and_keeps_the_comments() {
 }
 
 #[test]
+fn migrate_v4_package_baseline_agrees_with_the_ignored_clones_of_the_shared_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let full = write_clone_pair(root);
+    // The clone is in the shared root only, so the package run cannot see it.
+    let app = root.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("package.json"), r#"{"name":"lib","main":"i.js"}"#).unwrap();
+    fs::write(app.join("i.js"), "export const answer = 42;\n").unwrap();
+    fs::write(
+        app.join("dupes.json"),
+        r#"{"normalized_clone_fingerprints":[]}"#,
+    )
+    .unwrap();
+    let config = r#"{"duplicates":{"ignoredClones":["SHORT","dup:deadbeef:2"]},"baselines":{"dupes":"dupes.json"}}"#;
+    let short = format!("dup:{}", &full["dup:".len() + 8..]);
+    fs::write(root.join(".fallowrc.json"), config.replace("SHORT", &short)).unwrap();
+
+    for path in [app.as_path(), root] {
+        let path = path.to_str().unwrap();
+        let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+        assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+    }
+    let run = run_fallow_raw(&["duplication", "--root", app.to_str().unwrap(), "--quiet"]);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}
+
+#[test]
 fn migrate_v4_leaves_a_dead_code_baseline_without_source_files_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -2134,7 +2167,7 @@ fn migrate_v4_leaves_a_dead_code_baseline_without_source_files_unchanged() {
         r#"{"baselines":{"deadCode":"base.json"},"rules":{"unused-exports":"error"}}"#,
     )
     .unwrap();
-    let baseline = r#"{"unused_files":["old.js"],"unused_exports":["b.js:x"],"unused_types":[],"unused_dependencies":["left-pad","isbot"],"unused_dev_dependencies":["react-dom"]}"#;
+    let baseline = r#"{"unused_files":["old.js"],"unused_exports":["b.js:x"],"unused_types":[],"unused_dependencies":["left-pad","isbot"],"unused_dev_dependencies":["react-dom"],"identity":null}"#;
     fs::write(root.join("base.json"), baseline).unwrap();
 
     let args = ["migrate", "v4", "--root", path, "--format", "json"];

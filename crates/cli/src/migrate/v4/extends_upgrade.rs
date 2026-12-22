@@ -77,15 +77,12 @@ fn upgrade_ancestor(
             .0;
             let mut after = before.clone();
             config::reconcile_inherited_normalization(&mut after, &effective, pre_upgrade)?;
-            record_ancestor_edit(
-                plan,
-                ancestor,
-                file,
-                &before,
+            let upgrade = AncestorUpgrade {
+                before: &before,
                 after,
-                &FxHashMap::default(),
-                overrides,
-            )?;
+                clone_names: FxHashMap::default(),
+            };
+            record_ancestor_edit(plan, ancestor, file, upgrade, overrides)?;
         }
         return Ok(());
     }
@@ -112,8 +109,7 @@ fn upgrade_ancestor(
         config::keep_own_v3_mode(&mut after, &before, &effective)?;
     }
     extract_embedded_regression(plan, ancestor, &before)?;
-    let mut clone_names = FxHashMap::default();
-    if let Some(keys) = ignored {
+    let clone_names = if let Some(keys) = ignored {
         let mut merged = effective;
         if merged == before {
             merged = after.clone();
@@ -132,8 +128,10 @@ fn upgrade_ancestor(
         let recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
         notes.extend(recovered.notes(&shown_path(&plan.root, ancestor)));
         after["duplication"]["ignoredClones"] = json!(recovered.kept);
-        clone_names = recovered.renamed;
-    }
+        recovered.renamed
+    } else {
+        FxHashMap::default()
+    };
     notes.extend(config::test_patterns_note(&pinned));
     for note in notes {
         if note != security::DEFAULT_SCOPE_NOTE && !plan.notes.contains(&note) {
@@ -143,26 +141,34 @@ fn upgrade_ancestor(
     if after.pointer("/duplication/tests/ignore").is_some() {
         plan.note_v4_only_key("duplication.tests.ignore");
     }
-    record_ancestor_edit(
-        plan,
-        ancestor,
-        file,
-        &before,
+    let upgrade = AncestorUpgrade {
+        before: &before,
         after,
-        &clone_names,
-        overrides,
-    )
+        clone_names,
+    };
+    record_ancestor_edit(plan, ancestor, file, upgrade, overrides)
+}
+
+/// The values of one extended config before and after its upgrade.
+struct AncestorUpgrade<'a> {
+    before: &'a Value,
+    after: Value,
+    /// Each short clone key with its full v4 key.
+    clone_names: FxHashMap<String, String>,
 }
 
 fn record_ancestor_edit(
     plan: &mut Plan,
     ancestor: &Path,
     mut file: Edit,
-    before: &Value,
-    after: Value,
-    clone_names: &FxHashMap<String, String>,
+    upgrade: AncestorUpgrade<'_>,
     overrides: &mut FxHashMap<PathBuf, Value>,
 ) -> Result<(), String> {
+    let AncestorUpgrade {
+        before,
+        after,
+        clone_names,
+    } = upgrade;
     if before != &after {
         let format = config_format(ancestor);
         file.after = render_config_edits(
@@ -170,7 +176,7 @@ fn record_ancestor_edit(
             format,
             before.as_object().ok_or("Expected a config object")?,
             after.as_object().ok_or("Expected a config object")?,
-            &|key| v4_spelling(key, clone_names),
+            &|key| v4_spelling(key, &clone_names),
         )
         .map_err(|e| e.to_string())?;
         if parse(&file.after, format)? != after {

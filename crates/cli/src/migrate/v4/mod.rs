@@ -257,12 +257,17 @@ fn add_package_baselines(
         return Ok(());
     }
     let root = plan.root.clone();
+    let mut owner = support::load_upgraded_settings(&upgraded)?;
     let mut settings = support::load_package_settings(upgraded, dir, &root)?;
-    let mut clones = support::CloneKeys::new(&root);
-    if let Some(keys) = ignored {
-        support::recover_ignored(&mut clones, &mut settings, &keys)?;
+    if let Some(keys) = ignored.filter(|_| settings.baselines.duplication.is_some()) {
+        // The baseline records the ignored keys of the shared config. Recover
+        // them in its directory, so they agree with its own migration. That
+        // migration also reports the keys that it omits.
+        let mut clones = support::CloneKeys::new(dir);
+        settings.duplication.ignored_clones =
+            support::recover_ignored(&mut clones, &mut owner, &keys)?.kept;
     }
-    support::add_baselines(plan, &settings, &mut clones)?;
+    support::add_baselines(plan, &settings, &mut support::CloneKeys::new(&root))?;
     Ok(())
 }
 
@@ -366,14 +371,15 @@ fn plan(
     config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(&merged)?;
     let mut clones = support::CloneKeys::new(&root);
-    let mut clone_names = rustc_hash::FxHashMap::default();
-    if let Some(keys) = ignored {
+    let clone_names = if let Some(keys) = ignored {
         let recovered = support::recover_ignored(&mut clones, &mut settings, &keys)?;
         plan.notes
             .extend(recovered.notes(&shown_path(&root, &path)));
         after["duplication"]["ignoredClones"] = json!(recovered.kept);
-        clone_names = recovered.renamed;
-    }
+        recovered.renamed
+    } else {
+        rustc_hash::FxHashMap::default()
+    };
     let saved = support::add_baselines(&mut plan, &settings, &mut clones)?;
     config::keep_recorded_files(&before, &mut after, &saved, &mut pinned);
     // A change of the recorded file set makes the saved baseline incompatible.
