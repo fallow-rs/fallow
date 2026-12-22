@@ -1452,7 +1452,7 @@ test("--follow-main waits for a newer commit after a cancel and passes", async (
   assert.deepEqual(lines, ["Commit bbbbbbbbbbbb: all checks passed (pass=1 skipping=1)."]);
 });
 
-test("a failed Dependabot update run does not count and stays visible", async () => {
+test("Dependabot update runs do not count and stay visible", async () => {
   const run = (workflowName, event, conclusion, displayTitle = workflowName) => ({
     workflowName,
     displayTitle,
@@ -1485,9 +1485,14 @@ test("a failed Dependabot update run does not count and stays visible", async ()
   });
   const followed = report(await follow(script), "Commit bbbbbbbbbbbb");
   assert.equal(followed.code, 0);
+  assert.deepEqual(
+    script.waits.map(({ sha }) => sha),
+    [ORIGIN, NEWER],
+  );
   assert.deepEqual(followed.lines.slice(1), [
-    "Dependabot update runs without a pass (fail=1). They do not test the commit, so they do not change the result:",
+    "Dependabot update runs without a pass (fail=1 pending=1). They do not test the commit, so they do not change the result:",
     "  UPDATE FAIL: npm in /editors https://example.invalid/npm%20in%20%2Feditors",
+    "  UPDATE PENDING: npm in /tools https://example.invalid/npm%20in%20%2Ftools",
   ]);
 
   const failed = await waitFor([run("CI", "push", "failure"), ...updates]);

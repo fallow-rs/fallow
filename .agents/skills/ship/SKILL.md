@@ -82,7 +82,7 @@ request, also follow [the serial merge reference](references/serial-merge.md).
    commit. The script takes the runs that GitHub created for the commit,
    and stops when all of them are complete for a short time. Dependabot
    update runs do not test the commit, so they do not count. The script
-   lists the update runs that failed. A newer push
+   lists the update runs without a pass. A newer push
    to the base branch cancels the runs of the merged commit. With
    `--follow`, the script then waits for the newest commit of
    `origin/<base branch>` that contains the merged commit, and prints one

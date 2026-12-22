@@ -53,7 +53,10 @@ const FAILED_BUCKETS = new Set(["fail", "cancel"]);
 // gh run list matches --commit only against the full SHA. A short SHA gives
 // an empty list and no error, so the wait would never see a run.
 const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/u;
-const RUN_LIST_LIMIT = 100;
+// gh stops at this count, and update runs use a part of it. So the limit is the
+// largest count that the GitHub API gives for one commit. gh reads the next
+// page only when more runs exist.
+const RUN_LIST_LIMIT = 1000;
 // GitHub starts other `dynamic` runs for a push, for example the default setup
 // of CodeQL. Those runs test the commit, so the event alone is not sufficient.
 const UPDATE_RUN_EVENT = "dynamic";
@@ -140,7 +143,7 @@ the wait.
 GitHub attaches Dependabot update runs to the newest commit of the default
 branch. With --commit, these runs do not count: the wait does not include
 them, and they do not change the exit code. The script lists each update run
-that failed or was cancelled.
+that has no pass, also a run that is still pending at the last read.
 
 When the change touches ${RELEASED_SKILLS_ROOT.join("/")}/, the script prints the companion
 sync step: after a pass with --pr, and on any result with --commit. With
@@ -154,7 +157,8 @@ the changed files only prints a warning.
 Options:
   --pr <number>           The pull request.
   --commit <sha>          The full 40-character commit SHA. Each workflow
-                          run of the commit counts as one check.
+                          run of the commit counts as one check, except a
+                          Dependabot update run.
   --repo <owner/name>     The repository (default: the repository of the
                           working directory).
   --min-checks <count>    The count of checks that must exist. Use the
@@ -1547,16 +1551,19 @@ const EXIT_CODES = {
   approval: 5,
 };
 
-/** Print the Dependabot update runs that failed or were cancelled. */
+/**
+ * Print the Dependabot update runs without a pass. A pending run is in the
+ * list too, because the wait can end before that run fails.
+ */
 const reportUpdates = (updates, log) => {
-  const failed = updates.filter(({ bucket }) => FAILED_BUCKETS.has(bucket));
-  if (failed.length === 0) {
+  const open = updates.filter(({ bucket }) => bucket !== PASS_BUCKET && bucket !== "skipping");
+  if (open.length === 0) {
     return;
   }
   log(
-    `Dependabot update runs without a pass (${bucketSummary(failed)}). They do not test the commit, so they do not change the result:`,
+    `Dependabot update runs without a pass (${bucketSummary(open)}). They do not test the commit, so they do not change the result:`,
   );
-  for (const { bucket, name, link } of failed) {
+  for (const { bucket, name, link } of open) {
     log(`  UPDATE ${bucket.toUpperCase()}: ${name} ${link ?? ""}`.trimEnd());
   }
 };
