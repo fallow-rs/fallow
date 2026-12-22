@@ -560,12 +560,8 @@ fn sarif_percent_encodes_special_filename_uris_without_changing_codeclimate_path
     git(root, &["init", "-b", "main"]);
     commit_all(root, "base");
 
-    let cases: &[(&str, &str)] = &[
-        (
-            "src/#hash?query&equals=.ts",
-            "src/%23hash%3Fquery&equals=.ts",
-        ),
-        ("src/what?query.ts", "src/what%3Fquery.ts"),
+    let mut cases: Vec<(&str, &str)> = vec![
+        ("src/#hash&equals=.ts", "src/%23hash&equals=.ts"),
         ("src/percent%25.ts", "src/percent%2525.ts"),
         ("src/100% done.ts", "src/100%25%20done.ts"),
         ("src/space name.ts", "src/space%20name.ts"),
@@ -575,8 +571,17 @@ fn sarif_percent_encodes_special_filename_uris_without_changing_codeclimate_path
         ),
         ("src/[brackets].ts", "src/%5Bbrackets%5D.ts"),
     ];
+    // Windows NTFS rejects `?` in filenames; keep the `?` URI cases on Unix.
+    #[cfg(not(windows))]
+    cases.extend_from_slice(&[
+        (
+            "src/#hash?query&equals=.ts",
+            "src/%23hash%3Fquery&equals=.ts",
+        ),
+        ("src/what?query.ts", "src/what%3Fquery.ts"),
+    ]);
 
-    for (path, _) in cases {
+    for (path, _) in &cases {
         write(root, path, "export const orphan = 1;\n");
     }
 
