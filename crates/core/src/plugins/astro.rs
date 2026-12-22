@@ -3,8 +3,8 @@
 //! Detects Astro projects and marks pages, layouts, content, and middleware
 //! as entry points. Parses astro.config to extract referenced dependencies,
 //! the Vite aliases, and the Starlight `components` overrides and `customCss`
-//! entries. Reads the `layout` of Markdown pages. `srcDir` moves each source
-//! location, and `fetchFile` names the request handler.
+//! entries. Reads the `layout` of Markdown pages and the request handler.
+//! `srcDir` moves each source location.
 
 use std::path::Path;
 
@@ -13,11 +13,14 @@ use oxc_ast::ast::{
     Statement,
 };
 
-use super::source_locations::SourceLocations;
+use super::source_locations::{SourceLocations, is_active_config};
 use super::{Plugin, PluginResult, config_parser};
+use crate::discover::project_read;
 
 #[path = "astro_frontmatter_layout.rs"]
 mod frontmatter_layout;
+#[path = "astro_request_handler.rs"]
+mod request_handler;
 
 const ENABLERS: &[&str] = &["astro"];
 
@@ -28,22 +31,25 @@ const ENTRY_PATTERNS: &[&str] = &[
     "src/middleware.{js,ts,mjs,mts,cjs,cts}",
     "src/middleware/index.{js,ts,mjs,mts,cjs,cts}",
     "src/actions/index.{js,ts,mjs,mts,cjs,cts}",
-    "src/fetch.{js,ts,mjs,mts}",
-];
-
-const SRC_DIR: &str = "src";
-/// The request handler of Astro 7, which the build imports.
-const FETCH_FILE: &str = "src/fetch";
-
-const CONFIG_PATTERNS: &[&str] = &["astro.config.{ts,js,mjs}", "astro.config.{cjs,mts,cts}"];
-
-const ALWAYS_USED: &[&str] = &[
-    "astro.config.{ts,js,mjs}",
-    "astro.config.{cjs,mts,cts}",
-    "src/content/config.{js,ts,mjs,mts,cjs,cts}",
     "src/content.config.{js,ts,mjs,mts,cjs,cts}",
     "src/live.config.{js,ts,mjs,mts,cjs,cts}",
 ];
+
+const SRC_DIR: &str = "src";
+
+/// The config names that Astro searches, in order.
+const CONFIG_FILES: &[&str] = &[
+    "astro.config.mjs",
+    "astro.config.js",
+    "astro.config.ts",
+    "astro.config.mts",
+    "astro.config.cjs",
+    "astro.config.cts",
+];
+
+const CONFIG_PATTERNS: &[&str] = &["astro.config.{ts,js,mjs}", "astro.config.{cjs,mts,cts}"];
+
+const ALWAYS_USED: &[&str] = &["astro.config.{ts,js,mjs}", "astro.config.{cjs,mts,cts}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["astro", "@astrojs/check", "@astrojs/ts-plugin"];
 
@@ -77,7 +83,6 @@ const ENDPOINT_EXPORTS: &[&str] = &[
 const MIDDLEWARE_EXPORTS: &[&str] = &["onRequest"];
 const CONTENT_EXPORTS: &[&str] = &["collections"];
 const ACTION_EXPORTS: &[&str] = &["server"];
-const FETCH_EXPORTS: &[&str] = &["default"];
 /// Astro reads the exported `Props` type of a component to type
 /// `Astro.props`, so no other file needs to import it.
 const COMPONENT_EXPORTS: &[&str] = &["Props"];
@@ -133,7 +138,6 @@ impl Plugin for AstroPlugin {
             ),
             ("src/live.config.{js,ts,mjs,mts,cjs,cts}", CONTENT_EXPORTS),
             ("src/actions/index.{js,ts,mjs,mts,cjs,cts}", ACTION_EXPORTS),
-            ("src/fetch.{js,ts,mjs,mts}", FETCH_EXPORTS),
             ("**/*.astro", COMPONENT_EXPORTS),
         ]
     }
@@ -143,8 +147,14 @@ impl Plugin for AstroPlugin {
         result.set_production_output_bundling(super::production_output::astro_package_bundling(
             pkg, root,
         ));
-        // Astro needs no config file, so the config hook can not read the pages.
-        frontmatter_layout::credit_page_layouts(&mut result, SRC_DIR, root);
+        // Astro needs no config file, so the config hook does not always run.
+        let has_config = CONFIG_FILES
+            .iter()
+            .any(|name| project_read::is_probed_file(&root.join(name)));
+        if !has_config {
+            frontmatter_layout::credit_page_layouts(&mut result, SRC_DIR, root);
+            request_handler::credit_default(&mut result, root);
+        }
         result
     }
 
@@ -177,39 +187,23 @@ impl Plugin for AstroPlugin {
 }
 
 impl AstroPlugin {
-    /// Move the static patterns to the directory that `srcDir` names, and the
-    /// request handler to the file that `fetchFile` names inside it.
+    /// Move the static patterns to the directory that `srcDir` names. Then
+    /// credit the files that Astro finds in that directory by content.
     fn apply_source_locations(
         &self,
         result: &mut PluginResult,
         ast: &config_parser::ParsedConfigAst<'_, '_>,
         root: &Path,
     ) {
+        if !is_active_config(ast.path, CONFIG_FILES) {
+            return;
+        }
         let mut locations = SourceLocations::new(ast.path, root);
         locations.add(SRC_DIR, &ast.option_paths(&["srcDir"]));
-        let fetch_files: Vec<Option<String>> = ast
-            .option_paths(&["fetchFile"])
-            .into_iter()
-            .flat_map(|name| match name {
-                Some(name) => locations
-                    .paths(SRC_DIR)
-                    .iter()
-                    .map(|src| {
-                        Some(format!(
-                            "/{}",
-                            format!("{src}/{name}").trim_start_matches('/')
-                        ))
-                    })
-                    .collect(),
-                None => vec![None],
-            })
-            .collect();
-        locations.add(FETCH_FILE, &fetch_files);
         locations.apply(self, result);
-        if locations.is_moved(SRC_DIR) {
-            for src in locations.paths(SRC_DIR) {
-                frontmatter_layout::credit_page_layouts(result, src, root);
-            }
+        for src in locations.paths(SRC_DIR) {
+            frontmatter_layout::credit_page_layouts(result, src, root);
+            request_handler::credit(result, ast, src, root);
         }
     }
 }
@@ -476,6 +470,7 @@ mod tests {
         assert!(moved.replace_entry_patterns && moved.replace_used_export_rules);
         let patterns = entries(&moved);
         assert!(patterns.contains(&"www/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}"));
+        assert!(patterns.contains(&"www/content.config.{js,ts,mjs,mts,cjs,cts}"));
         assert!(patterns.contains(&"www/server/app.{js,ts,mjs,mts}"));
         assert!(!patterns.iter().any(|pattern| pattern.starts_with("src/")));
         assert!(moved.used_exports.iter().any(|rule| {
@@ -491,7 +486,17 @@ mod tests {
         assert!(patterns.contains(&"src/fetch.{js,ts,mjs,mts}"));
 
         let unchanged = resolve("export default { srcDir: './src' };");
-        assert!(!unchanged.replace_entry_patterns && unchanged.entry_patterns.is_empty());
+        assert!(!unchanged.replace_entry_patterns);
+        assert_eq!(
+            entries(&unchanged),
+            [
+                "src/fetch.{js,ts,mjs,mts}",
+                "src/fetch/index.{js,ts,mjs,mts}"
+            ]
+        );
+
+        let disabled = resolve("export default { fetchFile: null };");
+        assert!(disabled.entry_patterns.is_empty());
     }
 
     #[test]

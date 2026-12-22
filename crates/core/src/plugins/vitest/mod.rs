@@ -12,6 +12,7 @@ use oxc_ast::ast::{
 };
 
 use super::config_parser;
+use super::package_major::package_major;
 use super::test_alias;
 use super::{PathRule, Plugin, PluginResult};
 
@@ -674,66 +675,10 @@ fn is_shadowed_vite_config(config_path: &Path, project_root: &Path) -> bool {
 /// The installed version wins over the declared range. When neither gives a
 /// major, the plugin follows Vitest 5.
 fn vitest_inherits_by_default(config_path: &Path, root: &Path) -> bool {
-    let dirs: Vec<&Path> = config_path
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
-        .collect();
-    let scope = fallow_config::project_scope_base(root);
-    let major = dirs
-        .iter()
-        .find_map(|dir| installed_vitest_major(&scope, dir))
-        .or_else(|| dirs.iter().find_map(|dir| declared_vitest_major(dir)));
+    let major = config_path
+        .parent()
+        .and_then(|dir| package_major("vitest", dir, root));
     major.is_none_or(|major| major >= VITEST_INHERIT_BY_DEFAULT_MAJOR)
-}
-
-/// The major of the Vitest that is installed below `dir`. The manifest read
-/// is bounded and must resolve inside the project scope base `scope`.
-fn installed_vitest_major(scope: &Path, dir: &Path) -> Option<u64> {
-    let manifest = dir.join("node_modules/vitest/package.json");
-    let source = fallow_config::PackageJson::read_source_in_scope(scope, &manifest).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&source).ok()?;
-    leading_major(value.get("version")?.as_str()?)
-}
-
-fn declared_vitest_major(dir: &Path) -> Option<u64> {
-    let pkg = fallow_config::PackageJson::load(&dir.join("package.json")).ok()?;
-    let range = [
-        &pkg.dependencies,
-        &pkg.dev_dependencies,
-        &pkg.peer_dependencies,
-        &pkg.optional_dependencies,
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|deps| deps.get("vitest"))?;
-    range_max_major(range)
-}
-
-/// The highest major that a version range admits, or `None` when the range
-/// has no upper major, such as `>=4`, `*`, `latest` or `catalog:`.
-fn range_max_major(range: &str) -> Option<u64> {
-    let range = range.strip_prefix("npm:vitest@").unwrap_or(range);
-    let mut max = None;
-    for alternative in range.split("||") {
-        let alternative = alternative.trim();
-        if alternative.starts_with('>') {
-            return None;
-        }
-        let major = leading_major(alternative)?;
-        max = max.max(Some(major));
-    }
-    max
-}
-
-/// The major of a version or of a `^`, `~`, `=` or `v` prefixed range.
-fn leading_major(version: &str) -> Option<u64> {
-    let digits: String = version
-        .trim_start_matches(['^', '~', '=', 'v', ' '])
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse().ok()
 }
 
 /// The JSX transform settings of one config object (`oxc.jsx` or the older

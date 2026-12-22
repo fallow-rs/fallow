@@ -5,7 +5,9 @@
 //! moves the default patterns of a plugin needs each possible value, and it
 //! needs to know when the default of the tool stays possible.
 
-use oxc_ast::ast::{Expression, LogicalOperator, ObjectExpression, ObjectPropertyKind};
+use oxc_ast::ast::{
+    Expression, LogicalOperator, ObjectExpression, ObjectPropertyKind, Program, Statement,
+};
 
 use super::config_parser::{
     ParsedConfigAst, expression_to_path_string, find_merged_config_objects, find_property,
@@ -26,13 +28,19 @@ pub fn option_paths(object: &ObjectExpression<'_>, path: &[&str]) -> Vec<Option<
 }
 
 impl ParsedConfigAst<'_, '_> {
-    /// [`option_paths`] of the exported config object. The list is empty when
-    /// the config does not set the first key of `path`.
+    /// [`option_paths`] of the exported config object, or of each branch when a
+    /// conditional selects the config. The list is empty when the config does
+    /// not set the first key of `path`.
     pub(crate) fn option_paths(&self, path: &[&str]) -> Vec<Option<String>> {
         let Some(first) = path.first() else {
             return Vec::new();
         };
         self.read(|program| {
+            if let Some(conditional) = exported_conditional(program) {
+                let mut values = Vec::new();
+                collect_from_expression(conditional, path, 0, &mut values);
+                return Some(values);
+            }
             find_merged_config_objects(program)
                 .into_iter()
                 .rev()
@@ -40,6 +48,24 @@ impl ParsedConfigAst<'_, '_> {
                 .map(|object| option_paths(object, path))
         })
         .unwrap_or_default()
+    }
+}
+
+/// The conditional that selects the default export, also as the first argument
+/// of a wrapper such as `defineConfig(...)`.
+fn exported_conditional<'a>(program: &'a Program<'a>) -> Option<&'a Expression<'a>> {
+    let mut expression = program.body.iter().find_map(|statement| match statement {
+        Statement::ExportDefaultDeclaration(export) => export.declaration.as_expression(),
+        _ => None,
+    })?;
+    loop {
+        match expression.get_inner_expression() {
+            Expression::CallExpression(call) => {
+                expression = call.arguments.first()?.as_expression()?;
+            }
+            Expression::ConditionalExpression(_) => return Some(expression),
+            _ => return None,
+        }
     }
 }
 
@@ -140,6 +166,10 @@ mod tests {
         assert_eq!(
             params("export default { files: { lib: 'x' } };"),
             [None::<String>]
+        );
+        assert_eq!(
+            params("export default defineConfig(flag ? { files: { params: 'a' } } : {});"),
+            [set("a"), None]
         );
         assert!(params("export default { other: true };").is_empty());
     }
