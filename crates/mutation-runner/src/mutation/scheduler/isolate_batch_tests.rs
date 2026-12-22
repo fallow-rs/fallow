@@ -3,13 +3,13 @@
 
 use super::*;
 
-/// The `isolate_passing_batches` value of each run of `id`, in run order.
+/// Whether each run of `id` asks for runs of each file alone, in run order.
 fn isolate_flags(spawner: &FakeSpawner, id: &str) -> Vec<bool> {
     spawner
         .runs()
         .into_iter()
         .filter(|(_, run)| run.mutant_id.as_deref() == Some(id))
-        .map(|(_, run)| run.isolate_passing_batches)
+        .map(|(_, run)| run.shared_pass == SharedPass::IsolatedNow)
         .collect()
 }
 
@@ -65,6 +65,7 @@ fn isolated_kill(run: &RunRequest, killer: &str) -> Response {
     };
     Response::Run(RunResult {
         isolated_after_pass: true,
+        shared_process: false,
         ..result
     })
 }
@@ -135,11 +136,80 @@ fn a_run_with_isolation_gets_the_watchdog_wait_of_two_passes() {
         .iter()
         .map(|(_, run)| run)
         .enumerate()
-        .find(|(_, run)| run.isolate_passing_batches)
+        .find(|(_, run)| run.shared_pass == SharedPass::IsolatedNow)
         .expect("the retry of the survivor");
     assert!(
         waits[index].as_millis() > 2 * u128::from(retry.timeout_ms),
         "{waits:?} for a timeout of {} ms",
         retry.timeout_ms
     );
+}
+
+/// The schedule of `mutant` in the plan of [`two_file_dry`] when each run
+/// that allows a shared process survives in one, and `retry` answers each
+/// other run.
+fn shared_survivor(
+    config: &ScheduleConfig,
+    retry: impl Fn(&RunRequest) -> Response + Send + Sync + 'static,
+) -> (Vec<RunRequest>, MutantOutcome) {
+    let spawner = FakeSpawner::new(script(
+        |_| two_file_dry(),
+        move |_, run| {
+            if run.shared_pass != SharedPass::IsolatedInRetry {
+                return Ok(retry(run));
+            }
+            let Response::Run(result) = run_result(run, RunStatus::Survived, None) else {
+                unreachable!("run_result gives a run result")
+            };
+            Ok(Response::Run(RunResult {
+                shared_process: true,
+                ..result
+            }))
+        },
+    ))
+    .with_control(|_, run| Ok(default_control(run)));
+    let mut plan = plan(&["m1"]);
+    plan.test_files.push("test/b.test.ts".to_owned());
+    let outcome = run_schedule(&spawner, &plan, config).expect("run");
+    let runs = spawner.runs().into_iter().map(|(_, run)| run).collect();
+    (runs, outcome.results["m1"].clone())
+}
+
+#[test]
+fn a_pass_in_a_shared_process_never_decides_a_mutant() {
+    // The retry is the first run with each file alone, so its kill is no
+    // disagreement, and its timeout is no survivor.
+    for (status, killer, expected) in [
+        (RunStatus::Survived, None, MutantStatus::Survived),
+        (RunStatus::Killed, Some(B_TEST), MutantStatus::Killed),
+        (RunStatus::Timeout, None, MutantStatus::Timeout),
+    ] {
+        let (runs, result) =
+            shared_survivor(&config(1), move |run| run_result(run, status, killer));
+        assert_eq!(result.status, expected);
+        assert_eq!(runs.len(), 2, "{expected:?}");
+        assert_eq!(runs[0].shared_pass, SharedPass::IsolatedInRetry);
+        assert_eq!(runs[1].shared_pass, SharedPass::IsolatedNow);
+        assert!(runs[1].timeout_ms >= 2 * runs[0].timeout_ms);
+    }
+}
+
+#[test]
+fn a_run_with_no_retry_of_its_survivor_does_not_allow_a_shared_process() {
+    let static_run = FakeSpawner::new(script(
+        |_| DryRunResult {
+            static_hits: vec!["m1".to_owned()],
+            ..standard_dry()
+        },
+        |_, run| Ok(run_result(run, RunStatus::Survived, None)),
+    ));
+    run_schedule(&static_run, &plan(&["m1"]), &config(1)).expect("run");
+    let mut matrix = config(1);
+    matrix.flags = matrix.flags.with(ScheduleConfigFlags::KILL_MATRIX);
+    let (matrix_runs, _) =
+        shared_survivor(&matrix, |run| run_result(run, RunStatus::Survived, None));
+    let runs = static_run.runs().into_iter().map(|(_, run)| run);
+    for run in runs.chain(matrix_runs) {
+        assert_ne!(run.shared_pass, SharedPass::IsolatedInRetry, "{run:?}");
+    }
 }

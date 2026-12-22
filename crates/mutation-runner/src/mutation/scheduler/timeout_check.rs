@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use fallow_output::MutantStatus;
 
-use super::super::protocol::{Request, Response, RunRequest, RunStatus};
+use super::super::protocol::{Request, Response, RunRequest, RunStatus, SharedPass};
 use super::control::control_fault;
 use super::{
     Attempt, Capabilities, Job, Phase, ScheduleError, Worker, loop_budget_ms, reserve, round_ms,
@@ -242,7 +242,7 @@ impl Worker<'_> {
             bail: true,
             worker_mode: None,
             confirm_reused_kills: false,
-            isolate_passing_batches: false,
+            shared_pass: SharedPass::Unconfirmed,
         });
         let watchdog = Duration::from_millis(job.watchdog_ms());
         let link = self.link.as_mut()?;

@@ -1411,9 +1411,11 @@ exception (see [Timeouts](#timeouts)).
   run finished all tests with the mutant active. Host load alone can make
   the retry time out, so the timeout is no proof that the tests detect the
   mutant. A `killed` retry of a survivor gives `flaky` when a test of the
-  first run kills it. The exception is a kill in the runs of each `bun test`
-  file alone after a process of more files passed: that kill is `killed`
+  first run kills it. The exception is a kill in the runs of each `node:test`
+  or `bun test` file alone after a shared process passed: that kill is `killed`
   (see "`node:test` and `bun test`").
+  After a `node:test` first run in a unit, the retry alone decides, so its
+  `timeout` stays `timeout`.
 - An unsettled first-pass `timeout` whose doubled-timeout retry returns
   `survived` runs a confirmation pass instead of becoming `flaky`
   (issue #6127). When the mutant has whole-file confirmation tests, the
@@ -2403,8 +2405,57 @@ itself, so the next mutant run gets the same process.
 ### `node:test` and `bun test`
 
 - Each dry run starts one test process for each test file. The `node:test`
-  adapter uses `run()` of `node:test` with process isolation, also in a
-  mutant run. The `bun test` adapter starts `bun test` with a JUnit report.
+  adapter uses `run()` of `node:test` with process isolation. The `bun test`
+  adapter starts `bun test` with a JUnit report.
+- A `node:test` mutant run puts the covering files in one unit child: a
+  process that runs one mutant and its files in run order, then exits
+  (`adapters/node-test-unit.mjs`). The child calls `run()` with
+  `isolation: "none"` one time for each file, because one call with more files
+  loads all of them before the first test. So the first file runs before any
+  other file loads, and a failed test of that file decides the run.
+- The adapter keeps one spare unit child (`adapters/node-test-pool.mjs`). It
+  starts and loads the runtime while the unit before it runs. No child
+  outlives the companion.
+- Each `node:test` file has a state. A file starts as `cold`: it runs in a
+  process of its own. A mode check runs files in a unit child with no mutant
+  and makes a file `unit` or `refused`. The test ids, the statuses and the hits
+  of each test must equal the dry run. There are two checks:
+  - A joint check runs when the first file of a mutant passes and 3 or more
+    `cold` files remain. It runs these files in one child. A file that does
+    not pass it stays `cold`.
+  - A check alone runs one file when the cold runs of the file cost as much as
+    the check. It also compares the hits outside each test and the loaded
+    source files. Only this check can refuse a file.
+- A file that did not pass a check alone does not start a unit, so the first
+  file of a mutant runs cold until then. Most kills come from that file.
+- A file whose dry run takes more than 1 second stays `cold`. The refusal
+  reasons are:
+  - `require-hook` or `loader-flag`: the test script flags or `NODE_OPTIONS`
+    have `--require`, `--import` or a loader flag. Such a module loads before
+    the child knows its mutant.
+  - `unsupported-node`: units need Node.js 24.23 or a later 24 release, or
+    Node.js 26.12 or a later 26 release. An earlier release ignores the name
+    patterns of an in-process run, or hides a load error of a file.
+  - `mode-check-mismatch`: the check differs from the dry run.
+  - `child-fault`: the child did not finish the check, for example because the
+    file awaits a test at its top level.
+- These cases run each file of the unit again in a process of its own, and
+  these runs decide: a test fails after the first file or in a file with no
+  passed check alone, a file fails outside a test, a requested test has no
+  result, or the child does not finish. The file
+  that failed in the unit runs first, so a kill needs one more process only.
+- An earlier file of a unit can also make a later file pass with the mutant
+  active. So a pass in a unit never decides a mutant. The scheduler sends
+  `share_process: true` only for a first run whose survivor gets a retry. Each
+  other run uses a process for each file: a static mutant, a run with
+  `--kill-matrix` or `--kill-matrix-for`, each retry and each control run. A
+  survivor of a unit has `shared_process: true` in the run result. Its retry
+  gets twice the time limits, and it alone decides:
+  - a pass gives `survived`;
+  - a kill gives `killed`, not `flaky`, after the control run of issue #6280;
+  - a timeout gives `timeout`.
+  A survivor with no retry, because the time budget ended, has
+  `unretried: true` as in each other run.
 - A `bun test` mutant run puts the covering files of one `bunfig.toml`
   folder in one process, in the run order. An earlier file of such a process
   can leave global state, for example `process.env.NODE_ENV`, that makes a
@@ -2547,8 +2598,9 @@ itself, so the next mutant run gets the same process.
   including when the test ignores its child's output or exit status. The
   baseline then fails, or the mutant has a runtime error and the run is
   incomplete. Edited or transformed copies cannot be attributed by bytes.
-- The in-process mode of `node:test` (`isolation: "none"`) is not
-  supported.
+- A project that runs its own tests with the in-process mode of `node:test`
+  (`isolation: "none"`) is not supported: the dry run starts one process for
+  each file.
 - Neither runtime can load a Vue, Svelte or Astro component file. The
   `node:test` hook calls the default loader first, and that loader refuses
   the file type. The Bun hook serves the copy with a TypeScript loader, and

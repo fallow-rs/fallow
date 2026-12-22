@@ -136,7 +136,15 @@ impl Attempt {
                 )
                 .with_value(
                     AttemptFlags::ISOLATED_AFTER_PASS,
-                    result.isolated_after_pass,
+                    result.isolated_after_pass
+                        || decided.status == MutantStatus::Killed
+                            && job.flags.contains(
+                                crate::mutation::scheduler::JobFlags::CONFIRMS_SHARED_PASS,
+                            ),
+                )
+                .with_value(
+                    AttemptFlags::SHARED_PASS,
+                    decided.status == MutantStatus::Survived && result.shared_process,
                 )
                 .with_value(
                     AttemptFlags::SETTLED,
