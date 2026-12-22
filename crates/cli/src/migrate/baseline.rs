@@ -5,6 +5,7 @@ use std::path::Path;
 
 use fallow_engine::baseline::{BASELINE_KEY_SCHEME, BaselineFile, BaselineSettings};
 use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,8 +266,8 @@ fn convert_dead_code(
     let identity = fields
         .entry("analysis_identity")
         .or_insert_with(|| json!(fallow_types::semantic::SemanticAnalysisIdentity::syntactic()));
-    let semantic = serde_json::from_value(identity.clone())
-        .map_err(|_| "invalid baseline analysis identity")?;
+    let semantic =
+        Deserialize::deserialize(&*identity).map_err(|_| "invalid baseline analysis identity")?;
     data["settings"] = json!(BaselineSettings::dead_code(&semantic, mode));
     Ok(())
 }

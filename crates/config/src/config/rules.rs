@@ -649,12 +649,11 @@ pub(super) fn deserialize_override_rules<'de, D: serde::Deserializer<'de>>(
     let mut value = serde_json::Value::deserialize(deserializer)?;
     let sinks = value
         .get("security-sinks")
-        .cloned()
-        .map(serde_json::from_value)
+        .map(Deserialize::deserialize)
         .transpose()
         .map_err(serde::de::Error::custom)?;
     expand_groups(&mut value);
-    let mut partial = PartialRulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    let mut partial = PartialRulesConfig::deserialize(&value).map_err(serde::de::Error::custom)?;
     partial.sink_group = sinks;
     Ok(partial)
 }
@@ -674,7 +673,7 @@ pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
         .fold(RuleSet::empty(), RuleSet::with);
     let private_type_leaks_configured = value.get("private-type-leak").is_some();
     let configured = value.get("unused-class-member").is_some();
-    let mut rules = RulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    let mut rules = RulesConfig::deserialize(&value).map_err(serde::de::Error::custom)?;
     rules.explicitly_disabled = explicitly_disabled;
     rules.private_type_leaks_configured = private_type_leaks_configured;
     rules.unused_class_members_configured = configured;

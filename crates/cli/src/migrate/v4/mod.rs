@@ -364,7 +364,7 @@ fn plan(
     let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
     let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
     config_paths::retain_saved(&root, &mut merged);
-    let mut settings = support::load_upgraded_settings(merged)?;
+    let mut settings = support::load_upgraded_settings(&merged)?;
     let mut clones = support::CloneKeys::new(&root);
     if let Some(keys) = ignored {
         let full = support::recover_ignored(&mut clones, &mut settings, &keys)?;

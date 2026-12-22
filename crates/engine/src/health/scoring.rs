@@ -2428,7 +2428,7 @@ fn compare_file_score_triage(
                 .total_cmp(&file_score_crap_signal(a, max_crap_threshold).maximum)
         })
         .then_with(|| a.maintainability_index.total_cmp(&b.maintainability_index))
-        .then_with(|| a.path.cmp(&b.path))
+        .then_with(|| fallow_types::cmp_paths(&a.path, &b.path))
 }
 
 /// Inputs for [`compute_file_scores`].

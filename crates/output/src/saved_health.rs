@@ -239,7 +239,7 @@ struct SavedStylingFinding {
 /// the generic compatibility renderer instead of emitting partial native data.
 #[must_use]
 pub fn health_report_from_saved_value(envelope: &serde_json::Value) -> Option<HealthReport> {
-    let saved = serde_json::from_value::<SavedHealthReport>(envelope.clone()).ok()?;
+    let saved = SavedHealthReport::deserialize(envelope).ok()?;
     Some(saved.into())
 }
 

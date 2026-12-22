@@ -1,7 +1,7 @@
 use crate::check::CheckResultFlags;
 use crate::check::PrintCheckFlags;
 use crate::combined::CombinedFlags;
-use crate::duplication::DuplicationRenderFlags;
+use crate::duplication::{DuplicationRenderFlags, DuplicationResultFlags};
 use crate::exit_codes::INVALID_INPUT;
 use crate::health::HealthPrintFlags;
 use crate::report::sink::outln;
@@ -1049,6 +1049,10 @@ fn print_combined_json(
 /// between runs of the same command. Every section instead carries the list its
 /// own analysis observed, captured from that walk's return value, so the union
 /// is the same on every run and cannot import process-global history.
+///
+/// The union has `no-source-files-analyzed` only when each analysis has it. A
+/// duplication run that takes the files of the dead-code analysis does not
+/// count, because its own list has no entry for a file walk.
 fn combined_workspace_diagnostics(
     input: &CombinedJsonPrintInput<'_>,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
@@ -1063,7 +1067,20 @@ fn combined_workspace_diagnostics(
             .duplication_result
             .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
     ];
-    fallow_types::workspace::merge_workspace_diagnostic_slices(&slices)
+    let [dead_code, health, duplication] = slices;
+    let walked = [
+        input.check_result.map(|_| dead_code),
+        input.health_result.map(|_| health),
+        input
+            .duplication_result
+            .filter(|result| !result.flags.contains(DuplicationResultFlags::REUSES_FILES))
+            .map(|_| duplication),
+    ];
+    let mut merged = fallow_types::workspace::merge_workspace_diagnostic_slices(&slices);
+    merged.retain(fallow_types::workspace::whole_run_diagnostics(
+        walked.into_iter().flatten(),
+    ));
+    merged
 }
 
 fn build_combined_json_output(

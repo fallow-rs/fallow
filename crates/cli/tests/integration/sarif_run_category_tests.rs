@@ -561,11 +561,7 @@ fn sarif_percent_encodes_special_filename_uris_without_changing_codeclimate_path
     commit_all(root, "base");
 
     let cases: &[(&str, &str)] = &[
-        (
-            "src/#hash?query&equals=.ts",
-            "src/%23hash%3Fquery&equals=.ts",
-        ),
-        ("src/what?query.ts", "src/what%3Fquery.ts"),
+        ("src/#hash&equals=.ts", "src/%23hash&equals=.ts"),
         ("src/percent%25.ts", "src/percent%2525.ts"),
         ("src/100% done.ts", "src/100%25%20done.ts"),
         ("src/space name.ts", "src/space%20name.ts"),
@@ -574,6 +570,14 @@ fn sarif_percent_encodes_special_filename_uris_without_changing_codeclimate_path
             "src/%E6%97%A5%E6%9C%AC%E8%AA%9E-%C3%A9.ts",
         ),
         ("src/[brackets].ts", "src/%5Bbrackets%5D.ts"),
+        // Windows NTFS rejects `?` in filenames; keep the `?` URI cases on Unix.
+        #[cfg(not(windows))]
+        (
+            "src/#hash?query&equals=.ts",
+            "src/%23hash%3Fquery&equals=.ts",
+        ),
+        #[cfg(not(windows))]
+        ("src/what?query.ts", "src/what%3Fquery.ts"),
     ];
 
     for (path, _) in cases {

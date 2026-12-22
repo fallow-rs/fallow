@@ -1,6 +1,6 @@
 //! Suppression inventory output contracts (`fallow project suppressions`).
 
-use fallow_types::sort_rows;
+use fallow_types::{cmp_paths, sort_rows};
 use std::path::{Path, PathBuf};
 
 use fallow_types::results::{ActiveSuppression, StaleSuppression, SuppressionOrigin};
@@ -210,8 +210,7 @@ pub fn build_suppression_inventory_output(
 ) -> SuppressionInventoryOutput {
     let mut sorted: Vec<&ActiveSuppression> = input.active.iter().collect();
     sort_rows(&mut sorted, |a, b| {
-        a.path
-            .cmp(&b.path)
+        cmp_paths(&a.path, &b.path)
             .then(a.comment_line.cmp(&b.comment_line))
             .then(a.kind.cmp(&b.kind))
             .then(a.is_file_level.cmp(&b.is_file_level))

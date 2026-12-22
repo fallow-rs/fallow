@@ -6,8 +6,8 @@
     "syntax-and-style-lint-rules"
   ],
   "artifacts": {
-    "fallow_sha256": "56fcf65a743f495aece6a360effccbb68d711dc9bf71541d5460bb2de59d1fd6",
-    "sidecar_sha256": "0de4cfc749c86e68ca4831dbb6c8662e911aceaec7cf4d728aedab95a6dea697"
+    "fallow_sha256": "82c597db3efab98689772cc3ea174c0bfc416b053231aa1c2b085e62333b3b4a",
+    "sidecar_sha256": "df93bd834471169afe553b3dfeab90263c3077433374ec4b4d7ea7daba752f98"
   },
   "coverage": {
     "capability_ids": [
@@ -10368,7 +10368,7 @@
           "omissions": [
             {
               "reason_code": "evidence-limit",
-              "count": 3612
+              "count": 3224
             }
           ],
           "source_evidence": [

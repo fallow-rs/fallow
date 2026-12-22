@@ -232,6 +232,13 @@ impl Split {
                 .with_value(AttemptFlags::ERROR_KILL_UNCONFIRMED, error_kill_unconfirmed)
                 .with_value(AttemptFlags::SYNTHETIC_SURVIVOR, synthetic_survivor)
                 .with_value(
+                    AttemptFlags::SHARED_PASS,
+                    decisive.status == MutantStatus::Survived
+                        && attempts
+                            .iter()
+                            .any(|(_, attempt)| attempt.flags.contains(AttemptFlags::SHARED_PASS)),
+                )
+                .with_value(
                     AttemptFlags::UNCHECKED_TESTS,
                     attempts
                         .iter()
@@ -364,6 +371,8 @@ fn part_job(facts: &DryRunFacts, job: &Job, tests: Vec<String>, part: Part) -> J
             ERROR_KILL_RETRY: job.flags.contains(JobFlags::ERROR_KILL_RETRY),
             PARTIAL_STAGES: job.flags.contains(JobFlags::PARTIAL_STAGES),
             ISOLATE_PASSING_BATCHES: job.flags.contains(JobFlags::ISOLATE_PASSING_BATCHES),
+            SHARE_PROCESS: job.flags.contains(JobFlags::SHARE_PROCESS),
+            CONFIRMS_SHARED_PASS: job.flags.contains(JobFlags::CONFIRMS_SHARED_PASS),
         }),
         cache_key: None,
         confirmation: None,

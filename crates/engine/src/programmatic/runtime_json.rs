@@ -22,7 +22,9 @@ use fallow_output::{
     serialize_feature_flags_json_output, strip_root_prefix,
 };
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
-use fallow_types::workspace::{WorkspaceDiagnostic, merge_workspace_diagnostics};
+use fallow_types::workspace::{
+    WorkspaceDiagnostic, merge_workspace_diagnostics, whole_run_diagnostics,
+};
 use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
@@ -138,7 +140,8 @@ fn with_exit_code(mut report: serde_json::Value, exit_code: u8) -> serde_json::V
 /// recorded.
 ///
 /// Each section carries the diagnostics owned by its run. The combined root
-/// unions those values without importing process-global history.
+/// unions those values without importing process-global history. The union has
+/// `no-source-files-analyzed` only when each analysis has it.
 fn combined_workspace_diagnostics(
     dead_code: Option<&DeadCodeProgrammaticOutput>,
     health: Option<&HealthProgrammaticOutput>,
@@ -150,12 +153,19 @@ fn combined_workspace_diagnostics(
         }),
         health.map_or_else(Vec::new, |health| health.workspace_diagnostics.clone()),
     );
-    merge_workspace_diagnostics(
+    let mut merged = merge_workspace_diagnostics(
         merged,
         duplication.map_or_else(Vec::new, |duplication| {
             duplication.output.workspace_diagnostics.clone()
         }),
-    )
+    );
+    let analyses = [
+        dead_code.map(|section| section.output.workspace_diagnostics.as_slice()),
+        health.map(|section| section.workspace_diagnostics.as_slice()),
+        duplication.map(|section| section.output.workspace_diagnostics.as_slice()),
+    ];
+    merged.retain(whole_run_diagnostics(analyses.into_iter().flatten()));
+    merged
 }
 
 /// Serialize typed decision-surface output into the stable JSON contract.
@@ -197,6 +207,7 @@ pub fn serialize_audit_programmatic_json(
         complexity,
         diff_risk: _,
     } = audit_sections(&output)?;
+    let workspace_diagnostics = audit_root_diagnostics(&output);
     let gates = output.gate_outcomes;
     let exit_code = output.exit_code;
     fallow_output::audit_output::audit_render_model(
@@ -232,24 +243,7 @@ pub fn serialize_audit_programmatic_json(
             diff_risk: output.diff_risk,
             cleared_complexity: output.cleared_complexity,
             workspace_changes: Some(output.workspace_changes),
-            workspace_diagnostics: fallow_output::audit_output::audit_run_notices(
-                [
-                    output
-                        .dead_code
-                        .as_ref()
-                        .map(|section| section.output.workspace_diagnostics.as_slice()),
-                    output
-                        .duplication
-                        .as_ref()
-                        .map(|section| section.output.workspace_diagnostics.as_slice()),
-                    output
-                        .complexity
-                        .as_ref()
-                        .map(|section| section.workspace_diagnostics.as_slice()),
-                ]
-                .into_iter()
-                .flatten(),
-            ),
+            workspace_diagnostics,
             next_steps: output.next_steps,
         },
         output.telemetry_analysis_run_id.as_deref(),
@@ -261,6 +255,28 @@ pub fn serialize_audit_programmatic_json(
     })
     .map(fallow_output::wire::into_report)
     .map(|report| with_exit_code(report, exit_code))
+}
+
+/// The root `workspace_diagnostics` of the audit report.
+fn audit_root_diagnostics(
+    output: &AuditProgrammaticOutput<EngineCloneMetadata>,
+) -> Vec<WorkspaceDiagnostic> {
+    let dead_code = output.dead_code.as_ref();
+    let (duplication, health) = (output.duplication.as_ref(), output.complexity.as_ref());
+    let root = dead_code
+        .map(|section| section.root.as_path())
+        .or_else(|| health.map(|section| section.root.as_path()))
+        .or_else(|| duplication.map(|section| section.root.as_path()))
+        .unwrap_or_else(|| Path::new(""));
+    fallow_output::audit_output::audit_root_diagnostics(
+        fallow_output::audit_output::AuditSectionDiagnostics {
+            dead_code: dead_code.map(|section| section.output.workspace_diagnostics.as_slice()),
+            duplication: duplication.map(|section| section.output.workspace_diagnostics.as_slice()),
+            duplication_reuses_files: false,
+            health: health.map(|section| section.workspace_diagnostics.as_slice()),
+        },
+        root,
+    )
 }
 
 /// Serialize the audit envelope's dead-code sub-result.

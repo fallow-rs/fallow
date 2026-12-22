@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-08",
+  "reviewed_on": "2026-12-22",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -10,34 +10,42 @@
     "tac_32088e6c4f7a2034f692": "TypeScript Project.getPackageJsonCache occurs only at its internal declaration and has no source consumer in the pinned repository."
   },
   "feature_overrides": {
-    "tac_8e87454cd715cb5bf37c": [
-      "generics"
-    ],
     "tac_e412c90f6a524fce6e7e": [
       "generics"
     ],
     "tac_9bc83d5e63dc5e3f0a1f": [
       "generics"
     ],
+    "tac_3fdf71b546318dce31a5": [
+      "generics"
+    ],
     "tac_71d52168787dffda875a": [
-      "callback-inference"
+      "callback-inference",
+      "generics"
     ],
     "tac_a58570150901b3248410": [
-      "callback-inference"
+      "callback-inference",
+      "generics"
     ],
     "tac_c4399132fb54506ebf8d": [
-      "callback-inference"
+      "callback-inference",
+      "generics"
     ],
     "tac_18e2dacb242082000600": [
+      "callback-inference",
       "plugin-api"
     ],
     "tac_7a1f86ad7f82aa7bccdf": [
+      "callback-inference",
       "plugin-api"
     ],
     "tac_b0978104a1568709a4db": [
       "callback-inference"
     ],
     "tac_b98088a6e1cd144871eb": [
+      "callback-inference"
+    ],
+    "tac_c228c46686939fbf7dc5": [
       "callback-inference"
     ],
     "tac_cb573da83a058bd610e6": [
@@ -68,18 +76,18 @@
     },
     {
       "project_id": "typescript",
-      "candidate_count": 73,
-      "candidate_set_sha256": "024ff506045ea306893669dc0e971a8ed3ec891c7f1877c80a3ba4029a5683ba",
-      "evidence_sha256": "838ac6e4c40a42599a0974e5b45c2ed72c7f9c50deab7bc44d0393fa830040c1",
+      "candidate_count": 72,
+      "candidate_set_sha256": "c7125f01dee6cb0bf40f7ac72c6ae4df6adcc8fc89d8310b11876335db712f55",
+      "evidence_sha256": "1015cf110e253d65377a44067cb89755b311f5e1ee6ad6d83219a3f8449aed2f",
       "reviewer": "independent-source-review-typescript",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
     },
     {
       "project_id": "next.js",
-      "candidate_count": 67,
-      "candidate_set_sha256": "5a77405dca3f326c80a22aab3397a0feecf95dad1da40a738c1f09e1e14668b9",
-      "evidence_sha256": "cc8a7c06a9354e3a3ada2cd3652306eb0333c4702530f4a48827bb38e27b0232",
+      "candidate_count": 63,
+      "candidate_set_sha256": "2fb305aad8c34007a288a35702c84a911e91d4b3b8cf52b4979ecf8607257212",
+      "evidence_sha256": "e85df9724f6a9bf49ed6ec9cd7e1fba16a2b88d2d8b7ea24b2010c2d2ec5f2ab",
       "reviewer": "independent-source-review-next.js",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"

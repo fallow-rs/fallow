@@ -172,10 +172,10 @@ impl MutationEvidence {
             }
         };
         if is_error_envelope(&value) {
-            return Self::from_error_envelope(value);
+            return Self::from_error_envelope(&value);
         }
         check_document(&value)?;
-        let report: SavedReport = match serde_json::from_value(value) {
+        let report: SavedReport = match Deserialize::deserialize(&value) {
             Ok(report) => report,
             Err(error) => return Ok(Self::unreadable(&error.to_string())),
         };
@@ -186,8 +186,8 @@ impl MutationEvidence {
         Ok(Self::from_report(&report, root).unwrap_or_else(|reason| Self::unreadable(&reason)))
     }
 
-    fn from_error_envelope(value: Value) -> Result<Self, ProgrammaticError> {
-        let envelope: ErrorEnvelope = serde_json::from_value(value).map_err(|error| {
+    fn from_error_envelope(value: &Value) -> Result<Self, ProgrammaticError> {
+        let envelope: ErrorEnvelope = Deserialize::deserialize(value).map_err(|error| {
             report_input_error(format!(
                 "the file is not a valid error envelope of `fallow mutation`: {}",
                 one_line(&error.to_string(), REASON_MAX_CHARS)

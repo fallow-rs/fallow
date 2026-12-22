@@ -21,6 +21,7 @@ mod audit_config_patterns;
 mod audit_config_section;
 mod audit_own_config;
 mod audit_production;
+mod audit_source_diagnostics;
 mod capability_parity;
 mod combined_duplication_enabled;
 mod combined_production_overrides;

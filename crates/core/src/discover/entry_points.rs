@@ -13,6 +13,7 @@ use super::{
 use fallow_config::{PackageJson, ResolvedConfig, TsconfigOutputResolution};
 use fallow_graph::resolve::{OUTPUT_DIRS, output_entry_to_source_path_where};
 use fallow_io::canonical_cache::{canonicalize, canonicalize_dir};
+use fallow_types::cmp_paths;
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -177,7 +178,7 @@ impl CategorizedEntryPoints {
 }
 
 fn dedup_entry_paths(entries: &mut Vec<EntryPoint>) {
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    entries.sort_by(|a, b| cmp_paths(&a.path, &b.path));
     entries.dedup_by(|a, b| a.path == b.path);
 }
 
@@ -265,12 +266,12 @@ impl<'a> DiscoveredPaths<'a> {
     pub fn contains(&self, path: &Path) -> bool {
         let by_path = self.by_path.get_or_init(|| {
             let mut indexes: Vec<usize> = (0..self.files.len()).collect();
-            indexes.sort_unstable_by(|a, b| self.files[*a].path.cmp(&self.files[*b].path));
+            indexes.sort_unstable_by(|a, b| cmp_paths(&self.files[*a].path, &self.files[*b].path));
             indexes
         });
         let has = |candidate: &Path| {
             by_path
-                .binary_search_by(|index| self.files[*index].path.as_path().cmp(candidate))
+                .binary_search_by(|index| cmp_paths(&self.files[*index].path, candidate))
                 .is_ok()
         };
         has(path) || canonicalize(path).is_ok_and(|canonical| has(&canonical))
@@ -1154,12 +1155,8 @@ pub fn discover_workspace_package_entry_points(
         discovery.entries = apply_default_fallback(ws_files.below_ws(), ws_root, Some(ws_root));
     }
 
-    discovery.entries.sort_by(|a, b| a.path.cmp(&b.path));
-    discovery.entries.dedup_by(|a, b| a.path == b.path);
-    discovery
-        .support_entries
-        .sort_by(|a, b| a.path.cmp(&b.path));
-    discovery.support_entries.dedup_by(|a, b| a.path == b.path);
+    dedup_entry_paths(&mut discovery.entries);
+    dedup_entry_paths(&mut discovery.support_entries);
     discovery
 }
 

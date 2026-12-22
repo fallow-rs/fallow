@@ -13,13 +13,14 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Use the same budget text in a live audit and a saved report.
 pub(crate) fn audit_growth(finding: &Value) -> Option<String> {
     let metrics: Vec<fallow_output::WorsenedMetric> =
-        serde_json::from_value(finding.get("worsened_metrics")?.clone()).ok()?;
-    let budget: fallow_output::AuditBudget = serde_json::from_value(finding.clone()).ok()?;
+        Deserialize::deserialize(finding.get("worsened_metrics")?).ok()?;
+    let budget: fallow_output::AuditBudget = Deserialize::deserialize(finding).ok()?;
     Some(format!(
         "{} ({})",
         fallow_output::describe_worsened_metrics(&metrics),

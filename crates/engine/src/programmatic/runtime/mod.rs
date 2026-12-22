@@ -306,7 +306,7 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
                     explicit_dead_code: None,
                 },
             )?;
-            run_programmatic_health_on_engine(&resolved, options, &run, true)
+            run_programmatic_health_on_engine(&resolved, options, &run)
         })
     }
 
@@ -328,14 +328,13 @@ pub(super) fn health_config_load_error() -> ProgrammaticError {
     )
 }
 
-/// With `standalone`, the output also states each `health.ignore` glob that
-/// matches no project file. In an audit or combined run, the dead-code
-/// section states them.
+/// Run health on its own session. The output also states each `health.ignore`
+/// glob that matches no project file, because an audit or a combined run can
+/// have no dead-code section that states them (issue #7028).
 fn run_programmatic_health_on_engine(
     resolved: &ProgrammaticAnalysisContext,
     options: &ComplexityOptions,
     run: &ResolvedRun,
-    standalone: bool,
 ) -> ProgrammaticResult<ProgrammaticHealthRun> {
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let health = run::runnable(run, PlannedAnalysis::Health)?;
@@ -359,11 +358,9 @@ fn run_programmatic_health_on_engine(
     let mut result = loaded
         .run_with_scope_and_provider(&health_options, workspace_roots, provider)
         .map_err(|error| programmatic_health_error("health", error))?;
-    if standalone {
-        // The result holds no file list, so the project walk checks each glob.
-        let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
-        result.workspace_diagnostics.extend(stale);
-    }
+    // The result holds no file list, so the project walk checks each glob.
+    let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
+    result.workspace_diagnostics.extend(stale);
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
 
     Ok(programmatic_health_run_from_engine_result(
@@ -673,8 +670,7 @@ pub(super) fn run_health_in_run(
         &options.analysis,
         "health analysis",
     )?;
-    let health =
-        resolved.install(|| run_programmatic_health_on_engine(resolved, options, run, false))?;
+    let health = resolved.install(|| run_programmatic_health_on_engine(resolved, options, run))?;
     Ok(assemble_health_programmatic_output(options, health))
 }
 

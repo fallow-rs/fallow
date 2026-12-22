@@ -20,7 +20,7 @@ Supply one or more rule codes or groups. Repeat the option or use commas. Use `-
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.0",
   "elapsed_ms": 45,
   "total_findings": 1,
   "summary": { "by_rule": { "circular-dependency": 1 } },

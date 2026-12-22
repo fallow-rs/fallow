@@ -47,6 +47,9 @@ Use this file for a fast architectural map before editing or reviewing.
 - `npm/fallow-similar-code*/`: exact-version companion and platform packages.
 - `crates/benchmarks/`: internal Rust benchmark support.
 - `editors/vscode/`: VS Code extension and LSP client.
+- `editors/zed/`: Zed extension that starts `fallow-lsp`.
+- `editors/nvim/` and `editors/jetbrains/`: setup guides for `fallow-lsp` in
+  Neovim and in JetBrains IDEs (LSP4IJ).
 - `tools/viz-frontend/`: browser visualization source, tests, and generated assets.
 - `action/`: GitHub Action, scripts, jq filters, and tests.
 - `ci/`: GitLab template, scripts, jq filters, and tests.

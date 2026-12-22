@@ -1,7 +1,0 @@
-### Fixed
-
-- **The `exit_code` in the JSON report of an analysis run is equal to the exit code of that run.** With `--fail-on-stale-baseline`, a run that covers only a part of the project cannot judge the baseline. The process exits with code 2 in this case, but the report contained `"exit_code": 0`. The GitHub Action and the GitLab template read the report, so the CI job passed. The report now contains 2, and the CI job fails. This applies to bare `fallow`, `dead-code`, `architecture`, `duplication`, `health` and `audit`.
-- **An audit that cannot compare reports exit code 2.** This applies to `fallow audit` in a shallow clone without a base and to an incomplete `--fail-on-weakening` comparison. The Node.js bindings and the MCP server return the same code as the command, also when no file changed.
-- **`audit --brief`, `audit --decisions` and the walkthrough reports contain the exit code of an unmet `--type-aware-require complete`.** Their `exit_code` does not show a `fail` verdict, because these reports are advisory.
-- **More reports contain the process exit code.** These are the reports of `fallow config cache clear`, `fallow setup agent install`, `fallow setup agent uninstall`, `fallow coverage setup --cloud --wait` and `fallow mutation verify-tests`.
-- **`--json-file` with `--format badge` writes no report for a command that has no badge.** The file stated a verdict before the command stopped with exit code 2.
