@@ -126,7 +126,7 @@ const V3_BOUNDARY_PARTS: [&str; 2] = ["boundary-coverage", "boundary-call-violat
 ///
 /// `boundary-violation` is a name in v3 and in v4. A base with no other v3 name
 /// does not show its version, so the comparison reads this exact split as a
-/// migration. `base` and `head` give the severity that a config sets.
+/// migration. The caller checks that the base names no v4 boundary rule. `base` and `head` give the severity that a config sets.
 fn is_boundary_split(
     key: &str,
     base: impl Fn(&str) -> Option<Severity>,
@@ -152,10 +152,31 @@ pub(super) fn is_v3(chain: &ConfigChain) -> bool {
         .any(|(_, map)| FallowConfig::value_needs_v4_upgrade(&Value::Object(map.clone())))
 }
 
+/// Whether a source of the chain names a boundary rule that v3 did not have,
+/// at the top level or in an override. Such a config is not a v3 config.
+fn names_boundary_part(chain: &ConfigChain) -> bool {
+    let names = |rules: Option<&Value>| {
+        rules.and_then(Value::as_object).is_some_and(|rules| {
+            V3_BOUNDARY_PARTS
+                .iter()
+                .any(|part| rules.contains_key(*part))
+        })
+    };
+    chain.local_sources().any(|(_, map)| {
+        names(map.get("rules"))
+            || map
+                .get("overrides")
+                .and_then(Value::as_array)
+                .is_some_and(|entries| entries.iter().any(|entry| names(entry.get("rules"))))
+    })
+}
+
 /// The rules of the base side.
 struct Base<'a> {
     chain: &'a ConfigChain,
     v3: bool,
+    /// The config can be a v3 config with one severity for all boundary rules.
+    one_boundary_rule: bool,
 }
 
 impl<'a> Base<'a> {
@@ -163,6 +184,7 @@ impl<'a> Base<'a> {
         Self {
             chain,
             v3: is_v3(chain),
+            one_boundary_rule: !names_boundary_part(chain),
         }
     }
 
@@ -257,11 +279,12 @@ fn top_level_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
             continue;
         };
         let split = || {
-            is_boundary_split(
-                key,
-                |rule| base.rule(rule).0.authored(),
-                |rule| rule_lookup(head, rule, false).0.authored(),
-            )
+            base.one_boundary_rule
+                && is_boundary_split(
+                    key,
+                    |rule| base.rule(rule).0.authored(),
+                    |rule| rule_lookup(head, rule, false).0.authored(),
+                )
         };
         if strictness(head_severity) >= strictness(base_severity) || split() {
             continue;
@@ -331,7 +354,9 @@ fn override_changes(base: &Base<'_>, head: &ConfigChain) -> Vec<Weakening> {
                     .filter(|base_entry| base_entry.files == entry.files)
                     .find_map(|base_entry| base.override_severity(base_entry, rule))
             };
-            if is_boundary_split(key, base_severity_of, |rule| entry.severity(rule)) {
+            if base.one_boundary_rule
+                && is_boundary_split(key, base_severity_of, |rule| entry.severity(rule))
+            {
                 continue;
             }
             let base_entry = base_severity_of(key);
@@ -649,6 +674,38 @@ mod tests {
         ] {
             assert_eq!(evidence(base, head), [(1, want.to_owned())], "{base}");
         }
+    }
+
+    #[test]
+    fn a_boundary_split_reports_when_the_base_names_a_v4_boundary_rule() {
+        let split = r#"{"boundary-violation": "off", "boundary-coverage": "off", "boundary-call-violation": "off"}"#;
+        let only = r#"{"boundary-violation": "off"}"#;
+        let part = r#"{"boundary-coverage": "error"}"#;
+        let config = |rules: &str, files: &str, entry: &str| {
+            format!(
+                r#"{{"rules": {rules}, "overrides": [{{"files": ["b/**"], "rules": {part}}}, {{"files": ["{files}"], "rules": {entry}}}]}}"#
+            )
+        };
+        let names = |base: &str, head: &str| -> Vec<String> {
+            let mut names: Vec<String> =
+                evidence(base, head).into_iter().map(|hit| hit.1).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            names(&config(part, "a/**", only), &config(part, "a/**", split)),
+            [
+                "boundary-call-violation: warn -> off for a/**",
+                "boundary-coverage: error -> off for a/**"
+            ]
+        );
+        assert_eq!(
+            names(&config(only, "a/**", "{}"), &config(split, "a/**", "{}")),
+            [
+                "boundary-call-violation: warn -> off",
+                "boundary-coverage: warn -> off"
+            ]
+        );
     }
 
     #[test]
