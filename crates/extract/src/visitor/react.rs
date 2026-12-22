@@ -300,13 +300,7 @@ impl ModuleInfoExtractor {
         body: Option<BodyRef<'_, '_>>,
         wrapper_props_type: Option<&str>,
     ) {
-        self.harvest_props_from_params(
-            component,
-            params.items.first(),
-            params.rest.is_some(),
-            body,
-            wrapper_props_type,
-        );
+        self.harvest_props_from_params(component, params, body, wrapper_props_type);
     }
 
     /// Harvest props from an arrow component's parameter list, computing each
@@ -318,13 +312,7 @@ impl ModuleInfoExtractor {
         body: BodyRef<'_, '_>,
         wrapper_props_type: Option<&str>,
     ) {
-        self.harvest_props_from_params(
-            component,
-            params.items.first(),
-            params.rest.is_some(),
-            Some(body),
-            wrapper_props_type,
-        );
+        self.harvest_props_from_params(component, params, Some(body), wrapper_props_type);
     }
 
     /// Harvest props from the first (props) parameter. v1 covers two shapes: the
@@ -342,15 +330,15 @@ impl ModuleInfoExtractor {
     fn harvest_props_from_params(
         &mut self,
         component: &str,
-        first: Option<&FormalParameter<'_>>,
-        has_rest_param: bool,
+        params: &FormalParameters<'_>,
         body: Option<BodyRef<'_, '_>>,
         wrapper_props_type: Option<&str>,
     ) {
+        let first = params.items.first();
         let pattern = first.map(|p| &p.pattern);
         self.mark_current_component_passthrough(pattern, body);
 
-        if has_rest_param {
+        if params.rest.is_some() {
             self.mark_current_component_unharvestable();
             return;
         }
@@ -370,7 +358,7 @@ impl ModuleInfoExtractor {
                 component,
                 id.name.as_str(),
                 param,
-                body,
+                ComponentScope { params, body },
                 wrapper_props_type,
             ) {
                 return;
@@ -387,8 +375,8 @@ impl ModuleInfoExtractor {
         }
 
         // Used-in-body: a destructured local with at least one resolved
-        // reference inside the component body (mirrors the Vue script-usage
-        // check). `used_outside_forward` additionally tracks whether the local is
+        // reference in the component body or a parameter default (mirrors the Vue
+        // script-usage check). `used_outside_forward` also tracks whether the local is
         // referenced OUTSIDE a child-JSX attribute value expression (a
         // substantive consumption vs a pure forward), the prop-drilling signal.
         // Both are computed in one body pass for all locals.
@@ -396,7 +384,7 @@ impl ModuleInfoExtractor {
             .iter()
             .map(|prop| prop.local.as_str())
             .collect::<Vec<_>>();
-        let usage = resolve_body_local_usage(body, &local_refs);
+        let usage = resolve_body_local_usage(ComponentScope { params, body }, &local_refs);
         self.push_harvested_react_props(component, harvested, &usage);
     }
 
@@ -429,7 +417,7 @@ impl ModuleInfoExtractor {
         component: &str,
         props_local: &str,
         param: &FormalParameter<'_>,
-        body: Option<BodyRef<'_, '_>>,
+        scope: ComponentScope<'_, '_>,
         wrapper_props_type: Option<&str>,
     ) -> bool {
         // The inner param's own annotation wins; only when it is absent do we fall
@@ -447,7 +435,7 @@ impl ModuleInfoExtractor {
                 None => return false,
             },
         };
-        let usage = resolve_typed_props_body_usage(body, props_local);
+        let usage = resolve_typed_props_body_usage(scope, props_local);
         self.pending_typed_react_props.push(PendingTypedReactProps {
             component: component.to_string(),
             props_local: props_local.to_string(),
@@ -611,6 +599,30 @@ impl ModuleInfoExtractor {
     }
 }
 
+/// The code of a component that can read its props: the parameter defaults and
+/// the body.
+#[derive(Clone, Copy)]
+struct ComponentScope<'b, 'a> {
+    params: &'b FormalParameters<'a>,
+    body: Option<BodyRef<'b, 'a>>,
+}
+
+impl<'a> ComponentScope<'_, 'a> {
+    /// Visit the parameter defaults, then the body. A default can read an
+    /// earlier prop: `({ a, b = a }) => b`. Type annotations are not visited.
+    fn visit<V: oxc_ast_visit::Visit<'a>>(self, visitor: &mut V) {
+        for param in &self.params.items {
+            visitor.visit_binding_pattern(&param.pattern);
+            if let Some(initializer) = &param.initializer {
+                visitor.visit_expression(initializer);
+            }
+        }
+        if let Some(body) = self.body {
+            body.visit_statements(visitor);
+        }
+    }
+}
+
 /// Per-prop-local body usage: which locals are referenced at all (`used`) and
 /// which are referenced OUTSIDE a child-JSX attribute value expression
 /// (`used_outside_forward`, the prop-drilling consumer signal).
@@ -655,8 +667,8 @@ fn harvest_destructured_props(pattern: &BindingPattern<'_>) -> Option<Vec<Harves
 }
 
 /// Compute, for each of `locals`, whether it is referenced anywhere in the
-/// component `body` and whether it is referenced outside a child-JSX attribute
-/// value expression.
+/// component body or its parameter defaults, and whether it is referenced
+/// outside a child-JSX attribute value expression.
 ///
 /// Pure syntactic, no `oxc_semantic`: a body fragment cannot be fed to
 /// `SemanticBuilder` in isolation (it is not a `Program`). A focused `Visit`
@@ -668,13 +680,10 @@ fn harvest_destructured_props(pattern: &BindingPattern<'_>) -> Option<Vec<Harves
 /// inside an attribute value container are excluded; anything else, including JSX
 /// CHILDREN expressions, counts as substantive consumption). Both directions
 /// favour false-negatives over false-positives, the zero-FP house rule.
-fn resolve_body_local_usage(body: Option<BodyRef<'_, '_>>, locals: &[&str]) -> BodyLocalUsage {
+fn resolve_body_local_usage(scope: ComponentScope<'_, '_>, locals: &[&str]) -> BodyLocalUsage {
     let mut usage = BodyLocalUsage {
         used: FxHashSet::default(),
         used_outside_forward: FxHashSet::default(),
-    };
-    let Some(body) = body else {
-        return usage;
     };
     if locals.is_empty() {
         return usage;
@@ -686,7 +695,7 @@ fn resolve_body_local_usage(body: Option<BodyRef<'_, '_>>, locals: &[&str]) -> B
         used_outside_forward: &mut usage.used_outside_forward,
         attr_value_depth: 0,
     };
-    body.visit_statements(&mut visitor);
+    scope.visit(&mut visitor);
     usage
 }
 
@@ -767,7 +776,7 @@ struct TypedPropsUsage {
 }
 
 /// Compute the typed-props body usage for a bare-identifier props param. Walks
-/// the component `body`, crediting each `props.<name>` static-member read and
+/// the parameter defaults and the body, crediting each `props.<name>` static-member read and
 /// each `const { ... } = props` destructure key as a member use, and flagging a
 /// whole-object use when the props binding is referenced in any OTHER position
 /// (a call/hook argument, a `{...props}` spread, a `return props`, an assignment,
@@ -775,15 +784,12 @@ struct TypedPropsUsage {
 /// the `member_uses` direction (a name read anywhere suppresses, never creates a
 /// finding) and over-abstaining in the `has_whole_object_use` direction.
 fn resolve_typed_props_body_usage(
-    body: Option<BodyRef<'_, '_>>,
+    scope: ComponentScope<'_, '_>,
     props_local: &str,
 ) -> TypedPropsUsage {
     let mut usage = TypedPropsUsage {
         member_uses: FxHashSet::default(),
         has_whole_object_use: false,
-    };
-    let Some(body) = body else {
-        return usage;
     };
     let mut visitor = TypedPropsVisitor {
         props_local,
@@ -791,7 +797,7 @@ fn resolve_typed_props_body_usage(
         total_refs: 0,
         accounted_refs: 0,
     };
-    body.visit_statements(&mut visitor);
+    scope.visit(&mut visitor);
     // Any `props` reference not accounted for as a static-member object root or a
     // destructure-from-props init is a whole-object consumption (the prop set is
     // then opaque).
