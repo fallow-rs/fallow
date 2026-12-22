@@ -1429,6 +1429,15 @@ fn computed_member_access_on_props_abstains() {
     );
 }
 
+#[test]
+fn computed_key_in_a_props_destructure_abstains() {
+    // The pattern can take any prop, as `props[key]` can.
+    let info = parse_tsx(
+        "interface Props { size: number }\nconst App = (props: Props) => { const { [key]: value } = props; return <div>{value}</div>; };",
+    );
+    assert_eq!(unharvestable_components(&info), vec!["App"]);
+}
+
 // ---------------------------------------------------------------------------
 // Feature A v2: forwardRef / memo prop harvest shape-parity matrix.
 // The inner render function's body is what is scanned for usage; the props

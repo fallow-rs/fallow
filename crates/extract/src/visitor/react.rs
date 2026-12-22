@@ -841,23 +841,32 @@ impl<'a> oxc_ast_visit::Visit<'a> for TypedPropsVisitor<'_, '_> {
     fn visit_variable_declarator(&mut self, decl: &VariableDeclarator<'a>) {
         // `const { a, b } = props` / `const { a: alias } = props`: credit each
         // destructured KEY (the prop name, not the alias) and account the `props`
-        // init reference. A rest element (`{ a, ...rest } = props`) makes the set
-        // opaque, so it is NOT accounted and the trailing `props` ref counts as a
-        // whole-object use.
+        // init reference. A rest element (`{ a, ...rest } = props`) or a computed
+        // key (`{ [key]: value } = props`) makes the set opaque, so it is NOT
+        // accounted and the trailing `props` ref counts as a whole-object use.
         if let (BindingPattern::ObjectPattern(pattern), Some(Expression::Identifier(init))) =
             (&decl.id, &decl.init)
             && init.name.as_str() == self.props_local
-            && pattern.rest.is_none()
+            && let Some(keys) = static_pattern_keys(pattern)
         {
-            for prop in &pattern.properties {
-                if let Some(key) = prop.key.static_name() {
-                    self.member_uses.insert(key.text().into_owned());
-                }
-            }
+            self.member_uses.extend(keys);
             self.accounted_refs += 1;
         }
         oxc_ast_visit::walk::walk_variable_declarator(self, decl);
     }
+}
+
+/// The property names that an object pattern takes, or `None` when a rest
+/// element or a computed key can take any other property.
+fn static_pattern_keys(pattern: &ObjectPattern<'_>) -> Option<Vec<String>> {
+    if pattern.rest.is_some() {
+        return None;
+    }
+    pattern
+        .properties
+        .iter()
+        .map(|prop| Some(prop.key.static_name()?.text().into_owned()))
+        .collect()
 }
 
 /// React convention: a component is named with a capital first letter. A
