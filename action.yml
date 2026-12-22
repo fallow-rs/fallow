@@ -523,7 +523,7 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - name: Check removed inputs
+    - name: Check inputs
       shell: bash
       env:
         INPUT_COMMAND: ${{ inputs.command }}
@@ -562,7 +562,20 @@ runs:
         INPUT_INCLUDE_ENTRY_EXPORTS: ${{ inputs.include-entry-exports }}
         INPUT_TYPE_AWARE_PROJECTS: ${{ inputs.type-aware-projects }}
         INPUT_TYPE_AWARE_REQUIRE: ${{ inputs.type-aware-require }}
-      run: bash "${GITHUB_ACTION_PATH}/action/scripts/removed-inputs.sh"
+        INPUT_PRODUCTION: ${{ inputs.production }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
+        INPUT_FAIL_ON_STALE_BASELINE: ${{ inputs.fail-on-stale-baseline }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
+        INPUT_SCORE: ${{ inputs.score }}
+        INPUT_TREND: ${{ inputs.trend }}
+        INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
+        INPUT_COVERAGE: ${{ inputs.coverage }}
+        INPUT_COVERAGE_ROOT: ${{ inputs.coverage-root }}
+      run: |
+        bash "${GITHUB_ACTION_PATH}/action/scripts/removed-inputs.sh"
+        bash "${GITHUB_ACTION_PATH}/action/scripts/check-inputs.sh"
 
     - name: Install fallow
       shell: bash

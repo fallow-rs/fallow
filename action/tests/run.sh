@@ -687,6 +687,14 @@ check_health_inputs \
   "::error::Use score, trend and save-snapshot with command: health." \
   "::error::Use coverage and coverage-root with command: health or command: audit."
 
+# The first step checks the inputs, so a wrong input stops the job before the
+# install and before mutation testing.
+first_step=$(awk '/^    - name:/ { steps++ } steps == 1' "$DIR/../../action.yml")
+assert_contains "$first_step" "action/scripts/check-inputs.sh" "the first step checks the inputs"
+while read -r variable; do
+  assert_contains "$first_step" "$variable: \${{ inputs." "the first step passes $variable"
+done < <(grep -o 'INPUT_[A-Z_]*' "$DIR/../scripts/check-inputs.sh" | sort -u)
+
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
   out=$(cd "$RUNNER_TMP" && env PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json" \

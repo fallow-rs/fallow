@@ -142,15 +142,18 @@ check_health_inputs() {
     done
   done
 
-  # The default values of the inputs request nothing.
-  rm -f "$RUNNER_TMP/argv"
-  out=$(run_health_gate "$RUNNER_TMP/0.json" dead-code "${prefix}SCORE=false" \
-    "${prefix}TREND=false" "${prefix}SAVE_SNAPSHOT=" "${prefix}COVERAGE=" "${prefix}COVERAGE_ROOT=")
-  if [ "$?" = 0 ] && [ -s "$RUNNER_TMP/argv" ]; then
-    pass "dead-code accepts the default health inputs"
-  else
-    fail "dead-code accepts the default health inputs" "$out"
-  fi
+  # The default values of the inputs request nothing. The default of the trend
+  # input is empty in the Action and false in the GitLab template.
+  for setting in TREND= TREND=false; do
+    rm -f "$RUNNER_TMP/argv"
+    out=$(run_health_gate "$RUNNER_TMP/0.json" dead-code "${prefix}$setting" "${prefix}SCORE=false" \
+      "${prefix}SAVE_SNAPSHOT=" "${prefix}COVERAGE=" "${prefix}COVERAGE_ROOT=")
+    if [ "$?" = 0 ] && [ -s "$RUNNER_TMP/argv" ]; then
+      pass "dead-code accepts the default health inputs with $setting"
+    else
+      fail "dead-code accepts the default health inputs with $setting" "$out"
+    fi
+  done
 
   for command in health audit; do
     local inputs=("${prefix}COVERAGE=coverage.json" "${prefix}COVERAGE_ROOT=/src")
