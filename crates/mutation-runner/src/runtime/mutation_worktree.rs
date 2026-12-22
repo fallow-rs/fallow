@@ -1,6 +1,7 @@
-//! The worktree and cache directory guards of a mutation run: the checks
-//! before the tests start, and the comparison of the worktree at the end of
-//! the run with its start state.
+//! The worktree and cache directory guards of a mutation run.
+//!
+//! The guards run before the tests start. At the end of the run, this module
+//! compares the worktree with its start state.
 
 use std::path::{Path, PathBuf};
 
@@ -24,8 +25,8 @@ fn unsafe_cache_dir(message: String) -> ProgrammaticError {
 }
 
 /// Refuses a cache directory that is the root or a directory above it. The
-/// worktree check leaves the mutation cache out, and the analysis writes a
-/// `.gitignore` that ignores the whole cache directory, so such a cache
+/// worktree check leaves the mutation cache out. The analysis writes a
+/// `.gitignore` that ignores the whole cache directory. Thus such a cache
 /// directory hides each stray write from the check. Also refuses a symlink on
 /// the way to the mutation run directories that leaves the project (see
 /// [`crate::mutation::check_cache_links`]).
@@ -81,8 +82,8 @@ pub(super) fn take_worktree_snapshot(
     let cwd = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
     let outputs = output_paths.iter().map(|path| cwd.join(path));
     // Only the mutation cache is left out of the status check. The analysis
-    // caches next to it are git-ignored, and an ignored file changes only
-    // in the ignored-file check, so the whole cache is left out there.
+    // caches next to it are git-ignored. A change of an ignored file shows
+    // only in the ignored-file check, so that check leaves the whole cache out.
     let exclusions = Exclusions {
         paths: std::iter::once(cache_dir.join("mutation"))
             .chain(outputs)
