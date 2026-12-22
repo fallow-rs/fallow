@@ -29,6 +29,9 @@ pub(super) fn export_consumers(
     export_name: &str,
     in_diff_ids: &FxHashSet<FileId>,
 ) -> ConsumerSplit {
+    if export_name.starts_with("*:") {
+        return star_reexport_consumers(graph, root, file_id, in_diff_ids);
+    }
     let Some(module) = graph.module(file_id) else {
         return ConsumerSplit::default();
     };
@@ -42,15 +45,14 @@ pub(super) fn export_consumers(
             if reference.kind == ReferenceKind::ReExport || !seen.insert(reference.from_file) {
                 continue;
             }
-            if let Some(consumer_mod) = graph.module(reference.from_file) {
-                let rel = relative_key_path(&consumer_mod.path, root);
-                if in_diff_ids.contains(&reference.from_file) {
-                    split.in_diff.push(rel);
-                } else {
-                    split.outside_diff.push(rel);
-                }
-            }
+            push_consumer_by_id(graph, root, reference.from_file, in_diff_ids, &mut split);
         }
+    }
+    if seen.is_empty() || !module.re_exports.is_empty() {
+        let reexport_split =
+            walk_named_reexport_consumers(graph, root, file_id, export_name, in_diff_ids);
+        split.outside_diff.extend(reexport_split.outside_diff);
+        split.in_diff.extend(reexport_split.in_diff);
     }
     sort_split(&mut split);
     split
@@ -59,6 +61,19 @@ pub(super) fn export_consumers(
 /// Collect all uncapped, sorted consumers still importing a removed export
 /// from `file_id` (directly or through barrel re-exports).
 pub(super) fn removed_export_consumers(
+    graph: &ModuleGraph,
+    root: &Path,
+    file_id: FileId,
+    export_name: &str,
+    in_diff_ids: &FxHashSet<FileId>,
+) -> ConsumerSplit {
+    if export_name.starts_with("*:") {
+        return star_reexport_consumers(graph, root, file_id, in_diff_ids);
+    }
+    walk_named_reexport_consumers(graph, root, file_id, export_name, in_diff_ids)
+}
+
+fn walk_named_reexport_consumers(
     graph: &ModuleGraph,
     root: &Path,
     file_id: FileId,
@@ -75,9 +90,6 @@ pub(super) fn removed_export_consumers(
             continue;
         }
         for &importer_id in graph.reverse_deps(exposer_id) {
-            let Some(importer) = graph.module(importer_id) else {
-                continue;
-            };
             let forwards =
                 push_forwarded_reexports(graph, importer_id, exposer_id, &exposed_name, &mut stack);
             let imports_symbol = graph
@@ -86,18 +98,128 @@ pub(super) fn removed_export_consumers(
                 .flat_map(|(_, syms)| syms)
                 .any(|sym| matches_exported_name(sym.imported_name, &exposed_name));
             if imports_symbol && !forwards && seen_consumers.insert(importer_id) {
-                let rel = relative_key_path(&importer.path, root);
-                if in_diff_ids.contains(&importer_id) {
-                    split.in_diff.push(rel);
-                } else {
-                    split.outside_diff.push(rel);
-                }
+                push_consumer_by_id(graph, root, importer_id, in_diff_ids, &mut split);
             }
         }
     }
 
     sort_split(&mut split);
     split
+}
+
+fn star_reexport_consumers(
+    graph: &ModuleGraph,
+    root: &Path,
+    file_id: FileId,
+    in_diff_ids: &FxHashSet<FileId>,
+) -> ConsumerSplit {
+    let mut split = ConsumerSplit::default();
+    let mut seen_consumers: FxHashSet<FileId> = FxHashSet::default();
+    let mut visited: FxHashSet<(FileId, Option<String>)> = FxHashSet::default();
+    let mut stack: Vec<(FileId, Option<String>)> = vec![(file_id, None)];
+
+    while let Some((exposer_id, exposed_name)) = stack.pop() {
+        if !visited.insert((exposer_id, exposed_name.clone())) {
+            continue;
+        }
+        for &importer_id in graph.reverse_deps(exposer_id) {
+            let forwards = push_star_forwarded_reexports(
+                graph,
+                importer_id,
+                exposer_id,
+                exposed_name.as_deref(),
+                &mut stack,
+            );
+            let imports = importer_uses_star_export(
+                graph,
+                importer_id,
+                exposer_id,
+                exposed_name.as_deref(),
+                forwards,
+            );
+            if imports && seen_consumers.insert(importer_id) {
+                push_consumer_by_id(graph, root, importer_id, in_diff_ids, &mut split);
+            }
+        }
+    }
+
+    sort_split(&mut split);
+    split
+}
+
+fn push_star_forwarded_reexports(
+    graph: &ModuleGraph,
+    importer_id: FileId,
+    exposer_id: FileId,
+    exposed_name: Option<&str>,
+    stack: &mut Vec<(FileId, Option<String>)>,
+) -> bool {
+    let Some(importer) = graph.module(importer_id) else {
+        return false;
+    };
+    let mut forwards = false;
+    for re in &importer.re_exports {
+        if re.source_file != exposer_id {
+            continue;
+        }
+        let imp = re.imported_name(graph);
+        let exp = re.exported_name(graph);
+        if let Some(target_name) = forward_star_target(exposed_name, imp, exp) {
+            forwards = true;
+            stack.push((importer_id, target_name));
+        }
+    }
+    forwards
+}
+
+fn forward_star_target(exposed_name: Option<&str>, imp: &str, exp: &str) -> Option<Option<String>> {
+    match exposed_name {
+        None => Some((!(imp == "*" && exp == "*")).then(|| exp.to_string())),
+        Some(name) if imp == name => Some(Some(exp.to_string())),
+        Some(name) if imp == "*" && exp == "*" => Some(Some(name.to_string())),
+        Some(_) if imp == "*" => Some(Some(exp.to_string())),
+        Some(_) => None,
+    }
+}
+
+fn importer_uses_star_export(
+    graph: &ModuleGraph,
+    importer_id: FileId,
+    exposer_id: FileId,
+    exposed_name: Option<&str>,
+    forwards: bool,
+) -> bool {
+    let mut has_any_edge = false;
+    let mut matched = false;
+    let exposer_mod = graph.module(exposer_id);
+    for (_, syms) in graph
+        .outgoing_symbol_edges(importer_id)
+        .filter(|(target, _)| *target == exposer_id)
+    {
+        for sym in syms {
+            has_any_edge = true;
+            let hit = match exposed_name {
+                Some(name) => matches_exported_name(sym.imported_name, name),
+                None => symbol_comes_through_star(sym.imported_name, exposer_mod),
+            };
+            matched |= hit;
+        }
+    }
+    matched || (!forwards && !has_any_edge)
+}
+
+fn symbol_comes_through_star(
+    imported: ImportedNameRef<'_>,
+    exposer: Option<&fallow_graph::graph::ModuleNode>,
+) -> bool {
+    let is_local =
+        |name: &str| exposer.is_some_and(|m| m.exports.iter().any(|e| e.name.matches_str(name)));
+    match imported {
+        ImportedNameRef::Named(n) => !is_local(n),
+        ImportedNameRef::Default => !is_local("default"),
+        ImportedNameRef::Namespace => true,
+        ImportedNameRef::SideEffect => false,
+    }
 }
 
 /// Find consumers of a deleted file (`rel_path`) using the head run's

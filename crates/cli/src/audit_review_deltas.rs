@@ -25,17 +25,20 @@ pub(super) fn compute_review_deltas(
                 check.public_api_signatures.side(),
                 base,
             );
-            deltas.contract_deltas = check.contract_deltas.clone();
+            deltas.contract_deltas = Some(check.contract_deltas.clone().unwrap_or_default());
             if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
                 mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
             }
             Some(deltas)
         }
-        (Some(check), None) if check.contract_deltas.is_some() => Some(ReviewDeltas {
-            contract_deltas: check.contract_deltas.clone(),
+        (Some(check), None) => Some(ReviewDeltas {
+            contract_deltas: Some(check.contract_deltas.clone().unwrap_or_default()),
             ..ReviewDeltas::default()
         }),
-        _ => None,
+        (None, _) => Some(ReviewDeltas {
+            contract_deltas: Some(fallow_output::ContractDeltas::default()),
+            ..ReviewDeltas::default()
+        }),
     }
 }
 

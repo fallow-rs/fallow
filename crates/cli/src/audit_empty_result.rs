@@ -85,7 +85,12 @@ pub(super) fn empty_audit_result(
         duplication: None,
         health: None,
         elapsed,
-        review_deltas: None,
+        review_deltas: opts.flags.contains(AuditFlags::BRIEF).then(|| {
+            crate::audit_brief::ReviewDeltas {
+                contract_deltas: Some(fallow_output::ContractDeltas::default()),
+                ..crate::audit_brief::ReviewDeltas::default()
+            }
+        }),
         weakening_signals: Vec::new(),
         diff_risk: fallow_output::DiffRiskReport::default(),
         workspace_changes: fallow_output::WorkspaceChangesReport::default(),

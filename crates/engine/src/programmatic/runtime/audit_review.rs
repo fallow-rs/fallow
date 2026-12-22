@@ -29,7 +29,17 @@ pub fn run_audit_brief(mut options: AuditOptions) -> Result<serde_json::Value, P
     };
     let brief = match compare(&decisions, true)? {
         Compared::Changes(comparison) => build(*comparison, &output),
-        Compared::NoChanges | Compared::NoBase => brief::assemble(ReviewInput::default(), None),
+        Compared::NoChanges => brief::assemble(
+            ReviewInput {
+                review_deltas: Some(fallow_output::ReviewDeltas {
+                    contract_deltas: Some(fallow_output::ContractDeltas::default()),
+                    ..fallow_output::ReviewDeltas::default()
+                }),
+                ..ReviewInput::default()
+            },
+            None,
+        ),
+        Compared::NoBase => brief::assemble(ReviewInput::default(), None),
     };
     api::runtime_json::render_brief(output, brief)
 }
@@ -93,16 +103,18 @@ fn build(
         head.workspace_roots.as_ref(),
         &changed_files,
     );
-    deltas.contract_deltas = graph.map(|g| {
-        brief_contract_deltas(
-            root,
-            &output.base_ref,
-            g,
-            &changed_files,
-            &head.all_unresolved_imports,
-            diff.as_ref(),
-        )
-    });
+    deltas.contract_deltas = Some(
+        graph.map_or_else(fallow_output::ContractDeltas::default, |g| {
+            brief_contract_deltas(
+                root,
+                &output.base_ref,
+                g,
+                &changed_files,
+                &head.all_unresolved_imports,
+                diff.as_ref(),
+            )
+        }),
+    );
     let check = ReviewCheck {
         config: &head.config,
         results: &head.results,

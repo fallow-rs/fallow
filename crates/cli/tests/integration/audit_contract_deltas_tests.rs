@@ -929,3 +929,236 @@ fn consumers_in_diff_are_reported_separately() {
         serde_json::json!(["src/c1.ts"])
     );
 }
+
+#[test]
+fn star_reexport_changes_report_consumers_through_barrels() {
+    // 1. Direct `export * from "./a.ts"` -> `"./b.ts"`
+    {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name": "star-app", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/a.ts"),
+            "export function f(): number { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/b.ts"),
+            "export function f(): string { return \"x\"; }\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/lib.ts"), "export * from \"./a.ts\";\n").unwrap();
+        fs::write(
+            root.join("src/index.ts"),
+            "import { f } from \"./lib.ts\";\nconsole.log(f());\n",
+        )
+        .unwrap();
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        fs::write(root.join("src/lib.ts"), "export * from \"./b.ts\";\n").unwrap();
+        let json = run_brief(root);
+        let cd = &json["deltas"]["contract_deltas"];
+        let added = cd["added"].as_array().expect("added");
+        let removed = cd["removed"].as_array().expect("removed");
+        assert_eq!(added.len(), 1, "star added: {cd}");
+        assert_eq!(added[0]["consumer_count"], 1, "star added consumers: {cd}");
+        assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
+        assert_eq!(removed.len(), 1, "star removed: {cd}");
+        assert_eq!(
+            removed[0]["consumer_count"], 1,
+            "star removed consumers: {cd}"
+        );
+        assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    }
+
+    // 2. `export * as ns from "./a.ts"` -> `"./b.ts"`
+    {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name": "star-ns", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/a.ts"),
+            "export function f(): number { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/b.ts"),
+            "export function f(): string { return \"x\"; }\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/lib.ts"), "export * as ns from \"./a.ts\";\n").unwrap();
+        fs::write(
+            root.join("src/index.ts"),
+            "import { ns } from \"./lib.ts\";\nconsole.log(ns.f());\n",
+        )
+        .unwrap();
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        fs::write(root.join("src/lib.ts"), "export * as ns from \"./b.ts\";\n").unwrap();
+        let json = run_brief(root);
+        let cd = &json["deltas"]["contract_deltas"];
+        let changed = cd["changed"].as_array().expect("changed");
+        assert_eq!(changed.len(), 1, "star-as-ns changed: {cd}");
+        assert_eq!(
+            changed[0]["consumer_count"], 1,
+            "star-as-ns consumers: {cd}"
+        );
+        assert_eq!(changed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    }
+
+    // 3. `export type * from "./a.ts"` -> `"./b.ts"`
+    {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name": "star-type", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("src/a.ts"), "export type T = number;\n").unwrap();
+        fs::write(root.join("src/b.ts"), "export type T = string;\n").unwrap();
+        fs::write(root.join("src/lib.ts"), "export type * from \"./a.ts\";\n").unwrap();
+        fs::write(
+            root.join("src/index.ts"),
+            "import type { T } from \"./lib.ts\";\nexport const x: T = 1 as T;\n",
+        )
+        .unwrap();
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        fs::write(root.join("src/lib.ts"), "export type * from \"./b.ts\";\n").unwrap();
+        let json = run_brief(root);
+        let cd = &json["deltas"]["contract_deltas"];
+        let added = cd["added"].as_array().expect("added");
+        let removed = cd["removed"].as_array().expect("removed");
+        assert_eq!(added.len(), 1, "type-star added: {cd}");
+        assert_eq!(
+            added[0]["consumer_count"], 1,
+            "type-star added consumers: {cd}"
+        );
+        assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
+        assert_eq!(removed.len(), 1, "type-star removed: {cd}");
+        assert_eq!(
+            removed[0]["consumer_count"], 1,
+            "type-star removed consumers: {cd}"
+        );
+        assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    }
+
+    // 4. Two-barrel star chain: a/b -> mid -> lib -> index
+    {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name": "star-chain", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/a.ts"),
+            "export function f(): number { return 1; }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/b.ts"),
+            "export function f(): string { return \"x\"; }\n",
+        )
+        .unwrap();
+        fs::write(root.join("src/mid.ts"), "export * from \"./a.ts\";\n").unwrap();
+        fs::write(root.join("src/lib.ts"), "export * from \"./mid.ts\";\n").unwrap();
+        fs::write(
+            root.join("src/index.ts"),
+            "import { f } from \"./lib.ts\";\nconsole.log(f());\n",
+        )
+        .unwrap();
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        fs::write(root.join("src/mid.ts"), "export * from \"./b.ts\";\n").unwrap();
+        let json = run_brief(root);
+        let cd = &json["deltas"]["contract_deltas"];
+        let added = cd["added"].as_array().expect("added");
+        let removed = cd["removed"].as_array().expect("removed");
+        assert_eq!(added.len(), 1, "chain added: {cd}");
+        assert_eq!(added[0]["consumer_count"], 1, "chain added consumers: {cd}");
+        assert_eq!(added[0]["consumers"], serde_json::json!(["src/index.ts"]));
+        assert_eq!(removed.len(), 1, "chain removed: {cd}");
+        assert_eq!(
+            removed[0]["consumer_count"], 1,
+            "chain removed consumers: {cd}"
+        );
+        assert_eq!(removed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    }
+
+    // 5. Named re-export `export { x } from "./dep.ts"` -> `export type { x } from "./dep.ts"`
+    {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name": "named-reexp", "version": "1.0.0", "type": "module", "main": "src/index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("src/dep.ts"), "export class x {}\n").unwrap();
+        fs::write(root.join("src/lib.ts"), "export { x } from \"./dep.ts\";\n").unwrap();
+        fs::write(
+            root.join("src/index.ts"),
+            "import { x } from \"./lib.ts\";\nconsole.log(new x());\n",
+        )
+        .unwrap();
+        git(root, &["init", "-b", "main"]);
+        commit_all(root, "base");
+
+        fs::write(
+            root.join("src/lib.ts"),
+            "export type { x } from \"./dep.ts\";\n",
+        )
+        .unwrap();
+        let json = run_brief(root);
+        let cd = &json["deltas"]["contract_deltas"];
+        let changed = cd["changed"].as_array().expect("changed");
+        assert_eq!(changed.len(), 1, "named re-export changed: {cd}");
+        assert_eq!(changed[0]["export_name"], "x");
+        assert_eq!(
+            changed[0]["consumer_count"], 1,
+            "named re-export consumers: {cd}"
+        );
+        assert_eq!(changed[0]["consumers"], serde_json::json!(["src/index.ts"]));
+    }
+}
+
+#[test]
+fn clean_working_tree_brief_still_emits_empty_contract_deltas() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write_refund_repo(root);
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "base");
+
+    let json = run_brief(root);
+    let cd = &json["deltas"]["contract_deltas"];
+    assert!(
+        cd.is_object(),
+        "clean working tree brief with base must still emit deltas.contract_deltas: {}",
+        json["deltas"]
+    );
+    assert!(
+        is_all_empty(cd),
+        "clean working tree must have 4 empty arrays: {cd}"
+    );
+}
