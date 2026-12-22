@@ -833,6 +833,124 @@ fn recheck_reruns_the_open_tasks_and_refuses_a_changed_source() {
     assert_eq!(error["code"], "FALLOW_MUTATION_SOURCE_CHANGED", "{error}");
 }
 
+/// Runs a printed command through `sh` in `root`, with the test binary as
+/// `fallow` on PATH.
+#[cfg(unix)]
+fn run_printed_command(root: &Path, command: &str) -> (Option<i32>, serde_json::Value) {
+    let bin = super::common::fallow_bin();
+    let mut paths = vec![bin.parent().expect("bin dir").to_path_buf()];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").expect("PATH"),
+    ));
+    let mut shell = std::process::Command::new("sh");
+    super::common::scrub_analysis_env(&mut shell);
+    let output = shell
+        .env("PATH", std::env::join_paths(paths).expect("PATH"))
+        .current_dir(root)
+        .args(["-c", &format!("{command} --format json --quiet")])
+        .output()
+        .expect("sh");
+    let value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{command}: {error}: {output:?}"));
+    (output.status.code(), value)
+}
+
+/// The `recheck` command of a task names each input that `tasks` read, and
+/// it reaches exactly the mutant of the task when a shell runs it.
+#[cfg(unix)]
+#[test]
+fn the_recheck_command_of_a_task_reaches_its_mutant() {
+    let project = untested_project();
+    let root = project.path();
+    let inputs = root.join(".fallow/it's saved");
+    fs::create_dir_all(&inputs).expect("inputs");
+    let document = inputs.join("authored mutants.json");
+    fs::write(
+        &document,
+        r#"[{"id":"zero","source":"src/math.ts","find":"n > 0","replace":"n >= 0","intent":"zero is positive","author":"reviewer"}]"#,
+    )
+    .expect("document");
+    let document = document.to_str().unwrap();
+    let (output, report) = json_mutation(root, &["--all", "--mutants", document]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let saved = inputs.join("the report.json");
+    fs::write(&saved, serde_json::to_string(&report).unwrap()).expect("report");
+    let outside = tempfile::tempdir().expect("outside");
+    let copy = outside.path().join("report.json");
+    fs::copy(&saved, &copy).expect("copy");
+    let config = inputs.join("fallow.json");
+    fs::write(&config, "{}").expect("config");
+
+    let quoted = |name: &str| format!("'.fallow/it'\\''s saved/{name}'");
+    let copy_text = copy.to_str().unwrap();
+    let cases = [
+        (vec![], String::new()),
+        (
+            vec!["--report", saved.to_str().unwrap()],
+            format!(" --report {}", quoted("the report.json")),
+        ),
+        (
+            vec!["--report", copy_text],
+            format!(" --report {copy_text}"),
+        ),
+        (
+            vec!["--config", config.to_str().unwrap()],
+            format!(" --config {}", quoted("fallow.json")),
+        ),
+    ];
+    for (flags, expected) in cases {
+        let mut args = vec!["tasks", "--mutants", document];
+        args.extend(&flags);
+        let (output, batch) = json_mutation(root, &args);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let tasks = batch["tasks"].as_array().unwrap();
+        let operator = tasks.iter().find(|task| task["operator"] != "authored");
+        let authored = tasks.iter().find(|task| task["operator"] == "authored");
+        for (task, mutants) in [
+            (operator, String::new()),
+            (
+                authored,
+                format!(" --mutants {}", quoted("authored mutants.json")),
+            ),
+        ] {
+            let task = task.expect("a task");
+            let id = task["mutant_id"].as_str().unwrap();
+            assert!(task.get("covering_tests").is_none(), "{task}");
+            let command = task["recheck"].as_str().expect("a recheck command");
+            assert_eq!(
+                command,
+                format!("fallow mutation --recheck --mutant {id}{expected}{mutants}")
+            );
+            let (code, result) = run_printed_command(root, command);
+            assert_eq!(code, Some(0), "{command}: {result}");
+            let selected = result["recheck"]["mutants"].as_array().unwrap();
+            assert_eq!(selected.len(), 1, "{command}");
+            assert_eq!(selected[0]["mutant_id"], id);
+        }
+    }
+
+    let text = mutation(root, &["tasks"]);
+    assert!(
+        text.stdout
+            .contains("   recheck: fallow mutation --recheck --mutant "),
+        "{}",
+        text.stdout
+    );
+
+    let (_, unmatched) = json_mutation(root, &["tasks"]);
+    let authored = unmatched["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["operator"] == "authored")
+        .expect("the authored task");
+    assert_eq!(authored["stale_reason"], "patch-missing");
+    assert!(
+        authored.get("recheck").is_none(),
+        "a recheck without the document fails: {authored}"
+    );
+}
+
 /// A source file whose mutants the recheck fixture marks as killed, so no
 /// recheck selects them.
 const EXTRA: &str = "export function double(n: number): number {\n  return n * 2;\n}\n";

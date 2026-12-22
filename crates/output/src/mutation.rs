@@ -20,8 +20,8 @@ use crate::mutation_cause::{MutantCause, MutationSurvivorCausesOutput};
 pub use crate::mutation_plan_runner::MutationPlanRunner;
 use crate::mutation_replay::{MutantWitness, MutationRecordingOutput, MutationReplayOutput};
 pub use crate::mutation_tasks::{
-    MutationTask, MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope,
-    MutationTasksSummary, serialize_mutation_tasks_json_output,
+    MutationTask, MutationTaskCoveringFile, MutationTasksOutput, MutationTasksSchemaVersion,
+    MutationTasksScope, MutationTasksSummary, serialize_mutation_tasks_json_output,
 };
 pub use crate::mutation_workers::{
     MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes,

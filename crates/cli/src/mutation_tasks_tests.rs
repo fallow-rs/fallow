@@ -197,6 +197,57 @@ fn a_project_prefixed_test_id_maps_to_its_static_test_file() {
 }
 
 #[test]
+fn covering_tests_rank_the_files_by_test_count_then_path() {
+    let plus = find(SOURCE, "+", "-");
+    let greater = find(SOURCE, ">", ">=");
+    let mut ids = vec!["test/z.test.ts::only".to_owned()];
+    for index in 0..5 {
+        ids.push(format!("test/math.test.ts::case {index}"));
+        ids.push(format!("web::test/a.test.ts::case {index}"));
+    }
+    ids.extend(["test/k.test.ts::one", "test/k.test.ts::two"].map(str::to_owned));
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let report = report(
+        &[
+            entry(&plus, "add", "survived", &ids),
+            entry(&greater, "isPositive", "no_coverage", &[]),
+        ],
+        "complete",
+    );
+    let dir = project(SOURCE);
+
+    let batch = tasks(&report, dir.path(), &AuthoredDocument::new(), &|_, _| None).unwrap();
+
+    let json = serde_json::to_value(&batch).unwrap();
+    assert_eq!(
+        json["tasks"][0]["covering_tests"],
+        serde_json::json!([
+            { "file": "test/a.test.ts", "tests": 5 },
+            { "file": "test/math.test.ts", "tests": 5 },
+            { "file": "test/k.test.ts", "tests": 2 },
+            { "file": "test/z.test.ts", "tests": 1 },
+        ])
+    );
+    assert_eq!(
+        json["tasks"][0]["covering_test_files"],
+        serde_json::json!([
+            "test/a.test.ts",
+            "test/k.test.ts",
+            "test/math.test.ts",
+            "test/z.test.ts"
+        ])
+    );
+    assert!(json["tasks"][1].get("covering_tests").is_none());
+    let text = render_text(&batch);
+    assert!(
+        text.contains(
+            "tests: test/a.test.ts (5 tests), test/math.test.ts (5 tests), test/k.test.ts (2 tests), and 1 more file\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_text_batch_has_a_header_and_one_dedented_item_per_task() {
     let plus = find(SOURCE, "+", "-");
     let greater = find(SOURCE, ">", ">=");
@@ -224,7 +275,7 @@ fn the_text_batch_has_a_header_and_one_dedented_item_per_task() {
              1. src/math.ts:2, function add (survived) [{plus}]\n   \
              current: return a + b;\n   \
              changed: return a - b;\n   \
-             tests: test/math.test.ts\n\
+             tests: test/math.test.ts (1 test)\n\
              \n\
              2. src/math.ts:6, function isPositive (no test reaches it) [{greater}]\n   \
              current: return n > 0;\n   \

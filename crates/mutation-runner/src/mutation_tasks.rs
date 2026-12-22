@@ -17,8 +17,8 @@ use std::path::Path;
 
 use fallow_engine::mutation::{Operator, OperatorTier};
 use fallow_output::{
-    MutantStatus, MutationScopeKind, MutationTask, MutationTaskWitness, MutationTasksOutput,
-    MutationTasksSchemaVersion, MutationTasksScope, MutationTasksSummary,
+    MutantStatus, MutationScopeKind, MutationTask, MutationTaskCoveringFile, MutationTaskWitness,
+    MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope, MutationTasksSummary,
 };
 use fallow_types::envelope::ToolVersion;
 
@@ -33,7 +33,8 @@ use crate::mutation_inspect::{
 /// cannot be read.
 type CurrentFile = Option<(Vec<u8>, String)>;
 
-/// Builds the open tasks of `report` against the files below `root`.
+/// Builds the open tasks of `report` against the files below `root`. The
+/// report does not know its own path, so the caller adds `recheck`.
 /// `document` holds the authored mutants document of the run, by `id`.
 ///
 /// # Errors
@@ -247,7 +248,8 @@ fn task(
         )
     });
     let static_test_files = saved_file.map_or(&[][..], |file| file.static_test_files.as_slice());
-    let covering_test_files = covering_test_files(&mutant.covering_tests, static_test_files);
+    let (covering_test_files, covering_tests) =
+        covering_files(&mutant.covering_tests, static_test_files);
     let (original_lines, mutated_lines, stale_reason, reproduced_in_logger_call) = match code {
         Ok((code, in_logger_call)) => (
             Some(code.original_lines),
@@ -272,6 +274,8 @@ fn task(
             equivalence_hint: mutant.equivalence_hint,
             stale_reason,
             covering_test_files,
+            covering_tests,
+            recheck: None,
             test_reach: mutant.test_reach.clone(),
             witness: None,
             cause: mutant.cause.clone(),
@@ -306,6 +310,8 @@ fn authored_task(
     let static_test_files = report
         .saved_file(&entry.file)
         .map_or(&[][..], |file| file.static_test_files.as_slice());
+    let (covering_test_files, covering_tests) =
+        covering_files(&result.covering_tests, static_test_files);
     Some(MutationTask {
         mutant_id: result.mutant_id.clone(),
         file: entry.file.clone(),
@@ -318,7 +324,9 @@ fn authored_task(
         mutated_lines,
         equivalence_hint: None,
         stale_reason,
-        covering_test_files: covering_test_files(&result.covering_tests, static_test_files),
+        covering_test_files,
+        covering_tests,
+        recheck: None,
         test_reach: None,
         witness: None,
         cause: None,
@@ -326,23 +334,39 @@ fn authored_task(
     })
 }
 
-/// The test files of the covering test ids, sorted and unique. A test id is
-/// `<file>::<name>`, or `<project>::<file>::<name>` in a Vitest workspace
-/// with more than one project. A static test file that the id names wins;
-/// otherwise the file is the first `::` part with a JavaScript or
-/// TypeScript extension. An id without such a part gives no file.
-pub fn covering_test_files(test_ids: &[String], static_test_files: &[String]) -> Vec<String> {
-    let mut files: Vec<String> = test_ids
+/// The covering test files as sorted paths, and as test counts with the
+/// highest count first. Files with an equal count stay in path order. An id
+/// without a test file (see [`test_file_of`]) counts for no file.
+fn covering_files(
+    test_ids: &[String],
+    static_test_files: &[String],
+) -> (Vec<String>, Vec<MutationTaskCoveringFile>) {
+    let mut counts: BTreeMap<String, u32> = BTreeMap::new();
+    for file in test_ids
         .iter()
         .filter_map(|id| test_file_of(id, static_test_files))
+    {
+        *counts.entry(file).or_default() += 1;
+    }
+    let files = counts.keys().cloned().collect();
+    let mut ranked: Vec<MutationTaskCoveringFile> = counts
+        .into_iter()
+        .map(|(file, tests)| MutationTaskCoveringFile { file, tests })
         .collect();
-    files.sort();
-    files.dedup();
-    files
+    ranked.sort_by_key(|entry| std::cmp::Reverse(entry.tests));
+    (files, ranked)
 }
 
-/// The test file of one test id: a static test file that the id names, or
-/// else the first `::` part with a JavaScript or TypeScript extension.
+/// The test files of the covering test ids, sorted and unique.
+pub fn covering_test_files(test_ids: &[String], static_test_files: &[String]) -> Vec<String> {
+    covering_files(test_ids, static_test_files).0
+}
+
+/// The test file of one test id. An id is `<file>::<name>`, or
+/// `<project>::<file>::<name>` in a Vitest workspace with more than one
+/// project. A static test file that the id names wins; otherwise the file is
+/// the first `::` part with a JavaScript or TypeScript extension. An id
+/// without such a part gives no file.
 pub fn test_file_of(id: &str, static_test_files: &[String]) -> Option<String> {
     static_test_files
         .iter()
