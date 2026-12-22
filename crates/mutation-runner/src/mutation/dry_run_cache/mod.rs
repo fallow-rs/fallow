@@ -14,7 +14,11 @@
 //!   they come last, on top of the hash of the other parts (the plan part),
 //!   so that a test run of the project can carry the plan part of each test
 //!   file and the mutation run can add the runner facts of that test run;
-//! - the instrumented code of each source file that the test file reaches;
+//! - the instrumented code of each source file that the test file reaches.
+//!   The instrumentation copies the comments and the layout of the source, so
+//!   with `mutation.cacheKey` set to `code` the key hashes the digest of the
+//!   code of that text (see [`ResultCache::text_hash`]). The digest still
+//!   holds the mutant ids and the reach probes;
 //! - the selected operators, the project root (the test index entries of a
 //!   runner hold absolute module paths), and the `init` options of the
 //!   runner, without the test file selection.
@@ -194,7 +198,7 @@ impl DryRunCache {
         let instrumented = instrumented
             .iter()
             .map(|file| {
-                let hash = hex(&Sha256::digest(file.code.as_bytes()));
+                let hash = keys.text_hash(file.path, file.code);
                 (file.path.to_owned(), hash)
             })
             .collect();

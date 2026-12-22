@@ -159,6 +159,7 @@ pub fn prepare_mutation_test_run(
         plan,
         planned.runner_config.as_deref(),
         &planned.runner_projects,
+        planned.cache_key,
     );
     let keys = Arc::new(ResultCache::keys_only(
         &mutation_cache,

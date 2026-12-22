@@ -3,6 +3,16 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The part of a source file that the cache keys of a run hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum MutationSourceKey {
+    /// The code of a JavaScript or TypeScript file, without plain comments
+    /// and layout.
+    Code,
+}
+
 /// The result cache facts of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -35,6 +45,12 @@ pub struct MutationCacheOutput {
     /// resolve (`dynamic-imports`), and files that a test reads
     /// (`file-reads`). A change to them does not invalidate a cached result.
     pub not_keyed: Vec<String>,
+    /// The value `code` when the run has the config key `mutation.cacheKey`
+    /// with `code`: the keys then leave out plain comments and layout of the
+    /// source files that a test reaches. Absent for the default, where the
+    /// keys hash the content of each file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key: Option<MutationSourceKey>,
     /// The selection of the dry-run test files by recorded function reach.
     /// Absent when the run does not select by reach.
     #[serde(default, skip_serializing_if = "Option::is_none")]

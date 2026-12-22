@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use fallow_config::MutationCacheKey;
 use fallow_engine::mutation::MutationPlan;
 use fallow_output::MutationCacheOutput;
 
@@ -30,10 +31,12 @@ pub(super) fn key_files(
     plan: &MutationPlan,
     runner_config: Option<&str>,
     runner_projects: &[String],
+    cache_key: MutationCacheKey,
 ) -> KeyFiles {
     let mut files = KeyFiles {
         runner_projects: runner_projects.to_vec(),
         runner_config: runner_config.map(str::to_owned),
+        cache_key,
         ..KeyFiles::from_plan(plan)
     };
     if let Some(config) = runner_config
@@ -104,6 +107,7 @@ pub(super) fn store_results(
             .collect(),
         dry_run_stored,
         not_keyed: NOT_KEYED.iter().map(|&item| item.to_owned()).collect(),
+        source_key: cache.source_key(),
         reach_selection,
         test_run: test_run.map(TestRunFacts::output),
     })

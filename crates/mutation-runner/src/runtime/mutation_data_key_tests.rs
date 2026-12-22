@@ -51,7 +51,7 @@ fn test_key(root: &Path) -> String {
         ..MutationRunOptions::default()
     };
     let planned = plan_for(&options, |_, _| Ok(())).expect("plan");
-    let files = key_files(&planned.plan, None, &[]);
+    let files = key_files(&planned.plan, None, &[], planned.cache_key);
     ResultCache::keys_only(&root.join(".fallow/mutation"), root, "vitest", files)
         .test_file_part(TEST_FILE)
 }

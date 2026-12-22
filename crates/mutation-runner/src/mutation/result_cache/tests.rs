@@ -36,6 +36,7 @@ fn key_files() -> KeyFiles {
         runner_projects: Vec::new(),
         runner_config: None,
         imports_root_manifest: false,
+        cache_key: MutationCacheKey::default(),
     }
 }
 
@@ -1283,4 +1284,196 @@ fn a_special_file_counts_as_an_unreadable_config() {
     fs::remove_file(&config).unwrap();
     fs::write(&config, "{}").unwrap();
     assert_ne!(runner_config_digest(dir.path(), false), absent);
+}
+
+/// The SHA-256 of length-prefixed texts, as the key format defines it. A
+/// `Count` is a bare little-endian `u64`.
+enum Part<'a> {
+    Text(&'a str),
+    Count(u64),
+    Epoch(u32),
+}
+
+fn sha(parts: &[Part<'_>]) -> String {
+    let mut bytes = Vec::new();
+    for part in parts {
+        match part {
+            Part::Text(text) => {
+                bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(text.as_bytes());
+            }
+            Part::Count(count) => bytes.extend_from_slice(&count.to_le_bytes()),
+            Part::Epoch(epoch) => bytes.extend_from_slice(&epoch.to_le_bytes()),
+        }
+    }
+    hex(&Sha256::digest(&bytes))
+}
+
+/// The written-out key format of the default `bytes` mode. A change here
+/// makes each stored result of an upgraded project miss, so it needs a new
+/// `FORMAT_VERSION`.
+#[test]
+fn the_default_key_has_the_written_out_format() {
+    use Part::{Count, Epoch, Text};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    project(root);
+    let content = |text: &str| hex(&Sha256::digest(text.as_bytes()));
+    let shared = sha(&[
+        Text("4001"),
+        Epoch(2),
+        Text(env!("CARGO_PKG_VERSION")),
+        Text("vitest"),
+        Text(&lockfile_digest(root)),
+        Text(&runner_config_digest(root, false)),
+        Count(1),
+        Text("test/setup.ts"),
+        Text(&content("globalThis.ready = true;\n")),
+    ]);
+    let source = content("export const a = 1 + 1;\n");
+    let test = sha(&[
+        Text("test/a.test.ts"),
+        Text(&content("import { a } from '../src/a';\n")),
+        Text("test/__snapshots__/a.test.ts.snap"),
+        Text("-"),
+        Text("test/bunfig.toml"),
+        Text("-"),
+        Count(2),
+        Text("src/a.ts"),
+        Text(&source),
+        Text("src/dep.ts"),
+        Text(&content("export const dep = 2;\n")),
+    ]);
+    let expected = sha(&[
+        Text(&shared),
+        Text("5.0.4"),
+        Text("v24.0.0"),
+        Text("m1"),
+        Text("src/a.ts"),
+        Text(&source),
+        Count(1),
+        Text("test/a.test.ts::adds"),
+        Count(1),
+        Text(&test),
+    ]);
+    assert_eq!(key(root), expected);
+    assert_eq!(
+        open(root).test_file_part("test/a.test.ts"),
+        sha(&[Text(&shared), Text(&test)]),
+        "the part of the dry-run key"
+    );
+}
+
+/// The key of the standard query with `mutation.cacheKey` set to `code`.
+fn code_key(root: &Path) -> String {
+    code_cache(root).key(
+        &ready("5.0.4", "v24.0.0"),
+        &mutant("m1"),
+        &["test/a.test.ts::adds".to_owned()],
+        &["test/a.test.ts".to_owned()],
+    )
+}
+
+fn code_cache(root: &Path) -> ResultCache {
+    let files = KeyFiles {
+        cache_key: MutationCacheKey::Code,
+        ..key_files()
+    };
+    ResultCache::open(&root.join(".fallow/mutation"), root, "vitest", files)
+}
+
+#[test]
+fn a_comment_edit_keeps_the_code_key_only_for_a_source_file() {
+    for (path, kept) in [
+        ("src/a.ts", true),
+        ("src/dep.ts", true),
+        ("test/a.test.ts", false),
+        ("test/setup.ts", false),
+        ("vitest.config.ts", false),
+        ("package-lock.json", false),
+        ("test/__snapshots__/a.test.ts.snap", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        let (code, bytes) = (code_key(dir.path()), key(dir.path()));
+        assert_ne!(code, bytes, "the mode is a key part");
+        edit(dir.path(), path);
+        assert_eq!(code == code_key(dir.path()), kept, "the code key ({path})");
+        assert_ne!(bytes, key(dir.path()), "the default key ({path})");
+    }
+}
+
+#[test]
+fn a_code_edit_or_a_file_with_no_code_digest_changes_the_code_key() {
+    for (what, before, after) in [
+        (
+            "a code edit",
+            "export const dep = 2;\n",
+            "export const dep = 3;\n",
+        ),
+        (
+            "a comment that a tool reads",
+            "export const dep = /* #__PURE__ */ f();\n",
+            "export const dep = /* PURE */ f();\n",
+        ),
+        (
+            "a comment in a text that does not parse",
+            "export const = 2;\n",
+            "export const = 2; // changed\n",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        project(dir.path());
+        write(dir.path(), "src/dep.ts", before);
+        let key = code_key(dir.path());
+        write(dir.path(), "src/dep.ts", after);
+        assert_ne!(key, code_key(dir.path()), "{what}");
+    }
+}
+
+/// A test file that another test file imports is a reached file too.
+#[test]
+fn a_reached_test_file_keeps_its_content_in_the_code_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let part = || {
+        let mut files = KeyFiles {
+            cache_key: MutationCacheKey::Code,
+            ..key_files()
+        };
+        files
+            .test_file_reach
+            .insert("src/dep.ts".to_owned(), vec![]);
+        ResultCache::keys_only(&dir.path().join(".fallow"), dir.path(), "vitest", files)
+            .test_file_part("test/a.test.ts")
+    };
+    let before = part();
+    edit(dir.path(), "src/dep.ts");
+    assert_ne!(before, part());
+}
+
+/// A text edit can match other code after a comment or a layout edit.
+#[test]
+fn an_authored_edit_keeps_the_content_of_its_file_in_the_code_key() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let keys = || {
+        let cache = code_cache(dir.path());
+        let ready = ready("5.0.4", "v24.0.0");
+        let tests = ["test/a.test.ts::adds".to_owned()];
+        let files = ["test/a.test.ts".to_owned()];
+        let authored = ScheduledMutant {
+            policy: MutantPolicy::Authored,
+            ..mutant("m1")
+        };
+        (
+            cache.key(&ready, &authored, &tests, &files),
+            cache.overlay_key(&ready, "src/a.ts", "patch", &tests, &files),
+        )
+    };
+    let before = keys();
+    edit(dir.path(), "src/a.ts");
+    let after = keys();
+    assert_ne!(before.0, after.0, "a mutant of an authored edit");
+    assert_ne!(before.1, after.1, "an overlay");
 }

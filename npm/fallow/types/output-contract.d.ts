@@ -3982,6 +3982,10 @@ export type MutationKillMatrixTargetMode = ("target-first" | "full")
  */
 export type MutationScopeKind = ("changed" | "all" | "paths")
 /**
+ * The part of a source file that the cache keys of a run hash.
+ */
+export type MutationSourceKey = "code"
+/**
  * The mode of the reach selection.
  */
 export type MutationReachSelectionMode = ("on" | "check")
@@ -27503,6 +27507,13 @@ dry_run_stored: number
  * (`file-reads`). A change to them does not invalidate a cached result.
  */
 not_keyed: string[]
+/**
+ * The value `code` when the run has the config key `mutation.cacheKey`
+ * with `code`: the keys then leave out plain comments and layout of the
+ * source files that a test reaches. Absent for the default, where the
+ * keys hash the content of each file.
+ */
+source_key?: (MutationSourceKey | null)
 /**
  * The selection of the dry-run test files by recorded function reach.
  * Absent when the run does not select by reach.

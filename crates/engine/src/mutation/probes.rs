@@ -65,6 +65,14 @@ pub fn outline_source(source: &str, path: &str) -> Option<Outline> {
     fallow_extract::parse_bounded(source, || fallow_mutation::outline(source, kind))?.ok()
 }
 
+/// The [`fallow_mutation::code_digest`] of the script file `path` with the
+/// text `source`, or `None` for another file and for a text that does not
+/// parse.
+pub fn code_digest(source: &str, path: &str) -> Option<[u8; 32]> {
+    let kind = script_kind(path)?;
+    fallow_extract::parse_bounded(source, || fallow_mutation::code_digest(source, kind))?
+}
+
 /// Probes each script file of `reach_files` that is not in `planned`.
 pub(super) fn probe_reach_files(
     root: &Path,

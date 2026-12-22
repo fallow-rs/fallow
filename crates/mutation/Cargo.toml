@@ -25,6 +25,7 @@ oxc_span = { workspace = true }
 oxc_syntax = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
+sha2 = { workspace = true }
 xxhash-rust = { workspace = true }
 
 [dev-dependencies]

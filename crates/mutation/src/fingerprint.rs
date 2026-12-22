@@ -29,7 +29,7 @@ pub(crate) enum Erase {
 }
 
 /// Whole-file comparison needs exact values. Only anchor queries need offsets.
-trait Sink<'s> {
+pub trait Sink<'s> {
     fn token(&mut self, start: usize, token: Token<'s>);
     fn event(&mut self, kind: AstKind<'_>, code: u16);
 }
@@ -145,19 +145,7 @@ impl<'s> TokenIndex<'s> {
         let tokens = &self.tokens[self.lower_bound(anchor.start)..self.lower_bound(anchor.end)];
         hash.update(&(tokens.len() as u64).to_le_bytes());
         for (_, token) in tokens {
-            match token {
-                Token::Punct(byte) => hash.update(&[0, *byte]),
-                Token::Word(text) | Token::Literal(text) => {
-                    let tag = if matches!(token, Token::Word(_)) {
-                        1
-                    } else {
-                        2
-                    };
-                    hash.update(&[tag]);
-                    hash.update(&(text.len() as u64).to_le_bytes());
-                    hash.update(text.as_bytes());
-                }
-            }
+            token.encode(|bytes| hash.update(bytes));
         }
         let start = self
             .events
@@ -175,10 +163,25 @@ impl<'s> TokenIndex<'s> {
 }
 
 #[derive(PartialEq, Eq)]
-enum Token<'s> {
+pub enum Token<'s> {
     Literal(&'s str),
     Word(&'s str),
     Punct(u8),
+}
+
+impl Token<'_> {
+    /// Gives `update` the bytes of the token, with a tag and a length, so
+    /// that two tokens never run together. The mutant ids hash these bytes.
+    pub fn encode(&self, mut update: impl FnMut(&[u8])) {
+        let (tag, text) = match self {
+            Self::Punct(byte) => return update(&[0, *byte]),
+            Self::Word(text) => (1, text),
+            Self::Literal(text) => (2, text),
+        };
+        update(&[tag]);
+        update(&(text.len() as u64).to_le_bytes());
+        update(text.as_bytes());
+    }
 }
 
 const LEAVE_BIT: u16 = 0x8000;
@@ -196,6 +199,17 @@ fn is_external_module(program: &Program<'_>) -> bool {
 }
 
 fn collect<'s, S: Sink<'s>>(program: &Program<'s>, erase: Erase, output: &mut S) -> Imports {
+    collect_with(program, erase, is_pragma_comment, output)
+}
+
+/// Gives `output` the AST events and the tokens of `program`. Each comment
+/// for which `keep_comment` is true is one literal token.
+pub fn collect_with<'s, S: Sink<'s>>(
+    program: &Program<'s>,
+    erase: Erase,
+    keep_comment: fn(&str) -> bool,
+    output: &mut S,
+) -> Imports {
     let source = program.source_text;
     let mut comments = Vec::new();
     let mut pragma_literals = Vec::new();
@@ -204,7 +218,7 @@ fn collect<'s, S: Sink<'s>>(program: &Program<'s>, erase: Erase, output: &mut S)
         let text = source
             .get(range.0 as usize..range.1 as usize)
             .unwrap_or_default();
-        if is_pragma_comment(text) {
+        if keep_comment(text) {
             pragma_literals.push(range);
         } else {
             comments.push(range);
@@ -259,7 +273,7 @@ impl<'a, S: Sink<'a>> Visit<'a> for Syntax<'_, S> {
 }
 
 #[derive(Default)]
-struct Imports {
+pub struct Imports {
     specifiers: BTreeSet<String>,
     dynamic_imports: usize,
 }

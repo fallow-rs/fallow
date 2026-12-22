@@ -46,6 +46,7 @@ fn fixture() -> Fixture {
             runner_projects: Vec::new(),
             runner_config: None,
             imports_root_manifest: false,
+            cache_key: fallow_config::MutationCacheKey::default(),
         },
     ));
     let init = InitRequest {
@@ -242,6 +243,7 @@ fn a_changed_test_file_after_the_test_run_gives_no_facts() {
             runner_projects: Vec::new(),
             runner_config: None,
             imports_root_manifest: false,
+            cache_key: fallow_config::MutationCacheKey::default(),
         },
     ));
     let init = InitRequest {

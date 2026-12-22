@@ -15,7 +15,7 @@ use crate::gate_outcomes::GateOutcomes;
 pub use crate::mutation_cache::{
     MUTATION_KEEP_REASONS, MutationCacheOutput, MutationKeptByOutput, MutationReachSelectionMode,
     MutationReachSelectionOutput, MutationReachSelectionSource, MutationReachViolation,
-    MutationTestRunFactsOutput,
+    MutationSourceKey, MutationTestRunFactsOutput,
 };
 use crate::mutation_cause::{MutantCause, MutationSurvivorCausesOutput};
 pub use crate::mutation_plan_runner::MutationPlanRunner;

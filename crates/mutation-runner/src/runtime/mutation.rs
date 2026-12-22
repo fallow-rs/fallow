@@ -6,6 +6,7 @@
 
 use crate::mutation::report::CompletionFactsFlags;
 use crate::mutation::scheduler::ScheduleConfigFlags;
+use fallow_config::MutationCacheKey;
 use fallow_engine::mutation::MutationPlanRequestFlags;
 use fallow_engine::resolved_run::SessionAdjustmentsFlags;
 use std::collections::BTreeMap;
@@ -344,6 +345,8 @@ pub(super) struct Planned {
     pub(super) runner_config: Option<String>,
     /// The selected Vitest project names. Empty uses each project.
     pub(super) runner_projects: Vec<String>,
+    /// How the cache keys hash a source file.
+    pub(super) cache_key: MutationCacheKey,
     /// The names of the selected operators. `None` uses the default set.
     pub(super) operators: Option<Vec<String>>,
     /// The `dry_run_cache::shares_modules_key` of a default mode Vitest run.
@@ -478,6 +481,7 @@ pub(super) fn plan_with_wraps(
         base_ref,
         runner_config,
         runner_projects,
+        cache_key: mutation_config.cache_key.unwrap_or_default(),
         operators: operator_names,
         shares_modules_key,
         workspace_patterns,
@@ -713,6 +717,7 @@ fn open_stores(
         &planned.plan,
         planned.runner_config.as_deref(),
         &planned.runner_projects,
+        planned.cache_key,
     );
     let result_cache = open_result_cache(
         planned.resolved.no_cache,
