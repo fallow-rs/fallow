@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "reviewed_on": "2026-12-22",
-  "method": "Every record is one manually reviewed disagreement between fallow and knip on the pinned conformance corpus. A record is written only after the disagreement was traced to a pipeline layer against source, before any fix lands. Records are keyed on (project, rule, path, export_name), the same tuple the per-project report emits in its details rows. The v4 framework corpus also has records for rows that both tools report and that source review shows to be incorrect. The aggregate counts only disagreements, so it ignores those records.",
+  "method": "A reviewer checks each record against the source of the pinned project. Most records are disagreements between fallow and knip. The v4 framework corpus also has records for findings that both tools report and that the source shows to be incorrect. The aggregate counts only disagreements, so it ignores these agreed findings. The reviewer finds the pipeline layer that causes the result, and writes the record before a fix lands. The key of a record is (project, rule, path, export_name). The per-project report writes the same key in its details rows.",
   "knip_version": "6.32.0",
   "corpus_refs": {
     "preact": "10.25.4",

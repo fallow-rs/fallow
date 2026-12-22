@@ -153,6 +153,13 @@ clone_project() {
         return 0
     fi
 
+    # The cleanup below removes ${dest}, so ${dest} must not exist before the
+    # clone. An existing path can hold files that this script did not write.
+    if [[ -e "${dest}" || -L "${dest}" ]]; then
+        echo "    ${dest} exists and is not a git clone; remove it to clone again" >&2
+        return 1
+    fi
+
     # `git clone --branch` does not accept a commit SHA.
     if is_commit_sha "${tag}"; then
         if git clone --depth 1 --filter=blob:none --no-checkout --single-branch \
@@ -194,7 +201,8 @@ install_deps() {
 }
 
 # Knip loads the config files of the project, and some of them print to stdout.
-# Its JSON report is one line, so keep the last line that ends in a JSON object.
+# Its JSON report is one line with an `issues` array, so keep the last such line.
+# Other JSON lines are log output. An output of only `{}` is an empty report.
 keep_json_report() {
     python3 - "$1" <<'PY'
 import json
@@ -202,14 +210,16 @@ import sys
 
 path = sys.argv[1]
 with open(path) as f:
-    lines = f.read().splitlines()
-for line in reversed(lines):
+    output = f.read()
+if output.strip() == "{}":
+    sys.exit(0)
+for line in reversed(output.splitlines()):
     for start in (0, line.find('{"issues"')):
         try:
             report = json.loads(line[start:]) if start >= 0 else None
         except ValueError:
             continue
-        if isinstance(report, dict):
+        if isinstance(report, dict) and isinstance(report.get("issues"), list):
             with open(path, "w") as f:
                 json.dump(report, f)
             sys.exit(0)
