@@ -656,26 +656,7 @@ fn indent_block(block: &str, indent: &str) -> String {
     indented
 }
 
-/// Git hook manager selected for a repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GitHookManager {
-    Git,
-    Husky,
-    Lefthook,
-}
-
-/// Result of installing or removing a Git hook.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GitHookOutcome {
-    Created,
-    Updated,
-    Unchanged,
-    Removed,
-    NotPresent,
-    Manual,
-}
+pub use fallow_output::{GitHookManager, GitHookOutcome};
 
 /// Structured outcome of a Git hook install or uninstall operation.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

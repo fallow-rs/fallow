@@ -18,8 +18,40 @@
 )]
 
 mod json_type_aware_meta;
+pub use account_envelopes::{
+    CloudLoginOutput, CloudLogoutOutput, FeedbackOutput, FeedbackSection, FeedbackStatus,
+    LicenseState, LicenseStatusOutput, TelemetryCommands, TelemetryInspectExampleOutput,
+    TelemetryInspectOutput, TelemetryInspectSection, TelemetrySettingOutput,
+    TelemetrySettingSection, TelemetryStatusOutput, TelemetryStatusSection,
+    TelemetryTransportHeader,
+};
+pub use agent_setup::{
+    AgentDetection, AgentHarness, AgentNextAction, AgentSetupOutput, AgentStatusOutput, AgentStep,
+    AgentStepReason, AgentStepReport, AgentStepScope, AgentStepStatus, AgentSurfaceState,
+    AgentSurfaceStatus, SetupMode,
+};
+pub use extension_envelopes::{
+    PluginCheckManifest, PluginCheckOutput, PluginCheckPlugin, PluginCheckRule,
+    PluginCheckSeededEntry, PluginCheckWarning, RecommendationDecision, RecommendationDecisionKind,
+    RecommendationDetected, RecommendationOption, RecommendationOutput, RecommendationQuestion,
+    RulePackInitOutput, RulePackListEntry, RulePackListOutput, RulePackListRule,
+    RulePackTestOutput, RulePackTestRule, SeedAdjustment,
+};
+pub use hooks_envelopes::{
+    GitHookManager, GitHookOutcome, HookActionEntry, HookActionKind, HookActionOutcome,
+    HookActionSurface, HookSurfaceStatus, HooksActionOutput, HooksStatusOutput, HooksStatusReport,
+    HooksTarget,
+};
 pub use json_type_aware_meta::{add_type_aware_explanations, attach_semantic_explain_meta};
+pub use maintenance_envelopes::{
+    AuditCacheDisposition, AuditCacheLimitSource, AuditCachePass, AuditCachePruneEntry,
+    AuditCachePruneOutput, AuditCacheRemoveOutput, BaselinePruneAction, BaselinePruneActionType,
+    BaselinePruneFile, BaselinePruneStatus, BaselineRemovedEntry, BaselineTightenedEntry,
+    BaselinesPruneOutput, CacheStatusOutput, MigrateV4Change, MigrateV4Output,
+};
+mod account_envelopes;
 mod affected_tests;
+mod agent_setup;
 mod analysis_sarif;
 mod audit_branching;
 mod audit_brief;
@@ -56,6 +88,7 @@ pub mod duplication_output;
 mod entry_weight;
 pub mod exit_code;
 pub mod explain;
+mod extension_envelopes;
 mod feature_flags;
 mod finding_contract;
 mod finding_id_query;
@@ -83,6 +116,7 @@ mod health_shallow_directories;
 mod health_targets;
 mod health_trends;
 mod health_vital_signs;
+mod hooks_envelopes;
 pub mod host;
 mod impact;
 pub mod inspect_compact;
@@ -99,6 +133,7 @@ mod lean_pass;
 mod lean_profile;
 mod list_envelopes;
 mod list_output;
+mod maintenance_envelopes;
 mod markdown_output;
 mod markdown_prose;
 mod mutation;
@@ -577,8 +612,8 @@ pub use review_envelopes::{
 pub use root_envelopes::{
     AUDIT_SCHEMA_VERSION, AuditCommand, AuditOutput, COMBINED_SCHEMA_VERSION, CombinedMeta,
     CombinedOutput, FallowOutput, SkipReasonName, SkippedAnalysis, SkippedAnalysisName,
-    attach_telemetry_meta, insert_section_schema_version, serialize_audit_json_output,
-    serialize_combined_json_output, serialize_named_json_output,
+    attach_telemetry_meta, insert_section_schema_version, render_model,
+    serialize_audit_json_output, serialize_combined_json_output, serialize_named_json_output,
 };
 pub use sarif::{
     GHAS_SARIF_FINGERPRINT_KEY, SARIF_CATEGORY_AUDIT_DEAD_CODE, SARIF_CATEGORY_AUDIT_DIFF_RISK,

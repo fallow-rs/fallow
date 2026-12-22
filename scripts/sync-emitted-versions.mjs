@@ -281,13 +281,27 @@ export const rewriteEmittedVersions = (source, version) => {
 };
 
 /**
- * Output envelopes that `docs/output-schema.json` does not describe, mapped to
- * the Rust constant that sets their `schema_version`.
+ * Released examples with a `schema_version` that differs from the command
+ * output. The command prints the version that `expectedSchemaVersion` returns.
+ * The check accepts only the listed value in the listed file. A write
+ * corrects it.
+ *
+ * https://github.com/fallow-rs/fallow/pull/7103 corrects the released example.
+ * Remove the entry when that pull request is on `main`.
  */
-export const SCHEMA_CONSTANT_SOURCES = new Map([
-  ["agent-install", { path: "crates/cli/src/agent_install/mod.rs", constant: "SCHEMA_VERSION" }],
-  ["agent-uninstall", { path: "crates/cli/src/agent_install/mod.rs", constant: "SCHEMA_VERSION" }],
-]);
+export const KNOWN_STALE_SCHEMA_VERSIONS = [
+  {
+    file: "npm/fallow/skills/fallow/references/cli/agent.md",
+    kind: "agent-install",
+    raw: "3",
+  },
+];
+
+const isKnownStale = (site) =>
+  site.path.length === 0 &&
+  KNOWN_STALE_SCHEMA_VERSIONS.some(
+    (known) => known.file === site.file && known.kind === site.kind && known.raw === site.raw,
+  );
 
 const OUTPUT_SCHEMA_PATH = "docs/output-schema.json";
 
@@ -367,24 +381,35 @@ const currentSchemaVersion = (schema, definition) => {
   return current === undefined ? null : JSON.stringify(current);
 };
 
+/** Every definition that a schema node references, in any `oneOf` or `allOf`. */
+const referencedDefinitions = (schema, node) => {
+  if (typeof node?.$ref === "string") {
+    return [schema.definitions[definitionName(node.$ref)]].filter(Boolean);
+  }
+  return [...(node?.oneOf ?? []), ...(node?.allOf ?? [])].flatMap((branch) =>
+    referencedDefinitions(schema, branch),
+  );
+};
+
+/** The definitions in the root branch of `kind`. Several kinds can share one. */
+const rootBranchDefinitions = (schema, kind) =>
+  (schema.definitions.FallowOutput?.oneOf ?? [])
+    .filter((branch) => branch.allOf?.some((part) => part.properties?.kind?.const === kind))
+    .flatMap((branch) => referencedDefinitions(schema, branch));
+
 const rootDefinitions = (schema, site) => {
-  const definitions = Object.values(schema.definitions);
   if (site.kind !== null) {
-    return definitions.filter(
+    const root = rootBranchDefinitions(schema, site.kind);
+    if (root.length > 0) {
+      return root;
+    }
+    // A document outside `FallowOutput`, such as `InfoOutput`, has no branch.
+    return Object.values(schema.definitions).filter(
       (definition) => constValue(schema, definition.properties?.kind) === site.kind,
     );
   }
   const pinned = site.pinned === null ? undefined : schema.definitions[site.pinned];
   return pinned ? [pinned] : [];
-};
-
-const rustConstant = (root, { path, constant }) => {
-  const source = readFileSync(join(root, path), "utf8");
-  const value = source.match(new RegExp(`const ${constant}: u\\d+ = (\\d+);`, "u"))?.[1];
-  if (value === undefined) {
-    throw new Error(`${path} must declare ${constant}`);
-  }
-  return value;
 };
 
 const definitionAtPath = (schema, definition, path) =>
@@ -413,11 +438,7 @@ const unidentifiedReason = (site, matches) => {
  * Returns `{ ok: false }` when the gate cannot tell which envelope the object
  * shows, so an unknown example fails the check instead of passing unchecked.
  */
-export const expectedSchemaVersion = (site, { root = REPO_ROOT, schema }) => {
-  const constantSource = site.path.length === 0 && SCHEMA_CONSTANT_SOURCES.get(site.kind);
-  if (constantSource) {
-    return { ok: true, raw: rustConstant(root, constantSource) };
-  }
+export const expectedSchemaVersion = (site, { schema }) => {
   const expected = new Set(
     rootDefinitions(schema, site)
       .map((definition) => definitionAtPath(schema, definition, site.path))
@@ -455,13 +476,15 @@ export const auditSchemaVersions = ({ root = REPO_ROOT, surfaces = [] } = {}) =>
       const path = relative(root, file).split("\\").join("/");
       return findSchemaVersions(readFileSync(file, "utf8")).map((site) => ({
         ...site,
-        expected: expectedSchemaVersion(site, { root, schema }),
+        expected: expectedSchemaVersion(site, { schema }),
         file: path,
       }));
     }),
   );
   return {
-    drift: sites.filter((site) => site.expected.ok && site.expected.raw !== site.raw),
+    drift: sites.filter(
+      (site) => site.expected.ok && site.expected.raw !== site.raw && !isKnownStale(site),
+    ),
     sites,
     unidentified: sites.filter((site) => !site.expected.ok),
   };
@@ -542,7 +565,7 @@ export const auditEmittedVersions = ({ root = REPO_ROOT, surfaces = [], version 
 export const writeEmittedVersions = ({ root = REPO_ROOT, surfaces = [], version } = {}) => {
   const target = version ?? workspaceVersion(root);
   const schema = loadOutputSchema(root);
-  const resolve = (site) => expectedSchemaVersion(site, { root, schema });
+  const resolve = (site) => expectedSchemaVersion(site, { schema });
   const changed = [];
 
   for (const surface of [...MARKDOWN_SURFACES, ...surfaces]) {
@@ -615,7 +638,7 @@ const reportProblems = (result, schemaResult) => {
   }
   if (schemaResult.unidentified.length > 0) {
     console.error(
-      "give each example the `kind` that the command emits, pin a document without `kind` with a fence such as ```json schema=<Definition>, or add the envelope to SCHEMA_CONSTANT_SOURCES",
+      "give each example the `kind` that the command emits, or pin a document without `kind` with a fence such as ```json schema=<Definition>",
     );
   }
   const drift = result.drift.length + schemaResult.drift.length;

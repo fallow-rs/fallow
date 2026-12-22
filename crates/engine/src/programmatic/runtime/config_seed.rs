@@ -52,19 +52,7 @@ pub struct ProjectDetection {
     pub dependency_names: Vec<String>,
 }
 
-/// One setting that `fallow init` writes with a value different from the
-/// resolved zero-config default.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct SeedAdjustment {
-    /// Dot-separated config path, e.g. `duplication.minOccurrences`.
-    pub setting: &'static str,
-    /// Value written by `fallow init`.
-    pub seed_value: &'static str,
-    /// Resolved value when the setting is omitted.
-    pub default_value: &'static str,
-    /// Reason `fallow init` sets this value.
-    pub reason: String,
-}
+pub use fallow_output::SeedAdjustment;
 
 impl ProjectInfo {
     /// Consistent workspace tool label for monorepo summaries and recommendations.

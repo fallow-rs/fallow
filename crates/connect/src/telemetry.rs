@@ -11,9 +11,15 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_config::OutputFormat;
-use fallow_output::host::emit_report_json;
+use fallow_output::exit_code::EXIT_OK;
+use fallow_output::host::emit_kind_json;
 use fallow_output::host::run_facts::*;
 use fallow_output::host::sink::outln;
+use fallow_output::{
+    TelemetryCommands, TelemetryInspectExampleOutput, TelemetryInspectOutput,
+    TelemetryInspectSection, TelemetrySettingOutput, TelemetryStatusOutput, TelemetryStatusSection,
+    TelemetryTransportHeader,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -521,25 +527,22 @@ fn status_from(effective: EffectiveConfig, config: Option<TelemetryConfig>) -> T
 }
 
 fn print_status_json(status: &TelemetryStatus, json_style: JsonStyle) -> ExitCode {
-    let value = serde_json::json!({
-        "kind": "telemetry-status",
-        "telemetry": {
-            "state": status.state,
-            "source": status.source,
-            "config_path": status.config_path.as_ref().map(|p| p.display().to_string()),
-            "admin_disabled": status.admin_disabled,
-            "explicit_decision": status.explicit_decision,
-            "install_grouping_token": status.install_grouping_token,
-            "commands": {
-                "enable": "fallow telemetry enable",
-                "disable": "fallow telemetry disable",
-                "inspect_example": "fallow telemetry inspect --example",
-                "inspect_command": "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet"
-            },
-            "docs": "https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md"
-        }
-    });
-    emit_report_json(value, "telemetry status", json_style)
+    let report = TelemetryStatusOutput {
+        telemetry: TelemetryStatusSection {
+            state: status.state,
+            source: status.source,
+            config_path: status
+                .config_path
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            admin_disabled: status.admin_disabled,
+            explicit_decision: status.explicit_decision,
+            install_grouping_token: status.install_grouping_token,
+            commands: TelemetryCommands::CURRENT,
+            docs: "https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md",
+        },
+    };
+    emit_kind_json(&report, "telemetry-status", json_style, EXIT_OK)
 }
 
 fn print_status_human(status: TelemetryStatus) -> ExitCode {
@@ -630,13 +633,9 @@ fn set_enabled_at(
     }
     match output {
         OutputFormat::Json => {
-            let value = serde_json::json!({
-                "telemetry": {
-                    "state": if enabled { "on" } else { "off" },
-                    "config_path": path.display().to_string()
-                }
-            });
-            emit_report_json(value, "telemetry config", json_style)
+            let (kind, report) =
+                TelemetrySettingOutput::for_setting(enabled, path.display().to_string());
+            emit_kind_json(&report, kind, json_style, EXIT_OK)
         }
         _ => {
             outln!(
@@ -653,15 +652,14 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
     if !example {
         match output {
             OutputFormat::Json => {
-                let value = serde_json::json!({
-                    "kind": "telemetry-inspect",
-                    "telemetry": {
-                        "state": mode_label(effective_config().mode),
-                        "inspect_real_command": "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet",
-                        "example_command": "fallow telemetry inspect --example"
-                    }
-                });
-                return emit_report_json(value, "telemetry inspect", json_style);
+                let report = TelemetryInspectOutput {
+                    telemetry: TelemetryInspectSection {
+                        state: mode_label(effective_config().mode),
+                        inspect_real_command: "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet",
+                        example_command: "fallow telemetry inspect --example",
+                    },
+                };
+                return emit_kind_json(&report, "telemetry-inspect", json_style, EXIT_OK);
             }
             _ => {
                 outln!(
@@ -679,16 +677,15 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
     let event = example_event();
     match output {
         OutputFormat::Json => {
-            let value = serde_json::json!({
-                "kind": "telemetry-inspect-example",
-                "example": event,
-                "field_purposes": field_purposes(),
-                "transport_headers": transport_headers()
+            let report = TelemetryInspectExampleOutput {
+                example: event,
+                field_purposes: field_purposes(),
+                transport_headers: transport_headers()
                     .into_iter()
-                    .map(|(header, purpose)| serde_json::json!({ "header": header, "purpose": purpose }))
-                    .collect::<Vec<_>>(),
-            });
-            emit_report_json(value, "telemetry inspect", json_style)
+                    .map(|(header, purpose)| TelemetryTransportHeader { header, purpose })
+                    .collect(),
+            };
+            emit_kind_json(&report, "telemetry-inspect-example", json_style, EXIT_OK)
         }
         _ => {
             outln!(

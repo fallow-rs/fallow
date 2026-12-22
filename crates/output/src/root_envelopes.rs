@@ -612,6 +612,98 @@ pub enum FallowOutput<
     /// `fallow mutation verify-tests --format json`.
     #[serde(rename = "mutation-verify-tests")]
     MutationVerifyTests(MutationVerifyTests),
+    /// `fallow setup agent install --format json`.
+    #[serde(rename = "agent-install")]
+    AgentInstall(crate::AgentSetupOutput),
+    /// `fallow setup agent uninstall --format json`.
+    #[serde(rename = "agent-uninstall")]
+    AgentUninstall(crate::AgentSetupOutput),
+    /// `fallow setup agent status --format json`.
+    #[serde(rename = "agent-status")]
+    AgentStatus(crate::AgentStatusOutput),
+    /// `fallow setup hooks status --format json`.
+    #[serde(rename = "hooks-status")]
+    HooksStatus(crate::HooksStatusOutput),
+    /// `fallow setup hooks install --format json`.
+    #[serde(rename = "hooks-install")]
+    HooksInstall(crate::HooksActionOutput),
+    /// `fallow setup hooks uninstall --format json`.
+    #[serde(rename = "hooks-uninstall")]
+    HooksUninstall(crate::HooksActionOutput),
+    /// `fallow setup recommend --format json`.
+    #[serde(rename = "recommendation")]
+    Recommendation(crate::RecommendationOutput),
+    /// `fallow config cache status --format json`.
+    #[serde(rename = "cache-status")]
+    CacheStatus(crate::CacheStatusOutput),
+    /// `fallow config cache clear --format json`.
+    #[serde(rename = "audit-cache-remove")]
+    AuditCacheRemove(crate::AuditCacheRemoveOutput),
+    /// `fallow config cache prune --format json`.
+    #[serde(rename = "audit-cache-prune")]
+    AuditCachePrune(crate::AuditCachePruneOutput),
+    /// `fallow config baselines prune --format json`.
+    #[serde(rename = "baselines-prune")]
+    BaselinesPrune(crate::BaselinesPruneOutput),
+    /// `fallow config plugins --format json`.
+    #[serde(rename = "plugin-check")]
+    PluginCheck(crate::PluginCheckOutput),
+    /// `fallow config rule-pack init --format json`.
+    #[serde(rename = "rule-pack-init")]
+    RulePackInit(crate::RulePackInitOutput),
+    /// `fallow config rule-pack list --format json`.
+    #[serde(rename = "rule-pack-list")]
+    RulePackList(crate::RulePackListOutput),
+    /// `fallow config rule-pack test --format json`.
+    #[serde(rename = "rule-pack-test")]
+    RulePackTest(crate::RulePackTestOutput<'static>),
+    /// `fallow config show --resolved --format json`.
+    #[serde(rename = "resolved-run")]
+    ResolvedRun(Box<crate::ResolvedRunView>),
+    /// `fallow guard <files> --format json`.
+    #[serde(rename = "guard")]
+    Guard(fallow_types::guard::GuardReport),
+    /// `fallow migrate v4 --format json`.
+    #[serde(rename = "migrate-v4")]
+    MigrateV4(crate::MigrateV4Output),
+    /// `fallow license status --format json`.
+    #[serde(rename = "license-status")]
+    LicenseStatus(crate::LicenseStatusOutput),
+    /// `fallow license activate --format json`.
+    #[serde(rename = "license-activate")]
+    LicenseActivate(crate::LicenseStatusOutput),
+    /// `fallow license refresh --format json`.
+    #[serde(rename = "license-refresh")]
+    LicenseRefresh(crate::LicenseStatusOutput),
+    /// `fallow license deactivate --format json`.
+    #[serde(rename = "license-deactivate")]
+    LicenseDeactivate(crate::LicenseStatusOutput),
+    /// `fallow cloud login --format json`.
+    #[serde(rename = "cloud-login")]
+    CloudLogin(crate::CloudLoginOutput),
+    /// `fallow cloud logout --format json`.
+    #[serde(rename = "cloud-logout")]
+    CloudLogout(crate::CloudLogoutOutput),
+    /// `fallow telemetry status --format json`.
+    #[serde(rename = "telemetry-status")]
+    TelemetryStatus(crate::TelemetryStatusOutput),
+    /// `fallow telemetry enable --format json`.
+    #[serde(rename = "telemetry-enable")]
+    TelemetryEnable(crate::TelemetrySettingOutput),
+    /// `fallow telemetry disable --format json`.
+    #[serde(rename = "telemetry-disable")]
+    TelemetryDisable(crate::TelemetrySettingOutput),
+    /// `fallow telemetry inspect --format json`.
+    #[serde(rename = "telemetry-inspect")]
+    TelemetryInspect(crate::TelemetryInspectOutput),
+    /// `fallow telemetry inspect --example --format json`.
+    #[serde(rename = "telemetry-inspect-example")]
+    TelemetryInspectExample(
+        crate::TelemetryInspectExampleOutput<serde_json::Map<String, serde_json::Value>>,
+    ),
+    /// `fallow feedback --format json`.
+    #[serde(rename = "feedback")]
+    Feedback(crate::FeedbackOutput),
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
 export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput | InfoOutput)
 /**
@@ -134,6 +134,66 @@ kind: "mutation-claims"
 kind: "mutation-laws"
 }) | (MutationVerifyTestsOutput & {
 kind: "mutation-verify-tests"
+}) | (AgentSetupOutput & {
+kind: "agent-install"
+}) | (AgentSetupOutput & {
+kind: "agent-uninstall"
+}) | (AgentStatusOutput & {
+kind: "agent-status"
+}) | (HooksStatusOutput & {
+kind: "hooks-status"
+}) | (HooksActionOutput & {
+kind: "hooks-install"
+}) | (HooksActionOutput & {
+kind: "hooks-uninstall"
+}) | (RecommendationOutput & {
+kind: "recommendation"
+}) | (CacheStatusOutput & {
+kind: "cache-status"
+}) | (AuditCacheRemoveOutput & {
+kind: "audit-cache-remove"
+}) | (AuditCachePruneOutput & {
+kind: "audit-cache-prune"
+}) | (BaselinesPruneOutput & {
+kind: "baselines-prune"
+}) | (PluginCheckOutput & {
+kind: "plugin-check"
+}) | (RulePackInitOutput & {
+kind: "rule-pack-init"
+}) | (RulePackListOutput & {
+kind: "rule-pack-list"
+}) | (RulePackTestOutput & {
+kind: "rule-pack-test"
+}) | (ResolvedRunView & {
+kind: "resolved-run"
+}) | (GuardReport & {
+kind: "guard"
+}) | (MigrateV4Output & {
+kind: "migrate-v4"
+}) | (LicenseStatusOutput & {
+kind: "license-status"
+}) | (LicenseStatusOutput & {
+kind: "license-activate"
+}) | (LicenseStatusOutput & {
+kind: "license-refresh"
+}) | (LicenseStatusOutput & {
+kind: "license-deactivate"
+}) | (CloudLoginOutput & {
+kind: "cloud-login"
+}) | (CloudLogoutOutput & {
+kind: "cloud-logout"
+}) | (TelemetryStatusOutput & {
+kind: "telemetry-status"
+}) | (TelemetrySettingOutput & {
+kind: "telemetry-enable"
+}) | (TelemetrySettingOutput & {
+kind: "telemetry-disable"
+}) | (TelemetryInspectOutput & {
+kind: "telemetry-inspect"
+}) | (TelemetryInspectExampleOutput & {
+kind: "telemetry-inspect-example"
+}) | (FeedbackOutput & {
+kind: "feedback"
 }))
 /**
  * A diagnostic that withholds at least one fix of the run, with the step
@@ -3897,6 +3957,172 @@ export type MutationVerifyTestVerdict = ("fail-to-pass" | "passes-on-base" | "fa
  * The result of one run of a test file that reported no test.
  */
 export type MutationVerifyFileRun = ("no_tests" | "timeout" | "error")
+/**
+ * Whether a setup command installs or removes its files.
+ */
+export type SetupMode = ("install" | "uninstall")
+/**
+ * A coding-agent harness that fallow can set up.
+ */
+export type AgentHarness = ("claude" | "codex" | "grok" | "opencode" | "gemini" | "copilot")
+/**
+ * One piece of the agent setup that `--without` can skip.
+ */
+export type AgentStep = ("guide" | "skill" | "mcp" | "hooks")
+/**
+ * What happened to one path during install or uninstall.
+ */
+export type AgentStepStatus = ("written" | "removed" | "unchanged" | "skipped" | "refused" | "failed")
+/**
+ * Whether a path is normally committed with the project or stays with the
+ * person who ran the command.
+ */
+export type AgentStepScope = ("shared" | "local")
+/**
+ * Why a step was skipped or refused. `docs/backwards-compatibility.md` lists
+ * each value.
+ */
+export type AgentStepReason = ("skill_name_taken" | "skill_not_embedded" | "mcp_entry_unavailable" | "mcp_entry_foreign" | "machine_local_launcher" | "approval_not_requested" | "settings_local_tracked" | "manual_command" | "unsupported_harness" | "user_scope_unsupported" | "user_edited" | "invalid_json" | "invalid_toml" | "not_an_object" | "managed_block_malformed" | "symlinked_path")
+/**
+ * The state of one surface that fallow manages.
+ */
+export type AgentSurfaceState = ("installed" | "stale" | "edited" | "absent" | "foreign")
+/**
+ * The hooks that a command changes.
+ */
+export type HooksTarget = ("git" | "agent")
+/**
+ * The Git hook manager of a repository.
+ */
+export type GitHookManager = ("git" | "husky" | "lefthook")
+/**
+ * Result of installing or removing a Git hook.
+ */
+export type GitHookOutcome = ("created" | "updated" | "unchanged" | "removed" | "not_present" | "manual")
+/**
+ * The owner of one changed file.
+ */
+export type HookActionSurface = ("git" | "claude" | "grok" | "codex" | "agents")
+/**
+ * The type of one changed file.
+ */
+export type HookActionKind = ("hook" | "settings" | "script" | "agents_block" | "gitignore")
+/**
+ * What happened to one file. Under `--dry-run`, what would happen to it.
+ */
+export type HookActionOutcome = ("created" | "updated" | "unchanged" | "removed" | "not_present" | "manual" | "inserted" | "replaced" | "user_edited_preserved" | "malformed_preserved")
+/**
+ * Who decides a recommended setting.
+ */
+export type RecommendationDecisionKind = ("auto" | "default" | "taste")
+/**
+ * Which precedence level supplied an effective cache limit (the age
+ * threshold or the size cap).
+ */
+export type AuditCacheLimitSource = ("flag" | "env" | "config" | "default")
+/**
+ * Which enumeration pass produced a sweep candidate.
+ */
+export type AuditCachePass = ("owned" | "legacy" | "foreign" | "snapshot")
+/**
+ * The decision for one cache entry.
+ */
+export type AuditCacheDisposition = ("removed" | "kept" | "skipped" | "failed")
+/**
+ * The result for one baseline file.
+ */
+export type BaselinePruneStatus = ("pruned" | "would-prune" | "unchanged" | "refused" | "error")
+/**
+ * The type of a baseline action.
+ */
+export type BaselinePruneActionType = ("stage-baselines" | "prune-baselines" | "resave-baseline")
+export type ResolvedRunViewSchemaVersion = 1
+/**
+ * The surface that starts a run.
+ */
+export type Surface = ("cli" | "api" | "node" | "lsp" | "mcp")
+/**
+ * The command of a run. There is one variant per distinct rule for the
+ * environment variables and for the selection of analyses.
+ */
+export type CommandKind = ("combined" | "audit" | "dead-code" | "duplication" | "health" | "list" | "fix" | "watch" | "viz" | "flags" | "suppressions" | "trace-dependency" | "trace-path" | "trace-chain" | "trace-error" | "security" | "inspect" | "coverage-analyze" | "coverage-upload" | "guard" | "rule-pack" | "baselines-prune" | "mutation" | "similar-code" | "plugin-check" | "decision-surface" | "doctor" | "editor")
+/**
+ * The input that gave a value.
+ */
+export type Source = ({
+kind: "default"
+/**
+ * The name of the default.
+ */
+rule: string
+} | {
+kind: "derived"
+/**
+ * The name of the decision or input.
+ */
+from: string
+} | {
+kind: "config-file"
+/**
+ * The supplying config file (the top config file, or an extended base
+ * config when per-key provenance tracks inheritance).
+ */
+file: string
+/**
+ * The config key, for example `production.deadCode`.
+ */
+key: string
+} | {
+kind: "environment"
+/**
+ * The name of the variable, for example `FALLOW_PRODUCTION`.
+ */
+name: string
+} | {
+kind: "given"
+origin: Origin
+})
+/**
+ * The surface input that gave a [`Layer::Given`] value. The name is the
+ * spelling of the input on that surface.
+ */
+export type Origin = ({
+kind: "flag"
+name: string
+} | {
+kind: "tool-param"
+name: string
+} | {
+kind: "editor-setting"
+name: string
+} | {
+kind: "api-option"
+name: string
+} | {
+kind: "node-option"
+name: string
+})
+/**
+ * The scope of an input. In one layer, an input of one analysis wins over an
+ * input of every analysis.
+ */
+export type Scope = ("global" | "analysis")
+/**
+ * Whether an analysis runs, and why it does not.
+ */
+export type SelectionView = ("run" | "not-requested" | "off-by-config")
+/**
+ * Completeness policy for opt-in type-aware analysis.
+ */
+export type TypeAwareRequire = ("best-effort" | "complete")
+/**
+ * The state of the license.
+ */
+export type LicenseState = ("valid" | "expired_warning" | "expired_watermark" | "hard_fail" | "missing")
+/**
+ * The result of a feedback report.
+ */
+export type FeedbackStatus = ("preview" | "created" | "manual")
 /**
  * Discriminator value for [`CodeClimateFinding::kind`].
  */
@@ -29496,6 +29722,1884 @@ head: MutationClaimSide
 base?: (MutationClaimSide | null)
 }
 /**
+ * The report of `fallow setup agent install` and `fallow setup agent uninstall`.
+ */
+export interface AgentSetupOutput {
+schema_version: 1
+/**
+ * Fallow CLI version that produced this output.
+ */
+fallow_version: string
+/**
+ * The project root.
+ */
+root: string
+mode: SetupMode
+/**
+ * Whether the command only previews the changes.
+ */
+dry_run: boolean
+/**
+ * The harnesses that the command selected.
+ */
+harnesses: AgentHarness[]
+/**
+ * Whether the harness list came from detection instead of `--harness`.
+ */
+detected: boolean
+/**
+ * The evidence for each detected harness.
+ */
+evidence: AgentDetection[]
+/**
+ * The result for each path.
+ */
+steps: AgentStepReport[]
+/**
+ * The commands to run next.
+ */
+next_actions: AgentNextAction[]
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("agent-install" | "agent-uninstall")
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Why a harness was selected.
+ */
+export interface AgentDetection {
+harness: AgentHarness
+/**
+ * The paths and environment variables that show the harness.
+ */
+evidence: string[]
+}
+/**
+ * One row of the install or uninstall report.
+ */
+export interface AgentStepReport {
+/**
+ * `null` for harness-neutral files such as `AGENTS.md` or `.agents/skills/`.
+ */
+harness: (AgentHarness | null)
+step: AgentStep
+status: AgentStepStatus
+scope: AgentStepScope
+/**
+ * The path, relative to the project root, or `~/...` below the home directory.
+ */
+path?: string
+reason?: AgentStepReason
+/**
+ * More information for a person.
+ */
+detail?: string
+}
+/**
+ * A command to run after the setup. Unlike the read-only `next_steps[]` of
+ * the analysis commands, it can change harness config.
+ */
+export interface AgentNextAction {
+/**
+ * A stable id of the action.
+ */
+id: string
+/**
+ * The command to run.
+ */
+command: string
+/**
+ * Why the command helps.
+ */
+reason: string
+/**
+ * Whether the command changes files.
+ */
+mutating: boolean
+}
+/**
+ * The report of `fallow setup agent status`.
+ */
+export interface AgentStatusOutput {
+schema_version: 1
+/**
+ * Fallow CLI version that produced this output.
+ */
+fallow_version: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * The evidence for each detected harness.
+ */
+evidence: AgentDetection[]
+/**
+ * The state of each surface.
+ */
+surfaces: AgentSurfaceStatus[]
+/**
+ * The commands to run next.
+ */
+next_actions: AgentNextAction[]
+/**
+ * Output discriminator. The root envelope always has the value `agent-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "agent-status"
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One row of the status report.
+ */
+export interface AgentSurfaceStatus {
+harness?: AgentHarness
+step: AgentStep
+state: AgentSurfaceState
+/**
+ * The path, relative to the project root, or `~/...` below the home directory.
+ */
+path: string
+/**
+ * More information for a person.
+ */
+detail?: string
+}
+/**
+ * The report of `fallow setup hooks status`. It has no `protocol_version` and
+ * no `schema_version`.
+ */
+export interface HooksStatusOutput {
+hooks: HooksStatusReport
+/**
+ * The exit code of the command.
+ */
+exit_code: number
+/**
+ * Output discriminator. The root envelope always has the value `hooks-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "hooks-status"
+}
+/**
+ * The state of each hook surface of a project.
+ */
+export interface HooksStatusReport {
+git: HookSurfaceStatus
+claude: HookSurfaceStatus
+codex: HookSurfaceStatus
+codex_gate: HookSurfaceStatus
+grok: HookSurfaceStatus
+}
+/**
+ * The state of one hook surface.
+ */
+export interface HookSurfaceStatus {
+/**
+ * Whether the hook is installed.
+ */
+installed: boolean
+/**
+ * Whether the file has a block or script that fallow manages.
+ */
+managed_block_present: boolean
+/**
+ * Whether the managed content has local edits.
+ */
+user_edited: boolean
+/**
+ * The path of the surface.
+ */
+path: string
+/**
+ * The fallow version that wrote the script, when the script records it.
+ */
+script_version: (string | null)
+/**
+ * The minimum fallow version that the script accepts.
+ */
+min_version_floor: (string | null)
+}
+/**
+ * The report of `fallow setup hooks install` and `fallow setup hooks uninstall`.
+ */
+export interface HooksActionOutput {
+mode: SetupMode
+target: HooksTarget
+/**
+ * Whether the command only previews the changes.
+ */
+dry_run: boolean
+manager?: GitHookManager
+/**
+ * The Git hook path. Present only for the `git` target.
+ */
+path?: string
+outcome?: GitHookOutcome
+/**
+ * The manual step, when the hook manager needs one.
+ */
+hint?: string
+/**
+ * The result for each file.
+ */
+entries: HookActionEntry[]
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("hooks-install" | "hooks-uninstall")
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The result for one file.
+ */
+export interface HookActionEntry {
+surface: HookActionSurface
+kind: HookActionKind
+/**
+ * The path, relative to the project root when it is below the root.
+ */
+path?: string
+outcome: HookActionOutcome
+/**
+ * The outcome as text for a person.
+ */
+detail?: string
+}
+/**
+ * The report of `fallow setup recommend`.
+ */
+export interface RecommendationOutput {
+detected: RecommendationDetected
+/**
+ * The config to write. `fallow schema config` is its contract.
+ */
+proposed_config: {
+[k: string]: unknown
+}
+/**
+ * The settings that `fallow init` changes from the defaults.
+ */
+init_seed_adjustments: SeedAdjustment[]
+/**
+ * The decision for each setting.
+ */
+decisions: RecommendationDecision[]
+/**
+ * How to use the recommendation.
+ */
+note: string
+/**
+ * The command that prints the config schema.
+ */
+config_schema_command: string
+/**
+ * Output discriminator. The root envelope always has the value `recommendation`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "recommendation"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The project facts behind a recommendation.
+ */
+export interface RecommendationDetected {
+/**
+ * Whether the project is a monorepo.
+ */
+is_monorepo: boolean
+/**
+ * The workspace tool.
+ */
+workspace_tool: (string | null)
+/**
+ * The workspace globs.
+ */
+workspace_patterns: string[]
+/**
+ * Whether the project uses TypeScript.
+ */
+has_typescript: boolean
+/**
+ * The test framework.
+ */
+test_framework: (string | null)
+/**
+ * Whether the project has more than one test framework.
+ */
+test_framework_ambiguous: boolean
+/**
+ * The UI framework.
+ */
+ui_framework: (string | null)
+/**
+ * The frameworks that the dependencies show.
+ */
+frameworks_present: string[]
+/**
+ * Whether the workspaces use different UI frameworks.
+ */
+heterogeneous_frameworks: boolean
+/**
+ * Whether the project has a Storybook config.
+ */
+has_storybook: boolean
+/**
+ * The package manager.
+ */
+package_manager: (string | null)
+}
+/**
+ * One setting that `fallow init` writes with a value different from the
+ * resolved zero-config default.
+ */
+export interface SeedAdjustment {
+/**
+ * Dot-separated config path, e.g. `duplication.minOccurrences`.
+ */
+setting: string
+/**
+ * Value written by `fallow init`.
+ */
+seed_value: string
+/**
+ * Resolved value when the setting is omitted.
+ */
+default_value: string
+/**
+ * Reason `fallow init` sets this value.
+ */
+reason: string
+}
+/**
+ * One entry in the recommendation's decision list.
+ */
+export interface RecommendationDecision {
+/**
+ * What is being decided (a config path or a capability name).
+ */
+setting: string
+/**
+ * The recommended value, or `null` for an informational decision.
+ */
+value: {
+[k: string]: unknown
+}
+/**
+ * Why, quantified where possible.
+ */
+rationale: string
+kind: RecommendationDecisionKind
+/**
+ * The question for the user. `null` for `auto` and `default`.
+ */
+question: (RecommendationQuestion | null)
+}
+/**
+ * One question for the user.
+ */
+export interface RecommendationQuestion {
+/**
+ * The short title of the question.
+ */
+header: string
+/**
+ * The question.
+ */
+question: string
+/**
+ * The answers.
+ */
+options: RecommendationOption[]
+}
+/**
+ * One answer to a question.
+ */
+export interface RecommendationOption {
+/**
+ * The short answer.
+ */
+label: string
+/**
+ * The effect of the answer and its cost.
+ */
+description: string
+}
+/**
+ * The report of `fallow config cache status`.
+ */
+export interface CacheStatusOutput {
+/**
+ * The command: always `cache status`.
+ */
+command: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * The number of reusable audit caches.
+ */
+found: number
+/**
+ * Output discriminator. The root envelope always has the value `cache-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "cache-status"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow config cache clear`.
+ */
+export interface AuditCacheRemoveOutput {
+/**
+ * The command: always `cache clear`.
+ */
+command: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * Whether the command only previews the removal.
+ */
+dry_run: boolean
+/**
+ * The number of reusable audit caches.
+ */
+found: number
+/**
+ * The number of caches that a run without `--dry-run` removes.
+ */
+would_remove: number
+/**
+ * The number of removed caches.
+ */
+removed: number
+/**
+ * The number of caches that the command could not remove.
+ */
+skipped: number
+/**
+ * Whether the command skipped no cache.
+ */
+complete: boolean
+/**
+ * Output discriminator. The root envelope always has the value `audit-cache-remove`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit-cache-remove"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow config cache prune`.
+ */
+export interface AuditCachePruneOutput {
+/**
+ * The command: always `cache prune`.
+ */
+command: string
+/**
+ * The project root.
+ */
+root: string
+/**
+ * The directory that the command scanned.
+ */
+scan_root: string
+/**
+ * Whether the command only previews the removal.
+ */
+dry_run: boolean
+/**
+ * The age limit in days. `0` turns the age limit off.
+ */
+max_age_days: number
+max_age_source: AuditCacheLimitSource
+/**
+ * The size limit in MiB. `0` turns the size limit off.
+ */
+max_size_mb: number
+max_size_source: AuditCacheLimitSource
+/**
+ * The examined entries.
+ */
+entries: AuditCachePruneEntry[]
+/**
+ * The number of examined entries.
+ */
+found: number
+/**
+ * The number of removed entries.
+ */
+removed: number
+/**
+ * The number of kept entries.
+ */
+kept: number
+/**
+ * The number of entries in use.
+ */
+skipped: number
+/**
+ * The number of entries that the command could not remove.
+ */
+failed: number
+/**
+ * The number of kept entries whose old Git registration was removed.
+ */
+deregistered: number
+/**
+ * Whether the command skipped no entry and failed on no entry.
+ */
+complete: boolean
+/**
+ * The size of the removed entries.
+ */
+reclaimed_bytes: number
+/**
+ * Output discriminator. The root envelope always has the value `audit-cache-prune`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "audit-cache-prune"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One cache entry that `fallow config cache prune` examined.
+ */
+export interface AuditCachePruneEntry {
+/**
+ * The path of the entry.
+ */
+path: string
+pass: AuditCachePass
+disposition: AuditCacheDisposition
+/**
+ * The stable code of the reason for the decision.
+ */
+reason: string
+/**
+ * The days since the last use, when known.
+ */
+age_days: (number | null)
+/**
+ * The size on disk, when measured.
+ */
+size_bytes: (number | null)
+/**
+ * The project that owns the entry, when known.
+ */
+owner_root: (string | null)
+}
+/**
+ * The report of `fallow config baselines prune`.
+ */
+export interface BaselinesPruneOutput {
+/**
+ * Whether the command only checks the files (`--check`).
+ */
+check: boolean
+/**
+ * The report for each baseline file.
+ */
+files: BaselinePruneFile[]
+/**
+ * The commands to run next.
+ */
+actions: BaselinePruneAction[]
+/**
+ * Output discriminator. The root envelope always has the value `baselines-prune`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "baselines-prune"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report for one baseline file.
+ */
+export interface BaselinePruneFile {
+/**
+ * The baseline format: `dead-code`, `health` or `duplication`.
+ */
+kind: string
+/**
+ * The path, relative to the project root when it is below the root.
+ */
+path: string
+status: BaselinePruneStatus
+/**
+ * The number of entries before the prune.
+ */
+entries_before: number
+/**
+ * The number of entries after the prune.
+ */
+entries_after: number
+/**
+ * The removed entries.
+ */
+removed: BaselineRemovedEntry[]
+/**
+ * The entries with a lower severity.
+ */
+tightened: BaselineTightenedEntry[]
+/**
+ * The stable code of a refusal.
+ */
+reason_code: (string | null)
+/**
+ * The text of a refusal or an error.
+ */
+reason: (string | null)
+}
+/**
+ * One baseline entry that matches no current finding.
+ */
+export interface BaselineRemovedEntry {
+/**
+ * The finding category of the entry.
+ */
+category: string
+/**
+ * The baseline key.
+ */
+key: string
+/**
+ * The number of removed occurrences.
+ */
+count: number
+}
+/**
+ * One baseline entry that moved to a lower severity.
+ */
+export interface BaselineTightenedEntry {
+/**
+ * The baseline key.
+ */
+key: string
+/**
+ * The saved severity.
+ */
+from: string
+/**
+ * The current severity.
+ */
+to: string
+/**
+ * The number of changed occurrences.
+ */
+count: number
+}
+/**
+ * A command to run after the prune.
+ */
+export interface BaselinePruneAction {
+type: BaselinePruneActionType
+/**
+ * Whether a tool can run the command without a review.
+ */
+auto_fixable: boolean
+/**
+ * What the action does.
+ */
+description: string
+/**
+ * The baseline file of the action. Absent when the action covers more files.
+ */
+path?: string
+/**
+ * The files to stage. Present only for `stage-baselines`.
+ */
+paths?: string[]
+/**
+ * The command to run.
+ */
+command: string
+}
+/**
+ * The report of `fallow config plugins`.
+ */
+export interface PluginCheckOutput {
+/**
+ * How to read `path_exists`.
+ */
+note: string
+/**
+ * The external plugins.
+ */
+plugins: PluginCheckPlugin[]
+/**
+ * Output discriminator. The root envelope always has the value `plugin-check`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "plugin-check"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One external plugin.
+ */
+export interface PluginCheckPlugin {
+/**
+ * The plugin name.
+ */
+name: string
+/**
+ * Whether the plugin is active in a package.
+ */
+active: boolean
+/**
+ * What activates the plugin. Present only for an inactive plugin.
+ */
+activation_requirement?: string
+/**
+ * The packages with the active plugin. `.` is the project root.
+ */
+active_in?: string[]
+/**
+ * The result of each `manifestEntries` rule. Present only for an active plugin.
+ */
+manifest_rules?: PluginCheckRule[]
+}
+/**
+ * The result of one `manifestEntries` rule in one package.
+ */
+export interface PluginCheckRule {
+/**
+ * The `manifests` glob of the rule.
+ */
+manifests: string
+/**
+ * The manifests that the glob matched.
+ */
+manifests_matched: string[]
+/**
+ * The result for each manifest.
+ */
+matched: PluginCheckManifest[]
+/**
+ * The problems of the rule.
+ */
+warnings: PluginCheckWarning[]
+/**
+ * The workspace package of the rule. Absent for the project root.
+ */
+package?: string
+}
+/**
+ * One manifest that a plugin rule matched.
+ */
+export interface PluginCheckManifest {
+/**
+ * The manifest, relative to the project root.
+ */
+path: string
+/**
+ * Whether the manifest passed the `when` condition.
+ */
+when_passed: boolean
+/**
+ * The entry patterns of the manifest.
+ */
+seeded: PluginCheckSeededEntry[]
+}
+/**
+ * One entry pattern that a manifest gives.
+ */
+export interface PluginCheckSeededEntry {
+/**
+ * The entry pattern, relative to the project root.
+ */
+path: string
+/**
+ * Whether the pattern matches a file on disk.
+ */
+path_exists: boolean
+}
+/**
+ * One problem of a plugin rule. `kind` decides which other field is present.
+ */
+export interface PluginCheckWarning {
+/**
+ * The stable code of the problem.
+ */
+kind: string
+/**
+ * The `manifests` glob.
+ */
+glob?: string
+/**
+ * The field path of the manifest.
+ */
+field_path?: string
+/**
+ * The manifest, relative to the project root.
+ */
+manifest?: string
+/**
+ * The entry pattern or template.
+ */
+entry?: string
+/**
+ * The limit that the rule exceeded.
+ */
+limit?: number
+}
+/**
+ * The report of `fallow config rule-pack init`.
+ */
+export interface RulePackInitOutput {
+/**
+ * The file that the command created.
+ */
+pack_path: string
+/**
+ * The template of the pack.
+ */
+template: string
+/**
+ * The number of rules in the pack.
+ */
+rules: number
+/**
+ * Whether the command added the pack to the config.
+ */
+config_updated: boolean
+/**
+ * The config file that names the pack or needs the change.
+ */
+config_path: (string | null)
+/**
+ * Output discriminator. The root envelope always has the value `rule-pack-init`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "rule-pack-init"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow config rule-pack list`.
+ */
+export interface RulePackListOutput {
+/**
+ * The configured packs.
+ */
+packs: RulePackListEntry[]
+/**
+ * Output discriminator. The root envelope always has the value `rule-pack-list`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "rule-pack-list"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One configured rule pack.
+ */
+export interface RulePackListEntry {
+/**
+ * The pack name.
+ */
+name: string
+/**
+ * The file of the pack.
+ */
+source: (string | null)
+/**
+ * The description of the pack.
+ */
+description: (string | null)
+/**
+ * The rules of the pack.
+ */
+rules: RulePackListRule[]
+}
+/**
+ * One rule of a configured rule pack.
+ */
+export interface RulePackListRule {
+/**
+ * The rule id.
+ */
+id: string
+/**
+ * The rule kind.
+ */
+kind: string
+/**
+ * The effective severity.
+ */
+severity: string
+/**
+ * The callees, specifiers, effects, exports or factories that the rule matches.
+ */
+patterns: string[]
+/**
+ * The globs of the files that the rule checks. Empty means all files.
+ */
+files: string[]
+/**
+ * The globs of the files that the rule ignores.
+ */
+exclude: string[]
+/**
+ * The message of the rule author.
+ */
+message: (string | null)
+/**
+ * The imported names that a `banned-import` rule still allows.
+ */
+allowNames?: string[]
+/**
+ * The files that can produce a proof. Present only for a proof producer rule.
+ */
+allowedFiles?: string[]
+/**
+ * The proof kinds that the rule limits. Present only for a proof producer rule.
+ */
+proofKinds?: string[]
+/**
+ * Whether each proof kind has one producer.
+ */
+uniqueKinds?: boolean
+/**
+ * Whether the rule needs a known origin for each proof.
+ */
+strictProvenance?: boolean
+}
+/**
+ * The report of `fallow config rule-pack test`.
+ */
+export interface RulePackTestOutput {
+/**
+ * The names of the tested packs.
+ */
+packs: string[]
+/**
+ * Whether the test enabled `policy-violation`, which the config turns off.
+ */
+forced_severity: boolean
+/**
+ * The result for each rule.
+ */
+rules: RulePackTestRule[]
+/**
+ * The findings.
+ */
+findings: PolicyViolationFinding[]
+/**
+ * Output discriminator. The root envelope always has the value `rule-pack-test`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "rule-pack-test"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The number of findings of one tested rule.
+ */
+export interface RulePackTestRule {
+/**
+ * The pack name.
+ */
+pack: string
+/**
+ * The rule id.
+ */
+rule_id: string
+/**
+ * The rule kind.
+ */
+kind: string
+/**
+ * The effective severity.
+ */
+severity: string
+/**
+ * The number of findings.
+ */
+findings: number
+}
+/**
+ * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
+ * replacing the banned dependency, call, import, export, or effect, or
+ * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
+ */
+export interface PolicyViolationFinding {
+/**
+ * The source file or `package.json` manifest containing the policy violation.
+ */
+path: string
+/**
+ * 1-based line number of the call site, import declaration, or manifest entry.
+ */
+line: number
+/**
+ * 0-based byte column offset of the call site, import declaration, or manifest entry.
+ */
+col: number
+/**
+ * Name of the rule pack that declared the matching rule, or
+ * `"banned-dependencies"` for top-level `bannedDependencies` rules.
+ */
+pack: string
+/**
+ * Id of the matching rule inside the pack (or the banned package pattern).
+ * `pack` plus `rule_id` is the finding's policy identity.
+ */
+rule_id: string
+kind: PolicyRuleKind
+/**
+ * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
+ * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
+ * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
+ * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
+ * or `side-effect`.
+ * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+ */
+matched: string
+severity: PolicyViolationSeverity
+/**
+ * The rule's author-provided message, when set.
+ */
+message?: (string | null)
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+}
+/**
+ * Every decision of one run, with the input that gave it.
+ */
+export interface ResolvedRunView {
+schema_version: ResolvedRunViewSchemaVersion
+/**
+ * Output discriminator. The root envelope always has the value `resolved-run`. An envelope nested in another envelope has no `kind`.
+ */
+kind: "resolved-run"
+surface: Surface
+command: CommandKind
+root: SourcedForString
+config_file: SourcedFor_NullableString
+analyses: AnalysesView
+settings: RunSettingsView
+env: EnvView
+/**
+ * Whether the run uses the default config because the discovered config
+ * failed.
+ */
+fell_back: boolean
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedForString {
+/**
+ * The value.
+ */
+value: string
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_NullableString {
+/**
+ * The value.
+ */
+value: (string | null)
+source: Source
+scope: Scope
+}
+/**
+ * The decisions of each analysis.
+ */
+export interface AnalysesView {
+dead_code: AnalysisView
+duplication: AnalysisView
+health: AnalysisView
+}
+/**
+ * The decisions of one analysis.
+ */
+export interface AnalysisView {
+selection: SourcedFor_SelectionView
+production: SourcedForBoolean
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_SelectionView {
+value: SelectionView
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedForBoolean {
+/**
+ * The value.
+ */
+value: boolean
+source: Source
+scope: Scope
+}
+/**
+ * The settings of one run.
+ */
+export interface RunSettingsView {
+threads: SourcedForUint
+no_cache: SourcedForBoolean
+allow_remote_extends: SourcedForBoolean
+max_file_size_bytes: SourcedFor_NullableUint64
+cache_dir: SourcedForString
+cache_max_size_mb: SourcedFor_NullableUint32
+package_baselines: SourcedForBoolean
+include_entry_exports: SourcedForBoolean
+/**
+ * Whether the run refines its findings with the type-aware companion.
+ * The three type-aware decisions are null for invalid inputs. The CLI
+ * rejects those inputs before printing the view.
+ */
+type_aware: (SourcedForBoolean | null)
+/**
+ * How the run handles incomplete type-aware analysis.
+ */
+type_aware_require: (SourcedFor_TypeAwareRequire | null)
+/**
+ * The TypeScript project configs used for type-aware analysis.
+ */
+type_aware_projects: (SourcedFor_ArrayOfString | null)
+/**
+ * The base ref of an audit that the caller or `FALLOW_AUDIT_BASE`
+ * names. `null` when the audit detects the base, and for another
+ * command.
+ */
+audit_base: (SourcedForString | null)
+/**
+ * The base ref of an audit that detects no base: `FALLOW_CHANGED_SINCE`
+ * on the MCP server. `null` when there is none.
+ */
+audit_base_fallback: (SourcedForString | null)
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedForUint {
+/**
+ * The value.
+ */
+value: number
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_NullableUint64 {
+/**
+ * The value.
+ */
+value: (number | null)
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_NullableUint32 {
+/**
+ * The value.
+ */
+value: (number | null)
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_TypeAwareRequire {
+value: TypeAwareRequire
+source: Source
+scope: Scope
+}
+/**
+ * A value with the input that gave it and the scope of that input.
+ */
+export interface SourcedFor_ArrayOfString {
+/**
+ * The value.
+ */
+value: string[]
+source: Source
+scope: Scope
+}
+/**
+ * The environment variables of one run, by name.
+ */
+export interface EnvView {
+/**
+ * The set variables that the run reads.
+ */
+read: string[]
+/**
+ * The set variables that the run ignores: a variable that the run does
+ * not read on its surface and command, and a variable whose value the
+ * run rejects, such as a production variable that is not a bool.
+ */
+ignored: string[]
+}
+/**
+ * Per-file guard report for one or more requested paths.
+ */
+export interface GuardReport {
+/**
+ * Reports in the same order as the requested files.
+ */
+files: GuardFileReport[]
+/**
+ * Output discriminator. The root envelope always has the value `guard`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "guard"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * Guard information for a single project-root-relative path.
+ */
+export interface GuardFileReport {
+/**
+ * Project-root-relative path using forward slashes.
+ */
+path: string
+/**
+ * Whether the path currently exists on disk.
+ */
+exists: boolean
+/**
+ * Boundary zone classification for this file, when any zone matches.
+ */
+zone: (GuardZone | null)
+boundary: GuardBoundary
+/**
+ * Rule-pack policy rules in scope for this file.
+ */
+policy_rules: GuardPolicyRule[]
+severities: GuardSeverities
+/**
+ * Human-readable notes for unrestricted or degraded cases.
+ */
+notes: string[]
+}
+/**
+ * Boundary zone matched by a guard target.
+ */
+export interface GuardZone {
+/**
+ * Zone name from the boundary configuration.
+ */
+name: string
+/**
+ * Configured glob patterns that define the zone.
+ */
+patterns: string[]
+}
+/**
+ * Boundary permissions and call restrictions for a guard target.
+ */
+export interface GuardBoundary {
+/**
+ * Whether boundary zones are configured at all.
+ */
+configured: boolean
+/**
+ * Whether boundary imports are unrestricted for this file.
+ */
+unrestricted: boolean
+/**
+ * Zones this file may import from.
+ */
+allowed_zones: string[]
+/**
+ * Zones this file may import from with type-only imports.
+ */
+allowed_type_only_zones: string[]
+/**
+ * Forbidden callee patterns for the file's zone.
+ */
+forbidden_calls: string[]
+/**
+ * Whether boundary coverage requires this file to belong to a zone.
+ */
+coverage_required: boolean
+}
+/**
+ * Rule-pack policy rule that applies to a guard target.
+ */
+export interface GuardPolicyRule {
+/**
+ * Rule-pack name.
+ */
+pack: string
+/**
+ * Rule id inside the pack.
+ */
+rule_id: string
+/**
+ * Rule kind in kebab-case.
+ */
+kind: string
+/**
+ * Matcher patterns for the rule, such as callees, import specifiers, or effects.
+ */
+patterns: string[]
+/**
+ * Imported names that a `banned-import` rule still allows from its patterns.
+ */
+allowed_names?: string[]
+/**
+ * Producer locations permitted by a proof producer rule.
+ */
+allowed_files?: string[]
+/**
+ * Exact proof labels restricted by a proof producer rule; empty means all.
+ */
+proof_kinds?: string[]
+/**
+ * Optional rule-authored remediation message.
+ */
+message: (string | null)
+/**
+ * Effective severity for this rule at the target path.
+ */
+severity: string
+/**
+ * Scoped suppression token for this specific policy rule.
+ */
+suppress_token: string
+}
+/**
+ * Effective guard-relevant rule severities for a target path.
+ */
+export interface GuardSeverities {
+/**
+ * Effective severity of boundary-violation findings.
+ */
+boundary_violation: string
+/**
+ * Effective severity for files outside all zones.
+ */
+boundary_coverage: string
+/**
+ * Effective severity for calls that a zone forbids.
+ */
+boundary_call_violation: string
+/**
+ * Effective severity of policy-violation findings.
+ */
+policy_violation: string
+}
+/**
+ * The report of `fallow migrate v4`.
+ */
+export interface MigrateV4Output {
+/**
+ * Whether the command only previews the changes. `--write` applies them.
+ */
+dry_run: boolean
+/**
+ * The change of each file.
+ */
+changes: MigrateV4Change[]
+/**
+ * The manual steps. The required steps come last.
+ */
+notes: string[]
+/**
+ * Output discriminator. The root envelope always has the value `migrate-v4`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "migrate-v4"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One file that the v4 migration changes.
+ */
+export interface MigrateV4Change {
+/**
+ * The path of the file.
+ */
+path: string
+/**
+ * The change as a unified diff.
+ */
+diff: string
+}
+/**
+ * The report of `fallow license status`, `activate`, `refresh` and
+ * `deactivate`. It never holds the license token.
+ */
+export interface LicenseStatusOutput {
+schema_version: 1
+state: LicenseState
+/**
+ * The license tier. `null` when there is no license.
+ */
+tier: (string | null)
+/**
+ * The number of seats. `null` when there is no license.
+ */
+seats: (number | null)
+/**
+ * The licensed features.
+ */
+features: string[]
+/**
+ * The days until the license expires. `null` when it is not active.
+ */
+days_until_expiry: (number | null)
+/**
+ * The days since the license expired. `null` when it did not expire.
+ */
+days_since_expiry: (number | null)
+/**
+ * Whether to run `fallow license refresh` now.
+ */
+refresh_suggested: boolean
+/**
+ * Whether the license permits runtime coverage.
+ */
+runtime_coverage_enabled: boolean
+/**
+ * The license file, or a marker for an inline token.
+ */
+license_path: string
+/**
+ * The state as one sentence for a person.
+ */
+message: string
+/**
+ * Whether the command removed a file. Present only for `license-deactivate`.
+ */
+removed?: boolean
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("license-status" | "license-activate" | "license-refresh" | "license-deactivate")
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow cloud login`. It never holds the key.
+ */
+export interface CloudLoginOutput {
+/**
+ * The result: always `logged_in`.
+ */
+status: string
+/**
+ * The API that issued the key.
+ */
+api_url: string
+/**
+ * The type of the key.
+ */
+key_type: string
+/**
+ * The first characters of the key.
+ */
+key_prefix: string
+/**
+ * The name of the key, when the API returned one.
+ */
+key_name: (string | null)
+/**
+ * Where the command saved the key: `keychain`, `credentials_file` or `key_out`.
+ */
+store: string
+/**
+ * The file of `--key-out`.
+ */
+key_out: (string | null)
+/**
+ * Output discriminator. The root envelope always has the value `cloud-login`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "cloud-login"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow cloud logout`.
+ */
+export interface CloudLogoutOutput {
+/**
+ * The API of the removed key.
+ */
+api_url: string
+/**
+ * Whether the command removed a key from the keychain.
+ */
+removed_from_keychain: boolean
+/**
+ * Whether the command removed a key from the credentials file.
+ */
+removed_from_credentials_file: boolean
+/**
+ * Output discriminator. The root envelope always has the value `cloud-logout`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "cloud-logout"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The report of `fallow telemetry status`.
+ */
+export interface TelemetryStatusOutput {
+telemetry: TelemetryStatusSection
+/**
+ * Output discriminator. The root envelope always has the value `telemetry-status`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "telemetry-status"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The telemetry setting and its source.
+ */
+export interface TelemetryStatusSection {
+/**
+ * The effective mode.
+ */
+state: string
+/**
+ * The input that set the mode.
+ */
+source: string
+/**
+ * The telemetry config file.
+ */
+config_path: (string | null)
+/**
+ * Whether an administrator setting disables telemetry.
+ */
+admin_disabled: boolean
+/**
+ * Whether the user made an explicit choice.
+ */
+explicit_decision: boolean
+/**
+ * Whether an anonymous install token exists. The report never holds the token.
+ */
+install_grouping_token: boolean
+commands: TelemetryCommands
+/**
+ * The telemetry documentation.
+ */
+docs: string
+}
+/**
+ * The commands that change or show telemetry.
+ */
+export interface TelemetryCommands {
+/**
+ * The command that enables telemetry.
+ */
+enable: string
+/**
+ * The command that disables telemetry.
+ */
+disable: string
+/**
+ * The command that prints an example event.
+ */
+inspect_example: string
+/**
+ * The command that prints the event of a real run.
+ */
+inspect_command: string
+}
+/**
+ * The report of `fallow telemetry enable` and `disable`.
+ */
+export interface TelemetrySettingOutput {
+telemetry: TelemetrySettingSection
+/**
+ * Output discriminator. The value names the command that printed the envelope. An envelope nested in another envelope has no `kind`.
+ */
+kind?: ("telemetry-enable" | "telemetry-disable")
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The setting that `fallow telemetry enable` or `disable` wrote.
+ */
+export interface TelemetrySettingSection {
+/**
+ * The new setting: `on` or `off`.
+ */
+state: string
+/**
+ * The telemetry config file.
+ */
+config_path: string
+}
+/**
+ * The report of `fallow telemetry inspect`.
+ */
+export interface TelemetryInspectOutput {
+telemetry: TelemetryInspectSection
+/**
+ * Output discriminator. The root envelope always has the value `telemetry-inspect`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "telemetry-inspect"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * How to inspect telemetry events.
+ */
+export interface TelemetryInspectSection {
+/**
+ * The effective mode.
+ */
+state: string
+/**
+ * The command that prints the event of a real run.
+ */
+inspect_real_command: string
+/**
+ * The command that prints an example event.
+ */
+example_command: string
+}
+/**
+ * The report of `fallow telemetry inspect --example`.
+ */
+export interface TelemetryInspectExampleOutput {
+/**
+ * An example event. `docs/telemetry.md` is the contract of the event
+ * fields, and the event has its own `schema_version`.
+ */
+example: {
+[k: string]: unknown
+}
+/**
+ * Pairs of an event field and its purpose.
+ */
+field_purposes: [string, string][]
+/**
+ * The private request headers. An event never holds them.
+ */
+transport_headers: TelemetryTransportHeader[]
+/**
+ * Output discriminator. The root envelope always has the value `telemetry-inspect-example`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "telemetry-inspect-example"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * One private request header of the telemetry transport.
+ */
+export interface TelemetryTransportHeader {
+/**
+ * The header name.
+ */
+header: string
+/**
+ * Why the transport sends the header.
+ */
+purpose: string
+}
+/**
+ * The report of `fallow feedback`.
+ */
+export interface FeedbackOutput {
+feedback: FeedbackSection
+/**
+ * Output discriminator. The root envelope always has the value `feedback`. An envelope nested in another envelope has no `kind`.
+ */
+kind?: "feedback"
+schema_version: 1
+protocol_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+exit_code: number
+}
+/**
+ * The feedback issue and what happened to it.
+ */
+export interface FeedbackSection {
+status: FeedbackStatus
+/**
+ * The GitHub repository of the issue.
+ */
+repository: string
+/**
+ * Whether the issue is public. Always `true`.
+ */
+public: boolean
+/**
+ * The issue title.
+ */
+title: string
+/**
+ * The issue text.
+ */
+body: string
+/**
+ * The digest of the report for `--confirm`.
+ */
+digest: string
+/**
+ * Whether the text holds diagnostics.
+ */
+diagnostics_included: boolean
+/**
+ * The created issue.
+ */
+issue_url: (string | null)
+/**
+ * A link that opens the issue form with the report.
+ */
+new_issue_url: string
+/**
+ * Whether the link holds a shortened report.
+ */
+new_issue_url_truncated: boolean
+/**
+ * Why the command did not create the issue.
+ */
+reason: (string | null)
+/**
+ * How to create the issue after a preview.
+ */
+submit_command: (string | null)
+}
+/**
  * Single CodeClimate-compatible finding inside [`CodeClimateOutput`].
  */
 export interface CodeClimateFinding {
@@ -31410,67 +33514,6 @@ introduced?: (AuditIntroduced | null)
  * part of the finding identity, baseline keys or fingerprints.
  */
 effective_severity?: (EffectiveSeverity | null)
-}
-/**
- * Wire-shape envelope for a [`PolicyViolation`] finding. Carries actions for
- * replacing the banned dependency, call, import, export, or effect, or
- * suppressing it with a scoped `policy-violation:<pack>/<rule-id>` token.
- */
-export interface PolicyViolationFinding {
-/**
- * The source file or `package.json` manifest containing the policy violation.
- */
-path: string
-/**
- * 1-based line number of the call site, import declaration, or manifest entry.
- */
-line: number
-/**
- * 0-based byte column offset of the call site, import declaration, or manifest entry.
- */
-col: number
-/**
- * Name of the rule pack that declared the matching rule, or
- * `"banned-dependencies"` for top-level `bannedDependencies` rules.
- */
-pack: string
-/**
- * Id of the matching rule inside the pack (or the banned package pattern).
- * `pack` plus `rule_id` is the finding's policy identity.
- */
-rule_id: string
-kind: PolicyRuleKind
-/**
- * What matched: the written callee path for `banned-call` (e.g. `cp.exec`, or `new Date` for a `new` expression), `<effect>: <callee>` for `banned-effect`,
- * or the exported name for `banned-export`. For `gdp-proof-producer` and `proof-producer`, the factory label (`<package>.<export>` or `<module>#<export>`) with its JSON-quoted literal label or `...` for a dynamic label, prefixed with `duplicate ` for a duplicate proof kind; or `unresolved <callee>(<label>)` for a call with ambiguous provenance.
- * For `banned-import`: the raw import specifier (e.g. `moment/locale/nl`), or `<specifier>: <binding>` when the rule sets `allowNames`.
- * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
- * or `side-effect`.
- * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
- */
-matched: string
-severity: PolicyViolationSeverity
-/**
- * The rule's author-provided message, when set.
- */
-message?: (string | null)
-/**
- * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
- * `~<k>` suffix when several findings of one type share an identity.
- * Line and column are not inputs, so the id survives line shifts,
- * reformats and reorders. A rename of the file or the symbol gives a
- * new id. Absent in output from older versions.
- */
-finding_id?: (string | null)
-/**
- * Suggested next steps.
- */
-actions: FindingAction[]
-/**
- * Set by the audit pass when this finding is introduced relative to
- * the merge-base.
- */
-introduced?: (AuditIntroduced | null)
 }
 /**
  * Wire-shape envelope for an [`InvalidClientExport`] finding. There is no safe

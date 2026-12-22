@@ -12,7 +12,8 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use super::{
-    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
+    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepRow as _,
+    StepStatus,
 };
 use crate::setup_hooks::{
     AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR,
@@ -509,13 +510,6 @@ fn recorded_hash(text: &str) -> Option<&str> {
     let rest = text.strip_prefix(&authored_marker_prefix())?;
     let end = rest.find(" -->")?;
     Some(&rest[..end])
-}
-
-impl StepReport {
-    pub fn with_status(mut self, status: StepStatus) -> Self {
-        self.status = status;
-        self
-    }
 }
 
 fn failed(ctx: &Ctx, path: &Path, error: impl std::fmt::Display) -> StepReport {

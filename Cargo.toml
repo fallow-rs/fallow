@@ -380,6 +380,8 @@ allow = [
     { path = "crates/output/src/audit_cleared_complexity.rs", max = 1 },
     { path = "crates/output/src/audit_output.rs", max = 1 },
     { path = "crates/output/src/baseline_staleness.rs", max = 1 },
+    # RecommendationDetected has one boolean per project fact of the public report.
+    { path = "crates/output/src/extension_envelopes.rs", max = 1 },
     { path = "crates/output/src/host/mod.rs", max = 1 },
     { path = "crates/output/src/impact.rs", max = 1 },
     { path = "crates/output/src/mutation.rs", max = 1 },

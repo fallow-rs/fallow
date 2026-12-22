@@ -83,9 +83,9 @@ pub fn run(dispatch: &DispatchContext<'_>, command: Upgrade) -> ExitCode {
 }
 
 /// The JSON report has one list of notes. The required steps come last.
-fn json_plan(plan: &Plan, write: bool) -> Value {
-    let notes: Vec<&String> = plan.notes.iter().chain(&plan.required).collect();
-    json!({"kind":"migrate-v4","dry_run":!write,"changes":plan.changes(),"notes":notes})
+fn json_plan(plan: &Plan, write: bool) -> Result<Value, serde_json::Error> {
+    let notes = plan.notes.iter().chain(&plan.required).cloned().collect();
+    support::report_json(!write, plan.changes(), notes)
 }
 
 /// The human report. The required steps have their own heading at the end.
@@ -123,9 +123,8 @@ fn human_report(plan: &Plan, write: bool) -> String {
 
 fn report(dispatch: &DispatchContext<'_>, plan: &Plan, write: bool) -> Result<(), String> {
     if matches!(dispatch.output, OutputFormat::Json) {
-        let report = dispatch
-            .json_style
-            .serialize_report(json_plan(plan, write))
+        let report = json_plan(plan, write)
+            .and_then(|value| dispatch.json_style.serialize_report(value))
             .map_err(|e| e.to_string())?;
         support::stdoutln!("{report}");
     } else {

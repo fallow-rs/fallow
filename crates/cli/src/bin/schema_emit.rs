@@ -620,6 +620,8 @@ mod mutation_names;
 mod prune;
 #[path = "schema_emit_parts/root_variants.rs"]
 mod root_variants;
+#[path = "schema_emit_parts/setup_reports.rs"]
+mod setup_reports;
 #[path = "schema_emit_parts/wire.rs"]
 mod wire;
 use root_variants::FALLOW_OUTPUT_VARIANTS;
@@ -668,29 +670,38 @@ fn finding_augmentation(_name: &str) -> FindingAugmentation {
     DEFAULT_FINDING_AUGMENTATION
 }
 
+/// Register the types of the analysis envelopes. The setup, config, license,
+/// cloud and telemetry reports are in `setup_reports`.
+fn register_analysis_envelopes(generator: &mut schemars::SchemaGenerator) {
+    register_analysis_definitions(generator);
+    register_duplication_definitions(generator);
+    register_dead_code_action_definitions(generator);
+    register_dead_code_finding_definitions(generator);
+    register_health_definitions(generator);
+    register_meta_definitions(generator);
+    register_per_command_envelope_definitions(generator);
+    register_audit_brief_definitions(generator);
+    register_walkthrough_definitions(generator);
+    register_impact_definitions(generator);
+    register_security_definitions(generator);
+    register_suppression_inventory_definitions(generator);
+    similar_code::register_similar_code_definitions(generator);
+    mutation_names::register_mutation_definitions(generator);
+    register_list_boundaries_definitions(generator);
+    register_health_action_definitions(generator);
+}
+
 /// Build derived schemas for every in-scope type using one shared generator.
 fn derived_definitions() -> Map<String, Value> {
     let mut generator = SchemaSettings::draft07().into_generator();
-
-    register_analysis_definitions(&mut generator);
-    register_duplication_definitions(&mut generator);
-    register_dead_code_action_definitions(&mut generator);
-    register_dead_code_finding_definitions(&mut generator);
-    register_health_definitions(&mut generator);
-    register_meta_definitions(&mut generator);
-    register_per_command_envelope_definitions(&mut generator);
-    register_audit_brief_definitions(&mut generator);
-    register_walkthrough_definitions(&mut generator);
-    register_impact_definitions(&mut generator);
-    register_security_definitions(&mut generator);
-    register_suppression_inventory_definitions(&mut generator);
-    similar_code::register_similar_code_definitions(&mut generator);
-    mutation_names::register_mutation_definitions(&mut generator);
+    register_analysis_envelopes(&mut generator);
+    // A setup report can contain a type of the analysis envelopes, such as a
+    // finding. That definition keeps the form of the analysis envelopes.
+    let setup_reports = setup_reports::setup_report_definitions(generator.definitions());
     let _ = generator.subschema_for::<FallowOutput<EngineCloneMetadata>>();
-    register_list_boundaries_definitions(&mut generator);
-    register_health_action_definitions(&mut generator);
 
     let mut definitions = generator.take_definitions(true);
+    definitions.extend(setup_reports);
     derive_architecture_envelope_definitions(&mut definitions);
     fallow_output::with_gate_outcome_names(definitions)
 }
@@ -1126,7 +1137,6 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<SemanticSymbolTrace>();
     let _ = generator.subschema_for::<SemanticSymbolImpact>();
     let _ = generator.subschema_for::<DoctorOutput>();
-    let _ = generator.subschema_for::<fallow_output::ResolvedRunView>();
     let _ = generator.subschema_for::<DoctorCheck>();
     let _ = generator.subschema_for::<DoctorCheckCategory>();
     let _ = generator.subschema_for::<DoctorCheckId>();

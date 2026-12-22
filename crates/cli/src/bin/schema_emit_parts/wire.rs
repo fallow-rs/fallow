@@ -413,6 +413,9 @@ fn project_summaries(defs: &mut Definitions) -> Result<(), String> {
     Ok(())
 }
 
+/// `fallow setup hooks status` prints its document without the report header.
+const HEADERLESS_ENVELOPE: &str = "HooksStatusOutput";
+
 fn headers(defs: &mut Definitions) {
     let version = json!({"type":"integer","const":1});
     let protocol = json!({"type":"integer","const":fallow_output::wire::REPORT_PROTOCOL_VERSION});
@@ -420,6 +423,7 @@ fn headers(defs: &mut Definitions) {
     for name in super::FALLOW_OUTPUT_VARIANTS
         .iter()
         .flat_map(|(_, names, _)| names.iter().copied())
+        .filter(|name| *name != HEADERLESS_ENVELOPE)
         .chain(["ErrorOutput", "InfoOutput", "LeanOutput"])
     {
         let Some(schema) = defs.get_mut(name) else {

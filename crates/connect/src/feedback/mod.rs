@@ -23,6 +23,7 @@ use std::process::ExitCode;
 pub use args::FeedbackArgs;
 use args::{FeedbackImpact, FeedbackKind};
 use fallow_config::OutputFormat;
+use fallow_output::{FeedbackOutput, FeedbackSection, FeedbackStatus};
 use serde::Deserialize;
 
 use crate::exit_codes::RESOURCE_UNAVAILABLE_EXIT_CODE;
@@ -138,10 +139,8 @@ pub fn run(args: &FeedbackArgs, output: OutputFormat, json_style: JsonStyle) -> 
         Outcome::Preview | Outcome::Created { .. } => fallow_output::exit_code::EXIT_OK,
     };
     if matches!(output, OutputFormat::Json) {
-        let value = to_json(&issue, &outcome, diagnostics);
-        return fallow_output::host::emit_report_json_with_exit(
-            value, "feedback", json_style, code,
-        );
+        let report = report_output(&issue, &outcome, diagnostics);
+        return fallow_output::host::emit_kind_json(&report, "feedback", json_style, code);
     }
     print_human(&issue, &outcome);
     ExitCode::from(code)
@@ -444,30 +443,30 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-fn to_json(issue: &Issue, outcome: &Outcome, diagnostics: bool) -> serde_json::Value {
+fn report_output(issue: &Issue, outcome: &Outcome, diagnostics: bool) -> FeedbackOutput {
     let (status, issue_url, reason) = match outcome {
-        Outcome::Preview => ("preview", None, None),
-        Outcome::Created { issue_url } => ("created", Some(issue_url.as_str()), None),
-        Outcome::Manual { reason } => ("manual", None, Some(reason.as_str())),
+        Outcome::Preview => (FeedbackStatus::Preview, None, None),
+        Outcome::Created { issue_url } => (FeedbackStatus::Created, Some(issue_url.clone()), None),
+        Outcome::Manual { reason } => (FeedbackStatus::Manual, None, Some(reason.clone())),
     };
-    serde_json::json!({
-        "kind": "feedback",
-        "feedback": {
-            "status": status,
-            "repository": FEEDBACK_REPOSITORY,
-            "public": true,
-            "title": issue.title,
-            "body": issue.body,
-            "digest": issue.digest,
-            "diagnostics_included": diagnostics,
-            "issue_url": issue_url,
-            "new_issue_url": issue.url,
-            "new_issue_url_truncated": issue.url_truncated,
-            "reason": reason,
-            "submit_command": matches!(outcome, Outcome::Preview)
-                .then_some("rerun the same command with --yes to create the issue with the GitHub CLI"),
-        }
-    })
+    FeedbackOutput {
+        feedback: FeedbackSection {
+            status,
+            repository: FEEDBACK_REPOSITORY,
+            public: true,
+            title: issue.title.clone(),
+            body: issue.body.clone(),
+            digest: issue.digest.clone(),
+            diagnostics_included: diagnostics,
+            issue_url,
+            new_issue_url: issue.url.clone(),
+            new_issue_url_truncated: issue.url_truncated,
+            reason,
+            submit_command: matches!(outcome, Outcome::Preview).then_some(
+                "rerun the same command with --yes to create the issue with the GitHub CLI",
+            ),
+        },
+    }
 }
 
 fn print_human(issue: &Issue, outcome: &Outcome) {
@@ -737,18 +736,20 @@ mod tests {
     #[test]
     fn json_output_names_the_status() {
         let issue = build_issue(&report("x"), false, None);
-        let value = to_json(&issue, &Outcome::Preview, false);
-        assert_eq!(value["feedback"]["status"], "preview");
-        assert_eq!(value["feedback"]["public"], true);
-        assert!(value["feedback"]["issue_url"].is_null());
-        let created = to_json(
+        let preview = report_output(&issue, &Outcome::Preview, false).feedback;
+        assert_eq!(preview.status, FeedbackStatus::Preview);
+        assert!(preview.public);
+        assert_eq!(preview.issue_url, None);
+        let created = report_output(
             &issue,
             &Outcome::Created {
                 issue_url: "https://example.test/1".to_owned(),
             },
             false,
-        );
-        assert_eq!(created["feedback"]["issue_url"], "https://example.test/1");
-        assert!(created["feedback"]["submit_command"].is_null());
+        )
+        .feedback;
+        assert_eq!(created.status, FeedbackStatus::Created);
+        assert_eq!(created.issue_url.as_deref(), Some("https://example.test/1"));
+        assert_eq!(created.submit_command, None);
     }
 }

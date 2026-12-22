@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use fallow_output::{AuditCachePruneEntry, AuditCachePruneOutput};
+
 use crate::base_worktree::{
     CacheLimitFlags, CacheLimitSource, ResolvedCacheLimits, ResolvedCacheMaxAge, SweepDecision,
     SweepEntry, SweepMode, SweepPass, SweepReport, SweepScope, SweepSizes,
@@ -194,42 +196,43 @@ fn emit_prune_json(
     entries: &[SweepEntry],
     counts: &PruneCounts,
 ) -> ExitCode {
-    let entries_json: Vec<serde_json::Value> = entries
+    let entries = entries
         .iter()
-        .map(|entry| {
-            serde_json::json!({
-                "path": entry.path,
-                "pass": entry.pass.as_str(),
-                "disposition": entry.disposition.decision().as_str(),
-                "reason": entry.disposition.reason(),
-                "age_days": entry.age_days,
-                "size_bytes": entry.size_bytes,
-                "owner_root": entry.owner_root.as_deref().map(sanitize_owner_path),
-            })
+        .map(|entry| AuditCachePruneEntry {
+            path: entry.path.clone(),
+            pass: entry.pass,
+            disposition: entry.disposition.decision(),
+            reason: entry.disposition.reason(),
+            age_days: entry.age_days,
+            size_bytes: entry.size_bytes,
+            owner_root: entry.owner_root.as_deref().map(sanitize_owner_path),
         })
         .collect();
-    let value = serde_json::json!({
-        "kind": "audit-cache-prune",
-        "schema_version": 1,
-        "command": "cache prune",
-        "root": opts.root,
-        "scan_root": scan_root,
-        "dry_run": opts.dry_run,
-        "max_age_days": limits.age.days,
-        "max_age_source": limits.age.source.as_str(),
-        "max_size_mb": limits.size.mb,
-        "max_size_source": limits.size.source.as_str(),
-        "entries": entries_json,
-        "found": counts.found,
-        "removed": counts.removed,
-        "kept": counts.kept,
-        "skipped": counts.skipped,
-        "failed": counts.failed,
-        "deregistered": counts.deregistered,
-        "complete": counts.complete(),
-        "reclaimed_bytes": counts.reclaimed_bytes,
-    });
-    report::emit_report_json(value, "audit cache prune", opts.json_style)
+    let value = AuditCachePruneOutput {
+        command: "cache prune",
+        root: opts.root.to_path_buf(),
+        scan_root: scan_root.to_path_buf(),
+        dry_run: opts.dry_run,
+        max_age_days: limits.age.days,
+        max_age_source: limits.age.source,
+        max_size_mb: limits.size.mb,
+        max_size_source: limits.size.source,
+        entries,
+        found: counts.found,
+        removed: counts.removed,
+        kept: counts.kept,
+        skipped: counts.skipped,
+        failed: counts.failed,
+        deregistered: counts.deregistered,
+        complete: counts.complete(),
+        reclaimed_bytes: counts.reclaimed_bytes,
+    };
+    report::emit_kind_json(
+        &value,
+        "audit-cache-prune",
+        opts.json_style,
+        crate::exit_codes::EXIT_OK,
+    )
 }
 
 fn print_prune_human(
