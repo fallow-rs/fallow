@@ -85,6 +85,25 @@ export const parseRequestLine = (line) => {
   return fault ?? { ok: true, request: value };
 };
 
+/**
+ * Calls `onLine` for each line of `stream`, also for a last line without a line
+ * feed. Only a line feed ends a line. `node:readline` also splits at U+2028 and U+2029, which are legal in a
+ * JSON string, so a test name with one of them would break its message.
+ */
+export const readLines = (stream, onLine) => {
+  let rest = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    const lines = chunk.split("\n");
+    lines[0] = rest + lines[0];
+    rest = lines.pop();
+    for (const line of lines) onLine(line);
+  });
+  stream.on("end", () => {
+    if (rest.length > 0) onLine(rest);
+  });
+};
+
 /** Throws a `bad-request` error when `condition` is false. */
 export const expectRequest = (condition, message) => {
   if (!condition) {
