@@ -40,8 +40,8 @@ const READ_SHARDS: usize = 64;
 
 type LookupMap = FxHashMap<(PathBuf, String), Option<PathBuf>>;
 
-/// The identity of one worker pool. Each programmatic run has its own pool, so
-/// the pool of a thread tells which run a read belongs to.
+/// The identity of the worker pools of one run. Each programmatic run has its
+/// own pool, so the pool of a thread tells which run a read belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoolId(u64);
 
@@ -50,6 +50,13 @@ impl PoolId {
     #[must_use]
     pub fn unique() -> Self {
         Self(NEXT_POOL.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// The identity for a pool that the current thread builds. A pool that a
+    /// run builds for a part of its work has the identity of that run.
+    #[must_use]
+    pub fn for_new_pool() -> Self {
+        Self::current().unwrap_or_else(Self::unique)
     }
 
     /// The pool that the current thread works for, if it is known.
@@ -119,18 +126,18 @@ pub struct InstalledFileRead {
 
 /// Collects the guarded reads of installed files until it is dropped.
 ///
-/// Recordings can overlap in one process. A thread of a worker pool that has
-/// an open recording adds its reads to the recordings of that pool only. Each
-/// other read goes to every open recording: its run is not known, and a missed
-/// read would keep a stale cache entry valid.
+/// Recordings can overlap in one process. A thread with a known pool adds its
+/// reads to the recordings of that pool only. This is also true when the pool
+/// has no open recording, because the run did not start one yet. A read on
+/// another thread goes to every open recording: its run is not known, and a
+/// missed read would keep a stale cache entry valid.
 #[derive(Debug)]
 #[must_use = "the recording stops when this value is dropped"]
 pub struct InstalledReadRecording(Arc<Collection>);
 
 impl InstalledReadRecording {
     /// Start to collect for the pool of the current thread. On a thread
-    /// without a known pool, the recording collects each read of the process
-    /// that no other recording owns.
+    /// without a known pool, the recording collects each read of the process.
     pub fn start() -> Self {
         let collection = Arc::new(Collection::new(PoolId::current()));
         let mut open = write_open();
@@ -183,10 +190,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn owners() -> Vec<Arc<Collection>> {
     let open = read_open();
     let pool = PoolId::current();
-    let owned = pool.is_some() && open.iter().any(|collection| collection.pool == pool);
     open.iter()
         // A recording without a pool cannot tell which threads work for it.
-        .filter(|collection| !owned || collection.pool.is_none() || collection.pool == pool)
+        .filter(|collection| pool.is_none() || collection.pool.is_none() || collection.pool == pool)
         .map(Arc::clone)
         .collect()
 }
@@ -374,9 +380,9 @@ mod tests {
         })
     }
 
-    /// Two runs overlap, each on its own pool. Each recording has the reads of
-    /// its own run, and also each read whose run is not known: a missed read
-    /// would keep a stale cache entry valid.
+    /// Three runs overlap, each on its own pool, and one has no recording yet.
+    /// Each recording has the reads of its own run, and also each read whose
+    /// run is not known: a missed read would keep a stale cache entry valid.
     #[test]
     fn overlapping_recordings_share_only_the_reads_without_an_owner() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -386,8 +392,8 @@ mod tests {
             std::fs::write(&path, name).expect("write");
             path
         };
-        let paths = ["a", "b", "plain-thread", "other-pool"].map(file);
-        let [a, b, plain_thread, other_pool] = &paths;
+        let paths = ["a", "b", "nested-a", "plain-thread", "no-recording"].map(file);
+        let [a, b, nested_a, plain_thread, no_recording] = &paths;
         let read = |path: &Path| {
             read_bytes_bounded(path, DEFAULT_MAX_READ_BYTES).expect("read");
             record_lookup(dir.path(), &path.display().to_string(), None);
@@ -395,11 +401,13 @@ mod tests {
         let [pool_a, pool_b, pool_c] = [(); 3].map(|()| Some(PoolId::unique()));
         let run_a = on(pool_a, InstalledReadRecording::start);
         let run_b = on(pool_b, InstalledReadRecording::start);
+        let pool_in_a = on(pool_a, || Some(PoolId::for_new_pool()));
 
         on(pool_a, || read(a));
         on(pool_b, || read(b));
+        on(pool_in_a, || read(nested_a));
         on(None, || read(plain_thread));
-        on(pool_c, || read(other_pool));
+        on(pool_c, || read(no_recording));
 
         for (recording, own) in [(&run_a, a), (&run_b, b)] {
             let reads = recording.reads();
@@ -413,7 +421,7 @@ mod tests {
                 );
                 reads.files.contains_key(path)
             });
-            assert_eq!(seen, [own == a, own == b, true, true]);
+            assert_eq!(seen, [own == a, own == b, own == a, true, false]);
         }
         let (weak_a, weak_b) = (Arc::downgrade(&run_a.0), Arc::downgrade(&run_b.0));
         drop((run_a, run_b));

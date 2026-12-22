@@ -1,7 +1,6 @@
 //! Two `newly-reachable` gates that overlap in one process, as in the MCP
 //! server and the Node.js bindings.
 
-use std::process::Command;
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -68,28 +67,17 @@ fn write(root: &Path, path: &str, content: &str) {
     std::fs::write(path, content).expect("write");
 }
 
+fn git(root: &Path, args: &[&str]) {
+    let output = crate::git_fixture::fixture_git_command(root)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(output.status.success(), "{output:?}");
+}
+
 fn commit(root: &Path, message: &str) {
-    for args in [
-        &["add", "."][..],
-        &[
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-qm",
-            message,
-        ],
-    ] {
-        let output = Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .output()
-            .expect("run git");
-        assert!(output.status.success(), "{output:?}");
-    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", message]);
 }
 
 /// A repository whose head reaches an HTML sink. The base reaches it too when
@@ -97,12 +85,7 @@ fn commit(root: &Path, message: &str) {
 fn project(reachable_in_base: bool) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = dir.path();
-    let init = Command::new("git")
-        .current_dir(root)
-        .args(["init", "-q"])
-        .status()
-        .expect("run git");
-    assert!(init.success());
+    git(root, &["init", "-q"]);
     let reaches = "import { Markup } from './component';\nexport const render = Markup;\n";
     write(root, ".gitignore", "node_modules\n.fallow\n");
     write(
