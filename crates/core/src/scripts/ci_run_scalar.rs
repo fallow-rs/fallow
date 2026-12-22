@@ -1,7 +1,7 @@
 //! The `run:` value of a CI step: a plain scalar that can fold over
 //! lines, a block scalar (`run: |`), or a quoted scalar.
 
-use super::{CiCommand, CiFormat, strip_yaml_key};
+use super::{CiCommand, CiFormat, is_yaml_mapping, strip_yaml_key};
 
 /// Decode a YAML single-quoted or double-quoted scalar: `'a ''b'''` is
 /// `a 'b'`, and `"a \"b\""` is `a "b"`. Only a comment can follow the
@@ -91,6 +91,11 @@ impl ScalarStyle {
 #[derive(Default)]
 pub(super) struct MultilineRunState {
     open: Option<(usize, ScalarStyle)>,
+    /// The column of a command key whose value starts on a later line.
+    key_without_value: Option<usize>,
+    /// The indexes of the commands that start with a quote. A quoted scalar
+    /// can fold over lines, so it is decoded after its last line is read.
+    quoted_commands: Vec<usize>,
 }
 
 impl MultilineRunState {
@@ -98,6 +103,56 @@ impl MultilineRunState {
     /// sibling key (`env:`, `with:`) at that column ends the scalar.
     pub(super) fn start(&mut self, column: usize, style: ScalarStyle) {
         self.open = Some((column, style));
+    }
+
+    /// The value on this line when the previous command key had none, with the
+    /// column of that key. A list or a mapping below the key is not a value.
+    pub(super) fn take_value_below_key<'a>(
+        &mut self,
+        indent: usize,
+        trimmed: &'a str,
+    ) -> Option<(usize, &'a str)> {
+        let column = self.key_without_value.take()?;
+        (indent > column && !trimmed.starts_with("- ") && !is_yaml_mapping(trimmed))
+            .then_some((column, trimmed))
+    }
+
+    /// Read `value`, the first line of the value of the command key at
+    /// `column`. A flow sequence, a flow mapping and an alias give no command.
+    pub(super) fn start_value(
+        &mut self,
+        column: usize,
+        value: &str,
+        line_index: usize,
+        commands: &mut Vec<CiCommand>,
+        working_directory: Option<String>,
+    ) {
+        if is_multiline_run_marker(value) {
+            self.start(column, ScalarStyle::of_block(value));
+        } else if value.is_empty() {
+            self.key_without_value = Some(column);
+        } else if !value.starts_with(['[', '{', '*']) {
+            if value.starts_with(['\'', '"']) {
+                self.quoted_commands.push(commands.len());
+            }
+            commands.push(CiCommand {
+                text: value.to_string(),
+                working_directory,
+                line: line_index,
+            });
+            self.start(column, ScalarStyle::Flow);
+        }
+    }
+
+    /// Replace each quoted command with its decoded value.
+    pub(super) fn decode_quoted_commands(self, commands: &mut [CiCommand]) {
+        for index in self.quoted_commands {
+            if let Some(command) = commands.get_mut(index)
+                && let Some(value) = quoted_scalar_value(&command.text)
+            {
+                command.text = value;
+            }
+        }
     }
 
     /// A blank line ends the current command of a folded block.

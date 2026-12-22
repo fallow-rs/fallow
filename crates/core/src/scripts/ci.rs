@@ -644,11 +644,6 @@ pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand
     let mut multiline_run = MultilineRunState::default();
     let mut scope = WorkingDirectoryScope::default();
     let mut command_keys = CommandKeys::new(format);
-    // The column of a command key whose value starts on a later line.
-    let mut open_key: Option<usize> = None;
-    // A quoted `run:` value can fold over lines, so it is decoded after its
-    // last line is read.
-    let mut quoted_runs = Vec::new();
 
     for (line_index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
@@ -672,35 +667,16 @@ pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand
         }
 
         let indent = line.len() - line.trim_start().len();
-        let value = match open_key.take() {
-            Some(column)
-                if indent > column && !trimmed.starts_with("- ") && !is_yaml_mapping(trimmed) =>
-            {
-                Some((column, trimmed))
-            }
-            _ => {
+        let value = multiline_run
+            .take_value_below_key(indent, trimmed)
+            .or_else(|| {
                 scope.observe(line, line_index, trimmed, &mut commands);
                 command_keys.value(line, trimmed)
-            }
-        };
+            });
         let default_dir = scope.default_dir();
 
-        if let Some((column, rest)) = value {
-            if is_multiline_run_marker(rest) {
-                multiline_run.start(column, ScalarStyle::of_block(rest));
-            } else if rest.is_empty() {
-                open_key = Some(column);
-            } else if !rest.starts_with(['[', '{', '*']) {
-                if rest.starts_with(['\'', '"']) {
-                    quoted_runs.push(commands.len());
-                }
-                commands.push(CiCommand {
-                    text: rest.to_string(),
-                    working_directory: default_dir,
-                    line: line_index,
-                });
-                multiline_run.start(column, ScalarStyle::Flow);
-            }
+        if let Some((column, value)) = value {
+            multiline_run.start_value(column, value, line_index, &mut commands, default_dir);
             continue;
         }
 
@@ -717,13 +693,7 @@ pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand
     }
 
     scope.close_step(&mut commands);
-    for index in quoted_runs {
-        if let Some(command) = commands.get_mut(index)
-            && let Some(value) = quoted_scalar_value(&command.text)
-        {
-            command.text = value;
-        }
-    }
+    multiline_run.decode_quoted_commands(&mut commands);
     commands
 }
 
