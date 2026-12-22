@@ -2,10 +2,16 @@
 //!
 //! Detects `SvelteKit` projects and marks route files, hooks, and convention files
 //! as entry points. Parses svelte.config.js to extract adapter dependencies.
+//! Reads the `files` locations and the aliases from svelte.config.js and from
+//! the `sveltekit(...)` call in the Vite config.
 
 use std::path::Path;
 
+use oxc_ast::ast::{ObjectExpression, ObjectPropertyKind};
+
 use super::config_parser;
+use super::config_parser_option_paths::option_paths;
+use super::source_locations::SourceLocations;
 use super::{Plugin, PluginResult};
 
 pub struct SvelteKitPlugin;
@@ -36,16 +42,47 @@ const ENTRY_PATTERNS: &[&str] = &[
     "src/env.{ts,js}",
     "src/instrumentation.server.{ts,js}",
     "src/service-worker/index.{ts,js}",
+    "src/hooks.server/index.{ts,js}",
+    "src/hooks.client/index.{ts,js}",
+    "src/hooks/index.{ts,js}",
     // A remote module is any file with a `remote` segment in its name, so the
     // bare spelling counts alongside `data.remote.ts`.
     "src/**/remote.{ts,js}",
 ];
 
-const CONFIG_PATTERNS: &[&str] = &["svelte.config.{js,cjs,mjs,ts}"];
+const CONFIG_PATTERNS: &[&str] = &[
+    "svelte.config.{js,cjs,mjs,ts}",
+    "vite.config.{ts,js,mts,mjs,cts,cjs}",
+];
+
+/// The package subpath and the export of the SvelteKit Vite plugin.
+const VITE_PLUGIN_PACKAGE: &str = "@sveltejs/kit/vite";
+const VITE_PLUGIN_EXPORT: &str = "sveltekit";
+
+const SRC_DIR: &str = "src";
+const LIB_DIR: &str = "src/lib";
+const ASSETS_DIR: &str = "static";
+
+/// Each default location and the key path below `files` that moves it. `src`
+/// comes first, because it moves each default below it.
+const FILES_OPTIONS: &[(&str, &[&str])] = &[
+    (SRC_DIR, &["src"]),
+    (LIB_DIR, &["lib"]),
+    (ASSETS_DIR, &["assets"]),
+    ("src/routes", &["routes"]),
+    ("src/params", &["params"]),
+    ("src/hooks.server", &["hooks", "server"]),
+    ("src/hooks.client", &["hooks", "client"]),
+    ("src/hooks", &["hooks", "universal"]),
+    ("src/service-worker", &["serviceWorker"]),
+    ("src/app.html", &["appTemplate"]),
+    ("src/error.html", &["errorTemplate"]),
+];
 
 const ALWAYS_USED: &[&str] = &[
     "svelte.config.{js,cjs,mjs,ts}",
     "src/app.html",
+    "src/error.html",
     "src/app.d.ts",
     "src/app.{css,scss,less}",
 ];
@@ -195,8 +232,12 @@ impl Plugin for SvelteKitPlugin {
             ("src/hooks.server.{ts,js}", HOOKS_SERVER_EXPORTS),
             ("src/hooks.client.{ts,js}", HOOKS_CLIENT_EXPORTS),
             ("src/hooks.{ts,js}", HOOKS_SHARED_EXPORTS),
+            ("src/hooks.server/index.{ts,js}", HOOKS_SERVER_EXPORTS),
+            ("src/hooks.client/index.{ts,js}", HOOKS_CLIENT_EXPORTS),
+            ("src/hooks/index.{ts,js}", HOOKS_SHARED_EXPORTS),
             ("src/params/**/*.{ts,js}", PARAM_MATCHER_EXPORTS),
             ("src/params.{ts,js}", PARAM_FILE_EXPORTS),
+            ("src/params/index.{ts,js}", PARAM_FILE_EXPORTS),
             ("src/env.{ts,js}", ENV_EXPORTS),
             ("src/**/*.remote.{ts,js}", REMOTE_EXPORTS),
             ("src/**/remote.{ts,js}", REMOTE_EXPORTS),
@@ -217,6 +258,9 @@ impl Plugin for SvelteKitPlugin {
         root: &Path,
     ) -> PluginResult {
         let config_path = ast.path;
+        if is_vite_config(config_path) {
+            return self.resolve_vite_config(ast, root);
+        }
         ast.query(|ast| {
             let mut result = PluginResult::default();
 
@@ -226,17 +270,12 @@ impl Plugin for SvelteKitPlugin {
                 result.referenced_dependencies.push(dep);
             }
 
-            // `kit.files.lib` moves the directory that `$lib` names. An explicit
-            // `kit.alias` entry for `$lib` comes later and wins.
-            if let Some(lib) = ast.string(&["kit", "files", "lib"])
-                && let Some(normalized) =
-                    config_parser::normalize_config_path(&lib, config_path, root)
-            {
-                result
-                    .path_aliases
-                    .push(("$lib/".to_string(), normalized.clone()));
-                result.path_aliases.push(("$lib".to_string(), normalized));
-            }
+            // An explicit `kit.alias` entry for `$lib` comes later and wins.
+            let files: Vec<_> = FILES_OPTIONS
+                .iter()
+                .map(|(_, keys)| ast.option_paths(&[&["kit", "files"], *keys].concat()))
+                .collect();
+            self.apply_files(&files, config_path, root, &mut result);
 
             for (find, replacement) in ast.path_aliases(&["kit", "alias"]) {
                 if let Some(normalized) =
@@ -264,6 +303,99 @@ impl Plugin for SvelteKitPlugin {
         })
         .unwrap_or_default()
     }
+}
+
+impl SvelteKitPlugin {
+    /// Read the options of the `sveltekit({ ... })` call in a Vite config.
+    /// SvelteKit 3 has no other config form, and SvelteKit 2 accepts it too.
+    fn resolve_vite_config(
+        &self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) -> PluginResult {
+        let mut result = PluginResult::default();
+        let calls = ast.read_each_vite_plugin_call(
+            VITE_PLUGIN_PACKAGE,
+            VITE_PLUGIN_EXPORT,
+            |_, options| {
+                let options = options?;
+                let files: Vec<_> = FILES_OPTIONS
+                    .iter()
+                    .map(|(_, keys)| option_paths(options, &[&["files"], *keys].concat()))
+                    .collect();
+                Some((files, alias_entries(options)))
+            },
+        );
+        for (files, aliases) in calls.unwrap_or_default() {
+            self.apply_files(&files, ast.path, root, &mut result);
+            result
+                .path_aliases
+                .extend(aliases.into_iter().filter_map(|(find, target)| {
+                    Some((
+                        find,
+                        config_parser::normalize_config_path(target, ast.path, root)?,
+                    ))
+                }));
+        }
+        result
+    }
+
+    /// Move the static patterns, `$lib` and the static asset mount to the
+    /// locations that the `files` option sets. `files` has the possible values
+    /// for each entry of [`FILES_OPTIONS`].
+    fn apply_files(
+        &self,
+        files: &[Vec<Option<String>>],
+        config_path: &Path,
+        root: &Path,
+        result: &mut PluginResult,
+    ) {
+        let mut locations = SourceLocations::new(config_path, root);
+        for ((default, _), values) in FILES_OPTIONS.iter().zip(files) {
+            locations.add(default, values);
+        }
+        locations.apply(self, result);
+        if locations.is_moved(LIB_DIR)
+            && let Some(lib) = locations.paths(LIB_DIR).first()
+        {
+            result.path_aliases.push(("$lib/".to_string(), lib.clone()));
+            result.path_aliases.push(("$lib".to_string(), lib.clone()));
+        }
+        if locations.is_moved(ASSETS_DIR) {
+            result.framework_static_dir_mappings.extend(
+                locations
+                    .paths(ASSETS_DIR)
+                    .iter()
+                    .map(|assets| root.join(assets))
+                    .filter(|assets| assets.is_dir())
+                    .map(|assets| (assets, "/".to_string())),
+            );
+        }
+    }
+}
+
+fn is_vite_config(path: &Path) -> bool {
+    path.file_stem().is_some_and(|stem| stem == "vite.config")
+}
+
+/// The static `alias` entries of the `sveltekit(...)` options.
+fn alias_entries(options: &ObjectExpression<'_>) -> Vec<(String, String)> {
+    let Some(alias) = config_parser::property_object(options, "alias") else {
+        return Vec::new();
+    };
+    alias
+        .properties
+        .iter()
+        .filter_map(|property| {
+            let ObjectPropertyKind::ObjectProperty(property) = property else {
+                return None;
+            };
+            Some((
+                config_parser::property_key_to_string(&property.key)?,
+                config_parser::expression_to_path_string(&property.value)?,
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -662,5 +794,93 @@ mod tests {
                 "expected {path}#{name} to report as unused, got unused: {unused:?}"
             );
         }
+    }
+
+    fn resolve_root_config(file: &str, source: &str) -> PluginResult {
+        let root = std::path::Path::new("/project");
+        SvelteKitPlugin.resolve_fixture(&root.join(file), source, root)
+    }
+
+    fn has_entry(result: &PluginResult, pattern: &str) -> bool {
+        result
+            .entry_patterns
+            .iter()
+            .any(|rule| rule.pattern == pattern)
+    }
+
+    fn exports<'a>(result: &'a PluginResult, pattern: &str) -> &'a [String] {
+        result
+            .used_exports
+            .iter()
+            .find(|rule| rule.path.pattern == pattern)
+            .map_or(&[], |rule| rule.exports.as_slice())
+    }
+
+    #[test]
+    fn each_files_option_moves_its_location() {
+        let result = resolve_root_config(
+            "svelte.config.js",
+            "export default { kit: { files: {
+                src: 'app',
+                routes: 'app/pages',
+                params: 'matchers',
+                hooks: { server: 'app/server-hooks' },
+                serviceWorker: 'app/worker.ts',
+                appTemplate: 'app/shell.html',
+            } } };",
+        );
+        assert!(result.replace_entry_patterns && result.replace_used_export_rules);
+        assert!(
+            !result
+                .entry_patterns
+                .iter()
+                .any(|rule| rule.pattern.starts_with("src/"))
+        );
+        for pattern in [
+            "app/pages/**/+page.svelte",
+            "matchers/**/*.{ts,js}",
+            "app/server-hooks.{ts,js}",
+            "app/hooks.client.{ts,js}",
+            "app/worker.ts",
+        ] {
+            assert!(has_entry(&result, pattern), "{pattern}");
+        }
+        assert_eq!(exports(&result, "matchers/**/*.{ts,js}"), ["match"]);
+        for file in ["app/shell.html", "app/error.html"] {
+            assert!(result.always_used_files.iter().any(|used| used == file));
+        }
+        assert!(
+            result
+                .path_aliases
+                .contains(&("$lib".into(), "app/lib".into()))
+        );
+    }
+
+    #[test]
+    fn the_vite_plugin_call_sets_files_and_aliases() {
+        let result = resolve_root_config(
+            "vite.config.ts",
+            "import { sveltekit } from '@sveltejs/kit/vite';
+            const plugins = [sveltekit({
+                files: old ? undefined : { params: 'src/matchers.ts' },
+                alias: { $ui: 'src/ui' },
+            }) as PluginOption];
+            export default { plugins };",
+        );
+        assert_eq!(exports(&result, "src/matchers.ts"), ["params"]);
+        assert!(has_entry(&result, "src/params/**/*.{ts,js}"));
+        assert!(
+            result
+                .path_aliases
+                .contains(&("$ui".into(), "src/ui".into()))
+        );
+
+        let other_plugin = resolve_root_config(
+            "vite.config.ts",
+            "import { other as sveltekit } from 'other';
+            export default { plugins: [sveltekit({ files: { params: 'src/matchers.ts' } })] };",
+        );
+        assert!(other_plugin.entry_patterns.is_empty());
+        assert!(!other_plugin.replace_entry_patterns);
     }
 }

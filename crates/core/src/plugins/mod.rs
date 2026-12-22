@@ -1674,6 +1674,7 @@ macro_rules! define_plugin {
 mod config_dependencies;
 pub mod config_parser;
 mod config_parser_array_pushes;
+mod config_parser_option_paths;
 mod config_value_credits;
 mod federation_source;
 use config_value_credits::{
@@ -1856,6 +1857,7 @@ mod sentry;
 mod simple_git_hooks;
 mod size_limit;
 mod solid_start;
+mod source_locations;
 mod storybook;
 mod strapi;
 mod stryker;

@@ -3,7 +3,8 @@
 //! Detects Astro projects and marks pages, layouts, content, and middleware
 //! as entry points. Parses astro.config to extract referenced dependencies,
 //! the Vite aliases, and the Starlight `components` overrides and `customCss`
-//! entries. Reads the `layout` of Markdown pages.
+//! entries. Reads the `layout` of Markdown pages. `srcDir` moves each source
+//! location, and `fetchFile` names the request handler.
 
 use std::path::Path;
 
@@ -12,6 +13,7 @@ use oxc_ast::ast::{
     Statement,
 };
 
+use super::source_locations::SourceLocations;
 use super::{Plugin, PluginResult, config_parser};
 
 #[path = "astro_frontmatter_layout.rs"]
@@ -26,7 +28,12 @@ const ENTRY_PATTERNS: &[&str] = &[
     "src/middleware.{js,ts,mjs,mts,cjs,cts}",
     "src/middleware/index.{js,ts,mjs,mts,cjs,cts}",
     "src/actions/index.{js,ts,mjs,mts,cjs,cts}",
+    "src/fetch.{js,ts,mjs,mts}",
 ];
+
+const SRC_DIR: &str = "src";
+/// The request handler of Astro 7, which the build imports.
+const FETCH_FILE: &str = "src/fetch";
 
 const CONFIG_PATTERNS: &[&str] = &["astro.config.{ts,js,mjs}", "astro.config.{cjs,mts,cts}"];
 
@@ -70,6 +77,7 @@ const ENDPOINT_EXPORTS: &[&str] = &[
 const MIDDLEWARE_EXPORTS: &[&str] = &["onRequest"];
 const CONTENT_EXPORTS: &[&str] = &["collections"];
 const ACTION_EXPORTS: &[&str] = &["server"];
+const FETCH_EXPORTS: &[&str] = &["default"];
 /// Astro reads the exported `Props` type of a component to type
 /// `Astro.props`, so no other file needs to import it.
 const COMPONENT_EXPORTS: &[&str] = &["Props"];
@@ -125,6 +133,7 @@ impl Plugin for AstroPlugin {
             ),
             ("src/live.config.{js,ts,mjs,mts,cjs,cts}", CONTENT_EXPORTS),
             ("src/actions/index.{js,ts,mjs,mts,cjs,cts}", ACTION_EXPORTS),
+            ("src/fetch.{js,ts,mjs,mts}", FETCH_EXPORTS),
             ("**/*.astro", COMPONENT_EXPORTS),
         ]
     }
@@ -135,7 +144,7 @@ impl Plugin for AstroPlugin {
             pkg, root,
         ));
         // Astro needs no config file, so the config hook can not read the pages.
-        frontmatter_layout::credit_page_layouts(&mut result, root);
+        frontmatter_layout::credit_page_layouts(&mut result, SRC_DIR, root);
         result
     }
 
@@ -156,6 +165,7 @@ impl Plugin for AstroPlugin {
         for value in starlight_file_values(ast) {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
+        self.apply_source_locations(&mut result, ast, root);
         super::vite::add_resolve_aliases(&mut result, ast, &["vite", "resolve", "alias"], root);
         result.set_config_production_output_bundling(
             config_path,
@@ -163,6 +173,44 @@ impl Plugin for AstroPlugin {
             super::production_output::astro_config_bundling(ast),
         );
         result
+    }
+}
+
+impl AstroPlugin {
+    /// Move the static patterns to the directory that `srcDir` names, and the
+    /// request handler to the file that `fetchFile` names inside it.
+    fn apply_source_locations(
+        &self,
+        result: &mut PluginResult,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        root: &Path,
+    ) {
+        let mut locations = SourceLocations::new(ast.path, root);
+        locations.add(SRC_DIR, &ast.option_paths(&["srcDir"]));
+        let fetch_files: Vec<Option<String>> = ast
+            .option_paths(&["fetchFile"])
+            .into_iter()
+            .flat_map(|name| match name {
+                Some(name) => locations
+                    .paths(SRC_DIR)
+                    .iter()
+                    .map(|src| {
+                        Some(format!(
+                            "/{}",
+                            format!("{src}/{name}").trim_start_matches('/')
+                        ))
+                    })
+                    .collect(),
+                None => vec![None],
+            })
+            .collect();
+        locations.add(FETCH_FILE, &fetch_files);
+        locations.apply(self, result);
+        if locations.is_moved(SRC_DIR) {
+            for src in locations.paths(SRC_DIR) {
+                frontmatter_layout::credit_page_layouts(result, src, root);
+            }
+        }
     }
 }
 
@@ -412,5 +460,49 @@ mod tests {
                 .iter()
                 .any(|(pattern, names)| *pattern == "**/*.astro" && names.contains(&"Props"))
         );
+    }
+
+    fn entries(result: &PluginResult) -> Vec<&str> {
+        result
+            .entry_patterns
+            .iter()
+            .map(|rule| rule.pattern.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn src_dir_moves_each_source_location() {
+        let moved = resolve("export default { srcDir: './www', fetchFile: 'server/app' };");
+        assert!(moved.replace_entry_patterns && moved.replace_used_export_rules);
+        let patterns = entries(&moved);
+        assert!(patterns.contains(&"www/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}"));
+        assert!(patterns.contains(&"www/server/app.{js,ts,mjs,mts}"));
+        assert!(!patterns.iter().any(|pattern| pattern.starts_with("src/")));
+        assert!(moved.used_exports.iter().any(|rule| {
+            rule.path.pattern == "www/server/app.{js,ts,mjs,mts}" && rule.exports == ["default"]
+        }));
+
+        let project_root = resolve("export default { srcDir: '.' };");
+        assert!(entries(&project_root).contains(&"middleware/index.{js,ts,mjs,mts,cjs,cts}"));
+
+        let either = resolve("export default { srcDir: process.env.CI ? 'www' : './src' };");
+        let patterns = entries(&either);
+        assert!(patterns.contains(&"www/fetch.{js,ts,mjs,mts}"));
+        assert!(patterns.contains(&"src/fetch.{js,ts,mjs,mts}"));
+
+        let unchanged = resolve("export default { srcDir: './src' };");
+        assert!(!unchanged.replace_entry_patterns && unchanged.entry_patterns.is_empty());
+    }
+
+    #[test]
+    fn a_nested_config_keeps_the_root_defaults() {
+        let root = Path::new("/project");
+        let nested = AstroPlugin.resolve_fixture(
+            &root.join("docs/astro.config.mjs"),
+            "export default { srcDir: './www' };",
+            root,
+        );
+        assert!(!nested.replace_entry_patterns);
+        assert!(entries(&nested).contains(&"docs/www/fetch.{js,ts,mjs,mts}"));
     }
 }
