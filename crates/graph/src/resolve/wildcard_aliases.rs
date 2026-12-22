@@ -116,7 +116,7 @@ fn upgrade_target(ctx: &ResolveContext<'_>, target: &mut ResolveResult, file_id:
     }
 }
 
-fn is_declared_dependency(ctx: &ResolveContext<'_>, pkg: &str) -> bool {
+pub(super) fn is_declared_dependency(ctx: &ResolveContext<'_>, pkg: &str) -> bool {
     ctx.package_manifests.iter().any(|manifest| {
         manifest
             .package_json

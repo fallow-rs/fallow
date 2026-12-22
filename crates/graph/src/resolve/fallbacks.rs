@@ -174,8 +174,8 @@ fn try_resolve_scss(
 /// rewrites bare extensionless SCSS specifiers to relative ones. We strip that
 /// prefix here to re-enter the include-path search from the root of each
 /// directory. Relative specifiers that already escape the importing file
-/// (e.g. `../shared/variables`) are left untouched — include paths only
-/// disambiguate bare specifiers, not explicit relative paths.
+/// (e.g. `../shared/variables`) are left untouched. A webpack `~styles/a` import
+/// arrives as the bare path `styles/a`, which a plugin alias can match.
 pub(super) fn try_scss_include_path_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -197,7 +197,7 @@ pub(super) fn try_scss_include_path_fallback(
     if specifier.contains(':') {
         return None;
     }
-    let bare = specifier.strip_prefix("./")?;
+    let bare = specifier.strip_prefix("./").unwrap_or(specifier);
     if bare.starts_with("..") || bare.starts_with('/') {
         return None;
     }
@@ -291,9 +291,9 @@ fn find_scss_in_dir(include_dir: &Path, bare: &str, ctx: &ResolveContext<'_>) ->
 /// stay accurate.
 ///
 /// The specifier arrives with a `./` prefix because `normalize_css_import_path`
-/// rewrites bare extensionless SCSS specifiers to relative ones. Parent-relative
-/// specifiers are skipped — they explicitly escape the importing file and must
-/// not be silently redirected to `node_modules`. See issue #125.
+/// rewrites bare extensionless SCSS specifiers to relative ones. A `pkg:` or `~`
+/// import arrives as a bare package path. Parent-relative specifiers are
+/// skipped, because they explicitly escape the importing file (issue #125).
 pub(super) fn try_scss_node_modules_fallback(
     _ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -309,7 +309,7 @@ pub(super) fn try_scss_node_modules_fallback(
     if !is_scss_importer && !from_style {
         return None;
     }
-    let bare = specifier.strip_prefix("./")?;
+    let bare = specifier.strip_prefix("./").unwrap_or(specifier);
     if bare.starts_with("..") || bare.starts_with('/') {
         return None;
     }

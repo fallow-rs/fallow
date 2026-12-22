@@ -327,3 +327,77 @@ fn scss_bare_import_does_not_collide_with_sibling_tsx() {
         "Widget.scss must be reachable via Helper.scss `@use 'Widget'`: {unused_files:?}"
     );
 }
+
+/// Dart Sass loads `pkg:bootstrap/...`, and webpack loads `~bootstrap/...`,
+/// from the package `bootstrap`.
+#[test]
+fn sass_package_prefixes_credit_the_package() {
+    for prefix in ["pkg:", "~"] {
+        for installed in [false, true] {
+            for importer in ["src/a.scss", "src/A.vue"] {
+                let name = format!("{prefix} installed={installed} {importer}");
+                let project = tempfile::tempdir().expect("project");
+                let root = project.path();
+                let write = |path: &str, contents: &str| {
+                    let path = root.join(path);
+                    std::fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+                    std::fs::write(path, contents).expect("file");
+                };
+                write(
+                    "package.json",
+                    r#"{"name":"app","main":"src/index.ts","dependencies":{"bootstrap":"5","@scope/ui":"1","left":"1"}}"#,
+                );
+                let rules = format!(
+                    "@use '{prefix}bootstrap/scss/functions';\n@forward \"{prefix}@scope/ui/theme\";\n@import '{prefix}other/scss/mixins';\n"
+                );
+                if importer == "src/A.vue" {
+                    write(
+                        importer,
+                        &format!(
+                            "<template><p /></template>\n<style lang=\"scss\">\n{rules}</style>\n"
+                        ),
+                    );
+                } else {
+                    write(importer, &rules);
+                }
+                let file = importer.trim_start_matches("src/");
+                write("src/index.ts", &format!("import './{file}';\n"));
+                if installed {
+                    write("node_modules/bootstrap/scss/_functions.scss", "$a: 1;\n");
+                    write(
+                        "node_modules/bootstrap/package.json",
+                        r#"{"name":"bootstrap"}"#,
+                    );
+                    write("node_modules/@scope/ui/_theme.scss", "$a: 1;\n");
+                    write(
+                        "node_modules/@scope/ui/package.json",
+                        r#"{"name":"@scope/ui"}"#,
+                    );
+                    write("node_modules/other/scss/_mixins.scss", "$a: 1;\n");
+                    write("node_modules/other/package.json", r#"{"name":"other"}"#);
+                }
+
+                let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+
+                let unresolved: Vec<&str> = results
+                    .unresolved_imports
+                    .iter()
+                    .map(|issue| issue.import.specifier.as_str())
+                    .collect();
+                assert_eq!(unresolved, [""; 0], "{name}");
+                let unlisted: Vec<&str> = results
+                    .unlisted_dependencies
+                    .iter()
+                    .map(|issue| issue.dep.package_name.as_str())
+                    .collect();
+                assert_eq!(unlisted, ["other"], "{name}");
+                let unused: Vec<&str> = results
+                    .unused_dependencies
+                    .iter()
+                    .map(|issue| issue.dep.package_name.as_str())
+                    .collect();
+                assert_eq!(unused, ["left"], "{name}");
+            }
+        }
+    }
+}

@@ -38,7 +38,7 @@ fn additional_data_package_name(
 ) -> Option<String> {
     let normalized = source.normalized.trim_start_matches("./");
     is_additional_data_package_import(root, source, normalized)
-        .then(|| crate::resolve::extract_package_name(&source.raw))
+        .then(|| crate::resolve::extract_package_name(normalized))
 }
 
 fn is_additional_data_package_import(
@@ -46,7 +46,7 @@ fn is_additional_data_package_import(
     source: &fallow_extract::css::CssImportSource,
     normalized: &str,
 ) -> bool {
-    let raw = source.raw.as_str();
+    let raw = source.raw.strip_prefix("pkg:").unwrap_or(&source.raw);
     if raw.starts_with('.') || raw.starts_with('/') || raw.contains(':') {
         return false;
     }
@@ -753,7 +753,13 @@ mod tests {
             std::path::Path::new("/project"),
         );
         assert_eq!(result.referenced_dependencies, ["preact"]);
-        assert_eq!(result.path_aliases, [("@".to_string(), "src".to_string())]);
+        assert_eq!(
+            result.path_aliases,
+            [
+                ("react".to_string(), "npm:preact/compat".to_string()),
+                ("@".to_string(), "src".to_string()),
+            ]
+        );
         assert_eq!(result.provided_dependencies.len(), 1);
     }
 
@@ -894,7 +900,7 @@ mod tests {
         assert_eq!(
             result.path_aliases,
             vec![
-                ("node:module".to_string(), "src/shim.ts".to_string()),
+                ("node:module$".to_string(), "src/shim.ts".to_string()),
                 ("@".to_string(), "src".to_string()),
                 ("#/".to_string(), "src/lib".to_string()),
                 ("~lib".to_string(), "lib".to_string()),
@@ -927,7 +933,10 @@ mod tests {
         );
         assert_eq!(
             result.path_aliases,
-            [("virtual".to_string(), "src/virtual.ts".to_string())]
+            [
+                ("react$".to_string(), "npm:preact/compat".to_string()),
+                ("virtual$".to_string(), "src/virtual.ts".to_string()),
+            ]
         );
         assert_eq!(result.entry_patterns, vec!["src/ui/index.ts"]);
         assert_eq!(
@@ -969,7 +978,7 @@ mod tests {
             std::path::Path::new("/project"),
         );
 
-        for pair in [("virtual-a", "src/a.ts"), ("virtual-b", "mock/b.ts")] {
+        for pair in [("virtual-a$", "src/a.ts"), ("virtual-b$", "mock/b.ts")] {
             assert!(
                 result
                     .path_aliases
@@ -1111,6 +1120,29 @@ mod tests {
                 .any(|rule| rule.pattern == "bulma"),
             "bare package imports should not be seeded as project entry globs"
         );
+    }
+
+    #[test]
+    fn resolve_config_additional_data_reads_package_prefixes() {
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let result = VitePlugin.resolve_fixture(
+            &tmp.path().join("vite.config.ts"),
+            r#"export default { css: { preprocessorOptions: { scss: {
+                additionalData: `@use "pkg:bootstrap/scss/functions"; @import "~@scope/ui/theme";`,
+            } } } };"#,
+            tmp.path(),
+        );
+        for package in ["bootstrap", "@scope/ui"] {
+            assert!(
+                result
+                    .referenced_dependencies
+                    .iter()
+                    .any(|name| name == package),
+                "{package} missing: {:?}",
+                result.referenced_dependencies
+            );
+        }
+        assert!(result.entry_patterns.is_empty());
     }
 
     #[test]

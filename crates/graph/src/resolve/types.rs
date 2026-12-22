@@ -359,9 +359,11 @@ pub struct ScopedPathAlias {
     /// The workspace root, relative to the project root. A workspace outside
     /// the project tree keeps its absolute path.
     pub scope: String,
-    /// The import prefix, for example `$lib/`.
+    /// The import prefix, for example `$lib/`. A trailing `$`, as in `react$`,
+    /// marks an exact key.
     pub prefix: String,
-    /// The replacement directory, relative to the project root.
+    /// The replacement path, relative to the project root, or a package
+    /// specifier from [`super::package_alias_replacement`].
     pub replacement: String,
 }
 
@@ -479,7 +481,10 @@ pub(super) struct ResolveContext<'a> {
     pub has_deno_import_maps: bool,
     /// Ordered package condition names matching the resolver configuration.
     pub condition_names: &'a [String],
-    /// Plugin-provided path aliases (prefix, replacement).
+    /// Plugin-provided path aliases (prefix, replacement). A prefix that ends in
+    /// `$`, such as `react$`, matches only the exact specifier. A replacement
+    /// is a path, or a package specifier from
+    /// [`super::package_alias_replacement`].
     pub path_aliases: &'a [(String, String)],
     /// Plugin-provided path aliases that apply only inside one workspace.
     pub scoped_path_aliases: &'a [ScopedPathAlias],

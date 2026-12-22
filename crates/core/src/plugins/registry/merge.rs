@@ -248,7 +248,9 @@ impl AggregatedPluginResult {
 }
 
 fn prefix_alias_replacement(replacement: &str, ws_prefix: &str) -> Option<String> {
-    if replacement.starts_with("../") {
+    if fallow_graph::resolve::is_package_alias_replacement(replacement) {
+        Some(replacement.to_owned())
+    } else if replacement.starts_with("../") {
         let resolved = super::super::resolve_parent_relative_pattern(replacement, ws_prefix);
         (!resolved.starts_with("../")).then_some(resolved)
     } else if replacement.is_empty() {
