@@ -189,6 +189,19 @@ impl Project {
         (observation, session.parse_counts())
     }
 
+    /// The count of resolved specifiers in one warm run. The graph cache is in
+    /// use when it is zero.
+    pub fn resolved_specifiers(&self) -> u64 {
+        AnalysisSession::from_resolved_config(self.config(false))
+            .expect("session")
+            .analyze_dead_code_with_artifacts(false, true)
+            .expect("analysis")
+            .timings
+            .expect("timings")
+            .counters
+            .resolve_specifier_calls
+    }
+
     /// The bytes of the persisted graph cache, if a run wrote one.
     pub fn graph_cache_bytes(&self) -> Option<Vec<u8>> {
         std::fs::read(self.cache_dir.join("graph-cache.bin")).ok()

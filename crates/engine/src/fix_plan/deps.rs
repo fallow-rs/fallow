@@ -6,6 +6,7 @@ use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::UnusedDependency;
 
 use super::plan::{CapturedHashes, FixPlan, SkipReason};
+use super::script_binaries::{NamedBinary, PackageScripts};
 
 /// The byte order mark that some Windows editors put at the start of a file.
 const BYTE_ORDER_MARK: &str = "\u{feff}";
@@ -106,9 +107,11 @@ fn process_package_dependency_removals(
     let (bom, manifest) = content
         .strip_prefix(BYTE_ORDER_MARK)
         .map_or(("", content.as_str()), |rest| (BYTE_ORDER_MARK, rest));
-    if serde_json::from_str::<serde_json::Value>(manifest).is_err() {
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(manifest) else {
         return;
-    }
+    };
+    let package_dir = pkg_path.parent().unwrap_or(input.root);
+    let scripts = PackageScripts::read(input.root, package_dir, &parsed);
     let mut document = manifest.to_owned();
     let mut changed = false;
     for removal in removals {
@@ -124,6 +127,12 @@ fn process_package_dependency_removals(
         }
         let package_name = removal.package_name;
         let location = removal.location;
+        if !properties.is_empty()
+            && let Some(named) = scripts.naming_binary_of(package_name)
+        {
+            push_script_binary_entry(input, pkg_path, removal, &named);
+            continue;
+        }
         if !properties.is_empty() {
             for range in properties.into_iter().rev() {
                 document.replace_range(range, "");
@@ -333,6 +342,41 @@ fn push_withheld_dependency_entry(
         "skip_reason": SkipReason::LowConfidenceIncompleteAnalysis.as_wire_str(),
         "help": help,
         "reachability_caveats": tokens,
+    }));
+}
+
+/// Emit the skip entry for a dependency whose binary a package script names.
+fn push_script_binary_entry(
+    input: &mut DependencyFixInput<'_, '_>,
+    pkg_path: &Path,
+    removal: &QueuedRemoval<'_>,
+    named: &NamedBinary,
+) {
+    let package_name = removal.package_name;
+    let location = removal.location;
+    let relative = relative_package_path(input.root, pkg_path);
+    let NamedBinary {
+        manifest,
+        script,
+        binary,
+    } = named;
+    let script_file = relative_package_path(input.root, manifest);
+    if !matches!(input.output, OutputFormat::Json) {
+        input.plan.messages.push(format!(
+            "Kept `{package_name}` in {location} in {relative}: the `{script}` script in {script_file} names its binary `{binary}`, so the script may still run it."
+        ));
+    }
+    input.fixes.push(serde_json::json!({
+        "type": "remove_dependency",
+        "package": package_name,
+        "location": location,
+        "file": relative,
+        "applied": false,
+        "skipped": true,
+        "skip_reason": SkipReason::LowConfidenceOffGraph.as_wire_str(),
+        "help": format!(
+            "Preserved because the `{script}` script in {script_file} names `{binary}`, a binary of this package, and fallow does not know if the script runs it. If the script does not need the package, remove the package by hand. If it does, add the package to `ignoreDependencies` in the fallow config."
+        ),
     }));
 }
 
@@ -689,6 +733,136 @@ mod tests {
             !written.contains("left-pad"),
             "the clean package is still removed: {written}"
         );
+    }
+
+    /// Run the fixer for `package` in the root manifest. `installed` is the
+    /// manifest of the installed package.
+    fn fix_one_dependency(
+        package: &str,
+        manifest: &str,
+        installed: Option<&str>,
+        output: OutputFormat,
+    ) -> (serde_json::Value, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pkg_path = root.join("package.json");
+        std::fs::write(&pkg_path, manifest).unwrap();
+        if let Some(installed) = installed {
+            let package_dir = root.join("node_modules").join(package);
+            std::fs::create_dir_all(&package_dir).unwrap();
+            std::fs::write(package_dir.join("package.json"), installed).unwrap();
+        }
+        let mut results = fallow_types::results::AnalysisResults::default();
+        results.unused_dependencies.push(
+            fallow_types::output_dead_code::UnusedDependencyFinding::with_actions(unused_dep(
+                &pkg_path, package,
+            )),
+        );
+        let mut fixes = Vec::new();
+        run_fix_deps(root, &results, output, false, &mut fixes);
+        assert_eq!(fixes.len(), 1, "{fixes:?}");
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&pkg_path).unwrap()).unwrap();
+        let removed = written["dependencies"].get(package).is_none();
+        (fixes.remove(0), removed)
+    }
+
+    #[test]
+    fn a_dependency_whose_binary_a_script_names_is_withheld() {
+        for (package, script, installed) in [
+            (
+                "@acme/cli",
+                "custom-runner acme-build --watch",
+                Some(r#"{"name":"@acme/cli","bin":{"acme-build":"./b.js"}}"#),
+            ),
+            (
+                "@acme/tool",
+                "custom-runner -- tool",
+                Some(r#"{"name":"@acme/tool","bin":"./b.js"}"#),
+            ),
+            (
+                "runner",
+                "custom-runner build",
+                Some(r#"{"name":"@acme/build","bin":"./b.js"}"#),
+            ),
+            (
+                "@acme/unnamed",
+                "custom-runner unnamed",
+                Some(r#"{"name":"","bin":"./b.js"}"#),
+            ),
+            ("wait-on", "with-server 'wait-on http://localhost'", None),
+            ("@acme/tool", "a&&RUN=tool custom-runner", None),
+            ("tool", "node ./node_modules/.bin/tool", None),
+        ] {
+            let manifest = serde_json::json!({
+                "scripts": { "build": script },
+                "dependencies": { package: "1.0.0", "react": "1.0.0" },
+            })
+            .to_string();
+            let (fix, removed) =
+                fix_one_dependency(package, &manifest, installed, OutputFormat::Json);
+            assert!(!removed, "{script}: {fix}");
+            assert_eq!(fix["applied"], false, "{script}: {fix}");
+            assert_eq!(fix["skipped"], true, "{script}: {fix}");
+            assert_eq!(fix["skip_reason"], "low_confidence_off_graph", "{script}");
+            let help = fix["help"].as_str().unwrap();
+            assert!(help.contains("`build`"), "{help}");
+        }
+    }
+
+    #[test]
+    fn a_root_dependency_whose_binary_a_workspace_script_names_is_withheld() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pkg_path = root.join("package.json");
+        let original = r#"{"workspaces":["packages/*"],"dependencies":{"tool":"1.0.0"}}"#;
+        std::fs::write(&pkg_path, original).unwrap();
+        std::fs::create_dir_all(root.join("packages/app")).unwrap();
+        std::fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"name":"app","scripts":{"build":"custom-runner tool"}}"#,
+        )
+        .unwrap();
+        let mut results = fallow_types::results::AnalysisResults::default();
+        results.unused_dependencies.push(
+            fallow_types::output_dead_code::UnusedDependencyFinding::with_actions(unused_dep(
+                &pkg_path, "tool",
+            )),
+        );
+
+        let mut fixes = Vec::new();
+        run_fix_deps(root, &results, OutputFormat::Json, false, &mut fixes);
+
+        assert_eq!(std::fs::read_to_string(&pkg_path).unwrap(), original);
+        let help = fixes[0]["help"].as_str().unwrap();
+        assert!(help.contains("packages/app/package.json"), "{help}");
+    }
+
+    #[test]
+    fn a_dependency_whose_binary_no_script_names_is_removed() {
+        for (package, script, installed) in [
+            ("tool", "toolbox run ./src/tool.ts tool-extra", None),
+            (
+                "tool",
+                "custom-runner tool",
+                Some(r#"{"name":"tool","version":"1.0.0"}"#),
+            ),
+            (
+                "tool",
+                "custom-runner tool",
+                Some(r#"{"name":"tool","bin":{"other":"./b.js"}}"#),
+            ),
+        ] {
+            let manifest = serde_json::json!({
+                "scripts": { "build": script },
+                "dependencies": { package: "1.0.0", "react": "1.0.0" },
+            })
+            .to_string();
+            let (fix, removed) =
+                fix_one_dependency(package, &manifest, installed, OutputFormat::Json);
+            assert!(removed, "{script}: {fix}");
+            assert_eq!(fix["applied"], true, "{script}: {fix}");
+        }
     }
 
     #[test]

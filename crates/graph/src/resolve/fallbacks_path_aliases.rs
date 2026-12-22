@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::package_aliases::is_package_alias_replacement;
 use super::super::types::{ResolveContext, ResolveResult};
 use super::{
     extract_package_name_from_node_modules_path, try_pnpm_workspace_fallback, try_source_fallback,
@@ -16,10 +17,18 @@ use super::{
 /// never captures a longer package that merely shares the prefix
 /// (`@scope/sdk-extra`). Prefixes that already end in `/` (`~/`, `@/`, `$lib/`)
 /// match any continuation by construction, preserving their existing behavior.
+///
+/// A trailing `$` is the exact marker of webpack: `react$` matches `react` and
+/// not `react/jsx-runtime`.
 pub(in crate::resolve) fn alias_match_remainder<'a>(
     specifier: &'a str,
     prefix: &str,
 ) -> Option<&'a str> {
+    if let Some(key) = prefix.strip_suffix('$').filter(|key| !key.is_empty()) {
+        return specifier
+            .strip_prefix(key)
+            .filter(|remainder| remainder.is_empty());
+    }
     let remainder = specifier.strip_prefix(prefix)?;
     (remainder.is_empty() || prefix.ends_with('/') || remainder.starts_with('/'))
         .then_some(remainder)
@@ -37,6 +46,8 @@ pub(in crate::resolve) fn alias_match_remainder<'a>(
 /// unresolved, and the specifier does not resolve into another workspace that
 /// declares the same prefix. When no workspace owns the specifier, the
 /// project-level aliases apply.
+///
+/// An alias to another package gives no path, so it is not in the list.
 pub(in crate::resolve) fn applicable_path_aliases<'c>(
     ctx: &'c ResolveContext<'_>,
     from_file: &Path,
@@ -46,7 +57,8 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
         .scoped_path_aliases
         .iter()
         .filter(|alias| {
-            alias_match_remainder(specifier, &alias.prefix).is_some()
+            !is_package_alias_replacement(&alias.replacement)
+                && alias_match_remainder(specifier, &alias.prefix).is_some()
                 && from_file.starts_with(ctx.root.join(&alias.scope))
         })
         .map(|alias| alias.scope.as_str())
@@ -55,13 +67,17 @@ pub(in crate::resolve) fn applicable_path_aliases<'c>(
         Some(owner) => ctx
             .scoped_path_aliases
             .iter()
-            .filter(|alias| alias.scope == owner)
+            .filter(|alias| {
+                alias.scope == owner && !is_package_alias_replacement(&alias.replacement)
+            })
             .map(|alias| (alias.prefix.as_str(), alias.replacement.as_str()))
             .collect(),
         None => ctx
             .path_aliases
             .iter()
-            .filter(|(_, replacement)| !replacement.starts_with("../"))
+            .filter(|(_, replacement)| {
+                !replacement.starts_with("../") && !is_package_alias_replacement(replacement)
+            })
             .map(|(prefix, replacement)| (prefix.as_str(), replacement.as_str()))
             .collect(),
     };
@@ -78,10 +94,13 @@ pub(in crate::resolve) fn matches_plugin_path_alias(
     // A workspace that owns the specifier has a matching alias by definition,
     // so this check needs no list of the applicable aliases.
     ctx.scoped_path_aliases.iter().any(|alias| {
-        alias_match_remainder(specifier, &alias.prefix).is_some()
+        !is_package_alias_replacement(&alias.replacement)
+            && alias_match_remainder(specifier, &alias.prefix).is_some()
             && from_file.starts_with(ctx.root.join(&alias.scope))
     }) || ctx.path_aliases.iter().any(|(prefix, replacement)| {
-        !replacement.starts_with("../") && alias_match_remainder(specifier, prefix).is_some()
+        !replacement.starts_with("../")
+            && !is_package_alias_replacement(replacement)
+            && alias_match_remainder(specifier, prefix).is_some()
     })
 }
 

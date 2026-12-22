@@ -28,6 +28,7 @@ mod jsx_runtime;
 mod literal_question_mark;
 mod memo;
 mod output_entry;
+mod package_aliases;
 mod package_credit;
 mod package_import_conditions;
 mod package_manifests;
@@ -58,6 +59,7 @@ pub use inline_loaders::InlineLoaderRequest;
 pub use output_entry::{
     directory_index_entry, output_entry_to_source_path, output_entry_to_source_path_where,
 };
+pub use package_aliases::{is_package_alias_replacement, package_alias_replacement};
 pub use path_info::{
     extract_package_name, is_bare_specifier, is_path_alias, is_valid_package_name,
     normalize_npm_specifier,
@@ -87,10 +89,12 @@ use auto_imports::synthesize_auto_import_edges;
 use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns};
 use jsx_runtime::resolve_config_jsx_runtime_imports;
 pub use jsx_runtime::{CompiledJsxRule, compile_jsx_rules};
+use package_aliases::apply_package_aliases;
 use package_import_conditions::synthesize_package_import_condition_edges;
 use package_manifests::PackageManifests;
 use re_exports::resolve_re_exports;
-use react_native::{build_condition_names, build_extensions, synthesize_platform_family_edges};
+pub(crate) use react_native::build_extensions;
+use react_native::{build_condition_names, synthesize_platform_family_edges};
 use require_imports::resolve_require_imports;
 use specifier::{build_resolve_options, create_resolver};
 use static_imports::{drop_runtime_stylesheet_urls, resolve_static_imports};
@@ -109,7 +113,7 @@ pub struct ResolveAllImportsInput<'a> {
     pub workspaces: &'a [fallow_config::WorkspaceInfo],
     /// Active plugin names that affect extensions and resolver conditions.
     pub active_plugins: &'a [String],
-    /// Configured TypeScript path alias pairs.
+    /// Path alias pairs from `tsconfig` and plugins. See `ResolveContext`.
     pub path_aliases: &'a [(String, String)],
     /// Plugin path aliases that apply only to the files of one workspace.
     pub scoped_path_aliases: &'a [ScopedPathAlias],
@@ -372,6 +376,7 @@ fn resolve_all_imports_inner(
         pattern_root: &pattern_root,
         jsx_rules: &jsx_rules,
     };
+    missed_probes.in_scope(|| session.package_manifests.note_import_map_requests());
     let (resolved_outputs, captured) = resolve_module_outputs(
         input,
         &ctx,
@@ -415,6 +420,7 @@ fn synthesize_project_edges(
 ) {
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
+    apply_package_aliases(resolved, input.modules, ctx);
     synthesize_wildcard_alias_edges(resolved, input.wildcard_aliases, ctx);
     synthesize_worker_script_url_edges(resolved, ctx);
     synthesize_auto_import_edges(

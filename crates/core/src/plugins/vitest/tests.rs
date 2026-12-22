@@ -1545,7 +1545,7 @@ fn test_alias_directory_target_not_seeded_as_entry_point() {
 }
 
 #[test]
-fn test_alias_package_to_package_credits_both_no_path_alias() {
+fn test_alias_package_to_package_credits_both_and_maps_the_import() {
     let source = r#"
         export default {
             test: {
@@ -1554,10 +1554,9 @@ fn test_alias_package_to_package_credits_both_no_path_alias() {
         };
     "#;
     let result = resolve_abs(source);
-    assert!(
-        result.path_aliases.is_empty(),
-        "package-to-package alias should emit no path alias: {:?}",
-        result.path_aliases
+    assert_eq!(
+        result.path_aliases,
+        [("lodash-es".to_string(), "npm:lodash".to_string())]
     );
     assert!(
         result

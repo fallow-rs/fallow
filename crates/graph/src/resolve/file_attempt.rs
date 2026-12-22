@@ -105,7 +105,7 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
     from_file: &Path,
     specifier: &str,
 ) -> ResolveFileAttempt {
-    super::work::note_oxc_resolve();
+    super::work::note_oxc_resolve(specifier);
     match resolve_file_in_root(ctx, resolver, from_file, specifier) {
         Ok(resolution) => ResolveFileAttempt::Resolved {
             resolution,
@@ -114,7 +114,7 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
         Err(err) if is_tsconfig_error(&err) => {
             warn_once_tsconfig(ctx, &err);
             let dir = from_file.parent().unwrap_or(from_file);
-            super::work::note_oxc_resolve();
+            super::work::note_oxc_resolve(specifier);
             match resolver.resolve(dir, specifier) {
                 Ok(resolution) => ResolveFileAttempt::Resolved {
                     resolution,
@@ -211,7 +211,7 @@ pub(super) fn skip_platform_self_resolution(
         .clone_with_options(without_platform_extensions(
             ctx.script_resolver.options().clone(),
         ));
-    super::work::note_oxc_resolve();
+    super::work::note_oxc_resolve(specifier);
     let retry = if used_tsconfig_fallback {
         resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
     } else {

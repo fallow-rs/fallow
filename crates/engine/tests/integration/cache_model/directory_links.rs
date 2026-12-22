@@ -7,8 +7,6 @@
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use fallow_engine::session::AnalysisSession;
-
 use super::project::Project;
 
 /// What replaces the link at [`Case::path`].
@@ -280,19 +278,6 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// The count of resolved specifiers in one warm run. The graph cache is in
-/// use when it is zero.
-fn resolved_specifiers(project: &Project) -> u64 {
-    AnalysisSession::from_resolved_config(project.config(false))
-        .expect("session")
-        .analyze_dead_code_with_artifacts(false, true)
-        .expect("analysis")
-        .timings
-        .expect("timings")
-        .counters
-        .resolve_specifier_calls
-}
-
 fn remove(path: &Path) {
     if path.is_symlink() || path.is_file() {
         std::fs::remove_file(path).expect("remove link or file");
@@ -329,13 +314,15 @@ fn is_stale(
     let before = project.observe_warm();
     assert_eq!(before, project.observe_cold(), "{name}");
     assert_eq!(
-        resolved_specifiers(&project),
+        project.resolved_specifiers(),
         0,
         "{name}: an unchanged project keeps the graph cache"
     );
 
     let path = project.path(changed);
-    remove(&path);
+    if path.symlink_metadata().is_ok() {
+        remove(&path);
+    }
     if let Change::Link(target) = change {
         symlink(target, &path).expect("link");
     }
@@ -413,6 +400,129 @@ fn a_repaired_path_in_an_install_gives_the_cache_free_result() {
                     stale.push(name);
                 }
             }
+        }
+    }
+    assert!(stale.is_empty(), "stale warm results: {stale:#?}");
+}
+
+/// `npm link`, `yarn link` and a manual `ln -s` change no lockfile and no
+/// install marker.
+#[test]
+fn a_new_package_link_in_node_modules_gives_the_cache_free_result() {
+    const TARGET: (&str, &str) = ("packages/six/src/sub.ts", SOURCE);
+    let manifest = (
+        "package.json",
+        r#"{"name":"root","private":true,"main":"src/index.ts","workspaces":["packages/*"]}"#,
+    );
+    let six = (
+        "packages/six/package.json",
+        r#"{"name":"@w/six","private":true}"#,
+    );
+    let app = (
+        "packages/app/package.json",
+        r#"{"name":"app","main":"index.ts"}"#,
+    );
+    let mut stale = Vec::new();
+    for (name, importer, specifier, keep, link, target) in [
+        (
+            "package",
+            "src/index.ts",
+            "aliased",
+            "node_modules/keep/package.json",
+            "node_modules/aliased",
+            "../packages/six",
+        ),
+        (
+            "scoped package",
+            "src/index.ts",
+            "@demo/aliased",
+            "node_modules/@demo/keep/package.json",
+            "node_modules/@demo/aliased",
+            "../../packages/six",
+        ),
+        (
+            "new scope",
+            "src/index.ts",
+            "@demo/aliased",
+            "node_modules/keep/package.json",
+            "node_modules/@demo",
+            "../scope",
+        ),
+        (
+            "package of a workspace",
+            "packages/app/index.ts",
+            "aliased",
+            "packages/app/node_modules/keep/package.json",
+            "packages/app/node_modules/aliased",
+            "../../six",
+        ),
+    ] {
+        let import =
+            format!("import {{ value }} from '{specifier}/src/sub';\nconsole.log(value);\n");
+        let files = [
+            manifest,
+            six,
+            app,
+            TARGET,
+            ("src/index.ts", "console.log(1);\n"),
+            ("packages/app/index.ts", "console.log(1);\n"),
+            ("scope/keep.txt", ""),
+            (keep, r#"{"name":"keep"}"#),
+        ];
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|(path, content)| {
+                if path == importer {
+                    (path, import.as_str())
+                } else {
+                    (path, content)
+                }
+            })
+            .collect();
+        let links = [("scope/aliased", "../packages/six")];
+        if is_stale(name, &files, &links, link, &Change::Link(target)) {
+            stale.push(name);
+        }
+    }
+    assert!(stale.is_empty(), "stale warm results: {stale:#?}");
+}
+
+/// The resolver checks `foo.css` as a file for an import of `foo`, and as a
+/// package directory for an import of `foo.css/theme`.
+#[test]
+fn a_new_link_of_a_package_named_like_an_extension_probe_gives_the_cache_free_result() {
+    const IMPORTS: &str = r##"{"name":"root","private":true,"main":"src/index.ts","workspaces":["packages/*"],"imports":{"#theme":"foo.css/src/sub"}}"##;
+    let mut stale = Vec::new();
+    for (specifier, neighbor, link, target) in [
+        (
+            "foo.css/src/sub",
+            "foo",
+            "node_modules/foo.css",
+            "../packages/six",
+        ),
+        (
+            "@demo/foo.css/src/sub",
+            "@demo/foo",
+            "node_modules/@demo/foo.css",
+            "../../packages/six",
+        ),
+        ("#theme", "foo", "node_modules/foo.css", "../packages/six"),
+    ] {
+        let importer = format!(
+            "import '{neighbor}';\nimport {{ value }} from '{specifier}';\nconsole.log(value);\n"
+        );
+        let files = [
+            ("package.json", IMPORTS),
+            (
+                "packages/six/package.json",
+                r#"{"name":"@w/six","private":true}"#,
+            ),
+            ("packages/six/src/sub.ts", SOURCE),
+            ("src/index.ts", importer.as_str()),
+            ("node_modules/@demo/keep/package.json", r#"{"name":"keep"}"#),
+        ];
+        if is_stale(specifier, &files, &[], link, &Change::Link(target)) {
+            stale.push(specifier);
         }
     }
     assert!(stale.is_empty(), "stale warm results: {stale:#?}");

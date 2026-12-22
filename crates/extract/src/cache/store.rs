@@ -11,6 +11,7 @@ use fallow_io::path_guard::CacheTarget;
 use fallow_io::read_guard::ReadRefusal;
 use fallow_types::cache_rejection::CacheRejection;
 use rustc_hash::FxHashMap;
+use xxhash_rust::xxh3::xxh3_64;
 
 use bitcode::{Decode, Encode};
 
@@ -706,9 +707,9 @@ struct EvictionCursor {
 /// caches still report an ambiguous decode failure.
 const CACHE_MAGIC: [u8; 4] = *b"FLWX";
 
-/// Bytes the framing adds ahead of the payload: the magic plus a little-endian
-/// `u32` format version.
-pub(super) const CACHE_HEADER_LEN: usize = CACHE_MAGIC.len() + 4;
+/// Bytes the framing adds ahead of the payload: the magic, a little-endian
+/// `u32` format version and a little-endian `u64` checksum of the payload.
+pub(super) const CACHE_HEADER_LEN: usize = CACHE_MAGIC.len() + size_of::<u32>() + size_of::<u64>();
 
 /// Prepend the format header to an encoded payload.
 ///
@@ -718,6 +719,7 @@ pub(super) fn framed(version: u32, payload: &[u8]) -> Vec<u8> {
     let mut framed = Vec::with_capacity(CACHE_HEADER_LEN + payload.len());
     framed.extend_from_slice(&CACHE_MAGIC);
     framed.extend_from_slice(&version.to_le_bytes());
+    framed.extend_from_slice(&xxh3_64(payload).to_le_bytes());
     framed.extend_from_slice(payload);
     framed
 }
@@ -734,20 +736,25 @@ pub(super) fn framed(version: u32, payload: &[u8]) -> Vec<u8> {
 /// before framing wrote raw payloads, so a missing header cannot distinguish
 /// an older cache from foreign or damaged data. `Undecodable` keeps that
 /// uncertainty explicit and the next successful run replaces the blob.
+///
+/// A payload with one changed bit can still decode, into another export name
+/// or another flag. The checksum refuses such a payload.
 fn read_header(data: &[u8]) -> Result<&[u8], CacheRejection> {
-    let Some((header, payload)) = data.split_at_checked(CACHE_HEADER_LEN) else {
+    let too_short = || {
         tracing::warn!("Cache file is too short to carry a format header, rebuilding");
-        return Err(CacheRejection::Undecodable);
+        CacheRejection::Undecodable
     };
-    let (declared_magic, declared_version) = header.split_at(CACHE_MAGIC.len());
-    if declared_magic != CACHE_MAGIC {
+    let (declared_magic, rest) = data
+        .split_first_chunk::<{ CACHE_MAGIC.len() }>()
+        .ok_or_else(too_short)?;
+    let (declared_version, rest) = rest
+        .split_first_chunk::<{ size_of::<u32>() }>()
+        .ok_or_else(too_short)?;
+    if *declared_magic != CACHE_MAGIC {
         tracing::warn!("Cache file does not carry fallow's cache framing, rebuilding");
         return Err(CacheRejection::Undecodable);
     }
-    // The slice is exactly four bytes; the fallback only has to be a version
-    // this binary never writes, so an impossible header is refused rather than
-    // trusted.
-    let declared = declared_version.try_into().map_or(0, u32::from_le_bytes);
+    let declared = u32::from_le_bytes(*declared_version);
     if declared != CACHE_VERSION {
         tracing::warn!(
             cached_version = declared,
@@ -755,6 +762,14 @@ fn read_header(data: &[u8]) -> Result<&[u8], CacheRejection> {
             "Cache format upgraded, rebuilding (one-time cost after version bump)"
         );
         return Err(CacheRejection::VersionMismatch);
+    }
+    // Another version can have another header, so the checksum comes last.
+    let (declared_checksum, payload) = rest
+        .split_first_chunk::<{ size_of::<u64>() }>()
+        .ok_or_else(too_short)?;
+    if u64::from_le_bytes(*declared_checksum) != xxh3_64(payload) {
+        tracing::warn!("Cache file is damaged: its checksum does not match, rebuilding");
+        return Err(CacheRejection::Undecodable);
     }
     Ok(payload)
 }

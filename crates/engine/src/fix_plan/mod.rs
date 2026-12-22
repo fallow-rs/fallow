@@ -16,6 +16,7 @@ mod document;
 mod enum_members;
 mod export_list;
 mod plan;
+mod script_binaries;
 mod snapshot_input;
 mod suggestion;
 mod unplanned;

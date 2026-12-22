@@ -131,7 +131,14 @@ pub(crate) fn is_css_url_import(source: &str) -> bool {
 /// Scoped npm packages (`@scope/pkg`) are always kept bare, even when they have
 /// CSS extensions (e.g., `@fontsource/monaspace-neon/400.css`). Bundlers like
 /// Vite resolve these from node_modules, not as relative paths.
+///
+/// In Sass, a `pkg:` URL and a webpack `~` prefix name a package, so the result
+/// is the bare package path without the prefix. In plain CSS, the same text can
+/// be the start of a file name.
 pub(crate) fn normalize_css_import_path(path: String, is_scss: bool) -> String {
+    if is_scss && let Some(package_path) = strip_package_prefix(&path) {
+        return package_path.to_owned();
+    }
     if path.starts_with('.') || path.starts_with('/') || path.contains("://") {
         return path;
     }
@@ -161,6 +168,18 @@ pub(crate) fn normalize_css_import_path(path: String, is_scss: bool) -> String {
             }
         }
     }
+}
+
+/// The package path of `pkg:<package>/<path>` or `~<package>/<path>`.
+///
+/// Webpack also applies its aliases to the text after `~`, so `~@/styles` gives
+/// `@/styles`. `~/` and `~~/` are path aliases themselves and stay as they are.
+fn strip_package_prefix(source: &str) -> Option<&str> {
+    source.strip_prefix("pkg:").or_else(|| {
+        source
+            .strip_prefix('~')
+            .filter(|path| !path.is_empty() && !path.starts_with(['/', '~']))
+    })
 }
 
 fn is_style_extension(ext: &str) -> bool {
@@ -1563,6 +1582,40 @@ mod tests {
             normalize_css_import_path("@/components/Button.css".to_string(), false),
             "@/components/Button.css"
         );
+    }
+
+    #[test]
+    fn normalize_package_prefixes_give_the_package_specifier() {
+        for (source, expected) in [
+            ("pkg:bootstrap", "bootstrap"),
+            ("pkg:bootstrap/scss/functions", "bootstrap/scss/functions"),
+            ("pkg:@scope/ui/theme.scss", "@scope/ui/theme.scss"),
+            ("~bootstrap/scss/functions", "bootstrap/scss/functions"),
+            (
+                "~bootstrap/dist/css/bootstrap.css",
+                "bootstrap/dist/css/bootstrap.css",
+            ),
+            ("~@scope/ui/theme", "@scope/ui/theme"),
+            ("~@/styles/theme", "@/styles/theme"),
+        ] {
+            let normalized = normalize_css_import_path(source.to_string(), true);
+            assert_eq!(normalized, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn normalize_keeps_a_literal_prefix_in_plain_css_and_a_tilde_path_alias() {
+        for (source, is_scss, expected) in [
+            ("~theme.css", false, "./~theme.css"),
+            ("pkg:theme.css", false, "./pkg:theme.css"),
+            ("~vendor/theme.css", false, "~vendor/theme.css"),
+            ("~/styles/a.scss", false, "~/styles/a.scss"),
+            ("~~/styles/a.scss", false, "~~/styles/a.scss"),
+            ("~/styles/a.scss", true, "./~/styles/a.scss"),
+        ] {
+            let normalized = normalize_css_import_path(source.to_string(), is_scss);
+            assert_eq!(normalized, expected, "{source} scss={is_scss}");
+        }
     }
 
     #[test]

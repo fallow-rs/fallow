@@ -34,11 +34,10 @@ pub(super) fn split_exact_key(find: &str) -> (&str, bool) {
 /// Credit an alias that replaces one package with another, such as
 /// `react: "preact/compat"`. Returns `false` for every other alias.
 ///
-/// The bundler loads the replacement package, so the package is used. The code
-/// can import the original name without a dependency on it, so the original
-/// package counts as provided. An exact key provides no subpath of the original
-/// package. The replacement is no path alias: a path alias gives a project
-/// file.
+/// The bundler loads the replacement package, so the package is used, and the
+/// resolver points the import at it. The code can import the original name
+/// without a dependency on it, so the original package counts as provided. An
+/// exact key provides no subpath of the original package.
 pub(super) fn credit_package_alias(
     result: &mut PluginResult,
     find: &str,
@@ -46,7 +45,8 @@ pub(super) fn credit_package_alias(
     config_path: &Path,
     root: &Path,
 ) -> bool {
-    let (find, exact) = split_exact_key(find);
+    let alias_key = find;
+    let (find, exact) = split_exact_key(alias_key);
     // A scope without a name, such as `@utils`, is a path alias.
     let is_package = |name: &str| {
         is_bare_package_specifier(name) && (!name.starts_with('@') || name.contains('/'))
@@ -72,6 +72,10 @@ pub(super) fn credit_package_alias(
             [find.to_owned()],
             (!exact).then(|| format!("{find}/")),
         ));
+    result.path_aliases.push((
+        alias_key.to_owned(),
+        crate::resolve::package_alias_replacement(replacement),
+    ));
     true
 }
 
@@ -95,18 +99,18 @@ pub(super) fn push_path_alias(
     if credit_unrouted_replacement(result, key, &normalized, config_path, root) {
         push_entry_file(result, &normalized);
     }
-    result.path_aliases.push((key.to_owned(), normalized));
+    result.path_aliases.push((find.to_owned(), normalized));
 }
 
 /// Credit an exact alias from a package of the project to a project path.
 /// Returns `false` for every other alias.
 ///
-/// The resolver matches each path alias as a prefix. An exact key such as
-/// `@scope/ui$` would then also capture `@scope/ui/styles.css`, which the
-/// bundler loads from the package. The alias therefore gives no path alias: the
-/// replacement file is an entry point with used exports, and the exact import
-/// counts as provided. A key that names no package of the project has no valid
-/// subpath, so it stays a path alias and keeps the import edges.
+/// The resolver applies a path alias only when the package does not resolve,
+/// and the code of an installed package can be the only importer of the
+/// replacement file. The alias therefore gives no path alias: the replacement
+/// file is an entry point with used exports, and the exact import counts as
+/// provided. A key that names no package of the project stays a path alias and
+/// keeps the import edges.
 pub(super) fn credit_exact_package_alias(
     result: &mut PluginResult,
     find: &str,
