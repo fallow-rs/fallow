@@ -13,8 +13,10 @@ use std::borrow::Cow;
 pub struct DiffFileHeader<'a> {
     /// Base path, from the `--- a/<path>` line.
     pub old_path: Option<Cow<'a, str>>,
-    /// Head path, from the `+++ b/<path>` line. A section with rename lines
-    /// and no `+++` line takes it from the `rename to` line.
+    /// Head path, from the `+++ b/<path>` line. A diff without prefixes
+    /// (`--no-prefix`) and a diff with the `diff.mnemonicPrefix` prefixes give
+    /// the same path. A section with rename lines takes it from the
+    /// `rename to` line.
     pub new_path: Option<Cow<'a, str>>,
     /// Base path of a rename. Set only when the section has a `rename from`
     /// line and a `rename to` line.
@@ -58,10 +60,11 @@ pub fn unified_diff_events(diff: &str) -> UnifiedDiffEvents<'_> {
         lines: diff.lines(),
         pending: None,
         queued: None,
-        rename_from: None,
         in_hunk: false,
         old_left: 0,
         new_left: 0,
+        saw_section: false,
+        unreadable: false,
     }
 }
 
@@ -69,18 +72,50 @@ pub fn unified_diff_events(diff: &str) -> UnifiedDiffEvents<'_> {
 #[derive(Debug)]
 pub struct UnifiedDiffEvents<'a> {
     lines: std::str::Lines<'a>,
-    /// The header of the current section, until its first hunk.
-    pending: Option<DiffFileHeader<'a>>,
+    /// The header lines of the current section, until its first hunk.
+    pending: Option<SectionLines<'a>>,
     /// The hunk that follows a `File` event of the same `@@` line.
     queued: Option<DiffEvent<'a>>,
-    /// The `rename from` path of the current section.
-    rename_from: Option<Cow<'a, str>>,
     /// A `@@` line came after the last header line.
     in_hunk: bool,
     /// Base lines that the current hunk still expects.
     old_left: u64,
     /// Head lines that the current hunk still expects.
     new_left: u64,
+    /// The text has a file section or a submodule line.
+    saw_section: bool,
+    /// The text has a file header or a hunk header that does not parse.
+    unreadable: bool,
+}
+
+/// The header lines of one file section, as the diff writes them. The two
+/// sides together show if the diff writes path prefixes, so the paths get
+/// their final form only when the section is complete.
+#[derive(Debug, Default)]
+struct SectionLines<'a> {
+    /// The text after `diff --git `.
+    git_paths: Option<&'a str>,
+    /// The `---` line.
+    old: Option<HeaderSide<'a>>,
+    /// The `+++` line.
+    new: Option<HeaderSide<'a>>,
+    /// The paths of the `rename from` and `rename to` lines.
+    rename: NamePair<'a>,
+    /// The paths of the `copy from` and `copy to` lines.
+    copy: NamePair<'a>,
+}
+
+/// The two paths of a rename or a copy. Git writes them without a prefix.
+#[derive(Debug, Default)]
+struct NamePair<'a> {
+    from: Option<Cow<'a, str>>,
+    to: Option<Cow<'a, str>>,
+}
+
+impl<'a> NamePair<'a> {
+    fn both(self) -> Option<(Cow<'a, str>, Cow<'a, str>)> {
+        self.from.zip(self.to)
+    }
 }
 
 impl<'a> Iterator for UnifiedDiffEvents<'a> {
@@ -93,7 +128,7 @@ impl<'a> Iterator for UnifiedDiffEvents<'a> {
         loop {
             let Some(line) = self.lines.next() else {
                 // `take` clears `pending`, so the next call returns `None`.
-                return self.pending.take().map(DiffEvent::File);
+                return self.finish_section(false).map(DiffEvent::File);
             };
             if self.in_hunk
                 && let Some(event) = self.hunk_line(line)
@@ -137,51 +172,85 @@ impl<'a> UnifiedDiffEvents<'a> {
         }
     }
 
+    /// Whether the text names at least one file section and each file header
+    /// and hunk header parses. Read it after the last event. An empty diff
+    /// has no section, so the caller checks for empty text first.
+    #[must_use]
+    pub fn is_readable(&self) -> bool {
+        self.saw_section && !self.unreadable
+    }
+
+    /// Close the current section and give it its paths. `has_hunk` is true
+    /// when a `@@` line closes it: its lines then need a head path.
+    fn finish_section(&mut self, has_hunk: bool) -> Option<DiffFileHeader<'a>> {
+        let section = self.pending.take()?;
+        let needs_head_path = has_hunk || section.new.is_some();
+        let header = section.into_header();
+        if needs_head_path && header.new_path.is_none() && !header.is_deleted {
+            self.unreadable = true;
+        }
+        Some(header)
+    }
+
+    fn section(&mut self) -> &mut SectionLines<'a> {
+        self.saw_section = true;
+        self.pending.get_or_insert_with(SectionLines::default)
+    }
+
+    /// Store the path of a rename or copy line. Such a line is part of an
+    /// open section. Elsewhere it is text of a commit message.
+    fn set_name(
+        &mut self,
+        slot: impl for<'s> FnOnce(&'s mut SectionLines<'a>) -> &'s mut Option<Cow<'a, str>>,
+        text: &'a str,
+    ) {
+        if let Some(section) = self.pending.as_mut() {
+            *slot(section) = decode_git_path(text);
+        }
+    }
+
     fn header_line(&mut self, line: &'a str) -> Option<DiffEvent<'a>> {
-        if line.starts_with("diff --git ") {
+        if let Some(paths) = line.strip_prefix("diff --git ") {
             self.in_hunk = false;
-            self.rename_from = None;
-            // `replace` stores the header of the new section and returns the
-            // header of the section before it.
-            return self
-                .pending
-                .replace(DiffFileHeader::default())
-                .map(DiffEvent::File);
+            let previous = self.finish_section(false);
+            self.section().git_paths = Some(paths);
+            return previous.map(DiffEvent::File);
         }
         if let Some(rest) = line.strip_prefix("rename from ") {
-            self.rename_from = decode_git_path(rest);
+            self.set_name(|section| &mut section.rename.from, rest);
             return None;
         }
         if let Some(rest) = line.strip_prefix("rename to ") {
-            if let (Some(from), Some(to)) = (self.rename_from.take(), decode_git_path(rest)) {
-                let header = self.pending.get_or_insert_with(DiffFileHeader::default);
-                header.renamed_from = Some(from);
-                header.new_path = Some(to);
-            }
+            self.set_name(|section| &mut section.rename.to, rest);
+            return None;
+        }
+        if let Some(rest) = line.strip_prefix("copy from ") {
+            self.set_name(|section| &mut section.copy.from, rest);
+            return None;
+        }
+        if let Some(rest) = line.strip_prefix("copy to ") {
+            self.set_name(|section| &mut section.copy.to, rest);
             return None;
         }
         if let Some(rest) = line.strip_prefix("--- ") {
             self.in_hunk = false;
-            let header = self.pending.get_or_insert_with(DiffFileHeader::default);
-            match header_side(rest, "a/") {
-                HeaderSide::DevNull => header.is_new = true,
-                HeaderSide::Path(path) => header.old_path = Some(path),
-                HeaderSide::Other => {}
-            }
+            self.section().old = Some(header_side(rest));
             return None;
         }
         if let Some(rest) = line.strip_prefix("+++ ") {
             self.in_hunk = false;
-            let header = self.pending.get_or_insert_with(DiffFileHeader::default);
-            match header_side(rest, "b/") {
-                HeaderSide::DevNull => header.is_deleted = true,
-                HeaderSide::Path(path) => header.new_path = Some(path),
-                HeaderSide::Other => {}
-            }
+            self.section().new = Some(header_side(rest));
             return None;
         }
-        if let Some(rest) = line.strip_prefix("@@ ") {
-            let (old_start, old_len, new_start, new_len) = parse_hunk_header(rest)?;
+        if line.starts_with("@@") {
+            let Some((old_start, old_len, new_start, new_len)) =
+                line.strip_prefix("@@ ").and_then(parse_hunk_header)
+            else {
+                // A combined diff (`@@@`) of a merge, or a damaged hunk line.
+                // Before the first section, the line is text of a message.
+                self.unreadable |= self.in_hunk || self.pending.is_some();
+                return None;
+            };
             self.in_hunk = true;
             self.old_left = old_len;
             self.new_left = new_len;
@@ -191,8 +260,9 @@ impl<'a> UnifiedDiffEvents<'a> {
                 new_start,
                 new_len,
             };
-            // `take` clears `pending`: each section gives one `File` event.
-            return Some(match self.pending.take() {
+            // `finish_section` clears `pending`: each section gives one
+            // `File` event.
+            return Some(match self.finish_section(true) {
                 Some(header) => {
                     self.queued = Some(hunk);
                     DiffEvent::File(header)
@@ -200,38 +270,173 @@ impl<'a> UnifiedDiffEvents<'a> {
                 None => hunk,
             });
         }
+        // `diff.submodule=log` writes this line and no file section.
+        self.saw_section |= line.starts_with("Submodule ");
         line.starts_with('\\').then_some(DiffEvent::NoNewline)
     }
 }
 
-/// One side of a `---` or `+++` line.
-enum HeaderSide<'a> {
-    DevNull,
-    Path(Cow<'a, str>),
-    Other,
+/// The prefixes that git writes before a path: `a/` and `b/` by default, and
+/// with `diff.mnemonicPrefix` one of `i/` (index), `w/` (work tree), `c/`
+/// (commit) and `o/` (object). `1/` and `2/` come from `--no-index`.
+const PATH_PREFIXES: [&str; 8] = ["a/", "b/", "i/", "w/", "c/", "o/", "1/", "2/"];
+
+/// Split `path` into one of the [`PATH_PREFIXES`] and the rest.
+fn split_path_prefix(path: &str) -> Option<(&str, &str)> {
+    let split = path.split_at_checked(2)?;
+    PATH_PREFIXES.contains(&split.0).then_some(split)
 }
 
-/// Decode the path of a `---` or `+++` line and strip its `a/` or `b/`
-/// prefix. A quoted path ends at its closing quote. An unquoted path ends at
-/// the first tab, which git writes after a path with a space.
-fn header_side<'a>(rest: &'a str, prefix: &str) -> HeaderSide<'a> {
-    if rest.starts_with('"') {
-        let Some(decoded) = unquote_git_path(rest) else {
-            return HeaderSide::Other;
+/// How the paths of one file section are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathStyle {
+    /// Without a prefix (`--no-prefix`).
+    Bare,
+    /// With one of the [`PATH_PREFIXES`] on each side.
+    Prefixed,
+}
+
+impl PathStyle {
+    /// Compare the two sides of a file that keeps its name. Equal text has
+    /// no prefix. Text that differs only in its git prefix has one. `None`
+    /// for all other text.
+    fn of_sides(old: &str, new: &str) -> Option<Self> {
+        if old == new {
+            return Some(Self::Bare);
+        }
+        let ((old_prefix, old_path), (new_prefix, new_path)) =
+            (split_path_prefix(old)?, split_path_prefix(new)?);
+        (old_prefix != new_prefix && old_path == new_path).then_some(Self::Prefixed)
+    }
+}
+
+impl<'a> SectionLines<'a> {
+    /// The path style, from the `diff --git` line or else from the `---` and
+    /// `+++` lines. `None` when neither shows it.
+    fn path_style(&self) -> Option<PathStyle> {
+        let from_git_line = self.git_paths.and_then(|paths| {
+            let (old, new) = split_git_paths(paths)?;
+            PathStyle::of_sides(&old, &new)
+        });
+        from_git_line.or_else(|| match (&self.old, &self.new) {
+            (Some(HeaderSide::Path(old)), Some(HeaderSide::Path(new))) => {
+                PathStyle::of_sides(old, new)
+            }
+            _ => None,
+        })
+    }
+
+    fn into_header(self) -> DiffFileHeader<'a> {
+        let style = self.path_style();
+        // Without a `diff --git` line, two paths show that both are bare
+        // names, as `diff -u old.ts new.ts` writes them.
+        let accept_bare = self.git_paths.is_none()
+            && matches!(
+                (&self.old, &self.new),
+                (Some(HeaderSide::Path(_) | HeaderSide::DevNull), Some(_))
+            );
+        let is_new = matches!(self.old, Some(HeaderSide::DevNull));
+        let is_deleted = matches!(self.new, Some(HeaderSide::DevNull));
+        let names_old = matches!(self.old, Some(HeaderSide::Path(_)));
+        let names_new = matches!(self.new, Some(HeaderSide::Path(_)));
+        // The rename and copy lines hold the exact paths, so they decide over
+        // the `---` and `+++` lines. A pure copy has no `+++` line and stays
+        // without a head path.
+        let copy = self.copy.both().filter(|_| names_new);
+        let (old_path, new_path, renamed_from) = match (self.rename.both(), copy) {
+            (Some((from, to)), _) => (names_old.then(|| from.clone()), Some(to), Some(from)),
+            (None, Some((from, to))) => (names_old.then_some(from), Some(to), None),
+            (None, None) => (
+                self.old
+                    .and_then(|side| side.into_path(style, "a/", accept_bare)),
+                self.new
+                    .and_then(|side| side.into_path(style, "b/", accept_bare)),
+                None,
+            ),
         };
-        return decoded
-            .strip_prefix(prefix)
-            .map_or(HeaderSide::Other, |path| {
-                HeaderSide::Path(Cow::Owned(path.to_owned()))
-            });
+        DiffFileHeader {
+            old_path,
+            new_path,
+            renamed_from,
+            is_new,
+            is_deleted,
+        }
+    }
+}
+
+/// Split the text after `diff --git ` into its two paths. Only a file that
+/// keeps its name splits: its two sides have the same length. `None` for a
+/// rename, whose own lines hold the paths.
+fn split_git_paths(paths: &str) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
+    let middle = paths.len() / 2;
+    if paths.as_bytes().get(middle) != Some(&b' ') {
+        return None;
+    }
+    let (old, new) = (&paths[..middle], &paths[middle + 1..]);
+    Some((decode_git_path(old)?, decode_git_path(new)?))
+}
+
+/// One side of a `---` or `+++` line.
+#[derive(Debug)]
+enum HeaderSide<'a> {
+    DevNull,
+    /// The decoded text, with the prefix that the diff writes.
+    Path(Cow<'a, str>),
+    /// A quoted path that does not decode.
+    Undecodable,
+}
+
+impl<'a> HeaderSide<'a> {
+    /// The project path of this side. `default_prefix` is the prefix that
+    /// this side has when the section does not show its style. `None` when
+    /// the text names no path inside the project.
+    fn into_path(
+        self,
+        style: Option<PathStyle>,
+        default_prefix: &str,
+        accept_bare: bool,
+    ) -> Option<Cow<'a, str>> {
+        let Self::Path(text) = self else {
+            return None;
+        };
+        let skip = match style {
+            Some(PathStyle::Bare) => 0,
+            Some(PathStyle::Prefixed) => split_path_prefix(&text)?.0.len(),
+            None if text.starts_with(default_prefix) => default_prefix.len(),
+            None if accept_bare => 0,
+            None => return None,
+        };
+        project_path(text, skip)
+    }
+}
+
+/// `text` without its first `skip` bytes and without a leading `./`. `None`
+/// for an empty path, an absolute path, and a path with a `..` part: such a
+/// path never equals the path of a project file.
+fn project_path(text: Cow<'_, str>, skip: usize) -> Option<Cow<'_, str>> {
+    let path = match text {
+        Cow::Borrowed(text) => Cow::Borrowed(text[skip..].trim_start_matches("./")),
+        Cow::Owned(text) => Cow::Owned(text[skip..].trim_start_matches("./").to_owned()),
+    };
+    let outside =
+        path.is_empty() || path.starts_with('/') || path.split('/').any(|part| part == "..");
+    (!outside).then_some(path)
+}
+
+/// Decode the text of a `---` or `+++` line. A quoted path ends at its
+/// closing quote. An unquoted path ends at the first tab, which git writes
+/// after a path with a space.
+fn header_side(rest: &str) -> HeaderSide<'_> {
+    if rest.starts_with('"') {
+        return unquote_git_path(rest).map_or(HeaderSide::Undecodable, |path| {
+            HeaderSide::Path(Cow::Owned(path))
+        });
     }
     let text = rest.split_once('\t').map_or(rest, |(path, _)| path);
     if text == "/dev/null" {
         return HeaderSide::DevNull;
     }
-    text.strip_prefix(prefix).map_or(HeaderSide::Other, |path| {
-        HeaderSide::Path(Cow::Borrowed(path))
-    })
+    HeaderSide::Path(Cow::Borrowed(text))
 }
 
 /// Decode the path of a `rename from` or `rename to` line. `None` for a
@@ -483,5 +688,119 @@ mod tests {
                 new_len: 1
             }
         );
+    }
+
+    /// The old path, the new path and the rename source of the only section.
+    fn paths(diff: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let mut found = headers(diff);
+        assert_eq!(found.len(), 1, "{diff}");
+        let header = found.remove(0);
+        let own = |path: Option<Cow<'_, str>>| path.map(Cow::into_owned);
+        (
+            own(header.old_path),
+            own(header.new_path),
+            own(header.renamed_from),
+        )
+    }
+
+    fn readable(diff: &str) -> bool {
+        let mut events = unified_diff_events(diff);
+        events.by_ref().for_each(drop);
+        events.is_readable()
+    }
+
+    #[test]
+    fn every_git_prefix_style_gives_the_same_path() {
+        for (old, new) in [
+            ("a/", "b/"),
+            ("", ""),
+            ("i/", "w/"),
+            ("c/", "w/"),
+            ("c/", "i/"),
+            ("o/", "w/"),
+            ("1/", "2/"),
+            ("b/", "a/"),
+        ] {
+            // The folder `b` has the name of a git prefix.
+            for path in ["src/a.ts", "b/a.ts", "w/a.ts"] {
+                let edit = format!(
+                    "diff --git {old}{path} {new}{path}\n--- {old}{path}\n+++ {new}{path}\n@@ -0,0 +1 @@\n+x\n"
+                );
+                let path = Some(path.to_owned());
+                assert_eq!(paths(&edit), (path.clone(), path.clone(), None), "{edit}");
+                assert!(readable(&edit), "{edit}");
+                let added = edit.replace(&format!("--- {old}"), "--- /dev/null\n#");
+                assert_eq!(paths(&added), (None, path.clone(), None), "{added}");
+                let deleted = edit.replace(&format!("+++ {new}"), "+++ /dev/null\n#");
+                assert_eq!(paths(&deleted), (path, None, None), "{deleted}");
+                assert!(readable(&deleted), "{deleted}");
+            }
+        }
+    }
+
+    #[test]
+    fn rename_and_copy_lines_decide_over_the_prefixed_paths() {
+        for (old, new) in [("a/", "b/"), ("", ""), ("c/", "w/"), ("left/", "right/")] {
+            let rename = format!(
+                "diff --git {old}a/x.ts {new}b/y.ts\nrename from a/x.ts\nrename to b/y.ts\n--- {old}a/x.ts\n+++ {new}b/y.ts\n@@ -0,0 +1 @@\n+x\n"
+            );
+            let (from, to) = (Some("a/x.ts".to_owned()), Some("b/y.ts".to_owned()));
+            assert_eq!(paths(&rename), (from.clone(), to.clone(), from.clone()));
+            let copy = rename.replace("rename", "copy");
+            assert_eq!(paths(&copy), (from, to, None), "{copy}");
+            assert!(readable(&copy));
+        }
+    }
+
+    #[test]
+    fn a_diff_without_a_git_line_accepts_bare_paths() {
+        let path = Some("src/a.ts".to_owned());
+        for (old, new) in [
+            (
+                "src/a.ts\t2026-01-01 00:00:00",
+                "src/a.ts\t2026-01-02 00:00:00",
+            ),
+            ("./src/a.ts", "./src/a.ts"),
+            ("a/src/a.ts", "b/src/a.ts"),
+            ("i/src/a.ts", "w/src/a.ts"),
+        ] {
+            let diff = format!("--- {old}\n+++ {new}\n@@ -0,0 +1 @@\n+x\n");
+            assert_eq!(paths(&diff), (path.clone(), path.clone(), None), "{diff}");
+            assert!(readable(&diff), "{diff}");
+        }
+    }
+
+    #[test]
+    fn text_that_misses_changed_lines_is_not_readable() {
+        let hunk = "@@ -0,0 +1 @@\n+x\n";
+        for diff in [
+            "garbage".to_owned(),
+            "src/a.ts\nsrc/b.ts\n".to_owned(),
+            hunk.to_owned(),
+            "+++ garbage\n".to_owned(),
+            format!("--- \"a/x\n+++ \"b/x\n{hunk}"),
+            format!("--- /repo/a.ts\n+++ /repo/a.ts\n{hunk}"),
+            format!("--- ../a.ts\n+++ ../a.ts\n{hunk}"),
+            format!("diff --git left/a.ts right/a.ts\n--- left/a.ts\n+++ right/a.ts\n{hunk}"),
+            format!("diff --git a/a.ts b/a.ts\n{hunk}"),
+            "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ damaged @@\n+x\n".to_owned(),
+            "diff --cc a.ts\n--- a/a.ts\n+++ b/a.ts\n@@@ -1 -1 +1 @@@\n++x\n".to_owned(),
+        ] {
+            assert!(!readable(&diff), "{diff}");
+        }
+    }
+
+    #[test]
+    fn a_section_without_a_hunk_is_readable() {
+        for diff in [
+            "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n",
+            "diff --git a/x.sh b/x.sh\nold mode 100644\nnew mode 100755\n",
+            "diff --git a/x.ts b/y.ts\nrename from x.ts\nrename to y.ts\n",
+            "diff --git a/x.ts b/y.ts\ncopy from x.ts\ncopy to y.ts\n",
+            "diff --git a/x.ts b/x.ts\nnew file mode 100644\nindex 0000000..e69de29\n",
+            "Submodule libs/x 1234567..89abcde:\n  > a commit\n",
+        ] {
+            assert!(readable(diff), "{diff}");
+        }
     }
 }

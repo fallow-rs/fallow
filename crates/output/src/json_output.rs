@@ -71,6 +71,8 @@ pub struct CheckJsonPayloadInput<'a> {
 /// caller-specific workflows such as baseline and regression gates.
 #[derive(Debug, Clone, Default)]
 pub struct CheckJsonExtraOutputs {
+    /// Whether the dead-code analysis ran in production mode.
+    pub production: bool,
     /// Applied refs for exact workspace package roots.
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
     /// Per-category finding count changes against the matched baseline.
@@ -299,6 +301,18 @@ pub fn serialize_check_json_payload(
 pub fn serialize_grouped_check_json(
     input: GroupedCheckJsonOutputInput<'_>,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    serialize_grouped_check_json_for_mode(input, false)
+}
+
+/// [`serialize_grouped_check_json`] for a run that states its production mode.
+///
+/// # Errors
+///
+/// Returns a serde error when the typed envelope cannot be converted to JSON.
+pub fn serialize_grouped_check_json_for_mode(
+    input: GroupedCheckJsonOutputInput<'_>,
+    production: bool,
+) -> Result<serde_json::Value, serde_json::Error> {
     let entries = input
         .groups
         .iter()
@@ -327,6 +341,7 @@ pub fn serialize_grouped_check_json(
         elapsed_ms: ElapsedMs(input.elapsed.as_millis() as u64),
         grouped_by: input.grouped_by,
         total_findings: input.original.total_findings(),
+        production,
         groups: entries,
         unused_load_data_keys_global_abstain: input.original.unused_load_data_keys_global_abstain,
         cascade_hidden: input.original.cascade_hidden,
@@ -528,6 +543,7 @@ fn check_document(input: CheckJsonOutputInput<'_>, lean: bool) -> impl serde::Se
 
 impl CheckJsonExtraOutputs {
     fn apply<R>(self, output: &mut CheckOutput<R>) {
+        output.production = self.production;
         output.baseline_deltas = self.baseline_deltas;
         output.baseline = self.baseline;
         output.baseline_staleness = self.baseline_staleness;

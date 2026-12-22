@@ -29,7 +29,7 @@ use std::process::ExitCode;
 
 use fallow_output::{
     MutationCiView, MutationHeading, markdown_code_span, markdown_table_code_span,
-    markdown_table_text, render_mutation_section,
+    markdown_table_prose, markdown_table_text, render_mutation_section,
 };
 use fallow_types::output_dead_code::caveat_labels_for_tokens;
 use serde_json::Value;
@@ -742,7 +742,7 @@ fn duplication_family_entry(family: &Value) -> String {
             .map(|suggestion| {
                 format!(
                     "  - {} (~{} lines)",
-                    markdown_table_text(s(suggestion, "description")),
+                    markdown_table_prose(s(suggestion, "description")),
                     num(suggestion, "estimated_savings"),
                 )
             })

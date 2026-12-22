@@ -1162,6 +1162,7 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
                 SUMMARY_HEADING: opts.flags.contains(PrintCheckFlags::SUMMARY_HEADING),
                 SHOW_EXPLAIN_TIP: opts.flags.contains(PrintCheckFlags::SHOW_EXPLAIN_TIP),
                 CONFIG_FIXABLE: result.flags.contains(CheckResultFlags::CONFIG_FIXABLE),
+                PRODUCTION: result.config.production(),
                 INCLUDE_FRAGMENTS: true,
             }),
             type_aware: result.type_aware_meta.as_ref(),

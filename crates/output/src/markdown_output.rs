@@ -18,8 +18,10 @@ fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
+/// Escape text that can hold a name, a path or an owner of the analyzed
+/// project, so none of it becomes a link, an image, HTML or a mention.
 fn escape_markdown_prose(s: &str) -> String {
-    crate::display_text(s).replace('`', "\\`")
+    crate::markdown_table_prose(s)
 }
 
 /// Escape every character that inline markdown treats as syntax, so free

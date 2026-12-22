@@ -33,6 +33,7 @@ pub struct DiffIndex {
     base: Option<PathBuf>,
     root_offset: String,
     base_lines: Box<BaseLineMap>,
+    unreadable: bool,
 }
 
 /// The data that maps head lines back to base lines. It is boxed, so the
@@ -94,7 +95,8 @@ impl DiffIndex {
         let mut index = Self::default();
         let mut state = DiffParseState::default();
 
-        for event in unified_diff_events(diff) {
+        let mut events = unified_diff_events(diff);
+        for event in events.by_ref() {
             match event {
                 DiffEvent::File(header) => state.current_file = index.record_file(header),
                 DiffEvent::Hunk {
@@ -126,7 +128,17 @@ impl DiffIndex {
             }
         }
 
+        index.unreadable = !events.is_readable() && !diff.trim().is_empty();
         index
+    }
+
+    /// Whether the text holds something that is not a unified diff: it has no
+    /// file section, or a file header or hunk header does not parse. An index
+    /// of such a text misses changed lines, so a filter must not use it. An
+    /// empty text is a diff without changes and is readable.
+    #[must_use]
+    pub const fn is_unreadable(&self) -> bool {
+        self.unreadable
     }
 
     /// Record the paths of one file section. Returns the file that the lines

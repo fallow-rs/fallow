@@ -5559,6 +5559,12 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 summary: DeadCodeSectionSummary
 /**
  * Optional architecture inventory, excluded from finding totals and gates.
@@ -15398,6 +15404,12 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 summary: DeadCodeSectionSummary
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
@@ -19701,6 +19713,12 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntry[]
@@ -19838,6 +19856,12 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntrySummary[]
@@ -19944,6 +19968,12 @@ grouped_by: GroupByMode
  */
 total_findings: number
 /**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
+/**
  * One bucket per resolver key.
  */
 groups: CheckGroupedEntry[]
@@ -20039,6 +20069,12 @@ grouped_by: GroupByMode
  * Total findings across all groups.
  */
 total_findings: number
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 /**
  * One bucket per resolver key.
  */
@@ -21790,6 +21826,12 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 summary: CheckSummary
 /**
  * Optional architecture inventory, excluded from finding totals and gates.
@@ -22225,6 +22267,12 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 summary: CheckSummary
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,
@@ -22358,6 +22406,12 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 summary: CheckSummary
 /**
  * Optional architecture inventory, excluded from finding totals and gates.
@@ -22529,6 +22583,12 @@ total_findings: number
  * Entry-point totals per source, when the analysis recorded them.
  */
 entry_points?: (EntryPoints | null)
+/**
+ * `true` when the dead-code analysis ran in production mode. The rules for
+ * dev and optional dependencies are then off, so an empty list does not
+ * mean that the run checked them. Serialized only when `true`.
+ */
+production?: boolean
 summary: CheckSummary
 /**
  * Number of `unused_exports`, `unused_types`, `unused_class_members`,

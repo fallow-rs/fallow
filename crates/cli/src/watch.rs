@@ -546,6 +546,7 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
             SUMMARY_HEADING: true,
             SHOW_EXPLAIN_TIP: true,
             CONFIG_FIXABLE: crate::fix::is_config_fixable(&config.root, opts.config_path.as_ref()),
+            PRODUCTION: config.production(),
             INCLUDE_FRAGMENTS: true,
         }),
         type_aware: type_aware.as_ref(),

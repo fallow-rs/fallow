@@ -1368,15 +1368,18 @@ fn check_json_extras_for_combined(
                 .map(|(cat, delta)| (cat.as_str(), delta.current, delta.baseline, delta.delta)),
         )
     });
-    report::check_json_extras(
-        result.regression.as_ref(),
-        baseline_deltas,
-        result.baseline_matched,
-        result
-            .baseline_staleness
-            .as_ref()
-            .map(|loaded| loaded.to_envelope(0)),
-    )
+    fallow_output::json_output::CheckJsonExtraOutputs {
+        production: result.config.production(),
+        ..report::check_json_extras(
+            result.regression.as_ref(),
+            baseline_deltas,
+            result.baseline_matched,
+            result
+                .baseline_staleness
+                .as_ref()
+                .map(|loaded| loaded.to_envelope(0)),
+        )
+    }
 }
 
 fn json_output_error(error: &serde_json::Error) -> ExitCode {

@@ -15,10 +15,14 @@ pub(super) fn prepare(
     if !matches!(options.scope, MutationRunScope::Changed { .. }) {
         return Ok(None);
     }
-    let source = diff_filter::shared_diff_source();
-    if !matches!(source, Some(DiffSource::Stdin)) {
-        return Ok(None);
-    }
+    // The API reads a diff file itself and reports its own error for a file
+    // that is missing, too large or not placed. It does not check that the
+    // text is a diff, so that case stops here.
+    let from_stdin = match diff_filter::shared_diff_source() {
+        Some(DiffSource::Stdin) => true,
+        Some(DiffSource::Flag(path)) if diff_filter::is_unreadable_diff_file(path) => false,
+        _ => return Ok(None),
+    };
     if let Some(request) = diff_filter::shared_diff_request_outcome()
         && request.status == fallow_output::RequestStatus::NotApplied
     {
@@ -32,6 +36,9 @@ pub(super) fn prepare(
         )
         .with_code("FALLOW_MUTATION_DIFF_NOT_APPLIED")
         .with_context("analysis.diffFile"));
+    }
+    if !from_stdin {
+        return Ok(None);
     }
     let raw = diff_filter::shared_diff_raw().ok_or_else(|| stdin_error("no cached patch"))?;
     let mut patch = external_patch(root)?;

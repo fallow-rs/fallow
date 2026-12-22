@@ -848,6 +848,10 @@
           ],
           "description": "Entry-point totals per source, when the analysis recorded them."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "summary": {
           "description": "Per-category finding counts.",
           "$ref": "#/definitions/CheckSummary"
@@ -1057,6 +1061,10 @@
         "total_findings": {
           "type": "integer",
           "description": "Total findings across all groups."
+        },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "groups": {
           "type": "array",
@@ -33433,6 +33441,10 @@
           "type": "integer",
           "description": "Total findings across all groups."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "groups": {
           "type": "array",
           "items": {
@@ -33606,6 +33618,10 @@
             }
           ],
           "description": "Entry-point totals per source, when the analysis recorded them."
+        },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "summary": {
           "description": "Per-category finding counts.",
@@ -56899,6 +56915,10 @@
           ],
           "description": "Entry-point totals per source, when the analysis recorded them."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "summary": {
           "$ref": "#/definitions/DeadCodeSectionSummary"
         },
@@ -57950,6 +57970,10 @@
           ],
           "description": "Entry-point totals per source, when the analysis recorded them."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "summary": {
           "$ref": "#/definitions/DeadCodeSectionSummary"
         },
@@ -58291,6 +58315,10 @@
           ],
           "description": "Entry-point totals per source, when the analysis recorded them."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "summary": {
           "description": "Per-category finding counts.",
           "$ref": "#/definitions/CheckSummary"
@@ -58448,6 +58476,10 @@
           ],
           "description": "Entry-point totals per source, when the analysis recorded them."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "summary": {
           "description": "Per-category finding counts.",
           "$ref": "#/definitions/CheckSummary"
@@ -58598,6 +58630,10 @@
           "type": "integer",
           "description": "Total findings across all groups."
         },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
+        },
         "groups": {
           "type": "array",
           "items": {
@@ -58735,6 +58771,10 @@
         "total_findings": {
           "type": "integer",
           "description": "Total findings across all groups."
+        },
+        "production": {
+          "type": "boolean",
+          "description": "`true` when the dead-code analysis ran in production mode. The rules for\ndev and optional dependencies are then off, so an empty list does not\nmean that the run checked them. Serialized only when `true`."
         },
         "groups": {
           "type": "array",

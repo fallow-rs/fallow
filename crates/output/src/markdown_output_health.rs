@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use super::{markdown_relative_path, plural, relative_path};
-use crate::{markdown_code_span, markdown_table_code_span, markdown_table_text, normalize_uri};
+use crate::{markdown_code_span, markdown_table_code_span, markdown_table_prose, normalize_uri};
 
 #[path = "markdown_health_sections.rs"]
 mod history_sections;
@@ -1086,7 +1086,7 @@ fn write_targets_section(out: &mut String, report: &crate::HealthReport, root: &
             "| {:.1} | {category} | {effort} / {confidence} | {} | {} |",
             target.efficiency,
             markdown_table_code_span(&file_str),
-            markdown_table_text(&target.recommendation),
+            markdown_table_prose(&target.recommendation),
         );
     }
 }

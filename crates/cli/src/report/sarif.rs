@@ -4,9 +4,7 @@ use std::process::ExitCode;
 
 use serde::Deserialize;
 
-use fallow_config::RulesConfig;
-#[cfg(test)]
-use fallow_config::Severity;
+use fallow_config::{RulesConfig, Severity};
 use fallow_output::{
     SarifDocument, SarifDocumentInput, SarifResultInput, SarifRuleInput, build_sarif_document,
     build_sarif_result, build_sarif_rule,
@@ -377,7 +375,7 @@ fn envelope_sarif_document_with_context(
     resolver: Option<&OwnershipResolver>,
 ) -> serde_json::Value {
     if let Some(results) = saved_dead_code_results(kind, envelope) {
-        let rules = saved_report_rules(root, report_config);
+        let rules = saved_report_rules(envelope, root, report_config);
         let mut sarif = api_sarif_document(&results, root, &rules);
         if let Some(type_aware) = envelope_type_aware(envelope) {
             annotate_type_aware_sarif_value(&mut sarif, type_aware);
@@ -455,7 +453,7 @@ fn annotation_sarif_document(
 ) -> serde_json::Value {
     let options = resolve_render_options(root);
     let annotations = collect_annotations(kind, envelope, options.pm);
-    let mut sarif = envelope_sarif_base_with_config(kind, root, report_config);
+    let mut sarif = envelope_sarif_base_with_config(kind, envelope, root, report_config);
     let rule_order = sarif_rule_ids(&sarif);
     let mut rules = sarif_rules_by_id(&sarif);
     let mut results = Vec::with_capacity(annotations.len());
@@ -546,7 +544,7 @@ fn saved_audit_sarif(
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<serde_json::Value> {
-    let rules = saved_report_rules(root, report_config);
+    let rules = saved_report_rules(envelope, root, report_config);
     let mut dead_code = parse_optional_section::<AnalysisResults>(envelope, "/dead_code")
         .ok()?
         .map(|results| api_sarif_document(&results, root, &rules));
@@ -676,7 +674,7 @@ fn saved_combined_sarif(
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<serde_json::Value> {
-    let rules = saved_report_rules(root, report_config);
+    let rules = saved_report_rules(envelope, root, report_config);
     let dead_code = parse_optional_section::<AnalysisResults>(envelope, "/check").ok()?;
     let duplication = parse_optional_section::<DuplicationReport>(envelope, "/duplication").ok()?;
     let health = match envelope.pointer("/health") {
@@ -882,11 +880,12 @@ fn annotate_saved_sarif_grouping(
 
 pub(super) fn envelope_rule_level_with_config(
     kind: EnvelopeKind,
+    envelope: &serde_json::Value,
     rule_id: &str,
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> Option<String> {
-    envelope_sarif_base_with_config(kind, root, report_config)
+    envelope_sarif_base_with_config(kind, envelope, root, report_config)
         .pointer("/runs/0/tool/driver/rules")
         .and_then(serde_json::Value::as_array)
         .into_iter()
@@ -959,20 +958,38 @@ pub fn note_saved_severity_fallback(
     );
 }
 
-pub(super) fn saved_report_rules(root: &Path, report_config: ConfigFlags<'_>) -> RulesConfig {
-    report_config
+/// The rules that set the levels of a saved report.
+///
+/// Production mode turns the dev and optional dependency rules off after the
+/// config loads. The config of the project does not show a `--production` run,
+/// so the saved dead-code section states it.
+pub(super) fn saved_report_rules(
+    envelope: &serde_json::Value,
+    root: &Path,
+    report_config: ConfigFlags<'_>,
+) -> RulesConfig {
+    let mut rules = report_config
         .explicit(root)
         .or_else(|| report_config.discovered(root))
         .map(|config| config.rules)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let production = ["/production", "/check/production", "/dead_code/production"]
+        .into_iter()
+        .any(|pointer| envelope.pointer(pointer) == Some(&serde_json::Value::Bool(true)));
+    if production {
+        rules.unused_dev_dependencies = Severity::Off;
+        rules.unused_optional_dependencies = Severity::Off;
+    }
+    rules
 }
 
 fn envelope_sarif_base_with_config(
     kind: EnvelopeKind,
+    envelope: &serde_json::Value,
     root: &Path,
     report_config: ConfigFlags<'_>,
 ) -> serde_json::Value {
-    let rules = saved_report_rules(root, report_config);
+    let rules = saved_report_rules(envelope, root, report_config);
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             api_sarif_document(&AnalysisResults::default(), root, &rules)
