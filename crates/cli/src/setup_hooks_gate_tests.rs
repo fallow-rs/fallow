@@ -2457,8 +2457,10 @@ fn gate_keeps_the_subshell_directory_rule_for_a_long_command() {
 /// Homebrew bash crashes at random when it restores the locale in a forked
 /// child, and the gate then skipped the audit without a message (issue #6949).
 /// So no function that sets `LC_ALL` runs in `$(...)`, `<(...)` or a pipeline.
+/// The two path functions of the command scan have the same rule, because a
+/// lost child hides a tree from the gate (issue #6976).
 #[test]
-fn gate_sets_the_locale_only_in_the_main_shell() {
+fn gate_scans_the_command_in_the_main_shell() {
     let script = rendered_gate_script();
     let mut current = "";
     let mut functions = Vec::new();
@@ -2470,6 +2472,7 @@ fn gate_sets_the_locale_only_in_the_main_shell() {
         }
     }
     assert!(functions.contains(&"gate_replace"), "{functions:?}");
+    functions.extend(["gate_join", "gate_parent"]);
     for name in functions {
         for prefix in ["$(", "<(", "| "] {
             let call = format!("{prefix}{name} ");

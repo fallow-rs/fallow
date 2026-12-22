@@ -6,7 +6,7 @@
 
 use std::path::{Component, Path, Prefix};
 
-use fallow_io::installed_reads::recorded_installed_reads;
+use fallow_io::installed_reads::{InstalledReads, recorded_installed_reads};
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_bytes_bounded};
 use fallow_types::audit_cache::{
     InstalledContextRecord, InstalledFileRecord, InstalledLookupRecord,
@@ -17,14 +17,28 @@ use xxhash_rust::xxh3::xxh3_64;
 
 pub use fallow_io::installed_reads::InstalledReadRecording;
 
-/// The installed files that the run used since the open
-/// [`InstalledReadRecording`] started. `None` when no record can describe the
-/// run: no recording is open, a file changed during the run, or
+/// The installed files that the run used since the only open
+/// [`InstalledReadRecording`] started, for a process that runs one command.
+/// `None` when no recording or more than one is open, and when
+/// [`recording_context_record`] gives no record. A caller then stores no cache
+/// entry.
+#[must_use]
+pub fn installed_context_record() -> Option<InstalledContextRecord> {
+    context_record(recorded_installed_reads()?)
+}
+
+/// The installed files that `recording` collected. `None` when no record can
+/// describe the run: a file changed during the run, or
 /// [`installed_context_is_current`] would refuse a path. A caller then stores
 /// no cache entry.
 #[must_use]
-pub fn installed_context_record() -> Option<InstalledContextRecord> {
-    let reads = recorded_installed_reads()?;
+pub fn recording_context_record(
+    recording: &InstalledReadRecording,
+) -> Option<InstalledContextRecord> {
+    context_record(recording.reads())
+}
+
+fn context_record(reads: InstalledReads) -> Option<InstalledContextRecord> {
     if reads.conflict {
         return None;
     }
@@ -137,9 +151,9 @@ mod tests {
         std::fs::write(&preset, r#"{"a":1}"#).expect("write");
         let recording = InstalledReadRecording::start();
         read_bytes_bounded(&preset, DEFAULT_MAX_READ_BYTES).expect("read");
-        // `cargo test` runs the other tests in this process, and their reads are
-        // in the same recording. So the record here has the preset only.
-        let reads = recorded_installed_reads().expect("an open recording");
+        // `cargo test` runs the other tests in this process, and their reads can
+        // be in this recording. So the record here has the preset only.
+        let reads = recording.reads();
         drop(recording);
         let read = &reads.files[&preset];
         let source = SourceFingerprint::from_metadata(&read.metadata);

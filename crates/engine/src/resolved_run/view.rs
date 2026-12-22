@@ -1,5 +1,7 @@
 //! The serializable view of a resolved run.
 
+use std::path::{Path, PathBuf};
+
 use fallow_config::{AnalysisSelection, SkipReason, WorkspaceDiagnosticKind};
 use fallow_output::{
     AnalysesView, AnalysisView, EnvView, RESOLVED_RUN_VIEW_SCHEMA_VERSION, ResolvedRunKind,
@@ -26,6 +28,23 @@ fn analysis_view(decision: &AnalysisDecision) -> AnalysisView {
 
 fn cloned<T: Clone>(value: &Sourced<T>) -> Sourced<T> {
     value.clone()
+}
+
+/// `path` relative to `root`, also when `path` reaches the root through a
+/// directory link (issue #6995). Another path stays as it is.
+fn relative_to_root(root: &Path, path: &Path) -> PathBuf {
+    if path.is_relative() {
+        return path.to_path_buf();
+    }
+    if let Ok(relative) = path.strip_prefix(root) {
+        return relative.to_path_buf();
+    }
+    let real_root = dunce::canonicalize(root).ok();
+    path.ancestors()
+        .skip(1)
+        .find(|dir| real_root.is_some() && dunce::canonicalize(dir).ok() == real_root)
+        .and_then(|dir| path.strip_prefix(dir).ok())
+        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
 }
 
 impl ResolvedRun {
@@ -58,7 +77,14 @@ impl ResolvedRun {
                 include_entry_exports: cloned(&settings.include_entry_exports),
                 type_aware: type_aware.map(|setting| cloned(&setting.enabled)),
                 type_aware_require: type_aware.map(|setting| cloned(&setting.require)),
-                type_aware_projects: type_aware.map(|setting| cloned(&setting.projects)),
+                type_aware_projects: type_aware.map(|setting| {
+                    cloned(&setting.projects).map(|paths| {
+                        paths
+                            .iter()
+                            .map(|path| relative_to_root(self.root.value(), path))
+                            .collect()
+                    })
+                }),
                 audit_base: audit_base.named,
                 audit_base_fallback: audit_base.fallback,
             },

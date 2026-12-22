@@ -154,6 +154,36 @@ pub struct ResolvedProject {
     /// [`crate::installed_versions`]). A project restored from the graph
     /// cache holds the list of the run that resolved the imports.
     pub package_manifests: Vec<String>,
+    /// The errors of the tsconfig files that did not load, sorted. The graph
+    /// cache stores them, so a run that restores this project logs them too.
+    pub tsconfig_errors: Vec<String>,
+    /// The tsconfig files that the resolver read. A run writes no
+    /// graph cache when the cache key does not cover one of them. Empty for a
+    /// project restored from the graph cache.
+    pub tsconfig_reads: Vec<PathBuf>,
+}
+
+impl ResolvedProject {
+    /// Log one warning for each tsconfig file that did not load.
+    ///
+    /// The resolver finds the errors on pool threads, where the log settings
+    /// of the calling thread do not apply. So call this on the thread of the
+    /// analysis: a scan that must stay silent then stays silent.
+    pub fn log_tsconfig_errors(&self) {
+        for error in &self.tsconfig_errors {
+            tracing::warn!(
+                target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
+                "tsconfig chain not fully loaded: {error}. Falling back to resolver-less \
+                 resolution for the affected files. Relative imports, bare imports, and path \
+                 aliases declared in a discovered root or workspace tsconfig still resolve (fallow \
+                 applies those project-wide), so this is usually harmless and is common when \
+                 analyzing before dependencies are installed. Only aliases declared solely in the \
+                 unreadable inherited config are affected: if imports look misreported, install \
+                 dependencies so the referenced config resolves, or fix the extends/references \
+                 chain."
+            );
+        }
+    }
 }
 
 /// One project-internal module replacement resolved from its declaring source file.
@@ -505,11 +535,9 @@ pub(super) struct ResolveContext<'a> {
     /// Only initialized on first miss when root is canonical. `None` when
     /// path_to_id already uses canonical paths (root is not canonical).
     pub canonical_fallback: Option<&'a CanonicalFallback<'a>>,
-    /// Dedup set for broken-tsconfig warnings. Emits one `tracing::warn!`
-    /// per unique error message instead of spamming the log with one
-    /// warning per affected file. Shared across all parallel resolver
-    /// threads via `Mutex`. Empty and unused when no tsconfig errors occur.
-    pub tsconfig_warned: &'a Mutex<FxHashSet<String>>,
+    /// The distinct errors of the tsconfig files that did not load, from all
+    /// parallel resolver threads. See [`ResolvedProject::tsconfig_errors`].
+    pub tsconfig_errors: &'a Mutex<FxHashSet<String>>,
     /// Per-analysis cache for local tsconfig discovery and JSON parsing.
     /// Import resolution calls these fallbacks for every unresolved or
     /// tsconfig-poisoned specifier, so keeping it session-local avoids

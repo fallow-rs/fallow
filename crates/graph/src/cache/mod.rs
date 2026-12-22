@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4012;
+pub const GRAPH_CACHE_VERSION: u32 = 4013;
 
 /// Cached form of a resolved target.
 ///
@@ -454,7 +454,15 @@ pub struct CachedResolvedProject {
     /// payload and writes the cache again reads the installed versions from
     /// this list, as the run that resolved the imports did.
     package_manifests: Vec<String>,
+    /// The errors of the tsconfig files that did not load (see
+    /// [`ResolvedProject::tsconfig_errors`]), with [`ROOT_TOKEN`] for the
+    /// project root.
+    tsconfig_errors: Vec<String>,
 }
+
+/// The project root in a stored message, so a moved project logs its own
+/// path.
+const ROOT_TOKEN: &str = "\0root\0";
 
 impl CachedResolvedProject {
     /// True when each decoded path has the shape that a cold run writes: a
@@ -567,6 +575,11 @@ pub fn cache_resolved_project(
         external_targets,
         installed_versions: crate::installed_versions::InstalledVersions::default(),
         package_manifests: resolved.package_manifests.clone(),
+        tsconfig_errors: replace_in_each(
+            &resolved.tsconfig_errors,
+            &root.to_string_lossy(),
+            ROOT_TOKEN,
+        ),
     };
     if !cached.has_well_formed_paths() {
         tracing::debug!("Skipped graph cache write because a resolver path has no safe cache key");
@@ -635,7 +648,20 @@ pub fn restore_resolved_project(
         work: crate::resolve::ResolveWork::default(),
         missed_probes: cached.missed_probes.clone(),
         package_manifests: cached.package_manifests.clone(),
+        tsconfig_errors: replace_in_each(
+            &cached.tsconfig_errors,
+            ROOT_TOKEN,
+            &root.to_string_lossy(),
+        ),
+        tsconfig_reads: Vec::new(),
     })
+}
+
+fn replace_in_each(messages: &[String], from: &str, to: &str) -> Vec<String> {
+    messages
+        .iter()
+        .map(|message| message.replace(from, to))
+        .collect()
 }
 
 struct RestoreResolvedModuleIndexes<'a> {
@@ -667,7 +693,7 @@ impl<'a> RestoreResolvedModuleIndexes<'a> {
             .iter()
             .map(|file| {
                 (
-                    StableFileKey::from_root_relative(root, &file.path),
+                    StableFileKey::host_exact(root, &file.path),
                     file.path.clone(),
                 )
             })
@@ -786,7 +812,7 @@ fn stable_key_by_file_id(
 ) -> rustc_hash::FxHashMap<FileId, StableFileKey> {
     files
         .iter()
-        .map(|file| (file.id, StableFileKey::from_root_relative(root, &file.path)))
+        .map(|file| (file.id, StableFileKey::host_exact(root, &file.path)))
         .collect()
 }
 
@@ -1025,7 +1051,7 @@ impl GraphCacheFile {
         hashes: GraphCacheFileHashes,
     ) -> Self {
         Self {
-            key: StableFileKey::from_root_relative(root, &file.path),
+            key: StableFileKey::host_exact(root, &file.path),
             file_id: file.id,
             content_hash: hashes.content_hash,
             resolve_hash: hashes.resolve_hash,
@@ -1276,14 +1302,10 @@ mod tests {
 
     #[test]
     fn cached_resolve_result_remaps_internal_targets_by_stable_key() {
-        let key_a = StableFileKey::from_root_relative(
-            Path::new("/project"),
-            Path::new("/project/src/a.ts"),
-        );
-        let key_b = StableFileKey::from_root_relative(
-            Path::new("/project"),
-            Path::new("/project/src/b.ts"),
-        );
+        let key_a =
+            StableFileKey::host_exact(Path::new("/project"), Path::new("/project/src/a.ts"));
+        let key_b =
+            StableFileKey::host_exact(Path::new("/project"), Path::new("/project/src/b.ts"));
         let key_by_file_id =
             FxHashMap::from_iter([(FileId(0), key_a.clone()), (FileId(1), key_b.clone())]);
         let id_by_key = FxHashMap::from_iter([(key_a, FileId(7)), (key_b, FileId(9))]);
@@ -1316,7 +1338,7 @@ mod tests {
 
     #[test]
     fn cached_resolve_result_preserves_commonjs_provenance() {
-        let key = StableFileKey::from_root_relative(
+        let key = StableFileKey::host_exact(
             Path::new("/project"),
             Path::new("/project/src/dependency.ts"),
         );
@@ -1641,12 +1663,30 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_project_keeps_the_tsconfig_errors_with_the_current_root() {
+        let resolved = ResolvedProject {
+            tsconfig_errors: vec!["Tsconfig not found /old/place/base.json".to_string()],
+            ..ResolvedProject::default()
+        };
+        let cached = cache_resolved_project(Path::new("/old/place"), &[], &resolved)
+            .expect("a project without modules is cacheable");
+
+        let restored = restore_resolved_project(Path::new("/new"), &[], &[], &cached)
+            .expect("an unchanged project restores");
+
+        assert_eq!(
+            restored.tsconfig_errors,
+            ["Tsconfig not found /new/base.json"]
+        );
+    }
+
+    #[test]
     fn cached_replaced_target_remaps_both_file_ids_by_stable_key() {
-        let source_key = StableFileKey::from_root_relative(
+        let source_key = StableFileKey::host_exact(
             Path::new("/project"),
             Path::new("/project/src/example.test.ts"),
         );
-        let target_key = StableFileKey::from_root_relative(
+        let target_key = StableFileKey::host_exact(
             Path::new("/project"),
             Path::new("/project/src/dependency.ts"),
         );

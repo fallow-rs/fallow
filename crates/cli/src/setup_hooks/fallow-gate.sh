@@ -1252,8 +1252,10 @@ gate_unquote() {
   printf '%s\n' "$word"
 }
 
-# Prints the parent directory of path $1, as dirname does for a path without
-# a trailing slash.
+# Sets PARENT to the parent directory of path $1, as dirname does for a path
+# without a trailing slash. The command scan calls this function and gate_join
+# without `$(...)`: a child process that fails gives an empty path, and the
+# gate then misses a tree without a message (issue #6976).
 gate_parent() {
   local p="$1"
   if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
@@ -1261,26 +1263,27 @@ gate_parent() {
       [ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz]:[\\/]*)
         p="${p//\\//}"
         case "$p" in
-          ?:/*/*) printf '%s\n' "${p%/*}" ;;
-          *) printf '%s/\n' "${p:0:2}" ;;
+          ?:/*/*) PARENT="${p%/*}" ;;
+          *) PARENT="${p:0:2}/" ;;
         esac
         return 0
         ;;
     esac
   fi
   case "$p" in
-    /*/*) printf '%s\n' "${p%/*}" ;;
-    /*) printf '/\n' ;;
-    */*) printf '%s\n' "${p%/*}" ;;
-    *) printf '.\n' ;;
+    /*/*) PARENT="${p%/*}" ;;
+    /*) PARENT=/ ;;
+    */*) PARENT="${p%/*}" ;;
+    *) PARENT=. ;;
   esac
 }
 
+# Sets JOINED to path $2 as seen from directory $1.
 gate_join() {
   if gate_is_abs_path "$2"; then
-    printf '%s\n' "$2"
+    JOINED="$2"
   else
-    printf '%s\n' "${1:+${1%/}/}$2"
+    JOINED="${1:+${1%/}/}$2"
   fi
 }
 
@@ -1430,7 +1433,8 @@ is_git_write_command() {
               value="${value%/}"
             fi
             if [ "${value##*/}" = .git ]; then
-              GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_parent "$value")")
+              gate_parent "$value"
+              GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$PARENT")
             fi
             ;;
         esac
@@ -1482,8 +1486,14 @@ is_git_write_command() {
             ;;
         esac
         case "$1" in
-          -C) dir="$(gate_join "$dir" "$value")" ;;
-          --work-tree) GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_join "$dir" "$value")") ;;
+          -C)
+            gate_join "$dir" "$value"
+            dir="$JOINED"
+            ;;
+          --work-tree)
+            gate_join "$dir" "$value"
+            GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$JOINED")
+            ;;
           --git-dir)
             value="${value%/}"
             if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
@@ -1491,7 +1501,9 @@ is_git_write_command() {
               value="${value%/}"
             fi
             if [ "${value##*/}" = .git ]; then
-              GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$(gate_join "$dir" "$(gate_parent "$value")")")
+              gate_parent "$value"
+              gate_join "$dir" "$PARENT"
+              GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$JOINED")
             fi
             ;;
         esac

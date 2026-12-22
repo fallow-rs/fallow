@@ -47,8 +47,8 @@ pub(super) enum ResolveFileAttempt {
 
 /// Try `resolve_file` first (honors per-file tsconfig discovery); on a
 /// tsconfig-loading failure, retry with `resolve(dir, specifier)` which skips
-/// tsconfig entirely. Emits a single `tracing::warn!` per unique error message
-/// so users get one actionable hint per broken tsconfig without log spam.
+/// tsconfig entirely. Adds each unique error message to
+/// `ResolveContext::tsconfig_errors`, and the caller of the resolution logs them.
 pub(super) fn resolve_file_with_tsconfig_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -112,7 +112,7 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
             used_tsconfig_fallback: false,
         },
         Err(err) if is_tsconfig_error(&err) => {
-            warn_once_tsconfig(ctx, &err);
+            note_tsconfig_error(ctx, &err);
             let dir = from_file.parent().unwrap_or(from_file);
             super::work::note_oxc_resolve(specifier);
             match resolver.resolve(dir, specifier) {
@@ -160,28 +160,10 @@ pub(super) fn resolve_file_in_root(
     }
 }
 
-/// Warn the first time a tsconfig error message is seen. The shared set in the
-/// resolver context dedupes across all threads for one analysis run.
-fn warn_once_tsconfig(ctx: &ResolveContext<'_>, err: &ResolveError) {
-    let message = err.to_string();
-    let should_warn = {
-        let Ok(mut seen) = ctx.tsconfig_warned.lock() else {
-            return;
-        };
-        seen.insert(message.clone())
-    };
-    if should_warn {
-        tracing::warn!(
-            target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
-            "tsconfig chain not fully loaded: {message}. Falling back to resolver-less \
-             resolution for the affected files. Relative imports, bare imports, and path \
-             aliases declared in a discovered root or workspace tsconfig still resolve (fallow \
-             applies those project-wide), so this is usually harmless and is common when \
-             analyzing before dependencies are installed. Only aliases declared solely in the \
-             unreadable inherited config are affected: if imports look misreported, install \
-             dependencies so the referenced config resolves, or fix the extends/references \
-             chain."
-        );
+/// Keep the tsconfig error for the caller of the resolver, which logs it.
+fn note_tsconfig_error(ctx: &ResolveContext<'_>, err: &ResolveError) {
+    if let Ok(mut seen) = ctx.tsconfig_errors.lock() {
+        seen.insert(err.to_string());
     }
 }
 

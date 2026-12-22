@@ -46,15 +46,20 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// The project root without links. The macOS temp directory is behind one, and
-/// the resolved view prints an absolute path below a linked root.
-fn resolved_root(tmp: &TempDir) -> PathBuf {
-    dunce::canonicalize(tmp.path()).unwrap()
+/// The project root without links, and on Unix also through a link in `links`.
+fn roots_with_link(tmp: &TempDir, links: &TempDir) -> Vec<PathBuf> {
+    let real = dunce::canonicalize(tmp.path()).unwrap();
+    let link = links.path().join("linked-root");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    [real, link]
+        .into_iter()
+        .filter(|root| root.exists())
+        .collect()
 }
 
 fn config(tmp: &TempDir, args: &[&str], env: &[(&str, &str)]) -> CommandOutput {
-    let root = resolved_root(tmp);
-    let mut all = vec!["config", "show", "--root", root.to_str().unwrap()];
+    let mut all = vec!["config", "show", "--root", tmp.path().to_str().unwrap()];
     all.extend_from_slice(args);
     run_fallow_raw_with_env(&all, env)
 }
@@ -473,21 +478,33 @@ fn resolved_view_shows_the_winning_project_list_relative_to_the_root() {
         ),
         ("tsconfig.json", "{}"),
     ]);
-    let path = resolved_root(&tmp).join("tsconfig.json");
-    let output = config(
-        &tmp,
-        &["--resolved", "--type-aware-project", path.to_str().unwrap()],
-        &[("FALLOW_TYPE_AWARE_PROJECTS", "other.json")],
-    );
-    assert_eq!(output.code, 0, "{}", output.stdout);
-    assert_eq!(
-        parse_json(&output)["settings"]["type_aware_projects"],
-        serde_json::json!({
-            "value": ["tsconfig.json"],
-            "scope": "global",
-            "source": {"kind": "given", "origin": {"kind": "flag", "name": "--type-aware-project"}}
-        })
-    );
+    let links = TempDir::new().unwrap();
+    for root in roots_with_link(&tmp, &links) {
+        let path = root.join("tsconfig.json");
+        let output = run_fallow_raw_with_env(
+            &[
+                "config",
+                "show",
+                "--root",
+                root.to_str().unwrap(),
+                "--resolved",
+                "--type-aware-project",
+                path.to_str().unwrap(),
+            ],
+            &[("FALLOW_TYPE_AWARE_PROJECTS", "other.json")],
+        );
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        assert_eq!(
+            parse_json(&output)["settings"]["type_aware_projects"],
+            serde_json::json!({
+                "value": ["tsconfig.json"],
+                "scope": "global",
+                "source": {"kind": "given", "origin": {"kind": "flag", "name": "--type-aware-project"}}
+            }),
+            "root: {}",
+            root.display()
+        );
+    }
 }
 
 #[test]

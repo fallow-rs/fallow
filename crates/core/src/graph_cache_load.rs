@@ -28,7 +28,7 @@ pub fn try_load_analysis_graph_cache(
     let t = Instant::now();
     input.progress.set_stage("loading module graph cache...");
     let declaration_seeding = declaration_seeding(input, modules);
-    let current = build_graph_cache_manifest(&GraphCacheManifestInput {
+    let (current, _) = build_graph_cache_manifest(&GraphCacheManifestInput {
         config: input.config,
         plugin_result: input.plugin_result,
         entry_points: &entry_points.entry_points,
@@ -64,6 +64,7 @@ pub fn try_load_analysis_graph_cache(
             &input.config.root,
         );
         graph.set_no_discovered_symlinks(!input.discovered_symlinks.has_symlinks());
+        graph.log_re_export_cycles();
 
         return Ok(GraphCacheHit {
             graph,
@@ -121,6 +122,7 @@ fn restore_cached_resolved_project(
         resolved_project,
     )
     .inspect(|project| {
+        project.log_tsconfig_errors();
         record_unreadable_auto_import_reads(
             project,
             input.files,

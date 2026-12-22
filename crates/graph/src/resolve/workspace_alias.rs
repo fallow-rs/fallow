@@ -342,7 +342,7 @@ mod tests {
         ];
         let resolver = crate::read_trace::Resolver::new(oxc_resolver::ResolveOptions::default());
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
-        let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
         let tsconfig_cache = TsconfigCache::default();
         let canonicalize_cache = CanonicalizeCache::default();
         let ctx = ResolveContext {
@@ -363,7 +363,7 @@ mod tests {
             framework_static_dir_mappings: &[],
             root: &manifests[0].root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };

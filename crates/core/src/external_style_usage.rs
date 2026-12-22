@@ -9,8 +9,8 @@ use fallow_types::extract::{ImportLoadKind, SemanticFact};
 use crate::extract::{ImportInfo, ImportedName, parse_from_content};
 use crate::plugins::AggregatedPluginResult;
 use crate::resolve::{
-    ResolveAllImportsInput, ResolveResult, ResolvedImport, ResolvedModule, ResolverSession,
-    extract_package_name_from_node_modules_path, resolve_all_imports_with_session,
+    ResolveAllImportsInput, ResolveResult, ResolvedImport, ResolvedModule, ResolvedProject,
+    ResolverSession, extract_package_name_from_node_modules_path, resolve_all_imports_with_session,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +131,7 @@ fn package_use_already_covered(
 }
 
 pub fn augment_external_style_package_usage(
-    resolved_modules: &mut [ResolvedModule],
+    project: &mut ResolvedProject,
     config: &ResolvedConfig,
     workspaces: &[WorkspaceInfo],
     plugin_result: &AggregatedPluginResult,
@@ -139,7 +139,7 @@ pub fn augment_external_style_package_usage(
     let mut scanner = ExternalStylePackageScanner::new(config, workspaces, plugin_result);
     let dependency_scopes = collect_declared_dependency_scopes(config, workspaces);
 
-    for module in resolved_modules {
+    for module in &mut project.modules {
         let mut build_time_spans = None;
         let synthetic_packages = collect_external_style_packages(
             module,
@@ -170,6 +170,12 @@ pub fn augment_external_style_package_usage(
                 .push(synthetic_package_import(package_name, kind));
         }
     }
+    project.tsconfig_errors.append(&mut scanner.tsconfig_errors);
+    project.tsconfig_errors.sort_unstable();
+    project.tsconfig_errors.dedup();
+    project
+        .tsconfig_reads
+        .append(&mut scanner.session.tsconfig_reads());
 }
 
 struct DeclaredDependencyScope {
@@ -316,6 +322,8 @@ struct ExternalStylePackageScanner<'a> {
     session: ResolverSession,
     memo: FxHashMap<PathBuf, FxHashMap<String, ExternalStylePackageUse>>,
     visiting: FxHashSet<PathBuf>,
+    /// The tsconfig errors of every per-stylesheet resolution.
+    tsconfig_errors: Vec<String>,
 }
 
 impl<'a> ExternalStylePackageScanner<'a> {
@@ -332,6 +340,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             session,
             memo: FxHashMap::default(),
             visiting: FxHashSet::default(),
+            tsconfig_errors: Vec::new(),
         }
     }
 
@@ -374,7 +383,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             size_bytes: source.len() as u64,
         };
         let module = parse_from_content(FileId(0), canonical, source);
-        let resolved = resolve_all_imports_with_session(
+        let mut resolved = resolve_all_imports_with_session(
             &ResolveAllImportsInput {
                 modules: &[module],
                 files: &[file],
@@ -382,6 +391,7 @@ impl<'a> ExternalStylePackageScanner<'a> {
             },
             &self.session,
         );
+        self.tsconfig_errors.append(&mut resolved.tsconfig_errors);
 
         let Some(resolved_module) = resolved.modules.first() else {
             return;

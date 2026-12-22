@@ -203,11 +203,12 @@ fn finalize_resolved_project(
     mut project: resolve::ResolvedProject,
 ) -> resolve::ResolvedProject {
     external_style_usage::augment_external_style_package_usage(
-        &mut project.modules,
+        &mut project,
         input.config,
         input.workspaces,
         input.plugin_result,
     );
+    project.log_tsconfig_errors();
     record_unreadable_auto_import_reads(&project, input.files, input.plugin_result, input.config);
     project
 }

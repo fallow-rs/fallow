@@ -564,7 +564,7 @@ fn record_installed_lookup(config_path: &Path, extends: &str, target: Option<&Pa
                 fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
             );
         }
-        record_lookup(config_dir.to_path_buf(), extends, resolved);
+        record_lookup(config_dir, extends, resolved.as_deref());
         return;
     }
     // The snapshot holds the target itself, so it comes from the base commit.
@@ -578,7 +578,7 @@ fn record_installed_lookup(config_path: &Path, extends: &str, target: Option<&Pa
     // record has the result of the checkout, which a later run can compare.
     if let Some(dir) = fallow_io::snapshot_checkout::path_in_checkout(config_dir) {
         let target = installed_extends_target(&dir, extends);
-        record_lookup(dir, extends, target);
+        record_lookup(&dir, extends, target.as_deref());
     }
 }
 

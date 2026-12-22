@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use fallow_io::installed_reads::PoolId;
+
 /// Worker stack size for analysis thread pools.
 ///
 /// Recursive AST extraction and analysis overflow the default Rayon worker
@@ -82,13 +84,18 @@ pub fn resolve_worker_threads(requested: Option<usize>) -> usize {
 ///
 /// Each worker registers its stack size, so a bounded parse of an ordinary
 /// file runs on the worker and only a file that needs more stack gets its own
-/// thread (`fallow_extract::parse_bounded`).
+/// thread (`fallow_extract::parse_bounded`). Each worker also knows its pool, so
+/// overlapping runs keep separate records of the installed files that they read.
 #[must_use]
 pub fn worker_pool_builder(threads: usize) -> rayon::ThreadPoolBuilder {
+    let pool = PoolId::unique();
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .stack_size(WORKER_STACK_SIZE)
-        .start_handler(|_| fallow_extract::register_thread_stack(WORKER_STACK_SIZE))
+        .start_handler(move |_| {
+            fallow_extract::register_thread_stack(WORKER_STACK_SIZE);
+            PoolId::enter(Some(pool));
+        })
 }
 
 /// Build and install the process-global Rayon analysis pool.

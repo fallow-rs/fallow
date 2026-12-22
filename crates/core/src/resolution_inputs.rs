@@ -21,7 +21,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use fallow_config::WorkspaceInfo;
-use fallow_types::discover::DiscoveredFile;
+use fallow_types::discover::{DiscoveredFile, host_path_text};
 use rustc_hash::{FxHashSet, FxHasher};
 
 /// Manifests that the resolver loads from the project root and from each
@@ -80,11 +80,13 @@ const DENO_STORE_DIR: &str = ".deno";
 /// Hash the workspace `(name, root)` pairs and the content of every resolver
 /// input file. Every path is spelled relative to `root`, so a copy of the
 /// project under another absolute path hashes the same.
-pub fn resolution_inputs_hash(
+///
+/// The second value holds the resolver input files that the hash covers.
+pub fn resolution_inputs(
     root: &Path,
     workspaces: &[WorkspaceInfo],
     files: &[DiscoveredFile],
-) -> u64 {
+) -> (u64, FxHashSet<PathBuf>) {
     let mut hasher = FxHasher::default();
 
     let mut workspace_keys: Vec<(&str, String)> = workspaces
@@ -97,11 +99,12 @@ pub fn resolution_inputs_hash(
         key.hash(&mut hasher);
     }
 
-    let mut inputs: Vec<(String, Vec<u8>)> = collect_input_files(root, workspaces, files)
-        .into_iter()
+    let input_files = collect_input_files(root, workspaces, files);
+    let mut inputs: Vec<(String, Vec<u8>)> = input_files
+        .iter()
         .filter_map(|path| {
-            let content = input_fingerprint(root, &path)?;
-            Some((portable_key(root, &path), content))
+            let content = input_fingerprint(root, path)?;
+            Some((portable_key(root, path), content))
         })
         .collect();
     inputs.sort_unstable();
@@ -139,7 +142,32 @@ pub fn resolution_inputs_hash(
         listing.hash(&mut hasher);
     }
 
-    hasher.finish()
+    (hasher.finish(), input_files)
+}
+
+/// The first file of `reads` that is not one of `input_files`, the files that
+/// [`resolution_inputs`] hashes.
+///
+/// The resolver can read a tsconfig file that the walk of this module does not
+/// find: a config that the `main` field of a package names, or a parent at the
+/// end of a long `extends` chain. An edit to such a file does not change the
+/// hash, so the caller must not store a result that depends on it.
+pub fn first_uncovered<'a>(
+    input_files: &FxHashSet<PathBuf>,
+    reads: &'a [PathBuf],
+) -> Option<&'a PathBuf> {
+    let mut unknown = reads
+        .iter()
+        .filter(|path| !input_files.contains(*path))
+        .peekable();
+    unknown.peek()?;
+    // The resolver can spell a path with the canonical root, or through the
+    // link of an installed workspace package.
+    let canonical: FxHashSet<PathBuf> = input_files
+        .iter()
+        .filter_map(|path| dunce::canonicalize(path).ok())
+        .collect();
+    unknown.find(|path| !dunce::canonicalize(path).is_ok_and(|path| canonical.contains(&path)))
 }
 
 /// Return `(path, exists)` for the `node_modules` directory of the project
@@ -428,16 +456,24 @@ fn portable_key(root: &Path, path: &Path) -> String {
     for (depth, base) in root.ancestors().enumerate() {
         if let Ok(rest) = path.strip_prefix(base) {
             let mut key = "../".repeat(depth);
-            key.push_str(&rest.to_string_lossy().replace('\\', "/"));
+            key.push_str(&host_path_text(rest));
             return key;
         }
     }
-    path.to_string_lossy().replace('\\', "/")
+    host_path_text(path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn resolution_inputs_hash(
+        root: &Path,
+        workspaces: &[WorkspaceInfo],
+        files: &[DiscoveredFile],
+    ) -> u64 {
+        resolution_inputs(root, workspaces, files).0
+    }
 
     #[test]
     fn portable_key_spells_inside_and_outside_paths_relative_to_root() {

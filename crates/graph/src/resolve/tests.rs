@@ -48,7 +48,7 @@ fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -70,7 +70,7 @@ fn with_empty_ctx<F: FnOnce(&ResolveContext)>(f: F) {
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -221,7 +221,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
     let raw_path_to_id = path_to_id.clone();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -243,7 +243,7 @@ fn vitest_mock_operations_resolve_canonical_targets_and_abstain_on_missing() {
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -324,7 +324,7 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
     let raw_path_to_id = path_to_id.clone();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -346,7 +346,7 @@ fn cross_tsconfig_bare_alias_upgrades_replacement_target() {
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -1476,7 +1476,7 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -1498,7 +1498,7 @@ fn pnpm_package_source_alias_preserves_declared_import_name() {
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -1541,7 +1541,7 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -1563,7 +1563,7 @@ fn pnpm_jsr_package_source_alias_preserves_declared_import_name() {
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -1637,7 +1637,7 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let aliases = vec![("$lib/".to_string(), "src/lib/".to_string())];
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -1659,7 +1659,7 @@ fn specifier_plugin_alias_match_returns_unresolvable() {
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -2088,7 +2088,7 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
     let aliases = vec![("@".to_string(), "src".to_string())];
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -2110,7 +2110,7 @@ fn bare_at_alias_does_not_swallow_scoped_npm_packages() {
         framework_static_dir_mappings: &[],
         root: &root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -2243,7 +2243,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         .collect();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&[], &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -2267,7 +2267,7 @@ fn deno_import_maps_follow_nearest_package_scope_and_declaring_base() {
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };
@@ -2337,7 +2337,7 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
     let raw_path_to_id = FxHashMap::default();
     let workspace_roots = FxHashMap::default();
     let condition_names = react_native::build_condition_names(&plugins, &[]);
-    let tsconfig_warned = std::sync::Mutex::new(FxHashSet::default());
+    let tsconfig_errors = std::sync::Mutex::new(FxHashSet::default());
     let tsconfig_cache = TsconfigCache::default();
     let canonicalize_cache = CanonicalizeCache::default();
     let ctx = ResolveContext {
@@ -2358,7 +2358,7 @@ fn platform_variant_import_of_its_base_resolves_to_the_base_file() {
         framework_static_dir_mappings: &[],
         root,
         canonical_fallback: None,
-        tsconfig_warned: &tsconfig_warned,
+        tsconfig_errors: &tsconfig_errors,
         tsconfig_cache: &tsconfig_cache,
         canonicalize_cache: &canonicalize_cache,
     };

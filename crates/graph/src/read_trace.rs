@@ -19,8 +19,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use oxc_resolver::{FileMetadata, FileSystem, FileSystemOs, ResolveError};
+
+use rustc_hash::FxHashSet;
 
 use crate::crossed_paths::Found;
 use crate::missed_probes;
@@ -195,20 +198,56 @@ pub(crate) fn realpath_calls() -> u64 {
 /// The resolver of a project at `root`. For a root in an audit snapshot, the
 /// resolver finds no `node_modules`, `package.json`, `tsconfig.json` or Yarn
 /// PnP file above the snapshot root (see [`fallow_io::audit_snapshot`]).
-pub(crate) fn resolver_for_root(root: &Path, options: oxc_resolver::ResolveOptions) -> Resolver {
-    let ceiling = fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf);
-    let fs = ProbeFs(FileSystemOs::new(options.yarn_pnp), ceiling);
+pub(crate) fn resolver_for_root(
+    root: &Path,
+    options: oxc_resolver::ResolveOptions,
+    tsconfig_reads: TsconfigReadLog,
+) -> Resolver {
+    let fs = ProbeFs {
+        os: FileSystemOs::new(options.yarn_pnp),
+        ceiling: fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf),
+        tsconfig_reads,
+    };
     Resolver::new_with_file_system(fs, options)
 }
 
 /// The operating system file system of the resolver. Each call that finds
 /// no path reports it as a missed probe, and each call goes to the read
 /// trace. With a snapshot root, a lookup above that root finds nothing.
-pub(crate) struct ProbeFs(FileSystemOs, Option<PathBuf>);
+pub(crate) struct ProbeFs {
+    os: FileSystemOs,
+    /// The snapshot root.
+    ceiling: Option<PathBuf>,
+    tsconfig_reads: TsconfigReadLog,
+}
+
+/// The paths of the tsconfig files that a resolver read.
+///
+/// `oxc_resolver` reads only tsconfig files as text. It reads a package
+/// manifest as bytes.
+#[derive(Clone, Default)]
+pub(crate) struct TsconfigReadLog(Arc<Mutex<FxHashSet<PathBuf>>>);
+
+impl TsconfigReadLog {
+    fn note(&self, path: &Path) {
+        let mut paths = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        paths.insert(path.to_path_buf());
+    }
+
+    /// The paths, sorted.
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = {
+            let read = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            read.iter().cloned().collect()
+        };
+        paths.sort_unstable();
+        paths
+    }
+}
 
 impl ProbeFs {
     fn refuse(&self, path: &Path) -> io::Result<()> {
-        match &self.1 {
+        match &self.ceiling {
             Some(ceiling) if fallow_io::audit_snapshot::is_lookup_above(ceiling, path) => {
                 Err(io::Error::from(io::ErrorKind::NotFound))
             }
@@ -219,12 +258,16 @@ impl ProbeFs {
 
 impl FileSystem for ProbeFs {
     fn new(yarn_pnp: bool) -> Self {
-        Self(FileSystemOs::new(yarn_pnp), None)
+        Self {
+            os: FileSystemOs::new(yarn_pnp),
+            ceiling: None,
+            tsconfig_reads: TsconfigReadLog::default(),
+        }
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.refuse(path)?;
-        let result = self.0.read(path);
+        let result = self.os.read(path);
         missed_probes::note_read(path, &result);
         note(path, content_kind(result.is_ok()));
         result
@@ -232,7 +275,10 @@ impl FileSystem for ProbeFs {
 
     fn read_to_string(&self, path: &Path) -> io::Result<String> {
         self.refuse(path)?;
-        let result = self.0.read_to_string(path);
+        let result = self.os.read_to_string(path);
+        if result.is_ok() {
+            self.tsconfig_reads.note(path);
+        }
         missed_probes::note_read(path, &result);
         note(path, content_kind(result.is_ok()));
         result
@@ -241,7 +287,7 @@ impl FileSystem for ProbeFs {
     fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         note(path, ReadKind::File);
         self.refuse(path)?;
-        let result = self.0.metadata(path);
+        let result = self.os.metadata(path);
         missed_probes::note_if_missing(path, &result);
         result
     }
@@ -249,7 +295,7 @@ impl FileSystem for ProbeFs {
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         note(path, ReadKind::File);
         self.refuse(path)?;
-        let result = self.0.symlink_metadata(path);
+        let result = self.os.symlink_metadata(path);
         missed_probes::note_if_missing(path, &result);
         // The resolver reads each path on the way to a result with this call.
         // It also reads a file here that it needs as a directory.
@@ -268,13 +314,13 @@ impl FileSystem for ProbeFs {
 
     fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
         note(path, ReadKind::File);
-        self.0.read_link(path)
+        self.os.read_link(path)
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         note(path, ReadKind::File);
         self.refuse(path)?;
-        let result = self.0.canonicalize(path);
+        let result = self.os.canonicalize(path);
         missed_probes::note_if_missing(path, &result);
         result
     }

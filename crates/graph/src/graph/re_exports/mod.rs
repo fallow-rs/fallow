@@ -655,6 +655,39 @@ impl ModuleGraph {
         cycles
     }
 
+    /// Log one warning for each re-export cycle and self-loop.
+    ///
+    /// The graph build does not log them, because a run that loads the graph
+    /// from the cache must log them too (issue #7052).
+    pub fn log_re_export_cycles(&self) {
+        for cycle in &self.re_export_cycles {
+            let members = cycle
+                .files
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" <-> ");
+            if cycle.is_self_loop {
+                tracing::warn!(
+                    file = members.as_str(),
+                    "Re-export self-loop detected: this file re-exports from \
+                     itself. Chain propagation is structurally a no-op for \
+                     these edges. Inspect the barrel for an accidental \
+                     `export * from './<this-file>'` after a rename or move."
+                );
+            } else {
+                tracing::warn!(
+                    target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
+                    cycle_size = cycle.files.len(),
+                    members = members.as_str(),
+                    "Re-export cycle detected: chain propagation may be incomplete \
+                     for symbols on this barrel loop. Break the cycle to restore \
+                     full reachability analysis."
+                );
+            }
+        }
+    }
+
     /// Flatten every module's re-export edges into a single tuple list.
     ///
     /// A module that only asset references load (a `raw-loader!` resource)
@@ -1186,13 +1219,11 @@ impl ModuleGraph {
 }
 
 /// Find SCCs of size >= 2 in the re-export subgraph and self-re-export
-/// edges, emit one `tracing::warn!` per cycle, AND return structured cycle
-/// data for the user-visible `re-export-cycle` finding type.
+/// edges, and return structured cycle data.
 ///
-/// The `tracing::warn!` emissions remain unchanged from #442 (RUST_LOG=warn
-/// operators still see them). The returned `Vec<GraphReExportCycle>` is the
-/// structured surface that the analysis backend consumes and wraps in typed
-/// `ReExportCycleFinding`s for end-user output. See issue #515.
+/// The analysis backend wraps the cycles in typed `ReExportCycleFinding`s for
+/// the `re-export-cycle` finding type (issue #515).
+/// [`ModuleGraph::log_re_export_cycles`] logs them.
 fn find_re_export_cycles(
     modules: &[super::types::ModuleNode],
     re_export_info: &[ReExportTuple],
@@ -1257,7 +1288,7 @@ fn build_re_export_node_index(
     (node_index, nodes)
 }
 
-/// Build the adjacency list for the re-export subgraph, emitting a self-loop
+/// Build the adjacency list for the re-export subgraph, and add a self-loop
 /// `GraphReExportCycle` for any barrel that re-exports from itself.
 ///
 /// `export * as ns` edges stay out of the subgraph. They expose one namespace
@@ -1290,19 +1321,12 @@ fn build_re_export_adjacency(
     adj
 }
 
-/// Emit the `tracing::warn!` and structured cycle for a self-re-export edge.
+/// The structured cycle for a self-re-export edge.
 fn build_self_loop_cycle(
     barrel: FileId,
     modules: &[super::types::ModuleNode],
 ) -> GraphReExportCycle {
-    let (path_buf, path_display) = module_path_and_display(barrel, modules);
-    tracing::warn!(
-        file = path_display.as_str(),
-        "Re-export self-loop detected: this file re-exports from \
-         itself. Chain propagation is structurally a no-op for \
-         these edges. Inspect the barrel for an accidental \
-         `export * from './<this-file>'` after a rename or move."
-    );
+    let (path_buf, _) = module_path_and_display(barrel, modules);
     GraphReExportCycle {
         files: vec![path_buf],
         file_ids: vec![barrel],
@@ -1311,7 +1335,7 @@ fn build_self_loop_cycle(
     }
 }
 
-/// Emit the `tracing::warn!` and structured cycle for a multi-node SCC.
+/// The structured cycle for a multi-node SCC.
 fn build_multi_node_cycle(
     scc: &[usize],
     nodes: &[FileId],
@@ -1326,19 +1350,6 @@ fn build_multi_node_cycle(
         })
         .collect();
     triples.sort_by(|a, b| a.1.cmp(&b.1));
-    let members = triples
-        .iter()
-        .map(|(_, d, _)| d.as_str())
-        .collect::<Vec<_>>()
-        .join(" <-> ");
-    tracing::warn!(
-        target: fallow_types::ANALYSIS_DIAGNOSTIC_LOG_TARGET,
-        cycle_size = scc.len(),
-        members = members.as_str(),
-        "Re-export cycle detected: chain propagation may be incomplete \
-         for symbols on this barrel loop. Break the cycle to restore \
-         full reachability analysis."
-    );
     let (files, file_ids) = triples.into_iter().fold(
         (Vec::new(), Vec::new()),
         |(mut paths, mut ids), (p, _, id)| {

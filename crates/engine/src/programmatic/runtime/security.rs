@@ -1514,6 +1514,9 @@ pub fn unresolved_callee_reason_label(
     }
 }
 
+#[cfg(test)]
+#[path = "security_overlap_tests.rs"]
+mod overlap_tests;
 #[cfg(any(test, feature = "testing"))]
 #[path = "security_testing.rs"]
 pub mod testing;
