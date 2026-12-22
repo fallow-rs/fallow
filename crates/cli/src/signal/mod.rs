@@ -24,8 +24,8 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -48,6 +48,22 @@ static GRACEFUL: AtomicBool = AtomicBool::new(false);
 /// True once a signal handler decided to end the process with `exit`.
 /// [`after_pending_exit`] reads it.
 static SIGNAL_EXIT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// The side that decided the exit code of the process first. A report names
+/// the exit code, so the code must not change after the command wrote it.
+#[derive(Clone, Copy)]
+enum ExitOwner {
+    /// The command wrote this code in its report.
+    Command,
+    /// A signal ends the process with this code.
+    Signal(i32),
+}
+
+static EXIT_OWNER: Mutex<Option<ExitOwner>> = Mutex::new(None);
+
+fn exit_owner() -> MutexGuard<'static, Option<ExitOwner>> {
+    EXIT_OWNER.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// True once a signal thread began to end the process.
 static EXITING: AtomicBool = AtomicBool::new(false);
@@ -175,6 +191,37 @@ pub fn exit_pending() -> bool {
     SIGNAL_EXIT_PENDING.load(Ordering::SeqCst)
 }
 
+/// Decides the exit code that a command writes in its report, and gives it.
+///
+/// A signal that came first wins, so the result is then `128 + signum`. A
+/// first signal after this call lets the command finish its output and end the
+/// process with `code`. The command can call this again with another code when
+/// its output fails.
+pub fn commit_exit_code(code: u8) -> u8 {
+    let mut owner = exit_owner();
+    if let Some(ExitOwner::Signal(signal)) = *owner {
+        return u8::try_from(signal).unwrap_or(code);
+    }
+    *owner = Some(ExitOwner::Command);
+    code
+}
+
+/// Makes a signal the owner of the exit code. `None` for the first signal when
+/// the command wrote its exit code before it. A later signal always ends the
+/// process.
+fn claim_exit(exit_code: i32, first: bool) -> Option<PendingExit> {
+    let mut owner = exit_owner();
+    if first && matches!(*owner, Some(ExitOwner::Command)) {
+        return None;
+    }
+    owner.get_or_insert(ExitOwner::Signal(exit_code));
+    // Under the lock: a command that gets the code of the signal must also see
+    // the pending exit, or it can end the process with its own code.
+    let pending = PendingExit::start();
+    drop(owner);
+    Some(pending)
+}
+
 /// Blocks for good when a signal handler is about to end the process.
 ///
 /// The drain can take up to its budget. In that time the command can end
@@ -221,7 +268,9 @@ fn platform_install() -> std::io::Result<()> {
 ///
 /// A command that prints a report on a signal (`fallow mutation` during its
 /// mutant runs) gets time to print it: the first signal waits for the main
-/// thread after the drain. A second signal ends the process at once.
+/// thread after the drain. A second signal ends the process at once. When the
+/// command already wrote its exit code in a report, the first signal lets it
+/// end with that code.
 fn handle_signal(exit_code: i32) {
     let first = SIGNALS.fetch_add(1, Ordering::SeqCst) == 0;
     // Read the mode before the shutdown flag: the watch loop ends on the
@@ -229,18 +278,21 @@ fn handle_signal(exit_code: i32) {
     // graceful one.
     let graceful = GRACEFUL.load(Ordering::SeqCst);
     SHUTDOWN.store(true, Ordering::SeqCst);
-    let mut pending = (!graceful).then(PendingExit::start);
-    fallow_process::drain_and_kill();
-    // The drain returned, so the exit below follows.
-    if let Some(pending) = pending.as_mut() {
-        pending.drained = true;
-    }
     if graceful {
+        fallow_process::drain_and_kill();
         return;
     }
-    if first && fallow_process::reports_on_signal() && !wait_for_report(REPORT_WAIT) {
-        // A later signal ends the process.
-        park_forever();
+    let pending = claim_exit(exit_code, first);
+    fallow_process::drain_and_kill();
+    if let Some(mut pending) = pending {
+        // The drain returned, so the exit below follows.
+        pending.drained = true;
+        if first && fallow_process::reports_on_signal() && !wait_for_report(REPORT_WAIT) {
+            // A later signal ends the process.
+            park_forever();
+        }
+    } else {
+        outlast_command();
     }
     // Each signal runs on its own thread. Two threads in `exit` at one time
     // are undefined behavior, so only the first thread here ends the
@@ -254,6 +306,21 @@ fn handle_signal(exit_code: i32) {
         reason = "signal handler MUST terminate the process; that is the entire point of the path"
     )]
     std::process::exit(exit_code);
+}
+
+/// Lets a command that wrote its exit code end the process with that code.
+/// Returns only when the command does not end in time, for example because
+/// nothing reads its stdout. The signal then ends the process.
+fn outlast_command() {
+    if !wait_for_report(REPORT_WAIT) {
+        park_forever();
+    }
+    let mut pending = PendingExit::start();
+    if MAIN_DONE.load(Ordering::SeqCst) {
+        drop(pending);
+        park_forever();
+    }
+    pending.drained = true;
 }
 
 /// Blocks the calling thread until the process ends.

@@ -242,6 +242,52 @@ fn run_with_progress(
 #[path = "mutation_cli_diff.rs"]
 mod diff;
 
+/// The JSON document of the report, with the exit code of the process. The
+/// serializer reads the gates only. A failed run exits 2, and a run that a
+/// signal stops exits with the code of the signal. A signal after this call
+/// does not change the exit code.
+fn report_document(
+    report: &MutationReport,
+    exit: u8,
+) -> Result<serde_json::Value, ProgrammaticError> {
+    let mut value = serialize_mutation_json_output(report.clone()).map_err(|error| {
+        ProgrammaticError::new(
+            format!("failed to serialize the mutation report: {error}"),
+            2,
+        )
+    })?;
+    value["exit_code"] = crate::signal::commit_exit_code(exit).into();
+    Ok(value)
+}
+
+/// The exit code of a run that cannot write its `--output-file`.
+const OUTPUT_FAILURE: u8 = 2;
+
+/// Writes the report to stdout or to the `--output-file`. The error is the
+/// exit code of a failed write, after its message.
+fn write_report(
+    input: &MutationCliInput<'_>,
+    report: &MutationReport,
+    value: &serde_json::Value,
+    thresholds: MutationThresholds,
+    saved: bool,
+) -> Result<(), ExitCode> {
+    if let Some(path) = input.output_file {
+        crate::redirect_report_to_file(path, input.output)?;
+    }
+    if matches!(input.output, OutputFormat::Json) {
+        emit_json(value.clone(), input.json_style).map_err(|error| {
+            crate::error::emit_programmatic_error(&error, input.output, input.json_style)
+        })?;
+    } else {
+        emit_human(input, report, thresholds, saved);
+    }
+    if let Some(path) = input.output_file {
+        crate::finalize_report_file(path, input.quiet, input.output)?;
+    }
+    Ok(())
+}
+
 fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError> {
     let mut options = run_options(input)?;
     let recheck = recheck_selection(input)?;
@@ -298,14 +344,11 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
         report.summary.coverage,
         thresholds.min_coverage,
     );
-    let exit = run_exit_code(&report);
+    let exit = blocked
+        .as_ref()
+        .map_or_else(|| run_exit_code(&report), |error| error.exit_code);
     crate::run_facts::observe(|facts| facts.note_result_count(report.summary.counts.survived));
-    let value = serialize_mutation_json_output(report.clone()).map_err(|error| {
-        ProgrammaticError::new(
-            format!("failed to serialize the mutation report: {error}"),
-            2,
-        )
-    })?;
+    let mut value = report_document(&report, exit)?;
     let saved_path = save_reports(input, &options.analysis, &value);
     let saved = saved_path.is_some();
     if saved {
@@ -318,22 +361,10 @@ fn run_inner(input: &MutationCliInput<'_>) -> Result<ExitCode, ProgrammaticError
     let envelope_only = blocked.is_some() && json && input.output_file.is_none() && saved;
     let blocked = blocked
         .map(|error| with_report_locations(error, saved_path.as_deref(), input.output_file, json));
-    if !envelope_only {
-        if let Some(path) = input.output_file
-            && let Err(code) = crate::redirect_report_to_file(path, input.output)
-        {
-            return Ok(code);
-        }
-        if json {
-            emit_json(value, input.json_style)?;
-        } else {
-            emit_human(input, &report, thresholds, saved);
-        }
-        if let Some(path) = input.output_file
-            && let Err(code) = crate::finalize_report_file(path, input.quiet, input.output)
-        {
-            return Ok(code);
-        }
+    if !envelope_only && let Err(code) = write_report(input, &report, &value, thresholds, saved) {
+        value["exit_code"] = crate::signal::commit_exit_code(OUTPUT_FAILURE).into();
+        save_reports(input, &options.analysis, &value);
+        return Ok(code);
     }
     if let Some(error) = &blocked {
         // A JSON report on stdout keeps stdout one document, so the error
