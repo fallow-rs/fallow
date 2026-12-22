@@ -230,7 +230,7 @@ The `mirrored_directories` array lists directory pairs whose same-named files ar
 }
 ```
 
-In a `--dry-run` preview, `fixes[]` lists the proposed fixes, `plan.files[].edits` holds the exact byte-range replacements for `fallow fix --plan <file>`, and `total_fixed` is `0` because Fallow writes no files during a preview.
+In a `--dry-run` preview, `fixes[]` lists each evaluated fix, including planned edits and skipped entries (which carry `skip_reason`), `plan.files[].edits` holds the exact byte-range replacements for `fallow fix --plan <file>`, and `total_fixed` is `0` because Fallow writes no files during a preview.
 
 ## Combined output (`fallow` with no subcommand)
 
@@ -262,7 +262,7 @@ Only `fallow health` accepts `--score`, `--trend` and `--save-snapshot`. A combi
 
 - `fallow health --score` includes `health_score` in the JSON report.
 - `fallow health --save-snapshot` saves the current metrics for future comparisons.
-- `fallow health --trend` compares the current metrics with the latest saved snapshot and includes `health_trend` and `health_score`.
+- `fallow health --trend` compares the current metrics with the latest saved snapshot and includes `health_score` and `health_trend`. When no saved snapshot exists, Fallow exits 0 and omits `health_trend`.
 
 ## Error output (exit code 2)
 

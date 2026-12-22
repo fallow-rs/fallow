@@ -52,6 +52,7 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
   "kind": "agent-install",
   "protocol_version": 1,
   "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
   "fallow_version": "3.59.1",
   "root": "/abs/path",
   "mode": "install",
@@ -63,7 +64,8 @@ Human output groups paths under "Shared with your team (commit these)" and "Loca
     {"harness": null, "step": "guide", "status": "written", "scope": "shared", "path": "AGENTS.md"},
     {"harness": "claude", "step": "mcp", "status": "skipped", "scope": "local", "path": ".claude/settings.local.json", "reason": "approval_not_requested"}
   ],
-  "next_actions": [{"id": "codex-mcp-add", "command": "codex mcp add fallow -- /usr/local/bin/fallow-mcp", "reason": "...", "mutating": true}]
+  "next_actions": [{"id": "codex-mcp-add", "command": "codex mcp add fallow -- /usr/local/bin/fallow-mcp", "reason": "...", "mutating": true}],
+  "exit_code": 0
 }
 ```
 
