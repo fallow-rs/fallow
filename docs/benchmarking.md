@@ -447,6 +447,36 @@ Each line of `commands` gives a benchmark name and its command. Run a command
 under `valgrind --tool=callgrind` to get its instruction count. Valgrind is
 not available on macOS.
 
+### Challenge suite
+
+`--suite challenge` selects a second benchmark list for walltime runs. It
+measures what a user waits for on the first run in a repository: cold
+`dead-code` with the default thread count. No CI job runs this suite.
+
+- Projects: vue-core, TanStack Query, Astro and Next.js, each at a pinned
+  commit. They have from about 500 to about 20,000 source files.
+- Cache state: cold only. A warm run also depends on what an earlier run
+  stored, so it can reward a change to the cache content.
+- The default thread count makes the result depend on the CPU count. Compare
+  results from one machine only.
+
+```bash
+cargo build --release -p fallow-cli
+benchmarks/cli-instructions.sh prepare --suite challenge --fallow-bin target/release/fallow
+benchmarks/cli-instructions.sh config --suite challenge --fallow-bin target/release/fallow > codspeed.yml
+codspeed run -m walltime --config codspeed.yml
+benchmarks/cli-instructions.sh check-reports --suite challenge --fallow-bin target/release/fallow
+```
+
+A faster binary must report the same findings. Compare it with the base
+binary on the same projects. The script ignores timing fields and exits 1 on
+any other difference:
+
+```bash
+node scripts/compare-binaries.mjs --base <base fallow> --head target/release/fallow \
+  --command dead-code --project target/cli-instructions/vue-core
+```
+
 ## Shards
 
 Fast PR shards:

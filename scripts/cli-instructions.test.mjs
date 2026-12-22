@@ -56,6 +56,28 @@ test("config lists one benchmark per project, command and cache state", () => {
   }
 });
 
+test("the challenge suite measures cold dead-code runs with the default thread count", () => {
+  const work = makeTempDir("fallow-cli-challenge-");
+  const options = ["--suite", "challenge", "--fallow-bin", "/opt/fallow", "--work-dir", work];
+  const result = run(["config", ...options]);
+  assert.equal(result.status, 0, result.stderr);
+
+  const entries = parseConfig(result.stdout);
+  assert.deepEqual(
+    entries.map((entry) => entry.name),
+    ["vue-core", "query", "astro", "next.js"].map((project) => `cli ${project} dead-code (cold)`),
+  );
+  for (const { name, exec } of entries) {
+    assert.ok(exec.includes("--no-cache"), `${name} uses no cache`);
+    assert.ok(!exec.includes("--threads"), `${name} keeps the default thread count`);
+    assert.ok(exec.includes(join(work, "reports")), `${name} writes its report to a file`);
+  }
+
+  const unknown = run(["config", "--suite", "other", "--fallow-bin", "/opt/fallow"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /Unknown suite: other/u);
+});
+
 // The CPU simulation rejects a measured process that starts a child process.
 // `benchmark_dead_code_run_starts_no_git_process` in
 // crates/cli/tests/integration/check_tests.rs proves that dead-code starts
