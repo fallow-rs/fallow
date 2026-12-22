@@ -132,7 +132,6 @@ impl AuditDupeDeltaState {
             config,
             extra_ignores: extra_ignores.as_ref(),
             default_skip_counts: &default_skip_counts,
-            fills_token_cache: false,
             token_cache_mode: TokenCacheMode::new(normalization, type_stripping, skip_imports),
             normalization,
             type_stripping,

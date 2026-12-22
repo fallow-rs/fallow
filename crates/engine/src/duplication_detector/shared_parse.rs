@@ -17,7 +17,7 @@ use super::{
     DuplicationConfig, IgnoreSet, TokenizeOutcome, TokenizedFile, build_ignore_set, stale_markers,
     token_cache_entry, without_byte_order_mark,
 };
-use crate::suppress::{self, Rule};
+use crate::suppress::{self, Rule, Suppression};
 
 /// Number of hash-map shards used by [`SharedParseTokens`] to avoid global
 /// mutex contention across parallel parser threads.
@@ -330,7 +330,7 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
             } else {
                 let hashed_tokens =
                     normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
-                let exact = file_tokens.tokens.into_exact();
+                let exact = file_tokens.tokens.to_exact();
                 SharedParseEntry::Compact {
                     hashed_tokens,
                     exact,
@@ -352,6 +352,23 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
     }
 }
 
+/// The markers of a file too small to hold a clone, or `None` when the file
+/// has no marker to check.
+pub(super) fn small_file_outcome(
+    path: &Path,
+    suppressions: &[Suppression],
+    range_problems: Vec<fallow_types::suppress::RangeMarkerProblem>,
+) -> Option<TokenizeOutcome> {
+    let markers = stale_markers::stale_check_markers(suppressions);
+    (!markers.is_empty() || !range_problems.is_empty()).then(|| {
+        TokenizeOutcome::TooSmall(super::SmallFileMarkers {
+            path: path.to_path_buf(),
+            suppressions: markers,
+            range_problems,
+        })
+    })
+}
+
 /// Convert a [`TokenCacheEntry`] into a [`TokenizeOutcome`].
 pub(super) fn tokenized_file_from_entry(
     path: &Path,
@@ -362,14 +379,7 @@ pub(super) fn tokenized_file_from_entry(
     let suppressions = std::mem::take(&mut entry.suppressions);
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < min_tokens {
-        let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty() || !range_problems.is_empty()).then(|| {
-            TokenizeOutcome::TooSmall(super::SmallFileMarkers {
-                path: path.to_path_buf(),
-                suppressions: markers,
-                range_problems,
-            })
-        });
+        return small_file_outcome(path, &suppressions, range_problems);
     }
     let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {

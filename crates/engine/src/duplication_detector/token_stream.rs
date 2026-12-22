@@ -30,38 +30,15 @@ struct PackedToken {
     span: Span,
 }
 
-/// The byte span of one token. The token cache stores it, and a warm run moves
-/// the stored spans into [`ExactTokens`] without a copy.
-#[derive(Debug, Clone, Copy, Encode, Decode)]
-pub(super) struct PackedSpan {
-    start: u32,
-    end: u32,
-}
-
-impl From<Span> for PackedSpan {
-    fn from(span: Span) -> Self {
-        Self {
-            start: span.start,
-            end: span.end,
-        }
-    }
-}
-
-impl From<PackedSpan> for Span {
-    fn from(span: PackedSpan) -> Self {
-        Self::new(span.start, span.end)
-    }
-}
-
 /// After normalization, an exact match needs the source spans, the section
 /// boundaries and the semicolons. Only identifier checks need the names.
 #[derive(Clone)]
 pub(super) struct ExactTokens {
-    pub(super) spans: Vec<PackedSpan>,
+    pub(super) spans: Vec<Span>,
     pub(super) kinds: Vec<ExactKind>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub(super) enum ExactKind {
     Boundary,
     Semicolon,
@@ -69,7 +46,7 @@ pub(super) enum ExactKind {
 }
 
 impl PackedKind {
-    pub(super) const fn exact_kind(self) -> ExactKind {
+    const fn exact_kind(self) -> ExactKind {
         match self {
             Self::Boundary(_) => ExactKind::Boundary,
             Self::Punctuation(PunctuationType::Semicolon) => ExactKind::Semicolon,
@@ -78,12 +55,9 @@ impl PackedKind {
     }
 }
 
-/// The kinds, the spans, the text and the text ends of a [`TokenStream`].
-pub(super) type StreamParts<'a> = (Vec<PackedKind>, Vec<PackedSpan>, &'a str, &'a [u32]);
-
 /// A [`TokenKind`] with the index of its text in place of the text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
-pub(super) enum PackedKind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackedKind {
     Keyword(KeywordType),
     LocalIdentifier(u32),
     FreeIdentifier(u32),
@@ -290,8 +264,9 @@ impl TokenStream {
         self.tokens.get(index).map(|token| token.kind.exact_kind())
     }
 
-    pub(super) fn into_exact(self) -> ExactTokens {
-        let spans = self.tokens.iter().map(|token| token.span.into()).collect();
+    /// The token data that exact detection reads and the token cache stores.
+    pub(super) fn to_exact(&self) -> ExactTokens {
+        let spans = self.tokens.iter().map(|token| token.span).collect();
         let kinds = self
             .tokens
             .iter()
@@ -356,68 +331,6 @@ impl TokenStream {
                 span: token.span,
             })
             .collect()
-    }
-
-    /// The parts that the token cache stores.
-    pub(super) fn parts(&self) -> StreamParts<'_> {
-        (
-            self.tokens.iter().map(|token| token.kind).collect(),
-            self.tokens.iter().map(|token| token.span.into()).collect(),
-            &self.text,
-            &self.text_ends,
-        )
-    }
-
-    /// Whether parts that a cache stored make a stream: one span for each
-    /// kind, text ends in order on character boundaries, and a text for
-    /// each text index.
-    pub(super) fn parts_agree(
-        kinds: &[PackedKind],
-        span_count: usize,
-        text: &str,
-        text_ends: &[u32],
-    ) -> bool {
-        let text_count = text_ends.len();
-        kinds.len() == span_count
-            && text_ends.last().map_or(0, |end| *end as usize) == text.len()
-            && text_ends.windows(2).all(|pair| pair[0] <= pair[1])
-            && text_ends
-                .iter()
-                .all(|end| text.is_char_boundary(*end as usize))
-            && kinds.iter().all(|kind| match *kind {
-                PackedKind::LocalIdentifier(index)
-                | PackedKind::FreeIdentifier(index)
-                | PackedKind::MemberIdentifier(index)
-                | PackedKind::StringLiteral(index)
-                | PackedKind::NumericLiteral(index)
-                | PackedKind::TemplateLiteral(index)
-                | PackedKind::RegExpLiteral(index)
-                | PackedKind::Boundary(index) => (index as usize) < text_count,
-                _ => true,
-            })
-    }
-
-    /// The stream of the parts that [`Self::parts`] gave, or `None` when the
-    /// parts do not agree.
-    pub(super) fn from_parts(
-        kinds: &[PackedKind],
-        spans: impl ExactSizeIterator<Item = Span>,
-        text: String,
-        text_ends: Vec<u32>,
-    ) -> Option<Self> {
-        if !Self::parts_agree(kinds, spans.len(), &text, &text_ends) {
-            return None;
-        }
-        let tokens = kinds
-            .iter()
-            .zip(spans)
-            .map(|(kind, span)| PackedToken { kind: *kind, span })
-            .collect();
-        Some(Self {
-            tokens,
-            text,
-            text_ends,
-        })
     }
 }
 
@@ -496,58 +409,5 @@ mod tests {
     #[test]
     fn a_packed_token_takes_16_bytes() {
         assert_eq!(std::mem::size_of::<PackedToken>(), 16);
-    }
-
-    #[test]
-    fn the_cache_parts_round_trip() {
-        let stream = TokenStream::from(sample());
-        let (kinds, spans, text, text_ends) = stream.parts();
-        let rebuilt = TokenStream::from_parts(
-            &kinds,
-            spans.iter().map(|&span| span.into()),
-            text.to_owned(),
-            text_ends.to_vec(),
-        );
-        assert_eq!(rebuilt, Some(stream));
-    }
-
-    #[test]
-    fn parts_that_do_not_agree_give_no_stream() {
-        let stream = TokenStream::from(sample());
-        let (kinds, spans, text, text_ends) = stream.parts();
-        let spans = || spans.iter().map(|&span| span.into());
-        let short_text = text[..text.len() - 1].to_owned();
-        assert_eq!(
-            TokenStream::from_parts(&kinds, spans(), short_text, text_ends.to_vec()),
-            None
-        );
-        assert_eq!(
-            TokenStream::from_parts(&kinds[1..], spans(), text.to_owned(), text_ends.to_vec()),
-            None
-        );
-        let mut bad_kinds = kinds.clone();
-        bad_kinds[2] = PackedKind::LocalIdentifier(u32::MAX);
-        assert_eq!(
-            TokenStream::from_parts(&bad_kinds, spans(), text.to_owned(), text_ends.to_vec()),
-            None
-        );
-        let mut bad_regex_kinds = kinds.clone();
-        bad_regex_kinds[9] = PackedKind::RegExpLiteral(u32::MAX);
-        assert_eq!(
-            TokenStream::from_parts(
-                &bad_regex_kinds,
-                spans(),
-                text.to_owned(),
-                text_ends.to_vec()
-            ),
-            None
-        );
-        // "é" is two bytes, so an end inside it is not a char boundary.
-        let mut split_char = text_ends.to_vec();
-        split_char[1] -= 1;
-        assert_eq!(
-            TokenStream::from_parts(&kinds, spans(), text.to_owned(), split_char),
-            None
-        );
     }
 }

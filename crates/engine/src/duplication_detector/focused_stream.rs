@@ -5,7 +5,7 @@
 //! the corpus totals, and drop immediately when they share no rolling shingle
 //! with any focus file.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fallow_types::discover::DiscoveredFile;
 use rayon::prelude::*;
@@ -15,7 +15,7 @@ use super::SmallFileMarkers;
 
 use super::{
     DuplicationTokenizeContext, TokenCacheEntry, TokenizeOutcome, TokenizedCorpus, TokenizedFile,
-    cache::{TokenCache, TokenCacheFile, TokenPayload},
+    cache::{TokenCache, TokenPayload},
     normalize::{NormalizationPlan, normalize_and_hash_plan},
     range_mask, shingle_filter, should_skip_duplicate_file, tokenize, tokenize_duplication_file,
     tokenize_uncached_file,
@@ -30,7 +30,7 @@ const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::Corpus
 /// The result of the first pass over one file.
 enum FileStep<'a> {
     /// The token cache holds the tokens of this file.
-    Cached(&'a Path, std::fs::Metadata),
+    Cached(&'a DiscoveredFile, std::fs::Metadata),
     Done(TokenizeOutcome),
 }
 
@@ -49,7 +49,7 @@ fn compact(outcome: &mut TokenizeOutcome) {
         && matches!(file.detail, super::TokenDetail::Full)
     {
         let tokens = std::mem::take(&mut file.file_tokens.tokens);
-        file.detail = super::TokenDetail::Exact(tokens.into_exact());
+        file.detail = super::TokenDetail::Exact(tokens.to_exact());
         file.file_tokens.function_spans = Vec::new();
     }
 }
@@ -59,17 +59,17 @@ fn compact(outcome: &mut TokenizeOutcome) {
 ///
 /// A run with a token cache saves the cache first and then moves the cached
 /// tokens into the result. So the run never holds two copies of them, and the
-/// saved cache has every entry. `cache_file` comes with the time before the run
+/// saved cache has every entry. `cache` comes with the time before the run
 /// took file metadata and read sources.
 pub(super) fn tokenize_duplication_files(
     input: &super::TokenizeCorpusInput<'_>,
     ctx: &DuplicationTokenizeContext<'_>,
-    cache_file: Option<(TokenCacheFile, u64)>,
+    cache: Option<(TokenCache, u64)>,
 ) -> (Vec<TokenizedFile>, Vec<SmallFileMarkers>) {
     let can_compact = can_compact(input, ctx.normalization);
-    let outcomes: Vec<TokenizeOutcome> = match cache_file {
-        Some((cache_file, read_started_ns)) => {
-            tokenize_with_cache(input, ctx, &cache_file, read_started_ns, can_compact)
+    let outcomes: Vec<TokenizeOutcome> = match cache {
+        Some((cache, read_started_ns)) => {
+            tokenize_with_cache(input, ctx, cache, read_started_ns, can_compact)
         }
         // Drop unused token data on the worker that allocated it. The next
         // file can reuse that memory before the corpus reaches the shingle
@@ -102,11 +102,10 @@ pub(super) fn tokenize_duplication_files(
 fn tokenize_with_cache(
     input: &super::TokenizeCorpusInput<'_>,
     ctx: &DuplicationTokenizeContext<'_>,
-    cache_file: &TokenCacheFile,
+    mut cache: TokenCache,
     read_started_ns: u64,
     can_compact: bool,
 ) -> Vec<TokenizeOutcome> {
-    let mut cache = TokenCache::decode(cache_file);
     let steps: Vec<FileStep<'_>> = input
         .files
         .par_iter()
@@ -119,7 +118,7 @@ fn tokenize_with_cache(
                 .get(&file.path, &metadata, ctx.token_cache_mode)
                 .is_some()
             {
-                return Some(FileStep::Cached(&file.path, metadata));
+                return Some(FileStep::Cached(file, metadata));
             }
             tokenize_uncached_file(file, ctx, Some(metadata)).map(FileStep::Done)
         })
@@ -127,8 +126,8 @@ fn tokenize_with_cache(
 
     for step in &steps {
         match step {
-            FileStep::Cached(path, metadata) => {
-                cache.refresh_fingerprint(path, metadata, read_started_ns);
+            FileStep::Cached(file, metadata) => {
+                cache.refresh_fingerprint(&file.path, metadata, read_started_ns);
             }
             FileStep::Done(TokenizeOutcome::Tokenized(file)) => {
                 if let Some(metadata) = &file.metadata {
@@ -160,17 +159,22 @@ fn tokenize_with_cache(
     let cached: Vec<_> = steps
         .iter()
         .map(|step| match step {
-            FileStep::Cached(path, _) => entries.take(path).map(|entry| (*path, entry)),
+            FileStep::Cached(file, _) => entries.take(&file.path).map(|entry| (*file, entry)),
             FileStep::Done(_) => None,
         })
         .collect();
     drop(entries);
     let min_tokens = ctx.config.min_tokens;
+    let reads_names =
+        super::consistency_scope_for_plan(ctx.normalization) != super::ConsistencyScope::Disabled;
     let restored: Vec<Option<TokenizeOutcome>> = cached
         .into_par_iter()
         .map(|cached| {
-            let (path, entry) = cached?;
-            entry.into_outcome(path, min_tokens, can_compact)
+            let (file, entry) = cached?;
+            if entry.needs_source(min_tokens, reads_names) {
+                return tokenize_uncached_file(file, ctx, None);
+            }
+            entry.into_outcome(&file.path, min_tokens, reads_names)
         })
         .collect();
 
@@ -195,8 +199,8 @@ pub(super) fn read_token_cache_entry(
     ctx: &DuplicationTokenizeContext<'_>,
 ) -> Option<TokenCacheEntry> {
     let raw = std::fs::read_to_string(&file.path).ok()?;
-    let track_roles = ctx.fills_token_cache
-        || ctx.normalization.identifiers == super::normalize::IdentifierBlinding::LocalsOnly;
+    let track_roles =
+        ctx.normalization.identifiers == super::normalize::IdentifierBlinding::LocalsOnly;
     let file_tokens = tokenize::tokenize_owned_with_options(
         &file.path,
         raw,

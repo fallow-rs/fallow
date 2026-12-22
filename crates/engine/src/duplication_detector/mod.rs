@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use globset::{GlobSet, GlobSetBuilder};
 use rustc_hash::FxHashSet;
 
-use cache::{TokenCacheEntry, TokenCacheFile, TokenCacheMode};
+use cache::{TokenCache, TokenCacheEntry, TokenCacheMode};
 pub use deepdive::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
     clone_fingerprints, dominant_identifier, group_refactoring_suggestion,
@@ -172,8 +172,6 @@ struct DuplicationTokenizeContext<'a> {
     config: &'a DuplicationConfig,
     extra_ignores: Option<&'a IgnoreSet>,
     default_skip_counts: &'a [AtomicUsize],
-    /// The run stores the tokens in the token cache.
-    fills_token_cache: bool,
     token_cache_mode: TokenCacheMode,
     normalization: NormalizationPlan,
     type_stripping: TypeStripping,
@@ -241,11 +239,13 @@ fn tokenize_corpus_for_duplication_with_plan(
     );
 
     let token_cache_mode = TokenCacheMode::new(normalization, type_stripping, skip_imports);
+    // Near detection reads the names, the literals and the function spans of
+    // every file. The cache does not store them, so it saves no work there.
     let cache_root = input
         .cache_root
-        .filter(|_| files.len() >= config.min_corpus_size_for_token_cache);
-    let token_cache_file = cache_root.map(|cache_root| {
-        TokenCacheFile::read(
+        .filter(|_| !config.near && files.len() >= config.min_corpus_size_for_token_cache);
+    let token_cache = cache_root.map(|cache_root| {
+        TokenCache::load(
             cache_root,
             &fallow_io::path_guard::cache_write_base(input.root, cache_root),
         )
@@ -263,7 +263,6 @@ fn tokenize_corpus_for_duplication_with_plan(
         config,
         extra_ignores: input.extra_ignores,
         default_skip_counts: input.default_skip_counts,
-        fills_token_cache: cache_root.is_some(),
         token_cache_mode,
         normalization,
         type_stripping,
@@ -284,7 +283,7 @@ fn tokenize_corpus_for_duplication_with_plan(
     let (file_data, small_files) = focused_stream::tokenize_duplication_files(
         &input,
         &ctx,
-        token_cache_file.map(|file| (file, read_started_ns)),
+        token_cache.map(|cache| (cache, read_started_ns)),
     );
 
     tracing::info!(
@@ -753,8 +752,7 @@ fn tokenize_duplication_source(
     ctx: &DuplicationTokenizeContext<'_>,
     source: &str,
 ) -> tokenize::FileTokens {
-    let track_roles =
-        ctx.fills_token_cache || ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
+    let track_roles = ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
     tokenize::tokenize_file_with_role_tracking(
         &file.path,
         source,

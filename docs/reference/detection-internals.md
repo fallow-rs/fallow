@@ -2438,9 +2438,24 @@ as the duplication pass, and `fallow duplication` does not run it.
 16 bytes: a `PackedKind` with the index of its text, and the span. The texts
 of all identifiers and literals of the file are in one buffer. A reader gets a
 `TokenRef` with a `TokenKindRef` that borrows its text. The token visitor
-writes into the stream, so it allocates no string for each token. The token
-cache stores the parts of the stream, so a change of `PackedKind` or of the
-text layout needs a `DUPLICATION_CACHE_VERSION` bump.
+writes into the stream, so it allocates no string for each token.
+
+The token cache stores only the data that exact detection reads: the hash, the
+span and the `ExactKind` of each token, the invocation and literal argument
+spans, the line count, the suppression markers, and a digest of the source. A
+change of these parts or of a token hash needs a `DUPLICATION_CACHE_VERSION`
+bump. The cache does not store the source or the token texts, so a warm run
+reads a source again in these cases:
+
+- The file holds a reported clone. The detector reads the source for the lines
+  and the fragment, and drops the instance when the digest does not match.
+- The file has a range marker. The range mask needs the line of each token.
+- The mode compares identifier names (`structural`, or a normalization with
+  `consistentIdentifiers`). Only the files that the shingle filter keeps, and
+  the files with markers, are tokenized again.
+
+Near detection reads the names and the function spans of every file, so a run
+with `duplication.near` does not use the token cache.
 
 In a bare run where health shares the parse of the dead-code analysis, the
 duplication analysis uses that parse (issue #5793):
