@@ -32,6 +32,7 @@ use consumers::{
 use extract::{ExportContract, FileContracts, extract_file_contracts, is_contract_source};
 
 /// Inputs for computing syntactic export contract deltas on a review brief.
+#[derive(Clone, Copy)]
 pub struct ContractDeltaInput<'a> {
     /// Repository root path.
     pub root: &'a Path,
@@ -363,7 +364,7 @@ fn classify_head_exports(
     for (name, head_exp) in &head.exports {
         match base.exports.get(name) {
             Some(base_exp) => {
-                classify_existing_export(file, name, base_exp, head_exp, scope, ctx, deltas);
+                classify_existing_export(file, name, (base_exp, head_exp), scope, ctx, deltas);
             }
             None => {
                 let split = export_split(file, name, ctx);
@@ -384,8 +385,7 @@ fn classify_head_exports(
 fn classify_existing_export(
     file: &ComparedFile,
     name: &str,
-    base_exp: &ExportContract,
-    head_exp: &ExportContract,
+    (base_exp, head_exp): (&ExportContract, &ExportContract),
     scope: &ChangedScope,
     ctx: &ClassifyContext<'_>,
     deltas: &mut ContractDeltas,

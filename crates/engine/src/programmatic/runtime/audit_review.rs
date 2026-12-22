@@ -93,14 +93,16 @@ fn build(
         head.workspace_roots.as_ref(),
         &changed_files,
     );
-    deltas.contract_deltas = brief_contract_deltas(
-        root,
-        &output.base_ref,
-        graph,
-        &changed_files,
-        &head.all_unresolved_imports,
-        diff.as_ref(),
-    );
+    deltas.contract_deltas = graph.map(|g| {
+        brief_contract_deltas(
+            root,
+            &output.base_ref,
+            g,
+            &changed_files,
+            &head.all_unresolved_imports,
+            diff.as_ref(),
+        )
+    });
     let check = ReviewCheck {
         config: &head.config,
         results: &head.results,
@@ -162,25 +164,23 @@ fn brief_weakening_signals(
 fn brief_contract_deltas(
     root: &std::path::Path,
     base_ref: &str,
-    graph: Option<&crate::module_graph::RetainedModuleGraph>,
+    graph: &crate::module_graph::RetainedModuleGraph,
     changed_files: &FxHashSet<std::path::PathBuf>,
     unresolved_imports: &[fallow_types::output_dead_code::UnresolvedImportFinding],
     diff_index: Option<&DiffIndex>,
-) -> Option<fallow_output::ContractDeltas> {
-    graph.map(|g| {
-        crate::programmatic::contract_deltas::compute_contract_deltas(
-            crate::programmatic::contract_deltas::ContractDeltaInput {
-                root,
-                base_ref,
-                graph: g,
-                changed_files,
-                unresolved_imports,
-                parsed_modules: None,
-                diff_index,
-                scope_to_diff: false,
-            },
-        )
-    })
+) -> fallow_output::ContractDeltas {
+    crate::programmatic::contract_deltas::compute_contract_deltas(
+        crate::programmatic::contract_deltas::ContractDeltaInput {
+            root,
+            base_ref,
+            graph,
+            changed_files,
+            unresolved_imports,
+            parsed_modules: None,
+            diff_index,
+            scope_to_diff: false,
+        },
+    )
 }
 
 fn export_reach_evidence(

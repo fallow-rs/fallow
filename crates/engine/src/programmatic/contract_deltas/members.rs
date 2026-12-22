@@ -20,7 +20,7 @@ use super::normalize::{
 };
 
 impl<'a> ExtractCtx<'a> {
-    pub(crate) fn extract_function(
+    pub(super) fn extract_function(
         &self,
         export_name: &str,
         func: &Function<'a>,
@@ -73,7 +73,7 @@ impl<'a> ExtractCtx<'a> {
         }
     }
 
-    pub(crate) fn extract_arrow(
+    pub(super) fn extract_arrow(
         &self,
         export_name: &str,
         arrow: &ArrowFunctionExpression<'a>,
@@ -122,7 +122,7 @@ impl<'a> ExtractCtx<'a> {
         }
     }
 
-    pub(crate) fn extract_var_decl(
+    pub(super) fn extract_var_decl(
         &self,
         var_decl: &VariableDeclaration<'a>,
     ) -> Vec<ExportContract> {
@@ -234,7 +234,7 @@ impl<'a> ExtractCtx<'a> {
         }
     }
 
-    pub(crate) fn extract_type_alias(&self, ta: &TSTypeAliasDeclaration<'a>) -> ExportContract {
+    pub(super) fn extract_type_alias(&self, ta: &TSTypeAliasDeclaration<'a>) -> ExportContract {
         let name = ta.id.name.to_string();
         let mut own_generics = FxHashSet::default();
         let mut refs = SignatureRefs::default();
@@ -252,7 +252,7 @@ impl<'a> ExtractCtx<'a> {
         }
     }
 
-    pub(crate) fn extract_interface(&self, iface: &TSInterfaceDeclaration<'a>) -> ExportContract {
+    pub(super) fn extract_interface(&self, iface: &TSInterfaceDeclaration<'a>) -> ExportContract {
         let name = iface.id.name.to_string();
         let mut own_generics = FxHashSet::default();
         let mut refs = SignatureRefs::default();
@@ -293,7 +293,7 @@ impl<'a> ExtractCtx<'a> {
         }
     }
 
-    pub(crate) fn extract_enum(&self, en: &TSEnumDeclaration<'a>) -> ExportContract {
+    pub(super) fn extract_enum(&self, en: &TSEnumDeclaration<'a>) -> ExportContract {
         let name = en.id.name.to_string();
         let const_prefix = if en.r#const { "const " } else { "" };
         let mut refs = SignatureRefs::default();
@@ -318,7 +318,7 @@ impl<'a> ExtractCtx<'a> {
         }
     }
 
-    pub(crate) fn extract_class(
+    pub(super) fn extract_class(
         &self,
         export_name: &str,
         cls: &Class<'a>,

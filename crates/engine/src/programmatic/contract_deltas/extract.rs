@@ -19,44 +19,44 @@ use super::normalize::{
 
 /// Extracted syntactic contract of one exported symbol in a single file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExportContract {
-    pub(crate) name: String,
-    pub(crate) line: u32,
-    pub(crate) signature: String,
+pub(super) struct ExportContract {
+    pub(super) name: String,
+    pub(super) line: u32,
+    pub(super) signature: String,
     /// Hash of comment-stripped tokens for each unannotated body or initializer.
-    pub(crate) inferred_bodies: Vec<(ContractIncompleteReason, u64)>,
+    pub(super) inferred_bodies: Vec<(ContractIncompleteReason, u64)>,
     /// Type, value, and inline `import()` references in this export's signature
     /// or inferred body.
-    pub(crate) refs: SignatureRefs,
-    pub(crate) is_re_export: bool,
+    pub(super) refs: SignatureRefs,
+    pub(super) is_re_export: bool,
 }
 
 /// Extracted local type/interface/enum/class declaration for indirect-change
 /// tracking.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalTypeDecl {
-    pub(crate) signature: String,
-    pub(crate) refs: SignatureRefs,
+pub(super) struct LocalTypeDecl {
+    pub(super) signature: String,
+    pub(super) refs: SignatureRefs,
 }
 
 /// All syntactic contracts extracted from one source file.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct FileContracts {
-    pub(crate) exports: BTreeMap<String, ExportContract>,
-    pub(crate) local_types: FxHashMap<String, LocalTypeDecl>,
+pub(super) struct FileContracts {
+    pub(super) exports: BTreeMap<String, ExportContract>,
+    pub(super) local_types: FxHashMap<String, LocalTypeDecl>,
     /// Comment-stripped token hash of each top-level value declaration
     /// (functions, variables) for `typeof`, `ReturnType<typeof>`, enum consts,
     /// and local helper inference.
-    pub(crate) local_value_hashes: FxHashMap<String, u64>,
-    pub(crate) has_cjs_exports: bool,
-    pub(crate) is_sfc_or_astro: bool,
-    pub(crate) full_file_tokens_hash: u64,
+    pub(super) local_value_hashes: FxHashMap<String, u64>,
+    pub(super) has_cjs_exports: bool,
+    pub(super) is_sfc_or_astro: bool,
+    pub(super) full_file_tokens_hash: u64,
     /// Unmodeled export forms that default to `incomplete`.
-    pub(crate) unmodeled_exports: Vec<(String, u32, String)>,
+    pub(super) unmodeled_exports: Vec<(String, u32, String)>,
 }
 
 /// True when `path` is a JS/TS/Vue/Svelte/Astro source file.
-pub(crate) fn is_contract_source(path: &Path) -> bool {
+pub(super) fn is_contract_source(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
         Some(
@@ -75,7 +75,7 @@ pub(crate) fn is_contract_source(path: &Path) -> bool {
 }
 
 /// Extract all exported contracts and local declarations from `source`.
-pub(crate) fn extract_file_contracts(
+pub(super) fn extract_file_contracts(
     path: &Path,
     source: &str,
 ) -> Result<FileContracts, ContractIncompleteReason> {
@@ -183,10 +183,10 @@ fn extract_from_program(
     }
 }
 
-pub(crate) struct ExtractCtx<'a> {
-    pub(crate) source: &'a str,
-    pub(crate) offsets: &'a [u32],
-    pub(crate) comments: &'a [Comment],
+pub(super) struct ExtractCtx<'a> {
+    pub(super) source: &'a str,
+    pub(super) offsets: &'a [u32],
+    pub(super) comments: &'a [Comment],
     local_decls: FxHashMap<String, ExportContract>,
     local_overloads: FxHashMap<String, Vec<ExportContract>>,
     local_types: FxHashMap<String, LocalTypeDecl>,
@@ -198,15 +198,15 @@ pub(crate) struct ExtractCtx<'a> {
 }
 
 impl<'a> ExtractCtx<'a> {
-    pub(crate) fn line_of(&self, span: Span) -> u32 {
+    pub(super) fn line_of(&self, span: Span) -> u32 {
         byte_offset_to_line_col(self.offsets, span.start).0
     }
 
-    pub(crate) fn norm(&self, span: Span) -> String {
+    pub(super) fn norm(&self, span: Span) -> String {
         normalize_ts_span(self.source, span, self.comments)
     }
 
-    pub(crate) fn tokens_hash(&self, span: Span) -> u64 {
+    pub(super) fn tokens_hash(&self, span: Span) -> u64 {
         span_tokens_hash(self.source, span, self.comments)
     }
 

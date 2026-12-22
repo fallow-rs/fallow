@@ -53,29 +53,7 @@ pub(super) fn print_deltas_human(deltas: &ReviewDeltas) {
         }
     }
     if let Some(contracts) = &deltas.contract_deltas {
-        if !contracts.changed.is_empty() {
-            eprintln!(
-                "  export contracts changed: {} export{}",
-                contracts.changed.len(),
-                crate::report::plural(contracts.changed.len()),
-            );
-            for item in contracts.changed.iter().take(10) {
-                eprintln!(
-                    "    changed {}::{} ({} consumer{})",
-                    item.file,
-                    item.export_name,
-                    item.consumer_count,
-                    crate::report::plural(item.consumer_count),
-                );
-            }
-        }
-        if !contracts.incomplete.is_empty() {
-            eprintln!(
-                "  export contracts incomplete: {} export{} (see --format json)",
-                contracts.incomplete.len(),
-                crate::report::plural(contracts.incomplete.len()),
-            );
-        }
+        print_contract_deltas_human(contracts);
     }
     for line in crate::audit::manifest_deltas::workspace_change_lines(
         &deltas.workspace_package_added,
@@ -110,9 +88,33 @@ const MAX_SKIPPED_LINES: usize = 10;
 /// Empty when no entry point is skipped. A `skipped` line names an entry point
 /// that the change touches, at most [`MAX_SKIPPED_LINES`] of them. One count
 /// line holds the rest, so a fixed gap does not repeat in each brief.
-pub fn signature_coverage_lines(
-    coverage: &fallow_output::PublicApiSignatureCoverage,
-) -> Vec<String> {
+pub fn print_contract_deltas_human(contracts: &fallow_output::ContractDeltas) {
+    if !contracts.changed.is_empty() {
+        eprintln!(
+            "  export contracts changed: {} export{}",
+            contracts.changed.len(),
+            crate::report::plural(contracts.changed.len()),
+        );
+        for item in contracts.changed.iter().take(10) {
+            eprintln!(
+                "    changed {}::{} ({} consumer{})",
+                item.file,
+                item.export_name,
+                item.consumer_count,
+                crate::report::plural(item.consumer_count),
+            );
+        }
+    }
+    if !contracts.incomplete.is_empty() {
+        eprintln!(
+            "  export contracts incomplete: {} export{} (see --format json)",
+            contracts.incomplete.len(),
+            crate::report::plural(contracts.incomplete.len()),
+        );
+    }
+}
+
+fn signature_coverage_lines(coverage: &fallow_output::PublicApiSignatureCoverage) -> Vec<String> {
     let skipped = &coverage.entry_points_skipped;
     if skipped.is_empty() {
         return Vec::new();

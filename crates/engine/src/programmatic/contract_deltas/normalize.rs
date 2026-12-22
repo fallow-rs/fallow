@@ -88,7 +88,7 @@ enum Tok {
 /// Remove only the comment byte ranges produced by Oxc's lexer, replacing each
 /// comment with a space so adjacent tokens never merge and regex literals
 /// containing `//` are untouched.
-pub(crate) fn strip_oxc_comments(source: &str, span: Span, comments: &[Comment]) -> String {
+pub(super) fn strip_oxc_comments(source: &str, span: Span, comments: &[Comment]) -> String {
     let start = span.start as usize;
     let end = (span.end as usize).min(source.len());
     if start >= end {
@@ -121,7 +121,7 @@ pub(crate) fn strip_oxc_comments(source: &str, span: Span, comments: &[Comment])
 
 /// Hash the comment-stripped, whitespace-normalized tokens of `span` using Oxc
 /// comment spans so regex literals containing `//` are hashed accurately.
-pub(crate) fn span_tokens_hash(source: &str, span: Span, comments: &[Comment]) -> u64 {
+pub(super) fn span_tokens_hash(source: &str, span: Span, comments: &[Comment]) -> u64 {
     let stripped = strip_oxc_comments(source, span, comments);
     let mut buf = Vec::with_capacity(stripped.len());
     for tok in lex_stripped(&stripped, false) {
@@ -137,13 +137,13 @@ pub(crate) fn span_tokens_hash(source: &str, span: Span, comments: &[Comment]) -
 /// Normalize a TypeScript signature fragment: strip Oxc comments, unify single
 /// and double quotes, drop leading union/intersection bars, normalize member
 /// separators inside `{ ... }` to `;`, and drop trailing commas/semicolons.
-pub(crate) fn normalize_ts_span(source: &str, span: Span, comments: &[Comment]) -> String {
+pub(super) fn normalize_ts_span(source: &str, span: Span, comments: &[Comment]) -> String {
     let stripped = strip_oxc_comments(source, span, comments);
     normalize_stripped_ts(&stripped)
 }
 
 /// Normalize a comment-free TypeScript fragment string.
-pub(crate) fn normalize_stripped_ts(input: &str) -> String {
+pub(super) fn normalize_stripped_ts(input: &str) -> String {
     let raw = lex_stripped(input, true);
     let canonical = canonicalize_ts_tokens(&raw);
     let mut out = String::new();
@@ -163,6 +163,11 @@ pub(crate) fn normalize_stripped_ts(input: &str) -> String {
 }
 
 fn canonicalize_ts_tokens(raw: &[Tok]) -> Vec<Tok> {
+    let no_nl = normalize_member_separators(raw);
+    strip_edge_punctuation(&no_nl)
+}
+
+fn normalize_member_separators(raw: &[Tok]) -> Vec<Tok> {
     let mut no_nl: Vec<Tok> = Vec::with_capacity(raw.len());
     let mut brace_depth: usize = 0;
 
@@ -171,10 +176,8 @@ fn canonicalize_ts_tokens(raw: &[Tok]) -> Vec<Tok> {
             Tok::Newline => {
                 // Convert newline between interface/type-literal members into `;`.
                 if brace_depth > 0
-                    && let Some(prev) = no_nl.last()
-                    && let Some(next) = next_non_newline(raw, idx + 1)
-                    && ends_member(prev)
-                    && starts_member(next)
+                    && no_nl.last().is_some_and(ends_member)
+                    && next_non_newline(raw, idx + 1).is_some_and(starts_member)
                 {
                     no_nl.push(Tok::Punct(";".to_string()));
                 }
@@ -188,44 +191,46 @@ fn canonicalize_ts_tokens(raw: &[Tok]) -> Vec<Tok> {
                 no_nl.push(tok.clone());
             }
             Tok::Punct(p) if p == "," && brace_depth > 0 => {
-                // Inside `{ ... }` type bodies, normalize `,` member separator to `;`.
-                if let Some(next) = next_non_newline(raw, idx + 1)
-                    && !matches!(next, Tok::Punct(n) if n == "}")
-                {
-                    no_nl.push(Tok::Punct(";".to_string()));
-                } else {
-                    no_nl.push(tok.clone());
-                }
+                let before_close = matches!(
+                    next_non_newline(raw, idx + 1),
+                    Some(Tok::Punct(n)) if n == "}"
+                );
+                let sep = if before_close { "," } else { ";" };
+                no_nl.push(Tok::Punct(sep.to_string()));
             }
             _ => no_nl.push(tok.clone()),
         }
     }
+    no_nl
+}
 
+fn strip_edge_punctuation(no_nl: &[Tok]) -> Vec<Tok> {
     let mut out = Vec::with_capacity(no_nl.len());
     for (idx, tok) in no_nl.iter().enumerate() {
         let next = no_nl.get(idx + 1);
         let prev = out.last();
-        // Drop leading `|` or `&` at the start of a union/intersection type.
-        if matches!(tok, Tok::Punct(p) if p == "|" || p == "&")
-            && match prev {
-                None => true,
-                Some(Tok::Punct(s)) => {
-                    matches!(s.as_str(), "=" | "(" | ":" | "=>" | "<" | "," | "{" | ";")
-                }
-                _ => false,
-            }
-        {
-            continue;
-        }
-        // Drop trailing `,` or `;` before closing delimiters.
-        if matches!(tok, Tok::Punct(p) if p == "," || p == ";")
-            && matches!(next, Some(Tok::Punct(n)) if matches!(n.as_str(), "}" | ")" | "]" | ">"))
-        {
+        if is_leading_union_or_intersection(tok, prev) || is_trailing_separator(tok, next) {
             continue;
         }
         out.push(tok.clone());
     }
     out
+}
+
+fn is_leading_union_or_intersection(tok: &Tok, prev: Option<&Tok>) -> bool {
+    matches!(tok, Tok::Punct(p) if p == "|" || p == "&")
+        && match prev {
+            None => true,
+            Some(Tok::Punct(s)) => {
+                matches!(s.as_str(), "=" | "(" | ":" | "=>" | "<" | "," | "{" | ";")
+            }
+            _ => false,
+        }
+}
+
+fn is_trailing_separator(tok: &Tok, next: Option<&Tok>) -> bool {
+    matches!(tok, Tok::Punct(p) if p == "," || p == ";")
+        && matches!(next, Some(Tok::Punct(n)) if matches!(n.as_str(), "}" | ")" | "]" | ">"))
 }
 
 fn next_non_newline(tokens: &[Tok], mut idx: usize) -> Option<&Tok> {
@@ -374,17 +379,17 @@ fn needs_space(prev: &Tok, next: &Tok) -> bool {
 
 /// Type and value references collected from a signature.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct SignatureRefs {
+pub(super) struct SignatureRefs {
     /// Referenced type identifiers (excluding own generics and built-ins).
-    pub(crate) types: BTreeSet<String>,
+    pub(super) types: BTreeSet<String>,
     /// Value identifiers referenced by `typeof X` or enum member initializers.
-    pub(crate) values: BTreeSet<String>,
+    pub(super) values: BTreeSet<String>,
     /// Specifiers from inline `import("./t").T` type expressions.
-    pub(crate) import_type_specifiers: BTreeSet<String>,
+    pub(super) import_type_specifiers: BTreeSet<String>,
 }
 
 impl SignatureRefs {
-    pub(crate) fn extend(&mut self, other: Self) {
+    pub(super) fn extend(&mut self, other: Self) {
         self.types.extend(other.types);
         self.values.extend(other.values);
         self.import_type_specifiers
@@ -441,7 +446,7 @@ fn collect_ts_type_name_as_value(name: &TSTypeName<'_>, refs: &mut SignatureRefs
     }
 }
 
-pub(crate) fn collect_type_refs(
+pub(super) fn collect_type_refs(
     ty: &TSType<'_>,
     own_generics: &FxHashSet<&str>,
     refs: &mut SignatureRefs,
@@ -450,7 +455,7 @@ pub(crate) fn collect_type_refs(
     collector.visit_ts_type(ty);
 }
 
-pub(crate) fn collect_type_refs_from_type_params(
+pub(super) fn collect_type_refs_from_type_params(
     tp: &TSTypeParameterDeclaration<'_>,
     own_generics: &FxHashSet<&str>,
     refs: &mut SignatureRefs,
@@ -459,7 +464,7 @@ pub(crate) fn collect_type_refs_from_type_params(
     collector.visit_ts_type_parameter_declaration(tp);
 }
 
-pub(crate) fn collect_type_refs_from_signature(
+pub(super) fn collect_type_refs_from_signature(
     sig: &oxc_ast::ast::TSSignature<'_>,
     own_generics: &FxHashSet<&str>,
     refs: &mut SignatureRefs,
@@ -468,7 +473,7 @@ pub(crate) fn collect_type_refs_from_signature(
     collector.visit_ts_signature(sig);
 }
 
-pub(crate) fn collect_type_refs_from_index_sig(
+pub(super) fn collect_type_refs_from_index_sig(
     sig: &oxc_ast::ast::TSIndexSignature<'_>,
     own_generics: &FxHashSet<&str>,
     refs: &mut SignatureRefs,
@@ -477,7 +482,7 @@ pub(crate) fn collect_type_refs_from_index_sig(
     collector.visit_ts_index_signature(sig);
 }
 
-pub(crate) fn collect_ts_type_name(
+pub(super) fn collect_ts_type_name(
     name: &TSTypeName<'_>,
     own_generics: &FxHashSet<&str>,
     refs: &mut SignatureRefs,
@@ -493,7 +498,7 @@ pub(crate) fn collect_ts_type_name(
     }
 }
 
-pub(crate) fn record_type_name(
+pub(super) fn record_type_name(
     name: &str,
     own_generics: &FxHashSet<&str>,
     refs: &mut SignatureRefs,
@@ -505,7 +510,7 @@ pub(crate) fn record_type_name(
 
 /// Collect all identifier references inside an expression or function body
 /// (used for unannotated inferred exports and enum member initializers).
-pub(crate) fn collect_expr_ident_refs(expr: &Expression<'_>, out: &mut BTreeSet<String>) {
+pub(super) fn collect_expr_ident_refs(expr: &Expression<'_>, out: &mut BTreeSet<String>) {
     struct IdentCollector<'a>(&'a mut BTreeSet<String>);
     impl<'a> Visit<'a> for IdentCollector<'_> {
         fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
@@ -516,7 +521,7 @@ pub(crate) fn collect_expr_ident_refs(expr: &Expression<'_>, out: &mut BTreeSet<
 }
 
 /// Collect all identifier references inside a function body.
-pub(crate) fn collect_body_ident_refs(
+pub(super) fn collect_body_ident_refs(
     body: &oxc_ast::ast::FunctionBody<'_>,
     out: &mut BTreeSet<String>,
 ) {
@@ -530,7 +535,7 @@ pub(crate) fn collect_body_ident_refs(
 }
 
 /// Detect whether `body` assigns to any `this.<prop>` field.
-pub(crate) fn has_this_property_assignment(body: &oxc_ast::ast::FunctionBody<'_>) -> bool {
+pub(super) fn has_this_property_assignment(body: &oxc_ast::ast::FunctionBody<'_>) -> bool {
     struct ThisFieldFinder(bool);
     impl<'a> Visit<'a> for ThisFieldFinder {
         fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -554,7 +559,7 @@ pub(crate) fn has_this_property_assignment(body: &oxc_ast::ast::FunctionBody<'_>
 /// Detect any CommonJS export pattern anywhere in `program`: `module.exports =`,
 /// `exports.x =`, `exports["x"] =`, `Object.defineProperty(exports, ...)`, or
 /// nested `const f = module.exports = ...`.
-pub(crate) fn program_has_cjs_exports(program: &Program<'_>) -> bool {
+pub(super) fn program_has_cjs_exports(program: &Program<'_>) -> bool {
     struct CjsFinder(bool);
     impl<'a> Visit<'a> for CjsFinder {
         fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -622,6 +627,6 @@ fn is_cjs_define_property(call: &CallExpression<'_>) -> bool {
 }
 
 /// Span helper for `Span` covering the entire source string.
-pub(crate) fn full_source_span(source: &str) -> Span {
+pub(super) fn full_source_span(source: &str) -> Span {
     Span::new(0, u32::try_from(source.len()).unwrap_or(u32::MAX))
 }

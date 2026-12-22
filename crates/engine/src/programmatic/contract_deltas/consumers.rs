@@ -15,14 +15,14 @@ use super::extract::{FileContracts, extract_file_contracts};
 
 /// Consumers of an export partitioned into outside-diff and in-diff sets.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ConsumerSplit {
-    pub(crate) outside_diff: Vec<String>,
-    pub(crate) in_diff: Vec<String>,
+pub(super) struct ConsumerSplit {
+    pub(super) outside_diff: Vec<String>,
+    pub(super) in_diff: Vec<String>,
 }
 
 /// Collect all uncapped, sorted consumers of an export on `file_id`, splitting
 /// non-diff consumers from consumers that are also in the diff.
-pub(crate) fn export_consumers(
+pub(super) fn export_consumers(
     graph: &ModuleGraph,
     root: &Path,
     file_id: FileId,
@@ -58,7 +58,7 @@ pub(crate) fn export_consumers(
 
 /// Collect all uncapped, sorted consumers still importing a removed export
 /// from `file_id` (directly or through barrel re-exports).
-pub(crate) fn removed_export_consumers(
+pub(super) fn removed_export_consumers(
     graph: &ModuleGraph,
     root: &Path,
     file_id: FileId,
@@ -102,7 +102,7 @@ pub(crate) fn removed_export_consumers(
 
 /// Find consumers of a deleted file (`rel_path`) using the head run's
 /// `unresolved_imports` (since a deleted file has no `FileId` in the head graph).
-pub(crate) fn deleted_file_consumers(
+pub(super) fn deleted_file_consumers(
     graph: &ModuleGraph,
     root: &Path,
     deleted_rel: &str,
@@ -127,27 +127,59 @@ pub(crate) fn deleted_file_consumers(
     }
 
     if let Some(modules) = parsed_modules {
-        for info in modules {
-            let Some(module) = graph.module(info.file_id) else {
-                continue;
-            };
-            let matches_deleted = info
-                .imports
-                .iter()
-                .map(|i| i.source.as_str())
-                .chain(info.re_exports.iter().map(|r| r.source.as_str()))
-                .chain(info.dynamic_imports.iter().map(|d| d.source.as_str()))
-                .chain(info.require_calls.iter().map(|r| r.source.as_str()))
-                .any(|spec| {
-                    specifier_targets_deleted(root, &module.path, spec, deleted_rel, deleted_stem)
-                });
-            if matches_deleted {
-                record_deleted_consumer(&module.path, root, in_diff_paths, &mut seen, &mut split);
-            }
-        }
+        collect_deleted_from_parsed_modules(
+            graph,
+            root,
+            (deleted_rel, deleted_stem),
+            modules,
+            in_diff_paths,
+            (&mut seen, &mut split),
+        );
     }
 
-    // If a barrel had the unresolved import, include its reverse-deps too.
+    expand_deleted_barrel_consumers(graph, root, in_diff_paths, &mut seen, &mut split);
+    sort_split(&mut split);
+    split
+}
+
+fn collect_deleted_from_parsed_modules(
+    graph: &ModuleGraph,
+    root: &Path,
+    deleted: (&str, &str),
+    modules: &[ModuleInfo],
+    in_diff_paths: &FxHashSet<String>,
+    (seen, split): (&mut FxHashSet<String>, &mut ConsumerSplit),
+) {
+    let (deleted_rel, deleted_stem) = deleted;
+    for info in modules {
+        let Some(module) = graph.module(info.file_id) else {
+            continue;
+        };
+        let matches_deleted = module_specifiers(info).any(|spec| {
+            specifier_targets_deleted(root, &module.path, spec, deleted_rel, deleted_stem)
+        });
+        if matches_deleted {
+            record_deleted_consumer(&module.path, root, in_diff_paths, seen, split);
+        }
+    }
+}
+
+fn module_specifiers(info: &ModuleInfo) -> impl Iterator<Item = &str> {
+    info.imports
+        .iter()
+        .map(|i| i.source.as_str())
+        .chain(info.re_exports.iter().map(|r| r.source.as_str()))
+        .chain(info.dynamic_imports.iter().map(|d| d.source.as_str()))
+        .chain(info.require_calls.iter().map(|r| r.source.as_str()))
+}
+
+fn expand_deleted_barrel_consumers(
+    graph: &ModuleGraph,
+    root: &Path,
+    in_diff_paths: &FxHashSet<String>,
+    seen: &mut FxHashSet<String>,
+    split: &mut ConsumerSplit,
+) {
     let mut extra_outside = Vec::new();
     let mut extra_in_diff = Vec::new();
     for module in graph.modules() {
@@ -155,23 +187,23 @@ pub(crate) fn deleted_file_consumers(
         if !seen.contains(&rel) {
             continue;
         }
-        for &rev_id in graph.reverse_deps(module.file_id) {
-            if let Some(rev) = graph.module(rev_id) {
-                let rev_rel = relative_key_path(&rev.path, root);
-                if seen.insert(rev_rel.clone()) {
-                    if in_diff_paths.contains(&rev_rel) {
-                        extra_in_diff.push(rev_rel);
-                    } else {
-                        extra_outside.push(rev_rel);
-                    }
+        for rev in graph
+            .reverse_deps(module.file_id)
+            .iter()
+            .filter_map(|&id| graph.module(id))
+        {
+            let rev_rel = relative_key_path(&rev.path, root);
+            if seen.insert(rev_rel.clone()) {
+                if in_diff_paths.contains(&rev_rel) {
+                    extra_in_diff.push(rev_rel);
+                } else {
+                    extra_outside.push(rev_rel);
                 }
             }
         }
     }
     split.outside_diff.extend(extra_outside);
     split.in_diff.extend(extra_in_diff);
-    sort_split(&mut split);
-    split
 }
 
 fn record_deleted_consumer(
@@ -195,7 +227,7 @@ fn record_deleted_consumer(
 /// Fallback consumer list for file-level incomplete entries (parse error, CJS,
 /// or SFC/Astro fallback): all modules referencing any export or importing
 /// `file_id`.
-pub(crate) fn all_file_consumers(
+pub(super) fn all_file_consumers(
     graph: &ModuleGraph,
     root: &Path,
     file_id: FileId,
@@ -224,14 +256,14 @@ pub(crate) fn all_file_consumers(
 
 /// Scope of changed types and values visible inside one changed file, including
 /// multi-hop type changes through unchanged intermediate files.
-pub(crate) struct ChangedScope {
-    pub(crate) types: FxHashSet<String>,
-    pub(crate) values: FxHashSet<String>,
+pub(super) struct ChangedScope {
+    pub(super) types: FxHashSet<String>,
+    pub(super) values: FxHashSet<String>,
 }
 
 /// Collect every local or imported type and value name whose definition changed
 /// in this diff, following multi-hop re-exports and intermediate unchanged files.
-pub(crate) fn collect_changed_scope(
+pub(super) fn collect_changed_scope(
     file_id: Option<FileId>,
     head: &FileContracts,
     base: &FileContracts,
@@ -239,65 +271,74 @@ pub(crate) fn collect_changed_scope(
     changed_exported: &FxHashSet<(FileId, String)>,
     unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
 ) -> ChangedScope {
-    let mut changed_types: FxHashSet<String> = FxHashSet::default();
-    let mut changed_values: FxHashSet<String> = FxHashSet::default();
+    let mut scope = collect_local_changes(head, base);
+    if let Some(fid) = file_id {
+        collect_imported_changes(fid, graph, changed_exported, unchanged_cache, &mut scope);
+    }
+    propagate_local_type_changes(head, &mut scope);
+    scope
+}
 
-    // 1. Local types and values whose declaration changed in this file.
+fn collect_local_changes(head: &FileContracts, base: &FileContracts) -> ChangedScope {
+    let mut types = FxHashSet::default();
+    let mut values = FxHashSet::default();
     for (name, head_decl) in &head.local_types {
         if base
             .local_types
             .get(name)
             .is_none_or(|b| b.signature != head_decl.signature)
         {
-            changed_types.insert(name.clone());
+            types.insert(name.clone());
         }
     }
     for (name, head_hash) in &head.local_value_hashes {
         if base.local_value_hashes.get(name) != Some(head_hash) {
-            changed_values.insert(name.clone());
+            values.insert(name.clone());
         }
     }
+    ChangedScope { types, values }
+}
 
-    // 2. Imported symbols resolved through the module graph (including multi-hop
-    // through unchanged intermediate files).
-    if let Some(fid) = file_id {
-        for (target_id, symbols) in graph.outgoing_symbol_edges(fid) {
-            for sym in symbols {
-                let imported = match sym.imported_name {
-                    ImportedNameRef::Named(name) => name,
-                    ImportedNameRef::Default => "default",
-                    ImportedNameRef::Namespace => "*",
-                    ImportedNameRef::SideEffect => continue,
+fn collect_imported_changes(
+    file_id: FileId,
+    graph: &ModuleGraph,
+    changed_exported: &FxHashSet<(FileId, String)>,
+    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    scope: &mut ChangedScope,
+) {
+    for (target_id, symbols) in graph.outgoing_symbol_edges(file_id) {
+        for sym in symbols {
+            let Some(imported) = imported_name_str(sym.imported_name) else {
+                continue;
+            };
+            if symbol_reaches_changed(
+                graph,
+                target_id,
+                imported,
+                changed_exported,
+                unchanged_cache,
+                0,
+            ) {
+                let local = if sym.local_name.is_empty() {
+                    imported
+                } else {
+                    sym.local_name
                 };
-                if symbol_reaches_changed(
-                    graph,
-                    target_id,
-                    imported,
-                    changed_exported,
-                    unchanged_cache,
-                    0,
-                ) {
-                    let local = if sym.local_name.is_empty() {
-                        imported
-                    } else {
-                        sym.local_name
-                    };
-                    changed_types.insert(local.to_string());
-                    changed_values.insert(local.to_string());
-                }
+                scope.types.insert(local.to_string());
+                scope.values.insert(local.to_string());
             }
         }
     }
+}
 
-    // 3. Fixed-point propagation through local type declarations.
+fn propagate_local_type_changes(head: &FileContracts, scope: &mut ChangedScope) {
     loop {
         let mut added = false;
         for (name, decl) in &head.local_types {
-            if !changed_types.contains(name)
-                && (decl.refs.types.iter().any(|t| changed_types.contains(t))
-                    || decl.refs.values.iter().any(|v| changed_values.contains(v)))
-            {
-                changed_types.insert(name.clone());
+            let refs_changed = decl.refs.types.iter().any(|t| scope.types.contains(t))
+                || decl.refs.values.iter().any(|v| scope.values.contains(v));
+            if !scope.types.contains(name) && refs_changed {
+                scope.types.insert(name.clone());
                 added = true;
             }
         }
@@ -305,10 +346,14 @@ pub(crate) fn collect_changed_scope(
             break;
         }
     }
+}
 
-    ChangedScope {
-        types: changed_types,
-        values: changed_values,
+const fn imported_name_str(name: ImportedNameRef<'_>) -> Option<&str> {
+    match name {
+        ImportedNameRef::Named(n) => Some(n),
+        ImportedNameRef::Default => Some("default"),
+        ImportedNameRef::Namespace => Some("*"),
+        ImportedNameRef::SideEffect => None,
     }
 }
 
@@ -387,19 +432,36 @@ fn unchanged_export_references_changed(
     unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
     depth: usize,
 ) -> bool {
-    if !unchanged_cache.contains_key(&decl_file) {
-        let parsed = graph.module(decl_file).and_then(|m| {
-            let src = std::fs::read_to_string(&m.path).ok()?;
-            extract_file_contracts(&m.path, &src).ok()
-        });
-        unchanged_cache.insert(decl_file, parsed);
-    }
-    let Some(contracts) = unchanged_cache.get(&decl_file).and_then(Option::as_ref) else {
+    let Some(contracts) = unchanged_cache
+        .entry(decl_file)
+        .or_insert_with(|| {
+            graph.module(decl_file).and_then(|m| {
+                let src = std::fs::read_to_string(&m.path).ok()?;
+                extract_file_contracts(&m.path, &src).ok()
+            })
+        })
+        .as_ref()
+    else {
         return false;
     };
     let Some(exp) = contracts.exports.get(decl_name) else {
         return false;
     };
+    let needed = expand_local_needed_refs(contracts, exp);
+    outgoing_edges_reach_changed(
+        graph,
+        decl_file,
+        &needed,
+        changed_exported,
+        unchanged_cache,
+        depth,
+    )
+}
+
+fn expand_local_needed_refs(
+    contracts: &FileContracts,
+    exp: &super::extract::ExportContract,
+) -> FxHashSet<String> {
     let mut needed: FxHashSet<String> = exp
         .refs
         .types
@@ -407,16 +469,13 @@ fn unchanged_export_references_changed(
         .chain(exp.refs.values.iter())
         .cloned()
         .collect();
-    // Expand through local types in the unchanged intermediate file.
     loop {
         let mut added = false;
         let snapshot: Vec<String> = needed.iter().cloned().collect();
         for name in snapshot {
             if let Some(local) = contracts.local_types.get(&name) {
                 for r in local.refs.types.iter().chain(local.refs.values.iter()) {
-                    if needed.insert(r.clone()) {
-                        added = true;
-                    }
+                    added |= needed.insert(r.clone());
                 }
             }
         }
@@ -424,14 +483,21 @@ fn unchanged_export_references_changed(
             break;
         }
     }
+    needed
+}
 
+fn outgoing_edges_reach_changed(
+    graph: &ModuleGraph,
+    decl_file: FileId,
+    needed: &FxHashSet<String>,
+    changed_exported: &FxHashSet<(FileId, String)>,
+    unchanged_cache: &mut FxHashMap<FileId, Option<FileContracts>>,
+    depth: usize,
+) -> bool {
     for (target_id, symbols) in graph.outgoing_symbol_edges(decl_file) {
         for sym in symbols {
-            let imp = match sym.imported_name {
-                ImportedNameRef::Named(n) => n,
-                ImportedNameRef::Default => "default",
-                ImportedNameRef::Namespace => "*",
-                ImportedNameRef::SideEffect => continue,
+            let Some(imp) = imported_name_str(sym.imported_name) else {
+                continue;
             };
             let local = if sym.local_name.is_empty() {
                 imp
@@ -457,7 +523,7 @@ fn unchanged_export_references_changed(
 
 /// Resolve an inline `import("./t").T` specifier relative to `rel_path` and
 /// check whether the target is in `changed_rel_paths`.
-pub(crate) fn inline_import_targets_changed(
+pub(super) fn inline_import_targets_changed(
     rel_path: &str,
     specifier: &str,
     changed_rel_paths: &FxHashSet<String>,
@@ -594,14 +660,15 @@ fn normalize_rel_path(path: &Path) -> String {
     let mut parts: Vec<String> = Vec::new();
     for comp in path.components() {
         match comp {
-            std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
                 parts.pop();
             }
             std::path::Component::Normal(s) => {
                 parts.push(s.to_string_lossy().into_owned());
             }
-            std::path::Component::RootDir | std::path::Component::Prefix(_) => {}
+            std::path::Component::CurDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {}
         }
     }
     parts.join("/")
