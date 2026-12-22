@@ -405,7 +405,7 @@ pub const CHECK_RULES: &[RuleDef] = &[
         category: "Dead code",
         name: "Unused component props",
         short: "A Vue, Svelte, or React component prop is referenced nowhere in its own component",
-        full: "A declared component prop that is never read inside its component: a Vue `<script setup>` `defineProps` prop, a Svelte 5 `$props()` prop, or a React or Preact prop destructured from the first parameter. Framework type checkers validate caller-side prop types but do not catch unread props inside the component. Skips cases where props may be forwarded or used dynamically: Vue `$attrs` fallthrough, whole-object props access, `defineExpose`, `defineModel`, and imported prop-type aliases; Svelte rest, computed, nested, and whole-object `$props()` patterns; React rest spreads (`{...rest}`), spread-forwarded props, props passed as an object to a hook, `forwardRef` or imported-interface props, and exported public-API components. Defaults to `warn`; remove the prop or suppress the finding.",
+        full: "A declared component prop that is never read inside its component: a Vue `<script setup>` `defineProps` prop, a Svelte 5 `$props()` prop, a React or Preact prop destructured from the first parameter, or a member of a same-file React props type that no component of the type destructures or reads. Framework type checkers validate caller-side prop types but do not catch unread props inside the component. Skips cases where props may be forwarded or used dynamically: Vue `$attrs` fallthrough, whole-object props access, `defineExpose`, `defineModel`, and imported prop-type aliases; Svelte rest, computed, nested, and whole-object `$props()` patterns; React rest spreads (`{...rest}`), spread-forwarded props, props passed as an object to a hook, imported, exported, generic or extended props types, a props type or component that the file also uses in another way, a `memo` comparator, and exported public-API components. Also skips `key` and `ref`, members that accept no value (`onExport?: never`, `paged?: false`), and a `_props` parameter without a reference. Defaults to `warn`; remove the prop or suppress the finding.",
         docs_path: "rules/unused-component-prop",
     },
     RuleDef {
@@ -796,7 +796,7 @@ fn member_rule_guide(id: &str) -> Option<RuleGuide> {
             how_to_fix: "Review the callers, defaults, and API intent. Remove the prop and simplify the component manually, or keep an intentional API prop with `// fallow-ignore-next-line absent-component-prop` on the declaration line. No automatic fix is available.",
         },
         "fallow/unused-component-prop" => RuleGuide {
-            example: "`Widget.vue` declares `defineProps<{ size: string }>()`, or a React component `Widget({ size })` destructures `size`, without reading `size` anywhere in the component.",
+            example: "`Widget.vue` declares `defineProps<{ size: string }>()`, or a React component `Widget({ size })` destructures `size`, without reading `size` anywhere in the component. In `({ label }: { label: string; size: string })`, no code can read `size`.",
             how_to_fix: "Remove the unused prop or use it inside the component. If it is kept for a stable public component API, suppress the line with `// fallow-ignore-next-line unused-component-prop`.",
         },
         "fallow/unused-component-emit" => RuleGuide {

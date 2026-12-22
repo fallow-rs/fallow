@@ -1534,6 +1534,7 @@ const WARM_CACHE_SOURCE: &str = "import { useEffect } from 'react';\n\
        useEffect(() => {}, [name]);\n\
        return <Child id={name} />;\n\
      };\n\
+     const Row = ({ name }: { name: string; isLast: boolean }) => <i>{name}</i>;\n\
      export default App;";
 
 #[test]
@@ -1579,6 +1580,11 @@ fn warm_cache_load_matches_cold_parse() {
         warm_module.react_props().len(),
         cold_module.react_props().len()
     );
+    assert_eq!(
+        warm_module.react_unread_declared_props(),
+        cold_module.react_unread_declared_props()
+    );
+    assert_eq!(warm_module.react_unread_declared_props().len(), 1);
     assert_eq!(warm_module.hook_uses().len(), cold_module.hook_uses().len());
     let member_accesses = |module: &ModuleInfo| {
         module

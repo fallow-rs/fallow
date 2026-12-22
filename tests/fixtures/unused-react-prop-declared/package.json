@@ -1,0 +1,7 @@
+{
+  "name": "unused-react-prop-declared-fixture",
+  "private": true,
+  "type": "module",
+  "main": "src/main.tsx",
+  "dependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" }
+}
