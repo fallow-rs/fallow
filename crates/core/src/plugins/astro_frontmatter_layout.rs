@@ -167,6 +167,12 @@ mod tests {
         assert!(!may_hold_markdown(plain));
         assert!(may_hold_markdown(pages("md", &["index.astro", "a/b/c.md"])));
         assert!(may_hold_markdown(pages("mdx", &["a/b/c.mdx"])));
+        let names: Vec<String> = (0..=MARKDOWN_PROBE_ENTRIES)
+            .map(|index| format!("{index}.ts"))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        assert!(!may_hold_markdown(pages("full", &names[1..])));
+        assert!(may_hold_markdown(pages("over", &names)));
         #[cfg(unix)]
         {
             let linked = pages("linked", &["index.astro"]);
