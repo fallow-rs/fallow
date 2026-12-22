@@ -22781,6 +22781,17 @@
             "type": "string"
           },
           "description": "Newly added workspace packages whose `package.json` did not exist at\nbase, as `<manifest>::<name>` keys. Omitted when empty."
+        },
+        "contract_deltas": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ContractDeltas"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Syntactic export contract changes for changed files against the base\nref. Present on the review brief whenever the run compared changed\nfiles against a base ref. Empty lists with no `incomplete` entries mean\nevery compared export kept its syntactic shape. Omitted off the brief\npath or when no base comparison ran."
         }
       },
       "required": [
@@ -53731,6 +53742,259 @@
       ],
       "title": "fallow telemetry enable|disable --format json",
       "description": "The report of `fallow telemetry enable` and `disable`."
+    },
+    "ContractDeltas": {
+      "type": "object",
+      "properties": {
+        "changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ChangedContract"
+          },
+          "description": "Exports present on both base and head whose syntactic shape changed,\nsorted by file, line, and export name."
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AddedContract"
+          },
+          "description": "Exports present on head and absent on base, sorted by file, line, and\nexport name."
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RemovedContract"
+          },
+          "description": "Exports present on base and absent on head, sorted by file, line, and\nexport name."
+        },
+        "incomplete": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/IncompleteContract"
+          },
+          "description": "Exports whose shape could not be decided syntactically, sorted by file,\nline, and export name. Never silently reported as unchanged."
+        }
+      },
+      "required": [
+        "changed",
+        "added",
+        "removed",
+        "incomplete"
+      ],
+      "description": "Syntactic export contract changes for changed files against the base ref."
+    },
+    "ChangedContract": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Root-relative path of the changed file that declares the export."
+        },
+        "export_name": {
+          "type": "string",
+          "description": "Exported symbol name, or `\"default\"` for a default export."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the export declaration in head."
+        },
+        "old_signature": {
+          "type": "string",
+          "description": "Normalized signature text at the base ref."
+        },
+        "new_signature": {
+          "type": "string",
+          "description": "Normalized signature text at head."
+        },
+        "consumer_count": {
+          "type": "integer",
+          "description": "Total number of non-diff consumer files resolved through re-exports."
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        }
+      },
+      "required": [
+        "file",
+        "export_name",
+        "line",
+        "old_signature",
+        "new_signature",
+        "consumer_count",
+        "consumers"
+      ],
+      "description": "One exported symbol whose syntactic shape changed between base and head."
+    },
+    "AddedContract": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Root-relative path of the changed file that declares the export."
+        },
+        "export_name": {
+          "type": "string",
+          "description": "Exported symbol name, or `\"default\"` for a default export."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the export declaration in head."
+        },
+        "signature": {
+          "type": "string",
+          "description": "Normalized signature text at head."
+        },
+        "consumer_count": {
+          "type": "integer",
+          "description": "Total number of non-diff consumer files resolved through re-exports."
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        }
+      },
+      "required": [
+        "file",
+        "export_name",
+        "line",
+        "signature",
+        "consumer_count",
+        "consumers"
+      ],
+      "description": "One exported symbol added at head."
+    },
+    "RemovedContract": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Root-relative path of the file at head, or base path if deleted."
+        },
+        "export_name": {
+          "type": "string",
+          "description": "Exported symbol name, or `\"default\"` for a default export."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the export declaration at base."
+        },
+        "old_signature": {
+          "type": "string",
+          "description": "Normalized signature text at base."
+        },
+        "consumer_count": {
+          "type": "integer",
+          "description": "Total number of non-diff consumer files still importing this export."
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        }
+      },
+      "required": [
+        "file",
+        "export_name",
+        "line",
+        "old_signature",
+        "consumer_count",
+        "consumers"
+      ],
+      "description": "One exported symbol present at base and removed at head."
+    },
+    "IncompleteContract": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Root-relative path of the changed file that declares the export."
+        },
+        "export_name": {
+          "type": "string",
+          "description": "Exported symbol name, or `\"default\"` for a default export."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the export declaration in head."
+        },
+        "signature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Normalized signature text at head, when available."
+        },
+        "reason": {
+          "description": "Why the shape could not be decided syntactically.",
+          "$ref": "#/definitions/ContractIncompleteReason"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional detail naming the referenced type or syntax construct."
+        },
+        "consumer_count": {
+          "type": "integer",
+          "description": "Total number of non-diff consumer files resolved through re-exports."
+        },
+        "consumers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Uncapped, sorted root-relative paths of non-diff consumer files."
+        }
+      },
+      "required": [
+        "file",
+        "export_name",
+        "line",
+        "reason",
+        "consumer_count",
+        "consumers"
+      ],
+      "description": "One exported symbol whose contract status could not be decided syntactically."
+    },
+    "ContractIncompleteReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "inferred_return_type",
+          "description": "Function, arrow, or method lacks an explicit return type and its body changed."
+        },
+        {
+          "type": "string",
+          "const": "inferred_type",
+          "description": "Exported value or class field lacks an explicit type and its initializer changed."
+        },
+        {
+          "type": "string",
+          "const": "referenced_type_changed",
+          "description": "Signature text is unchanged, but a type it references changed in this diff."
+        },
+        {
+          "type": "string",
+          "const": "unsupported_syntax",
+          "description": "Export uses dynamic or CommonJS syntax that cannot be compared syntactically."
+        },
+        {
+          "type": "string",
+          "const": "parse_error",
+          "description": "Base or head source could not be read or parsed cleanly."
+        }
+      ],
+      "description": "Why an export's shape could not be decided syntactically."
     },
     "FindingLocation": {
       "type": "object",

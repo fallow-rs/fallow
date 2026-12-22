@@ -24,6 +24,7 @@ pub(super) fn compute_review_deltas(
             check.public_api_signatures.side(),
             base,
         );
+        deltas.contract_deltas = check.contract_deltas.clone();
         if let Some(coverage) = deltas.public_api_signature_coverage.as_mut() {
             mark_touched_entry_points(coverage, check, input.opts.root, input.changed_files);
         }
@@ -63,6 +64,7 @@ fn build_review_deltas(
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),
         workspace_package_added: Vec::new(),
+        contract_deltas: None,
     }
 }
 

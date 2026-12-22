@@ -463,6 +463,13 @@ pub struct ReviewDeltas {
     /// base, as `<manifest>::<name>` keys. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_package_added: Vec<String>,
+    /// Syntactic export contract changes for changed files against the base
+    /// ref. Present on the review brief whenever the run compared changed
+    /// files against a base ref. Empty lists with no `incomplete` entries mean
+    /// every compared export kept its syntactic shape. Omitted off the brief
+    /// path or when no base comparison ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract_deltas: Option<ContractDeltas>,
 }
 
 impl ReviewDeltas {
@@ -550,6 +557,121 @@ pub struct PublicApiRemoval {
     /// Root-relative files of other workspace packages that imported the
     /// export at the base, sorted. Empty when no workspace file imported it;
     /// consumers outside the repository are not visible.
+    pub consumers: Vec<String>,
+}
+
+/// Syntactic export contract changes for changed files against the base ref.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ContractDeltas {
+    /// Exports present on both base and head whose syntactic shape changed,
+    /// sorted by file, line, and export name.
+    pub changed: Vec<ChangedContract>,
+    /// Exports present on head and absent on base, sorted by file, line, and
+    /// export name.
+    pub added: Vec<AddedContract>,
+    /// Exports present on base and absent on head, sorted by file, line, and
+    /// export name.
+    pub removed: Vec<RemovedContract>,
+    /// Exports whose shape could not be decided syntactically, sorted by file,
+    /// line, and export name. Never silently reported as unchanged.
+    pub incomplete: Vec<IncompleteContract>,
+}
+
+/// One exported symbol whose syntactic shape changed between base and head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChangedContract {
+    /// Root-relative path of the changed file that declares the export.
+    pub file: String,
+    /// Exported symbol name, or `"default"` for a default export.
+    pub export_name: String,
+    /// 1-based line of the export declaration in head.
+    pub line: u32,
+    /// Normalized signature text at the base ref.
+    pub old_signature: String,
+    /// Normalized signature text at head.
+    pub new_signature: String,
+    /// Total number of non-diff consumer files resolved through re-exports.
+    pub consumer_count: usize,
+    /// Uncapped, sorted root-relative paths of non-diff consumer files.
+    pub consumers: Vec<String>,
+}
+
+/// One exported symbol added at head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AddedContract {
+    /// Root-relative path of the changed file that declares the export.
+    pub file: String,
+    /// Exported symbol name, or `"default"` for a default export.
+    pub export_name: String,
+    /// 1-based line of the export declaration in head.
+    pub line: u32,
+    /// Normalized signature text at head.
+    pub signature: String,
+    /// Total number of non-diff consumer files resolved through re-exports.
+    pub consumer_count: usize,
+    /// Uncapped, sorted root-relative paths of non-diff consumer files.
+    pub consumers: Vec<String>,
+}
+
+/// One exported symbol present at base and removed at head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RemovedContract {
+    /// Root-relative path of the file at head, or base path if deleted.
+    pub file: String,
+    /// Exported symbol name, or `"default"` for a default export.
+    pub export_name: String,
+    /// 1-based line of the export declaration at base.
+    pub line: u32,
+    /// Normalized signature text at base.
+    pub old_signature: String,
+    /// Total number of non-diff consumer files still importing this export.
+    pub consumer_count: usize,
+    /// Uncapped, sorted root-relative paths of non-diff consumer files.
+    pub consumers: Vec<String>,
+}
+
+/// Why an export's shape could not be decided syntactically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ContractIncompleteReason {
+    /// Function, arrow, or method lacks an explicit return type and its body changed.
+    InferredReturnType,
+    /// Exported value or class field lacks an explicit type and its initializer changed.
+    InferredType,
+    /// Signature text is unchanged, but a type it references changed in this diff.
+    ReferencedTypeChanged,
+    /// Export uses dynamic or CommonJS syntax that cannot be compared syntactically.
+    UnsupportedSyntax,
+    /// Base or head source could not be read or parsed cleanly.
+    ParseError,
+}
+
+/// One exported symbol whose contract status could not be decided syntactically.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct IncompleteContract {
+    /// Root-relative path of the changed file that declares the export.
+    pub file: String,
+    /// Exported symbol name, or `"default"` for a default export.
+    pub export_name: String,
+    /// 1-based line of the export declaration in head.
+    pub line: u32,
+    /// Normalized signature text at head, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    /// Why the shape could not be decided syntactically.
+    pub reason: ContractIncompleteReason,
+    /// Optional detail naming the referenced type or syntax construct.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Total number of non-diff consumer files resolved through re-exports.
+    pub consumer_count: usize,
+    /// Uncapped, sorted root-relative paths of non-diff consumer files.
     pub consumers: Vec<String>,
 }
 

@@ -45,7 +45,7 @@ fn build(
         head,
         base,
         changed_files,
-        deltas,
+        mut deltas,
         surface,
     } = comparison;
     let root = &head.root;
@@ -109,6 +109,16 @@ fn build(
         head.workspace_roots.as_ref(),
         &changed_files,
     );
+    deltas.contract_deltas = graph.map(|g| {
+        crate::programmatic::contract_deltas::compute_contract_deltas(
+            root,
+            &output.base_ref,
+            g,
+            &changed_files,
+            diff.as_ref(),
+            false,
+        )
+    });
     let check = ReviewCheck {
         config: &head.config,
         results: &head.results,

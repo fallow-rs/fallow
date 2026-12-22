@@ -551,6 +551,7 @@ fn build_decision_deltas(
         dependency_major_bumped: Vec::new(),
         workspace_dependency_added: Vec::new(),
         workspace_package_added: Vec::new(),
+        contract_deltas: None,
     };
     crate::programmatic::dependency_deltas::fill_dependency_delta_keys(
         &mut deltas,

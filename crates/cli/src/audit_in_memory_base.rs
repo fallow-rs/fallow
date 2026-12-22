@@ -207,6 +207,25 @@ fn populate_head_brief_facts(
                 .and_then(|evidence| evidence.diff_index.as_ref())?,
         )
     });
+    check.contract_deltas = changed_since.and_then(|base_ref| {
+        let graph = check
+            .shared_parse
+            .as_ref()
+            .and_then(|sp| sp.analysis_output.as_ref())
+            .and_then(|out| out.graph.as_ref())?;
+        Some(
+            fallow_engine::programmatic::contract_deltas::compute_contract_deltas(
+                opts.root,
+                base_ref,
+                graph,
+                changed_files,
+                diff_evidence
+                    .as_ref()
+                    .and_then(|evidence| evidence.diff_index.as_ref()),
+                shared_diff().is_some(),
+            ),
+        )
+    });
     let declarations = signature_declaration_files(opts.root, check);
     check.internal_consumers =
         compute_brief_internal_consumers(opts.root, check, changed_files, &declarations);
