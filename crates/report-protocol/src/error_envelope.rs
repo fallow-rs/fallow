@@ -65,7 +65,7 @@ impl ErrorOutput {
     }
 }
 
-/// The `kind` of an [`InfoOutput`].
+/// The `kind` of an `InfoOutput` document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]

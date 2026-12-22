@@ -290,6 +290,27 @@ fn version_and_help_print_a_json_success_document() {
     }
 }
 
+/// Clap does not return matches for help, a version or a parse error, so the
+/// CLI reads the format from the raw arguments.
+#[test]
+fn short_format_forms_select_json_without_clap_matches() {
+    let dir = project();
+    for (args, code, field, value) in [
+        (&["-qfjson", "config", "cache"][..], 2, "error", "true"),
+        (&["config", "cache", "-f=json"], 2, "error", "true"),
+        (&["config", "cache", "-qf", "json"], 2, "error", "true"),
+        (&["-qfjson", "--version"], 0, "kind", "\"version\""),
+        (&["--version", "-fjson"], 0, "kind", "\"version\""),
+        (&["--help", "-f=json"], 0, "kind", "\"help\""),
+        (&["dead-code", "--help", "-qf=json"], 0, "kind", "\"help\""),
+    ] {
+        let output = run(dir.path(), args);
+        assert_eq!(output.code, code, "{args:?}: {}", output.stderr);
+        let document = parse_json(&output);
+        assert_eq!(document[field].to_string(), value, "{args:?}: {document}");
+    }
+}
+
 #[test]
 fn hooks_status_names_its_kind_and_exit_code() {
     let dir = project();

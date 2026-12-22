@@ -147,17 +147,11 @@ pub fn selected_output(cli: &Cli) -> OutputFormat {
 }
 
 fn cli_format_explicit_from_env_args() -> bool {
-    std::env::args_os()
-        .take_while(|arg| arg != "--")
-        .any(|arg| {
-            let a = arg.to_string_lossy();
-            a == "--format"
-                || a == "--output"
-                || a.starts_with("--format=")
-                || a.starts_with("--output=")
-                || a == "-f"
-                || (a.starts_with("-f") && a.len() > 2)
-        })
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    crate::cli_startup::raw_format_value(&args).is_some()
 }
 
 /// The output format, the quiet mode and the fail-on-findings mode that the

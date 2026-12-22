@@ -317,7 +317,7 @@ pub use entry_weight::{
     DominatingImportOutput, EagerPackageOutput, EntryWeightBaseComparison, EntryWeightDelta,
     EntryWeightListing, EntryWeightOutput, EntryWeightRegression, EntryWeightUnit,
 };
-pub use fallow_report_protocol::ErrorOutput;
+pub use fallow_report_protocol::{ErrorOutput, InfoOutput};
 pub use fallow_types::display_text::{display_line, display_path, display_text, shell_word};
 pub use fallow_types::envelope;
 pub use fallow_types::output;

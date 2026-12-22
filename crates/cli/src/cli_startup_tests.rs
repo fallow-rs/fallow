@@ -176,6 +176,29 @@ fn schema_parse_errors_use_json_envelope_without_affecting_help_or_option_values
 }
 
 #[test]
+fn raw_format_detection_reads_short_clusters_like_clap() {
+    for args in [
+        &["-fjson"][..],
+        &["-f=json"],
+        &["-f", "json"],
+        &["-qfjson"],
+        &["-qf=json"],
+        &["-qf", "json"],
+    ] {
+        assert_eq!(raw_format_value(args), Some("json"), "{args:?}");
+    }
+    for args in [
+        &["-rfjson"][..],
+        &["-qrfjson"],
+        &["-q"],
+        &["--", "-fjson"],
+        &["--", "--format", "json"],
+    ] {
+        assert_eq!(raw_format_value(args), None, "{args:?}");
+    }
+}
+
+#[test]
 fn spaced_negative_numeric_flags_parse_as_values_not_unknown_flags() {
     use clap::Parser;
     let cli = Cli::try_parse_from(["fallow", "similar-code", "--threshold", "-0.1"])

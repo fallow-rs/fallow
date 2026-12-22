@@ -420,7 +420,7 @@ fn headers(defs: &mut Definitions) {
     for name in super::FALLOW_OUTPUT_VARIANTS
         .iter()
         .flat_map(|(_, names, _)| names.iter().copied())
-        .chain(["ErrorOutput", "LeanOutput"])
+        .chain(["ErrorOutput", "InfoOutput", "LeanOutput"])
     {
         let Some(schema) = defs.get_mut(name) else {
             continue;
@@ -448,5 +448,8 @@ fn headers(defs: &mut Definitions) {
         if let Some(key) = version_name {
             defs.insert(key, version.clone());
         }
+    }
+    if let Some(info) = defs.get_mut("InfoOutput") {
+        require(info, "exit_code", json!({"type":"integer","const":0}));
     }
 }

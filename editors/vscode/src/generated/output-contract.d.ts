@@ -24,9 +24,9 @@
 
 
 /**
- * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. A `--lean` document is not a root branch: it validates against `LeanOutput`.
+ * Schemas for the JSON output of fallow commands. Object-shaped envelopes covered by the `FallowOutput` contract carry a top-level `kind` discriminator. Current kind values: `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`. Consumers should branch on `kind` instead of probing for unique field presence. `CodeClimateOutput` is a bare JSON array (per the Code Climate / GitLab Code Quality spec) and stays a sibling root branch discriminated by checking whether the document root is an array. `ErrorOutput` is the `--format json` failure document, emitted on stdout with a non-zero exit; it carries no `kind` and is discriminated by the `error: true` field. `InfoOutput` is the document of `--help` and `--version` with `--format json`; its `kind` is `help` or `version`. A `--lean` document is not a root branch: it validates against `LeanOutput`.
  */
-export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput)
+export type FallowJsonOutput = (FallowOutput | CodeClimateOutput | ErrorOutput | InfoOutput)
 /**
  * Typed root of every fallow JSON envelope shape that serializes as a JSON
  * object and participates in the documented `FallowOutput` contract. The
@@ -3911,6 +3911,10 @@ export type CodeClimateSeverity = ("info" | "minor" | "major" | "critical" | "bl
  * same shape. The wire form is a bare JSON array, not an object.
  */
 export type CodeClimateOutput = CodeClimateFinding[]
+/**
+ * The `kind` of an `InfoOutput` document.
+ */
+export type InfoKind = ("help" | "version")
 export type ProjectReport = ((ProjectInfoOutput & {
 kind: "project-info"
 }) | (ListBoundariesOutput & {
@@ -29524,6 +29528,25 @@ code?: (string | null)
  * Remediation hint for the caller, when the failure has one.
  */
 help?: (string | null)
+}
+/**
+ * The JSON document that a tool writes to stdout for `--help` and
+ * `--version` when `--format json` is active. It is a success document: it
+ * has a `kind`, `exit_code` 0 and no `error` member.
+ */
+export interface InfoOutput {
+kind: InfoKind
+protocol_version: 1
+schema_version: 1
+type_aware: {
+enabled: boolean
+version: (string | null)
+}
+/**
+ * The text that the option prints in human output.
+ */
+message: string
+exit_code: 0
 }
 /**
  * Wire envelope for a single complexity finding.

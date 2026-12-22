@@ -1303,30 +1303,50 @@ where
         .into_iter()
         .map(|arg| arg.as_ref().to_string_lossy().into_owned())
         .collect();
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if matches!(arg.as_str(), "--format" | "--output" | "-f") {
-            return iter
-                .next()
-                .and_then(|value| parse_format_arg(value))
-                .unwrap_or(Format::Human)
-                .into();
-        }
-        let short_format_value = if arg.starts_with("--") {
-            None
+    let format = match raw_format_value(&args) {
+        Some(value) => parse_format_arg(value),
+        None => format_from_env(),
+    };
+    format.unwrap_or(Format::Human).into()
+}
+
+/// The value of the first `--format`, `--output` or `-f` in raw arguments, for
+/// code that has no clap matches. The value is empty when the option has none.
+/// Arguments after `--` are not options.
+pub fn raw_format_value<S: AsRef<str>>(args: &[S]) -> Option<&str> {
+    let mut args = args
+        .iter()
+        .map(AsRef::as_ref)
+        .take_while(|arg| *arg != "--");
+    while let Some(arg) = args.next() {
+        let attached = if let Some(long) = arg.strip_prefix("--") {
+            let (name, value) = long.split_once('=').unwrap_or((long, ""));
+            matches!(name, "format" | "output").then_some(value)
         } else {
-            arg.strip_prefix("-f")
+            short_format_value(arg)
         };
-        if let Some(value) = arg
-            .strip_prefix("--format=")
-            .or_else(|| arg.strip_prefix("--output="))
-            .or(short_format_value)
-            .filter(|value| !value.is_empty())
-        {
-            return parse_format_arg(value).unwrap_or(Format::Human).into();
+        match attached {
+            Some("") if !arg.ends_with('=') => return Some(args.next().unwrap_or_default()),
+            Some(value) => return Some(value),
+            None => {}
         }
     }
-    format_from_env().unwrap_or(Format::Human).into()
+    None
+}
+
+/// The text that follows `f` in a short option or a cluster, such as `-fjson`,
+/// `-f=json` or `-qfjson`. An earlier option that takes a value owns the rest
+/// of the cluster, so `-rfjson` names the root `fjson`.
+fn short_format_value(arg: &str) -> Option<&str> {
+    let cluster = arg.strip_prefix('-')?;
+    let (index, short) = cluster.char_indices().find(|(_, short)| {
+        global_value_options().iter().any(|name| {
+            name.strip_prefix('-')
+                .is_some_and(|s| s.starts_with(*short))
+        })
+    })?;
+    let value = &cluster[index + short.len_utf8()..];
+    (short == 'f').then(|| value.strip_prefix('=').unwrap_or(value))
 }
 
 /// The first error of a flag that a bare run cannot use: `--sarif-file` or a

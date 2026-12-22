@@ -461,6 +461,37 @@ fn error_envelope_conforms_to_output_schema() {
     );
 }
 
+/// The `--help` and `--version` documents are a document-root branch
+/// (`InfoOutput`). Validate real documents against the whole schema.
+#[test]
+fn help_and_version_documents_conform_to_output_schema() {
+    let schema = load_schema_root();
+    let validator = jsonschema::draft7::new(&schema).expect("compile output schema root");
+    for (flag, kind) in [("--help", "help"), ("--version", "version")] {
+        let output = Command::new(fallow_bin())
+            .args([flag, "--format", "json"])
+            .env("RUST_LOG", "")
+            .output()
+            .expect("run fallow binary");
+        let mut value: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+        assert_eq!(value["kind"], kind);
+        let errors: Vec<String> = validator
+            .iter_errors(&value)
+            .map(|err| format!("  at {} : {err}", err.instance_path()))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "`{flag}` does not conform to docs/output-schema.json:\n{}",
+            errors.join("\n"),
+        );
+        value["exit_code"] = 2.into();
+        assert!(
+            !validator.is_valid(&value),
+            "`{flag}` is a success document, so the schema pins `exit_code` to 0",
+        );
+    }
+}
+
 /// `fallow config show --resolved` prints its own versioned envelope, outside the
 /// `FallowOutput` union. Validate a real document against its definition, so
 /// the schema cannot omit the envelope or drift from it.
