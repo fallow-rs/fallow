@@ -175,7 +175,7 @@ fn identical_component_files_report_each_section() {
     let report = detector.detect(files.clone());
     let mut mixed: Vec<_> = files.into_iter().map(FileData::from).collect();
     let tokens = std::mem::take(&mut mixed[0].file_tokens.tokens);
-    mixed[0].exact = Some(tokens.into_exact());
+    mixed[0].exact = Some(tokens.to_exact());
     let projected = detector.detect_inner(mixed, None, None);
     assert_eq!(
         serde_json::to_value(&projected).expect("projected report"),
