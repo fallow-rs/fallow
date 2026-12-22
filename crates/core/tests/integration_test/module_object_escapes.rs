@@ -18,7 +18,8 @@ fn write_files(root: &Path, files: &[(&str, &str)]) {
     }
 }
 
-/// The unused exports, types, enum members and dependencies, sorted by name.
+/// The unused exports, types, enum and class members, and dependencies, sorted
+/// by name.
 fn unused_names(root: &Path) -> Vec<String> {
     let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
     let mut names: Vec<String> = results
@@ -31,12 +32,19 @@ fn unused_names(root: &Path) -> Vec<String> {
                 .iter()
                 .map(|finding| finding.export.export_name.clone()),
         )
-        .chain(results.unused_enum_members.iter().map(|finding| {
-            format!(
-                "{}.{}",
-                finding.member.parent_name, finding.member.member_name
-            )
-        }))
+        .chain(
+            results
+                .unused_enum_members
+                .iter()
+                .map(|finding| &finding.member)
+                .chain(
+                    results
+                        .unused_class_members
+                        .iter()
+                        .map(|finding| &finding.member),
+                )
+                .map(|member| format!("{}.{}", member.parent_name, member.member_name)),
+        )
         .chain(
             results
                 .unused_dependencies
@@ -100,6 +108,33 @@ fn opaque_destructuring_of_a_loaded_module_credits_every_export() {
     ] {
         let source = format!("{source}\nexport {{}};\n");
         assert_unused("destructuring", ("src/index.ts", &source), &[LIB], expected);
+    }
+}
+
+/// The analysis does not follow the instance, so each of its members can be
+/// in use.
+#[test]
+fn a_class_constructed_from_an_awaited_load_keeps_its_members() {
+    const LIB: (&str, &str) = (
+        "src/lib.ts",
+        "export class Job { run() { return 1; } }\nexport class Idle { rest() { return 1; } }\n",
+    );
+    for (source, expected) in [
+        (
+            "new (await import('./lib')).Job().run();",
+            &["Idle"] as &[&str],
+        ),
+        (
+            "const job = new (await import('./lib'))['Job'](); job.run();",
+            &["Idle"],
+        ),
+        (
+            "console.log((await import('./lib')).Job);",
+            &["Idle", "Job.run"],
+        ),
+    ] {
+        let source = format!("{source}\nexport {{}};\n");
+        assert_unused("construct", ("src/index.ts", &source), &[LIB], expected);
     }
 }
 

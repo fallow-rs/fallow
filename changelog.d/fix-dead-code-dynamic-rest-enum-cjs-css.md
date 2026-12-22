@@ -5,6 +5,8 @@
   import('./x')`, to a `.then()` callback, to `Promise.all([import('./x')])`,
   and to a computed key on `require()`. Fallow now counts every export of the
   module as used.
+- **Members of a class that code constructs from an awaited import count as
+  used.** An example is `new (await import('./x')).Job().run()`.
 - **Enum members that code reads through a module object count as used.**
   Fallow follows destructured namespaces, `import E = ns.E`, class fields,
   `(await import('./x')).E.A`, and Vue and Svelte templates. A member that

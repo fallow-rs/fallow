@@ -57,6 +57,9 @@ pub(super) struct MemberFactIndex<'a> {
     pub(super) holder_values: Vec<(&'a ResolvedModule, &'a HolderValueFact)>,
     pub(super) qualified_class_member_accesses:
         Vec<(&'a ResolvedModule, &'a QualifiedClassMemberAccessFact)>,
+    /// The span start of each awaited module load whose member is constructed
+    /// directly, as in `new (await import('./x')).Cls()`.
+    pub(super) constructed_load_members: Vec<(&'a ResolvedModule, u32)>,
 }
 
 impl<'a> MemberFactIndex<'a> {
@@ -144,6 +147,9 @@ impl<'a> MemberFactIndex<'a> {
                 }
                 SemanticFact::QualifiedClassMemberAccess(access) => {
                     self.qualified_class_member_accesses.push((module, access));
+                }
+                SemanticFact::NewDynamicImportMember(span_start) => {
+                    self.constructed_load_members.push((module, *span_start));
                 }
                 SemanticFact::ExportedObjectInstanceProperty(property) => {
                     on_exported_object_instance(property);

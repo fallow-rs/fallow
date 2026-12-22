@@ -55,7 +55,7 @@ use ignore_decorators::IgnoreDecoratorSet;
 use instance::*;
 use member_probe::propagate_member_name_probe_accesses;
 use namespace::{
-    class_member_credited_by_value_use, credit_holder_prototype_reads,
+    class_member_credited_by_value_use, credit_constructed_loads, credit_holder_prototype_reads,
     credit_namespace_member_uses, drop_members_of_unused_namespaces, enum_member_credited,
     namespace_member_credited,
 };
@@ -1367,6 +1367,7 @@ fn collect_typed_and_aux_member_accesses(
             );
             propagate_fluent_chain_accesses(input.graph, indexes, &mut delta.accessed_members);
             propagate_fluent_chain_new_accesses(input.graph, indexes, &mut delta.accessed_members);
+            credit_constructed_loads(indexes, &mut delta.whole_object_used_exports);
             propagate_factory_fn_whole_object_uses(
                 input.graph,
                 indexes,

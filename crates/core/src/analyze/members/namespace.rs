@@ -143,6 +143,28 @@ fn credit_unbound_imports(
     credit_whole_module_namespaces(graph, &whole_modules, accessed_members);
 }
 
+/// Credit every member of a class that code constructs directly from an
+/// awaited module load: `new (await import('./x')).Cls()`. No binding names
+/// the instance, so the reads of its members are not known.
+pub(super) fn credit_constructed_loads(
+    indexes: &MemberPassIndexes<'_>,
+    whole_object_used_exports: &mut FxHashSet<ExportKey>,
+) {
+    for &(resolved, span_start) in &indexes.facts.constructed_load_members {
+        whole_object_used_exports.extend(
+            resolved
+                .resolved_dynamic_imports
+                .iter()
+                .filter(|import| import.info.span.start == span_start)
+                .filter_map(|import| {
+                    let target = import.target.internal_file_id()?;
+                    let name = imported_export_name(import.info.imported_name())?;
+                    Some(ExportKey::new(target, name))
+                }),
+        );
+    }
+}
+
 /// Credit each namespace, enum, and static class member of an export whose
 /// whole value leaves the code that the analysis can follow.
 fn credit_escaped_value(
