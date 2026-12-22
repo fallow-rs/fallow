@@ -96,6 +96,8 @@ mod visit_object_bindings;
 mod visit_object_helpers;
 #[path = "visit_impl_package_resolution.rs"]
 mod visit_package_resolution;
+#[path = "visit_impl_passed_on_locals.rs"]
+mod visit_passed_on_locals;
 #[path = "visit_impl_pinia.rs"]
 mod visit_pinia;
 #[path = "visit_impl_playwright.rs"]
@@ -1133,6 +1135,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // object targets here too. Ordinary declarations are idempotent: target sets dedupe.
         self.preseed_direct_object_binding_declaration(decl);
         for declarator in &decl.declarations {
+            self.record_passed_on_declarator(declarator);
             self.record_variable_declarator(decl, declarator);
             self.record_literal_key_declarator(declarator);
             self.record_declarator_function_name(declarator);
@@ -1530,13 +1533,8 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 member: expr.property.name.to_string(),
             });
         } else if let Some(object_name) = call_receiver_name(&expr.object) {
-            self.record_scoped_factory_member_access(&object_name, expr.property.name.as_str());
             let root_span = visit_chain_names::receiver_root_span(&expr.object);
-            self.record_named_member_access_at(
-                &object_name,
-                expr.property.name.as_str(),
-                root_span,
-            );
+            self.record_receiver_read(&object_name, expr.property.name.as_str(), root_span);
         } else if let Expression::ComputedMemberExpression(receiver) = &expr.object
             && receiver.static_property_name().is_none()
             && let Some(object_name) = static_member_object_name(&receiver.object)
@@ -1983,6 +1981,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_identifier_reference(&mut self, ident: &IdentifierReference<'a>) {
         self.complete_factory_result_observation(ident);
+        self.record_factory_local_value_use(ident);
         self.record_bare_namespace_reference(ident);
         self.count_local_import_loader_reference(ident.name.as_str());
         walk::walk_identifier_reference(self, ident);

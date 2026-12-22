@@ -367,6 +367,26 @@ error by suppressing a downstream detector.
   that a second local helper builds again
   (`const setup = () => { const { ctx } = newService(); return { ctx }; }`)
   needs type inference and gives no credit.
+- A name with different bindings in a module resolves in lexical scope, so the
+  result of `const store = createStore()` in one function does not credit the
+  reads on `store` in another function. One exception prevents a false positive
+  (issue #7289): a helper can pass the instance on under the same name
+  (`const store = await createStore(); return { store }`). A read credits that
+  factory result when both of these conditions are true:
+  - The helper uses its local as a value, for example in a `return`, an
+    argument or an object. A local that has only member reads stays in its
+    scope.
+  - The declaration of the local that is read does not show the value. Such a
+    declaration is an untyped parameter, a destructured value, a `let` without
+    a value, `const store = ctx.store`, or a call of a local function that is
+    not a factory. A `new` expression, a literal, or the type of the local
+    itself shows the value.
+
+  The credit goes by name, so an unrelated local with an unknown value and the
+  same name also gives credit. Known limits: a value from a `catch` parameter, a
+  `var` that is read after its block, and an imported helper without a return
+  type that wraps the factory give no credit. The code is in
+  `crates/extract/src/visitor/visit_impl_passed_on_locals.rs`.
 - A member name probe (`"name" in value` or `Reflect.has(value, "name")` with
   a static name) is a `MemberNameProbe` fact. The member pass credits class
   members with that name only in the probe module and in its direct import

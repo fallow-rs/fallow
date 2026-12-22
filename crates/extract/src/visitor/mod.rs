@@ -483,14 +483,35 @@ struct FactoryReturnCandidate {
     /// `const { key: local } = callee()`: the local holds the `key` property
     /// of the result, not the result itself (issue #5298).
     property_path: Option<String>,
+    /// The module also uses the local as a value (`return s`, `f(s)`,
+    /// `{ s }`), so another scope can get the result.
+    is_passed_on: bool,
 }
 
 /// Lexical-scope factory binding (`const s = z.string()`) tracked per active
 /// block or function frame so reads in sibling scopes never leak across frames.
 #[derive(Debug, Clone)]
-struct ScopedFactoryLocal {
-    callee_name: String,
-    awaited: bool,
+enum ScopedFactoryLocal {
+    /// `const s = callee()` or `const s = await callee()`.
+    Call {
+        callee_name: String,
+        awaited: bool,
+        /// Position of the binding in `factory_return_candidates`.
+        candidate: usize,
+    },
+    /// The declaration does not show the value, for example an untyped
+    /// parameter or `const { s } = setup()`.
+    PassedOn,
+}
+
+/// A member read on a local whose declaration does not show the value.
+#[derive(Debug, Clone)]
+struct PassedOnRead {
+    /// Position of the read in `member_accesses`.
+    access_index: usize,
+    /// The binding of the local. A read on a call result counts as passed on
+    /// only when the call resolves to no factory.
+    binding: ScopedFactoryLocal,
 }
 
 /// An unresolved object-literal property value captured while visiting a factory
@@ -1085,6 +1106,12 @@ pub(crate) struct ModuleInfoExtractor {
     /// Per `nested_declaration_stack` frame: lexical factory locals declared in
     /// that frame so sibling scopes never share bindings.
     scoped_factory_return_locals: Vec<FxHashMap<String, ScopedFactoryLocal>>,
+    /// Reads that can be on a factory result which another scope passes on.
+    passed_on_reads: Vec<PassedOnRead>,
+    /// The local names of `factory_return_candidates`.
+    factory_local_names: FxHashSet<String>,
+    /// The root identifier of the member read that the walk visits now.
+    receiver_root: Option<Span>,
     /// Active enclosing TypeScript type parameter scopes (`type T<A> = ...`,
     /// `interface I<A> {}`, generic classes/functions/signatures).
     active_type_param_scopes: Vec<Vec<String>>,
