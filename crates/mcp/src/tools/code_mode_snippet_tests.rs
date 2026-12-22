@@ -1,5 +1,5 @@
-//! The value that a snippet returns, the parameters that it passes to a host
-//! call, the shape of the snippet itself, and the error text of each failure.
+//! Tests of the result of a snippet, the parameters of its host calls, the
+//! accepted shapes of a snippet, and the text of each error.
 
 use std::time::{Duration, Instant};
 
@@ -86,8 +86,8 @@ fn a_result_nested_too_deep_is_an_error() {
     assert!(error.contains("nest"), "{error}");
 }
 
-/// The response wraps the result in one more object, so a result at the limit
-/// of the parser must still give a response that a client can parse.
+/// The response wraps the result in one more object. A result at the limit of
+/// the parser must still give a response that a client can parse.
 #[test]
 fn each_accepted_nesting_depth_gives_a_response_that_parses() {
     for depth in 120..=130 {

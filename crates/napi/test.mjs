@@ -725,6 +725,27 @@ for (const [run, options, message] of [
     message,
   });
 }
+{
+  // A getter can give another value for each read, so the loader reads it once.
+  const values = [10, Number.NaN];
+  let reads = 0;
+  const report = await analyze({
+    root,
+    kind: "health",
+    get maxCrap() {
+      reads += 1;
+      return values.shift();
+    },
+  });
+  assert.equal(report.kind, "health");
+  assert.equal(reads, 1);
+  const inherited = Object.create({ maxCrap: Number.NaN }, {});
+  Object.assign(inherited, { root, kind: "health" });
+  await assert.rejects(analyze(inherited), { code: "FALLOW_INVALID_INPUT", message: /maxCrap/ });
+  const cyclic = { root, kind: "health" };
+  cyclic.typeAware = cyclic;
+  await assert.rejects(analyze(cyclic), { name: "FallowError", exitCode: 2 });
+}
 await assert.rejects(analyze({ kind: "health", failOnRegression: true }), /failOnRegression/);
 const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
 assert.equal(selected.health, undefined);

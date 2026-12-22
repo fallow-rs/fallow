@@ -1,7 +1,7 @@
 //! Keep the text of a config file outside the project out of tool errors.
 //!
-//! The `config` of a tool call can name any file that the user can read, and
-//! the error of a config that does not load quotes field names and values.
+//! The `config` of a tool call can name any file that the user can read. The
+//! error of a config that does not load quotes field names and values.
 //! For a `config` outside the allowed roots and outside the project, the
 //! error names the file and the position only. The config loader has the same
 //! policy for a file of the `extends` chain, and the coverage reader has it
@@ -87,8 +87,8 @@ impl ConfigArgument {
         Value::Object(body).to_string()
     }
 
-    /// Whether `error` can hold text of the config file: it speaks of a
-    /// config, it names the file, or it is about a setting of the file.
+    /// Whether `error` can hold text of the config file. Such an error speaks
+    /// of a config, names the file, or is about a setting of the file.
     fn can_quote_the_file(&self, error: &str, body: Option<&Map<String, Value>>) -> bool {
         let field = |name| body.and_then(|body| body.get(name)).and_then(Value::as_str);
         if field("code")

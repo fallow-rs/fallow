@@ -1,11 +1,11 @@
-//! The JSON boundary of a snippet: the result that it returns, the parameters
-//! of its host calls, and the text of the errors that it throws.
+//! The JSON boundary of a snippet. It covers the result, the parameters of the
+//! host calls, and the text of the errors that the snippet throws.
 
 use rquickjs::{Ctx, Error as JsError, Exception, FromJs, Function, IntoJs, Object, Value};
 
-/// Most values that the parameters of one host call can hold. An object that
-/// repeats its children (`{ a: q, b: q }` at each level) has exponentially
-/// many values, so the read stops at this count.
+/// Most values that the parameters of one host call can hold. An object can
+/// repeat its children, for example `{ a: q, b: q }` at each level. It then has
+/// exponentially many values, so the read stops at this count.
 const MAX_PARAM_VALUES: u32 = 100_000;
 
 /// How many thrown values the error text follows when the getters of a thrown
@@ -198,7 +198,7 @@ fn compile_snippet<'js>(ctx: &Ctx<'js>, code: &str) -> rquickjs::Result<Function
 /// Parse the JSON text of a snippet result.
 ///
 /// The response holds the result one level deep, so the parse includes that
-/// level: a client with the same nesting limit can then read the response.
+/// level. A client with the same nesting limit can then read the response.
 pub(super) fn parse_result(json: &str) -> Result<serde_json::Value, String> {
     let nested = format!("[{}]", replace_lone_surrogates(json.to_owned()));
     serde_json::from_str::<[serde_json::Value; 1]>(&nested)

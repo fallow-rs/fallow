@@ -12,13 +12,7 @@ use crate::programmatic::gates::tolerance::Tolerance;
 ///
 /// Returns the reason for a value that is not a count or a percentage.
 pub fn validate_tolerance(tolerance: Option<&str>) -> Result<Tolerance, String> {
-    let text = tolerance.unwrap_or_default();
-    match Tolerance::parse(text)? {
-        Tolerance::Percentage(percent) if !percent.is_finite() => Err(format!(
-            "tolerance percentage must be a finite number: {text}"
-        )),
-        tolerance => Ok(tolerance),
-    }
+    Tolerance::parse(tolerance.unwrap_or_default())
 }
 
 /// Check a CRAP score threshold. `-0.0` becomes `0.0`, which turns the CRAP

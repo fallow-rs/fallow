@@ -300,8 +300,8 @@ gets the skill of the same version as the tools, with no separate install.
   until that work stops. When the count reaches its limit, new analysis
   calls get a retry error. Direct tools and Code Mode share this limit.
 - `BOUNDARY_JS` in `code_mode_json.rs` turns the params of a host call into
-  JSON text in one pass, with intrinsics that it takes before the snippet
-  runs. The check and the text come from the same read, so a getter cannot
+  JSON text in one pass. It takes its intrinsics before the snippet runs. The
+  check and the text come from the same read, so a getter cannot
   give a second value. The pass refuses a non-finite number with its path and
   stops after `MAX_PARAM_VALUES` values. A host call from a getter or a
   `toJSON` method of the params is refused.

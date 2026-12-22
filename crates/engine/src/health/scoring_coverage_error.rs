@@ -5,8 +5,8 @@ use std::path::Path;
 /// The text for `error` in the coverage map at `file`.
 ///
 /// A coverage path can name a file outside the project. The text then names
-/// the file and the position only, because the message of the parser can show
-/// a value or a field name of that file. The config loader has the same
+/// the file and the position only. The message of the parser can show a value
+/// or a field name of that file. The config loader has the same
 /// policy for a file outside the project.
 pub(in crate::health) fn parse_error(
     kind: &str,
