@@ -4892,12 +4892,12 @@
         },
         {
           "name": "--typecheck",
-          "type": "bool",
+          "type": "string",
           "required": false,
-          "description": "Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. An optional-chaining or nullish-fallback survivor on a receiver whose type excludes `null` and `undefined` gets an advisory `equivalence_hint`. Its status and the score do not change",
+          "description": "Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. `--typecheck=all` checks each covered mutant before its tests, so a mutant that does not type-check runs no test. Write the value with `=`. An optional-chaining or nullish-fallback survivor on a receiver whose type excludes `null` and `undefined` gets an advisory `equivalence_hint`. Its status and the score do not change (default: the `mutation.typecheck` key, else no check)",
           "possible_values": [
-            "true",
-            "false"
+            "survivors",
+            "all"
           ]
         },
         {

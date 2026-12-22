@@ -1823,6 +1823,7 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
             reason: fallow_output::MutationTypecheckSkipReason::NoProject,
             count: 1,
         }],
+        ..Default::default()
     });
     let text = run_text(&checked, &OPTIONS);
     assert!(
@@ -1837,7 +1838,7 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
         checked: 3,
         compile_errors: 0,
         hinted: 2,
-        skipped: Vec::new(),
+        ..Default::default()
     });
     let text = run_text(&checked, &OPTIONS);
     assert!(
@@ -1852,12 +1853,57 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
         checked: 0,
         compile_errors: 0,
         hinted: 0,
-        skipped: Vec::new(),
+        ..Default::default()
     });
     let text = run_text(&checked, &OPTIONS);
     assert!(
         text.contains("Survivor type check: failed, so the 2 survivors keep the status survived\n"),
         "{text}"
+    );
+    assert!(!text.contains("before the tests"), "{text}");
+    checked.typecheck = Some(fallow_output::MutationTypecheckOutput {
+        completed: true,
+        mode: Some(fallow_types::mutation_typecheck::TypecheckMode::All),
+        prechecked: Some(83),
+        compile_errors_before_tests: Some(42),
+        unchecked_before_tests: Some(3),
+        precheck_ms: Some(900),
+        ..Default::default()
+    });
+    let text = run_text(&checked, &OPTIONS);
+    assert!(
+        text.contains(
+            "Type check before the tests: 83 checked, 42 do not type-check and ran no test, 3 not checked\nSurvivor type check: 0 checked, 0 do not type-check\n"
+        ),
+        "{text}"
+    );
+}
+
+/// The flag wins over the config key, also when the flag has no value.
+#[test]
+fn the_typecheck_flag_wins_over_the_config_mode() {
+    use fallow_types::mutation_typecheck::TypecheckMode;
+    let root = Path::new("/project");
+    let mode = |typecheck, configured| {
+        let args = MutationArgs {
+            typecheck,
+            ..MutationArgs::default()
+        };
+        let config = MutationConfig {
+            typecheck: configured,
+            ..MutationConfig::default()
+        };
+        run_options(&input(root, args, config)).unwrap().typecheck
+    };
+    assert_eq!(mode(None, None), TypecheckMode::Off);
+    assert_eq!(mode(None, Some(TypecheckMode::All)), TypecheckMode::All);
+    assert_eq!(
+        mode(Some(TypecheckFlag::Survivors), Some(TypecheckMode::All)),
+        TypecheckMode::Survivors
+    );
+    assert_eq!(
+        mode(Some(TypecheckFlag::All), Some(TypecheckMode::Off)),
+        TypecheckMode::All
     );
 }
 

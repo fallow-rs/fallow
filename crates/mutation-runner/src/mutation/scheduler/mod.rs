@@ -42,8 +42,10 @@ mod kill_order;
 mod loop_rest;
 mod overlay;
 mod partial_kill;
+mod precheck;
 mod primary;
 pub use overlay::{OverlayOutcome, ScheduledOverlay};
+pub use precheck::{MutantPrecheck, PrecheckCandidate};
 mod time_cap;
 mod timeout_check;
 mod timeout_confirm;
@@ -230,6 +232,8 @@ pub struct ScheduleConfig {
     pub retry_scope: RetryScope,
     /// The cap of the estimated test time of one mutant (issue #5501).
     pub mutant_time_cap: Option<Duration>,
+    /// The check that settles mutants before their tests (issue #7164).
+    pub precheck: Option<Arc<dyn MutantPrecheck>>,
 }
 
 fallow_types::flag_set! {
@@ -1747,6 +1751,8 @@ pub fn run_schedule_with_progress(
     outcome.reach_audit = (config.dry_run_scope == DryRunScope::AllListed)
         .then(|| dry_facts::reach_audit(plan, &facts, &dry_files, &phase.shares));
     let start = JobStart::for_run(plan, config, &outcome);
+    let (jobs, phase_files) =
+        precheck::settle_uncompilable(runner, (jobs, phase_files), &mut outcome);
     let first = (jobs, phase_files.as_slice(), links, &start);
     let attempts = run_first_pass(runner, &facts, first, &mut outcome)?;
     outcome.timings.mutants = config

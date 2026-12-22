@@ -44,7 +44,7 @@ pub enum TypecheckOutcome {
 }
 
 /// A host that can locate and call the semantic companion.
-pub trait Typechecker {
+pub trait Typechecker: Send + Sync {
     /// Check availability before any project test starts.
     fn discover(&self, root: &Path) -> Result<(), String>;
     /// Check the mutants of a batch in request order.

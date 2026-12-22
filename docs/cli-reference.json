@@ -9764,16 +9764,31 @@
           "long": "--typecheck",
           "short": null,
           "aliases": [],
-          "value_name": null,
-          "value_names": [],
-          "value_optional": false,
-          "action": "set-true",
-          "takes_value": false,
+          "value_name": "MODE",
+          "value_names": [
+            "MODE"
+          ],
+          "value_optional": true,
+          "action": "set",
+          "takes_value": true,
           "multiple": false,
-          "possible_values": [],
+          "possible_values": [
+            {
+              "name": "survivors",
+              "aliases": [],
+              "help": "Check the survivors after their tests",
+              "hidden": false
+            },
+            {
+              "name": "all",
+              "aliases": [],
+              "help": "Check each covered mutant before its tests",
+              "hidden": false
+            }
+          ],
           "default": null,
           "env": null,
-          "help": "Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. An optional-chaining or nullish-fallback survivor on a receiver whose type excludes `null` and `undefined` gets an advisory `equivalence_hint`. Its status and the score do not change",
+          "help": "Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. `--typecheck=all` checks each covered mutant before its tests, so a mutant that does not type-check runs no test. Write the value with `=`. An optional-chaining or nullish-fallback survivor on a receiver whose type excludes `null` and `undefined` gets an advisory `equivalence_hint`. Its status and the score do not change (default: the `mutation.typecheck` key, else no check)",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -11275,16 +11290,31 @@
               "long": "--typecheck",
               "short": null,
               "aliases": [],
-              "value_name": null,
-              "value_names": [],
-              "value_optional": false,
-              "action": "set-true",
-              "takes_value": false,
+              "value_name": "MODE",
+              "value_names": [
+                "MODE"
+              ],
+              "value_optional": true,
+              "action": "set",
+              "takes_value": true,
               "multiple": false,
-              "possible_values": [],
+              "possible_values": [
+                {
+                  "name": "survivors",
+                  "aliases": [],
+                  "help": "Check the survivors after their tests",
+                  "hidden": false
+                },
+                {
+                  "name": "all",
+                  "aliases": [],
+                  "help": "Check each covered mutant before its tests",
+                  "hidden": false
+                }
+              ],
               "default": null,
               "env": null,
-              "help": "Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. An optional-chaining or nullish-fallback survivor on a receiver whose type excludes `null` and `undefined` gets an advisory `equivalence_hint`. Its status and the score do not change",
+              "help": "Type-check each survived mutant through the type-aware companion. A survivor that does not type-check becomes `compile_error` and leaves the score. `--typecheck=all` checks each covered mutant before its tests, so a mutant that does not type-check runs no test. Write the value with `=`. An optional-chaining or nullish-fallback survivor on a receiver whose type excludes `null` and `undefined` gets an advisory `equivalence_hint`. Its status and the score do not change (default: the `mutation.typecheck` key, else no check)",
               "long_help": null,
               "hidden": false,
               "hidden_in_short_help": false,

@@ -4416,7 +4416,9 @@ directory.
 
 `--typecheck` (or `mutation.typecheck: true`) sends each `survived` mutant to
 the TypeScript-Go companion of `--type-aware` after the tests. Other mutants
-are not checked, so the cost grows with the number of survivors only.
+are not checked, so the cost grows with the number of survivors only. The
+value `--typecheck=all` also checks the mutants before their tests. See
+[Type check before the tests](#type-check-before-the-tests).
 
 - The companion applies one mutant at a time to an in-memory copy of its file.
   It never writes a project file.
@@ -4486,8 +4488,8 @@ are not checked, so the cost grows with the number of survivors only.
   mutated file does not type-check is a `compile_error` without a hint. The
   report names a code, not the expression, because the report holds no
   project text. The `file`, `line` and `column` of the mutant locate the
-  receiver. The hint runs after the tests and only for survivors, in the same
-  companion request as the compile check.
+  receiver. The hint comes from the same companion request as the compile
+  check, and only a survivor gets it.
 - A survivor that the checker cannot check stays `survived`. The reasons are
   `no-project` (no `tsconfig.json` includes the file), `not-type-checked`
   (`// @ts-nocheck`, or a JavaScript file without `checkJs`),
@@ -4508,11 +4510,98 @@ are not checked, so the cost grows with the number of survivors only.
   never go to the companion.
 - `typecheck` is absent from the report when the option is off. A run
   without the option never sets `compile_error`.
-- `--plan --typecheck` exits with code 2, because a plan has no survivors.
-  The config key has no effect on a plan.
+- `--plan --typecheck` exits with code 2, because a plan has no survivors and
+  runs no mutant. The config key has no effect on a plan.
 - The protocol operation is `mutant-typecheck` in
   `crates/engine/type-aware-protocol.json`. It is a one-shot request; a semantic
   session refuses it.
+
+### Type check before the tests
+
+`--typecheck=all` (or `mutation.typecheck: "all"`) checks each covered mutant
+before its tests run. A mutant with a new type error gets the status
+`compile_error` and runs no test. `--typecheck` and `--typecheck=survivors`
+are the same mode, and they check the survivors only.
+
+| Mode | A mutant with a type error that a test would kill | A mutant with a type error that survives |
+|---|---|---|
+| off | `killed` | `survived` |
+| `survivors` | `killed` | `compile_error` after its tests |
+| `all` | `compile_error`, no test run | `compile_error`, no test run |
+
+- The score of the two modes can differ. The `all` mode removes each mutant
+  with a type error from the score, also one that a test would kill. Compare
+  scores of the same mode only, and set `--min-score` for the mode that the
+  project uses.
+- The check runs after the dry run and before the first mutant run. It reads
+  only the mutants that need a test run: a mutant with a result from the
+  result cache or from the journal of `--resume` keeps that result. So an
+  `all` run after a `survivors` run can report a cached `killed` for a mutant
+  with a type error. `--no-cache` gives each mutant a new result.
+- The file whose mutants have the most estimated test time goes first. One
+  companion request has at most 500 mutants, and the requests run one after
+  the other. The mutant runs start after the last request.
+- A mutant that type-checks runs its tests. When it survives, the run does not
+  check it again, and it keeps the `type-non-nullish` hint of the first check.
+- A mutant that the checker cannot check runs its tests as usual. When it
+  survives, the check of the survivors reads it and reports the reason.
+- An error that the original file already has does not count, as in the check
+  of the survivors. A mutant in such a file runs its tests unless it adds
+  another error.
+- When a request fails or times out, the check stops. The mutants with a
+  result keep it, and the other mutants run their tests. The report gets an
+  error with the code `typecheck-before-tests-failed`. This error does not
+  make the run partial, because the check of the survivors reads the
+  remaining mutants.
+- The check starts no request after the end of `--time-budget`. A request
+  that already runs can end after it.
+- The result cache and the journal do not store a `compile_error`, because a
+  type can come from a file that no part of the cache key covers. Each run
+  checks such a mutant again. A `--resume` run checks only the mutants
+  without a stored result.
+- A mutant that the check removes keeps its place under `--max-mutants`, so
+  the same mutants are selected in each mode.
+- A whole-file overlay edit of `--mutants` gets its check after the tests in
+  each mode.
+- The report has the mode in `typecheck.mode`. In the `all` mode,
+  `typecheck` also has `prechecked`, `compile_errors_before_tests`,
+  `unchecked_before_tests` and `precheck_ms`. The fields `survivors`,
+  `checked`, `compile_errors` and `skipped` count the check after the tests
+  only, so the total of the type errors is `compile_errors` plus
+  `compile_errors_before_tests`. `hinted` counts all the hints.
+- `timings.typecheck_ms` includes `precheck_ms`. `timings.mutants_ms` does
+  not.
+
+`all` does not always make a run faster. It saves time when this value is
+larger than the check time of one mutant:
+
+    share of mutants with a type error * mean test time of one such mutant / workers
+
+A measurement on `src/math` of
+[`es-toolkit`](https://github.com/toss/es-toolkit) (commit `8858353`,
+`strict`, Vitest 4.1.10, 205 mutants, 4 workers, `--mutant-time-cap 20s`)
+shows a project without a gain. Each value is the median of 4 runs, with the
+range in parentheses. The modes ran in alternating order on a shared host
+with 32 cores and a load average of 53 to 528, so the ranges are wide.
+
+| Run | `survivors` wall time | `all` wall time |
+|---|---|---|
+| Cold | 228 s (189 to 247) | 235 s (206 to 260) |
+| Warm (second run, same cache) | 182 s (164 to 202) | 161 s (103 to 252) |
+
+- The ranges overlap, so the measurement shows no difference in wall time.
+- The check of 204 mutants took 12.5 s (5.4 to 24.4), or 61 ms (26 to 120)
+  for each mutant.
+- 49 of the 204 mutants (24%) had a type error. In one `survivors` run, their
+  tests took 588 ms on average (median 61 ms) and 28.8 s in total, which is
+  about 7 s with 4 workers. The tests killed 46 of them, and 3 were `flaky`.
+- The score was 0.886 to 0.888 in the cold `all` runs and 0.912 to 0.914 in
+  the cold `survivors` runs.
+- A warm `all` run checked 64 mutants again: the 49 mutants with a type error
+  and 15 mutants without a stored result.
+
+Use `all` for a project with slow tests, or to keep mutants with a type error
+out of the score.
 
 ## Constant parameter hint
 
@@ -4755,7 +4844,8 @@ A verdict document replaces an inline suppression comment:
 - With `--typecheck`, the check reads each authored mutant, whatever its
   test status. An authored mutant that does not type-check is
   `does_not_apply` with the reason `type-error`, also when a test killed it.
-  The check runs after the tests.
+  The check runs after the tests. With `--typecheck=all`, the check of a
+  covered switch edit runs before its tests.
 - The report moves the authored mutants out of `mutants`, `functions` and
   `summary` into `authored`, so the score, the exit code, the completion
   and the gates do not change. Each entry has `id`, `author`, `intent`,
@@ -5771,9 +5861,9 @@ reads files only. It runs no test.
 - A run with human output and no `--quiet` prints phase lines on stderr.
   Each line starts with `fallow: mutation:` and ends with the run time, for
   example `fallow: mutation: 8/20 mutants done (1m25s)`.
-- The phases are the runner setup, the baseline run, the mutant runs, the
-  retries of survivors and timeouts, and the final worktree check and
-  report. A run with no covered mutant and no test file prints only the
+- The phases are the runner setup, the baseline run, the type check before
+  the tests (`--typecheck=all` only), the mutant runs, the retries of
+  survivors and timeouts, and the final worktree check and report. A run with no covered mutant and no test file prints only the
   final phase.
 - The start of each phase prints at once. A mutant count prints at most
   once in each interval and at the end of its phase. A phase that prints
@@ -5804,6 +5894,9 @@ reads files only. It runs no test.
 - One line when `runner.notes` has `typecheck-not-run`: type-level kills are
   not counted. When the survivor type check ran, the line says that only type
   errors in the mutated file are counted.
+- With `--typecheck=all`, one line for the type check before the tests: the
+  checked count, the count that does not type-check and ran no test, and the
+  count that was not checked.
 - One line for the survivor type check: the checked count, the count that
   does not type-check, and the skipped count by reason. A failed check says
   that the survivors keep the status `survived`.
@@ -5912,8 +6005,11 @@ reads files only. It runs no test.
   `--mutant-time-cap` wins. See [Mutant time cap](#mutant-time-cap).
 - `setupTimeout` is a duration such as `2m` or `5m`. `--setup-timeout` wins.
   See [Setup timeout](#setup-timeout).
-- `typecheck: true` turns on the survivor type check for each run.
-  `--typecheck` turns it on for one run. No flag turns it off.
+- `typecheck` is `false` (default), `true`, `"survivors"` or `"all"`. `true`
+  and `"survivors"` are the same mode. Another value exits with code 2, and
+  the message lists the valid values. `--typecheck` and `--typecheck=all` win
+  over the config for one run. No flag turns the check off. See
+  [Type check before the tests](#type-check-before-the-tests).
 - `ignoreStatic: true` skips covered static mutants (module-load code) without
   running tests, marks them `pruned` with `prune_reason: "ignored-static"`,
   excludes them from the mutation score, keeps them counted as covered in

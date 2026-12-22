@@ -1121,6 +1121,33 @@ fn typecheck_without_a_companion_exits_2_before_the_tests_run() {
     );
 }
 
+#[test]
+fn an_unknown_typecheck_mode_exits_2_and_names_the_valid_modes() {
+    let project = untested_project();
+    fs::write(
+        project.path().join(".fallowrc.json"),
+        r#"{"mutation":{"typecheck":"everything"}}"#,
+    )
+    .expect("config");
+    let config = mutation(project.path(), &["--plan", "--quiet"]);
+    assert_eq!(config.code, 2, "{}", config.stdout);
+    assert!(
+        config
+            .stderr
+            .contains(r#"mutation.typecheck must be true, false, "survivors" or "all""#),
+        "{}",
+        config.stderr
+    );
+    fs::remove_file(project.path().join(".fallowrc.json")).expect("remove");
+    let flag = mutation(project.path(), &["--typecheck=everything", "--quiet"]);
+    assert_eq!(flag.code, 2, "{}", flag.stdout);
+    assert!(
+        flag.stderr.contains("survivors") && flag.stderr.contains("all"),
+        "{}",
+        flag.stderr
+    );
+}
+
 /// A git project with a test file and a `vitest` package of version
 /// 4.0.18. The companion reads the version before it loads Vitest, so the
 /// package needs no code.
@@ -1459,6 +1486,87 @@ mod end_to_end {
             "{checked}"
         );
         assert_eq!(checked["completion"]["status"], "complete", "{checked}");
+    }
+
+    /// `--typecheck=all` with the real companion. `isPositive` has a
+    /// `return-value` mutant that does not type-check, so it runs no test.
+    /// `loose` has a type error in the original code. That error is no new
+    /// error, so the mutants of `loose` that add none run their tests.
+    #[test]
+    fn a_typecheck_all_run_skips_the_tests_of_a_mutant_with_a_new_type_error_only() {
+        let Some(package) = companion_package() else {
+            return;
+        };
+        if !type_aware_companion_installed() {
+            return;
+        }
+        let (_project, root) = vitest_project(&package, "");
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"noEmit":true},"include":["src"]}"#,
+        )
+        .expect("tsconfig");
+        fs::write(
+            root.join("src/loose.ts"),
+            "export const wrong: string = 1;\n\nexport function loose(n: number): boolean {\n  return n > 2;\n}\n",
+        )
+        .expect("loose.ts");
+        fs::write(
+            root.join("test/loose.test.ts"),
+            "import { expect, test } from \"vitest\";\nimport { loose } from \"../src/loose\";\n\ntest(\"compares\", () => {\n  expect(loose(3)).toBe(true);\n  expect(loose(2)).toBe(false);\n  expect(loose(1)).toBe(false);\n});\n",
+        )
+        .expect("loose test");
+        commit_all(&root, "tsconfig");
+
+        let mut command = std::process::Command::new(crate::common::fallow_bin());
+        command
+            .env("RUST_LOG", "")
+            .env("NO_COLOR", "1")
+            .args(["mutation", "--root"])
+            .arg(&root)
+            .args(["src/math.ts", "src/loose.ts", "--concurrency", "1"])
+            .args(["--typecheck=all", "--format", "json", "--quiet"]);
+        crate::common::configure_type_aware_sidecar(&mut command);
+        let output = command.output().expect("fallow runs");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value =
+            serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).expect("json");
+        let mutants = report["mutants"].as_array().expect("mutants");
+        let broken = mutants
+            .iter()
+            .find(|mutant| {
+                mutant["function"] == "isPositive" && mutant["operator"] == "return-value"
+            })
+            .expect("a return-value mutant of isPositive");
+        assert_eq!(broken["status"], "compile_error", "{report}");
+        assert_eq!(broken["type_error_codes"], serde_json::json!([2322]));
+        assert!(broken.get("duration_ms").is_none(), "{broken}");
+        let relational: Vec<&serde_json::Value> = mutants
+            .iter()
+            .filter(|mutant| {
+                mutant["function"] == "loose" && mutant["operator"] == "relational-operator"
+            })
+            .collect();
+        assert!(!relational.is_empty(), "{report}");
+        for mutant in relational {
+            assert_eq!(mutant["status"], "killed", "{mutant}");
+        }
+
+        let typecheck = &report["typecheck"];
+        assert_eq!(typecheck["mode"], "all", "{typecheck}");
+        assert_eq!(typecheck["completed"], true, "{typecheck}");
+        assert_eq!(typecheck["unchecked_before_tests"], 0, "{typecheck}");
+        assert_eq!(typecheck["survivors"], 0, "each survivor has a result");
+        assert_eq!(
+            typecheck["compile_errors_before_tests"], report["summary"]["counts"]["compile_error"],
+            "{report}"
+        );
+        assert_eq!(report["completion"]["status"], "complete", "{report}");
     }
 
     /// A hinted survivor stays `survived`: no `equivalent` mutant, the same

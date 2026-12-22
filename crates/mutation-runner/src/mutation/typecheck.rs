@@ -1,4 +1,5 @@
-//! The type check of survived mutants (`fallow mutation --typecheck`).
+//! The type check of the mutants after their tests
+//! (`fallow mutation --typecheck`).
 //!
 //! The check runs after the tests and reads the survivors and the authored
 //! mutants of `--mutants`. An authored mutant that does not type-check gets
@@ -10,6 +11,9 @@
 //! type excludes nullish values keeps the
 //! status `survived` and gets an advisory `equivalence_hint`. A survivor that
 //! the checker cannot check keeps the status `survived`.
+//!
+//! With `--typecheck=all`, `typecheck_precheck` checks the mutants before
+//! their tests. This check then reads only the survivors without a result.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,6 +26,7 @@ use fallow_output::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::typecheck_precheck::PrecheckRecord;
 use crate::type_aware::{TypecheckFile, TypecheckMutant, TypecheckOutcome};
 
 /// The survivors of one run, split by what the checker can read.
@@ -43,13 +48,21 @@ impl SurvivorRequest {
             .sum::<usize>()
             + self.unsupported.len()
     }
+
+    /// Leaves out each mutant that the check before the tests decided.
+    fn leave_out(&mut self, before: &PrecheckRecord) {
+        for file in &mut self.files {
+            file.mutants.retain(|mutant| !before.decided(&mutant.id));
+        }
+        self.files.retain(|file| !file.mutants.is_empty());
+    }
 }
 
 /// True for a mutant that the check reads: a survivor, or an authored mutant
 /// of any status. An authored edit that does not type-check does not apply,
 /// also when a test killed it, so the report of the edit does not depend on
 /// the tests.
-fn is_checked(result: &MutantResult) -> bool {
+pub(super) fn is_checked(result: &MutantResult) -> bool {
     result.status == MutantStatus::Survived || result.location.operator == "authored"
 }
 
@@ -173,10 +186,7 @@ pub fn apply_outcomes(
     let mut output = MutationTypecheckOutput {
         completed: true,
         survivors: by_id.len(),
-        checked: 0,
-        compile_errors: 0,
-        hinted: 0,
-        skipped: Vec::new(),
+        ..MutationTypecheckOutput::default()
     };
     let mut skipped = BTreeMap::new();
     for result in results.iter_mut() {
@@ -230,10 +240,8 @@ pub fn failed_output(
         MutationTypecheckOutput {
             completed: false,
             survivors,
-            checked: 0,
-            compile_errors: 0,
-            hinted: 0,
             skipped,
+            ..MutationTypecheckOutput::default()
         },
         MutationRunFinding {
             code: "typecheck-failed".to_owned(),
@@ -267,13 +275,15 @@ pub struct OverlayTypecheckStep {
     pub elapsed: Duration,
 }
 
-/// Type-checks the survivors of `results` when `enabled`, and applies the
-/// outcomes. After a failed check, `results` is unchanged and the step has
-/// a finding.
+/// Type-checks the survivors of `results` when there is a `checker`, and
+/// applies the outcomes. A mutant that the check `before` the tests decided
+/// is not checked again. After a failed check, `results` is unchanged and the
+/// step has a finding.
 pub fn typecheck_survivors(
     checker: Option<&dyn crate::type_aware::Typechecker>,
     root: &Path,
     plan: &MutationPlan,
+    before: Option<&PrecheckRecord>,
     results: &mut [MutantResult],
 ) -> TypecheckStep {
     let started = Instant::now();
@@ -284,7 +294,10 @@ pub fn typecheck_survivors(
             elapsed: Duration::ZERO,
         };
     };
-    let request = survivor_request(plan, results);
+    let mut request = survivor_request(plan, results);
+    if let Some(before) = before {
+        request.leave_out(before);
+    }
     let survivors = request.survivors();
     let (output, finding) = match if request.files.is_empty() {
         Ok(Vec::new())
@@ -364,7 +377,7 @@ pub fn typecheck_overlays(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use fallow_engine::mutation::{
         Mutant, MutantDisposition, MutantId, MutationPlanCounts, Operator, PlannedFile,
         PlannedMutant,
@@ -373,7 +386,7 @@ mod tests {
 
     use super::*;
 
-    fn plan_with(paths: &[&str]) -> MutationPlan {
+    pub fn plan_with(paths: &[&str]) -> MutationPlan {
         MutationPlan {
             id_epoch: fallow_engine::mutation::IdEpoch::CURRENT.0,
             equivalents: Vec::new(),
@@ -433,7 +446,7 @@ mod tests {
         }
     }
 
-    fn result(id: &str, status: MutantStatus) -> MutantResult {
+    pub fn result(id: &str, status: MutantStatus) -> MutantResult {
         MutantResult {
             location: MutantLocation {
                 mutant_id: id.to_owned(),
@@ -592,6 +605,7 @@ mod tests {
                     reason: MutationTypecheckSkipReason::NoProject,
                     count: 1,
                 }],
+                ..MutationTypecheckOutput::default()
             }
         );
         assert_eq!(results[2].status, MutantStatus::CompileError);
@@ -672,6 +686,7 @@ mod tests {
             Some(&crate::type_aware::Unavailable),
             Path::new("/nonexistent"),
             &plan,
+            None,
             &mut results,
         );
         assert!(step.finding.is_none());
@@ -787,6 +802,7 @@ mod tests {
             Some(&crate::type_aware::Unavailable),
             Path::new("/nonexistent"),
             &plan,
+            None,
             &mut results,
         );
         assert!(scored.finding.is_none());

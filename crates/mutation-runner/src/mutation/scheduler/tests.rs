@@ -379,6 +379,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         journal: None,
         retry_scope: RetryScope::File,
         mutant_time_cap: None,
+        precheck: None,
         dry_run_scope: DryRunScope::StaticReach,
     }
 }
@@ -3887,6 +3888,8 @@ mod overlay_bail_tests;
 mod overlay_tests;
 #[path = "partial_kill_tests.rs"]
 mod partial_kill_tests;
+#[path = "precheck_tests.rs"]
+mod precheck_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "repeat_dry_tests.rs"]

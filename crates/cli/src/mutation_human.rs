@@ -883,6 +883,9 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
         });
     }
     if let Some(typecheck) = &report.typecheck {
+        if let Some(line) = precheck_line(typecheck) {
+            let _ = writeln!(out, "{line}");
+        }
         let _ = writeln!(out, "{}", typecheck_line(typecheck));
     }
     render_run_facts(out, report, concurrency_source);
@@ -1201,6 +1204,20 @@ fn resume_line(resume: &MutationResumeOutput) -> String {
     }
     line.push('.');
     line
+}
+
+/// The line of the type check before the tests (`--typecheck=all`).
+fn precheck_line(typecheck: &MutationTypecheckOutput) -> Option<String> {
+    let checked = typecheck.prechecked?;
+    let errors = typecheck.compile_errors_before_tests.unwrap_or(0);
+    let mut line = format!(
+        "Type check before the tests: {checked} checked, {errors} {} not type-check and ran no test",
+        plural(errors, "does", "do")
+    );
+    if let Some(unchecked) = typecheck.unchecked_before_tests.filter(|count| *count > 0) {
+        let _ = write!(line, ", {unchecked} not checked");
+    }
+    Some(line)
 }
 
 /// The line of the survivor type check (`--typecheck`).

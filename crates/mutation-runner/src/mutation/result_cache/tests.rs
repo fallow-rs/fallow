@@ -1092,7 +1092,8 @@ fn each_run_option_has_a_result_key_decision() {
         allow_dirty: _,
         test_changes_only: _,
         output_paths: _,
-        // Not keyed: they run after the stored results.
+        // Not keyed: they run after the stored results. The type check
+        // before the tests reads no mutant with a stored result.
         typecheck: _,
         record_args: _,
         divergences: _,

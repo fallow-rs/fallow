@@ -7,6 +7,7 @@ mod mutation_divergence;
 mod mutation_laws;
 mod mutation_observe;
 mod mutation_plan;
+mod mutation_precheck;
 mod mutation_reach;
 mod mutation_record;
 mod mutation_replay;

@@ -1,6 +1,7 @@
 //! Connect the runner to the API's verified TypeScript companion.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::ProgrammaticResult;
 use fallow_mutation_runner::type_aware::{TypecheckFile, TypecheckOutcome, Typechecker};
@@ -53,5 +54,7 @@ pub fn run_mutation_with_progress(
     options: &MutationRunOptions,
     progress: MutationProgressSink<'_>,
 ) -> ProgrammaticResult<MutationReport> {
-    fallow_mutation_runner::run_with_typechecker(options, progress, &SemanticCompanion)
+    let checker: Arc<dyn fallow_mutation_runner::type_aware::Typechecker> =
+        Arc::new(SemanticCompanion);
+    fallow_mutation_runner::run_with_typechecker(options, progress, &checker)
 }

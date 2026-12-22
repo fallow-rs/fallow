@@ -89,6 +89,13 @@ impl ProgressState {
                 "baseline run of {test_files} test {} with no active mutant",
                 files(test_files)
             ),
+            MutationProgress::Precheck { mutants } if repeat => {
+                format!("the type check of {mutants} {} continues", noun(mutants))
+            }
+            MutationProgress::Precheck { mutants } => format!(
+                "type check of {mutants} {} before their tests",
+                noun(mutants)
+            ),
             MutationProgress::Mutants { done, total } => {
                 format!("{done}/{total} {} done", noun(total))
             }

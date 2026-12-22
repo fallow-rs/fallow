@@ -76,6 +76,9 @@ pub mod levenshtein;
 /// `fallow schema` and the telemetry tool-name allowlist; kept in sync with
 /// the live tool router by a drift test in `crates/mcp`.
 pub mod mcp_manifest;
+/// The mode of the mutant type check of `fallow mutation`, shared by the
+/// config, the run options and the report.
+pub mod mutation_typecheck;
 /// JSON-output augmentation types: `FindingAction` enum + variants.
 /// Schema-side counterpart of the augmentations the JSON layer adds to each
 /// dead-code finding. The structs are always compiled (typed dead-code

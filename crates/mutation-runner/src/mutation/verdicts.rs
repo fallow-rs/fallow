@@ -498,7 +498,7 @@ mod tests {
             checked: 2,
             compile_errors: 0,
             hinted: 2,
-            skipped: Vec::new(),
+            ..MutationTypecheckOutput::default()
         });
 
         apply_mutation_verdicts(&mut report, &document(&["m2"])).unwrap();
@@ -532,7 +532,7 @@ mod tests {
             checked: 2,
             compile_errors: 0,
             hinted: 1,
-            skipped: Vec::new(),
+            ..MutationTypecheckOutput::default()
         });
 
         apply_mutation_verdicts(&mut report, &document(&["unmatched"])).unwrap();
