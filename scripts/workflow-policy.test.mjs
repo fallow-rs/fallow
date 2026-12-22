@@ -408,8 +408,7 @@ test("the oracle seeds workflow runs the platform oracle seeds outside pull requ
   );
 });
 
-test("public skill parity checks the published main contract for v4 and the exact base for main PRs", async () => {
-  const { runInNewContext } = await import("node:vm");
+test("public skill parity checks the exact base for pull requests and the head for pushes", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "skills-vendor", 2);
   const lintJob = indentedBlock(workflow, "check-lint", 2);
@@ -417,16 +416,7 @@ test("public skill parity checks the published main contract for v4 and the exac
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   const rustPaths = listedPaths(indentedBlock(workflow, "rust", 12));
 
-  const base = job.match(/^ +SKILLS_BASE: \$\{\{ (.+) \}\}$/mu)[1];
-  for (const [ref, base_ref, expected] of [
-    ["refs/heads/main", "", ""],
-    ["refs/heads/v4", "", "refs/heads/main"],
-    ["refs/pull/1/merge", "main", "base-sha"],
-    ["refs/pull/1/merge", "v4", "refs/heads/main"],
-  ]) {
-    const event = { pull_request: { base: { sha: base_ref ? "base-sha" : "" } } };
-    assert.equal(runInNewContext(base, { github: { ref, base_ref, event } }), expected);
-  }
+  assert.match(job, /^ +SKILLS_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}$/mu);
   assert.match(
     job,
     /name: Check out public base skill contract\n\s+if: env\.SKILLS_BASE != ''\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ env\.SKILLS_BASE \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
@@ -471,38 +461,21 @@ test("public skill parity checks the published main contract for v4 and the exac
   assert.match(jsJob, /run: npm run check:agent-adapters/u);
 });
 
-test("the docs parity steps read main for v4 and for the pull request that merges v4", async () => {
-  const { runInNewContext } = await import("node:vm");
-  const job = indentedBlock(readWorkflow(".github/workflows/ci.yml"), "js-lint", 2);
-  const directory = job.match(/^ +DOCS_CONTRACT_DIR: \$\{\{ (.+) \}\}$/mu)[1];
-  const repository = "fallow-rs/fallow";
-  for (const [ref, base_ref, head_ref, headRepository, expected] of [
-    ["refs/heads/main", "", "", "", "."],
-    ["refs/heads/v4", "", "", "", ".companion/fallow-main"],
-    ["refs/pull/1/merge", "main", "fix/a", repository, "."],
-    ["refs/pull/1/merge", "v4", "fix/a", repository, ".companion/fallow-main"],
-    ["refs/pull/1/merge", "main", "v4", repository, ".companion/fallow-main"],
-    ["refs/pull/1/merge", "main", "v4", "someone/fallow", "."],
-  ]) {
-    const event = { pull_request: { head: { repo: { full_name: headRepository } } } };
-    const github = { ref, base_ref, head_ref, repository, event };
-    assert.equal(runInNewContext(directory, { github }), expected, `${ref} ${head_ref}`);
-  }
-  assert.match(
-    job,
-    /if: env\.DOCS_CONTRACT_DIR != '\.'\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+ref: refs\/heads\/main\n\s+path: \.companion\/fallow-main\n/u,
+test("the docs parity steps check the contracts of the checked-out commit", () => {
+  const steps = workflowSteps(
+    indentedBlock(readWorkflow(".github/workflows/ci.yml"), "js-lint", 2),
   );
-  for (const [name, script] of [
-    ["Cross-repository telemetry documentation parity", "check_telemetry_doc_sync\\.py"],
-    ["Audit schema documentation parity", "check-audit-schema-doc-sync\\.mjs"],
+  for (const [name, command] of [
+    [
+      "Cross-repository telemetry documentation parity",
+      "python3 scripts/check_telemetry_doc_sync.py",
+    ],
+    ["Audit schema documentation parity", "node scripts/check-audit-schema-doc-sync.mjs"],
   ]) {
-    assert.match(
-      job,
-      new RegExp(
-        `- name: ${name}\\n\\s+working-directory: \\$\\{\\{ env\\.DOCS_CONTRACT_DIR \\}\\}\\n(?:(?!- name: )[\\s\\S])*?run: [^\\n]*${script}\\n`,
-        "u",
-      ),
-    );
+    const step = steps.find((text) => text.startsWith(`name: ${name}\n`));
+    assert.ok(step, `missing step ${name}`);
+    assert.ok(step.includes(`run: ${command}\n`), `${name} runs ${command}`);
+    assert.doesNotMatch(step, /working-directory:|^ +if:/mu, `${name} runs from the root`);
   }
 });
 
