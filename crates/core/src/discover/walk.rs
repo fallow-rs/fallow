@@ -6,10 +6,8 @@ use fallow_config::{
     BoundIgnoreWorkspacesSnapshot, DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, PermutationSite,
     ResolvedConfig, WorkspaceDiagnostic, WorkspaceDiagnosticKind, sort_permuted,
 };
-use fallow_types::discover::DiscoveredSymlinks;
-use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::path_util::display_relative;
-use fallow_types::workspace::glob_first_literal_segment;
+use fallow_types::discover::{DiscoveredFile, DiscoveredSymlinks, FileId};
+use fallow_types::{cmp_paths, path_util::display_relative, workspace::glob_first_literal_segment};
 use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 
@@ -1247,7 +1245,9 @@ pub fn discover_files_config_candidates_and_diagnostics(
     // file set yields identical FileIds, so a cache hit (same paths +
     // fingerprints) can trust graph data persisted by FileId. Do not replace
     // this with insertion-order assignment.
-    sort_permuted(&mut raw, PermutationSite::Files, |a, b| a.0.cmp(&b.0));
+    sort_permuted(&mut raw, PermutationSite::Files, |a, b| {
+        cmp_paths(&a.0, &b.0)
+    });
 
     let mut config_candidates = config_collected
         .into_inner()

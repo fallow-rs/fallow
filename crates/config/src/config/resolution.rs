@@ -519,31 +519,16 @@ const NON_DETECTION_CONFIG_KEYS: &[&str] = &[
     "cache",
 ];
 
-/// Serialize `value` with every object key sorted, so a map field gives the
-/// same bytes whatever its insertion order.
-fn canonical_json(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(map) => {
-            let mut entries: Vec<(String, serde_json::Value)> = map.into_iter().collect();
-            sort_rows(&mut entries, |a, b| a.0.cmp(&b.0));
-            serde_json::Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(key, value)| (key, canonical_json(value)))
-                    .collect(),
-            )
-        }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(canonical_json).collect())
-        }
-        other => other,
-    }
+/// The JSON text of `value` with every object key sorted, so a map field
+/// gives the same bytes whatever its insertion order.
+fn canonical_json(mut value: serde_json::Value) -> String {
+    value.sort_all_objects();
+    value.to_string()
 }
 
 fn canonical_json_string<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .map(canonical_json)
-        .map(|value| value.to_string())
         .unwrap_or_default()
 }
 
@@ -555,7 +540,7 @@ fn detection_config_json(config: &FallowConfig) -> String {
             map.shift_remove(*key);
         }
     }
-    canonical_json(value).to_string()
+    canonical_json(value)
 }
 
 /// Default per-file size ceiling (in megabytes) for source discovery. A value
