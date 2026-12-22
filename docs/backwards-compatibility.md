@@ -26,6 +26,26 @@ stays valid and gates only `fallow audit`. The brief still reads the
 type-aware options, and `--type-aware-require complete` still gates it.
 `fallow migrate v4` removes the ignored options from scripts and CI files.
 
+## Audit diagnostics in v4 (2026-12-22)
+
+The root `workspace_diagnostics` array of `fallow audit --format json`, the MCP
+`audit` tool and the programmatic API is the complete list of the run
+([#7028](https://github.com/fallow-rs/fallow/issues/7028)). In version 3, the
+root had only the run notices, `dead_code.workspace_diagnostics` had the list
+of the dead-code analysis, and the diagnostics of the duplication and health
+analyses were not in the report.
+
+- The run notices come first. The entries of the dead-code, duplication and
+  health analyses follow in that order, one time each.
+- A consumer that takes each root entry as a run notice must read `kind`.
+- `no-source-files-analyzed` is present only when every analysis that ran had
+  no source file. The same rule applies to the report of bare `fallow`.
+  Version 3 took the kind from any analysis. With `--production-dead-code` on
+  a project of test files, the report does not have the kind now, and the
+  `empty-analysis` gate of the CI integrations passes.
+
+The `audit-brief` report keeps the diagnostics of the dead-code analysis only.
+
 ## Baselines of a bare run in v4 (2026-12-18)
 
 Bare `fallow` reads the health and duplication baselines from the config only.

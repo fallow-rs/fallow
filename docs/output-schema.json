@@ -98,7 +98,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,\n`--only-analyses duplication`) still reports every diagnostic its analyses recorded."
+          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,\n`--only-analyses duplication`) still reports every diagnostic its analyses recorded.\nOne kind is an exception: `no-source-files-analyzed` is present only\nwhen every analysis that ran had no source file."
         },
         "next_steps": {
           "type": "array",
@@ -357,7 +357,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "The run notices of the audit, such as a flag without effect or an\nenvironment variable whose value the run ignores. The sub-analysis\nsections carry the other workspace diagnostics. Absent when the run\nhas no notice."
+          "description": "The complete list of the workspace diagnostics of the audit: the run\nnotices, such as a flag without effect, and then the diagnostics of\nthe dead-code, duplication and health analyses, in that order, one time\neach. Absent when the run has none.\n\nOne kind is an exception: `no-source-files-analyzed` is present only\nwhen every analysis that ran had no source file."
         },
         "next_steps": {
           "type": "array",
@@ -62633,7 +62633,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,\n`--only-analyses duplication`) still reports every diagnostic its analyses recorded."
+          "description": "Workspace-discovery, source-discovery, and analysis-stage diagnostics\nfor the run (issue #2366). See `CheckOutput::workspace_diagnostics` for\nthe full contract: root-relative paths, omitted when empty. The\ncombined envelope carries them here rather than inside a section, so a\nrun that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,\n`--only-analyses duplication`) still reports every diagnostic its analyses recorded.\nOne kind is an exception: `no-source-files-analyzed` is present only\nwhen every analysis that ran had no source file."
         },
         "skipped": {
           "type": "array",
@@ -63882,7 +63882,7 @@
           "items": {
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
-          "description": "The run notices of the audit, such as a flag without effect or an\nenvironment variable whose value the run ignores. The sub-analysis\nsections carry the other workspace diagnostics. Absent when the run\nhas no notice."
+          "description": "The complete list of the workspace diagnostics of the audit: the run\nnotices, such as a flag without effect, and then the diagnostics of\nthe dead-code, duplication and health analyses, in that order, one time\neach. Absent when the run has none.\n\nOne kind is an exception: `no-source-files-analyzed` is present only\nwhen every analysis that ran had no source file."
         },
         "kind": {
           "type": "string",

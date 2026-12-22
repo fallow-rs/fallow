@@ -3146,10 +3146,13 @@ dead_code?: DeadCodeCounts
 duplication?: CombinedDuplicationSectionSummary
 diff_risk?: DiffRiskCounts
 /**
- * The run notices of the audit, such as a flag without effect or an
- * environment variable whose value the run ignores. The sub-analysis
- * sections carry the other workspace diagnostics. Absent when the run
- * has no notice.
+ * The complete list of the workspace diagnostics of the audit: the run
+ * notices, such as a flag without effect, and then the diagnostics of
+ * the dead-code, duplication and health analyses, in that order, one time
+ * each. Absent when the run has none.
+ *
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
@@ -3556,6 +3559,8 @@ health?: HealthReportSectionSummary
  * combined envelope carries them here rather than inside a section, so a
  * run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
  * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
@@ -4451,10 +4456,13 @@ cleared_complexity?: (ClearedComplexityReport | null)
  */
 workspace_changes?: (WorkspaceChangesReport | null)
 /**
- * The run notices of the audit, such as a flag without effect or an
- * environment variable whose value the run ignores. The sub-analysis
- * sections carry the other workspace diagnostics. Absent when the run
- * has no notice.
+ * The complete list of the workspace diagnostics of the audit: the run
+ * notices, such as a flag without effect, and then the diagnostics of
+ * the dead-code, duplication and health analyses, in that order, one time
+ * each. Absent when the run has none.
+ *
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
@@ -22993,6 +23001,8 @@ health?: (HealthReportSection | null)
  * combined envelope carries them here rather than inside a section, so a
  * run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
  * `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+ * One kind is an exception: `no-source-files-analyzed` is present only
+ * when every analysis that ran had no source file.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**

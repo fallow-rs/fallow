@@ -256,10 +256,13 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_changes: Option<crate::WorkspaceChangesReport>,
-    /// The run notices of the audit, such as a flag without effect or an
-    /// environment variable whose value the run ignores. The sub-analysis
-    /// sections carry the other workspace diagnostics. Absent when the run
-    /// has no notice.
+    /// The complete list of the workspace diagnostics of the audit: the run
+    /// notices, such as a flag without effect, and then the diagnostics of
+    /// the dead-code, duplication and health analyses, in that order, one time
+    /// each. Absent when the run has none.
+    ///
+    /// One kind is an exception: `no-source-files-analyzed` is present only
+    /// when every analysis that ran had no source file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Read-only follow-up commands computed from this run's findings. See
@@ -335,6 +338,8 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     /// combined envelope carries them here rather than inside a section, so a
     /// run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
     /// `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+    /// One kind is an exception: `no-source-files-analyzed` is present only
+    /// when every analysis that ran had no source file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Read-only follow-up commands aggregated across the combined run's
@@ -820,7 +825,7 @@ mod tests {
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-audit");
         assert!(
             value.get("workspace_diagnostics").is_none(),
-            "an audit without a run notice has no root member: {value}"
+            "an audit without a diagnostic has no root member: {value}"
         );
     }
 
