@@ -145,16 +145,17 @@ export const verifyAfterPublish = async (
 ) => {
   const release = releaseChannel(tag);
   if (!release.prerelease) throw new Error(`${tag} is not a release candidate`);
-  let pending = Object.keys(baseline).filter((name) => !except.includes(name));
-  if (pending.length === 0) throw new Error("the `latest` baseline names no package");
-  const checked = pending.length;
+  const names = Object.keys(baseline).filter((name) => !except.includes(name));
+  if (names.length === 0) throw new Error("the `latest` baseline names no package");
   const deadline = now() + waitMinutes * 60_000;
+  // Each round reads every package again: `latest` can move on one package
+  // while another one still waits for `next`.
   for (;;) {
-    const tags = await Promise.all(pending.map((name) => readTags(name)));
+    const tags = await Promise.all(names.map((name) => readTags(name)));
     const states = tags.map((distTags, index) =>
-      publishedState(distTags, baseline[pending[index]], release.version),
+      publishedState(distTags, baseline[names[index]], release.version),
     );
-    const moved = pending.flatMap((name, index) =>
+    const moved = names.flatMap((name, index) =>
       states[index] === "moved"
         ? [`${name} moved \`latest\` from ${baseline[name]} to ${tags[index].latest ?? "nothing"}`]
         : [],
@@ -164,8 +165,8 @@ export const verifyAfterPublish = async (
         `${moved.join("\n")}\nRestore each one with \`npm dist-tag add <package>@<old version> latest\`.`,
       );
     }
-    pending = pending.filter((_, index) => states[index] !== "done");
-    if (pending.length === 0) return checked;
+    const pending = names.filter((_, index) => states[index] !== "done");
+    if (pending.length === 0) return names.length;
     if (now() >= deadline) {
       throw new Error(
         `\`next\` is not ${release.version} after ${waitMinutes} min on ${pending.join(", ")}`,

@@ -2496,6 +2496,12 @@ jobs:
             if [ -n "$DEFERRED_NAME" ]; then
               echo "::error::Not staging $DEFERRED_NAME@$DEFERRED_VERSION because another package failed. Rerun the failed job."
             fi
+            # The packages before the failure are public. Name each one that
+            # moved `latest`. This check fails too, because the failed package
+            # has no `next`.
+            if [ "$RELEASE_CHANNEL" = rc ]; then
+              node scripts/npm-release-tags.mjs verify --tag "$RELEASE_TAG" --except fallow --wait-minutes 0
+            fi
             exit 1
           fi
           # Every package except the staged root is public now. Stop before the

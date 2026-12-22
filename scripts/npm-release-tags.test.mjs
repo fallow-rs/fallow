@@ -103,6 +103,21 @@ test("the verification waits for next and fails when latest moved", async () => 
   await assert.rejects(verify([done], { tag: "v4.0.0" }), /not a release candidate/u);
 });
 
+test("the verification reads a finished package again while another one waits", async () => {
+  const done = { latest: "3.59.1", next: "4.0.0-rc.1" };
+  const rounds = {
+    "fallow-type-aware": [done, { ...done, latest: "4.0.0-rc.1" }],
+    fallow: [{ latest: "3.59.1" }, done],
+  };
+  await assert.rejects(
+    verifyAfterPublish(
+      { tag: RC, baseline: { "fallow-type-aware": "3.59.1", fallow: "3.59.1" } },
+      { readTags: async (name) => rounds[name].shift(), wait: async () => {}, log: () => {} },
+    ),
+    /fallow-type-aware moved `latest`/u,
+  );
+});
+
 test("a dist-tag read retries an error and then fails", async () => {
   let calls = 0;
   const read = (statuses) =>
@@ -142,7 +157,7 @@ const stepScript = (name) => {
 /**
  * A fake npm. `view` finds nothing, and a publish changes the dist-tags in the
  * state file as the registry does. FAKE_NPM_LEAK names a package that also
- * moves `latest`.
+ * moves `latest`, and FAKE_NPM_FAIL names a package that npm refuses.
  */
 const FAKE_NPM = `#!/usr/bin/env node
 const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
@@ -156,6 +171,7 @@ if (args[0] === "stage") {
 }
 const packed = spawnSync("tar", ["-xzOf", args[1], "package/package.json"], { encoding: "utf8" });
 const { name, version } = JSON.parse(packed.stdout);
+if (name === process.env.FAKE_NPM_FAIL) process.exit(1);
 const state = JSON.parse(readFileSync(process.env.FAKE_NPM_STATE, "utf8"));
 const flag = args.indexOf("--tag");
 state[name][flag === -1 ? "latest" : args[flag + 1]] = version;
@@ -171,7 +187,7 @@ const publishOrder = () => {
 };
 
 /** Runs the `Publish all tarballs` step for a version. */
-const runPublishStep = async (t, { version, channel, npmTag, leak = "" }) => {
+const runPublishStep = async (t, { version, channel, npmTag, leak = "", fail = "" }) => {
   const dir = mkdtempSync(join(tmpdir(), "fallow-npm-publish-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const names = publishOrder();
@@ -217,6 +233,7 @@ const runPublishStep = async (t, { version, channel, npmTag, leak = "" }) => {
     FAKE_NPM_LOG: join(dir, "npm.log"),
     FAKE_NPM_STATE: state,
     FAKE_NPM_LEAK: leak,
+    FAKE_NPM_FAIL: fail,
     NPM_REGISTRY_URL: `http://127.0.0.1:${server.address().port}`,
     RELEASE_TAG: `v${version}`,
     RELEASE_CHANNEL: channel,
@@ -273,6 +290,20 @@ test("the publish step never stages the root after a package moved latest", asyn
   });
   assert.equal(status, 1, output);
   assert.match(output, /fallow-type-aware moved `latest` from 3\.59\.1 to 4\.0\.0-rc\.1/u);
+  assert.ok(calls.every((call) => !call.startsWith("npm stage")));
+});
+
+test("a failed publish still reports a package that moved latest", async (t) => {
+  const { status, output, calls } = await runPublishStep(t, {
+    version: "4.0.0-rc.1",
+    channel: "rc",
+    npmTag: "next",
+    leak: "fallow-type-aware",
+    fail: "@fallow-cli/fallow-node",
+  });
+  assert.equal(status, 1, output);
+  assert.match(output, /Failed to publish @fallow-cli\/fallow-node/u);
+  assert.match(output, /fallow-type-aware moved `latest`/u);
   assert.ok(calls.every((call) => !call.startsWith("npm stage")));
 });
 

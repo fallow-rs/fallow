@@ -605,8 +605,12 @@ The steps below publish a stable release. A release candidate
     git push origin "$TAG"
 
     # A release candidate is a prerelease and never the latest release.
-    CHANNEL_FLAGS=()
-    case "$TAG" in *-rc.*) CHANNEL_FLAGS=(--prerelease --latest=false) ;; esac
+    CHANNEL="$(node scripts/release-channel.mjs outputs --tag "$TAG" | sed -n 's/^channel=//p')"
+    case "$CHANNEL" in
+      stable) CHANNEL_FLAGS=(--prerelease=false) ;;
+      rc) CHANNEL_FLAGS=(--prerelease --latest=false) ;;
+      *) echo "no release channel for ${TAG}" >&2; exit 1 ;;
+    esac
 
     gh release create "$TAG" "$ASSET_DIR"/* \
       --repo fallow-rs/fallow \
@@ -623,8 +627,8 @@ The steps below publish a stable release. A release candidate
     exists, and retry release creation. Never recreate or move the signed tag.
 
     Then move the rolling Action tag with maintainer credentials. Do not do
-    this for a release candidate: the block stops when `VERSION` has a
-    prerelease part.
+    this for a release candidate: the block stops when `TAG` is not a stable
+    release.
 
     - The rolling tag is `v<major>` of the released version. For `v4.0.0` it
       is `v4`. The first release of a major creates the tag.
@@ -633,7 +637,7 @@ The steps below publish a stable release. A release candidate
     - A branch `v4` can exist next to the tag `v4`. Each command names the
       full ref, so that it never reads or writes the branch.
 
-    The block uses `VERSION`, `TAG` and `RELEASE_COMMIT` of this release. It
+    The block uses `TAG` and `RELEASE_COMMIT` of this release. It
     stops before the push in these cases:
 
     - the `release-published.yml` run of this tag and commit is not complete
@@ -643,10 +647,12 @@ The steps below publish a stable release. A release candidate
 
     ```bash
     set -euo pipefail
-    case "$VERSION" in
-      *-*) echo "a release candidate moves no rolling tag: ${VERSION}" >&2; exit 1 ;;
-    esac
-    MAJOR_REF="refs/tags/v${VERSION%%.*}"
+    CHANNEL="$(node scripts/release-channel.mjs outputs --tag "$TAG" | sed -n 's/^channel=//p')"
+    if [ "$CHANNEL" != stable ]; then
+      echo "only a stable release moves the rolling tag: ${TAG}" >&2
+      exit 1
+    fi
+    MAJOR_REF="refs/tags/${TAG%%.*}"
     OLDER_TAGS=(refs/tags/v1 refs/tags/v2 refs/tags/v3)
 
     PUBLISHED_RUN="$(gh run list --repo fallow-rs/fallow \
@@ -802,7 +808,7 @@ error names. Then find the cause before the next run.
    previous stable release. The release metadata check fails while a section of
    a release candidate of this version remains.
 3. Set the compare link to `vPREVIOUS...vX.Y.Z`, where `vPREVIOUS` is the
-   previous stable release.
+   previous stable release. Start `[Unreleased]` at `vX.Y.Z`.
 4. Do the full stable procedure. No result of the release candidate run counts
    for the final release, because the release commit is another commit:
 
@@ -818,13 +824,19 @@ error names. Then find the cause before the next run.
    for the final release is on `main`. Prepare the release notes while it runs.
 5. After the final release is public, remove `next` from each package, so that
    `fallow@next` does not install the old release candidate. No workflow job
-   does this. Run this block with an npm login and 2FA:
+   does this. Run this block with an npm login and 2FA. When it stops, run it
+   again: it skips a package that has no `next`.
 
    ```bash
    set -euo pipefail
    awk '/expected_names=\(/{on=1; next} on && /\)/{exit} on{gsub(/[" ]/, ""); print}' \
      .github/workflows/release.yml |
-     while read -r name; do npm dist-tag rm "$name" next </dev/tty; done
+     while read -r name; do
+       tags="$(npm dist-tag ls "$name" </dev/null)"
+       case $'\n'"$tags" in
+         *$'\n'"next: "*) npm dist-tag rm "$name" next </dev/tty ;;
+       esac
+     done
    ```
 
 ## Type-aware bundles
