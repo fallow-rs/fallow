@@ -19,6 +19,16 @@ use super::{
     VirtualModuleMatch, VirtualModuleProviderRule,
 };
 
+/// The effect of `replace_entry_patterns` when a config gives no entry pattern.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::plugins) enum EmptyEntryPatterns {
+    /// The reader can have missed a dynamic value, so the static defaults stay.
+    #[default]
+    KeepDefaults,
+    /// The config states that the tool loads no file by convention.
+    RemoveDefaults,
+}
+
 impl PluginResult {
     /// An ignored config can credit packages, but must not introduce entry
     /// points, aliases, diagnostics or rules for the files outside its folder.
@@ -52,6 +62,7 @@ impl PluginResult {
     /// Whether the result adds no entry, export or dependency credit.
     const fn has_no_credits(&self) -> bool {
         self.entry_patterns.is_empty()
+            && matches!(self.empty_entry_patterns, EmptyEntryPatterns::KeepDefaults)
             && self.used_exports.is_empty()
             && self.entry_export_credits.is_empty()
             && self.used_class_members.is_empty()
@@ -1022,7 +1033,10 @@ fn merge_entry_patterns(
     plugin_result: &mut PluginResult,
     result: &mut AggregatedPluginResult,
 ) {
-    if plugin_result.replace_entry_patterns && !plugin_result.entry_patterns.is_empty() {
+    if plugin_result.replace_entry_patterns
+        && (!plugin_result.entry_patterns.is_empty()
+            || plugin_result.empty_entry_patterns == EmptyEntryPatterns::RemoveDefaults)
+    {
         let first_replacement = result.replaced_entry_plugins.insert(pname.to_string());
         if !plugin_result.accumulate_config_entry_patterns {
             result.entry_patterns.retain(|(_, name)| name != pname);

@@ -107,6 +107,7 @@ pub fn builtin_always_used_patterns_of(plugin_names: &[String]) -> Vec<&'static 
 }
 
 pub use helpers::ConfigCandidateIndex;
+pub(super) use helpers::EmptyEntryPatterns;
 pub use helpers::is_external_plugin_active;
 use helpers::{
     check_has_config_file, discover_config_files, prepare_config_pattern, process_config_result,
@@ -120,6 +121,7 @@ fn must_parse_workspace_config_when_root_active(plugin_name: &str) -> bool {
             | "docusaurus"
             | "jest"
             | "nextjs"
+            | "nitro"
             | "storybook"
             | "tanstack-router"
             | "vite-ruby"

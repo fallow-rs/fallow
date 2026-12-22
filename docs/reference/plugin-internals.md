@@ -199,6 +199,13 @@ A plugin with more detail also has its own section in this file.
   - A relative directory in `imports.dirs` resolves against the source directory.
   - With `@nuxtjs/i18n` in `modules`, these files are used: `i18n/i18n.config.*`, `i18n/locales/` and `i18n/localeDetector.*`.
   - The i18n options `restructureDir`, `langDir`, `vueI18n` and `experimental.localeDetector` move these files.
+- **Nitro**: `nitro.config.*` in a JavaScript, TypeScript, JSON or JSONC file sets the entry points.
+  - Only the first existing config file in the c12 order counts.
+  - `serverDir` replaces the default scan directories. `false` or a directory outside the package scans nothing.
+  - Nitro loads each file below `api/`, `routes/`, `middleware/` and `plugins/`, and below `tasks/` with `experimental.tasks`. It loads only direct files and one-level `index` files of `modules/`. Test, spec and declaration files do not count.
+  - `detect_server_entry` finds `server.<ext>` or `server.node.<ext>` in `serverDir`, then in the package root. Without a config, the same function is evidence of bundled production output. `nitropack` 2 has no server entry.
+  - `serverEntry`, `scanDirs`, `handlers`, `routes`, `plugins`, `tasks`, `errorHandler`, `renderer.handler` and relative `modules` name used files.
+  - A config below the root adds rules for its own directory and does not replace the defaults of the root.
 - **Drizzle**: schema field (string/array/glob/directory → entry points), out directory
 - **Angular**: angular.json projects.*.architect.build.options → entry points; peer dep awareness
 - **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
@@ -665,7 +672,12 @@ A `PluginResult` with `replace_entry_patterns` removes the static
 the last replacing config of the plugin wins. With it, the first replacing
 config removes only the static defaults. The patterns that earlier configs
 added stay, also from a config that did not replace. The Jest, Playwright,
-Rstest, Jasmine and Vitest plugins accumulate.
+Rstest, Jasmine, Vitest and Nitro plugins accumulate.
+
+A replacing config with no entry pattern keeps the static defaults, because
+the reader can have missed a dynamic value. A plugin that knows that the tool
+loads no file by convention sets `EmptyEntryPatterns::RemoveDefaults`. Nitro
+uses it for `serverDir: false` together with `serverEntry: false`.
 
 Vitest resolves `test.include` and a reporter path against the directory that
 it runs in. It finds a `vitest.config.<ext>` or `vite.config.<ext>` file in

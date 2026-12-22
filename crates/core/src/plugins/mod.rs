@@ -136,11 +136,12 @@ impl PluginConfigDiagnostic {
 pub struct PluginResult {
     /// Additional entry point glob patterns discovered from config.
     entry_patterns: Vec<PathRule>,
-    /// When true, `entry_patterns` from config replace the plugin's static
-    /// `entry_patterns()` defaults instead of adding to them. Tools like Vitest
-    /// and Jest treat their config's include/testMatch as a replacement for built-in
-    /// defaults, so when the config is explicit the static patterns must be dropped.
+    /// When true, `entry_patterns` from config replace the static
+    /// `entry_patterns()` defaults instead of adding to them, as the Vitest
+    /// include and the Jest testMatch do for the defaults of these tools.
     replace_entry_patterns: bool,
+    /// What a replacing config with no `entry_patterns` does.
+    empty_entry_patterns: registry::EmptyEntryPatterns,
     /// When true, a replacing config removes only the static defaults, and the
     /// replacing configs of one plugin run add their patterns together. When
     /// false, the last replacing config of the plugin wins. The same rule

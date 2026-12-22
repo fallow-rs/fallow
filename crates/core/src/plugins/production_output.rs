@@ -306,18 +306,20 @@ pub(super) fn sveltekit_package_bundling(
 }
 
 /// Nitro compiles production builds into a self-contained `.output` directory.
-/// Requires Nitro config or server directories at `root` so a monorepo root
-/// hoisting `nitro` or `nitropack` makes no claim.
-pub(super) fn nitro_package_bundling(root: &Path) -> ProductionOutputBundling {
-    let owns_app = super::nitro::CONFIG_FILES
-        .iter()
-        .any(|name| project_read::probed_exists(&root.join(name)))
+/// Requires Nitro config, server directories or a server entry at `root`, so a
+/// monorepo root hoisting `nitro` or `nitropack` makes no claim. The `nitro`
+/// plugin detects the server entry.
+pub(super) fn nitro_package_bundling(
+    root: &Path,
+    has_server_entry: bool,
+) -> ProductionOutputBundling {
+    let owns_app = has_server_entry
+        || super::nitro::CONFIG_FILES
+            .iter()
+            .any(|name| project_read::probed_exists(&root.join(name)))
         || ["routes", "api", "server"]
             .iter()
-            .any(|dir| project_read::is_probed_dir(&root.join(dir)))
-        || ["ts", "js", "mts", "mjs", "cts", "cjs"]
-            .iter()
-            .any(|ext| project_read::probed_exists(&root.join(format!("server.{ext}"))));
+            .any(|dir| project_read::is_probed_dir(&root.join(dir)));
     if owns_app {
         ProductionOutputBundling::SelfContained
     } else {
