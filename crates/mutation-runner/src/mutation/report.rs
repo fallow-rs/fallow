@@ -572,20 +572,11 @@ fn has_unloaded_reached_file(
 pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<ProgrammaticError> {
     // The summary leaves out the `reverted-change` mutants, and their test
     // results count here too.
-    let mut counts = MutationStatusCounts::default();
-    let mut has_ignored_static = false;
-    for mutant in &report.mutants {
-        counts.add(mutant.status);
-        if mutant.status == MutantStatus::Pruned
-            && mutant.prune_reason.as_deref() == Some(fallow_output::IGNORED_STATIC_REASON)
-        {
-            has_ignored_static = true;
-        }
-    }
-    if has_test_result(&counts)
-        || counts.pending > 0
-        || (has_ignored_static && counts.no_coverage == 0 && counts.runtime_error == 0)
-    {
+    let results = report
+        .mutants
+        .iter()
+        .map(|mutant| (mutant.status, mutant.prune_reason.as_deref()));
+    if !fallow_output::mutation_run_has_no_result(results) {
         return None;
     }
     let first = report.baseline_failures.first()?;
@@ -616,13 +607,6 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
                 "read the error of each failed test in `baseline_failures[].message` of the JSON report, make the tests pass with the runner directly, then run fallow mutation again",
             ),
     )
-}
-
-/// True when a mutant got a test result: `killed`, `timeout`, `survived`,
-/// `flaky` or `not_killed_by_target`.
-const fn has_test_result(counts: &MutationStatusCounts) -> bool {
-    counts.killed + counts.timeout + counts.survived + counts.flaky + counts.not_killed_by_target
-        > 0
 }
 
 /// The first line of a failure message that has text, trimmed.

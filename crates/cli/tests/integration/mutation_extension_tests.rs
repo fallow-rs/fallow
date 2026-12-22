@@ -8,7 +8,9 @@ use fallow_process::extension::{ExtensionManifest, PROTOCOL_VERSION, digest_hex}
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::common::{copy_fixture, execute_command, fallow_bin, parse_json, scrub_analysis_env};
+use super::common::{
+    CommandOutput, copy_fixture, execute_command, fallow_bin, parse_json, scrub_analysis_env,
+};
 
 const OPERATOR: &str = "arithmetic-operator";
 
@@ -84,6 +86,78 @@ fn node_test_project() -> tempfile::TempDir {
         fs::write(path, text).unwrap();
     }
     project
+}
+
+fn reach_run(cli: &Path, root: &Path, args: &[&str]) -> CommandOutput {
+    let mut command = Command::new(cli);
+    scrub_analysis_env(&mut command);
+    command.arg("mutation").arg("--root").arg(root).args(args);
+    command.args(["--allow-dirty", "--quiet"]);
+    execute_command(command)
+}
+
+/// Makes a reach record that is wrong, then runs `--reach-selection check`
+/// with SARIF. A child process reads `pick.txt`, so the record does not know
+/// that the file decides which function the test calls. The run exits 2 and
+/// must leave an earlier SARIF file as it is.
+fn assert_a_wrong_drop_writes_no_sarif(cli: &Path) {
+    let project = node_test_project();
+    let root = project.path();
+    let test = r#"import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { test } from "node:test";
+import { add } from "../src/math.ts";
+import { scale } from "../src/scale.ts";
+
+test("pick", () => {
+  const read = "process.stdout.write(require('node:fs').readFileSync('pick.txt', 'utf8'))";
+  const pick = execFileSync(process.execPath, ["-e", read], { encoding: "utf8" });
+  assert.equal(pick === "add" ? add(1, 2) : scale(0), pick === "add" ? 3 : 0);
+});
+"#;
+    fs::write(root.join("test/math.test.ts"), test).unwrap();
+    fs::write(
+        root.join("src/scale.ts"),
+        "export const scale = (a: number) => a * 1;\n",
+    )
+    .unwrap();
+    fs::write(root.join("pick.txt"), "add").unwrap();
+    let record = reach_run(
+        cli,
+        root,
+        &["--all", "--reach-selection", "on", "--format", "json"],
+    );
+    assert_eq!(record.code, 0, "{} {}", record.stdout, record.stderr);
+
+    fs::write(root.join("pick.txt"), "scale").unwrap();
+    let sarif = root.join("mutation.sarif");
+    fs::write(&sarif, "earlier").unwrap();
+    let check = reach_run(
+        cli,
+        root,
+        &[
+            "src/scale.ts",
+            "--reach-selection",
+            "check",
+            "--format",
+            "sarif",
+            "--output-file",
+            sarif.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(check.code, 2, "{} {}", check.stdout, check.stderr);
+    assert!(
+        check.stderr.contains("--reach-selection check"),
+        "{}",
+        check.stderr
+    );
+    assert_eq!(check.stdout, "");
+    assert_eq!(fs::read_to_string(&sarif).unwrap(), "earlier");
+}
+
+#[test]
+fn a_wrong_reach_drop_writes_no_sarif() {
+    assert_a_wrong_drop_writes_no_sarif(&fallow_bin());
 }
 
 fn install_binary(source: &Path, destination: &Path) {
@@ -192,4 +266,5 @@ fn signed_mutation_extension_matches_builtin_plan() {
         "{expected}"
     );
     assert_eq!(run_sarif(&host, project.path()), expected);
+    assert_a_wrong_drop_writes_no_sarif(&host);
 }

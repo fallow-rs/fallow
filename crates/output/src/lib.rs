@@ -545,9 +545,9 @@ pub use mutation::{
     MutationTypecheckSkipReason, MutationUnmatchedPath, MutationUnplannedEdge, MutationVerdict,
     MutationVerdictInput, MutationVerdictJoin, MutationVerdictKind, MutationVerdictSchemaVersion,
     MutationWorkerChecks, MutationWorkerModeUse, MutationWorkerModes, MutationWorktreeCheck,
-    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, serialize_mutation_inspect_json_output,
-    serialize_mutation_json_output, serialize_mutation_plan_json_output,
-    serialize_mutation_tasks_json_output,
+    SAMPLED_OUT_REASON, SKIPPED_TESTS_CODE, mutation_run_has_no_result,
+    serialize_mutation_inspect_json_output, serialize_mutation_json_output,
+    serialize_mutation_plan_json_output, serialize_mutation_tasks_json_output,
 };
 pub use mutation_cause::{
     MutantCause, MutantCauseKind, MutantCauseWanted, MutationSurvivorCausesOutput,

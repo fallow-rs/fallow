@@ -363,17 +363,18 @@ fn write_run(
     thresholds: MutationThresholds,
     saved: bool,
 ) -> Result<Result<(), ExitCode>, ProgrammaticError> {
+    if matches!(input.output, OutputFormat::Sarif) {
+        return write_run_sarif(input, &value, run_exit_code(report));
+    }
     if let Some(path) = input.output_file
         && let Err(code) = crate::redirect_report_to_file(path, input.output)
     {
         return Ok(Err(code));
     }
-    match input.output {
-        OutputFormat::Json => emit_json(value, input.json_style)?,
-        OutputFormat::Sarif => {
-            crate::report::sarif_mutation::print_mutation_sarif(value, input.root)?;
-        }
-        _ => emit_human(input, report, thresholds, saved),
+    if matches!(input.output, OutputFormat::Json) {
+        emit_json(value, input.json_style)?;
+    } else {
+        emit_human(input, report, thresholds, saved);
     }
     Ok(input.output_file.map_or(Ok(()), |path| {
         crate::finalize_report_file(path, input.quiet, input.output)
