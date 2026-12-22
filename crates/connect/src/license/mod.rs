@@ -21,7 +21,8 @@ use fallow_license::{
     current_unix_seconds, default_license_path, normalize_jwt, skew_tolerance_seconds_from_env,
     verify_jwt_with_skew,
 };
-use serde::{Deserialize, Serialize};
+use fallow_output::{LicenseState, LicenseStatusOutput};
+use serde::Deserialize;
 
 use crate::exit_codes::{
     ErrorExitCode, INVALID_INPUT, NETWORK_FAILURE, RESOURCE_UNAVAILABLE,
@@ -151,7 +152,7 @@ impl LicenseKind {
 ///
 /// `output` is the globally-resolved [`OutputFormat`]; the human path is
 /// byte-for-byte unchanged from before, and `--format json` switches every
-/// subcommand to the machine-readable `LicenseStatusJson` / error envelope.
+/// subcommand to the machine-readable `LicenseStatusOutput` / error envelope.
 pub fn run(
     subcommand: &LicenseSubcommand,
     output: OutputFormat,
@@ -208,7 +209,7 @@ fn emit_status_with_exit(
     json_style: JsonStyle,
 ) -> ExitCode {
     if json {
-        let payload = build_status_payload(status, kind, active_license_path());
+        let payload = build_status_payload(status, active_license_path());
         emit_json_payload(&payload, kind.as_str(), json_style, exit_code)
     } else {
         print_status(status);
@@ -704,39 +705,7 @@ fn print_runtime_coverage_status(status: &LicenseStatus) {
     }
 }
 
-/// Machine-readable license status emitted under `--format json`.
-///
-/// The shape mirrors what [`print_status`] renders for humans, but as a stable
-/// contract: `state` is the discriminant a UI keys on, `message` carries the
-/// single human-facing sentence (so consumers never re-derive wording), and the
-/// claim-derived fields (`tier` / `seats` / `features`) are `null` only on the
-/// state that has no claims (`missing`). `hard_fail` keeps its claims (so the UI
-/// can still show tier/seats) but blocks paid features. The raw JWT is NEVER
-/// serialized; only the verified, derived claims.
-#[derive(Serialize)]
-struct LicenseStatusJson {
-    kind: &'static str,
-    schema_version: u32,
-    /// One of `valid`, `expired_warning`, `expired_watermark`, `hard_fail`,
-    /// `missing`.
-    state: &'static str,
-    tier: Option<String>,
-    seats: Option<u32>,
-    features: Vec<String>,
-    days_until_expiry: Option<i64>,
-    days_since_expiry: Option<u64>,
-    refresh_suggested: bool,
-    runtime_coverage_enabled: bool,
-    license_path: String,
-    message: String,
-    /// Present only on the `license-deactivate` envelope: whether a file was
-    /// actually removed. `None` (omitted) on every status / activate / refresh
-    /// envelope, mirroring the optional `removed?` field on the TS interface.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    removed: Option<bool>,
-}
-
-/// Schema version for `LicenseStatusJson`. Bump on any breaking field change.
+/// Schema version for `LicenseStatusOutput`. Bump on any breaking field change.
 const LICENSE_STATUS_SCHEMA_VERSION: u32 = 1;
 
 /// True when the license is in `Valid` state and its `refresh_after` claim has
@@ -763,13 +732,13 @@ fn status_claims(status: &LicenseStatus) -> Option<&LicenseClaims> {
 
 /// The machine discriminant for a status. Kept in lockstep with the union the
 /// VS Code extension hand-types in `license-types.ts`.
-fn status_state(status: &LicenseStatus) -> &'static str {
+fn status_state(status: &LicenseStatus) -> LicenseState {
     match status {
-        LicenseStatus::Valid { .. } => "valid",
-        LicenseStatus::ExpiredWarning { .. } => "expired_warning",
-        LicenseStatus::ExpiredWatermark { .. } => "expired_watermark",
-        LicenseStatus::HardFail { .. } => "hard_fail",
-        LicenseStatus::Missing => "missing",
+        LicenseStatus::Valid { .. } => LicenseState::Valid,
+        LicenseStatus::ExpiredWarning { .. } => LicenseState::ExpiredWarning,
+        LicenseStatus::ExpiredWatermark { .. } => LicenseState::ExpiredWatermark,
+        LicenseStatus::HardFail { .. } => LicenseState::HardFail,
+        LicenseStatus::Missing => LicenseState::Missing,
     }
 }
 
@@ -850,16 +819,12 @@ fn resolve_active_license_path(inline: Option<&str>, path: Option<&str>) -> Stri
     default_license_path().display().to_string()
 }
 
-/// Build the `LicenseStatusJson` payload for a verified status. Shared by the
+/// Build the `LicenseStatusOutput` payload for a verified status. Shared by the
 /// status / activate / refresh path and the deactivate path so every envelope
 /// carries the same field set (the VS Code extension force-casts every license
 /// envelope to `LicenseStatusJson`, so a missing field would be a silent
 /// contract break).
-fn build_status_payload(
-    status: &LicenseStatus,
-    kind: LicenseKind,
-    license_path: String,
-) -> LicenseStatusJson {
+fn build_status_payload(status: &LicenseStatus, license_path: String) -> LicenseStatusOutput {
     let claims = status_claims(status);
     let (days_until_expiry, days_since_expiry) = match status {
         LicenseStatus::Valid {
@@ -877,8 +842,7 @@ fn build_status_payload(
         LicenseStatus::Missing => (None, None),
     };
 
-    LicenseStatusJson {
-        kind: kind.as_str(),
+    LicenseStatusOutput {
         schema_version: LICENSE_STATUS_SCHEMA_VERSION,
         state: status_state(status),
         tier: claims.map(|c| c.tier.clone()),
@@ -897,7 +861,7 @@ fn build_status_payload(
 /// JSON envelope for `fallow license deactivate --format json`.
 ///
 /// Deactivation leaves no active license, so the payload reuses the full
-/// `LicenseStatusJson` shape for the `Missing` state (every documented field is
+/// `LicenseStatusOutput` shape for the `Missing` state (every documented field is
 /// present, not just the six the previous hand-rolled `json!` literal emitted)
 /// and overrides `message` plus the deactivate-only `removed` flag.
 fn emit_deactivate_json(path: &Path, removed: bool, json_style: JsonStyle) -> ExitCode {
@@ -906,42 +870,21 @@ fn emit_deactivate_json(path: &Path, removed: bool, json_style: JsonStyle) -> Ex
     } else {
         format!("No license file at {} to remove.", path.display())
     };
-    let mut payload = build_status_payload(
-        &LicenseStatus::Missing,
-        LicenseKind::Deactivate,
-        path.display().to_string(),
-    );
+    let mut payload = build_status_payload(&LicenseStatus::Missing, path.display().to_string());
     payload.message = message;
     payload.removed = Some(removed);
     emit_json_payload(&payload, LicenseKind::Deactivate.as_str(), json_style, 0)
 }
 
-/// Serialize a `LicenseStatusJson` envelope through the host sink with the
+/// Serialize a `LicenseStatusOutput` envelope through the host sink with the
 /// matching `exit_code` field and process exit status.
 fn emit_json_payload(
-    payload: &LicenseStatusJson,
-    kind: &str,
+    payload: &LicenseStatusOutput,
+    kind: &'static str,
     json_style: JsonStyle,
     exit_code: u8,
 ) -> ExitCode {
-    match serde_json::to_value(payload) {
-        Ok(value) => {
-            fallow_output::host::emit_report_json_with_exit(value, kind, json_style, exit_code)
-        }
-        Err(err) => crate::error::emit_input_error_with_style(
-            &format!("failed to serialize {kind} output: {err}"),
-            OutputFormat::Json,
-            json_style,
-        ),
-    }
-}
-
-#[cfg(test)]
-fn render_json_payload(
-    payload: &LicenseStatusJson,
-    json_style: JsonStyle,
-) -> Result<String, serde_json::Error> {
-    json_style.serialize(payload)
+    fallow_output::host::emit_kind_json(payload, kind, json_style, exit_code)
 }
 
 #[cfg(test)]
@@ -1226,21 +1169,21 @@ mod tests {
     }
 
     fn json_value(status: &LicenseStatus, kind: LicenseKind) -> serde_json::Value {
-        let payload = build_status_payload(status, kind, active_license_path());
-        serde_json::to_value(&payload).unwrap()
+        let payload = build_status_payload(status, active_license_path());
+        fallow_output::render_model(&payload, kind.as_str()).unwrap()
     }
 
     #[test]
     fn license_json_respects_explicit_style() {
-        let payload = build_status_payload(
-            &LicenseStatus::Missing,
-            LicenseKind::Status,
-            active_license_path(),
-        );
-        let compact = render_json_payload(&payload, crate::json_style::JsonStyle::Compact)
-            .expect("compact license status should serialize");
-        let pretty = render_json_payload(&payload, crate::json_style::JsonStyle::Pretty)
-            .expect("pretty license status should serialize");
+        let payload = build_status_payload(&LicenseStatus::Missing, active_license_path());
+        let render = |style: JsonStyle| {
+            style.serialize_report(fallow_output::render_model(
+                &payload,
+                LicenseKind::Status.as_str(),
+            )?)
+        };
+        let compact = render(JsonStyle::Compact).expect("compact license status should serialize");
+        let pretty = render(JsonStyle::Pretty).expect("pretty license status should serialize");
 
         assert!(
             !compact.contains('\n'),
@@ -1282,14 +1225,12 @@ mod tests {
             } else {
                 format!("No license file at {} to remove.", path.display())
             };
-            let mut payload = build_status_payload(
-                &LicenseStatus::Missing,
-                LicenseKind::Deactivate,
-                path.display().to_string(),
-            );
+            let mut payload =
+                build_status_payload(&LicenseStatus::Missing, path.display().to_string());
             payload.message = message;
             payload.removed = Some(removed);
-            let value = serde_json::to_value(&payload).unwrap();
+            let value =
+                fallow_output::render_model(&payload, LicenseKind::Deactivate.as_str()).unwrap();
             let obj = value.as_object().unwrap();
 
             // Every non-optional field the extension dereferences is present.
@@ -1505,8 +1446,9 @@ mod tests {
         for (status, expected_code) in cases {
             let expected_exit = status_exit_code(&status);
             assert_eq!(expected_exit, expected_code);
-            let payload = build_status_payload(&status, LicenseKind::Status, active_license_path());
-            let mut value = serde_json::to_value(&payload).expect("serialize payload");
+            let payload = build_status_payload(&status, active_license_path());
+            let mut value = fallow_output::render_model(&payload, LicenseKind::Status.as_str())
+                .expect("serialize payload");
             value["exit_code"] = expected_exit.into();
             let raw = JsonStyle::Compact
                 .serialize_report(value)

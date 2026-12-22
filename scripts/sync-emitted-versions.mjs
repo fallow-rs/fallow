@@ -281,8 +281,8 @@ export const rewriteEmittedVersions = (source, version) => {
 };
 
 /**
- * Output envelopes that `docs/output-schema.json` does not describe, mapped to
- * the Rust constant that sets their `schema_version`.
+ * Output envelopes whose documented `schema_version` follows a Rust constant,
+ * not the version in `docs/output-schema.json`.
  */
 export const SCHEMA_CONSTANT_SOURCES = new Map([
   ["agent-install", { path: "crates/cli/src/agent_install/mod.rs", constant: "SCHEMA_VERSION" }],

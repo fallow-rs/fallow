@@ -7,8 +7,6 @@ mod grok;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde::Serialize;
-
 #[path = "setup_hooks_symlink_guard.rs"]
 pub mod symlink_guard;
 pub use symlink_guard::{execute_agent_hooks, symlinked_hook_target};
@@ -123,21 +121,7 @@ const CODEX_GATE_WINDOWS_SUFFIX: &str = "\\.codex\\hooks\\fallow-gate.sh";
 /// the gate.
 const CODEX_HOOK_MATCHER: &str = "^Bash$";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    Install,
-    Uninstall,
-}
-
-impl Mode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Install => "install",
-            Self::Uninstall => "uninstall",
-        }
-    }
-}
+pub use fallow_output::SetupMode as Mode;
 
 #[cfg(test)]
 fn run_setup_hooks(opts: &SetupHooksOptions<'_>) -> ExitCode {

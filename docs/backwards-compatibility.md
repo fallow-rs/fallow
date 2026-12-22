@@ -1233,7 +1233,7 @@ versions describe those releases.
   `kind` to identify the report. The schema in `docs/output-schema.json`
   defines the supported values. A test compares this list with the schema.
   <!-- fallow-output-kind-list:start -->
-  `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`
+  `fix`, `audit`, `explain`, `inspect_target`, `trace`, `trace-error`, `review-envelope`, `review-reconcile`, `coverage-setup`, `coverage-analyze`, `project-info`, `list-boundaries`, `list-workspaces`, `health`, `duplication`, `dead-code-grouped`, `architecture-grouped`, `impact`, `impact-cross-repo`, `security`, `security-survivors`, `security-blind-spots`, `dead-code`, `architecture`, `combined`, `feature-flags`, `audit-brief`, `decision-surface`, `review-walkthrough-guide`, `review-walkthrough-validation`, `suppression-inventory`, `doctor`, `type-aware-status`, `similar-code`, `similar-code-inspect`, `similar-code-review`, `similar-code-status`, `similar-code-cache-clear`, `mutation`, `mutation-plan`, `mutation-inspect`, `mutation-tasks`, `mutation-claims`, `mutation-laws`, `mutation-verify-tests`, `agent-install`, `agent-uninstall`, `agent-status`, `hooks-status`, `hooks-install`, `hooks-uninstall`, `recommendation`, `cache-status`, `audit-cache-remove`, `audit-cache-prune`, `baselines-prune`, `plugin-check`, `rule-pack-init`, `rule-pack-list`, `rule-pack-test`, `resolved-run`, `guard`, `migrate-v4`, `license-status`, `license-activate`, `license-refresh`, `license-deactivate`, `cloud-login`, `cloud-logout`, `telemetry-status`, `telemetry-enable`, `telemetry-disable`, `telemetry-inspect`, `telemetry-inspect-example`, `feedback`
   <!-- fallow-output-kind-list:end -->
   A saved baseline file also carries a top-level `kind`, and it is NOT one of these root kinds: a baseline is not a report, its token set is the three commands that save one, and its contract is the separate bullet under **CLI interface** below.
   The `fix` report covers a preview and the result of an approved plan.
@@ -1243,10 +1243,28 @@ versions describe those releases.
   `fallow project info` returns `kind: "project-info"`.
   Run `fallow project boundaries` separately for `kind: "list-boundaries"`.
 
-  The `FallowOutput` contract excludes `fallow config show`, SARIF,
-  CodeClimate, telemetry, baseline files and config files. The maintenance reports for `config cache clear`,
-  `config cache prune` and `config baselines prune` have their own `kind` and
-  `schema_version`. The same rules for additive changes apply to them.
+  The setup, config, license, cloud, telemetry and feedback reports have the same root branches.
+  The rules for additive changes apply to them.
+  `hooks-status` has no `schema_version`, `protocol_version` or `type_aware`.
+
+  `docs/output-schema.json` does not describe the documents in this list.
+  Each one has no `kind`. A test compares this list with the commands.
+  <!-- fallow-output-outside-schema:start -->
+  - `fallow config show` prints the config. The config schema defines it.
+    With `--resolved`, the command prints the `resolved-run` report.
+  - `fallow migrate --dry-run` prints the config file that the migration writes.
+  - `fallow schema` and `fallow schema --cli-reference` print the capability manifest and the command reference.
+    Each one has its own version field.
+  - `fallow schema config`, `fallow schema plugin` and `fallow schema rule-pack` print a JSON Schema.
+    `fallow schema rules` prints the rule registry.
+  - `fallow ci plan-pr-comment`, `fallow ci post-pr-comment`, `fallow ci post-review` and
+    `fallow ci post-check-run` print the step results that the GitHub Action and the GitLab template read.
+  - `fallow coverage review-packet` and `fallow coverage deployment-changes` print the answer of the Fallow Cloud API.
+    The cloud API defines its fields.
+  <!-- fallow-output-outside-schema:end -->
+  SARIF follows the SARIF 2.1.0 schema.
+  `docs/telemetry.md` defines the telemetry event.
+  Baseline files and config files are not reports.
 - **Security rule severities in `config.rules` are top-level values**: in the `security` envelope, `config.rules.security_client_server_leak` and `config.rules.security_sink` report the `configured` and `effective` severity of the top-level `rules` only. A matching `overrides[].rules` entry can set another severity for a path. An `off` override drops the candidates in that path. An `error` override makes the run exit 1 when a candidate in that path stays, also when `effective` is `warn`. The fields keep their shape and meaning, so `schema_version` does not change.
 - **Security survivor schema**: `security-survivors` uses schema version `2`; `summary.unverdicted` is required and reports candidates without matching verifier verdicts.
 - **Duplication stats under `--top`**: the `duplication` envelope moves to schema version `10` and the programmatic duplication envelope to `4`. `stats.clone_groups` and `stats.clone_instances` now describe the corpus the run measured, exactly like `stats.files_with_clones` and `stats.duplication_percentage` beside them. Before, `--top N` truncated `clone_groups[]` and then rewrote those two counters from the truncated array while the other two stayed corpus-wide, so one object reported two different scopes: on a sample project `9`/`19`/`12`/`4.7268` became `2`/`4`/`12`/`4.7268`. Two required integers replace what the rewrite used to encode: `clone_groups_shown` is the length of `clone_groups[]` and `clone_groups_omitted` is what a presentation cap withheld, so `clone_groups_shown + clone_groups_omitted == stats.clone_groups` always holds and is `0` on an untruncated run. Scope filters (`--changed-since`, `--workspace`, a duplication baseline) still recompute `stats` against the narrowed corpus and therefore omit nothing. A consumer that read `stats.clone_groups` as "how many groups are in this array" reads `clone_groups_shown` instead. `fallow dead-code --format json` is deliberately unchanged: `--top` stays human-output-only there, because that envelope drives exit codes and CI baselines and a consumer can slice a JSON array itself. The family axis carried the identical defect and is fixed in the same version, so no `schema_version` moves again: `--top` rebuilds `clone_families[]` from the groups that survive the cap, and on a sample project the array fell from `163` families to `3` with nothing on the envelope recording the drop, no corpus-wide family counter to compare it against, and a human notice that named the group axis only. A new required integer `stats.clone_families` counts the families the scoped corpus holds after filtering, and two new required integers `clone_families_shown` and `clone_families_omitted` split it exactly as the group pair does, so `clone_families_shown + clone_families_omitted == stats.clone_families` always holds and is `0` on an untruncated run. `stats.clone_families` is present on every duplication `stats` object, including each `--group-by` bucket, where it counts the families overlapping that bucket. Human output moves with the wire: the default report's `Duplication (N clone groups)` header and its withheld-groups footer now name the measured corpus instead of the capped listing (under `--top 3` that project printed `3` as the project total and dropped the footer entirely), the footer additionally names the families a cap withheld, and the `--summary` block's withheld-notice covers both axes and states both corpus totals. The footer reads `... N of M clone groups withheld by a display limit` and `... N of M clone families withheld by --top`: the two axes are narrowed by different mechanisms, so neither line claims the other's limit, and the wording holds at `--top 0`, where nothing was listed. Both human clean states test the measured corpus rather than the length of `clone_groups[]`, so `--top 0` no longer prints `No code duplication found` (or, under `--summary`, `No duplication found`) over a run whose `stats.clone_groups` is non-zero. Markdown output moves with them: `## Fallow: N clone groups found (P% duplication)` counted the listing while the rate beside it described the corpus, so the heading now counts the corpus and an italic line below it names how many groups and families a display limit withheld.
@@ -1409,6 +1427,7 @@ for replacements. Hotspots, change coupling and change dispersion use
   `codex` describes the routing block in `AGENTS.md`.
   `codex_gate` describes the gate in `.codex/hooks.json`.
   This report has no `protocol_version` or `schema_version`.
+  The `hooks-status` branch of `docs/output-schema.json` describes it.
   `setup agent install` reports `written` for new or updated Grok Build hooks and `unchanged` on a repeat install.
   `setup agent status` checks both the handler and the script.
 - **Doctor**. `fallow doctor` runs local, read-only checks.

@@ -20,7 +20,7 @@ pub(super) use fallow_engine::{
     project_config::{find_config_file, try_find_config_file},
     source,
 };
-pub(super) use fallow_output::text_diff::unified_diff;
+pub(super) use fallow_output::{MigrateV4Change as Change, text_diff::unified_diff};
 use fallow_types::MIGRATE_V4_HINT;
 use fallow_types::rules::{Rule, rule_group};
 pub(super) use fallow_types::suppress::{
@@ -37,6 +37,20 @@ pub(super) const HAS_V4_COMMAND_PATHS: bool = true;
 // Check the v3.59 parser contract without running the bridge on v4.
 type BridgeLookup = for<'a> fn(&[&'a str]) -> Option<(usize, Vec<&'a str>)>;
 const _: BridgeLookup = super::v4::paths::reverse;
+
+/// The `migrate-v4` report before the CLI adds its common report header.
+pub(super) fn report_json(
+    dry_run: bool,
+    changes: Vec<Change>,
+    notes: Vec<String>,
+) -> Result<Value, serde_json::Error> {
+    let output = fallow_output::MigrateV4Output {
+        dry_run,
+        changes,
+        notes,
+    };
+    fallow_output::render_model(output, "migrate-v4")
+}
 
 pub(super) fn is_v4_rule_name(key: &str) -> bool {
     fallow_config::KNOWN_RULE_NAMES.contains(&key)

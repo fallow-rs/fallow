@@ -91,11 +91,7 @@ impl Edit {
     }
 }
 
-#[derive(serde::Serialize)]
-pub(super) struct Change {
-    path: String,
-    pub diff: String,
-}
+pub(super) use super::support::Change;
 
 pub(in crate::migrate) struct Plan {
     pub root: PathBuf,

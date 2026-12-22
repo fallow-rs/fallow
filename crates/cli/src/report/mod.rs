@@ -304,7 +304,7 @@ pub(crate) fn write_pretty_report<T: serde::Serialize + ?Sized>(
 }
 
 /// Serialize report JSON with the requested presentation style.
-pub(crate) use fallow_output::host::{emit_report_json, emit_report_json_with_exit};
+pub(crate) use fallow_output::host::{emit_kind_json, emit_report_json};
 
 pub(crate) struct CheckJsonRenderInput<'a> {
     pub(crate) package_baselines: &'a [fallow_output::PackageBaselineStatus],

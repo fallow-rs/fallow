@@ -24,26 +24,38 @@ fn property_description<'a>(document: &'a Value, name: &str, property: &str) -> 
 }
 
 /// The root envelope of each command prints `kind`, so the definition of
-/// each envelope names it, with the value that the root branch requires.
+/// each envelope names it, with exactly the values that its root branches
+/// require: a constant for one command, a list for a shared definition.
 #[test]
 fn every_root_envelope_definition_names_its_kind() {
     let document = committed_document();
-    for (kind, names, _) in FALLOW_OUTPUT_VARIANTS {
+    for (_, names, _) in FALLOW_OUTPUT_VARIANTS {
         for name in *names {
             let property = definition(&document, name)
                 .pointer("/properties/kind")
                 .unwrap_or_else(|| panic!("`{name}` has no `kind` property"));
+            let kinds: Vec<&str> = FALLOW_OUTPUT_VARIANTS
+                .iter()
+                .filter(|(_, branch, _)| branch.contains(name))
+                .map(|(kind, _, _)| *kind)
+                .collect();
+            let (keyword, expected) = match kinds.as_slice() {
+                [kind] => ("const", serde_json::json!(kind)),
+                _ => ("enum", serde_json::json!(kinds)),
+            };
             assert_eq!(
-                property.get("const").and_then(Value::as_str),
-                Some(*kind),
-                "`{name}.kind` must be the constant `{kind}`"
+                property.get(keyword),
+                Some(&expected),
+                "`{name}.kind` must allow exactly {kinds:?}"
             );
         }
     }
 }
 
 /// An envelope nested in another envelope (the `check` block of bare
-/// `fallow`) prints no `kind`, so the property stays optional.
+/// `fallow`) prints no `kind`, so the property stays optional. Only
+/// `ResolvedRunView` requires it: no other envelope embeds that report, and
+/// its Rust type holds the field.
 #[test]
 fn the_kind_property_of_a_definition_is_optional() {
     let document = committed_document();
@@ -54,9 +66,10 @@ fn the_kind_property_of_a_definition_is_optional() {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            assert!(
-                !required.iter().any(|item| item.as_str() == Some("kind")),
-                "`{name}` must not require `kind`"
+            assert_eq!(
+                required.iter().any(|item| item.as_str() == Some("kind")),
+                *name == "ResolvedRunView",
+                "only `ResolvedRunView` requires `kind`, not `{name}`"
             );
         }
     }

@@ -16,6 +16,8 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use fallow_config::OutputFormat;
+use fallow_output::exit_code::EXIT_OK;
+use fallow_output::{CloudLoginOutput, CloudLogoutOutput};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -591,8 +593,8 @@ fn report_login(
     json_style: JsonStyle,
 ) -> ExitCode {
     if matches!(output, OutputFormat::Json) {
-        let value = login_json(issued, key_type, saved, base_url);
-        return fallow_output::host::emit_report_json(value, "cloud-login", json_style);
+        let report = login_report(issued, key_type, saved, base_url);
+        return fallow_output::host::emit_kind_json(&report, "cloud-login", json_style, EXIT_OK);
     }
     let prefix = shown_prefix(issued, key_type);
     let described = key_type.described();
@@ -610,26 +612,25 @@ fn report_login(
 }
 
 /// The JSON report of a login. It never holds the key.
-fn login_json(
+fn login_report(
     issued: &IssuedKey,
     key_type: KeyType,
     saved: SavedTo<'_>,
     base_url: &str,
-) -> serde_json::Value {
+) -> CloudLoginOutput {
     let (store, key_out) = match saved {
         SavedTo::Store(source) => (store_name(source), None),
         SavedTo::KeyOut(path) => ("key_out", Some(path.display().to_string())),
     };
-    json!({
-        "kind": "cloud-login",
-        "status": "logged_in",
-        "api_url": base_url,
-        "key_type": key_type.as_str(),
-        "key_prefix": shown_prefix(issued, key_type),
-        "key_name": issued.name,
-        "store": store,
-        "key_out": key_out,
-    })
+    CloudLoginOutput {
+        status: "logged_in",
+        api_url: base_url.to_owned(),
+        key_type: key_type.as_str(),
+        key_prefix: shown_prefix(issued, key_type),
+        key_name: issued.name.clone(),
+        store,
+        key_out,
+    }
 }
 
 const fn store_name(source: KeySource) -> &'static str {
@@ -655,13 +656,12 @@ fn run_logout(api_url: Option<&str>, output: OutputFormat, json_style: JsonStyle
     }
     let from_keychain = removed.keychain == Deletion::Removed;
     if matches!(output, OutputFormat::Json) {
-        let value = json!({
-            "kind": "cloud-logout",
-            "api_url": base_url,
-            "removed_from_keychain": from_keychain,
-            "removed_from_credentials_file": removed.file,
-        });
-        return fallow_output::host::emit_report_json(value, "cloud-logout", json_style);
+        let report = CloudLogoutOutput {
+            api_url: base_url,
+            removed_from_keychain: from_keychain,
+            removed_from_credentials_file: removed.file,
+        };
+        return fallow_output::host::emit_kind_json(&report, "cloud-logout", json_style, EXIT_OK);
     }
     if from_keychain || removed.file {
         crate::errln!("Logged out. Removed the stored API key for {base_url}.");
@@ -1210,25 +1210,25 @@ mod tests {
         let key = "fallow_live_k1_fromlogin";
         let issued = issued(key, Some("fallow_live_k1_fro"), Some("live"));
         let base_url = "https://api.fallow.cloud";
-        let to_file = login_json(
+        let to_file = login_report(
             &issued,
             KeyType::Live,
             SavedTo::KeyOut(Path::new("live.key")),
             base_url,
         );
-        assert_eq!(to_file["kind"], "cloud-login");
-        assert_eq!(to_file["key_type"], "live");
-        assert_eq!(to_file["store"], "key_out");
-        assert_eq!(to_file["key_out"], "live.key");
-        assert!(!to_file.to_string().contains(key), "{to_file}");
+        assert_eq!(to_file.key_type, "live");
+        assert_eq!(to_file.store, "key_out");
+        assert_eq!(to_file.key_out.as_deref(), Some("live.key"));
+        let text = json!(to_file).to_string();
+        assert!(!text.contains(key), "{text}");
 
         for (source, store) in [
             (KeySource::Keychain, "keychain"),
             (KeySource::CredentialsFile, "credentials_file"),
         ] {
-            let stored = login_json(&issued, KeyType::Live, SavedTo::Store(source), base_url);
-            assert_eq!(stored["store"], store);
-            assert!(stored["key_out"].is_null());
+            let stored = login_report(&issued, KeyType::Live, SavedTo::Store(source), base_url);
+            assert_eq!(stored.store, store);
+            assert_eq!(stored.key_out, None);
         }
     }
 

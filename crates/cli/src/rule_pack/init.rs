@@ -3,7 +3,6 @@ use std::process::ExitCode;
 
 use fallow_config::{ConfigWriteError, OutputFormat};
 use fallow_types::suppress::is_valid_policy_identifier;
-use serde_json::json;
 
 use super::{InitArgs, RulePackContext};
 use crate::error::emit_input_error;
@@ -274,26 +273,27 @@ fn emit_result(ctx: &RulePackContext<'_>, result: &InitResult) -> ExitCode {
 
 fn emit_json_result(result: &InitResult, json_style: crate::json_style::JsonStyle) -> ExitCode {
     let (config_updated, config_path) = match &result.config {
-        ConfigUpdateResult::Updated(path) => (true, Some(path.as_str())),
+        ConfigUpdateResult::Updated(path) => (true, Some(path.clone())),
         ConfigUpdateResult::AlreadyPresent(path)
         | ConfigUpdateResult::ManualSnippet {
             config_path: path, ..
-        } => (false, Some(path.as_str())),
+        } => (false, Some(path.clone())),
         ConfigUpdateResult::Skipped
         | ConfigUpdateResult::Missing
         | ConfigUpdateResult::Error(_) => (false, None),
     };
-    super::emit_json(
-        json!({
-            "kind": "rule-pack-init",
-            "pack_path": result.pack_path,
-            "template": result.template,
-            "rules": result.rules,
-            "config_updated": config_updated,
-            "config_path": config_path,
-        }),
+    let output = fallow_output::RulePackInitOutput {
+        pack_path: result.pack_path.clone(),
+        template: result.template.clone(),
+        rules: result.rules,
+        config_updated,
+        config_path,
+    };
+    crate::report::emit_kind_json(
+        &output,
         "rule-pack-init",
         json_style,
+        crate::exit_codes::EXIT_OK,
     )
 }
 

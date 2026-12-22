@@ -4,29 +4,9 @@ use super::{
     GROK_GATE_DIR, GateScope, display_rel, extract_installer_version, extract_min_version_floor,
     grok, is_unmodified_gate_script, read_in_root, read_optional_text, settings_has_fallow_handler,
 };
-use serde::Serialize;
 use std::path::Path;
 
-#[derive(Debug, Serialize)]
-pub struct HooksStatusReport {
-    pub git: HookSurfaceStatus,
-    pub claude: HookSurfaceStatus,
-    /// The `AGENTS.md` routing block.
-    pub codex: HookSurfaceStatus,
-    /// The `.codex/hooks.json` PreToolUse gate and its script.
-    pub codex_gate: HookSurfaceStatus,
-    pub grok: HookSurfaceStatus,
-}
-
-#[derive(Debug, Serialize)]
-pub struct HookSurfaceStatus {
-    pub installed: bool,
-    pub managed_block_present: bool,
-    pub user_edited: bool,
-    pub path: String,
-    pub script_version: Option<String>,
-    pub min_version_floor: Option<String>,
-}
+pub use fallow_output::{HookSurfaceStatus, HooksStatusReport};
 
 pub struct HookInspection {
     pub report: HooksStatusReport,
@@ -116,9 +96,9 @@ pub(super) fn render_hooks_status_json(
 ) -> Result<String, serde_json::Error> {
     // `serialize_report` adds `protocol_version` and `schema_version` to a
     // document with a `kind`. The contract of this report has neither.
-    json_style.serialize_document(&serde_json::json!({
-        "kind": "hooks-status",
-        "hooks": report,
-        "exit_code": fallow_output::exit_code::EXIT_OK,
-    }))
+    let output = fallow_output::HooksStatusOutput {
+        hooks: report.clone(),
+        exit_code: fallow_output::exit_code::EXIT_OK,
+    };
+    json_style.serialize_document(&fallow_output::render_model(output, "hooks-status")?)
 }

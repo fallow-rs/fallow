@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity};
-use serde_json::json;
+use fallow_output::{RulePackListEntry, RulePackListOutput, RulePackListRule};
 
 use super::RulePackContext;
 use crate::report::sink::outln;
@@ -25,50 +25,58 @@ pub fn run(ctx: &RulePackContext<'_>) -> ExitCode {
 }
 
 fn emit_json(config: &ResolvedConfig, json_style: crate::json_style::JsonStyle) -> ExitCode {
-    super::emit_json(
-        json!({
-            "kind": "rule-pack-list",
-            "packs": config.rule_packs.iter().enumerate().map(|(index, pack)| {
-                json!({
-                    "name": pack.name,
-                    "source": config.rule_pack_sources.get(index).map(|path| path_to_string(path)),
-                    "description": pack.description,
-                    "rules": pack.rules.iter().map(|rule| {
-                        let mut output = json!({
-                            "id": rule.id,
-                            "kind": rule.kind.as_str(),
-                            "severity": effective_severity(rule, config.rules.policy_violation).to_string(),
-                            "patterns": rule_patterns(rule),
-                            "files": rule.files,
-                            "exclude": rule.exclude,
-                            "message": rule.message,
-                        });
-                        if !rule.allow_names.is_empty() {
-                            output["allowNames"] = json!(rule.allow_names);
-                        }
-                        if rule.kind.is_proof_producer() {
-                            output["allowedFiles"] = json!(rule.allowed_files);
-                            output["proofKinds"] = json!(rule.proof_kinds);
-                            if rule.kind == RulePackRuleKind::ProofProducer {
-                                output["uniqueKinds"] = json!(rule.checks_unique_kinds());
-                                output["strictProvenance"] = json!(rule.strict_provenance);
-                            } else {
-                                if let Some(unique_kinds) = rule.unique_kinds {
-                                    output["uniqueKinds"] = json!(unique_kinds);
-                                }
-                                if rule.strict_provenance {
-                                    output["strictProvenance"] = json!(true);
-                                }
-                            }
-                        }
-                        output
-                    }).collect::<Vec<_>>(),
-                })
-            }).collect::<Vec<_>>(),
-        }),
+    let packs = config
+        .rule_packs
+        .iter()
+        .enumerate()
+        .map(|(index, pack)| RulePackListEntry {
+            name: pack.name.clone(),
+            source: config
+                .rule_pack_sources
+                .get(index)
+                .map(|path| path_to_string(path)),
+            description: pack.description.clone(),
+            rules: pack
+                .rules
+                .iter()
+                .map(|rule| list_rule(rule, config.rules.policy_violation))
+                .collect(),
+        })
+        .collect();
+    crate::report::emit_kind_json(
+        &RulePackListOutput { packs },
         "rule-pack-list",
         json_style,
+        crate::exit_codes::EXIT_OK,
     )
+}
+
+fn list_rule(rule: &RulePackRule, policy_violation: Severity) -> RulePackListRule {
+    let producer = rule.kind.is_proof_producer();
+    let (unique_kinds, strict_provenance) = if rule.kind == RulePackRuleKind::ProofProducer {
+        (
+            Some(rule.checks_unique_kinds()),
+            Some(rule.strict_provenance),
+        )
+    } else if producer {
+        (rule.unique_kinds, rule.strict_provenance.then_some(true))
+    } else {
+        (None, None)
+    };
+    RulePackListRule {
+        id: rule.id.clone(),
+        kind: rule.kind.as_str(),
+        severity: effective_severity(rule, policy_violation).to_string(),
+        patterns: rule_patterns(rule),
+        files: rule.files.clone(),
+        exclude: rule.exclude.clone(),
+        message: rule.message.clone(),
+        allow_names: rule.allow_names.clone(),
+        allowed_files: producer.then(|| rule.allowed_files.clone()),
+        proof_kinds: producer.then(|| rule.proof_kinds.clone()),
+        unique_kinds,
+        strict_provenance,
+    }
 }
 
 fn emit_human(config: &ResolvedConfig) -> ExitCode {

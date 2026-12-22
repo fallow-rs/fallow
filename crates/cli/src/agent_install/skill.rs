@@ -11,7 +11,8 @@ use crate::agent_install::CtxFlags;
 use std::path::{Path, PathBuf};
 
 use super::{
-    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
+    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepRow as _,
+    StepStatus,
 };
 use crate::state_file::read_optional_text;
 

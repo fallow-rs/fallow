@@ -3,26 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde::Serialize;
+use fallow_output::{AgentStatusOutput, AgentSurfaceState as SurfaceState, AgentSurfaceStatus};
 
 use super::{
     Harness, NextAction, SCHEMA_VERSION, Step, display_path, hosts, mcp, resolve_root, skill,
 };
 use crate::setup_hooks::{find_managed_block_bounds, inspect_hooks};
 use crate::state_file::{Existing, read_optional_text};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SurfaceState {
-    Installed,
-    /// Installed by an older fallow; rerun `setup agent install` to refresh.
-    Stale,
-    /// A managed skill with local edits. Replacement requires --force.
-    Edited,
-    Absent,
-    /// Present but not written by fallow.
-    Foreign,
-}
 
 /// Why an installed gate surface still audits nothing.
 ///
@@ -45,19 +32,27 @@ enum GateBlocker {
     PathVersion(String),
 }
 
-#[derive(Serialize)]
+/// One report row with the facts that select the next actions.
 struct SurfaceStatus {
-    #[serde(skip_serializing_if = "Option::is_none")]
     harness: Option<Harness>,
     step: Step,
     state: SurfaceState,
     path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
-    #[serde(skip)]
     blocker: Option<GateBlocker>,
-    #[serde(skip)]
     user_scope: bool,
+}
+
+impl From<SurfaceStatus> for AgentSurfaceStatus {
+    fn from(row: SurfaceStatus) -> Self {
+        Self {
+            harness: row.harness,
+            step: row.step,
+            state: row.state,
+            path: row.path,
+            detail: row.detail,
+        }
+    }
 }
 
 /// Evidence available from inventorying a native gate and its launchers.
@@ -244,17 +239,6 @@ fn parse_version_output(stdout: &str) -> Option<String> {
     (!version.is_empty()).then(|| version.to_string())
 }
 
-#[derive(Serialize)]
-struct StatusReport {
-    kind: &'static str,
-    schema_version: u32,
-    fallow_version: &'static str,
-    root: String,
-    evidence: Vec<hosts::Detection>,
-    surfaces: Vec<SurfaceStatus>,
-    next_actions: Vec<NextAction>,
-}
-
 /// Entry point for `fallow setup agent status`.
 pub fn run_agent_status(
     root: &Path,
@@ -272,27 +256,21 @@ pub fn run_agent_status(
     }
     let root_arg = root_explicit.then(|| super::root_arg(&root));
     let next_actions = status_next_actions(&surfaces, root_arg.as_deref());
-    let report = StatusReport {
-        kind: "agent-status",
+    let report = AgentStatusOutput {
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: root.display().to_string().replace('\\', "/"),
         evidence: hosts::detect(&root, home.as_deref()),
-        surfaces,
+        surfaces: surfaces.into_iter().map(Into::into).collect(),
         next_actions,
     };
     match output {
-        fallow_config::OutputFormat::Json => match json_style.serialize(&report) {
-            Ok(json) => {
-                crate::report::sink::outln!("{json}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => crate::error::emit_input_error_with_style(
-                &format!("failed to serialize agent status: {error}"),
-                output,
-                json_style,
-            ),
-        },
+        fallow_config::OutputFormat::Json => crate::report::emit_kind_json(
+            &report,
+            "agent-status",
+            json_style,
+            crate::exit_codes::EXIT_OK,
+        ),
         fallow_config::OutputFormat::Human => {
             crate::report::sink::write_stdout_str(&render_human(&report));
             ExitCode::SUCCESS
@@ -995,7 +973,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
 }
 
-fn render_human(report: &StatusReport) -> String {
+fn render_human(report: &AgentStatusOutput) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let _ = writeln!(out, "fallow setup agent status");

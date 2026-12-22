@@ -2,7 +2,7 @@
 //! `setup hooks install --target agent` engine so both entry points stay
 //! byte-identical.
 
-use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};
+use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepRow as _, StepStatus};
 use crate::agent_install::CtxFlags;
 use crate::setup_hooks::SetupHooksFlags;
 use crate::setup_hooks::{

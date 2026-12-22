@@ -12,7 +12,7 @@ fn shared_v4_migration_plans() {
             Ok(plan) => {
                 assert_eq!(expected["exit"], 0, "{name}");
                 assert_eq!(
-                    json_plan(&plan, false),
+                    json_plan(&plan, false).unwrap(),
                     json!({
                         "kind": output["kind"],
                         "dry_run": output["dry_run"],

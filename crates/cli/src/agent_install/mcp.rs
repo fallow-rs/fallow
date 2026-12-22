@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};
+use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepRow as _, StepStatus};
 use crate::state_file::{Existing, load_existing, read_optional_text};
 use fallow_types::mcp_manifest::{MCP_SKILLS_ENV, MCP_SKILLS_OFF};
 
