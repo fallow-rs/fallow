@@ -78,7 +78,7 @@ impl UnusedFunctionIndex {
 /// Start lines of the functions of `path` that only the `unused` exports expose
 /// and that the module does not reference.
 fn unused_function_lines(path: &Path, unused: &FxHashSet<&str>) -> FxHashSet<u32> {
-    if !super::extension_supported(path) {
+    if !super::extension_supported(path) || super::is_component(path) {
         return FxHashSet::default();
     }
     let Ok(source) = std::fs::read_to_string(path) else {
@@ -467,6 +467,24 @@ mod tests {
             .into_iter()
             .map(|(name, _)| name)
             .collect()
+    }
+
+    #[test]
+    fn component_file_has_no_unused_function_lines() {
+        let dir = tempfile::TempDir::new().expect("temp dir");
+        let names = FxHashSet::from_iter(["dead"]);
+        let lines = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "export const dead = () => 1;\n").expect("fixture file");
+            unused_function_lines(&path, &names)
+        };
+        assert_eq!(lines("lib.ts").len(), 1);
+        for name in ["Card.vue", "Card.svelte", "Card.astro"] {
+            assert!(
+                lines(name).is_empty(),
+                "a template can hold a reference: {name}"
+            );
+        }
     }
 
     #[test]

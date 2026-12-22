@@ -210,8 +210,15 @@ pub fn extension_supported(path: &Path) -> bool {
             SUPPORTED_EXTENSIONS
                 .iter()
                 .any(|s| s.eq_ignore_ascii_case(ext))
-                || COMPONENT_EXTENSIONS.contains(&ext)
         })
+        || is_component(path)
+}
+
+/// Whether the file is a component, whose template can call its functions.
+fn is_component(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| COMPONENT_EXTENSIONS.contains(&ext))
 }
 
 fn is_typescript_declaration(path: &Path) -> bool {
