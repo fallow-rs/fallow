@@ -35,8 +35,11 @@ root had only the run notices, `dead_code.workspace_diagnostics` had the list
 of the dead-code analysis, and the diagnostics of the duplication and health
 analyses were not in the report.
 
-- The run notices come first. The entries of the dead-code, duplication and
-  health analyses follow in that order, one time each.
+- The run notices come first. The other entries follow one time each, sorted
+  by path, kind and message.
+- An audit without the dead-code analysis has the `health-ignore-unmatched` and
+  `duplication-ignore-unmatched` entries of the analyses that it ran. The MCP
+  tools and the programmatic API have them too, also in a combined run.
 - A consumer that takes each root entry as a run notice must read `kind`.
 - `no-source-files-analyzed` is present only when every analysis that ran had
   no source file. The same rule applies to the report of bare `fallow`.

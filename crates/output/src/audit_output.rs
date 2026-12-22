@@ -231,8 +231,8 @@ impl<'a> AuditSectionDiagnostics<'a> {
 ///
 /// Two diagnostics are the same when the kind with its payload and the path are
 /// equal, as in [`merge_workspace_diagnostics`]. The run notices come first. The
-/// other entries keep the order of the dead-code, duplication and health lists,
-/// so an audit has the order of the `dead-code` report.
+/// other entries are sorted by path, kind and message, so their order does not
+/// depend on the selected analyses.
 pub fn audit_root_diagnostics(
     sections: AuditSectionDiagnostics<'_>,
     root: &Path,
@@ -250,6 +250,12 @@ pub fn audit_root_diagnostics(
         .fold(Vec::new(), merge_workspace_diagnostics)
         .into_iter()
         .partition(|diagnostic| diagnostic.kind.is_run_notice());
+    others.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.kind.id().cmp(right.kind.id()))
+            .then_with(|| left.message.cmp(&right.message))
+    });
     diagnostics.append(&mut others);
     diagnostics
 }

@@ -50,12 +50,11 @@ fn the_root_names_the_files_that_only_health_could_not_read() {
             let complete = report["workspace_diagnostics"]
                 .as_array()
                 .expect("the root has the complete list");
-            let mut found: Vec<_> = complete
+            let found: Vec<_> = complete
                 .iter()
                 .map(|entry| (entry["kind"].as_str(), entry["path"].as_str()))
                 .filter(|(kind, _)| kind.is_some_and(|kind| kind.starts_with("source-")))
                 .collect();
-            found.sort_by_key(|(_, path)| *path);
             assert_eq!(
                 found,
                 [
@@ -130,5 +129,83 @@ fn the_combined_root_says_that_the_run_is_empty_only_when_each_analysis_is() {
         let kind = "no-source-files-analyzed";
         let empty = entries.iter().filter(|entry| entry["kind"] == kind).count();
         assert_eq!(empty, expected, "{file}: {entries:?}");
+    }
+}
+
+/// The entries of an audit in report order, for a project whose `health.ignore`
+/// and `duplication.ignore` globs match no file. The CLI test has the same
+/// lists.
+const IGNORE_LISTS: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "health",
+        &[
+            (".", "boundaries-not-configured"),
+            (".", "health-ignore-unmatched"),
+            (".", "rule-packs-not-configured"),
+            ("node_modules", "node-modules-missing"),
+        ],
+    ),
+    (
+        "duplication",
+        &[
+            (".", "duplication-ignore-unmatched"),
+            ("node_modules", "node-modules-missing"),
+        ],
+    ),
+    (
+        "health,duplication",
+        &[
+            (".", "boundaries-not-configured"),
+            (".", "duplication-ignore-unmatched"),
+            (".", "health-ignore-unmatched"),
+            (".", "rule-packs-not-configured"),
+            ("node_modules", "node-modules-missing"),
+        ],
+    ),
+];
+const IGNORE_CONFIG: &str =
+    r#"{"health":{"ignore":["nohealth/**"]},"duplication":{"ignore":["nodup/**"]}}"#;
+
+fn paths_and_kinds(report: &serde_json::Value) -> Vec<(&str, &str)> {
+    let entries = report["workspace_diagnostics"].as_array();
+    entries
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            (
+                entry["path"].as_str().unwrap_or_default(),
+                entry["kind"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_run_without_dead_code_states_the_unmatched_ignore_globs() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = dunce::canonicalize(project.path()).expect("canonical root");
+    git(&root, &["init", "-q"]);
+    write(&root, "package.json", r#"{"name":"audit"}"#);
+    write(&root, ".fallowrc.json", IGNORE_CONFIG);
+    commit(&root, "base");
+    write(&root, "index.ts", "export const a = 1;\n");
+    commit(&root, "head");
+    let analysis = || AnalysisOptions {
+        root: Some(root.clone()),
+        no_cache: true,
+        ..AnalysisOptions::default()
+    };
+    for (selection, expected) in IGNORE_LISTS {
+        let report = run_audit(&AuditOptions {
+            analysis: analysis(),
+            base: Some("HEAD~1".to_owned()),
+            dead_code: Some(false),
+            health: Some(selection.contains("health")),
+            duplication: Some(selection.contains("duplication")),
+            ..AuditOptions::default()
+        })
+        .and_then(serialize_audit_programmatic_json)
+        .expect("audit runs");
+        assert_eq!(paths_and_kinds(&report), expected, "{selection}");
     }
 }

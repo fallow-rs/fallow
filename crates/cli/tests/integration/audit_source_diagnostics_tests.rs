@@ -80,10 +80,9 @@ fn audit_with_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Value {
     ))
 }
 
-/// The kind and the path of each entry for a source file, sorted by path.
+/// The kind and the path of each entry for a source file, in report order.
 fn source_entries(list: &Value) -> Vec<(&str, &str)> {
-    let mut entries: Vec<_> = list
-        .as_array()
+    list.as_array()
         .into_iter()
         .flatten()
         .map(|entry| {
@@ -91,9 +90,7 @@ fn source_entries(list: &Value) -> Vec<(&str, &str)> {
             (text("kind"), text("path"))
         })
         .filter(|(kind, _)| kind.starts_with("source-") || *kind == "skipped-large-file")
-        .collect();
-    entries.sort_by_key(|(_, path)| *path);
-    entries
+        .collect()
 }
 
 const READ: (&str, &str) = ("source-read-failure", "broken.test.ts");
@@ -227,5 +224,64 @@ fn the_report_of_bare_fallow_says_that_the_run_is_empty_only_when_each_analysis_
         ));
         assert_eq!(empty_entries(&report), expected, "{args:?}: {report}");
         assert_eq!(empty_gate_fails(&report), expected == 1, "{args:?}");
+    }
+}
+
+/// The entries of an audit in report order, for a project whose `health.ignore`
+/// and `duplication.ignore` globs match no file. The engine test has the same
+/// lists.
+const IGNORE_LISTS: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "health",
+        &[
+            (".", "boundaries-not-configured"),
+            (".", "health-ignore-unmatched"),
+            (".", "rule-packs-not-configured"),
+            ("node_modules", "node-modules-missing"),
+        ],
+    ),
+    (
+        "duplication",
+        &[
+            (".", "duplication-ignore-unmatched"),
+            ("node_modules", "node-modules-missing"),
+        ],
+    ),
+    (
+        "health,duplication",
+        &[
+            (".", "boundaries-not-configured"),
+            (".", "duplication-ignore-unmatched"),
+            (".", "health-ignore-unmatched"),
+            (".", "rule-packs-not-configured"),
+            ("node_modules", "node-modules-missing"),
+        ],
+    ),
+];
+const IGNORE_CONFIG: &str =
+    r#"{"health":{"ignore":["nohealth/**"]},"duplication":{"ignore":["nodup/**"]}}"#;
+
+fn paths_and_kinds(report: &Value) -> Vec<(&str, &str)> {
+    let entries = report["workspace_diagnostics"].as_array();
+    entries
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            (
+                entry["path"].as_str().unwrap_or_default(),
+                entry["kind"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_audit_without_dead_code_states_the_unmatched_ignore_globs() {
+    let project = small_repository(".fallowrc.json", IGNORE_CONFIG);
+    std::fs::write(project.path().join("index.ts"), "export const a = 1;\n").expect("write file");
+    commit_all(project.path(), "source");
+    for (selection, expected) in IGNORE_LISTS {
+        let report = audit(project.path(), &["--only-analyses", selection]);
+        assert_eq!(paths_and_kinds(&report), expected, "{selection}");
     }
 }
