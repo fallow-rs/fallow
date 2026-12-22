@@ -343,7 +343,7 @@ fn refuses_two_new_files_that_differ_only_in_letter_case() {
     );
 
     let written = std::fs::read_dir(dir.path()).expect("read dir").count();
-    if cfg!(any(target_os = "macos", windows)) {
+    if matches!(std::env::consts::OS, "macos" | "windows") {
         assert_eq!(result.code, 2, "stderr: {}", result.stderr);
         assert!(
             result.stderr.contains("differ only in letter case"),

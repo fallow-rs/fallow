@@ -743,7 +743,7 @@ writeFileSync(
     "diff --git a/src/application/service.ts b/src/application/service.ts",
     "--- a/src/application/service.ts",
     "+++ b/src/application/service.ts",
-    "@@ -1,5 +1,5 @@",
+    "@@ -1,4 +1,5 @@",
     " export function usedThing() {",
     "   return 'ok';",
     " }",
