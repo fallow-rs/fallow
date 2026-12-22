@@ -1,13 +1,13 @@
-//! Retry phase and confirmation pass for unsettled first-pass timeouts whose
-//! doubled-timeout retry ended in `survived` or an unconfirmed non-assertion
-//! `error` kill (issue #6127).
+//! Retry phase of the unsettled mutants, and the confirmation pass for two
+//! results of a retry: a timeout that ends in `survived`, and a timeout or a
+//! survivor that ends in an unconfirmed non-assertion `error` kill (issue #6127).
 
 use crate::mutation::scheduler::JobFlags;
 use crate::mutation::scheduler::MutantOutcomeFlags;
 use fallow_output::{MutantAttempt, MutantStatus};
 use rustc_hash::FxHashMap;
 
-use super::control::note_control_failures;
+use super::control::{ControlMemo, note_control_failures};
 use super::reserve::PhaseDeadline;
 use super::retry_set::{WideTime, retry_order};
 use super::stored::journal_verdict;
@@ -31,7 +31,7 @@ impl TimeoutConfirmQueue {
     fn queue(&mut self, job: &Job, entry: PendingConfirm) {
         let next = match entry.kind {
             ConfirmKind::TimeoutSurvivor => job.clone().for_timeout_confirmation(),
-            ConfirmKind::TimeoutErrorKill(_) => Job {
+            ConfirmKind::ErrorKill(_) => Job {
                 flags: job
                     .flags
                     .with(JobFlags::ERROR_KILL_RETRY)
@@ -43,15 +43,42 @@ impl TimeoutConfirmQueue {
         self.jobs.push(next);
     }
 
-    /// Runs the queued confirmation jobs, if any.
+    /// Runs the queued confirmation jobs, and the confirmations that these
+    /// jobs ask for.
     pub(super) fn run(
-        self,
+        mut self,
         runner: PhaseRunner<'_>,
         facts: &DryRunFacts,
         wide: &WideTime,
         outcome: &mut ScheduleOutcome,
     ) -> Result<(), ScheduleError> {
-        confirm_timeout_retries(runner, facts, wide, self.jobs, self.pending, outcome)
+        while !self.jobs.is_empty() {
+            self = confirm_retries(runner, facts, wide, self, outcome)?;
+        }
+        Ok(())
+    }
+}
+
+/// Records an attempt that needs a confirmation. The recorded result stays when
+/// the budget ends before the confirmation. A survivor of a timeout is a
+/// result. An unconfirmed `error` kill is not, so the earlier result stays.
+fn record_provisional(
+    kind: &ConfirmKind,
+    workers: usize,
+    outcome: &mut ScheduleOutcome,
+    (facts, memo): (&DryRunFacts, &ControlMemo),
+    job: Job,
+    attempt: Attempt,
+) {
+    let id = job.id.clone();
+    let earlier = match kind {
+        ConfirmKind::TimeoutSurvivor => None,
+        ConfirmKind::ErrorKill(_) => outcome.results.get(&id).cloned(),
+    };
+    record(workers, outcome, facts, memo, job, attempt);
+    if let Some(earlier) = earlier {
+        outcome.results.insert(id.clone(), earlier);
+        outcome.cache_keys.remove(&id);
     }
 }
 
@@ -92,10 +119,11 @@ fn first_runs_of(suspects: &[Job], outcome: &ScheduleOutcome) -> FxHashMap<Strin
 /// Runs each suspect of `retry_of` again in a new companion (section 10),
 /// see `retry_set::retried_status`. Host load alone can make a test time out,
 /// so a single timeout is not proof of detection. Unsettled timeouts whose
-/// doubled-timeout retry returns `survived` (on all covering tests) or an
-/// unconfirmed `error` kill run a follow-up confirmation pass instead of
-/// finalizing immediately. The retry stays inside the time budget: a mutant
-/// that gets no retry before the deadline keeps its first status and is listed
+/// doubled-timeout retry returns `survived` (on all covering tests) run a
+/// follow-up confirmation pass instead of finalizing immediately. So does a
+/// retry that turns a timeout or a survivor into an unconfirmed `error` kill.
+/// The retry stays inside the time budget: a mutant that gets no retry before
+/// the deadline keeps its first status and is listed
 /// in [`ScheduleOutcome::unretried`]. A survivor of a shared process has no
 /// first status to keep, so it stays `pending`.
 pub(super) fn retry_suspects(
@@ -148,6 +176,8 @@ pub(super) fn retry_suspects(
         attempts.extend(attempt.records());
         let verdict = match first.retry(&job, &attempt) {
             RetryDecision::Confirm(kind) => {
+                let memo = (facts, runner.memo);
+                record_provisional(&kind, workers, outcome, memo, job.clone(), attempt.clone());
                 confirm.queue(
                     &job,
                     PendingConfirm {
@@ -157,8 +187,6 @@ pub(super) fn retry_suspects(
                         attempts,
                     },
                 );
-                // Keep the provisional result if the budget ends before confirmation.
-                record(workers, outcome, facts, runner.memo, job, attempt);
                 continue;
             }
             RetryDecision::Final(verdict) => verdict,
@@ -207,48 +235,56 @@ impl Job {
     }
 }
 
-/// Runs the confirmation pass for timeout retries that returned `survived` or
-/// an unconfirmed `error` kill.
-fn confirm_timeout_retries(
+/// Runs one confirmation pass, and gives the mutants that need one more.
+fn confirm_retries(
     runner: PhaseRunner<'_>,
     facts: &DryRunFacts,
     wide: &WideTime,
-    confirmations: Vec<Job>,
-    mut pending: PendingConfirms,
+    TimeoutConfirmQueue { jobs, mut pending }: TimeoutConfirmQueue,
     outcome: &mut ScheduleOutcome,
-) -> Result<(), ScheduleError> {
-    if confirmations.is_empty() {
-        return Ok(());
-    }
-    let confirm_files = phase_test_files(facts, &confirmations);
+) -> Result<TimeoutConfirmQueue, ScheduleError> {
+    let confirm_files = phase_test_files(facts, &jobs);
     let finished = |job: &Job, attempt: &Attempt| {
         wide.add(job, attempt);
         if runner.config.journal.is_some()
             && let Some(entry) = pending.get(&job.id)
+            && let RetryDecision::Final(verdict) = entry.confirm(job, attempt)
         {
-            journal_verdict(runner.config, job, attempt, entry.confirm(job, attempt));
+            journal_verdict(runner.config, job, attempt, verdict);
         }
     };
     let (confirmed, workers) = run_phase(
         runner,
         &confirm_files,
-        confirmations,
+        jobs,
         PhaseDeadline::retries(runner.config),
         (Vec::new(), &finished, facts, None),
         |done, total| MutationProgress::Retries { done, total },
     )?;
     note_control_failures(outcome, facts, runner.memo);
+    let mut next = TimeoutConfirmQueue::default();
     for (job, attempt) in confirmed {
         if attempt.status == MutantStatus::Pending {
-            outcome.unretried.push(job.id);
+            if has_result(outcome, &job.id) {
+                outcome.unretried.push(job.id);
+            }
             continue;
         }
         let Some(mut entry) = pending.remove(&job.id) else {
             continue;
         };
-        let verdict = entry.confirm(&job, &attempt);
+        let decision = entry.confirm(&job, &attempt);
         let id = job.id.clone();
         entry.attempts.extend(attempt.records());
+        let verdict = match decision {
+            RetryDecision::Confirm(kind) => {
+                let memo = (facts, runner.memo);
+                record_provisional(&kind, workers, outcome, memo, job.clone(), attempt);
+                next.queue(&job, PendingConfirm { kind, ..entry });
+                continue;
+            }
+            RetryDecision::Final(verdict) => verdict,
+        };
         record(
             workers,
             outcome,
@@ -262,5 +298,14 @@ fn confirm_timeout_retries(
             result.attempts = entry.attempts;
         }
     }
-    Ok(())
+    Ok(next)
+}
+
+/// False for the survivor of a shared process: its first run decides nothing,
+/// so it stays `pending` and is not an unretried result.
+fn has_result(outcome: &ScheduleOutcome, id: &str) -> bool {
+    outcome
+        .results
+        .get(id)
+        .is_some_and(|result| result.status != MutantStatus::Pending)
 }
