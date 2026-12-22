@@ -1,5 +1,0 @@
-### Fixed
-
-- **`fallow dead-code` no longer reports knex migrations and seeds in a configured directory as unused files.** The knex plugin now reads `migrations.directory` and `seeds.directory` from the knexfile, also in each environment block. Each value can be a string or an array. The plugin follows `loadExtensions` and the `recursive` option of `seeds`. (Closes [#6910](https://github.com/fallow-rs/fallow/issues/6910))
-- **A `banned-effect` rule for `process` no longer reports calls that only build a value.** Examples are `repeat` of `effect/String`, `padStart`, `padEnd`, `Array()`, `RegExp()` and `Buffer.alloc()`. These calls now have the effect `pure`. The candidates of `fallow security` do not change. (Closes [#6902](https://github.com/fallow-rs/fallow/issues/6902))
-- **Config readers now resolve `path.join(__dirname, "/dir")` below the directory of the config file.** Node.js keeps the first argument of `join` before a segment with a leading slash. Fallow read such a value as an absolute path, so it did not find the files of that directory. `path.resolve` does not change.
