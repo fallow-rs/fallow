@@ -2126,8 +2126,10 @@ must resolve.
 
 Style resolution is distinct from JavaScript resolution. Preserve scoped npm
 specifier identity, SCSS partial and directory-index lookup, configured include
-paths and installed-package fallback. The `from_style` fact on SFC imports is
-part of that routing contract. React Native platform variants must remain
+paths and installed-package fallback. `ImportInfo::style` is part of that
+routing contract. It separates a Sass `<style>` block of an SFC from a plain CSS
+block and from an `@plugin`. Only a Sass import uses the Sass file names, and an
+`@plugin` loads a script. React Native platform variants must remain
 reachable alongside standard source extensions. When a platform extension
 makes a specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform

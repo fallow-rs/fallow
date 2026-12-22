@@ -11,6 +11,51 @@ enum ImportKind {
     SideEffect,
 }
 
+/// The stylesheet syntax of an import, when the file extension of the importer
+/// does not give it.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    bitcode::Encode,
+    bitcode::Decode,
+)]
+#[repr(u8)]
+pub enum StyleImport {
+    /// A script import, or an `@import`, `@use` or `@forward` of a stylesheet
+    /// file. The extension of that file gives the syntax.
+    #[default]
+    None,
+    /// An `@import` or a `src` of an SFC `<style>` block that is not Sass.
+    Css,
+    /// An `@import`, `@use`, `@forward` or `src` of an SFC Sass `<style>`
+    /// block.
+    Sass,
+    /// A Tailwind CSS `@plugin` of any stylesheet. Its target is a script.
+    Plugin,
+}
+
+impl StyleImport {
+    /// Whether the import of an SFC `<style>` block loads a stylesheet.
+    #[must_use]
+    pub const fn loads_stylesheet(self) -> bool {
+        matches!(self, Self::Css | Self::Sass)
+    }
+
+    /// The syntax of one import of a stylesheet: [`Self::Plugin`] for an
+    /// `@plugin`, else `self`.
+    #[must_use]
+    pub const fn or_plugin(self, is_plugin: bool) -> Self {
+        if is_plugin { Self::Plugin } else { self }
+    }
+}
+
 /// An import declaration.
 #[derive(Debug, Clone)]
 pub struct ImportInfo {
@@ -33,8 +78,8 @@ pub struct ImportInfo {
     /// alone. Every other import leaves this false: `is_type_only` already
     /// decides their namespace on its own.
     pub is_type_only_star: bool,
-    /// Whether this import originated from a CSS-context.
-    pub from_style: bool,
+    /// The stylesheet syntax of this import.
+    pub style: StyleImport,
     /// Source span of the import declaration.
     pub span: Span,
     /// Span of the source string literal used by the LSP to highlight the specifier.
@@ -85,7 +130,7 @@ impl ImportInfo {
             imported_len,
             is_type_only: false,
             is_type_only_star: false,
-            from_style: false,
+            style: StyleImport::None,
             span: Span::default(),
             source_span: Span::default(),
             statement_span: Span::default(),
@@ -103,7 +148,7 @@ impl ImportInfo {
             .with_spans(self.span, self.source_span, self.statement_span)
             .with_type_only(self.is_type_only)
             .with_type_only_star(self.is_type_only_star)
-            .with_style(self.from_style)
+            .with_style(self.style)
     }
 
     /// Attach the binding, source literal and enclosing statement spans.
@@ -129,10 +174,10 @@ impl ImportInfo {
         self
     }
 
-    /// Set the style context.
+    /// Set the stylesheet syntax.
     #[must_use]
-    pub const fn with_style(mut self, value: bool) -> Self {
-        self.from_style = value;
+    pub const fn with_style(mut self, value: StyleImport) -> Self {
+        self.style = value;
         self
     }
 

@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use fallow_types::extract::ReExportInfo;
+use fallow_types::extract::{ReExportInfo, StyleImport};
 
 use super::ResolvedReExport;
 use super::specifier::resolve_import_specifier;
@@ -26,7 +26,7 @@ pub(super) fn resolve_re_exports(
         .iter()
         .map(|re| ResolvedReExport {
             info: re.clone(),
-            target: resolve_import_specifier(ctx, file_path, &re.source, false),
+            target: resolve_import_specifier(ctx, file_path, &re.source, StyleImport::None),
         })
         .collect()
 }

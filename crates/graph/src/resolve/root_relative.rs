@@ -206,6 +206,7 @@ mod tests {
     use std::path::Path;
 
     use fallow_types::discover::FileId;
+    use fallow_types::extract::StyleImport;
     use rustc_hash::{FxHashMap, FxHashSet};
 
     use super::super::package_manifests::PackageManifests;
@@ -298,35 +299,55 @@ mod tests {
         with_indexed_ctx(root, &indexed, |ctx| {
             assert!(
                 matches!(
-                    specifier::resolve_specifier(ctx, &web_index, "/theme-init.js", false),
+                    specifier::resolve_specifier(
+                        ctx,
+                        &web_index,
+                        "/theme-init.js",
+                        StyleImport::None
+                    ),
                     ResolveResult::InternalModule(FileId(1))
                 ),
                 "subpackage public asset must take precedence over repo root public asset"
             );
             assert!(
                 matches!(
-                    specifier::resolve_specifier(ctx, &web_index, "/theme-init.js?v=1", false),
+                    specifier::resolve_specifier(
+                        ctx,
+                        &web_index,
+                        "/theme-init.js?v=1",
+                        StyleImport::None
+                    ),
                     ResolveResult::InternalModule(FileId(1))
                 ),
                 "query suffix on subpackage public asset must still resolve"
             );
             assert!(
                 matches!(
-                    specifier::resolve_specifier(ctx, &web_index, "/icon.svg", false),
+                    specifier::resolve_specifier(ctx, &web_index, "/icon.svg", StyleImport::None),
                     ResolveResult::ExternalFile(ref p) if p.ends_with("web/public/icon.svg")
                 ),
                 "unindexed external asset in subpackage public/ must resolve"
             );
             assert!(
                 matches!(
-                    specifier::resolve_specifier(ctx, &nested_html, "/theme-init.js", false),
+                    specifier::resolve_specifier(
+                        ctx,
+                        &nested_html,
+                        "/theme-init.js",
+                        StyleImport::None
+                    ),
                     ResolveResult::InternalModule(FileId(1))
                 ),
                 "nested HTML under subpackage must resolve via nearest package public/"
             );
             assert!(
                 matches!(
-                    specifier::resolve_specifier(ctx, &web_index, "/root-only.js", false),
+                    specifier::resolve_specifier(
+                        ctx,
+                        &web_index,
+                        "/root-only.js",
+                        StyleImport::None
+                    ),
                     ResolveResult::InternalModule(FileId(2))
                 ),
                 "missing in subpackage public/ must still fall back to repo root public/"
@@ -334,7 +355,7 @@ mod tests {
             for bad in ["/", "/?v=1", "/sub", "/../secret.js", "/missing.js"] {
                 assert!(
                     matches!(
-                        specifier::resolve_specifier(ctx, &web_index, bad, false),
+                        specifier::resolve_specifier(ctx, &web_index, bad, StyleImport::None),
                         ResolveResult::Unresolvable(ref s) if s == bad
                     ),
                     "invalid or missing path {bad} must stay Unresolvable"

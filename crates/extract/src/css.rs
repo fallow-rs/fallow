@@ -25,7 +25,9 @@ use crate::css_mask::{
 use crate::css_module_classes::lightningcss_class_set;
 use crate::{ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo};
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact};
+use fallow_types::extract::{
+    ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact, StyleImport,
+};
 
 /// Regex to extract CSS @import sources.
 /// Matches: @import "path"; @import 'path'; @import url("path"); @import url('path'); @import url(path);
@@ -1114,7 +1116,8 @@ fn build_css_imports(stripped: &str, is_scss: bool) -> (Vec<ImportInfo>, Vec<Sem
                 },
                 String::new(),
             )
-            .with_spans(css_source.span, css_source.span, oxc_span::Span::default()),
+            .with_spans(css_source.span, css_source.span, oxc_span::Span::default())
+            .with_style(StyleImport::None.or_plugin(css_source.is_plugin)),
         );
     }
 

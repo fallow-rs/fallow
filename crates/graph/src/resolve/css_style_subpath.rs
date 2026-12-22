@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use fallow_types::extract::StyleImport;
+
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
 use super::specifier::resolve_specifier;
 use super::types::{ResolveContext, ResolveResult};
@@ -40,14 +42,14 @@ pub(super) fn try_css_relative_subpath_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     if !is_plain_css_file(from_file) || !is_bare_style_subpath(specifier) {
         return None;
     }
 
     let relative = format!("./{specifier}");
-    match resolve_specifier(ctx, from_file, &relative, from_style) {
+    match resolve_specifier(ctx, from_file, &relative, style) {
         ResolveResult::Unresolvable(_) => None,
         result => Some(result),
     }
@@ -77,7 +79,7 @@ pub(super) fn resolve_failed_css_style_subpath(
         ctx,
         from_file,
         specifier,
-        true,
+        StyleImport::None,
         matches_tsconfig_path_alias,
     ) {
         ResolveResult::NpmPackage(package_name)

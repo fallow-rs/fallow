@@ -42,6 +42,7 @@ mod root_relative;
 mod semver_range;
 mod specifier;
 mod static_imports;
+mod style_context;
 #[cfg(test)]
 mod tests;
 mod tsconfig_scope;
@@ -83,7 +84,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use fallow_config::{AutoImportKind, AutoImportRule, JsxImportSourceRule};
 use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact};
+use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact, StyleImport};
 
 use crate::missed_probes::MissRecorder;
 use auto_imports::synthesize_auto_import_edges;
@@ -816,7 +817,7 @@ fn resolve_vitest_mock_operations(
                     ctx,
                     file_path,
                     &operation.source,
-                    false,
+                    StyleImport::None,
                 ),
             })
         })
@@ -889,14 +890,14 @@ fn collect_missing_export_targets(
     ctx: &ResolveContext<'_>,
     module: &ResolvedModule,
 ) -> Vec<MissingExportTarget> {
-    let file_is_style = specifier::is_style_file(&module.path);
+    let file_is_style = style_context::is_style_file(&module.path);
     let mut style_by_specifier: FxHashMap<&str, bool> = FxHashMap::default();
     for edge in module.all_resolved_source_edges() {
         let ResolveResult::Unresolvable(specifier) = edge.target() else {
             continue;
         };
         let from_style = match edge {
-            types::ResolvedSourceEdge::Import(import) => import.info.from_style,
+            types::ResolvedSourceEdge::Import(import) => import.info.style.loads_stylesheet(),
             types::ResolvedSourceEdge::ReExport(_) => false,
         };
         *style_by_specifier
@@ -1019,7 +1020,8 @@ fn resolve_augmentations(
         else {
             continue;
         };
-        let target = specifier::resolve_import_specifier(ctx, file_path, specifier, false);
+        let target =
+            specifier::resolve_import_specifier(ctx, file_path, specifier, StyleImport::None);
         let mut names: Vec<&str> = declared.iter().map(|name| &**name).collect();
         names.sort_unstable();
         names.dedup();

@@ -1058,7 +1058,7 @@ impl std::fmt::Display for ExportName {
 
 #[path = "extract_import.rs"]
 mod import;
-pub use import::ImportInfo;
+pub use import::{ImportInfo, StyleImport};
 
 /// How a symbol is imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

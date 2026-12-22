@@ -14,13 +14,16 @@
 
 use std::path::Path;
 
+use fallow_types::extract::StyleImport;
+
 use super::base_url_directory::names_undeclared_base_url_directory;
 use super::fallbacks::{
-    nearest_package_manifest, try_workspace_package_exports_fallback,
-    try_workspace_package_fallback,
+    find_scss_in_workspace_package, nearest_package_manifest,
+    try_workspace_package_exports_fallback, try_workspace_package_fallback,
 };
 use super::path_info::extract_package_name;
 use super::semver_range::{is_wildcard_range, npm_semver_range_matches};
+use super::style_context::{is_style_context, uses_sass_lookup};
 use super::types::{ResolveContext, ResolveResult};
 
 /// How a bare package import relates to a project package with the same name.
@@ -70,7 +73,7 @@ pub(super) fn try_aliased_workspace_package_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    style_context: bool,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     let aliased = aliased_specifier(ctx, from_file, specifier);
     let target_kind = if aliased.is_some() {
@@ -85,7 +88,7 @@ pub(super) fn try_aliased_workspace_package_fallback(
         specifier,
         aliased.as_deref(),
         target_kind,
-        style_context,
+        style,
     )
 }
 
@@ -95,23 +98,28 @@ fn workspace_fallback_through_alias(
     specifier: &str,
     aliased: Option<&str>,
     target_kind: PackageTargetKind,
-    style_context: bool,
+    style: StyleImport,
 ) -> Option<ResolveResult> {
     let Some(aliased) = aliased else {
         return match target_kind {
             PackageTargetKind::Workspace => {
-                try_workspace_package_fallback(ctx, specifier, style_context)
+                resolve_in_workspace_package(ctx, from_file, specifier, style)
             }
             PackageTargetKind::SelfShadowedRegistry => {
                 nearest_package_manifest(ctx.package_manifests, from_file).and_then(|manifest| {
-                    try_workspace_package_exports_fallback(ctx, manifest, specifier, style_context)
+                    try_workspace_package_exports_fallback(
+                        ctx,
+                        manifest,
+                        specifier,
+                        is_style_context(style, from_file),
+                    )
                 })
             }
             PackageTargetKind::ExternalRegistry => None,
         };
     };
     let alias = extract_package_name(specifier);
-    let result = try_workspace_package_fallback(ctx, aliased, style_context)?;
+    let result = resolve_in_workspace_package(ctx, from_file, aliased, style)?;
     Some(match result {
         ResolveResult::InternalPackageModule { file_id, .. } => {
             ResolveResult::InternalPackageModule {
@@ -131,6 +139,52 @@ fn workspace_fallback_through_alias(
     })
 }
 
+/// [`try_workspace_package_fallback`], with the Sass partial and directory
+/// index names for a Sass import, see [`uses_sass_lookup`].
+///
+/// Without an `exports` map, the Sass names go first: `button` then means
+/// `_button.scss`, not a `button.tsx` next to it.
+fn resolve_in_workspace_package(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    let package =
+        || try_workspace_package_fallback(ctx, specifier, is_style_context(style, from_file));
+    if !uses_sass_lookup(style, from_file) {
+        return package();
+    }
+    let sass = || find_scss_in_workspace_package(ctx, specifier);
+    if ctx
+        .package_manifests
+        .manifests_named(&extract_package_name(specifier))
+        .any(|manifest| manifest.package_json.exports.is_some())
+    {
+        package().or_else(sass)
+    } else {
+        sass().or_else(package)
+    }
+}
+
+/// Resolve a Sass import of an unscoped workspace package.
+///
+/// The extractor writes the bare `styles/theme` as `./styles/theme`, so it
+/// does not reach the bare package fallbacks. A scoped name stays bare.
+pub(super) fn try_unscoped_sass_workspace_fallback(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+) -> Option<ResolveResult> {
+    let bare = specifier.strip_prefix("./")?;
+    let targets_workspace = aliased_specifier(ctx, from_file, bare).is_none()
+        && classify_package_target(ctx, from_file, &extract_package_name(bare))
+            == PackageTargetKind::Workspace;
+    targets_workspace
+        .then(|| find_scss_in_workspace_package(ctx, bare))
+        .flatten()
+}
+
 /// Classify a bare package specifier that the resolver and the earlier
 /// fallbacks could not resolve.
 ///
@@ -144,7 +198,7 @@ pub(super) fn resolve_failed_bare_package_specifier(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    style_context: bool,
+    style: StyleImport,
     matches_tsconfig_path_alias: bool,
 ) -> ResolveResult {
     let aliased = aliased_specifier(ctx, from_file, specifier);
@@ -169,7 +223,7 @@ pub(super) fn resolve_failed_bare_package_specifier(
         specifier,
         aliased.as_deref(),
         target_kind,
-        style_context,
+        style,
     ) {
         return result;
     }
@@ -399,15 +453,20 @@ mod tests {
             with_ctx(manifests, &[(sb_index.clone(), FileId(1))], |ctx| {
                 let from_web = Path::new("/repo/apps/web/src/helper.ts");
                 assert!(
-                    try_aliased_workspace_package_fallback(ctx, from_web, "storybook", false)
-                        .is_none(),
+                    try_aliased_workspace_package_fallback(
+                        ctx,
+                        from_web,
+                        "storybook",
+                        StyleImport::None
+                    )
+                    .is_none(),
                     "spec `{spec}` must not fall back to apps/storybook/src/index.ts"
                 );
                 let result = resolve_failed_bare_package_specifier(
                     ctx,
                     from_web,
                     "storybook/test",
-                    false,
+                    StyleImport::None,
                     false,
                 );
                 assert!(
@@ -449,7 +508,7 @@ mod tests {
                 let from_app = Path::new("/repo/packages/app/src/index.ts");
                 assert!(
                     matches!(
-                        try_aliased_workspace_package_fallback(ctx, from_app, "@acme/ui", false),
+                        try_aliased_workspace_package_fallback(ctx, from_app, "@acme/ui", StyleImport::None),
                         Some(ResolveResult::InternalPackageModule {
                             file_id: FileId(2),
                             ref package_name,
@@ -461,7 +520,7 @@ mod tests {
                     ctx,
                     from_app,
                     "@acme/ui/missing",
-                    false,
+                    StyleImport::None,
                     false,
                 );
                 assert!(
@@ -493,7 +552,7 @@ mod tests {
                     ctx,
                     from_sb,
                     "storybook/local",
-                    false,
+                    StyleImport::None,
                     false,
                 );
                 assert!(matches!(
@@ -507,7 +566,7 @@ mod tests {
                     ctx,
                     from_sb,
                     "storybook/manager-api",
-                    false,
+                    StyleImport::None,
                     false,
                 );
                 assert!(matches!(
@@ -532,10 +591,21 @@ mod tests {
         with_ctx(manifests, &[(root_index, FileId(4))], |ctx| {
             let from_sb = Path::new("/repo/apps/storybook/src/manager.ts");
             assert!(
-                try_aliased_workspace_package_fallback(ctx, from_sb, "storybook", false).is_none()
+                try_aliased_workspace_package_fallback(
+                    ctx,
+                    from_sb,
+                    "storybook",
+                    StyleImport::None
+                )
+                .is_none()
             );
-            let external =
-                resolve_failed_bare_package_specifier(ctx, from_sb, "storybook", false, false);
+            let external = resolve_failed_bare_package_specifier(
+                ctx,
+                from_sb,
+                "storybook",
+                StyleImport::None,
+                false,
+            );
             assert!(matches!(
                 external,
                 ResolveResult::NpmPackage(ref pkg) if pkg == "storybook"

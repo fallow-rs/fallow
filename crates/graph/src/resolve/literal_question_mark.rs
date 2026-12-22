@@ -17,7 +17,7 @@ use super::fallbacks::normalize_path_lexically;
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_tsconfig_fallback, skip_platform_self_resolution,
 };
-use super::specifier::is_style_file;
+use super::style_context::is_style_file;
 use super::types::ResolveContext;
 use crate::read_trace::TracedPath;
 
@@ -421,6 +421,8 @@ mod tests {
     use rustc_hash::{FxHashMap, FxHashSet};
     use tempfile::tempdir;
 
+    use fallow_types::extract::StyleImport;
+
     use super::super::package_manifests::PackageManifests;
     use super::super::react_native;
     use super::super::specifier;
@@ -509,39 +511,39 @@ mod tests {
 
         with_indexed_ctx(root, &files, |ctx| {
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.cjs", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.cjs", StyleImport::None),
                 ResolveResult::InternalModule(FileId(3))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.ts", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.ts", StyleImport::None),
                 ResolveResult::InternalModule(FileId(2))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?", false),
+                specifier::resolve_specifier(ctx, &index, "./what?", StyleImport::None),
                 ResolveResult::InternalModule(FileId(2))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.js", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.js", StyleImport::None),
                 ResolveResult::InternalModule(FileId(2))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what.ts?raw", false),
+                specifier::resolve_specifier(ctx, &index, "./what.ts?raw", StyleImport::None),
                 ResolveResult::InternalModule(FileId(1))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.ts?raw", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.ts?raw", StyleImport::None),
                 ResolveResult::InternalModule(FileId(2))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./dir?", false),
+                specifier::resolve_specifier(ctx, &index, "./dir?", StyleImport::None),
                 ResolveResult::InternalModule(FileId(4))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./dir?/leaf", false),
+                specifier::resolve_specifier(ctx, &index, "./dir?/leaf", StyleImport::None),
                 ResolveResult::InternalModule(FileId(5))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./missing?.ts", false),
+                specifier::resolve_specifier(ctx, &index, "./missing?.ts", StyleImport::None),
                 ResolveResult::Unresolvable(ref s) if s == "./missing?.ts"
             ));
         });
@@ -695,19 +697,19 @@ mod tests {
 
         with_indexed_ctx(root, &files, |ctx| {
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./x?.js", false),
+                specifier::resolve_specifier(ctx, &index, "./x?.js", StyleImport::None),
                 ResolveResult::InternalModule(FileId(1))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./y?.jsx", false),
+                specifier::resolve_specifier(ctx, &index, "./y?.jsx", StyleImport::None),
                 ResolveResult::InternalModule(FileId(3))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./z?.cjs", false),
+                specifier::resolve_specifier(ctx, &index, "./z?.cjs", StyleImport::None),
                 ResolveResult::InternalModule(FileId(5))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./w?.mjs", false),
+                specifier::resolve_specifier(ctx, &index, "./w?.mjs", StyleImport::None),
                 ResolveResult::InternalModule(FileId(7))
             ));
         });
@@ -740,7 +742,7 @@ mod tests {
 
         with_indexed_ctx(root, &files, |ctx| {
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./dir?name", false),
+                specifier::resolve_specifier(ctx, &index, "./dir?name", StyleImport::None),
                 ResolveResult::InternalModule(FileId(1))
             ));
         });
@@ -783,17 +785,17 @@ mod tests {
         with_indexed_ctx(root, &files, |ctx| {
             // Both foo.ts and foo?inline.ts exist: bundler query ?inline wins.
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./foo?inline", false),
+                specifier::resolve_specifier(ctx, &index, "./foo?inline", StyleImport::None),
                 ResolveResult::InternalModule(FileId(1))
             ));
             // Only bar?inline.ts exists: falls back to literal inferred extension.
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./bar?inline", false),
+                specifier::resolve_specifier(ctx, &index, "./bar?inline", StyleImport::None),
                 ResolveResult::InternalModule(FileId(3))
             ));
             // Explicit literal extension still wins over sibling what.ts.
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.ts", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.ts", StyleImport::None),
                 ResolveResult::InternalModule(FileId(5))
             ));
         });
@@ -822,20 +824,20 @@ mod tests {
 
         with_indexed_ctx(root, &files, |ctx| {
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.ts#frag", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.ts#frag", StyleImport::None),
                 ResolveResult::InternalModule(FileId(2))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what.ts?raw#frag", false),
+                specifier::resolve_specifier(ctx, &index, "./what.ts?raw#frag", StyleImport::None),
                 ResolveResult::InternalModule(FileId(1))
             ));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, "./what?.ts?raw#frag", false),
+                specifier::resolve_specifier(ctx, &index, "./what?.ts?raw#frag", StyleImport::None),
                 ResolveResult::InternalModule(FileId(2))
             ));
             let many_q = format!("./missing{}", "?".repeat(256));
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &index, &many_q, false),
+                specifier::resolve_specifier(ctx, &index, &many_q, StyleImport::None),
                 ResolveResult::Unresolvable(ref s) if s == &many_q
             ));
         });
@@ -867,7 +869,12 @@ mod tests {
 
         with_indexed_ctx(root, &files, |ctx| {
             assert!(matches!(
-                specifier::resolve_specifier(ctx, &symlinked_importer, "../what?.ts", false),
+                specifier::resolve_specifier(
+                    ctx,
+                    &symlinked_importer,
+                    "../what?.ts",
+                    StyleImport::None
+                ),
                 ResolveResult::InternalModule(FileId(1))
             ));
         });

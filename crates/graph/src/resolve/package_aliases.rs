@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ImportInfo, ModuleInfo};
+use fallow_types::extract::{ImportInfo, ModuleInfo, StyleImport};
 use rustc_hash::FxHashMap;
 
 use super::fallbacks::alias_match_remainder;
@@ -167,7 +167,7 @@ fn replacement_target(
     from_file: &Path,
     aliased: &str,
 ) -> Option<ResolveResult> {
-    let target = resolve_specifier(ctx, from_file, aliased, false);
+    let target = resolve_specifier(ctx, from_file, aliased, StyleImport::None);
     let usable = match &target {
         ResolveResult::NpmPackage(package) | ResolveResult::CommonJsNpmPackage(package) => ctx
             .package_manifests

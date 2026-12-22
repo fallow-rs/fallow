@@ -1051,7 +1051,7 @@ pub struct PipelineCounters {
     /// static import binding, re-export, `require()`, `import()` and module
     /// mock. Internal retries inside the resolver are not counted here.
     pub resolve_specifier_calls: u64,
-    /// Distinct `(specifier, from_style)` pairs for each importing file,
+    /// Distinct `(specifier, style)` pairs for each importing file,
     /// summed over all files. A ratio of `resolve_specifier_calls` to this
     /// value above 1.0 shows bindings that share a specifier. The resolver
     /// runs at most once for each of these pairs. A pair that returns before
