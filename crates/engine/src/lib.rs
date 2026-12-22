@@ -164,6 +164,8 @@ mod git_identity;
 pub mod guard;
 #[cfg(feature = "analysis")]
 pub mod health;
+#[cfg(feature = "coverage")]
+pub mod instrumented_inventory;
 #[cfg(feature = "analysis")]
 pub mod list_inventory;
 #[cfg(feature = "analysis")]

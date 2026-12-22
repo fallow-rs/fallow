@@ -24,7 +24,7 @@ use std::process::ExitCode;
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
 use fallow_engine::churn::{ChurnResult, ChurnTrend, FileChurn, analyze_churn_cached, parse_since};
-use fallow_engine::health::runtime_inventory::instrumented_inventory::walk_instrumented_source;
+use fallow_engine::instrumented_inventory::walk_instrumented_source;
 use fallow_engine::programmatic::AnalysisSession;
 use fallow_engine::source::inventory::{InventoryComplexity, InventoryEntry};
 use globset::{Glob, GlobSet, GlobSetBuilder};

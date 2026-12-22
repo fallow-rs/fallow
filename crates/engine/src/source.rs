@@ -167,6 +167,7 @@ pub mod inventory {
 
     /// Walk source and emit engine-owned function inventory entries.
     #[must_use]
+    #[cfg(feature = "analysis")]
     pub(crate) fn walk_source(path: &Path, source: &str) -> Vec<InventoryEntry> {
         fallow_extract::inventory::walk_source(path, source)
             .into_iter()

@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use fallow_cov_protocol::function_identity_id;
-use fallow_engine::health::runtime_inventory::instrumented_inventory::walk_instrumented_source;
+use fallow_engine::instrumented_inventory::walk_instrumented_source;
 use fallow_output::{
     InspectCloudCaller, InspectCloudErrors, InspectCloudEvidence, InspectCloudFunction,
     InspectCloudMatch, InspectCloudStatus, InspectCloudSummary, InspectCloudUnpairedFunction,
