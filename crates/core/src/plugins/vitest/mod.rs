@@ -1609,7 +1609,8 @@ fn test_file_path(
 /// The major and minor of the `@nuxt/test-utils` that a package in `root`
 /// loads. The search stays inside the project scope.
 fn installed_nuxt_test_utils(root: &Path) -> Option<(u64, u64)> {
-    let scope = fallow_config::project_scope_base(root);
+    let root = dunce::canonicalize(root).ok()?;
+    let scope = fallow_config::project_scope_base(&root);
     let version = root
         .ancestors()
         .take_while(|dir| dir.starts_with(&scope))
