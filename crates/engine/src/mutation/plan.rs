@@ -19,6 +19,7 @@ use super::layout::Layout;
 use super::manifest_import::imports_root_manifest;
 use super::reach::{ReachedFiles, TestReach};
 use super::sampling::RankEntry;
+use super::sink_regions::SinkRegions;
 use super::{
     FunctionFacts, MutantDisposition, MutantTestReach, MutationPlan, MutationPlanCounts,
     MutationPlanError, MutationPlanInputs, MutationPlanRequest, MutationScope, PlannedFile,
@@ -1136,8 +1137,7 @@ fn added_line_ranges(source: &str, lines: &[u64]) -> Vec<(u32, u32)> {
 struct FileFacts<'a> {
     file_prune: Option<PruneReason>,
     framework_regions: Vec<(u32, u32)>,
-    sink_starts: Vec<u32>,
-    top_level_sink: bool,
+    sink_regions: SinkRegions,
     complexity: FxHashMap<(u32, u32), &'a FunctionComplexity>,
     line_offsets: &'a [u32],
     added_lines: Option<&'a [u64]>,
@@ -1188,13 +1188,11 @@ impl<'a> FileFacts<'a> {
             starts.retain(|&start| in_script(start));
             starts
         };
-        let top_level_sink =
-            !sink_starts.is_empty() && has_top_level_site(&sink_starts, source, candidate.layout);
+        let sink_regions = SinkRegions::new(&sink_starts, source, candidate.layout);
         Self {
             file_prune,
             framework_regions,
-            sink_starts,
-            top_level_sink,
+            sink_regions,
             complexity: module
                 .complexity
                 .iter()
@@ -1250,14 +1248,7 @@ impl<'a> FileFacts<'a> {
         if in_config {
             return MutantDisposition::Pruned(PruneReason::FrameworkConfig);
         }
-        // A top-level sink runs on each import of the module, so every
-        // top-level mutant can change what it writes.
-        let calls_sink = function.map_or(self.top_level_sink, |span| {
-            self.sink_starts
-                .iter()
-                .any(|&start| span.0 <= start && start < span.1)
-        });
-        if calls_sink {
+        if self.sink_regions.holds(mutant.span, function.is_some()) {
             return MutantDisposition::Pruned(PruneReason::SideEffectSink);
         }
         if covered {
@@ -1541,16 +1532,6 @@ fn database_files(graph: &ModuleGraph) -> FxHashSet<FileId> {
         })
         .flat_map(|(_, users)| users.iter().copied())
         .collect()
-}
-
-/// Whether one of the offsets lies outside every function and arrow
-/// function of the source. The function kinds match the enclosing functions
-/// that `fallow-mutation` reports.
-fn has_top_level_site(starts: &[u32], source: &str, layout: Layout) -> bool {
-    let spans = function_spans(source, layout);
-    starts
-        .iter()
-        .any(|&start| !spans.iter().any(|&(from, to)| from <= start && start < to))
 }
 
 /// The byte spans of each function, method and arrow function in the script
@@ -1868,8 +1849,7 @@ mod tests {
         let facts = FileFacts {
             file_prune: None,
             framework_regions: Vec::new(),
-            sink_starts: Vec::new(),
-            top_level_sink: false,
+            sink_regions: SinkRegions::default(),
             complexity: FxHashMap::default(),
             line_offsets: &line_offsets,
             added_lines: Some(&added_lines),
