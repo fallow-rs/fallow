@@ -155,7 +155,7 @@ fallow audit \
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.0",
   "command": "audit",
   "verdict": "fail",
   "changed_files_count": 12,

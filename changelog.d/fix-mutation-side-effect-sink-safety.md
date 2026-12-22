@@ -1,6 +1,0 @@
-### Fixed
-
-- **`fallow mutation` no longer runs mutants that delete files outside the project.** Before, the plan missed a file system call under another import name or with a literal argument. A mutant could then open the guard of `fsp.rm(dir)` and delete a real folder. The plan now follows each file system, process, shell and network call to its imported module. It prunes the mutant as `side-effect-sink`. ([#7165](https://github.com/fallow-rs/fallow/pull/7165))
-- **A guard in a nested function is now pruned with the sink that it protects.** An example is the callback in `if (allowed.some((x) => x === path)) fs.rmSync(path)`. The rule covers the outermost function that holds the sink. ([#7165](https://github.com/fallow-rs/fallow/pull/7165))
-- **A network call with only literal arguments now prunes the mutant.** Examples are `axios.delete("https://example.com")` and `fetch("/api")`. (Closes [#7167](https://github.com/fallow-rs/fallow/issues/7167))
-- **A file read no longer prunes a mutant.** An example is `readFileSync(path, "utf8")`. A read with a write flag, such as `{ flag: "w+" }`, or with unknown options is still pruned. ([#7165](https://github.com/fallow-rs/fallow/pull/7165))
