@@ -1,15 +1,17 @@
 ### Changed
 
-- **A refused GitHub or GitLab token now exits 3 in `fallow ci`.** A 401
-  answer, and a 403 answer that is not a rate limit, exited 7 before. Exit 7
-  now means a network failure, a rate limit or a server error.
-  `fallow license refresh` without a license or a key also exits 3.
+- **A refused GitHub or GitLab token now exits 3 in `fallow ci`.** This covers
+  a 401 answer, and a 403 answer that is not a rate limit. Both exited 7
+  before. Exit 7 now means a network failure, a rate limit or a server error.
+- **`fallow license refresh` exits 3 when it has no usable credential.** This
+  covers a missing license, and a license or API key that Fallow Cloud
+  refuses. Both exited 7 before.
 
 ### Fixed
 
 - **`fallow similar-code <dir> --top N` returns the top N pairs in the
-  directory.** Before, Fallow selected the top N pairs of the project and then
-  removed the pairs outside the directory.
+  directory.** Before, Fallow applied the cap to the whole project first. A
+  directory with a `..` part, such as `src/api/../lib`, now also works.
 - **`fallow similar-code cache clear --yes` exits 3 when the companion is not
   installed.** The other `similar-code` commands already did this.
 - **`fallow cloud login --format json` exits 2 at once without a terminal.**
@@ -18,10 +20,9 @@
 
 ### Security
 
-- **`fallow feedback` redacts Fallow API keys and more credentials.** The
-  preview and the issue URL no longer contain Fallow keys, `Authorization`
-  and `Basic` credentials, or the values of `*_KEY=`, `*_TOKEN=` and
-  `password=`.
-- **Error messages no longer repeat your API key or token.** Fallow replaces
-  the credential with `***` when a GitHub, GitLab or Fallow Cloud error answer
-  contains it.
+- **`fallow feedback` redacts Fallow API keys and more credentials.** It also
+  redacts `Authorization` and `Basic` credentials, and the values of `*_KEY=`,
+  `*_TOKEN=` and `password=`. This applies to the preview and the issue URL.
+- **Error messages no longer repeat your API key or token.** A GitHub, GitLab
+  or Fallow Cloud answer can contain the credential. Fallow then prints `***`,
+  also for a percent-encoded or JSON-escaped copy.

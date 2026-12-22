@@ -250,4 +250,20 @@ fn a_fallow_api_key_is_not_in_the_preview() {
     }
     let url = json["feedback"]["new_issue_url"].as_str().unwrap();
     assert!(url.contains("redacted"), "{url}");
+
+    let output = feedback(
+        bin.path(),
+        &[
+            r#"password=hun,ter2 password="hun\"ter2" Authorization: Basic  dXNlcjpwYXNz and password === other"#,
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        None,
+    );
+    let body = parse_json(&output)["feedback"]["body"].to_string();
+    for secret in ["ter2", "dXNlcjpwYXNz"] {
+        assert!(!body.contains(secret), "{body}");
+    }
+    assert!(body.contains("password === other"), "{body}");
 }

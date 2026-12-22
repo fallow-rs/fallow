@@ -26,9 +26,10 @@ use flate2::read::GzDecoder;
 
 use super::cloud_client::CloudError;
 use crate::http::{
-    ErrorCandidate, SendCompactJson, parse_error_envelope, redact_known_secret,
-    retry_delay_for_status, sanitize_network_error, try_api_agent_with_timeout,
+    ErrorCandidate, SendCompactJson, parse_error_envelope, retry_delay_for_status,
+    sanitize_network_error, try_api_agent_with_timeout,
 };
+use crate::server_text::{redact_known_secret, redact_server_text};
 
 /// Connect timeout for a cloud read.
 const CLOUD_CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -131,9 +132,9 @@ pub struct CloudHttpFailure {
 }
 
 impl CloudHttpFailure {
-    /// The failure without copies of `api_key` in the server text.
+    /// The failure without credentials in the server text.
     fn without_api_key(self, api_key: &str) -> Self {
-        let clean = |text: String| redact_known_secret(&text, api_key);
+        let clean = |text: String| redact_server_text(&text, api_key);
         Self {
             status: self.status,
             code: self.code.map(clean),
@@ -220,7 +221,10 @@ fn send_with_timing(
     })?;
     Ok(match outcome {
         CloudOutcome::Http(failure) => CloudOutcome::Http(failure.without_api_key(&auth.api_key)),
-        CloudOutcome::Success(response) => CloudOutcome::Success(response),
+        // A parse error of the caller can quote a value of the body.
+        CloudOutcome::Success(response) => CloudOutcome::Success(CloudResponse {
+            body: redact_known_secret(&response.body, &auth.api_key).into_owned(),
+        }),
     })
 }
 

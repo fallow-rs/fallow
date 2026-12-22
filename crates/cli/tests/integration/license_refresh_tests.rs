@@ -153,12 +153,56 @@ fn refresh_with_a_key_and_an_unreachable_cloud_is_a_network_failure() {
     assert_eq!(output.status.code(), Some(7));
 }
 
+/// A refused credential exits 3, as a missing or invalid license does.
+#[test]
+fn a_refused_credential_exits_3() {
+    let stale = r#"{"error":true,"message":"token stale","code":"token_stale"}"#;
+    let revoked = r#"{"error":true,"message":"revoked","code":"revoked"}"#;
+    for (jwt, key, responses, exit_code) in [
+        (None, Some("fallow_live_test"), &[(401, revoked)][..], 3),
+        (None, Some("fallow_live_test"), &[(403, revoked)], 3),
+        (None, Some("fallow_live_test"), &[(500, revoked)], 7),
+        (Some("a.stored.jwt"), None, &[(401, revoked)], 3),
+        (Some("a.stored.jwt"), None, &[(401, stale)], 3),
+        (
+            Some("a.stored.jwt"),
+            Some("fallow_live_test"),
+            &[(401, stale), (401, revoked)],
+            3,
+        ),
+    ] {
+        let home = tempfile::tempdir().expect("temp home");
+        let (endpoint, server) = serve(
+            responses
+                .iter()
+                .map(|&(status, body)| MockResponse { status, body })
+                .collect(),
+        );
+        let mut command = refresh_command(home.path());
+        command.env("FALLOW_API_URL", &endpoint);
+        if let Some(jwt) = jwt {
+            command.env("FALLOW_LICENSE", jwt);
+        }
+        if let Some(key) = key {
+            command.env("FALLOW_API_KEY", key);
+        }
+        let output = command.output().expect("run fallow license refresh");
+        let requests = server.join().expect("server joins");
+        assert_eq!(requests.len(), responses.len(), "{jwt:?} {responses:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(exit_code),
+            "{jwt:?} {responses:?}"
+        );
+    }
+}
+
 #[test]
 fn a_key_that_the_cloud_repeats_is_not_printed() {
     let home = tempfile::tempdir().expect("temp home");
     let (endpoint, server) = serve(vec![MockResponse {
         status: 401,
-        body: r#"{"error":true,"message":"key fallow_live_test is revoked","code":"revoked"}"#,
+        body: r#"{"error":true,"message":"key fallow\u005flive_test is revoked, fallow%5Flive%5Ftest","code":"revoked"}"#,
     }]);
 
     let output = refresh_command(home.path())
@@ -169,6 +213,6 @@ fn a_key_that_the_cloud_repeats_is_not_printed() {
     server.join().expect("server joins");
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("key *** is revoked"), "{stderr}");
+    assert!(stderr.contains("key *** is revoked, ***"), "{stderr}");
     assert!(!stderr.contains("fallow_live_test"), "{stderr}");
 }

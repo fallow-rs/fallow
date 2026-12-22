@@ -140,7 +140,7 @@ pub fn run_similar_code(options: &SimilarCodeOptions) -> ProgrammaticResult<Simi
 /// optional directory scope.
 ///
 /// `directory` is relative to the project root. It scopes the run as
-/// `SimilarCodeOptions::files` does: a reported pair has at least one side in
+/// `SimilarCodeOptions::files` does. A reported pair has at least one side in
 /// the directory, and the `top` cap counts only such pairs.
 ///
 /// # Errors

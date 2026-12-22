@@ -44,9 +44,10 @@ const TOKEN_PREFIXES: &[&str] = &[
 ];
 /// A JWT has three dot-separated parts.
 const JWT_PREFIX: &str = "eyJ";
-const BEARER: &str = "bearer ";
-const BASIC: &str = "basic ";
+const BEARER: &str = "bearer";
+const BASIC: &str = "basic";
 const AUTHORIZATION: &str = "authorization";
+const BLANKS: [char; 2] = [' ', '\t'];
 /// Schemes whose credential is the one word after the scheme name.
 const AUTHORIZATION_SCHEMES: &[&str] = &["basic", "bearer", "token", "apikey"];
 /// Endings of a secret name in any case, with `-` read as `_`.
@@ -172,18 +173,18 @@ fn authorization_range(text: &str) -> Option<Range<usize>> {
     let is_quote = |ch: char| matches!(ch, '"' | '\'' | '\\');
     let after_name = text[AUTHORIZATION.len()..]
         .trim_start_matches(is_quote)
-        .trim_start_matches(' ');
+        .trim_start_matches(BLANKS);
     let value = after_name
         .strip_prefix([':', '='])?
-        .trim_start_matches(|ch: char| ch == ' ' || is_quote(ch));
+        .trim_start_matches(|ch: char| BLANKS.contains(&ch) || is_quote(ch));
     let scheme_len = value.bytes().take_while(u8::is_ascii_alphabetic).count();
     let (scheme, after_scheme) = value.split_at(scheme_len);
-    let known_scheme = after_scheme.starts_with(' ')
+    let known_scheme = after_scheme.starts_with(BLANKS)
         && AUTHORIZATION_SCHEMES
             .iter()
             .any(|known| scheme.eq_ignore_ascii_case(known));
     let credential = if known_scheme {
-        after_scheme.trim_start_matches(' ')
+        after_scheme.trim_start_matches(BLANKS)
     } else {
         value
     };
@@ -206,11 +207,15 @@ fn assignment_range(text: &str) -> Option<Range<usize>> {
         .take(MAX_NAME_LEN)
         .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         .count();
-    let value = text[name_len..]
-        .trim_start_matches(' ')
-        .strip_prefix('=')?
-        .trim_start_matches(' ');
     if !is_secret_name(&text[..name_len]) {
+        return None;
+    }
+    let after_name = &text[name_len..];
+    let operator = after_name.trim_start_matches(BLANKS);
+    let spaced = operator.len() < after_name.len();
+    let after_operator = operator.strip_prefix('=')?;
+    let value = after_operator.trim_start_matches(BLANKS);
+    if is_other_operator(after_operator, spaced) || (spaced && starts_code(value)) {
         return None;
     }
     let unescaped = value.trim_start_matches('\\');
@@ -220,10 +225,14 @@ fn assignment_range(text: &str) -> Option<Range<usize>> {
         .filter(|ch| matches!(ch, '"' | '\''));
     let (value, len) = match quote {
         Some(quote) => {
-            let quoted = &unescaped[quote.len_utf8()..];
-            // Without a closing quote, the rest of the line is the value.
-            let len = quoted.find([quote, '\n']).unwrap_or(quoted.len());
-            (quoted, quoted[..len].trim_end_matches('\\').len())
+            let quoted = unescaped.trim_start_matches(quote);
+            // One quote opens a value, and three quotes open a text block. Two
+            // quotes are an empty value.
+            if unescaped.len() - quoted.len() == 2 {
+                return None;
+            }
+            let escape_len = value.len() - unescaped.len();
+            (quoted, quoted_len(quoted, quote, escape_len))
         }
         None => (value, unquoted_len(value)),
     };
@@ -232,6 +241,26 @@ fn assignment_range(text: &str) -> Option<Range<usize>> {
     }
     let start = text.len() - value.len();
     Some(start..start + len)
+}
+
+/// Whether the `=` before `after` belongs to `==`, `===` or `=>`. A value can
+/// start with `=`, so `NAME==x` without spaces stays an assignment.
+fn is_other_operator(after: &str, spaced: bool) -> bool {
+    after.starts_with('>')
+        || after
+            .strip_prefix('=')
+            .is_some_and(|rest| spaced || rest.starts_with(['=', ' ']))
+}
+
+/// Whether the value of `name = value` is the start of a function or a block.
+fn starts_code(value: &str) -> bool {
+    let line = value.lines().next().unwrap_or_default();
+    let is_arrow_function = line.starts_with('(') && line.contains("=>");
+    is_arrow_function
+        || matches!(line.trim_end(), "(" | "{" | "[")
+        || ["{ ", "async ", "await ", "function ", "function(", "new "]
+            .iter()
+            .any(|start| line.starts_with(start))
 }
 
 fn is_secret_name(name: &str) -> bool {
@@ -245,13 +274,60 @@ fn is_secret_name(name: &str) -> bool {
                 .any(|ending| name.ends_with(ending)))
 }
 
-/// The length of a value without quotes, up to a space, a quote or a
-/// separator of a shell command, a URL query or a connection string.
+/// The length of a quoted value up to its closing quote, or up to the end of
+/// the line. `escape_len` is the number of backslashes before each quote that
+/// opens or closes the value, for example 1 in JSON text.
+fn quoted_len(text: &str, quote: char, escape_len: usize) -> usize {
+    let line = text.lines().next().unwrap_or_default();
+    let mut skip_to = 0;
+    for (index, _) in line.match_indices(quote) {
+        let backslashes = trailing_backslashes(&line[..index]);
+        let is_escaped = backslashes % (2 * (escape_len + 1)) != escape_len;
+        if index < skip_to || is_escaped {
+            continue;
+        }
+        let after = &line[index + quote.len_utf8()..];
+        if escape_len == 0 && after.starts_with(quote) {
+            // A doubled quote is one quote in the value.
+            skip_to = index + 2 * quote.len_utf8();
+        } else if quote == '\'' && after.starts_with("\\''") {
+            // The shell form of a single quote in the value.
+            skip_to = index + "'\\''".len();
+        } else if !continues_value(after) {
+            // A text block closes with three quotes.
+            return line[..index - escape_len].trim_end_matches(quote).len();
+        }
+    }
+    line.len()
+}
+
+/// The length of a value without quotes, up to a space or a separator of a
+/// shell command, a URL query or a connection string. A quote ends the value
+/// when no letter or digit follows it.
 fn unquoted_len(text: &str) -> usize {
-    text.find(|ch: char| {
-        ch.is_whitespace() || matches!(ch, '"' | '\'' | '`' | '\\' | '&' | ';' | ',')
-    })
-    .unwrap_or(text.len())
+    let end = text
+        .char_indices()
+        .find(|&(index, ch)| match ch {
+            '&' | ';' => true,
+            '"' | '\'' | '`' => !continues_value(&text[index + 1..]),
+            '\\' => {
+                let escaped = text[index..].trim_start_matches('\\');
+                escaped
+                    .strip_prefix(['"', '\'', '`'])
+                    .is_some_and(|after| !continues_value(after))
+            }
+            _ => ch.is_whitespace(),
+        })
+        .map_or(text.len(), |(index, _)| index);
+    text[..end].trim_end_matches(',').len()
+}
+
+fn continues_value(after_quote: &str) -> bool {
+    after_quote.starts_with(char::is_alphanumeric)
+}
+
+fn trailing_backslashes(text: &str) -> usize {
+    text.len() - text.trim_end_matches('\\').len()
 }
 
 /// Whether a value names a secret and does not hold it: `$NAME`, `${NAME}`
@@ -277,21 +353,32 @@ fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> 
 }
 
 fn bearer_range(text: &str) -> Option<Range<usize>> {
-    let tail = tail_len(strip_prefix_ignore_case(text, BEARER)?, true);
-    (tail >= MIN_TOKEN_TAIL).then_some(BEARER.len()..BEARER.len() + tail)
+    let credential = scheme_credential(text, BEARER)?;
+    let len = tail_len(credential, true);
+    let start = text.len() - credential.len();
+    (len >= MIN_TOKEN_TAIL).then_some(start..start + len)
 }
 
 /// The credential of a `Basic` value without a header name. Only text that
 /// decodes to `user:password` counts, so "basic functionality" stays.
 fn basic_range(text: &str) -> Option<Range<usize>> {
-    let credential = strip_prefix_ignore_case(text, BASIC)?;
+    let credential = scheme_credential(text, BASIC)?;
     let len = credential
         .bytes()
         .take_while(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_' | b'=')
         })
         .count();
-    decodes_to_user_and_password(&credential[..len]).then_some(BASIC.len()..BASIC.len() + len)
+    let start = text.len() - credential.len();
+    decodes_to_user_and_password(&credential[..len]).then_some(start..start + len)
+}
+
+/// The text after the scheme name and one or more blanks.
+fn scheme_credential<'a>(text: &'a str, scheme: &str) -> Option<&'a str> {
+    let after = strip_prefix_ignore_case(text, scheme)?;
+    after
+        .starts_with(BLANKS)
+        .then(|| after.trim_start_matches(BLANKS))
 }
 
 fn decodes_to_user_and_password(base64: &str) -> bool {
@@ -455,6 +542,19 @@ mod tests {
                 "Authorization: a1b2c3d4e5f6a7b8c9",
                 "Authorization: [redacted]",
             ),
+            (
+                "Authorization: Basic  dXNlcjpwYXNz end",
+                "Authorization: Basic  [redacted] end",
+            ),
+            (
+                "Authorization:\tBasic \t dXNlcjpwYXNz",
+                "Authorization:\tBasic \t [redacted]",
+            ),
+            ("sent Basic   dXNlcjpwYXNz.", "sent Basic   [redacted]."),
+            (
+                "sent Bearer  a1B2a1B2a1B2a1B2 x",
+                "sent Bearer  [redacted] x",
+            ),
             ("sent Basic dXNlcjpwYXNz.", "sent Basic [redacted]."),
             ("sent Basic dXNlcjpwYXNz", "sent Basic [redacted]"),
             ("sent basic dXNlcjpwYXNzMQ== ok", "sent basic [redacted] ok"),
@@ -478,6 +578,28 @@ mod tests {
                 r#"{"a":"MY_KEY=\"[redacted]\""}"#,
             ),
             ("--api-key=abc --quiet", "--api-key=[redacted] --quiet"),
+            ("password=hun,ter2 x", "password=[redacted] x"),
+            ("password=hunter2, then", "password=[redacted], then"),
+            ("password=hun\"ter2 x", "password=[redacted] x"),
+            ("password=hun\\ter2 x", "password=[redacted] x"),
+            (r#"password="hun\"ter,2" x"#, r#"password="[redacted]" x"#),
+            (r#"password="hun\\" x"#, r#"password="[redacted]" x"#),
+            (r#"password="hun""ter2" x"#, r#"password="[redacted]" x"#),
+            (r"password='hun'\''ter2' x", "password='[redacted]' x"),
+            (
+                r#"password="""hunter2""" x"#,
+                r#"password="""[redacted]""" x"#,
+            ),
+            (
+                r#"{"a":"password=\"hun\\\"ter2\" x"}"#,
+                r#"{"a":"password=\"[redacted]\" x"}"#,
+            ),
+            (
+                r#"{"a":"password=hun,ter2"}"#,
+                r#"{"a":"password=[redacted]"}"#,
+            ),
+            ("PASSWORD==hunter2 x", "PASSWORD=[redacted] x"),
+            ("password = (hunter2 x", "password = [redacted] x"),
             ("password=hunter2&x=1", "password=[redacted]&x=1"),
             ("Db_PassWord = hunter2", "Db_PassWord = [redacted]"),
             (
@@ -498,6 +620,15 @@ mod tests {
             "Authorization: Bearer $TOKEN",
             "Authorization: required for each call",
             "cache_key=src/a.ts",
+            "if (password === other) {",
+            "if (password == other) {",
+            "if (password== other) {",
+            "const resetPassword = () => {}",
+            "const resetPassword = async (user) => {}",
+            "const resetPassword = function () {}",
+            "const password = {",
+            "password => hash(password)",
+            "password=\"\" x",
             "the password field",
             "basic functionality",
             "Basic IntelliJ support",

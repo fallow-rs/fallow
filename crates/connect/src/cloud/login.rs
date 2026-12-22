@@ -25,6 +25,7 @@ use crate::http::{
     SendCompactJson, parse_error_envelope, sanitize_network_error, try_api_agent_with_timeout,
 };
 use crate::json_style::JsonStyle;
+use crate::server_text::redact_server_text;
 
 /// Connect timeout of one device flow request.
 const CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -490,8 +491,8 @@ fn login_prompt_lines(
 }
 
 /// The error of a JSON login that no person can approve. The code and the URL
-/// go to stderr and the JSON document comes only after the approval, so a
-/// caller without a terminal gets no output until the code expires.
+/// go to stderr, and the JSON document comes only after the approval. A caller
+/// without a terminal then gets no output until the code expires.
 const JSON_LOGIN_NEEDS_TERMINAL: &str = "`fallow cloud login` with JSON output needs a terminal, because a person must approve the login code. Run `fallow cloud login` in a terminal, or set FALLOW_API_KEY.";
 
 fn run_login(
@@ -817,7 +818,13 @@ fn poll_once(agent: &ureq::Agent, base_url: &str, device_code: &str) -> PollOutc
         return match serde_json::from_str::<DataEnvelope<DeviceToken>>(&body) {
             Ok(envelope) => PollOutcome::Issued(envelope.data),
             Err(err) => {
-                PollOutcome::Failed(format!("malformed login answer from Fallow Cloud: {err}"))
+                // The parse error can quote the issued key, so only its
+                // position goes into the message.
+                PollOutcome::Failed(format!(
+                    "malformed login answer from Fallow Cloud (line {}, column {})",
+                    err.line(),
+                    err.column()
+                ))
             }
         };
     }
@@ -829,7 +836,10 @@ fn poll_once(agent: &ureq::Agent, base_url: &str, device_code: &str) -> PollOutc
             "the login code expired before it was approved. Run `fallow cloud login` again."
                 .to_owned(),
         ),
-        _ => PollOutcome::Failed(failure_message("finish the login", status, &body)),
+        _ => PollOutcome::Failed(redact_server_text(
+            &failure_message("finish the login", status, &body),
+            device_code,
+        )),
     }
 }
 

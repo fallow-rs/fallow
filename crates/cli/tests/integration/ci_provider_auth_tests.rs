@@ -258,9 +258,16 @@ fn a_refused_token_exits_3_and_is_not_printed() {
             ("401 Unauthorized", "Bad credentials", 3),
             ("403 Forbidden", "Insufficient scope", 3),
             ("403 Forbidden", "API rate limit exceeded", 7),
+            ("403 Forbidden", "Too many requests", 7),
+            ("403 Forbidden\r\nX-RateLimit-Remaining: 0", "Denied", 7),
+            ("403 Forbidden\r\nRetry-After: 30", "Denied", 7),
             ("500 Internal Server Error", "Oops", 7),
         ] {
-            let body = format!(r#"{{"message":"{reason}: {token}"}}"#);
+            let escaped = token.replacen('-', "%2D", 1).replacen('_', "\\u005f", 1);
+            let body = format!(
+                r#"{{"message":"{reason}: {token}, {escaped}, Bearer {}"}}"#,
+                &token[..8]
+            );
             let stub = Stub::start(move |_| refusal(status, &body));
             let api_url = format!("http://127.0.0.1:{}", stub.port);
             let outputs = [
@@ -272,7 +279,10 @@ fn a_refused_token_exits_3_and_is_not_printed() {
             for output in outputs {
                 let text = describe(&output);
                 assert_eq!(output.status.code(), Some(exit_code), "{provider}: {text}");
-                assert!(text.contains(&format!("{reason}: ***")), "{text}");
+                assert!(
+                    text.contains(&format!("{reason}: ***, ***, Bearer ***")),
+                    "{text}"
+                );
                 assert!(!text.contains(token), "{text}");
                 let json: serde_json::Value =
                     serde_json::from_slice(&output.stdout).expect("one JSON document");

@@ -6,7 +6,7 @@ use std::fmt;
 use serde_json::Value;
 
 use crate::exit_codes::{ErrorExitCode, NETWORK_FAILURE, RESOURCE_UNAVAILABLE};
-use crate::http::{ResponseBodyReader, redact_known_secret};
+use crate::server_text::{redact_known_secret, redact_server_text};
 
 /// Why a provider request, or the use of its answer, failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -39,9 +39,11 @@ impl fmt::Display for ProviderRequestError {
     }
 }
 
+/// The message can quote a value of the answer. [`read_json_response`] already
+/// removed the token of the request, so other credentials remain.
 impl From<String> for ProviderRequestError {
     fn from(message: String) -> Self {
-        Self::Failed(message)
+        Self::Failed(redact_server_text(&message, ""))
     }
 }
 
@@ -50,18 +52,25 @@ impl From<String> for ProviderRequestError {
 /// Error messages quote the body, also of a success status that does not
 /// confirm the request. A copy of `token` in the body is replaced first.
 pub(super) fn read_json_response(
-    response: &mut impl ResponseBodyReader,
+    response: &mut http::Response<ureq::Body>,
     provider: &str,
     token: &str,
 ) -> Result<Value, ProviderRequestError> {
     let status = response.status();
-    if !(200..300).contains(&status) {
-        let body = redact_known_secret(&response.read_to_string().unwrap_or_default(), token);
+    if !status.is_success() {
+        let body = response.body_mut().read_to_string().unwrap_or_default();
+        let body = redact_server_text(&body, token);
         let message = format!(
-            "{provider} request failed with HTTP {status}: {}",
+            "{provider} request failed with HTTP {}: {}",
+            status.as_u16(),
             body.trim()
         );
-        return Err(if is_auth_rejection(status, &body) {
+        let refused = match status.as_u16() {
+            401 => true,
+            403 => !is_rate_limited(response.headers(), &body),
+            _ => false,
+        };
+        return Err(if refused {
             ProviderRequestError::AuthRejected(message)
         } else {
             ProviderRequestError::Failed(message)
@@ -70,59 +79,75 @@ pub(super) fn read_json_response(
     let invalid = |detail: &dyn fmt::Display| {
         ProviderRequestError::Failed(format!("{provider} response was not valid JSON: {detail}"))
     };
-    let body = response.read_to_string().map_err(|err| invalid(&err))?;
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|err| invalid(&err))?;
     serde_json::from_str(&redact_known_secret(&body, token)).map_err(|err| invalid(&err))
 }
 
-/// GitHub also answers HTTP 403 for a primary or secondary rate limit, and
-/// names the rate limit in the body. The token is valid in that case.
-fn is_auth_rejection(status: u16, body: &str) -> bool {
-    match status {
-        401 => true,
-        403 => !body.to_ascii_lowercase().contains("rate limit"),
-        _ => false,
-    }
+/// Whether HTTP 403 is a rate limit. GitHub uses 403 for primary and
+/// secondary rate limits. The token is valid in that case.
+fn is_rate_limited(headers: &http::HeaderMap, body: &str) -> bool {
+    let is_exhausted = |name| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.trim() == "0")
+    };
+    let body = body.to_ascii_lowercase();
+    headers.contains_key("retry-after")
+        || is_exhausted("x-ratelimit-remaining")
+        || is_exhausted("ratelimit-remaining")
+        || body.contains("rate limit")
+        || body.contains("too many requests")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    struct StubResponse {
+    const TOKEN: &str = "ghs_secret_1";
+
+    #[expect(
+        clippy::unwrap_in_result,
+        reason = "test helper: a panic fails the test"
+    )]
+    fn read(
         status: u16,
-        body: &'static str,
-    }
-
-    impl ResponseBodyReader for StubResponse {
-        fn status(&self) -> u16 {
-            self.status
+        headers: &[(&'static str, &'static str)],
+        body: &str,
+    ) -> Result<Value, ProviderRequestError> {
+        let mut response = http::Response::new(ureq::Body::builder().data(body));
+        *response.status_mut() = http::StatusCode::from_u16(status).expect("valid status");
+        for &(name, value) in headers {
+            response
+                .headers_mut()
+                .insert(name, http::HeaderValue::from_static(value));
         }
-
-        fn read_json<T: serde::de::DeserializeOwned>(&mut self) -> Result<T, ureq::Error> {
-            unreachable!("provider answers are read as text")
-        }
-
-        fn read_to_string(&mut self) -> Result<String, ureq::Error> {
-            Ok(self.body.to_owned())
-        }
-    }
-
-    fn read(status: u16, body: &'static str) -> Result<Value, ProviderRequestError> {
-        read_json_response(&mut StubResponse { status, body }, "GitHub", "ghs_secret_1")
+        read_json_response(&mut response, "GitHub", TOKEN)
     }
 
     #[test]
     fn only_a_refused_token_is_an_auth_rejection() {
-        for (status, body, exit_code) in [
-            (401, "Bad credentials", RESOURCE_UNAVAILABLE),
-            (403, "Resource not accessible", RESOURCE_UNAVAILABLE),
-            (403, "API rate limit exceeded", NETWORK_FAILURE),
-            (403, "You hit a secondary Rate Limit", NETWORK_FAILURE),
-            (404, "Not Found", NETWORK_FAILURE),
-            (500, "", NETWORK_FAILURE),
+        let refused = RESOURCE_UNAVAILABLE.get();
+        let failed = NETWORK_FAILURE.get();
+        let no_headers: &[(&'static str, &'static str)] = &[];
+        for (status, headers, body, exit_code) in [
+            (401, no_headers, "Bad credentials", refused),
+            (403, no_headers, "Resource not accessible", refused),
+            (403, &[("X-RateLimit-Remaining", "41")], "No", refused),
+            (403, &[("X-RateLimit-Remaining", "0")], "No", failed),
+            (403, &[("RateLimit-Remaining", "0")], "No", failed),
+            (403, &[("Retry-After", "60")], "No", failed),
+            (403, no_headers, "API rate limit exceeded", failed),
+            (403, no_headers, "You hit a secondary Rate Limit", failed),
+            (403, no_headers, "Too many requests", failed),
+            (404, no_headers, "Not Found", failed),
+            (500, no_headers, "", failed),
         ] {
-            let error = read(status, body).unwrap_err();
-            assert_eq!(error.exit_code().get(), exit_code.get(), "{status} {body}");
+            let error = read(status, headers, body).unwrap_err();
+            assert_eq!(error.exit_code().get(), exit_code, "{headers:?} {body}");
             let message = error.to_string();
             assert!(message.contains(&status.to_string()), "{message}");
             assert!(message.contains(body), "{message}");
@@ -131,17 +156,19 @@ mod tests {
 
     #[test]
     fn the_token_is_removed_from_error_and_success_bodies() {
-        let error = read(401, r#"{"message":"bad token ghs_secret_1"}"#).unwrap_err();
-        assert!(error.message().contains("bad token ***"), "{error}");
+        let error = read(401, &[], r#"{"message":"bad ghs%5Fsecret_1, Bearer ghs_"}"#).unwrap_err();
+        assert!(error.message().contains("bad ***, Bearer ***"), "{error}");
         assert_eq!(
-            read(200, r#"{"echo":"ghs_secret_1","ok":true}"#),
+            read(200, &[], r#"{"echo":"ghs\u005fsecret_1","ok":true}"#),
             Ok(serde_json::json!({ "echo": "***", "ok": true }))
         );
+        let error = ProviderRequestError::from("answer: Bearer other_1".to_owned());
+        assert_eq!(error.message(), "answer: Bearer ***");
     }
 
     #[test]
     fn a_success_status_without_json_fails() {
-        let error = read(200, "<html>").unwrap_err();
+        let error = read(200, &[], "<html>").unwrap_err();
         assert!(error.message().contains("not valid JSON"), "{error}");
     }
 }

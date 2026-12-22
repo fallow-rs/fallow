@@ -29,9 +29,10 @@ use crate::exit_codes::{
 };
 use crate::http::{
     LICENSE_API_KEY_RECOVERY, SendCompactJson, TOKEN_STALE_CODE, api_url, http_status_failure,
-    http_status_message, redact_known_secret, sanitize_network_error, try_api_agent,
+    http_status_message, sanitize_network_error, try_api_agent,
 };
 use crate::json_style::JsonStyle;
+use crate::server_text::redact_server_text;
 
 /// Ed25519 verification key for fallow license JWT validation.
 #[cfg(not(feature = "test-sidecar-key"))]
@@ -438,8 +439,10 @@ enum RefreshAttempt<T> {
     /// The credential is too stale to exchange; another credential may still
     /// work, so the caller may retry.
     Stale(String),
+    /// The cloud refused the credential with HTTP 401 or 403.
+    Refused(String),
     /// The attempt failed for a reason no other credential can fix.
-    Rejected(String),
+    Failed(String),
 }
 
 /// Why `fallow license refresh` did not store a fresh license.
@@ -447,6 +450,8 @@ enum RefreshAttempt<T> {
 enum RefreshError {
     /// The machine has no license and no API key, so no request was sent.
     NoCredential(String),
+    /// The cloud refused each credential that the machine has.
+    CredentialRefused(String),
     /// A request or a local step failed.
     Failed(String),
 }
@@ -454,13 +459,15 @@ enum RefreshError {
 impl RefreshError {
     fn message(&self) -> &str {
         match self {
-            Self::NoCredential(message) | Self::Failed(message) => message,
+            Self::NoCredential(message)
+            | Self::CredentialRefused(message)
+            | Self::Failed(message) => message,
         }
     }
 
     const fn exit_code(&self) -> ErrorExitCode {
         match self {
-            Self::NoCredential(_) => RESOURCE_UNAVAILABLE,
+            Self::NoCredential(_) | Self::CredentialRefused(_) => RESOURCE_UNAVAILABLE,
             Self::Failed(_) => NETWORK_FAILURE,
         }
     }
@@ -496,14 +503,17 @@ fn refresh_with_credentials<T>(
     let stale = match stored_jwt {
         Some(jwt) => match attempt(jwt) {
             RefreshAttempt::Accepted(status) => return Ok(status),
-            RefreshAttempt::Rejected(message) => return Err(RefreshError::Failed(message)),
+            RefreshAttempt::Refused(message) => {
+                return Err(RefreshError::CredentialRefused(message));
+            }
+            RefreshAttempt::Failed(message) => return Err(RefreshError::Failed(message)),
             RefreshAttempt::Stale(message) => Some(message),
         },
         None => None,
     };
     let Some(api_key) = api_key else {
         return Err(match stale {
-            Some(message) => RefreshError::Failed(message),
+            Some(message) => RefreshError::CredentialRefused(message),
             None => {
                 RefreshError::NoCredential(format!("no license found: {LICENSE_API_KEY_RECOVERY}"))
             }
@@ -511,9 +521,10 @@ fn refresh_with_credentials<T>(
     };
     match attempt(api_key) {
         RefreshAttempt::Accepted(status) => Ok(status),
-        RefreshAttempt::Stale(message) | RefreshAttempt::Rejected(message) => {
-            Err(RefreshError::Failed(message))
+        RefreshAttempt::Stale(message) | RefreshAttempt::Refused(message) => {
+            Err(RefreshError::CredentialRefused(message))
         }
+        RefreshAttempt::Failed(message) => Err(RefreshError::Failed(message)),
     }
 }
 
@@ -521,7 +532,7 @@ fn refresh_with_credentials<T>(
 fn attempt_refresh(bearer: &str, json: bool) -> RefreshAttempt<LicenseStatus> {
     let agent = match try_api_agent() {
         Ok(agent) => agent,
-        Err(err) => return RefreshAttempt::Rejected(err.to_string()),
+        Err(err) => return RefreshAttempt::Failed(err.to_string()),
     };
     let sent = agent
         .post(&api_url("/v1/auth/license/refresh"))
@@ -529,20 +540,22 @@ fn attempt_refresh(bearer: &str, json: bool) -> RefreshAttempt<LicenseStatus> {
         .send_empty();
     let mut response = match sent {
         Ok(response) => response,
-        Err(err) => return RefreshAttempt::Rejected(refresh_transport_error(&err)),
+        Err(err) => return RefreshAttempt::Failed(refresh_transport_error(&err)),
     };
     if !response.status().is_success() {
         let failure = http_status_failure(&mut response, "refresh");
-        let message = redact_known_secret(&failure.message, bearer);
+        let message = redact_server_text(&failure.message, bearer);
         return if failure.code.as_deref() == Some(TOKEN_STALE_CODE) {
             RefreshAttempt::Stale(message)
+        } else if matches!(response.status().as_u16(), 401 | 403) {
+            RefreshAttempt::Refused(message)
         } else {
-            RefreshAttempt::Rejected(message)
+            RefreshAttempt::Failed(message)
         };
     }
     match store_verified_jwt(&mut response, "refresh", json) {
         Ok(status) => RefreshAttempt::Accepted(status),
-        Err(message) => RefreshAttempt::Rejected(message),
+        Err(message) => RefreshAttempt::Failed(redact_server_text(&message, bearer)),
     }
 }
 
@@ -1012,15 +1025,26 @@ mod tests {
     }
 
     #[test]
-    fn refresh_does_not_retry_a_credential_the_cloud_rejected() {
-        let mut sent = Vec::new();
-        let result = refresh_with_credentials(Some("stored-jwt"), Some("api-key"), |bearer| {
-            sent.push(bearer.to_owned());
-            RefreshAttempt::<&str>::Rejected("server error".to_owned())
-        });
-
-        assert_eq!(result, Err(RefreshError::Failed("server error".to_owned())));
-        assert_eq!(sent, ["stored-jwt"], "only a stale token earns a retry");
+    fn only_a_stale_token_earns_a_retry() {
+        for refused in [false, true] {
+            let mut sent = Vec::new();
+            let result = refresh_with_credentials(Some("stored-jwt"), Some("api-key"), |bearer| {
+                sent.push(bearer.to_owned());
+                let message = "no".to_owned();
+                if refused {
+                    RefreshAttempt::<&str>::Refused(message)
+                } else {
+                    RefreshAttempt::Failed(message)
+                }
+            });
+            let expected = if refused {
+                RefreshError::CredentialRefused("no".to_owned())
+            } else {
+                RefreshError::Failed("no".to_owned())
+            };
+            assert_eq!(result, Err(expected));
+            assert_eq!(sent, ["stored-jwt"]);
+        }
     }
 
     #[test]
@@ -1048,7 +1072,7 @@ mod tests {
             RefreshAttempt::<&str>::Stale(stale.clone())
         });
 
-        assert_eq!(result, Err(RefreshError::Failed(stale)));
+        assert_eq!(result, Err(RefreshError::CredentialRefused(stale)));
     }
 
     #[test]
