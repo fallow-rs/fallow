@@ -26,7 +26,8 @@ use crate::source::inventory::{InventoryComplexity, InventoryEntry};
 /// map.
 ///
 /// A source that the instrumenter cannot parse keeps the walked entries. Such
-/// a file has no production data.
+/// a file has no production data. A Vue, Svelte or Astro component also keeps the
+/// walked entries, because its markup does not parse as a script.
 #[must_use]
 pub fn walk_instrumented_source(
     path: &Path,
@@ -221,6 +222,34 @@ mod tests {
                 .map(|&(name, line)| (name.to_owned(), line))
                 .collect();
             assert_eq!(identities(path, source), expected, "{path}");
+        }
+    }
+
+    /// A map of the whole component has no function of its scripts, so a parser
+    /// that accepts the markup would empty the inventory.
+    #[test]
+    fn a_component_keeps_the_functions_of_its_scripts() {
+        let cases = [
+            ("a.vue", "<script>const run = () => 1;</script>\n", "run", 1),
+            (
+                "a.svelte",
+                "<script>const run = () => 1;</script>\n",
+                "run",
+                1,
+            ),
+            (
+                "a.astro",
+                "---\n(() => 1)();\n---\n<p />\n",
+                "(anonymous_0)",
+                2,
+            ),
+        ];
+        for (path, source, name, line) in cases {
+            assert_eq!(
+                identities(path, source),
+                [(name.to_owned(), line)],
+                "{path}"
+            );
         }
     }
 
