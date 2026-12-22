@@ -11,6 +11,8 @@ use super::super::protocol::{
 use super::classification::kill_kind;
 use super::clock::{Clock, SystemClock};
 use super::control::split_control_run_failure;
+use super::first_pass::retry_of;
+use super::reserve::Retry;
 use super::retry_set::retry_extra_ms;
 use super::*;
 

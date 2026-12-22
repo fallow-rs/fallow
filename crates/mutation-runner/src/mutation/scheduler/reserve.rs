@@ -18,7 +18,8 @@ use std::sync::PoisonError;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::clock::Clock;
-use super::{Attempt, DryRunFacts, Job, ScheduleConfig, retry_of};
+use super::first_pass::retry_of;
+use super::{Attempt, DryRunFacts, Job, ScheduleConfig};
 
 /// The margin on the estimated retry phase, as a divisor: a quarter. The
 /// estimate comes from the first runs and the dry run, but each retry runs

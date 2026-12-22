@@ -7,10 +7,12 @@ use crate::mutation::scheduler::ScheduleConfigFlags;
 use fallow_output::{MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::Ready;
+use super::first_pass::retry_of;
+use super::reserve::Retry;
 use super::verdict::Verdict;
 use super::{
-    Attempt, DryRunFacts, Job, JobContext, MutantOutcome, Retry, ScheduleConfig, ScheduleOutcome,
-    ScheduledMutant, retry_of,
+    Attempt, DryRunFacts, Job, JobContext, MutantOutcome, ScheduleConfig, ScheduleOutcome,
+    ScheduledMutant,
 };
 
 /// A result of an earlier run.
