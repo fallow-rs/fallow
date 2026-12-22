@@ -19,6 +19,7 @@ use fallow_config::{
 use fallow_types::rules::{RULE_GROUPS, Rule, RuleSurface};
 use fallow_types::security_rules::is_security_sink_code;
 use rustc_hash::FxHashMap;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::config_chain::{ConfigChain, Lookup};
@@ -109,7 +110,7 @@ fn rule_lookup(chain: &ConfigChain, key: &str, v3: bool) -> (Resolved, Option<&'
         Lookup::Unknown => Resolved::Unknown,
         Lookup::Unset if v3 && key == OFF_IN_V3 => Resolved::default(Severity::Off),
         Lookup::Unset => default_severity(key).map_or(Resolved::Unknown, Resolved::default),
-        Lookup::Set { value, abs } => serde_json::from_value(value.clone())
+        Lookup::Set { value, abs } => Deserialize::deserialize(value)
             .map_or(Resolved::Unknown, |severity| {
                 Resolved::Known(severity, Some(abs.to_path_buf()))
             }),
@@ -428,14 +429,18 @@ fn override_rules(entry: &Value, v3: bool) -> Option<OverrideRules> {
         .collect();
     files.sort();
     let rules = entry.get("rules")?;
-    let rules = partial_severities(if v3 { v4_rules(rules) } else { rules.clone() })?;
+    let rules = if v3 {
+        partial_severities(&v4_rules(rules))?
+    } else {
+        partial_severities(rules)?
+    };
     Some(OverrideRules { files, rules })
 }
 
 /// The rules that a partial rules table sets, by canonical name. An alias
 /// key reads as its canonical name.
-fn partial_severities(rules: Value) -> Option<Vec<(String, Severity)>> {
-    let partial: PartialRulesConfig = serde_json::from_value(rules).ok()?;
+fn partial_severities(rules: &Value) -> Option<Vec<(String, Severity)>> {
+    let partial = PartialRulesConfig::deserialize(rules).ok()?;
     let Value::Object(set) = serde_json::to_value(partial).ok()? else {
         return None;
     };
@@ -454,7 +459,7 @@ fn severity_pairs(map: Map<String, Value>) -> Vec<(String, Severity)> {
     let mut pairs: Vec<(String, Severity)> = map
         .into_iter()
         .filter_map(|(key, value)| {
-            let severity = serde_json::from_value(value).ok()?;
+            let severity = Deserialize::deserialize(&value).ok()?;
             Some((key, severity))
         })
         .collect();

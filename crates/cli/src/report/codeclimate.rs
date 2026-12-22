@@ -956,7 +956,7 @@ fn parse_saved_section<T: serde::de::DeserializeOwned>(
     value: &serde_json::Value,
     label: &str,
 ) -> Result<T, String> {
-    serde_json::from_value(value.clone())
+    T::deserialize(value)
         .map_err(|error| format!("saved {label} is incompatible with this Fallow version: {error}"))
 }
 
@@ -1032,11 +1032,9 @@ fn parse_optional_section<T: serde::de::DeserializeOwned>(
     let Some(value) = envelope.pointer(pointer).filter(|value| !value.is_null()) else {
         return Ok(None);
     };
-    serde_json::from_value(value.clone())
-        .map(Some)
-        .map_err(|error| {
-            format!("saved section `{pointer}` is incompatible with this Fallow version: {error}")
-        })
+    T::deserialize(value).map(Some).map_err(|error| {
+        format!("saved section `{pointer}` is incompatible with this Fallow version: {error}")
+    })
 }
 
 fn native_category(rule_id: &str) -> &'static str {

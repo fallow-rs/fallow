@@ -11,6 +11,7 @@ use fallow_types::duplication::DuplicationReport;
 use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{invalid_report_input, load_envelope, normalize_saved_envelope};
@@ -77,7 +78,7 @@ fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
         Some("dead-code" | "architecture") => filter_results(&mut value, &files)?,
         Some("security") => {
             let mut results = AnalysisResults {
-                security_findings: serde_json::from_value(value["security_findings"].take())
+                security_findings: Deserialize::deserialize(&value["security_findings"])
                     .map_err(|e| format!("invalid security report: {e}"))?,
                 ..AnalysisResults::default()
             };
@@ -109,8 +110,8 @@ fn scope(report: Value, paths: &Path, root: &Path) -> Result<Value, String> {
 }
 
 fn filter_results(value: &mut Value, files: &FxHashSet<PathBuf>) -> Result<(), String> {
-    let mut results: AnalysisResults = serde_json::from_value(value.clone())
-        .map_err(|e| format!("invalid saved analysis: {e}"))?;
+    let mut results: AnalysisResults =
+        Deserialize::deserialize(&*value).map_err(|e| format!("invalid saved analysis: {e}"))?;
     filter_results_by_changed_files(&mut results, files);
     let filtered = serde_json::to_value(&results).map_err(|e| e.to_string())?;
     for meta in result_finding_metas() {
@@ -135,7 +136,7 @@ fn filter_duplication(
     files: &FxHashSet<PathBuf>,
     root: &Path,
 ) -> Result<(), String> {
-    let mut report: DuplicationReport = serde_json::from_value(value.clone())
+    let mut report: DuplicationReport = Deserialize::deserialize(&*value)
         .map_err(|e| format!("invalid saved duplication report: {e}"))?;
     // The render model also holds actions and stable fingerprints. Keep each complete row.
     let scope = ChangeScope::changed_files(files);

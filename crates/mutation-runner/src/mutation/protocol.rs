@@ -639,8 +639,7 @@ pub fn decode_message(
         }
         let error = value
             .get("error")
-            .cloned()
-            .and_then(|error| serde_json::from_value::<RemoteError>(error).ok())
+            .and_then(|error| RemoteError::deserialize(error).ok())
             .ok_or_else(|| LinkFault::Protocol("an error response has no error body".to_owned()))?;
         return Err(LinkFault::Remote(error));
     }
@@ -651,7 +650,7 @@ pub fn decode_message(
         )));
     }
     if header.kind == "dry_run_progress" && expected_type == "dry_run_result" {
-        let progress: DryRunProgress = serde_json::from_value(value).map_err(|error| {
+        let progress: DryRunProgress = Deserialize::deserialize(&value).map_err(|error| {
             LinkFault::Protocol(format!(
                 "a `dry_run_progress` notification does not parse: {error}"
             ))
@@ -679,16 +678,18 @@ pub fn decode_message(
         ))
     };
     let response = match expected_type {
-        "ready" => Response::Ready(serde_json::from_value(value).map_err(body)?),
-        "dry_run_result" => Response::DryRun(serde_json::from_value(value).map_err(body)?),
-        "adopted" => Response::Adopted(serde_json::from_value(value).map_err(body)?),
-        "workers_checked" => Response::WorkersChecked(serde_json::from_value(value).map_err(body)?),
-        "run_result" => Response::Run(serde_json::from_value(value).map_err(body)?),
-        "reloaded" => Response::Reloaded(serde_json::from_value(value).map_err(body)?),
-        "replay_result" => Response::Replay(serde_json::from_value(value).map_err(body)?),
-        "record_result" => Response::Record(serde_json::from_value(value).map_err(body)?),
+        "ready" => Response::Ready(Deserialize::deserialize(&value).map_err(body)?),
+        "dry_run_result" => Response::DryRun(Deserialize::deserialize(&value).map_err(body)?),
+        "adopted" => Response::Adopted(Deserialize::deserialize(&value).map_err(body)?),
+        "workers_checked" => {
+            Response::WorkersChecked(Deserialize::deserialize(&value).map_err(body)?)
+        }
+        "run_result" => Response::Run(Deserialize::deserialize(&value).map_err(body)?),
+        "reloaded" => Response::Reloaded(Deserialize::deserialize(&value).map_err(body)?),
+        "replay_result" => Response::Replay(Deserialize::deserialize(&value).map_err(body)?),
+        "record_result" => Response::Record(Deserialize::deserialize(&value).map_err(body)?),
         "unselected_listed" => {
-            Response::UnselectedListed(serde_json::from_value(value).map_err(body)?)
+            Response::UnselectedListed(Deserialize::deserialize(&value).map_err(body)?)
         }
         other => {
             return Err(LinkFault::Protocol(format!(

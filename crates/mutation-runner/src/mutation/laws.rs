@@ -15,6 +15,7 @@ use fallow_output::{
     MutationLawPredicateKind, MutationLawsInput,
 };
 use rustc_hash::FxHashSet;
+use serde::Deserialize;
 
 use super::authored::{AuthoredMutantSpec, normalize_source, validate_authored_mutants};
 use super::replay::canonical;
@@ -327,7 +328,7 @@ pub fn parse_laws(bytes: &[u8]) -> Result<Vec<Law>, ProgrammaticError> {
     let raw: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|error| laws_error(format!("the law document is invalid: {error}")))?;
     check_unit_kinds(&raw)?;
-    let document: MutationLawsInput = serde_json::from_value(raw)
+    let document: MutationLawsInput = Deserialize::deserialize(&raw)
         .map_err(|error| laws_error(format!("the law document is invalid: {error}")))?;
     if document.laws.is_empty() {
         return Err(laws_error("the law document has no laws"));

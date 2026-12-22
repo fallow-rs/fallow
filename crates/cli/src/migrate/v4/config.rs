@@ -1,5 +1,6 @@
 use super::rule_codes::{correct_rules, pin_severities};
 use super::support;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 type Object = Map<String, Value>;
@@ -11,7 +12,7 @@ pub(super) fn embedded_baseline(mut value: Value) -> Result<support::RegressionB
     {
         return Err("Conflicting totalIssues and totalFindings regression counts".into());
     }
-    serde_json::from_value(value).map_err(|e| e.to_string())
+    Deserialize::deserialize(&value).map_err(|e| e.to_string())
 }
 
 /// Returns the test-file settings that the upgrade pinned for v3 compatibility.

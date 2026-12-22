@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 use fallow_output::CodeClimateFinding;
+use serde::Deserialize;
 
 use super::diff_filter::DiffIndex;
 use super::pr_comment::review_conclusion;
@@ -61,12 +62,12 @@ impl AuditGatePolicy {
     pub(crate) fn from_audit_envelope(envelope: &serde_json::Value) -> Option<Self> {
         let attribution = envelope.get("attribution")?;
         let gate: fallow_config::AuditGate =
-            serde_json::from_value(attribution.get("gate")?.clone()).ok()?;
+            Deserialize::deserialize(attribution.get("gate")?).ok()?;
         // An audit JSON from a release before `--worsened` has no
         // `worsened` field. Those releases used the `warn` behavior.
         let worsened = attribution
             .get("worsened")
-            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .and_then(|value| Deserialize::deserialize(value).ok())
             .unwrap_or_default();
         Some(Self {
             new_only: matches!(gate, fallow_config::AuditGate::NewOnly),
