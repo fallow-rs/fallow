@@ -280,29 +280,6 @@ export const rewriteEmittedVersions = (source, version) => {
   return output;
 };
 
-/**
- * Released examples with a `schema_version` that differs from the command
- * output. The command prints the version that `expectedSchemaVersion` returns.
- * The check accepts only the listed value in the listed file. A write
- * corrects it.
- *
- * https://github.com/fallow-rs/fallow/pull/7103 corrects the released example.
- * Remove the entry when that pull request is on `main`.
- */
-export const KNOWN_STALE_SCHEMA_VERSIONS = [
-  {
-    file: "npm/fallow/skills/fallow/references/cli/agent.md",
-    kind: "agent-install",
-    raw: "3",
-  },
-];
-
-const isKnownStale = (site) =>
-  site.path.length === 0 &&
-  KNOWN_STALE_SCHEMA_VERSIONS.some(
-    (known) => known.file === site.file && known.kind === site.kind && known.raw === site.raw,
-  );
-
 const OUTPUT_SCHEMA_PATH = "docs/output-schema.json";
 
 /**
@@ -482,9 +459,7 @@ export const auditSchemaVersions = ({ root = REPO_ROOT, surfaces = [] } = {}) =>
     }),
   );
   return {
-    drift: sites.filter(
-      (site) => site.expected.ok && site.expected.raw !== site.raw && !isKnownStale(site),
-    ),
+    drift: sites.filter((site) => site.expected.ok && site.expected.raw !== site.raw),
     sites,
     unidentified: sites.filter((site) => !site.expected.ok),
   };
