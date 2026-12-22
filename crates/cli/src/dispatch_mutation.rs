@@ -14,6 +14,13 @@ pub(super) fn dispatch_mutation_command(
     subcommand: Option<mutation_cli::MutationSubcommand>,
     args: mutation_cli::MutationArgs,
 ) -> ExitCode {
+    if let Some(message) = plan_flag_conflict(subcommand.as_ref(), &args) {
+        return crate::error::emit_input_error_with_style(
+            message,
+            dispatch.output,
+            dispatch.json_style,
+        );
+    }
     #[cfg(not(feature = "mutation"))]
     let extension = match mutation_cli::installed() {
         Ok(extension) => extension,
@@ -65,6 +72,28 @@ pub(super) fn dispatch_mutation_command(
         #[cfg(not(feature = "mutation"))]
         &extension,
     )
+}
+
+/// Why a plan flag does not fit the subcommand. `test-run` runs the tests of
+/// the project, so it must not start with `--plan`, which promises that no
+/// code runs. The flags can stand before or after `test-run`.
+fn plan_flag_conflict(
+    subcommand: Option<&mutation_cli::MutationSubcommand>,
+    args: &mutation_cli::MutationArgs,
+) -> Option<&'static str> {
+    match subcommand? {
+        mutation_cli::MutationSubcommand::TestRun { args: run_args, .. }
+            if args.plan || run_args.plan =>
+        {
+            Some(
+                "--plan runs no project code, and `fallow mutation test-run` runs the test command; leave out --plan and --skipped",
+            )
+        }
+        _ if args.skipped => {
+            Some("--skipped lists the skipped mutants of a plan; leave out the mutation subcommand")
+        }
+        _ => None,
+    }
 }
 
 /// The input of `fallow mutation` for the command line of `dispatch`.

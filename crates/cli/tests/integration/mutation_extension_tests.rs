@@ -42,6 +42,26 @@ fn plan(cli: &Path, root: &Path, operator: &str, expected_exit: i32) -> Value {
     document
 }
 
+/// The skipped section of the human output of `--plan --skipped`.
+fn skipped_section(cli: &Path, root: &Path) -> String {
+    let mut command = Command::new(cli);
+    scrub_analysis_env(&mut command);
+    command.arg("mutation").arg("--root").arg(root).args([
+        "--plan",
+        "--skipped",
+        "--all",
+        "--no-cache",
+        "--quiet",
+    ]);
+    let output = execute_command(command);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    let start = output
+        .stdout
+        .find("Skipped as equivalent")
+        .unwrap_or_else(|| panic!("no skipped section in {}", output.stdout));
+    output.stdout[start..].to_owned()
+}
+
 fn install_binary(source: &Path, destination: &Path) {
     fs::copy(source, destination)
         .unwrap_or_else(|error| panic!("copy {}: {error}", source.display()));
@@ -136,4 +156,17 @@ fn signed_mutation_extension_matches_builtin_plan() {
         "{expected}"
     );
     assert_eq!(plan(&host, project.path(), OPERATOR, 0), expected);
+
+    fs::write(
+        project.path().join("src/equivalent.ts"),
+        "export const same = (x: number) => x * 1;\n",
+    )
+    .unwrap();
+    let section = skipped_section(&builtin, project.path());
+    assert!(
+        section.contains("  identity-operand       1\n"),
+        "{section}"
+    );
+    assert!(section.contains("src/equivalent.ts:1:38"), "{section}");
+    assert_eq!(skipped_section(&host, project.path()), section);
 }

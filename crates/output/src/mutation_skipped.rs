@@ -1,12 +1,12 @@
 //! The mutants that a plan leaves out as equivalent (`--plan --skipped`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::mutation::MutantChange;
 
 /// The syntactic rule that proves a mutant equivalent. No test can detect
 /// such a mutant, or another mutant of the plan gives the same program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum MutationSkipReason {
@@ -105,7 +105,7 @@ impl MutationSkippedByReason {
 }
 
 /// The source position of a skipped mutant. No source text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationSkippedLocation {
     /// The root-relative path, with forward slashes.
@@ -120,7 +120,7 @@ pub struct MutationSkippedLocation {
 
 /// One mutant that the plan leaves out, because a syntactic rule proves it
 /// equivalent. It is in no other list and no other count of the plan.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationPlanSkipped {
     /// The mutant id. `mutants` never has this id.

@@ -248,6 +248,11 @@ fn is_zero_shift(expression: &Expression<'_>) -> bool {
 
 /// True when the syntax of `expression` never gives `null` or `undefined`:
 /// the value is an object, or a primitive of another type.
+///
+/// An anonymous function or class gives false. Without the fallback, a
+/// binding or a property can give it a name (`IsAnonymousFunctionDefinition`
+/// in ECMA-262): `const f = (() => {}) ?? 0` has the name `""`, and
+/// `const f = (() => {})` has the name `"f"`.
 fn is_never_nullish(expression: &Expression<'_>) -> bool {
     match callee_without_wrappers(expression) {
         Expression::NumericLiteral(_)
@@ -258,12 +263,11 @@ fn is_never_nullish(expression: &Expression<'_>) -> bool {
         | Expression::TemplateLiteral(_)
         | Expression::ObjectExpression(_)
         | Expression::ArrayExpression(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ArrowFunctionExpression(_)
-        | Expression::ClassExpression(_)
         | Expression::NewExpression(_)
         | Expression::BinaryExpression(_)
         | Expression::UpdateExpression(_) => true,
+        Expression::FunctionExpression(function) => function.id.is_some(),
+        Expression::ClassExpression(class) => class.id.is_some(),
         Expression::UnaryExpression(unary) => unary.operator != UnaryOperator::Void,
         Expression::ConditionalExpression(conditional) => {
             is_never_nullish(&conditional.consequent) && is_never_nullish(&conditional.alternate)

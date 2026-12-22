@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fallow_engine::mutation::{
-    MutationError, MutationOptions, Operator, SourceKind, export_containing,
+    MutantId, MutationError, MutationOptions, Operator, SourceKind, export_containing,
 };
 use fallow_output::{
     MutationReplayCall, MutationReplayInput, MutationReplayInputSource, MutationReplayOutput,
@@ -79,7 +79,9 @@ fn replay_error(message: impl Into<String>) -> crate::ProgrammaticError {
 fn instrument_passes(
     operator: Option<Operator>,
     span: (u32, u32),
+    mutant_id: &str,
 ) -> impl Iterator<Item = MutationOptions> {
+    let requested = std::collections::BTreeSet::from([MutantId(mutant_id.to_owned())]);
     operator
         .into_iter()
         .map(|op| vec![op])
@@ -87,6 +89,7 @@ fn instrument_passes(
         .map(move |operators| MutationOptions {
             operators,
             ranges: Some(vec![span]),
+            requested: requested.clone(),
             ..MutationOptions::default()
         })
 }
@@ -126,7 +129,7 @@ fn find_target(
     let Some(kind) = SourceKind::from_path(file) else {
         return Ok(None);
     };
-    for request in instrument_passes(options.operator, options.span) {
+    for request in instrument_passes(options.operator, options.span, &options.mutant_id) {
         let instrumented = match fallow_engine::mutation::instrument_source(source, file, &request)
         {
             Some(Ok(instrumented)) => instrumented,
