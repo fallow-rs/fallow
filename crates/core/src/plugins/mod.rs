@@ -181,6 +181,10 @@ pub struct PluginResult {
     checked_alias_prefixes: Vec<String>,
     /// Setup/helper files referenced from config.
     setup_files: Vec<PathBuf>,
+    /// Source files that a test runner alias names as its replacement. They
+    /// stay used like a setup file, but a runner does not load them for each
+    /// test.
+    test_alias_files: Vec<PathBuf>,
     /// Test fixture glob patterns discovered from config.
     fixture_patterns: Vec<String>,
     /// Absolute directories to include when resolving SCSS/Sass `@import` and

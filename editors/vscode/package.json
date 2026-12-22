@@ -413,7 +413,7 @@
             "thin-wrapper": true,
             "duplicate-prop-shape": true
           },
-          "description": "Toggle individual rules on or off. Uses kebab-case names matching fallow's rules config.",
+          "description": "Show or hide the findings of each rule in the editor only. Uses the kebab-case rule names of the Fallow config. `false` hides a rule. `true` does not turn on a rule that the project config leaves off, such as an opt-in rule: set its severity in the `rules` section of the project config.",
           "properties": {
             "code-duplication": {
               "type": "boolean"

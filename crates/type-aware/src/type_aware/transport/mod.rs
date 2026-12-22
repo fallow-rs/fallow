@@ -1197,6 +1197,82 @@ for await (const line of lines) {
         assert_eq!(session.request_id, 2);
     }
 
+    /// A checkout that appears above the session root moves the project
+    /// boundary. A running sidecar keeps the boundary of its environment, so
+    /// the session must start a new one (#6990).
+    #[cfg(unix)]
+    #[test]
+    fn persistent_session_restarts_when_the_scope_root_moves() {
+        #[derive(Serialize)]
+        struct Request;
+
+        #[derive(Debug, Deserialize)]
+        struct Response {
+            scope_root: std::path::PathBuf,
+            invalidate_all: bool,
+            process_id: u32,
+        }
+
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
+        let checkout = tempfile::tempdir().expect("temporary checkout");
+        let install = tempfile::tempdir().expect("temporary sidecar install");
+        let sidecar = install.path().join("scope-sidecar.mjs");
+        fallow_engine::stub_executable::write_stub_executable(
+            &sidecar,
+            r#"#!/usr/bin/env node
+import readline from "node:readline";
+const lines = readline.createInterface({ input: process.stdin });
+for await (const line of lines) {
+  const envelope = JSON.parse(line);
+  if (envelope.type === "shutdown") process.exit(0);
+  process.stdout.write(`${JSON.stringify({
+    request_id: envelope.request_id,
+    revision: envelope.revision,
+    response: {
+      scope_root: process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT,
+      invalidate_all: envelope.file_changes?.invalidate_all === true,
+      process_id: process.pid,
+    },
+  })}\n`);
+}
+"#,
+        );
+        let checkout_root = checkout.path().canonicalize().expect("canonical checkout");
+        let root = checkout_root.join("app");
+        std::fs::create_dir(&root).expect("create the session root");
+        let sidecar = sidecar.canonicalize().expect("canonical sidecar");
+        fallow_config::clear_project_scope_bases();
+        let process =
+            TypeAwareSessionProcess::spawn(&sidecar, &root).expect("spawn persistent sidecar");
+        let mut session = TypeAwareSession {
+            root: root.clone(),
+            sidecar,
+            process: Some(process),
+            request_id: 0,
+            revision: 0,
+            cancellation: None,
+        };
+
+        let first: Response = session
+            .run_semantic_request(&root, &Request, None)
+            .expect("request before the checkout exists");
+        std::fs::create_dir(checkout_root.join(".git")).expect("create the checkout");
+        fallow_config::clear_project_scope_bases();
+        let second: Response = session
+            .run_semantic_request(&root, &Request, None)
+            .expect("request after the checkout appears");
+        let third: Response = session
+            .run_semantic_request(&root, &Request, None)
+            .expect("request with an unchanged checkout");
+
+        assert_eq!(first.scope_root, root);
+        assert_eq!(second.scope_root, checkout_root);
+        assert_ne!(first.process_id, second.process_id);
+        assert!(second.invalidate_all);
+        assert_eq!(second.process_id, third.process_id);
+        assert!(!third.invalidate_all);
+    }
+
     #[cfg(unix)]
     #[test]
     fn persistent_session_restarts_once_with_full_invalidation() {

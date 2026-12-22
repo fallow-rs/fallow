@@ -645,7 +645,7 @@ pub fn security_categories() -> Vec<SecurityCategory> {
             HARDCODED_SECRET_CATEGORY_ID,
             HARDCODED_SECRET_CATEGORY_TITLE,
         ),
-        ("client-server-leak", "Client code reads a server secret"),
+        ("client-server-leak", "Client code may read a server secret"),
         (
             "server-only-import",
             "Client code imports a server-only module",

@@ -478,7 +478,7 @@ pub struct FlagsArgs {
     pub top: Option<usize>,
 
     /// Exit with code 1 if any flag in scope is older than this many days.
-    /// Requires flag age to be enabled.
+    /// Requires `--retirement`, and a `--flag-age` other than `off`.
     #[arg(
         long,
         value_name = "DAYS",

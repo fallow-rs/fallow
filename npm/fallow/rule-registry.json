@@ -1812,7 +1812,7 @@
       "command": "security",
       "category": "Security",
       "description": "Client-bound code reaches a non-public env read",
-      "label": "Client code reads a server secret",
+      "label": "Client code may read a server secret",
       "registry_index": 58,
       "lsp": true,
       "only_rules": "client-server-leak",

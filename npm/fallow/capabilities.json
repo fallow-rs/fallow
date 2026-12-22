@@ -5806,7 +5806,7 @@
           "name": "--max-flag-age",
           "type": "string",
           "required": false,
-          "description": "Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled"
+          "description": "Exit with code 1 if any flag in scope is older than this many days. Requires `--retirement`, and a `--flag-age` other than `off`"
         }
       ]
     },
@@ -9410,7 +9410,7 @@
       "command": "security",
       "category": "Security",
       "description": "Client-bound code reaches a non-public env read",
-      "label": "Client code reads a server secret",
+      "label": "Client code may read a server secret",
       "registry_index": 58,
       "lsp": true,
       "only_rules": "client-server-leak",
@@ -11577,7 +11577,7 @@
       },
       {
         "id": "client-server-leak",
-        "title": "Client code reads a server secret",
+        "title": "Client code may read a server secret",
         "cwe": null,
         "include_required": false,
         "default_without_source": true

@@ -77,6 +77,7 @@ impl OwnedDeadCodePreludeParts {
                 .plugin_result
                 .setup_files
                 .iter()
+                .chain(&self.plugin_result.test_alias_files)
                 .any(|(p, _)| p == path)
             || self
                 .plugin_result

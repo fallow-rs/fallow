@@ -419,10 +419,11 @@ impl FixtureProjectCache {
     }
 }
 
-/// Resolve plugin-declared setup files (with source-extension fallback) into support entries.
+/// Resolve plugin-declared setup files and test alias files (with
+/// source-extension fallback) into support entries.
 ///
-/// A setup file counts only when it resolves inside the read scope of
-/// `root`. A setup file out of the scope is never an entry point, whether it
+/// A file counts only when it resolves inside the read scope of
+/// `root`. A file out of the scope is never an entry point, whether it
 /// exists or not.
 fn push_plugin_setup_files(
     entries: &mut CategorizedEntryPoints,
@@ -430,7 +431,7 @@ fn push_plugin_setup_files(
     plugin_result: &crate::plugins::AggregatedPluginResult,
     files: &[DiscoveredFile],
 ) {
-    if plugin_result.setup_files.is_empty() {
+    if plugin_result.setup_files.is_empty() && plugin_result.test_alias_files.is_empty() {
         return;
     }
     let files_sorted = files.is_sorted_by(|a, b| a.path <= b.path);
@@ -453,7 +454,11 @@ fn push_plugin_setup_files(
         exists_cache.insert(path.to_path_buf(), found);
         found
     };
-    for (setup_file, pname) in &plugin_result.setup_files {
+    for (setup_file, pname) in plugin_result
+        .setup_files
+        .iter()
+        .chain(&plugin_result.test_alias_files)
+    {
         let resolved = resolve_plugin_setup_file(root, setup_file);
         if exists(&resolved) {
             entries.push_support(EntryPoint {

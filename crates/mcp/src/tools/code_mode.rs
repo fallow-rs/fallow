@@ -1338,6 +1338,27 @@ mod tests {
     }
 
     #[test]
+    fn empty_code_is_rejected_before_runtime() {
+        for code in ["", " \n\t"] {
+            let output = execute_code_mode_off_rust(
+                "fallow".to_string(),
+                CodeExecuteParams {
+                    code: code.to_string(),
+                    root: None,
+                    timeout_ms: Some(1_000),
+                    max_output_bytes: Some(10_000),
+                },
+                None,
+            )
+            .expect_err("empty snippets should be rejected");
+
+            let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(json["ok"].as_bool(), Some(false));
+            assert_eq!(json["error"], "code mode snippet must not be empty");
+        }
+    }
+
+    #[test]
     fn oversized_code_is_rejected_before_runtime() {
         let output = execute_code_mode_off_rust(
             "fallow".to_string(),

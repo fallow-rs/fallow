@@ -120,6 +120,15 @@ npm install --save-dev fallow
 
 The npm package includes the `fallow`, `fallow-lsp`, and `fallow-mcp` launchers. For pnpm, yarn, `cargo install fallow-cli`, and Docker, see the [installation guide](https://fallow.tools/docs/installation/).
 
+To run fallow in a container on Linux, build the image from this repository. Then run it in your project as the owner of the checkout:
+
+```bash
+docker build -t fallow https://github.com/fallow-rs/fallow.git
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/workspace" fallow
+```
+
+Without `--user`, the container runs as root. Git then refuses a checkout that another user owns, and a command that needs Git, such as `fallow audit`, exits with code 2. Do not turn off this ownership check with `safe.directory '*'`. `HOME=/tmp` gives that user a writable directory for the Corepack cache.
+
 To check each commit before it leaves your machine, install the managed pre-commit hook:
 
 ```bash

@@ -25,7 +25,7 @@ A survived mutant is a code change that no test detects. The **Tests** section a
 
 </details>
 
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json --root 'packages/web app'` with the report that this job writes.
+To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json --root 'packages/web app'` with the report that this job writes. After a local run, omit `--report` to inspect the latest run.
 
 </details>
 
@@ -53,4 +53,4 @@ A survived mutant is a code change that no test detects. Add a test that fails o
 
 </details>
 
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json --root 'packages/web app'` with the report that this job writes.
+To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json --root 'packages/web app'` with the report that this job writes. After a local run, omit `--report` to inspect the latest run.

@@ -49620,6 +49620,11 @@
         },
         {
           "type": "string",
+          "const": "test-alias",
+          "description": "A source file that an alias of the test runner config names as its\nreplacement changed, or a module that one imports. A test that imports\nthe aliased name loads it, and the graph cannot always show which."
+        },
+        {
+          "type": "string",
           "const": "env-file",
           "description": "A `.env` file changed. Tests can read it at run time."
         },

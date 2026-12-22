@@ -27,6 +27,7 @@ vi.mock("vscode-languageclient/node", () => ({
     readonly start = vi.fn(async () => undefined);
     readonly stop = vi.fn(async () => undefined);
     readonly sendRequest = vi.fn(async () => []);
+    readonly registerFeature = vi.fn();
 
     constructor(
       _id: string,

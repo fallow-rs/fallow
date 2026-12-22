@@ -33,7 +33,7 @@ fn severity_or_warning(
 }
 
 /// Build a `CodeDescription` with the rule page URL of the given rule.
-fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
+pub fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
     let code = finding_meta_by_code(code)?.code;
     doc_link_for_rule(&format!("fallow/{code}"))
 }

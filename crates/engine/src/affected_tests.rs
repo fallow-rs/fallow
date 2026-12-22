@@ -39,6 +39,9 @@ struct AffectedTestsInput<'a> {
     /// The setup and preload files of the test runners, absolute or relative
     /// to `root`, with or without an extension.
     setup_files: &'a [PathBuf],
+    /// The source files that a test runner alias names as its replacement, in
+    /// the same form as `setup_files`.
+    test_alias_files: &'a [PathBuf],
     /// The import specifiers of each module, when the analysis kept the
     /// parsed modules.
     imports: &'a FxHashMap<FileId, Vec<String>>,
@@ -133,6 +136,7 @@ pub fn affected_tests_for_session(
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
         changed: request.changed,
         setup_files: &setup_files,
+        test_alias_files: &inventory.plugins.backend().test_alias_files(),
         imports: &imports,
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
@@ -152,7 +156,7 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         .map(|module| (module.path.as_path(), module.file_id))
         .collect();
     let sources = entry_sources(input.entry_points);
-    let support = RunnerSupport::collect(graph, input.root, input.entry_points, input.setup_files);
+    let support = RunnerSupport::collect(input);
     let (runner_tests, e2e_spec_count) = runner_tests(input, &support);
 
     // A changed file outside the root, such as a sibling package of the git

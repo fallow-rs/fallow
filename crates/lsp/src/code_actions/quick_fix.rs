@@ -1,4 +1,4 @@
-use crate::diagnostics::FIRST_LINE_RANGE;
+use crate::diagnostics::{FIRST_LINE_RANGE, doc_link_for_code};
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_engine::fix_plan::catalog::CatalogTarget;
 use fallow_engine::fix_plan::exports::ExportKind;
@@ -79,9 +79,9 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
             let Some(edit) = workspace_edit(&plan, input.uri, Some(edits)) else {
                 continue;
             };
-            let (prefix, code) = match kind {
-                ExportKind::Value => ("Export", "unused-export"),
-                ExportKind::Type => ("Type export", "unused-type"),
+            let (noun, prefix, code) = match kind {
+                ExportKind::Value => ("export", "Export", "unused-export"),
+                ExportKind::Type => ("type export", "Type export", "unused-type"),
             };
             let line = export.line.saturating_sub(1);
             let col = input
@@ -95,7 +95,7 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
                 Position::new(line, col.saturating_add(width(&export.export_name))),
             );
             actions.push(action(
-                format!("Remove unused export `{}`", export.export_name),
+                format!("Remove unused {noun} `{}`", export.export_name),
                 edit,
                 range,
                 code,
@@ -126,6 +126,7 @@ fn action(
         diagnostics: Some(vec![Diagnostic {
             range,
             code: Some(NumberOrString::String(code.to_owned())),
+            code_description: doc_link_for_code(code),
             severity: Some(severity),
             source: Some("fallow".to_owned()),
             message,
@@ -606,7 +607,7 @@ mod tests {
         let ca1 = unwrap_code_action(&actions[1]);
 
         assert_eq!(ca0.title, "Remove unused export `foo`");
-        assert_eq!(ca1.title, "Remove unused export `Bar`");
+        assert_eq!(ca1.title, "Remove unused type export `Bar`");
 
         let diag0 = &ca0.diagnostics.as_ref().unwrap()[0];
         let diag1 = &ca1.diagnostics.as_ref().unwrap()[0];
@@ -616,6 +617,11 @@ mod tests {
             Some(NumberOrString::String("unused-export".to_string()))
         );
         assert_eq!(diag0.severity, Some(DiagnosticSeverity::HINT));
+        for (diagnostic, page) in [(diag0, "unused-export"), (diag1, "unused-type")] {
+            let link = diagnostic.code_description.as_ref().expect("rule page");
+            assert_eq!(Some(link), doc_link_for_code(page).as_ref());
+        }
+        assert_ne!(diag0.code_description, diag1.code_description);
         assert!(diag1.message.starts_with("Type export "));
         assert_eq!(
             diag1.code,

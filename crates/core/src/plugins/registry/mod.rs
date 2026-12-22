@@ -504,6 +504,9 @@ pub struct AggregatedPluginResult {
     pub project_root_always_used: Vec<(String, String)>,
     /// Setup files discovered from config parsing: (path, plugin_name).
     pub setup_files: Vec<(PathBuf, String)>,
+    /// Source files that a test runner alias names as its replacement:
+    /// (path, plugin_name).
+    pub test_alias_files: Vec<(PathBuf, String)>,
     /// Tooling dependencies of every active plugin, whether or not the plugin
     /// found evidence that the project uses it. The unlisted-dependency and
     /// dev-dependency-in-production checks read this list.

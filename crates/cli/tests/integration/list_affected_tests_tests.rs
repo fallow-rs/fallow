@@ -290,6 +290,35 @@ fn a_module_that_a_setup_file_imports_requires_a_full_run() {
 }
 
 #[test]
+fn a_test_alias_file_requires_a_full_run_with_its_own_reason() {
+    let tmp = project();
+    write(
+        tmp.path(),
+        "vitest.config.ts",
+        "export default { test: { include: ['tests/**/*.test.ts'], setupFiles: ['./test/both.ts'],\n\
+         alias: { vscode: './test/vscode.ts', both: './test/both.ts' } } };\n",
+    );
+    write(tmp.path(), "test/vscode.ts", "export const window = {};\n");
+    write(tmp.path(), "test/both.ts", "export const both = 1;\n");
+    commit_all(tmp.path(), "alias");
+    write(
+        tmp.path(),
+        "test/vscode.ts",
+        "export const window = { active: true };\n",
+    );
+    write(tmp.path(), "test/both.ts", "export const both = 2;\n");
+    let listing = listing(tmp.path());
+    assert_eq!(
+        reasons(&listing),
+        [
+            ("test/both.ts", "setup-file"),
+            ("test/vscode.ts", "test-alias")
+        ],
+        "{listing}"
+    );
+}
+
+#[test]
 fn a_computed_dynamic_import_requires_a_full_run() {
     let tmp = project();
     write(

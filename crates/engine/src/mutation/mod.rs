@@ -742,6 +742,8 @@ pub fn plan_mutations_for_session_with(
         .map_err(|error| MutationPlanError::Plugins(error.message().to_owned()))?;
     let framework_config_exports = framework_config_exports(session, graph, &inventory);
     let mut setup_files = inventory.plugins.backend().setup_files();
+    // An alias target can change the result of a test, as a setup file can.
+    setup_files.extend(inventory.plugins.backend().test_alias_files());
     setup_files.extend(crate::core_backend::bun_preload_files(session.root()));
     let test_includes = inventory.plugins.backend().test_includes();
     let mutation_include =

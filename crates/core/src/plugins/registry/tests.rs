@@ -620,6 +620,7 @@ fn process_config_result_merges_all_fields() {
         wildcard_aliases: vec![],
         checked_alias_prefixes: vec![],
         setup_files: vec![PathBuf::from("/project/test/setup.ts")],
+        test_alias_files: vec![PathBuf::from("/project/test/mock.ts")],
         fixture_patterns: vec![],
         scss_include_paths: vec![],
         static_dir_mappings: vec![],
@@ -677,6 +678,13 @@ fn process_config_result_merges_all_fields() {
     assert_eq!(aggregated.discovered_always_used[0].0, "setup.ts");
     assert_eq!(aggregated.discovered_always_used[0].1, "test-plugin");
 
+    assert_eq!(
+        aggregated.test_alias_files,
+        [(
+            PathBuf::from("/project/test/mock.ts"),
+            "test-plugin".to_string()
+        )]
+    );
     assert_eq!(aggregated.setup_files.len(), 1);
     assert_eq!(
         aggregated.setup_files[0].0,

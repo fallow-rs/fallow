@@ -3351,7 +3351,7 @@ export type CriticalEntryNotMeasuredReason = ("no_analysis" | "no_base")
 /**
  * Why a changed file sets [`AffectedTestsListing::full_run_required`].
  */
-export type FullRunReason = ("lockfile" | "package-manifest" | "runner-config" | "setup-file" | "env-file" | "deleted-source" | "unresolved-import")
+export type FullRunReason = ("lockfile" | "package-manifest" | "runner-config" | "setup-file" | "test-alias" | "env-file" | "deleted-source" | "unresolved-import")
 /**
  * Why no selected test covers a changed file.
  */

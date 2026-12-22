@@ -10,6 +10,7 @@ mod code_mode_worker;
 mod consent_form;
 mod in_process_telemetry;
 mod inspect_target_cloud;
+mod malformed_stdio;
 mod mutation_authored_overlay;
 mod resources;
 mod signed_extensions;

@@ -45,6 +45,11 @@ RUN apt-get update \
 
 COPY --from=download /usr/local/bin/fallow /usr/local/bin/fallow
 
+# The image runs as root. On a Linux host, run it as the owner of the checkout,
+# or Git refuses the repository. That user has no home directory in the image,
+# so set HOME to a directory that it can write, for the Corepack cache:
+#   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+#     -v "$PWD:/workspace" fallow audit
 WORKDIR /workspace
 ENTRYPOINT ["fallow"]
 CMD ["--help"]

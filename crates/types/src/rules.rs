@@ -667,7 +667,7 @@ rules! {
         selector: Some(Selector::MisconfiguredDependencyOverrides), shared_mcp: false, lsp: true,
         suppress: None,
     }
-    ClientServerLeak = 502, "client-server-leak", "Client code reads a server secret", "security" {
+    ClientServerLeak = 502, "client-server-leak", "Client code may read a server secret", "security" {
         selector: None, shared_mcp: false, lsp: true,
         suppress: File,
     }
