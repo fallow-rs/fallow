@@ -837,11 +837,7 @@ fn analyze_root_scripts(
     } else {
         pkg_scripts.clone()
     };
-    scripts_to_analyze.extend(scripts::config_task_scripts(
-        &config.root,
-        "",
-        config.production(),
-    ));
+    scripts_to_analyze.extend(scripts::config_task_scripts(config, &config.root, ""));
     if scripts_to_analyze.is_empty() {
         return;
     }
@@ -926,11 +922,7 @@ fn analyze_one_workspace_scripts(
     } else {
         ws_scripts.clone()
     };
-    scripts_to_analyze.extend(scripts::config_task_scripts(
-        &ws.root,
-        &ws_prefix,
-        config.production(),
-    ));
+    scripts_to_analyze.extend(scripts::config_task_scripts(config, &ws.root, &ws_prefix));
     if scripts_to_analyze.is_empty() {
         return Default::default();
     }
