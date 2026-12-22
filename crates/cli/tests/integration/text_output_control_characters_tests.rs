@@ -495,6 +495,96 @@ fn an_audit_styling_finding_keeps_its_file_name_on_its_line() {
     }
 }
 
+/// A file name in a clone suggestion is project text. It must not become a
+/// link, an image or an HTML element in a job summary or in a markdown report.
+#[cfg(unix)]
+#[test]
+fn a_clone_suggestion_shows_markup_in_a_file_name_as_text() {
+    use std::fmt::Write as _;
+    let mut body = String::new();
+    for i in 0..8 {
+        let _ = write!(
+            body,
+            "export function f{i}(a: number, b: number) {{\n  const c = a * {i} + b;\n  \
+             if (c > {i}) {{ return c - a; }}\n  return c + b * {i};\n}}\n"
+        );
+    }
+    for (name, markup) in [
+        (
+            "[docs](https:&#47;&#47;example.com).ts",
+            "[docs](https:&#47;&#47;example.com)",
+        ),
+        ("![x](y).ts", "![x](y)"),
+        ("<img src=x>.ts", "<img src=x>"),
+        ("@octocat.ts", "@octocat"),
+    ] {
+        let escaped = format!("\\{markup}");
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        write_package(root);
+        std::fs::write(root.join("src").join(name), &body).unwrap();
+        std::fs::write(root.join("src/b.ts"), &body).unwrap();
+
+        for format in ["markdown", "github-summary"] {
+            let output = run_fallow_in_root("duplication", root, &["--format", format]);
+            let suggestions: Vec<&str> = output
+                .stdout
+                .lines()
+                .filter(|line| line.contains("lines saved)") || line.starts_with("  - Extract"))
+                .collect();
+            assert!(
+                !suggestions.is_empty(),
+                "{format}: the fixture must give a clone suggestion:\n{}",
+                output.stdout
+            );
+            for line in suggestions {
+                assert!(
+                    !line.replace(&escaped, "").contains(markup),
+                    "{format}: a file name is live markup in a suggestion: {line}"
+                );
+            }
+        }
+    }
+}
+
+/// A bidirectional control reorders the text after it, so a reader sees a
+/// different file name. An ESC byte starts a terminal sequence in the raw log.
+#[cfg(unix)]
+#[test]
+fn a_file_name_with_invisible_controls_is_escaped_in_each_text_format() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_package(root);
+    std::fs::write(root.join("src/index.ts"), "export {};\n").unwrap();
+    std::fs::write(
+        root.join("src/a\u{1b}[8m\u{202e}st.evil\u{2066}.ts"),
+        "export const unused = 1;\n",
+    )
+    .unwrap();
+
+    for format in [
+        "human",
+        "compact",
+        "markdown",
+        "github-annotations",
+        "github-summary",
+    ] {
+        let output = run_fallow_in_root("dead-code", root, &["--format", format]);
+        assert!(
+            output.stdout.contains("evil"),
+            "{format}: the fixture must give a finding:\n{}",
+            output.stdout
+        );
+        for control in ['\u{1b}', '\u{202e}', '\u{2066}'] {
+            assert!(
+                !output.stdout.contains(control),
+                "{format}: {control:?} reached the output:\n{:?}",
+                output.stdout
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_markdown_clone_family_suggestion_keeps_its_file_name_on_its_line() {

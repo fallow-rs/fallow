@@ -599,6 +599,7 @@ pub fn write_check_wire_json(
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
     });
+    output.production = input.extras.production;
     output.package_baselines = input.extras.package_baselines;
     output.baseline_deltas = input.extras.baseline_deltas;
     output.baseline = input.extras.baseline;
@@ -660,6 +661,9 @@ pub fn write_check_wire_json(
     obj.field("total_findings", &output.total_findings)?;
     if let Some(entries) = &output.entry_points {
         obj.field("entry_points", entries)?;
+    }
+    if output.production {
+        obj.field("production", &true)?;
     }
     obj.field("summary", &summary)?;
 
@@ -1087,6 +1091,9 @@ fn write_combined_check_section(
     sec.field("total_findings", &check_total)?;
     if let Some(entries) = &output.entry_points {
         sec.field("entry_points", entries)?;
+    }
+    if section.extras.production {
+        sec.field("production", &true)?;
     }
     sec.field("summary", &summary)?;
     if let Some(shared) = &section.results.shared_state {

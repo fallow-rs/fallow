@@ -1350,10 +1350,14 @@ fn build_audit_dead_code_json_with_results(
         check.elapsed,
         check.flags.contains(CheckResultFlags::CONFIG_FIXABLE),
         &check.workspace_diagnostics,
-        check
-            .baseline_staleness
-            .as_ref()
-            .map(|loaded| loaded.to_envelope(0)),
+        fallow_output::json_output::CheckJsonExtraOutputs {
+            production: check.config.production(),
+            baseline_staleness: check
+                .baseline_staleness
+                .as_ref()
+                .map(|loaded| loaded.to_envelope(0)),
+            ..Default::default()
+        },
     ) {
         Ok(mut json) => {
             if let Some(ref base) = result.base_snapshot {

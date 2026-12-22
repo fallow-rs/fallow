@@ -27,8 +27,13 @@ pub struct DiffStandDown {
 }
 
 impl DiffStandDown {
-    fn new(reason: &'static str, message: String) -> Self {
-        Self { reason, message }
+    /// The message can hold a file name, so a control character in it becomes
+    /// a visible escape.
+    fn new(reason: &'static str, message: &str) -> Self {
+        Self {
+            reason,
+            message: fallow_types::display_text::display_text(message).into_owned(),
+        }
     }
 
     /// The kebab-case reason token.
@@ -49,10 +54,25 @@ impl DiffStandDown {
         (self.reason, self.message)
     }
 
+    /// The text is not a complete unified diff. Changed lines are then missing
+    /// from the index, so a filter would drop findings that the change added.
+    fn not_a_diff(label: &str) -> Self {
+        Self::new(
+            "unreadable",
+            &format!(
+                "could not read {label} as a complete unified diff: it has no file section, or \
+                 a file section is truncated, contradicts itself or does not parse (line-level \
+                 filtering disabled, reporting all findings). Regenerate the diff with plain \
+                 `git diff`. `--no-prefix` and `diff.mnemonicPrefix` are supported; a custom \
+                 prefix, a combined merge diff and colored output are not."
+            ),
+        )
+    }
+
     fn oversize(label: &str, bytes: u64, cap: u64) -> Self {
         Self::new(
             "oversize",
-            format!(
+            &format!(
                 "{label} is {bytes} bytes (cap {cap}); line-level filtering disabled, \
                  reporting all findings. Narrow the diff; the cap is fixed."
             ),
@@ -62,7 +82,7 @@ impl DiffStandDown {
     fn unreadable(label: &str, err: &std::io::Error) -> Self {
         Self::new(
             "unreadable",
-            format!(
+            &format!(
                 "could not read {label}: {err} (line-level filtering disabled, \
                  reporting all findings). Check the path exists and is readable."
             ),
@@ -72,7 +92,7 @@ impl DiffStandDown {
     fn not_utf8(label: &str, err: &std::string::FromUtf8Error) -> Self {
         Self::new(
             "not-utf8",
-            format!(
+            &format!(
                 "could not read {label} as UTF-8: {err} (line-level filtering disabled, \
                  reporting all findings). Regenerate the diff as UTF-8 text."
             ),
@@ -89,7 +109,7 @@ impl DiffStandDown {
         let bases = join_bases(candidate_bases, root, " and ");
         Self::new(
             "ambiguous-base",
-            format!(
+            &format!(
                 "the paths in {label} name existing files under {bases}, so their base is \
                  ambiguous and fallow cannot tell which one the diff is relative to. It will \
                  not filter against a guess: every finding is reported (full scope, not scoped \
@@ -113,7 +133,7 @@ impl DiffStandDown {
         let bases = join_bases(candidate_bases, root, ", ");
         Self::new(
             "foreign-namespace",
-            format!(
+            &format!(
                 "none of the {total} file(s) named by {label} exist under {bases}; the diff's \
                  paths look relative to a different directory. fallow cannot place the diff, so \
                  every finding is reported (full scope, not scoped to the diff). Regenerate the \
@@ -190,6 +210,20 @@ pub fn read_diff_file(path: &Path, label: &str) -> Result<String, DiffStandDown>
         Ok(file) => read_diff_text(file, label, MAX_DIFF_BYTES),
         Err(err) => Err(DiffStandDown::unreadable(label, &err)),
     }
+}
+
+/// Parse the text of a supplied diff.
+///
+/// # Errors
+///
+/// Returns the `unreadable` stand-down for text that is not a complete unified
+/// diff. An empty text is a diff without changes.
+pub fn parse_diff(text: &str, label: &str) -> Result<DiffIndex, DiffStandDown> {
+    let index = DiffIndex::from_unified_diff(text);
+    if index.is_unreadable() {
+        return Err(DiffStandDown::not_a_diff(label));
+    }
+    Ok(index)
 }
 
 /// Place a parsed diff under the directory its paths are relative to.

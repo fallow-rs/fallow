@@ -767,6 +767,21 @@ fn explicit_diff_read_errors_ignore_valid_ambient() {
         export_locations(&diff_exports(options.clone())),
         [("src/a.ts", "deadA")]
     );
+    write(&root, "garbage.diff", "garbage");
+    write(
+        &root,
+        "truncated.diff",
+        "diff --git a/packages/web/src/a.ts b/packages/web/src/a.ts\n--- a/packages/web/src/a.ts\n",
+    );
+    for path in ["garbage.diff", "truncated.diff"] {
+        let report = diff_exports(AnalysisOptions {
+            ambient_diff_file: Some(path.into()),
+            ..options.clone()
+        });
+        let outcome = &report["request_outcomes"]["diff-filter"];
+        assert_eq!(outcome["status"], "not-applied", "{outcome}");
+        assert_eq!(outcome["reason"], "unreadable", "{outcome}");
+    }
     std::fs::create_dir(root.join("directory.diff")).unwrap();
     std::fs::write(root.join("non-utf8.diff"), [0xff]).unwrap();
     let oversized = std::fs::File::create(root.join("oversize.diff")).unwrap();
@@ -778,6 +793,8 @@ fn explicit_diff_read_errors_ignore_valid_ambient() {
         "directory.diff",
         "non-utf8.diff",
         "oversize.diff",
+        "garbage.diff",
+        "truncated.diff",
         "-",
     ] {
         let error = run_dead_code(&DeadCodeOptions {

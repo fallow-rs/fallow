@@ -28,18 +28,22 @@ pub fn markdown_code_span(value: &str) -> String {
 /// to spaces because any CommonMark line ending would split the table row.
 #[must_use]
 pub fn markdown_table_code_span(value: &str) -> String {
-    let collapsed = value.replace("\r\n", " ").replace(['\n', '\r'], " ");
-    markdown_code_span(&collapsed.replace('|', "\\|"))
+    markdown_code_span(&collapse_line_endings(value).replace('|', "\\|"))
 }
 
-/// Escape prose for a Markdown table cell while leaving intentional inline
-/// markup alone: pipes are escaped and line endings collapse to spaces.
+/// Escape text that fallow writes for a Markdown table cell, and leave its
+/// intentional inline markup alone: pipes are escaped, line endings collapse
+/// to spaces, and other control characters become visible escapes.
+///
+/// Markdown and HTML in `value` stay live. Text that holds a name, a path or
+/// a message of the analyzed project goes through [`markdown_table_prose`].
 #[must_use]
 pub fn markdown_table_text(value: &str) -> String {
-    value
-        .replace("\r\n", " ")
-        .replace(['\n', '\r'], " ")
-        .replace('|', "\\|")
+    crate::display_text(&collapse_line_endings(value)).replace('|', "\\|")
+}
+
+fn collapse_line_endings(value: &str) -> String {
+    value.replace("\r\n", " ").replace(['\n', '\r'], " ")
 }
 
 /// Escape a finding description for a Markdown table cell or paragraph.
@@ -48,12 +52,18 @@ pub fn markdown_table_text(value: &str) -> String {
 /// quotes (`'lodash'`) becomes a code span. Outside the spans, only the
 /// characters that can start Markdown or HTML get a backslash, so `(`, `)`,
 /// `!`, `#`, `>` and `=` stay as they are. Pipes are escaped and line endings
-/// collapse to spaces, so the text is safe in a table cell.
+/// collapse to spaces, so the text is safe in a table cell. Another control
+/// character becomes a visible escape.
+///
+/// A backslash does not stop a mention or an issue link: GitHub looks for
+/// `@name` and `#12` after it removes the backslashes. The text therefore gets
+/// a zero-width space (`&#8203;`) after such an `@` or `#`.
 #[must_use]
 pub fn markdown_table_prose(value: &str) -> String {
-    let value = value.trim().replace("\r\n", " ").replace(['\r', '\n'], " ");
+    let value = collapse_line_endings(value.trim());
+    let value = &*crate::display_text(&value);
     let mut out = String::with_capacity(value.len() + 8);
-    let mut rest = value.as_str();
+    let mut rest = value;
     while !rest.is_empty() {
         if let Some((span, after)) = split_code_span(rest) {
             out.push_str(&span.replace('|', "\\|"));
@@ -72,9 +82,27 @@ pub fn markdown_table_prose(value: &str) -> String {
             out.push('\\');
         }
         out.push(ch);
+        if starts_reference(ch, next) {
+            out.push_str(REFERENCE_BREAK);
+        }
         rest = chars.as_str();
     }
     out
+}
+
+/// The visible form of a zero-width space. It breaks a reference and does not
+/// change how the text looks.
+pub const REFERENCE_BREAK: &str = "&#8203;";
+
+/// Whether `ch` and `next` start a reference that a code host makes a link:
+/// `#12` links an issue, and `@name` mentions a user or starts the domain of
+/// an e-mail autolink.
+pub fn starts_reference(ch: char, next: Option<char>) -> bool {
+    match ch {
+        '#' => next.is_some_and(|c| c.is_ascii_digit()),
+        '@' => next.is_some_and(char::is_alphanumeric),
+        _ => false,
+    }
 }
 
 /// The text with each balanced code span replaced by its content, for a
@@ -163,10 +191,6 @@ fn prose_needs_escape(ch: char, written: &str, next: Option<char>) -> bool {
         // Only a tag start, a closing tag, a comment or a declaration is HTML.
         '<' => next.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')),
         '&' => next.is_some_and(|c| c.is_ascii_alphanumeric() || c == '#'),
-        // `#12` links an issue, and `@name` mentions a user or starts the
-        // domain of an e-mail autolink.
-        '#' => next.is_some_and(|c| c.is_ascii_digit()),
-        '@' => word(next),
         // `https://` and `www.` start an autolink. Escaping the `/` or the `.`
         // keeps the text and drops the link.
         '/' => previous == Some(':') && next == Some('/'),
@@ -244,21 +268,38 @@ mod tests {
         );
         assert_eq!(
             markdown_table_prose("&#42; &amp; a & b"),
-            r"\&\#42; \&amp; a & b"
+            r"\&#&#8203;42; \&amp; a & b"
         );
         assert_eq!(
             markdown_table_prose("snake_case _lead"),
             r"snake_case \_lead"
         );
         assert_eq!(markdown_table_prose("a lone ` tick"), r"a lone \` tick");
-        assert_eq!(markdown_table_prose("see #12 and #x"), r"see \#12 and #x");
-        assert_eq!(
-            markdown_table_prose("ask @team, mail a@b"),
-            r"ask \@team, mail a\@b"
-        );
         assert_eq!(
             markdown_table_prose("see https://x.io and www.x.io, not awww.x"),
             r"see https:\//x.io and www\.x.io, not awww.x"
+        );
+    }
+
+    #[test]
+    fn prose_breaks_mentions_and_issue_links() {
+        assert_eq!(
+            markdown_table_prose("see #12, repo#12 and #x"),
+            "see #&#8203;12, repo#&#8203;12 and #x"
+        );
+        assert_eq!(
+            markdown_table_prose("ask @team, mail a@b, or '@types/node' or `@x`"),
+            "ask @&#8203;team, mail a@&#8203;b, or `@types/node` or `@x`"
+        );
+        assert_eq!(markdown_table_prose("a @ b # c"), "a @ b # c");
+    }
+
+    #[test]
+    fn text_and_prose_show_control_characters() {
+        assert_eq!(markdown_table_text("a\u{1b}[31m|b"), r"a\u{001B}[31m\|b");
+        assert_eq!(
+            markdown_table_prose("a\u{1b}(b\u{202e}c"),
+            r"a\\u{001B}(b\\u{202E}c"
         );
     }
 

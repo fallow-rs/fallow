@@ -1071,10 +1071,10 @@ fn preloaded_diff_scopes_discovery_identically_to_diff_file() {
                       --- a/src/a.ts\n\
                       +++ b/src/a.ts\n\
                       @@ -1,3 +1,3 @@\n\
-                       export function a(input: number) {\n\
+                      \x20export function a(input: number) {\n\
                       -  const adjusted = input + 1;\n\
                       +  const adjusted = input + 10;\n\
-                         return adjusted * 2;\n";
+                      \x20  return adjusted * 2;\n";
     let patch_path = project.join("pr.diff");
     std::fs::write(&patch_path, patch_text).unwrap();
 

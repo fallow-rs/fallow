@@ -686,6 +686,7 @@ pub const SUMMARY_FIELDS: &[&str] = &[
     "base_snapshot_skipped",
     "skipped",
     "entry_points",
+    "production",
     "cascade_hidden",
     "misplaced_dependencies_hidden",
     "baseline_deltas",

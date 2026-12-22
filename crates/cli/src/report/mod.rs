@@ -122,6 +122,8 @@ fallow_types::flag_set! {
         /// This is caller-provided because an explicit `--config` path is fixable
         /// even when default config discovery from the root would find nothing.
         CONFIG_FIXABLE,
+        /// Dead-code JSON only: whether the analysis ran in production mode.
+        PRODUCTION,
         /// When set, the human health renderer skips the `● Health score:` and
         /// trend table sections because they have already been rendered upstream
         /// (combined-mode orientation header). Standalone `fallow health` keeps
@@ -315,6 +317,7 @@ pub(crate) struct CheckJsonRenderInput<'a> {
     pub(crate) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     pub(crate) gate_outcomes: Option<fallow_output::GateOutcomes>,
     pub(crate) config_fixable: bool,
+    pub(crate) production: bool,
     pub(crate) workspace_diagnostics: &'a [fallow_config::WorkspaceDiagnostic],
     pub(crate) json_style: crate::json_style::JsonStyle,
 }
@@ -335,6 +338,7 @@ pub(crate) fn render_check_json(
         finding_id_query: None,
         gate_outcomes: input.gate_outcomes.clone(),
         config_fixable: input.config_fixable,
+        production: input.production,
         workspace_diagnostics: input.workspace_diagnostics,
         json_style: input.json_style,
         envelope: fallow_output::CheckEnvelope::DeadCode,
@@ -545,6 +549,7 @@ pub(crate) fn print_results(
             finding_id_query: ctx.finding_id_query.clone(),
             gate_outcomes: ctx.gate_outcomes.clone(),
             config_fixable: ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
+            production: ctx.flags.contains(ReportContextFlags::PRODUCTION),
             workspace_diagnostics: ctx.workspace_diagnostics,
             json_style: ctx.json_style,
             envelope: ctx.architecture_layout.envelope(),
@@ -766,6 +771,7 @@ fn print_grouped_results(
             type_aware: ctx.type_aware,
             resolver,
             config_fixable: ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
+            production: ctx.flags.contains(ReportContextFlags::PRODUCTION),
             baseline_staleness: ctx.baseline_staleness,
             finding_id_query: ctx.finding_id_query.clone(),
             gate_outcomes: ctx.gate_outcomes.clone(),

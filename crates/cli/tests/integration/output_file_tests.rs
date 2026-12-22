@@ -322,6 +322,109 @@ fn refuses_one_file_for_the_primary_and_the_sarif_report() {
     }
 }
 
+/// Two names that differ only in letter case are one file on the default file
+/// systems of macOS and Windows. No file exists before the run, so the check
+/// cannot compare file identities.
+#[test]
+fn refuses_two_new_files_that_differ_only_in_letter_case() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    let result = run_fallow_raw_in_dir(
+        dir.path(),
+        &[
+            "dead-code",
+            "--root",
+            fixture.to_str().expect("utf8 path"),
+            "-o",
+            "R.json",
+            "--json-file",
+            "r.json",
+        ],
+    );
+
+    let written = std::fs::read_dir(dir.path()).expect("read dir").count();
+    if matches!(std::env::consts::OS, "macos" | "windows") {
+        assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+        assert!(
+            result.stderr.contains("differ only in letter case"),
+            "stderr: {}",
+            result.stderr
+        );
+        assert_eq!(written, 0, "a refused run writes no report");
+    } else {
+        assert_ne!(result.code, 2, "stderr: {}", result.stderr);
+        assert_eq!(written, 2, "a case-sensitive file system holds both");
+    }
+}
+
+/// The error names the two paths, and a path can hold a character that
+/// reorders the text after it.
+#[test]
+fn a_refused_output_path_shows_its_control_characters() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    let result = run_fallow_raw_in_dir(
+        dir.path(),
+        &[
+            "dead-code",
+            "--root",
+            fixture.to_str().expect("utf8 path"),
+            "-o",
+            "r\u{202e}nosj",
+            "--json-file",
+            "r\u{202e}nosj",
+        ],
+    );
+    assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+    assert!(
+        result.stderr.contains(r"--output-file r\u{202E}nosj"),
+        "stderr: {}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains('\u{202e}'), "{:?}", result.stderr);
+}
+
+/// `-` names stdout in many tools. Fallow writes the report to stdout without
+/// a flag, and a file with the name `-` is not what the caller asked for.
+#[test]
+fn a_dash_is_refused_as_an_output_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    for (flag, expected) in [
+        (
+            "-o",
+            "Output defaults to stdout; omit `--output-file` instead of passing `-`.",
+        ),
+        (
+            "--output-file",
+            "Output defaults to stdout; omit `--output-file` instead of passing `-`.",
+        ),
+        ("--sarif-file", "--sarif-file does not write to stdout"),
+        ("--json-file", "--json-file does not write to stdout"),
+    ] {
+        let result = run_fallow_raw_in_dir(
+            dir.path(),
+            &[
+                "dead-code",
+                "--root",
+                fixture.to_str().expect("utf8 path"),
+                flag,
+                "-",
+            ],
+        );
+        assert_eq!(result.code, 2, "{flag} -: stderr: {}", result.stderr);
+        assert!(
+            result.stderr.contains(expected),
+            "{flag} -: stderr: {}",
+            result.stderr
+        );
+        assert!(
+            !dir.path().join("-").exists(),
+            "{flag} - must not create a file with the name `-`"
+        );
+    }
+}
+
 /// The overlap check covers each save flag, not only the two report flags.
 #[test]
 fn refuses_one_file_for_a_saved_baseline_and_the_primary_report() {

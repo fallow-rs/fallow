@@ -198,7 +198,7 @@ fn load_diff_index_from_file(
     quiet: bool,
 ) -> Result<LoadedDiff, DiffStandDown> {
     let text = fallow_engine::diff_source::read_diff_file(path, label)?;
-    Ok(loaded_from_text(text, label, quiet))
+    loaded_from_text(text, label, quiet)
 }
 
 fn load_diff_index_from_reader(
@@ -208,11 +208,11 @@ fn load_diff_index_from_reader(
     quiet: bool,
 ) -> Result<LoadedDiff, DiffStandDown> {
     let text = fallow_engine::diff_source::read_diff_text(reader, label, limit)?;
-    Ok(loaded_from_text(text, label, quiet))
+    loaded_from_text(text, label, quiet)
 }
 
-fn loaded_from_text(text: String, label: &str, quiet: bool) -> LoadedDiff {
-    let index = DiffIndex::from_unified_diff(&text);
+fn loaded_from_text(text: String, label: &str, quiet: bool) -> Result<LoadedDiff, DiffStandDown> {
+    let index = fallow_engine::diff_source::parse_diff(&text, label)?;
     // Not a stand-down: the filter is applied with no added line, so most
     // findings on a source line filter out. Manifest, catalog and override
     // findings bypass the filter. Advisory component findings bypass it too,
@@ -221,18 +221,18 @@ fn loaded_from_text(text: String, label: &str, quiet: bool) -> LoadedDiff {
     // for example through a rename. This warning is only advice.
     if !quiet && index.added_line_count() == 0 {
         eprintln!(
-            "fallow: warning [diff-file]: {label} parsed 0 added lines, so most findings \
+            "fallow: warning [diff-file]: {} parsed 0 added lines, so most findings \
              on a source line filter out. Dependency findings, advisory component findings, \
              and findings on a whole touched file (an unused file, a cycle) still pass. \
-             Verify that the input is a unified diff (look for `+++ b/<path>` headers). \
-             Pure-rename, binary-only, and deletion-only diffs also add no lines."
+             Empty, pure-rename, binary-only, and deletion-only diffs add no lines.",
+            fallow_output::display_text(label)
         );
     }
-    LoadedDiff {
+    Ok(LoadedDiff {
         index,
         raw: text,
         source_label: label.to_owned(),
-    }
+    })
 }
 
 /// Process-wide cache for the diff index resolved at startup, so combined
@@ -519,7 +519,7 @@ where
 /// one caller [`filter_findings_from_env`] documents: a process where
 /// `init_shared_diff` never ran.
 ///
-/// Its three stand-downs print and record nothing, deliberately. This arm is
+/// Its stand-downs print and record nothing, deliberately. This arm is
 /// reachable only when [`DIFF_REQUEST_OUTCOME`] has no writer, so there is no
 /// envelope being assembled in this process for an outcome to reach: an
 /// embedder builds its own report, and `request_outcomes()` is a CLI-layer
@@ -534,37 +534,16 @@ fn filter_findings_from_path(
     radius: u64,
     granularity: Granularity,
 ) -> Vec<CiFinding> {
-    match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > MAX_DIFF_BYTES => {
-            eprintln!(
-                "fallow: FALLOW_DIFF_FILE '{}' is {} bytes (cap {MAX_DIFF_BYTES}); \
-                 skipping diff filter, reporting all findings",
-                path.display(),
-                meta.len()
-            );
-            return findings;
-        }
-        Ok(_) => {}
-        Err(err) => {
-            eprintln!(
-                "fallow: FALLOW_DIFF_FILE '{}' could not be stat'd ({err}); \
-                 skipping diff filter, reporting all findings",
-                path.display()
-            );
-            return findings;
+    let label = format!("$FALLOW_DIFF_FILE {}", path.display());
+    let parsed = fallow_engine::diff_source::read_diff_file(path, &label)
+        .and_then(|text| fallow_engine::diff_source::parse_diff(&text, &label));
+    match parsed {
+        Ok(index) => filter_findings_with_index(findings, &index, mode, radius, granularity),
+        Err(stand_down) => {
+            eprintln!("fallow: {}", stand_down.message());
+            findings
         }
     }
-
-    let Ok(diff) = std::fs::read_to_string(path) else {
-        eprintln!(
-            "fallow: FALLOW_DIFF_FILE '{}' could not be read; \
-             skipping diff filter, reporting all findings",
-            path.display()
-        );
-        return findings;
-    };
-    let index = DiffIndex::from_unified_diff(&diff);
-    filter_findings_with_index(findings, &index, mode, radius, granularity)
 }
 
 fn filter_findings_with_index(
@@ -640,9 +619,11 @@ mod tests {
 
     #[test]
     fn bounded_diff_reader_accepts_exact_limit() {
+        let text = "--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n";
+        let limit = text.len() as u64;
         let loaded =
-            load_diff_index_from_reader(Cursor::new(b"12345678"), "test diff", 8, true).unwrap();
-        assert_eq!(loaded.raw, "12345678");
+            load_diff_index_from_reader(Cursor::new(text), "test diff", limit, true).unwrap();
+        assert_eq!(loaded.raw, text);
     }
 
     #[test]
@@ -690,10 +671,25 @@ mod tests {
     }
 
     #[test]
-    fn bounded_diff_reader_preserves_empty_index_behavior() {
-        let loaded =
-            load_diff_index_from_reader(Cursor::new(b"not a diff"), "test diff", 32, true).unwrap();
-        assert_eq!(loaded.index.added_line_count(), 0);
+    fn an_empty_diff_applies_with_no_added_line() {
+        for text in ["", " \n\n"] {
+            let loaded =
+                load_diff_index_from_reader(Cursor::new(text), "test diff", 32, true).unwrap();
+            assert_eq!(loaded.index.added_line_count(), 0);
+        }
+    }
+
+    #[test]
+    fn text_that_is_not_a_diff_stands_down_as_unreadable() {
+        let stand_down =
+            load_diff_index_from_reader(Cursor::new(b"not a diff"), "test diff", 32, true)
+                .expect_err("text without a file header stands the filter down");
+        assert_eq!(stand_down.reason(), "unreadable");
+        assert!(
+            stand_down.message().contains("reporting all findings"),
+            "{}",
+            stand_down.message()
+        );
     }
 
     /// The retained source label is what `shared_diff_source_label()` serves

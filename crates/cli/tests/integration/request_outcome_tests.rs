@@ -99,7 +99,7 @@ fn placeable_diff(root: &Path) -> String {
         "diff --git a/src/orphan.ts b/src/orphan.ts\n\
          --- a/src/orphan.ts\n\
          +++ b/src/orphan.ts\n\
-         @@ -1,1 +1,1 @@\n\
+         @@ -0,0 +1,1 @@\n\
          +export const orphan = (): number => 2;\n",
     )
     .expect("placeable diff");
@@ -497,7 +497,7 @@ fn an_ambiguous_base_reports_its_reason_without_a_machine_path() {
         "diff --git a/src/a.ts b/src/a.ts\n\
          --- a/src/a.ts\n\
          +++ b/src/a.ts\n\
-         @@ -1,1 +1,1 @@\n\
+         @@ -0,0 +1,1 @@\n\
          +export const a = (): number => 1;\n",
     )
     .expect("ambiguous diff");

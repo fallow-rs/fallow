@@ -181,12 +181,18 @@ pub fn annotation_codeclimate_findings(
             } else if rule_id == "fallow/runtime-review-required" {
                 CodeClimateSeverity::Major
             } else if super::sarif::is_dead_code_rule_id(rule_id) {
-                super::sarif::envelope_rule_level_with_config(kind, rule_id, root, report_config)
-                    .as_deref()
-                    .map_or_else(
-                        || annotation_codeclimate_severity(annotation.level),
-                        sarif_level_to_codeclimate,
-                    )
+                super::sarif::envelope_rule_level_with_config(
+                    kind,
+                    envelope,
+                    rule_id,
+                    root,
+                    report_config,
+                )
+                .as_deref()
+                .map_or_else(
+                    || annotation_codeclimate_severity(annotation.level),
+                    sarif_level_to_codeclimate,
+                )
             } else {
                 annotation_codeclimate_severity(annotation.level)
             };
@@ -245,7 +251,7 @@ fn saved_native_codeclimate_findings(
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
 ) -> Result<Vec<CodeClimateFinding>, String> {
-    let rules = super::sarif::saved_report_rules(root, report_config);
+    let rules = super::sarif::saved_report_rules(envelope, root, report_config);
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             let mut results =

@@ -56,7 +56,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
                         s(it, "function_name"),
                         crate::report::github::constant_parameter_label(it)
                     )),
-                    markdown_table_text(s(it, "reason")),
+                    markdown_table_prose(s(it, "reason")),
                     it.get("value")
                         .and_then(|value| value.get("text"))
                         .and_then(Value::as_str)

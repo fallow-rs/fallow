@@ -735,3 +735,13 @@ pub fn commit_all(dir: &Path, message: &str) {
         &["-c", "commit.gpgsign=false", "commit", "-m", message],
     );
 }
+
+/// Write a diff that changes one line of `file`.
+pub fn write_line_diff(root: &Path, file: &str, line: u32) -> PathBuf {
+    let diff = root.join("pr.diff");
+    let text = format!(
+        "diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -{line} +{line} @@\n-old\n+new\n"
+    );
+    std::fs::write(&diff, text).expect("write the diff");
+    diff
+}

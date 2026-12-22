@@ -327,6 +327,7 @@ fn f1_stream_check_abstain_and_baseline_match_value_oracle() {
     let mut results = sample_results_with_f1_tail(root);
     results.unused_load_data_keys_global_abstain = true;
     let extras = CheckJsonExtraOutputs {
+        production: true,
         baseline: Some(BaselineMatch {
             matched: 3,
             entries: 5,
@@ -429,6 +430,7 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
         let mut results = sample_results_with_f1_tail(root);
         results.unused_load_data_keys_global_abstain = abstain;
         let extras = CheckJsonExtraOutputs {
+            production: true,
             baseline: Some(BaselineMatch {
                 matched: 3,
                 entries: 5,
