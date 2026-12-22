@@ -1,0 +1,202 @@
+//! Source locations of a framework that its config can move.
+//!
+//! A framework loads files by convention, for example the pages in
+//! `src/pages`. A config option can move such a location (`srcDir` of Astro,
+//! `files.routes` of SvelteKit). The static patterns of a plugin name the
+//! default locations. This module gives the same patterns for the configured
+//! locations, so the two never differ in names, extensions or exports.
+
+use std::path::Path;
+
+use super::{Plugin, PluginResult, UsedExportRule, config_parser};
+
+/// Extensions of a location that names one source file, not a directory or an
+/// extensionless module path.
+const SOURCE_EXTENSIONS: &[&str] = &[".js", ".ts", ".mjs", ".mts", ".cjs", ".cts"];
+
+/// One default location and the locations that the config gives for it.
+struct Location {
+    /// The default as the static patterns spell it, such as `src/routes`.
+    default: &'static str,
+    /// The default relative to the plugin root, resolved from the config
+    /// directory.
+    resolved_default: String,
+    /// The possible locations, relative to the plugin root. An empty string is
+    /// the plugin root itself. A path that climbs out of the root keeps its
+    /// leading `../` segments.
+    paths: Vec<String>,
+}
+
+/// The locations that one config file sets.
+pub(super) struct SourceLocations<'a> {
+    config_path: &'a Path,
+    root: &'a Path,
+    entries: Vec<Location>,
+}
+
+impl<'a> SourceLocations<'a> {
+    pub(super) const fn new(config_path: &'a Path, root: &'a Path) -> Self {
+        Self {
+            config_path,
+            root,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Record the possible `values` of the option that moves `default`. `None`
+    /// stands for the default of the tool. A default below an added location
+    /// moves with it, so add `src` before `src/routes`.
+    pub(super) fn add(&mut self, default: &'static str, values: &[Option<String>]) {
+        let resolved_default = self.resolve(default).unwrap_or_default();
+        let parent = self.entries.iter().find_map(|entry| {
+            let name = default.strip_prefix(entry.default)?.strip_prefix('/')?;
+            Some(entry.paths.iter().map(|path| join(path, name)).collect())
+        });
+        let defaults: Vec<String> = parent.unwrap_or_else(|| vec![resolved_default.clone()]);
+        let mut paths = Vec::new();
+        let mut push = |path: String| {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        };
+        for value in values {
+            match value.as_deref().and_then(|value| self.resolve(value)) {
+                Some(path) => push(path),
+                None => defaults.iter().cloned().for_each(&mut push),
+            }
+        }
+        if values.is_empty() {
+            defaults.into_iter().for_each(&mut push);
+        }
+        self.entries.push(Location {
+            default,
+            resolved_default,
+            paths,
+        });
+    }
+
+    /// The possible locations of an added `default`, relative to the root.
+    pub(super) fn paths(&self, default: &str) -> &[String] {
+        self.entries
+            .iter()
+            .find(|entry| entry.default == default)
+            .map_or(&[], |entry| entry.paths.as_slice())
+    }
+
+    /// Whether the config moves at least one location.
+    fn has_moved(&self) -> bool {
+        self.entries.iter().any(Location::has_moved)
+    }
+
+    /// Whether the config moves `default`.
+    pub(super) fn is_moved(&self, default: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.default == default && entry.has_moved())
+    }
+
+    /// Add the static patterns of `plugin` for the configured locations to
+    /// `result`. The patterns replace the static defaults only for a config in
+    /// the plugin root, because a config below the root is another project.
+    pub(super) fn apply(&self, plugin: &dyn Plugin, result: &mut PluginResult) {
+        if !self.has_moved() {
+            return;
+        }
+        let config_dir = self.config_path.parent().unwrap_or(self.root);
+        let is_root_config = config_parser::lexical_normalize(config_dir)
+            == config_parser::lexical_normalize(self.root);
+        result.accumulate_config_entry_patterns = true;
+        result.replace_entry_patterns = is_root_config;
+        result.replace_used_export_rules = is_root_config;
+        for rule in plugin.entry_pattern_rules() {
+            for pattern in self.patterns(&rule.pattern) {
+                let mut moved = rule.clone();
+                moved.parent_relative = pattern.starts_with("../");
+                moved.default_name = (pattern == rule.pattern).then(|| pattern.clone());
+                moved.pattern = pattern;
+                result.entry_patterns.push(moved);
+            }
+        }
+        for rule in plugin.used_export_rules() {
+            for pattern in self.patterns(&rule.path.pattern) {
+                let mut moved = UsedExportRule::new(pattern, rule.exports.iter().cloned());
+                moved.path.parent_relative = moved.path.pattern.starts_with("../");
+                result.used_exports.push(moved);
+            }
+        }
+        for pattern in plugin.always_used() {
+            result.always_used_files.extend(
+                self.patterns(pattern)
+                    .into_iter()
+                    .filter(|moved| moved != pattern && !moved.starts_with("../")),
+            );
+        }
+    }
+
+    /// `pattern` for each configured location. A pattern outside the added
+    /// locations stays as it is.
+    fn patterns(&self, pattern: &str) -> Vec<String> {
+        let Some((location, rest)) = self.find(pattern) else {
+            return vec![pattern.to_owned()];
+        };
+        location
+            .paths
+            .iter()
+            .filter_map(|path| {
+                let names_file = SOURCE_EXTENSIONS
+                    .iter()
+                    .any(|extension| path.ends_with(extension));
+                match rest.strip_prefix('/') {
+                    Some(_) if names_file => None,
+                    Some(tail) => {
+                        Some(fallow_config::glob_validation::literal_dir_glob(path, tail))
+                    }
+                    None if names_file => Some(globset::escape(path)),
+                    None => Some(format!("{}{rest}", globset::escape(path))),
+                }
+            })
+            .collect()
+    }
+
+    /// The most specific added location that holds `path`, and the rest of
+    /// `path` after it.
+    fn find<'p>(&self, path: &'p str) -> Option<(&Location, &'p str)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| Some((entry, path.strip_prefix(entry.default)?)))
+            .filter(|(_, rest)| rest.is_empty() || rest.starts_with(['/', '.']))
+            .max_by_key(|(entry, _)| entry.default.len())
+    }
+
+    /// `value` relative to the plugin root. `None` for a path that names no
+    /// project location.
+    fn resolve(&self, value: &str) -> Option<String> {
+        if let Some(path) = config_parser::normalize_config_path(value, self.config_path, self.root)
+            .or_else(|| {
+                config_parser::parent_relative_config_path(value, self.config_path, self.root)
+            })
+        {
+            return Some(path);
+        }
+        let directory = self.config_path.parent().unwrap_or(self.root);
+        let is_root = !value.is_empty()
+            && !value.starts_with('/')
+            && config_parser::lexical_normalize(&directory.join(value))
+                == config_parser::lexical_normalize(self.root);
+        is_root.then(String::new)
+    }
+}
+
+impl Location {
+    fn has_moved(&self) -> bool {
+        self.paths != [self.resolved_default.as_str()]
+    }
+}
+
+fn join(directory: &str, name: &str) -> String {
+    if directory.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{directory}/{name}")
+    }
+}

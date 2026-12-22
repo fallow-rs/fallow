@@ -2,8 +2,11 @@
 //!
 //! Detects Remix projects and marks route files, root layout, and entry points.
 //! Recognizes conventional route exports (loader, action, meta, etc.).
+//! `appDirectory` in `remix.config` or in the Vite plugin call moves `app`.
 
-use super::Plugin;
+use super::config_parser_option_paths::option_paths;
+use super::source_locations::SourceLocations;
+use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &[
     "@remix-run/node",
@@ -19,6 +22,14 @@ const ENTRY_PATTERNS: &[&str] = &[
     "app/entry.client.{ts,tsx,js,jsx}",
     "app/entry.server.{ts,tsx,js,jsx}",
 ];
+
+const CONFIG_PATTERNS: &[&str] = &[
+    "remix.config.{ts,js,mjs}",
+    "vite.config.{ts,js,mts,mjs,cts,cjs}",
+];
+
+const APP_DIR: &str = "app";
+const APP_DIR_OPTION: &[&str] = &["appDirectory"];
 
 const ALWAYS_USED: &[&str] = &["remix.config.{ts,js,mjs}"];
 
@@ -70,6 +81,7 @@ define_plugin! {
     struct RemixPlugin => "remix",
     enablers: ENABLERS,
     entry_patterns: ENTRY_PATTERNS,
+    config_patterns: CONFIG_PATTERNS,
     config_file_exports: CONFIG_FILE_EXPORTS,
     always_used: ALWAYS_USED,
     tooling_dependencies: TOOLING_DEPENDENCIES,
@@ -80,6 +92,23 @@ define_plugin! {
         ("app/root.{ts,tsx,js,jsx}", ROOT_EXPORTS),
         ("app/entry.server.{ts,tsx,js,jsx}", ENTRY_SERVER_EXPORTS),
     ],
+    resolve_config(ast, root) {
+        let calls = if ast.path.file_stem().is_some_and(|stem| stem == "vite.config") {
+            ast.read_each_vite_plugin_call("@remix-run/dev", "vitePlugin", |_, options| {
+                Some(option_paths(options?, APP_DIR_OPTION))
+            })
+            .unwrap_or_default()
+        } else {
+            vec![ast.option_paths(APP_DIR_OPTION)]
+        };
+        let mut result = PluginResult::default();
+        for values in calls {
+            let mut locations = SourceLocations::new(ast.path, root);
+            locations.add(APP_DIR, &values);
+            locations.apply(&RemixPlugin, &mut result);
+        }
+        result
+    },
 }
 
 #[cfg(test)]
@@ -109,5 +138,32 @@ mod tests {
     fn discovery_hidden_dirs_include_bundle_boundaries() {
         let plugin = RemixPlugin;
         assert_eq!(plugin.discovery_hidden_dirs(), [".client", ".server"]);
+    }
+
+    #[test]
+    fn app_directory_moves_the_app() {
+        let root = std::path::Path::new("/project");
+        for (file, source) in [
+            (
+                "remix.config.js",
+                "module.exports = { appDirectory: './web' };",
+            ),
+            (
+                "vite.config.ts",
+                "import { vitePlugin as remix } from '@remix-run/dev';
+                export default { plugins: [remix({ appDirectory: 'web' })] };",
+            ),
+        ] {
+            let result = RemixPlugin.resolve_fixture(&root.join(file), source, root);
+            assert!(result.replace_entry_patterns, "{file}");
+            assert_eq!(
+                result.entry_patterns[0].pattern,
+                "web/routes/**/*.{ts,tsx,js,jsx}"
+            );
+            assert!(result.used_exports.iter().any(|rule| {
+                rule.path.pattern == "web/root.{ts,tsx,js,jsx}"
+                    && rule.exports.iter().any(|name| name == "Layout")
+            }));
+        }
     }
 }
