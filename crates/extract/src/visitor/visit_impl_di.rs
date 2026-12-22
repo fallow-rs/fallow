@@ -4,12 +4,58 @@ use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 
 use crate::js_text::JsText;
+use crate::visitor::{ImportPresenceFlags, join_dot};
 use fallow_types::extract::{DiFramework, DiKeySite, DiRole};
 
 use super::{
     ModuleInfoExtractor, angular_inject_is_optional, angular_param_inject_token,
     angular_param_is_optional, object_has_any_key, then_callback_member_class,
 };
+
+/// The methods of the runed `Context` class that return the context value, with
+/// the number of arguments of a call.
+pub(in crate::visitor) const CONTEXT_READS: [(&str, usize); 3] =
+    [("get", 0), ("getOr", 1), ("set", 1)];
+
+/// Whether `method` returns the value of a runed `Context`.
+pub(in crate::visitor) fn is_context_read(method: &str) -> bool {
+    CONTEXT_READS.iter().any(|(name, _)| *name == method)
+}
+
+/// The dotted callee of a call that can read a runed `Context`, such as
+/// `Ctx.get` for `Ctx.get()`. The argument count excludes most other calls,
+/// such as `map.get(key)`.
+pub(in crate::visitor) fn context_read_callee(call: &CallExpression<'_>) -> Option<String> {
+    let Expression::StaticMemberExpression(member) = &call.callee else {
+        return None;
+    };
+    let Expression::Identifier(object) = &member.object else {
+        return None;
+    };
+    let method = member.property.name.as_str();
+    CONTEXT_READS
+        .contains(&(method, call.arguments.len()))
+        .then(|| join_dot(object.name.as_str(), method))
+}
+
+/// `Ctx` and the value in `Ctx.set(value)`. The `set` method of a runed
+/// `Context` returns its argument.
+fn setter_argument<'e, 'a>(expr: &'e Expression<'a>) -> Option<(&'e str, &'e Expression<'a>)> {
+    let Expression::CallExpression(call) = expr else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(callee) = &call.callee else {
+        return None;
+    };
+    let Expression::Identifier(context) = &callee.object else {
+        return None;
+    };
+    let [argument] = call.arguments.as_slice() else {
+        return None;
+    };
+    let value = argument.as_expression()?.get_inner_expression();
+    (callee.property.name == "set").then(|| (context.name.as_str(), value))
+}
 
 impl ModuleInfoExtractor {
     /// The Svelte API returns its type argument directly. Other generic
@@ -39,6 +85,190 @@ impl ModuleInfoExtractor {
             return None;
         }
         super::extract_type_reference_name(ty)
+    }
+
+    /// Collect the top-level locals that hold `new Context()` from `runed`. A
+    /// class can use a context that the module declares after it.
+    pub(super) fn record_program_runed_contexts(&mut self, program: &Program<'_>) {
+        let constructors: Vec<&str> = program
+            .body
+            .iter()
+            .filter_map(|statement| match statement {
+                Statement::ImportDeclaration(import) if import.source.value == "runed" => {
+                    import.specifiers.as_ref()
+                }
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|specifier| match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                    if specifier.imported.name() == "Context" =>
+                {
+                    Some(specifier.local.name.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        if constructors.is_empty() {
+            return;
+        }
+        for statement in &program.body {
+            let declaration = match statement {
+                Statement::VariableDeclaration(declaration) => declaration,
+                Statement::ExportDeclaration(export) => match &export.declaration {
+                    Declaration::VariableDeclaration(declaration) => declaration,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                    && let Some(Expression::NewExpression(new_expr)) = declarator
+                        .init
+                        .as_ref()
+                        .map(Expression::get_inner_expression)
+                    && let Expression::Identifier(callee) = &new_expr.callee
+                    && constructors.contains(&callee.name.as_str())
+                {
+                    self.runed_context_locals.insert(id.name.to_string());
+                }
+            }
+        }
+    }
+
+    /// The public members of `class`. A static method that puts a new instance
+    /// into a runed context, such as `return Ctx.set(new Self())`, returns that
+    /// instance.
+    pub(in crate::visitor) fn class_members(
+        &self,
+        class: &Class<'_>,
+        is_angular_class: bool,
+    ) -> Vec<crate::MemberInfo> {
+        let mut members =
+            super::extract_class_members(class, is_angular_class, self.heritage_objects());
+        if !self.is_module_scope() {
+            return members;
+        }
+        for element in &class.body.body {
+            if let ClassElement::MethodDefinition(method) = element
+                && method.r#static
+                && self.returns_instance_through_context(class, method)
+                && let Some(name) = method.key.static_name()
+                && let Some(member) = members
+                    .iter_mut()
+                    .find(|member| member.is_static && name == member.name.as_str())
+            {
+                member.is_instance_returning_static = true;
+            }
+        }
+        members
+    }
+
+    /// Whether the last statement of `method` is `return Ctx.set(new Self())`.
+    /// One instance can go into two contexts: `A.set(B.set(new Self()))`.
+    ///
+    /// `Ctx` is a runed context of this module or an import. The module of an
+    /// import is not known here, and an imported object whose `set` returns a
+    /// different object is rare.
+    fn returns_instance_through_context(
+        &self,
+        class: &Class<'_>,
+        method: &MethodDefinition<'_>,
+    ) -> bool {
+        let Some(body) = method.value.body.as_ref() else {
+            return false;
+        };
+        let Some(Statement::ReturnStatement(ret)) = body.statements.last() else {
+            return false;
+        };
+        let Some(mut expr) = ret.argument.as_ref().map(Expression::get_inner_expression) else {
+            return false;
+        };
+        let mut contexts = 0;
+        while let Some((context, value)) = setter_argument(expr) {
+            if !(self.runed_context_locals.contains(context) || self.has_imported_local(context))
+                || super::visit_factory_returns::formal_params_bind_identifier(
+                    &method.value.params,
+                    context,
+                )
+                || super::visit_factory_returns::statements_declare_identifier(
+                    &body.statements,
+                    context,
+                )
+            {
+                return false;
+            }
+            contexts += 1;
+            expr = value;
+        }
+        let class_name = class.id.as_ref().map(|id| id.name.as_str());
+        contexts > 0 && crate::visitor::helpers::is_self_construction_expression(expr, class_name)
+    }
+
+    /// Whether `name` can be a runed `Context`: an import, or a local of a
+    /// module that imports `runed`. Each other `x.get()` stays out of the
+    /// factory candidates, which have a limit for each module.
+    pub(super) fn can_hold_runed_context(&self, name: &str) -> bool {
+        self.has_import_flag(ImportPresenceFlags::HAS_RUNED) || self.imports_factory_local(name)
+    }
+
+    /// Record a context object or a pair of context functions that declares its
+    /// value type. Each function that gives the value then counts as a factory
+    /// of that type:
+    ///
+    /// - `const Ctx = new Context<T>('key')` with `Context` from `runed` gives
+    ///   `Ctx.get()`, `Ctx.getOr(fallback)` and `Ctx.set(value)`.
+    /// - `const [getT, setT] = createContext<T>()` from `svelte` gives `getT()`
+    ///   and `setT(value)`.
+    pub(super) fn record_typed_context(
+        &mut self,
+        declarator: &VariableDeclarator<'_>,
+        init: &Expression<'_>,
+    ) {
+        if !self.is_module_scope() {
+            return;
+        }
+        let readers: Vec<String> = match (&declarator.id, init) {
+            (BindingPattern::BindingIdentifier(id), Expression::NewExpression(new_expr))
+                if matches!(&new_expr.callee, Expression::Identifier(callee)
+                    if self.is_named_import_from(callee.name.as_str(), "runed", "Context")) =>
+            {
+                CONTEXT_READS
+                    .iter()
+                    .map(|(method, _)| join_dot(id.name.as_str(), method))
+                    .collect()
+            }
+            (BindingPattern::ArrayPattern(pair), Expression::CallExpression(call))
+                if matches!(&call.callee, Expression::Identifier(callee)
+                    if self.is_named_import_from(callee.name.as_str(), "svelte", "createContext")) =>
+            {
+                pair.elements
+                    .iter()
+                    .take(2)
+                    .flatten()
+                    .filter_map(BindingPattern::get_identifier_name)
+                    .map(|name| name.to_string())
+                    .collect()
+            }
+            _ => return,
+        };
+        let type_arguments = match init {
+            Expression::NewExpression(new_expr) => new_expr.type_arguments.as_deref(),
+            Expression::CallExpression(call) => call.type_arguments.as_deref(),
+            _ => None,
+        };
+        let Some(value_type) = type_arguments
+            .and_then(|arguments| arguments.params.first())
+            .and_then(super::extract_type_reference_name)
+        else {
+            return;
+        };
+        for reader in readers {
+            self.strict_factory_return_functions
+                .insert(reader.clone(), value_type.clone());
+            self.factory_return_functions
+                .insert(reader, value_type.clone());
+        }
     }
 
     /// Classify a call as a framework DI provide / inject site, gating each

@@ -8,8 +8,8 @@ use rustc_hash::FxHashSet;
 
 use fallow_types::extract::SemanticFact;
 
-use super::ModuleInfoExtractor;
-use crate::template_usage::ScriptBindingContext;
+use super::{ModuleInfoExtractor, join_dot};
+use crate::template_usage::{ScriptBindingContext, TemplateFactory};
 use crate::{MemberAccess, ModuleInfo};
 
 /// Append template-scanned member accesses to a finished module record,
@@ -81,21 +81,44 @@ impl ModuleInfoExtractor {
         self.markup.locals = locals.iter().map(|local| (*local).to_string()).collect();
     }
 
-    /// Only top-level initializers of imported calls can supply a factory
-    /// result to markup. A reassignment leaves the receiver unknown.
+    /// Add the imports that markup can call and the locals that hold the result
+    /// of such a call. Only a top-level initializer gives a local its result,
+    /// and a reassignment leaves the receiver unknown.
     pub(crate) fn extend_template_factories(&self, context: &mut ScriptBindingContext) {
-        use fallow_types::extract::ImportBindingReferenceKind;
+        use fallow_types::extract::{ImportBindingReferenceKind, ImportedName};
+        context.factory_import_locals.extend(
+            self.imports
+                .iter()
+                .filter(|import| {
+                    !import.is_type_only
+                        && matches!(
+                            import.imported_name(),
+                            ImportedName::Named(_) | ImportedName::Default
+                        )
+                })
+                .map(|import| import.local_name().to_owned()),
+        );
         for reference in &self.import_binding_references {
             if reference.kind == ImportBindingReferenceKind::InitializerCall
                 && reference.through.is_none()
-                && reference.member_path.is_empty()
+                && !reference.member_path.contains('.')
                 && let Some(local) = reference.declared_name.as_deref()
                 && !self.identifier_write_values.contains_key(local)
                 && let Some(import) = self.imports.get(reference.import_index as usize)
             {
-                context
-                    .factory_bindings
-                    .insert(local.to_string(), import.local_name().to_owned());
+                let method: &str = &reference.member_path;
+                let is_namespace = matches!(import.imported_name(), ImportedName::Namespace);
+                let factory = if method.is_empty() {
+                    TemplateFactory::Function(import.local_name().to_owned())
+                } else if is_namespace {
+                    TemplateFactory::Function(join_dot(import.local_name(), method))
+                } else {
+                    TemplateFactory::Method {
+                        object: import.local_name().to_owned(),
+                        method: method.to_owned(),
+                    }
+                };
+                context.factory_bindings.insert(local.to_string(), factory);
             }
         }
     }

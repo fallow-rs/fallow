@@ -116,7 +116,7 @@ impl ModuleInfoExtractor {
                         self.is_named_import_from(local_name, source, imported_name)
                     },
                 );
-            let members = extract_class_members(class, is_angular, self.heritage_objects());
+            let members = self.class_members(class, is_angular);
             self.record_factory_property_class(id);
             if self
                 .flags

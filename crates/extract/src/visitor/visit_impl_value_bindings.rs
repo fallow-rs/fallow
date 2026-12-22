@@ -258,8 +258,7 @@ impl ModuleInfoExtractor {
             Expression::AwaitExpression(await_expr) => (&await_expr.argument, true),
             _ => (init, false),
         };
-        let Some(callee_name) = self.factory_call_callee_name(self.class_carrying_init(call))
-        else {
+        let Some(callee_name) = self.factory_candidate_callee(call) else {
             return;
         };
 
@@ -269,7 +268,7 @@ impl ModuleInfoExtractor {
             // candidate set (and its finalize scan) without bound. At capacity the
             // arm falls through to the no-op `_ =>` arm, identical to skipping.
             BindingPattern::BindingIdentifier(id)
-                if self.factory_return_candidates.len() < MAX_FACTORY_RETURN_CANDIDATES =>
+                if self.factory_return_candidates.len() < self.factory_candidate_limit() =>
             {
                 if self
                     .flags
@@ -370,8 +369,11 @@ impl ModuleInfoExtractor {
         pattern: &ObjectPattern<'_>,
         callee_name: &str,
     ) {
+        let is_context_read = self.is_context_read_name(callee_name);
         for property in &pattern.properties {
-            if self.factory_return_candidates.len() >= MAX_FACTORY_RETURN_CANDIDATES {
+            if self.factory_return_candidates.len() >= self.factory_candidate_limit()
+                || (is_context_read && self.context_read_candidates >= MAX_CONTEXT_READ_CANDIDATES)
+            {
                 return;
             }
             let Some(key) = property.key.static_name() else {
@@ -390,19 +392,24 @@ impl ModuleInfoExtractor {
                     property_path: Some(key.text().into_owned()),
                     is_passed_on: false,
                 });
+            self.context_read_candidates += usize::from(is_context_read);
         }
     }
 
     /// The callee of a bare `identifier(...)` call or an unshadowed
     /// `namespace.exportName(...)` call where `namespace` is a proven
-    /// namespace import (`import * as ns from '...'`). Plain object method
-    /// calls and call-of-a-call (`f()()`) are never matched.
+    /// namespace import (`import * as ns from '...'`). The read of a runed
+    /// context (`Ctx.get()`) also matches. Other object method calls and
+    /// call-of-a-call (`f()()`) are never matched.
     pub(super) fn factory_call_callee_name(&self, expression: &Expression<'_>) -> Option<String> {
         let Expression::CallExpression(call) = expression.get_inner_expression() else {
             return None;
         };
         match call.callee.get_inner_expression() {
-            Expression::Identifier(callee) => Some(callee.name.to_string()),
+            Expression::Identifier(callee) => {
+                let name = callee.name.as_str();
+                (!self.factory_import_is_shadowed(name)).then(|| name.to_string())
+            }
             Expression::StaticMemberExpression(member) => {
                 let Expression::Identifier(object) = member.object.get_inner_expression() else {
                     return None;
@@ -411,12 +418,68 @@ impl ModuleInfoExtractor {
                 if !self.namespace_import_locals.contains(object_name)
                     || self.namespace_like_binding_is_shadowed(object_name)
                 {
-                    return None;
+                    return super::visit_di::context_read_callee(call).filter(|_| {
+                        self.can_hold_runed_context(object_name)
+                            && !self.nested_binding_shadows(object_name)
+                    });
                 }
                 Some(format!("{object_name}.{}", member.property.name))
             }
             _ => None,
         }
+    }
+
+    /// Whether a parameter or a nested local hides the import `name`, so that
+    /// a call of `name` is not a call of the imported factory. A type-only
+    /// import has no value to hide: next to `import type { Store }`, the local
+    /// `const { Store } = await import('./store')` is the class.
+    fn factory_import_is_shadowed(&self, name: &str) -> bool {
+        self.nested_binding_shadows(name)
+            && (self
+                .imports_for_local(name)
+                .any(|import| !import.is_type_only)
+                || self.markup_imports_factory(name))
+    }
+
+    /// Whether `name` in `name.create()` is not the import or class of that
+    /// name. A template local has no declaration in the snippet.
+    pub(super) fn static_call_root_is_shadowed(&self, name: &str) -> bool {
+        self.markup.has_local(name) || self.factory_import_is_shadowed(name)
+    }
+
+    /// Whether a nested scope declares `name`. A catch parameter is in no
+    /// declaration scope, so it has its own check.
+    pub(super) fn nested_binding_shadows(&self, name: &str) -> bool {
+        self.nested_scope_shadows(name) || self.is_catch_param_name(name)
+    }
+
+    /// The factory callee of an initializer. Counts a possible context read
+    /// toward its own limit, and gives nothing above that limit.
+    fn factory_candidate_callee(&mut self, call: &Expression<'_>) -> Option<String> {
+        let callee_name = self.factory_call_callee_name(self.class_carrying_init(call))?;
+        if self.is_context_read_name(&callee_name) {
+            if self.context_read_candidates >= MAX_CONTEXT_READ_CANDIDATES {
+                return None;
+            }
+            self.context_read_candidates += 1;
+        }
+        Some(callee_name)
+    }
+
+    /// Whether a factory callee is a possible context read (`Ctx.get`) and not
+    /// a function of a namespace import.
+    fn is_context_read_name(&self, callee_name: &str) -> bool {
+        callee_name.split_once('.').is_some_and(|(object, method)| {
+            super::visit_di::is_context_read(method)
+                && !self.namespace_import_locals.contains(object)
+        })
+    }
+
+    /// The most factory candidates of this module. The reads of a possible
+    /// context add to the limit, because most of them are not a factory call
+    /// and must not take the place of one.
+    fn factory_candidate_limit(&self) -> usize {
+        MAX_FACTORY_RETURN_CANDIDATES + self.context_read_candidates
     }
 
     /// Record `const TOKEN = new InjectionToken<Interface>(...)` declarations

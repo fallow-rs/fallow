@@ -23,7 +23,7 @@ use fallow_types::extract::ClassHeritageInfo;
 
 use super::helpers::{
     extract_class_generic_instance_bindings, extract_class_instance_bindings,
-    extract_class_members, extract_class_type_parameter_names, extract_implemented_interface_names,
+    extract_class_type_parameter_names, extract_implemented_interface_names,
     extract_super_class_name, extract_super_class_type_args, has_angular_class_decorator,
 };
 use super::{
@@ -234,7 +234,7 @@ impl ModuleInfoExtractor {
         };
         let is_angular = has_angular_class_decorator(class);
         self.record_angular_inputs_outputs(class, is_angular);
-        let members = extract_class_members(class, is_angular, self.heritage_objects());
+        let members = self.class_members(class, is_angular);
         let super_class = extract_super_class_name(class);
         let implemented_interfaces = extract_implemented_interface_names(class);
         let instance_bindings =

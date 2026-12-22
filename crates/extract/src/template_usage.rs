@@ -1,7 +1,8 @@
 use fallow_types::extract::{SinkArgKind, SinkLiteralValue, SinkShape, SinkSite};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BinaryOperator, CallExpression, Expression, ObjectExpression, ObjectPropertyKind, Statement,
+    BinaryOperator, CallExpression, Declaration, Expression, ObjectExpression, ObjectPropertyKind,
+    Program, Statement,
 };
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
@@ -18,8 +19,10 @@ use crate::{MemberAccess, ModuleInfo};
 /// the visitor needs to read a call in markup the same way as in script.
 #[derive(Debug, Default, Clone)]
 pub struct ScriptBindingContext {
-    /// Instance-script locals initialized by a direct call to an imported function.
-    pub(crate) factory_bindings: FxHashMap<String, String>,
+    /// Top-level script locals that hold the result of an imported factory.
+    pub(crate) factory_bindings: FxHashMap<String, TemplateFactory>,
+    /// Import locals that markup can call as a factory: `make().save()`.
+    pub(crate) factory_import_locals: FxHashSet<String>,
     /// Svelte `createEventDispatcher()` bindings.
     pub(crate) event_dispatch_bindings: FxHashSet<String>,
     /// Vue emit bindings: the `defineEmits()` return binding and `$emit`.
@@ -54,7 +57,53 @@ impl StaticSinkValue {
     }
 }
 
+/// The imported factory call that initializes a script local.
+#[derive(Debug, Clone)]
+pub enum TemplateFactory {
+    /// The callee name of `make()` or `ns.make()`.
+    Function(String),
+    /// `object.method()` on an import: the static method of a class, such as
+    /// `Store.create()`, or the read of a runed context, such as `Ctx.get()`.
+    Method { object: String, method: String },
+}
+
 impl ScriptBindingContext {
+    /// Remove the factories of an earlier script block that the top level of
+    /// `program` declares again. The Svelte instance script can hide a name of
+    /// the module script.
+    pub(crate) fn drop_redeclared_factories(&mut self, program: &Program<'_>) {
+        if self.factory_bindings.is_empty() && self.factory_import_locals.is_empty() {
+            return;
+        }
+        for statement in &program.body {
+            let declaration = match statement {
+                Statement::ExportDeclaration(export) => Some(&export.declaration),
+                statement => statement.as_declaration(),
+            };
+            let mut names: Vec<&str> = Vec::new();
+            match declaration {
+                Some(Declaration::VariableDeclaration(variables)) => names.extend(
+                    variables
+                        .declarations
+                        .iter()
+                        .flat_map(|declarator| declarator.id.get_binding_identifiers())
+                        .map(|id| id.name.as_str()),
+                ),
+                Some(Declaration::FunctionDeclaration(function)) => {
+                    names.extend(function.id.as_ref().map(|id| id.name.as_str()));
+                }
+                Some(Declaration::ClassDeclaration(class)) => {
+                    names.extend(class.id.as_ref().map(|id| id.name.as_str()));
+                }
+                _ => {}
+            }
+            for name in names {
+                self.factory_bindings.remove(name);
+                self.factory_import_locals.remove(name);
+            }
+        }
+    }
+
     /// Whether `snippet` names a dispatch or emit binding of the context.
     fn names_event_binding(&self, snippet: &str) -> (bool, bool) {
         (

@@ -13,6 +13,7 @@ fallow_types::flag_set! {
         HAS_VUE_REACTIVITY,
         HAS_VUE_RUNTIME_CORE,
         HAS_SVELTE,
+        HAS_RUNED,
         HAS_ANGULAR,
         HAS_GRAPHQL_REGISTER_ENUM,
         HAS_ORM,
@@ -85,6 +86,7 @@ impl ImportIndex {
             "@vue/reactivity" => self.flags.insert(ImportPresenceFlags::HAS_VUE_REACTIVITY),
             "@vue/runtime-core" => self.flags.insert(ImportPresenceFlags::HAS_VUE_RUNTIME_CORE),
             "svelte" => self.flags.insert(ImportPresenceFlags::HAS_SVELTE),
+            "runed" => self.flags.insert(ImportPresenceFlags::HAS_RUNED),
             "@angular/core" => self.flags.insert(ImportPresenceFlags::HAS_ANGULAR),
             "@nestjs/graphql" | "type-graphql" if !is_type_only => {
                 self.flags
