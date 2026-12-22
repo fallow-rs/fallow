@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use crate::exit_codes::INVALID_INPUT;
 use crate::impact;
+use crate::report::sink::outln;
 use crate::telemetry;
 
 #[derive(Clone, Copy, clap::Subcommand)]
@@ -113,7 +114,7 @@ pub fn render_impact_statusline(root: &Path) -> ExitCode {
         }
         Err(impact::StatuslineLoadError::NewerSchema) => impact::render_statusline_newer_schema(),
     };
-    println!("{rendered}");
+    outln!("{rendered}");
     ExitCode::SUCCESS
 }
 
@@ -152,7 +153,7 @@ fn emit_mutation_json(
     let rendered = json_style
         .serialize_report(value)
         .unwrap_or_else(|_| "{\"error\":\"failed to serialize impact mutation\"}".to_owned());
-    println!("{rendered}");
+    outln!("{rendered}");
     ExitCode::SUCCESS
 }
 
@@ -186,19 +187,19 @@ fn impact_enable(
     }
     if !quiet {
         if newly {
-            println!(
+            outln!(
                 "Fallow Impact enabled for this project. Each `fallow audit` / pre-commit \
                  gate run is recorded in your user config dir (never written into the \
                  repo, never uploaded)."
             );
-            println!(
+            outln!(
                 "Tip: run `{} init --hooks` (or add `--gate-marker pre-commit` to \
                  your existing hook's `fallow audit` line) so blocked-then-fixed \
                  commits are recorded as contained.",
                 crate::report::suggestions::fallow_command()
             );
         } else {
-            println!("Fallow Impact is already enabled.");
+            outln!("Fallow Impact is already enabled.");
         }
     }
     ExitCode::SUCCESS
@@ -248,7 +249,7 @@ fn impact_disable(
         );
     }
     if !quiet {
-        println!(
+        outln!(
             "{}",
             if was_enabled {
                 "Fallow Impact disabled. Existing history is retained."
@@ -303,9 +304,9 @@ fn impact_set_default(
              project to opt in."
         };
         if changed {
-            println!("Fallow Impact default set to {verb}. {body}");
+            outln!("Fallow Impact default set to {verb}. {body}");
         } else {
-            println!("Fallow Impact default was already {verb}.");
+            outln!("Fallow Impact default was already {verb}.");
         }
     }
     ExitCode::SUCCESS
@@ -358,7 +359,7 @@ fn impact_reset(
             (false, true) => "Removed this project's Fallow Impact history.",
             (false, false) => "No Fallow Impact history for this project.",
         };
-        println!("{message}");
+        outln!("{message}");
     }
     ExitCode::SUCCESS
 }
@@ -373,7 +374,7 @@ fn render_impact_status_human(root: &Path, quiet: bool) -> ExitCode {
         |path| path.display().to_string(),
     );
     let key = impact::resolved_project_key(root);
-    println!("{}", status_human(&report, &store, &key, quiet));
+    outln!("{}", status_human(&report, &store, &key, quiet));
     ExitCode::SUCCESS
 }
 
@@ -436,12 +437,12 @@ fn render_impact_status(
             );
         }
     };
-    println!("{rendered}");
+    outln!("{rendered}");
     if is_human && !quiet {
-        println!("  Store key: {}", impact::resolved_project_key(root));
+        outln!("  Store key: {}", impact::resolved_project_key(root));
         match impact::store_path(root) {
-            Some(path) => println!("  Store file: {}", path.display()),
-            None => println!("  Store file: (no user config dir resolved; not persisted)"),
+            Some(path) => outln!("  Store file: {}", path.display()),
+            None => outln!("  Store file: (no user config dir resolved; not persisted)"),
         }
     }
     ExitCode::SUCCESS
@@ -483,12 +484,12 @@ fn render_impact_all(
             );
         }
     };
-    println!("{rendered}");
+    outln!("{rendered}");
     if is_human
         && !quiet
         && let Some(dir) = impact::store_dir()
     {
-        println!("  Stores: {}", dir.display());
+        outln!("  Stores: {}", dir.display());
     }
     ExitCode::SUCCESS
 }

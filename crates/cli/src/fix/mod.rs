@@ -257,8 +257,6 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
                 return Err(exit_invalid_input());
             }
         }
-    } else if matches!(opts.output, OutputFormat::GithubAnnotations) {
-        // A fix plan has no annotations.
     } else {
         let quiet = opts.flags.contains(FixFlags::QUIET);
         if result.has_findings || result.plan.is_some() || opts.plan.is_some() {

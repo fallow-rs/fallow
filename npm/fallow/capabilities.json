@@ -236,6 +236,43 @@
             "status": "supported_with_formats",
             "formats": [
               "human",
+              "json",
+              "github-summary"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "fix"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "setup recommend"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config plugins"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config rule-pack list"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
               "json"
             ],
             "message": "`fallow <command>` supports only <formats>.",

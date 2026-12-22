@@ -465,11 +465,11 @@ fn print_combined_hints(
         return;
     }
 
-    println!(
+    outln!(
         "{}",
         "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`.".dimmed()
     );
-    println!();
+    outln!();
 
     let duplication_payload = duplication_result
         .map(|result| DuplicationReportPayload::<EngineCloneMetadata>::from_report(&result.report));
@@ -479,11 +479,11 @@ fn print_combined_hints(
         health_result.map(|result| &result.report),
         opts.root,
     ) {
-        println!(
+        outln!(
             "{}",
             format!("Next: {}  ({})", step.command, step.reason).dimmed()
         );
-        println!();
+        outln!();
     }
 }
 

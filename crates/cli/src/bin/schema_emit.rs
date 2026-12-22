@@ -1,7 +1,6 @@
 #![expect(
-    clippy::print_stdout,
     clippy::print_stderr,
-    reason = "schema-emit binary prints the regenerated schema to stdout and errors to stderr"
+    reason = "schema-emit binary prints errors to stderr"
 )]
 #![cfg_attr(
     test,
@@ -31,6 +30,7 @@ use fallow_output::duplication_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
     CloneGroupFinding, DuplicationGroup, DuplicationReportPayload,
 };
+use fallow_output::host::sink::{finish_stdout, stdoutln};
 use fallow_output::output_contracts::{
     AuditOutput, BoundariesListLogicalGroup, BoundariesListing, CombinedOutput, FallowOutput,
     ImpactOutput, ListBoundariesOutput, ReviewBriefWireOutput, SecurityGate, SecurityOutput,
@@ -177,7 +177,7 @@ fn committed_schema_source() -> Result<String, String> {
 
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => finish_stdout(ExitCode::SUCCESS),
         Err(err) => {
             eprintln!("fallow-schema-emit: {err}");
             ExitCode::from(fallow_output::exit_code::EXIT_INVALID_INPUT)
@@ -196,7 +196,7 @@ fn run() -> Result<(), String> {
             &fallow_output::SimilarCodeCandidateSnapshot::json_schema(),
         )
         .map_err(|err| format!("failed to serialize snapshot schema: {err}"))?;
-        println!("{pretty}");
+        stdoutln!("{pretty}");
         return Ok(());
     }
     let derived = derived_definitions();
@@ -206,7 +206,7 @@ fn run() -> Result<(), String> {
     normalize_output_punctuation(&mut merged);
     let pretty = serde_json::to_string_pretty(&merged)
         .map_err(|err| format!("failed to serialize merged schema: {err}"))?;
-    println!("{pretty}");
+    stdoutln!("{pretty}");
     Ok(())
 }
 
@@ -1140,6 +1140,8 @@ fn register_per_command_envelope_definitions(generator: &mut schemars::SchemaGen
     let _ = generator.subschema_for::<fallow_types::trace_chain::UnresolvedReason>();
     // Structured error envelope (`--format json` failure path, no `kind`).
     let _ = generator.subschema_for::<fallow_output::ErrorOutput>();
+    // Success document of `--help` and `--version` with `--format json`.
+    let _ = generator.subschema_for::<fallow_output::InfoOutput>();
     let _ = generator.subschema_for::<CodeClimateOutput>();
     let _ = generator.subschema_for::<LeanOutput>();
     let _ = generator.subschema_for::<CodeClimateFinding>();
@@ -1285,7 +1287,9 @@ fn augment_audit_wire_definitions(definitions: &mut Map<String, Value>) -> Resul
 /// Hand-maintained root envelopes that still need top-level `oneOf` entries.
 /// `ErrorOutput` is the `--format json` failure document: it carries no `kind`,
 /// so it is a document-root branch discriminated by the `error: true` field.
-const HAND_MAINTAINED_ROOT_ENVELOPES: &[&str] = &["ErrorOutput"];
+/// `InfoOutput` is the `--help` and `--version` document: one type has two
+/// `kind` values, so it is not a `FallowOutput` variant.
+const HAND_MAINTAINED_ROOT_ENVELOPES: &[&str] = &["ErrorOutput", "InfoOutput"];
 
 /// Schemars emits internally tagged newtype variants as `$ref` plus sibling
 /// constraints. The schema declares draft-07, where `$ref` siblings are ignored
@@ -1335,7 +1339,9 @@ fn rewrite_document_root_one_of(document: &mut Value) -> Result<(), String> {
              discriminated by checking whether the document root is an array. \
              `ErrorOutput` is the `--format json` failure document, emitted on \
              stdout with a non-zero exit; it carries no `kind` and is \
-             discriminated by the `error: true` field. A `--lean` document \
+             discriminated by the `error: true` field. `InfoOutput` is the \
+             document of `--help` and `--version` with `--format json`; its \
+             `kind` is `help` or `version`. A `--lean` document \
              is not a root branch: it validates against `LeanOutput`.",
             root_variants::fallow_output_kind_list()
         )),

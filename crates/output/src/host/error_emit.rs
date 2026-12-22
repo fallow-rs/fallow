@@ -3,6 +3,9 @@
 use std::process::ExitCode;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+pub use fallow_report_protocol::InfoKind;
+use fallow_report_protocol::InfoOutput;
+
 use super::JsonStyle;
 use crate::OutputFormat;
 use crate::exit_code::{ErrorExitCode, INVALID_INPUT};
@@ -181,6 +184,21 @@ pub fn emit_error_with_hint(
         }
     }
     ExitCode::from(exit_code)
+}
+
+/// Write the text of `--help` or `--version` as a JSON success document.
+pub fn emit_info_with_style(kind: InfoKind, message: &str, json_style: JsonStyle) -> ExitCode {
+    match json_style.serialize(&InfoOutput::new(kind, message)) {
+        Ok(json) => {
+            super::sink::stdoutln!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => emit_input_error_with_style(
+            &format!("failed to serialize the output: {error}"),
+            OutputFormat::Json,
+            json_style,
+        ),
+    }
 }
 
 /// Emit an error in the selected JSON style.

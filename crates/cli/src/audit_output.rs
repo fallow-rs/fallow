@@ -996,12 +996,12 @@ fn audit_display_gate(gate: AuditGate) -> AuditDisplayGate {
 /// Print the TTY-only explain tip above the findings sections.
 fn print_audit_explain_tip(show_headers: bool) {
     if show_headers && std::io::stdout().is_terminal() && !crate::report::sink::is_redirected() {
-        println!(
+        outln!(
             "{}",
             "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
-        println!();
+        outln!();
     }
 }
 

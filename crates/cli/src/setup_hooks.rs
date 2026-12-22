@@ -15,6 +15,7 @@ pub use symlink_guard::{execute_agent_hooks, symlinked_hook_target};
 
 #[path = "setup_hooks_gitignore.rs"]
 mod gitignore;
+use crate::report::sink::outln;
 use crate::state_file::{read_optional_text, read_optional_text_in_root as read_in_root};
 pub use gitignore::ensure_gitignore_entry;
 use gitignore::gitignore_needs_entry;
@@ -25,7 +26,7 @@ pub use options::{HookAgentArg, SetupHooksFlags, SetupHooksOptions};
 
 #[path = "setup_hooks_status.rs"]
 mod status;
-use status::{HookInspection, gate_hook_status};
+use status::{HookInspection, gate_hook_status, render_hooks_status_json};
 pub use status::{HookSurfaceStatus, HooksStatusReport, grok_status};
 
 #[path = "setup_hooks_render.rs"]
@@ -177,7 +178,7 @@ pub fn run_hooks_status(
     match output {
         fallow_config::OutputFormat::Json => match render_hooks_status_json(&report, json_style) {
             Ok(json) => {
-                crate::report::sink::outln!("{json}");
+                outln!("{json}");
                 ExitCode::SUCCESS
             }
             Err(error) => crate::error::emit_input_error_with_style(
@@ -187,22 +188,15 @@ pub fn run_hooks_status(
             ),
         },
         fallow_config::OutputFormat::Human => {
-            println!("Git hook: {}", describe_status(&report.git));
-            println!("Claude hook: {}", describe_status(&report.claude));
-            println!("Grok Build hook: {}", describe_status(&report.grok));
-            println!("Codex hook: {}", describe_status(&report.codex_gate));
-            println!("Codex block: {}", describe_status(&report.codex));
+            outln!("Git hook: {}", describe_status(&report.git));
+            outln!("Claude hook: {}", describe_status(&report.claude));
+            outln!("Grok Build hook: {}", describe_status(&report.grok));
+            outln!("Codex hook: {}", describe_status(&report.codex_gate));
+            outln!("Codex block: {}", describe_status(&report.codex));
             ExitCode::SUCCESS
         }
         _ => crate::error::emit_input_error("setup hooks status supports human and json", output),
     }
-}
-
-fn render_hooks_status_json(
-    report: &HooksStatusReport,
-    json_style: crate::json_style::JsonStyle,
-) -> Result<String, serde_json::Error> {
-    json_style.serialize_report(serde_json::json!({ "hooks": report }))
 }
 
 #[derive(Debug, Default)]

@@ -1196,7 +1196,7 @@ fn decision_surface_lines(surface: &fallow_output::DecisionSurface) -> Vec<Strin
     lines
 }
 
-/// Print the decision surface. Caller has already gated on `!quiet`.
+/// Print the decision surface of the brief on stderr. The caller checks `--quiet`.
 fn print_decision_surface_human(surface: &fallow_output::DecisionSurface) {
     for line in decision_surface_lines(surface) {
         eprintln!("{line}");
@@ -1255,11 +1255,10 @@ pub fn print_brief_result(
 /// decisions with structured `actions[]`, never the full brief. Only an unmet
 /// `--type-aware-require` fails it.
 ///
-/// JSON renders the typed decision-surface envelope (`kind:
-/// "decision-surface"`); human / compact / markdown render the apex header.
+/// JSON renders the envelope with `kind: "decision-surface"`. Human output
+/// prints the apex header, also with `--quiet`, because it is the report.
 pub fn print_decision_surface_result(
     result: &AuditResult,
-    quiet: bool,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let surface = result.decision_surface.clone().unwrap_or_default();
@@ -1275,8 +1274,8 @@ pub fn print_decision_surface_result(
             crate::audit::emit_advisory_json(report, "decision-surface", json_style, type_aware)
         }
         _ => {
-            if !quiet {
-                print_decision_surface_human(&surface);
+            for line in decision_surface_lines(&surface) {
+                outln!("{line}");
             }
             ExitCode::SUCCESS
         }

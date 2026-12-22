@@ -6,6 +6,7 @@ use fallow_types::output_dead_code::PolicyViolationFinding;
 use serde_json::json;
 
 use super::{RulePackContext, TestArgs};
+use crate::report::sink::outln;
 use fallow_engine::resolved_run::ResolvedRun;
 
 pub fn run(args: &TestArgs, ctx: &RulePackContext<'_>) -> ExitCode {
@@ -217,11 +218,11 @@ fn emit_human(
     forced_severity: bool,
 ) -> ExitCode {
     if forced_severity {
-        println!("rules.policy-violation is off; testing with warn severity");
+        outln!("rules.policy-violation is off; testing with warn severity");
     }
 
     for summary in summaries.iter().filter(|summary| summary.findings > 0) {
-        println!(
+        outln!(
             "{}  {}/{}  {} finding{}",
             summary.severity,
             summary.pack,
@@ -232,7 +233,7 @@ fn emit_human(
         for finding in findings.iter().filter(|finding| {
             finding.violation.pack == summary.pack && finding.violation.rule_id == summary.rule_id
         }) {
-            println!(
+            outln!(
                 "  {}:{}:{}  matched \"{}\"",
                 fallow_types::path_util::display_relative(root, &finding.violation.path),
                 finding.violation.line,
@@ -247,11 +248,14 @@ fn emit_human(
         .filter(|summary| summary.findings == 0)
         .collect::<Vec<_>>();
     if !empty.is_empty() {
-        println!("no findings:");
+        outln!("no findings:");
         for summary in empty {
-            println!(
+            outln!(
                 "  {}  {}/{}  {}",
-                summary.severity, summary.pack, summary.rule_id, summary.kind
+                summary.severity,
+                summary.pack,
+                summary.rule_id,
+                summary.kind
             );
         }
     }

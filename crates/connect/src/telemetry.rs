@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use fallow_config::OutputFormat;
+use fallow_output::host::emit_report_json;
 use fallow_output::host::run_facts::*;
 use fallow_output::host::sink::outln;
 use serde::Serialize;
@@ -521,6 +522,7 @@ fn status_from(effective: EffectiveConfig, config: Option<TelemetryConfig>) -> T
 
 fn print_status_json(status: &TelemetryStatus, json_style: JsonStyle) -> ExitCode {
     let value = serde_json::json!({
+        "kind": "telemetry-status",
         "telemetry": {
             "state": status.state,
             "source": status.source,
@@ -537,7 +539,7 @@ fn print_status_json(status: &TelemetryStatus, json_style: JsonStyle) -> ExitCod
             "docs": "https://github.com/fallow-rs/fallow/blob/main/docs/telemetry.md"
         }
     });
-    fallow_output::host::emit_report_json(value, "telemetry status", json_style)
+    emit_report_json(value, "telemetry status", json_style)
 }
 
 fn print_status_human(status: TelemetryStatus) -> ExitCode {
@@ -634,7 +636,7 @@ fn set_enabled_at(
                     "config_path": path.display().to_string()
                 }
             });
-            fallow_output::host::emit_report_json(value, "telemetry config", json_style)
+            emit_report_json(value, "telemetry config", json_style)
         }
         _ => {
             outln!(
@@ -652,17 +654,14 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
         match output {
             OutputFormat::Json => {
                 let value = serde_json::json!({
+                    "kind": "telemetry-inspect",
                     "telemetry": {
                         "state": mode_label(effective_config().mode),
                         "inspect_real_command": "FALLOW_TELEMETRY=inspect fallow audit --format json --quiet",
                         "example_command": "fallow telemetry inspect --example"
                     }
                 });
-                return fallow_output::host::emit_report_json(
-                    value,
-                    "telemetry inspect",
-                    json_style,
-                );
+                return emit_report_json(value, "telemetry inspect", json_style);
             }
             _ => {
                 outln!(
@@ -681,6 +680,7 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
     match output {
         OutputFormat::Json => {
             let value = serde_json::json!({
+                "kind": "telemetry-inspect-example",
                 "example": event,
                 "field_purposes": field_purposes(),
                 "transport_headers": transport_headers()
@@ -688,7 +688,7 @@ fn inspect(example: bool, output: OutputFormat, json_style: JsonStyle) -> ExitCo
                     .map(|(header, purpose)| serde_json::json!({ "header": header, "purpose": purpose }))
                     .collect::<Vec<_>>(),
             });
-            fallow_output::host::emit_report_json(value, "telemetry inspect", json_style)
+            emit_report_json(value, "telemetry inspect", json_style)
         }
         _ => {
             outln!(

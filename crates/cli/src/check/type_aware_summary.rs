@@ -2,6 +2,8 @@
 
 use fallow_config::OutputFormat;
 
+use crate::report::sink::outln;
+
 pub(super) fn print_type_aware_summary(result: &super::CheckResult) {
     if !matches!(result.config.output, OutputFormat::Human) {
         return;
@@ -14,7 +16,7 @@ pub(super) fn print_type_aware_summary(result: &super::CheckResult) {
         if !meta.executed && meta.warning_count > 0 {
             return;
         }
-        println!(
+        outln!(
             "{}",
             crate::report::human_status_line(
                 crate::report::type_aware_meta_status(meta),
@@ -23,11 +25,11 @@ pub(super) fn print_type_aware_summary(result: &super::CheckResult) {
         );
         let diagnostic_lines = crate::report::format_type_aware_blocking_diagnostics(meta);
         if !diagnostic_lines.is_empty() {
-            println!(
+            outln!(
                 "  Next: Repair structural TypeScript diagnostics in every selected project and retry."
             );
             for line in diagnostic_lines {
-                println!("{line}");
+                outln!("{line}");
             }
         }
     }

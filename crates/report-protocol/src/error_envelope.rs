@@ -65,6 +65,52 @@ impl ErrorOutput {
     }
 }
 
+/// The `kind` of an `InfoOutput` document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum InfoKind {
+    /// The text of `--help`.
+    Help,
+    /// The text of `--version`.
+    Version,
+}
+
+/// The JSON document that a tool writes to stdout for `--help` and
+/// `--version` when `--format json` is active. It is a success document: it
+/// has a `kind`, `exit_code` 0 and no `error` member.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct InfoOutput {
+    /// The discriminator of the document.
+    pub kind: InfoKind,
+    /// Shared Fallow protocol version.
+    pub protocol_version: u32,
+    /// Version of this document.
+    pub schema_version: u32,
+    /// Type analysis status.
+    pub type_aware: TypeAwareStatus,
+    /// The text that the option prints in human output.
+    pub message: String,
+    /// The process exit code, which is always 0.
+    pub exit_code: u8,
+}
+
+impl InfoOutput {
+    /// Build the document for the given text.
+    #[must_use]
+    pub fn new(kind: InfoKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            protocol_version: crate::REPORT_PROTOCOL_VERSION,
+            schema_version: 1,
+            type_aware: TypeAwareStatus::default(),
+            message: message.into(),
+            exit_code: 0,
+        }
+    }
+}
+
 /// Type analysis status on the report root.
 #[derive(Debug, Clone, Default, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

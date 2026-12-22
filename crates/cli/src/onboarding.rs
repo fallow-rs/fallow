@@ -604,7 +604,7 @@ pub fn run_recommend(
     }
     match render_recommendation_json(&recommendation, json_style) {
         Ok(json) => {
-            println!("{json}");
+            crate::report::sink::outln!("{json}");
             ExitCode::SUCCESS
         }
         Err(e) => crate::error::emit_input_error_with_style(
@@ -647,7 +647,7 @@ fn render_recommendation_json(
 
 /// Concise human summary of a recommendation.
 fn print_recommendation_human(rec: &Recommendation) {
-    print!("{}", recommendation_human_report(rec));
+    crate::report::sink::write_stdout_str(&recommendation_human_report(rec));
 }
 
 /// Build the concise human summary of a recommendation as a string (so the

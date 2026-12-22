@@ -569,7 +569,7 @@ fn output_file_works_with_the_formats_that_write_the_file() {
         assert_eq!(rejection(&argv), None, "{argv:?}");
 
         let mut argv = args.to_vec();
-        argv.extend(["--output-file", "o.out", "--format", "markdown"]);
+        argv.extend(["--output-file", "o.out", "--format", "human"]);
         let message = rejection(&argv).unwrap_or_else(|| panic!("{argv:?} is rejected"));
         assert_eq!(
             message,

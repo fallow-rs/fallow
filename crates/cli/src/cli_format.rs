@@ -74,6 +74,25 @@ pub fn format_from_env() -> Option<Format> {
     parse_format_arg(&val)
 }
 
+/// The error text for a `FALLOW_FORMAT` value that names no format. An empty
+/// value counts as unset.
+pub fn unknown_env_format_error() -> Option<String> {
+    let value = std::env::var_os("FALLOW_FORMAT").filter(|value| !value.is_empty())?;
+    let value = value.to_string_lossy();
+    if parse_format_arg(&value).is_some() {
+        return None;
+    }
+    let names: Vec<String> = Format::value_variants()
+        .iter()
+        .filter_map(Format::to_possible_value)
+        .map(|format| format.get_name().to_owned())
+        .collect();
+    Some(format!(
+        "invalid value '{value}' for 'FALLOW_FORMAT'\n  [possible values: {}]\n",
+        names.join(", ")
+    ))
+}
+
 pub fn parse_format_arg(value: &str) -> Option<Format> {
     Format::from_str(value, true).ok()
 }
@@ -128,17 +147,11 @@ pub fn selected_output(cli: &Cli) -> OutputFormat {
 }
 
 fn cli_format_explicit_from_env_args() -> bool {
-    std::env::args_os()
-        .take_while(|arg| arg != "--")
-        .any(|arg| {
-            let a = arg.to_string_lossy();
-            a == "--format"
-                || a == "--output"
-                || a.starts_with("--format=")
-                || a.starts_with("--output=")
-                || a == "-f"
-                || (a.starts_with("-f") && a.len() > 2)
-        })
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    crate::cli_startup::raw_format_value(&args).is_some()
 }
 
 /// The output format, the quiet mode and the fail-on-findings mode that the
