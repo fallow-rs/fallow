@@ -1498,7 +1498,7 @@ fn report_unreferenced_import_equals_bindings(
 }
 
 fallow_types::flag_set! {
-    /// Flags for [`SemanticReferenceCandidates`].
+    /// Flags for [`semantic_attachment::SemanticReferenceCandidates`].
     struct CandidateFlags {
         CALL_FACTS,
         COMPONENT_CONTRACTS,
@@ -1515,19 +1515,6 @@ fallow_types::flag_set! {
     }
 }
 
-#[derive(Clone, Copy)]
-struct SemanticReferenceCandidates<'a> {
-    mode: fallow_types::shared_state::ExtractionMode,
-    flags: CandidateFlags,
-    module_bindings: &'a rustc_hash::FxHashSet<Span>,
-    subclass_bindings: &'a rustc_hash::FxHashSet<Span>,
-    callback_captures: &'a rustc_hash::FxHashSet<Span>,
-    imported_calls: &'a rustc_hash::FxHashSet<Span>,
-    opaque_loads: &'a rustc_hash::FxHashSet<Span>,
-    sink_callee_roots: &'a [crate::visitor::SinkCalleeRoot],
-    callee_uses: semantic_attachment::CalleeUseScope<'a>,
-}
-
 #[derive(Default)]
 struct SubclassReferenceSpans {
     bindings: rustc_hash::FxHashMap<Span, Span>,
@@ -1540,7 +1527,7 @@ struct SubclassReferenceSpans {
 fn subclass_reference_spans(
     semantic: &oxc_semantic::Semantic<'_>,
     imports: &[ImportInfo],
-    references: SemanticReferenceCandidates<'_>,
+    references: semantic_attachment::SemanticReferenceCandidates<'_>,
 ) -> SubclassReferenceSpans {
     use rustc_hash::FxHashSet;
     let candidates = references.subclass_bindings;
@@ -1697,7 +1684,7 @@ fn compute_semantic_usage_with_candidates(
     exports: &[ExportInfo],
     require_namespace_bindings: &[String],
     template_used: &rustc_hash::FxHashSet<String>,
-    candidates: SemanticReferenceCandidates<'_>,
+    candidates: semantic_attachment::SemanticReferenceCandidates<'_>,
 ) -> SemanticUsage {
     use oxc_semantic::SemanticBuilder;
 
@@ -1721,9 +1708,17 @@ fn compute_semantic_usage_with_candidates(
 
     let (imported_call_reference_spans, import_binding_references) =
         imported_call_facts(&semantic, imports, exports, candidates.imported_calls);
-    let namespace_member_uses = crate::namespace_member_uses::collect(&semantic, imports, exports);
     let (auto_import_candidates, unresolved_type_names) = compute_root_unresolved_names(scoping);
     let flags = candidates.flags;
+    let namespace_member_uses = crate::namespace_member_uses::collect(
+        &semantic,
+        crate::namespace_member_uses::UseRoots {
+            imports,
+            exports,
+            loaded_bindings: candidates.loaded_bindings,
+            template_reads_root: flags.contains(CandidateFlags::TEMPLATE_READS_ROOT),
+        },
+    );
     SemanticUsage {
         import_binding_usage,
         auto_import_candidates,
@@ -1971,7 +1966,7 @@ pub fn compute_import_binding_usage(
         &[],
         import_equals_bindings,
         template_used,
-        SemanticReferenceCandidates {
+        semantic_attachment::SemanticReferenceCandidates {
             mode: fallow_types::shared_state::ExtractionMode::Standard,
             // Only the import binding usage of this probe has a reader.
             flags: CandidateFlags::COMPONENT_CONTRACTS,
@@ -1980,6 +1975,7 @@ pub fn compute_import_binding_usage(
             callback_captures: &rustc_hash::FxHashSet::default(),
             imported_calls: &rustc_hash::FxHashSet::default(),
             opaque_loads: &rustc_hash::FxHashSet::default(),
+            loaded_bindings: &rustc_hash::FxHashSet::default(),
             sink_callee_roots: &[],
             callee_uses: semantic_attachment::CalleeUseScope {
                 uses: &[],

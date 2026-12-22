@@ -504,6 +504,40 @@ pub(super) fn create_synthetic_exports_for_star_re_exports_at_site(
     }
 }
 
+/// Add `default` to the members that the code reads when the module forwards
+/// its default as the module object: each read then goes through that default.
+fn with_forwarded_default(module: &ModuleNode, mut members: Vec<String>) -> Vec<String> {
+    if !members.is_empty() && module.forwards_default_as_module_object() {
+        members.push("default".to_string());
+    }
+    members
+}
+
+fn has_namespace_object_alias(module: &ResolvedModule, local_name: &str) -> bool {
+    module
+        .namespace_object_aliases
+        .iter()
+        .any(|alias| alias.namespace_local == local_name)
+}
+
+fn records_whole_object_use(module: &ResolvedModule, local_name: &str) -> bool {
+    module
+        .whole_object_uses
+        .iter()
+        .any(|name| name == local_name)
+}
+
+/// Whether the code reads `ns.default` of a CommonJS module. That value can be
+/// the module object, so the code can read each export through it.
+fn reads_cjs_module_object(
+    module: &ModuleNode,
+    read_members: &[String],
+    ctx: &AttachContext<'_>,
+) -> bool {
+    read_members.iter().any(|member| member == "default")
+        && ctx.effective_exports.defaults_to_module_object(module)
+}
+
 /// Handle namespace import narrowing for `import * as ns from './x'`.
 ///
 /// If member accesses can be determined, only those exports are marked as used.
@@ -517,17 +551,10 @@ fn narrow_namespace_references(
 ) {
     let source_mod = ctx.module_by_id.get(&site.from_file);
     let read_members = extract_accessed_members(source_mod, sym_local_name);
-    let mut accessed_members = read_members.clone();
-    if !accessed_members.is_empty() && module.forwards_default_as_module_object() {
-        accessed_members.push("default".to_string());
-    }
+    let accessed_members = with_forwarded_default(module, read_members.clone());
 
-    let is_whole_object = source_mod.is_some_and(|module| {
-        module
-            .whole_object_uses
-            .iter()
-            .any(|name| name == sym_local_name)
-    });
+    let is_whole_object = reads_cjs_module_object(module, &read_members, ctx)
+        || source_mod.is_some_and(|module| records_whole_object_use(module, sym_local_name));
 
     // `export { ns }` hands the namespace object itself to consumers the graph
     // cannot enumerate, on an entry point as much as on any other module: the
@@ -561,13 +588,8 @@ fn narrow_namespace_references(
     // exported under its own name.
     let observes_whole_module = is_whole_object
         || (!is_entry_with_no_access && (accessed_members.is_empty() || is_re_exported));
-    let is_alias_source = || {
-        source_mod.is_some_and(|m| {
-            m.namespace_object_aliases
-                .iter()
-                .any(|alias| alias.namespace_local == sym_local_name)
-        })
-    };
+    let is_alias_source =
+        || source_mod.is_some_and(|m| has_namespace_object_alias(m, sym_local_name));
     if observes_whole_module && (is_whole_object || is_re_exported || !is_alias_source()) {
         ctx.observe_whole_namespace_object(module.file_id);
     }
@@ -675,10 +697,7 @@ fn narrow_css_module_references(
 ) {
     let source_mod = ctx.module_by_id.get(&site.from_file);
     let is_whole_object = source_mod.is_some_and(|module| {
-        module
-            .whole_object_uses
-            .iter()
-            .any(|name| name == sym_local_name)
+        records_whole_object_use(module, sym_local_name)
             || default_import_has_whole_object_use(module, sym_local_name)
     });
     let accessed_members = extract_accessed_members(source_mod, sym_local_name);
@@ -696,6 +715,67 @@ fn narrow_css_module_references(
     } else {
         mark_member_exports_referenced_at_site(exports, &accessed_members, &mut mark);
     }
+}
+
+/// Whether the semantic pass saw the whole value of `local_name` leave the
+/// code that the analysis can follow.
+fn has_whole_value_escape(module: &ResolvedModule, local_name: &str) -> bool {
+    module.semantic_facts.iter().any(|fact| {
+        matches!(
+            fact,
+            SemanticFact::NamespaceMemberUse(member_use)
+                if member_use.whole
+                    && member_use.path.is_empty()
+                    && member_use.object == local_name
+        )
+    })
+}
+
+/// Credit the named exports behind a default import of a CommonJS module.
+///
+/// `import e from './e.cjs'` binds the module object, so `e.a` reads the
+/// export `a`. An import without a local name (`(await import('./e.cjs')).default`)
+/// and a binding that escapes can read each export.
+fn narrow_cjs_default_references(
+    module: &mut ModuleNode,
+    site: ReferenceSite,
+    sym_local_name: &str,
+    ctx: &mut AttachContext<'_>,
+) {
+    let source_mod = ctx.module_by_id.get(&site.from_file);
+    let accessed_members = extract_accessed_members(source_mod, sym_local_name);
+    let is_whole_object = sym_local_name.is_empty()
+        || accessed_members.is_empty()
+        || source_mod.is_some_and(|source| {
+            records_whole_object_use(source, sym_local_name)
+                || default_import_has_whole_object_use(source, sym_local_name)
+                || has_whole_value_escape(source, sym_local_name)
+        });
+    if is_whole_object {
+        ctx.observe_whole_namespace_object(module.file_id);
+    }
+    let mut mark = NamespaceMarkContext {
+        module_id: module.file_id,
+        site,
+        kind: ReferenceKind::DefaultImport,
+        namespace: ExportNamespace::Value,
+        effective_exports: ctx.effective_exports,
+        dedup: ctx.dedup,
+    };
+    if is_whole_object {
+        mark_all_exports_referenced_at_site(&mut module.exports, &mut mark);
+        return;
+    }
+    let found_members =
+        mark_member_exports_referenced_at_site(&mut module.exports, &accessed_members, &mut mark);
+    create_synthetic_exports_for_star_re_exports_at_site(
+        &mut module.exports,
+        &module.re_exports,
+        site,
+        &accessed_members,
+        &found_members,
+        ExportNamespace::Value,
+    );
 }
 
 /// Determine the `ReferenceKind` for an imported name.
@@ -1021,6 +1101,12 @@ pub(super) fn attach_symbol_reference(
     }
 
     if is_default_import
+        && ctx
+            .effective_exports
+            .defaults_to_module_object(target_module)
+    {
+        narrow_cjs_default_references(target_module, site, sym.local_name, &mut ctx);
+    } else if is_default_import
         && !sym.local_name.is_empty()
         && (is_css_module_path(&target_module.path) || narrows_default_object_map)
     {

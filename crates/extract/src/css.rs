@@ -70,7 +70,7 @@ static CSS_CLASS_RE: LazyLock<regex::Regex> =
 
 /// Regex to strip quoted strings and `url(...)` content from CSS before class extraction.
 /// Prevents false positives from `content: ".foo"` and `url(./path/file.ext)`.
-static CSS_NON_SELECTOR_RE: LazyLock<regex::Regex> =
+pub(crate) static CSS_NON_SELECTOR_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"(?s)"[^"]*"|'[^']*'|(?i:url)\([^)]*\)"#));
 
 /// Regex to strip the prelude of `@layer` and `@import` at-rules before
@@ -1129,7 +1129,9 @@ pub(crate) fn parse_css_to_module(
     let (mut imports, semantic_facts) = build_css_imports(&stripped, is_scss);
     let exports = if is_css_module_file(path) {
         crate::css_composes::push_composes_from_imports(&stripped, &mut imports);
-        css_module_exports(source, &stripped, is_scss)
+        let mut exports = css_module_exports(source, &stripped, is_scss);
+        crate::css_composes::mark_same_file_uses(&stripped, &mut exports);
+        exports
     } else {
         Vec::new()
     };

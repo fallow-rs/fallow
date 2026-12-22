@@ -248,6 +248,8 @@ mod metro_extra_node_modules;
 mod mkdocs_extra_assets;
 #[path = "integration_test/module_dir_path_references.rs"]
 mod module_dir_path_references;
+#[path = "integration_test/module_object_escapes.rs"]
+mod module_object_escapes;
 #[path = "integration_test/n8n_plugin.rs"]
 mod n8n_plugin;
 #[path = "integration_test/nested_local_path_dependency.rs"]

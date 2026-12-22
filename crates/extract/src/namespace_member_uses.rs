@@ -9,8 +9,14 @@
 //!   Every member below the chain then counts as used;
 //! - a reference inside the namespace body: `export const b = a`.
 //!
-//! The pass follows a `const` alias (`const M = N.Inner; M.x`) and records
-//! its reads as reads of the root.
+//! The pass records the reads of three aliases as reads of the root:
+//!
+//! - a `const` alias: `const M = N.Inner; M.x`;
+//! - a `const` destructuring pattern: `const { Inner } = N; Inner.x`;
+//! - an import alias: `import M = N.Inner; M.x`.
+//!
+//! A component template can read each top-level binding of its script, and this
+//! pass does not see the template, so such an alias is an escape.
 //!
 //! A value under a static key of an object holder (`{ websocket: WebSocket }`)
 //! can be read as `holder[name].prototype.member`. The pass records such a
@@ -19,11 +25,14 @@
 //! records a read of an imported holder under its key. The member pass joins
 //! the two across the module graph.
 //!
-//! The analysis does not know at extraction time which binding is a
-//! namespace or an enum, so the pass records these uses for every import
-//! binding. Analysis reads them for namespace members, reads the escape of
-//! a whole enum (`use(E)`) for enum members, and reads the escape of a
-//! class value (`use(C)`) and `C.prototype.member` for class members.
+//! At extraction time, the pass does not know which binding is a namespace or
+//! an enum. It records these uses for every import binding, and for every
+//! binding of an `import()` or a `require()` call. The analysis then reads:
+//!
+//! - each use for namespace members;
+//! - the escape of a whole enum (`use(E)`) for enum members;
+//! - the escape of a class value (`use(C)`) and `C.prototype.member` for
+//!   class members.
 
 use fallow_types::extract::{
     ExportInfo, HolderValueFact, ImportInfo, ImportedName, MemberKind, NamespaceMemberUseFact,
@@ -31,7 +40,7 @@ use fallow_types::extract::{
 };
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BinaryOperator, BindingPattern, Expression, PropertyKey, TSImportTypeQualifier,
+    BinaryOperator, BindingPattern, Expression, ObjectPattern, PropertyKey, TSImportTypeQualifier,
     VariableDeclarationKind,
 };
 use oxc_semantic::{AstNodes, NodeId, ScopeId, Scoping, Semantic, SymbolId};
@@ -41,13 +50,13 @@ use crate::js_text::JsText;
 use rustc_hash::FxHashSet;
 
 /// How the code uses the value at the end of a member chain.
-enum ChainUse {
+enum ChainUse<'a> {
     /// A read, a call, a type use, or a re-export: only the chain itself.
     Access,
     /// The value leaves the chain, so every member below it can be read.
     Escape,
-    /// `const { a, b } = chain`: the listed keys below the chain.
-    Destructure(Vec<String>),
+    /// `const { a, b } = chain`: the keys of the pattern, below the chain.
+    Destructure(&'a ObjectPattern<'a>),
 }
 
 /// The outermost static member chain over a root identifier.
@@ -57,18 +66,37 @@ pub struct Chain {
     pub segments: Vec<String>,
 }
 
+/// The bindings of a module whose uses [`collect`] records.
+#[derive(Clone, Copy)]
+pub struct UseRoots<'a> {
+    pub imports: &'a [ImportInfo],
+    pub exports: &'a [ExportInfo],
+    /// The local names that `import()` and `require()` calls bind, in any
+    /// scope.
+    pub loaded_bindings: &'a FxHashSet<String>,
+    /// A component template can read the top-level bindings of the module.
+    pub template_reads_root: bool,
+}
+
 /// Collect the namespace member uses and the holder values of a module,
 /// sorted and without repeats.
-pub fn collect(
-    semantic: &Semantic<'_>,
-    imports: &[ImportInfo],
-    exports: &[ExportInfo],
-) -> Vec<SemanticFact> {
+pub fn collect(semantic: &Semantic<'_>, roots: UseRoots<'_>) -> Vec<SemanticFact> {
+    let UseRoots {
+        imports,
+        exports,
+        loaded_bindings,
+        template_reads_root,
+    } = roots;
     let scoping = semantic.scoping();
     let nodes = semantic.nodes();
     let root_scope = scoping.root_scope_id();
-    let mut uses = Uses::default();
-    let mut seen_roots: FxHashSet<SymbolId> = FxHashSet::default();
+    let mut walk = ReferenceWalk {
+        scoping,
+        nodes,
+        template_reads_root,
+        uses: Uses::default(),
+        seen: FxHashSet::default(),
+    };
 
     for import in imports {
         if import.local_name().is_empty() {
@@ -79,7 +107,7 @@ pub fn collect(
         else {
             continue;
         };
-        if seen_roots.insert(symbol) {
+        if walk.seen.insert(symbol) {
             // `import * as X; export { X }` hands the whole module on. The
             // member pass does not follow that re-export, so it is an escape.
             let re_export_escapes = matches!(import.imported_name(), ImportedName::Namespace);
@@ -90,15 +118,17 @@ pub fn collect(
                 re_export_escapes,
                 is_alias: false,
             };
-            record_root_references(scoping, nodes, &root, &mut uses, &mut seen_roots);
+            walk.record_root(&root);
         }
     }
+
+    walk.record_loaded_bindings(loaded_bindings);
 
     if imports
         .iter()
         .any(|import| import.local_name().is_empty() && import.is_type_only)
     {
-        record_import_type_uses(nodes, &mut uses.chains);
+        record_import_type_uses(nodes, &mut walk.uses.chains);
     }
 
     for export in exports {
@@ -125,7 +155,7 @@ pub fn collect(
         let Some(symbol) = scoping.get_binding(root_scope, oxc_str::Ident::from(local)) else {
             continue;
         };
-        if seen_roots.insert(symbol) {
+        if walk.seen.insert(symbol) {
             let root = Root {
                 symbol,
                 object: local,
@@ -133,12 +163,13 @@ pub fn collect(
                 re_export_escapes: false,
                 is_alias: false,
             };
-            record_root_references(scoping, nodes, &root, &mut uses, &mut seen_roots);
+            walk.record_root(&root);
         }
         if is_namespace {
-            record_body_references(semantic, symbol, local, export, &mut uses.chains);
+            record_body_references(semantic, symbol, local, export, &mut walk.uses.chains);
         }
     }
+    let uses = walk.uses;
 
     let facts = namespace_use_facts(uses.chains, uses.class_fields);
     let holder_values = holder_value_facts(uses.holder_values, exports);
@@ -262,66 +293,153 @@ struct Root<'a> {
     is_alias: bool,
 }
 
-/// Record the uses of a binding. A one-step chain `N.a` on a root is already
-/// a member access of the visitor, so only a longer chain and an escape are
-/// recorded for a root.
-///
-/// The pass follows a `const` alias (`const A = N; A.a`) and records the
-/// reads of the alias as reads of the root, so the alias itself is not an
-/// escape. An exported alias is an escape: other modules read it.
-fn record_root_references(
-    scoping: &Scoping,
-    nodes: &AstNodes<'_>,
-    root: &Root<'_>,
-    uses: &mut Uses,
-    seen: &mut FxHashSet<SymbolId>,
-) {
-    let object = root.object;
-    for reference in scoping.get_resolved_references(root.symbol) {
-        let node_id = reference.node_id();
-        let AstKind::IdentifierReference(identifier) = nodes.kind(node_id) else {
-            continue;
-        };
-        let chain = member_chain(nodes, node_id, identifier.span);
-        let path = join_path(&root.prefix, &chain.segments.join("."));
-        if let Some(alias) = const_alias_symbol(nodes, &chain) {
-            if seen.insert(alias) {
-                let alias_root = Root {
-                    symbol: alias,
-                    object,
-                    prefix: path,
-                    re_export_escapes: true,
-                    is_alias: true,
-                };
-                record_root_references(scoping, nodes, &alias_root, uses, seen);
-            }
-            continue;
+/// The walk over the references of each root, and what it recorded.
+struct ReferenceWalk<'s, 'a> {
+    scoping: &'s Scoping,
+    nodes: &'s AstNodes<'a>,
+    template_reads_root: bool,
+    uses: Uses,
+    seen: FxHashSet<SymbolId>,
+}
+
+impl ReferenceWalk<'_, '_> {
+    /// Record the uses of each binding that an `import()` or a `require()`
+    /// call gives. Such a binding can be in any scope. Two scopes can share a
+    /// name, and the analysis joins on the name, so the pass records both.
+    fn record_loaded_bindings(&mut self, names: &FxHashSet<String>) {
+        if names.is_empty() {
+            return;
         }
-        record_any_key_prototype_read(nodes, &chain, object, &path, uses);
-        let chain_use = if root.re_export_escapes && is_export_specifier(nodes, &chain) {
-            ChainUse::Escape
-        } else {
-            classify(nodes, &chain)
+        for symbol in self.scoping.symbol_ids() {
+            let Some(name) = names.get(self.scoping.symbol_name(symbol)) else {
+                continue;
+            };
+            if !self.seen.insert(symbol) {
+                continue;
+            }
+            if self.is_template_visible(symbol) {
+                self.uses.chains.insert((name.clone(), String::new(), true));
+            }
+            self.record_root(&Root {
+                symbol,
+                object: name,
+                prefix: String::new(),
+                re_export_escapes: true,
+                is_alias: false,
+            });
+        }
+    }
+
+    fn is_template_visible(&self, symbol: SymbolId) -> bool {
+        self.template_reads_root
+            && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id()
+    }
+
+    /// Record the uses of a binding. A one-step chain `N.a` on a root is
+    /// already a member access of the visitor, so only a longer chain and an
+    /// escape are recorded for a root.
+    ///
+    /// The pass follows a `const` alias (`const A = N; A.a`) and records the
+    /// reads of the alias as reads of the root, so the alias itself is not an
+    /// escape. An exported alias is an escape: other modules read it.
+    fn record_root(&mut self, root: &Root<'_>) {
+        let (scoping, nodes, object) = (self.scoping, self.nodes, root.object);
+        for reference in scoping.get_resolved_references(root.symbol) {
+            let node_id = reference.node_id();
+            let AstKind::IdentifierReference(identifier) = nodes.kind(node_id) else {
+                continue;
+            };
+            let chain = member_chain(nodes, node_id, identifier.span);
+            let path = join_path(&root.prefix, &chain.segments.join("."));
+            if let Some(alias) =
+                const_alias_symbol(nodes, &chain).or_else(|| import_alias_symbol(nodes, &chain))
+            {
+                self.record_alias(alias, object, path);
+                continue;
+            }
+            record_any_key_prototype_read(nodes, &chain, object, &path, &mut self.uses);
+            let chain_use = if root.re_export_escapes && is_export_specifier(nodes, &chain) {
+                ChainUse::Escape
+            } else {
+                classify(nodes, &chain)
+            };
+            match chain_use {
+                ChainUse::Access => {
+                    if chain.segments.len() > 1 || (root.is_alias && !path.is_empty()) {
+                        self.uses.chains.insert((object.to_string(), path, false));
+                    }
+                }
+                ChainUse::Escape if is_class_field_value(nodes, &chain) => {
+                    self.uses.class_fields.insert((object.to_string(), path));
+                }
+                ChainUse::Escape => {
+                    if let Some(holder) = object_holder(nodes, &chain) {
+                        record_holder_value(scoping, nodes, holder, object, &path, &mut self.uses);
+                    }
+                    self.uses.chains.insert((object.to_string(), path, true));
+                }
+                ChainUse::Destructure(pattern) => {
+                    let can_follow = is_unexported_const(nodes, &chain);
+                    self.record_destructured(pattern, object, &path, can_follow);
+                }
+            }
+        }
+    }
+
+    /// Record the uses of the binding `alias`, which holds the value at
+    /// `path` under `object`.
+    fn record_alias(&mut self, alias: SymbolId, object: &str, path: String) {
+        if self.is_template_visible(alias) {
+            self.uses.chains.insert((object.to_string(), path, true));
+        } else if self.seen.insert(alias) {
+            self.record_root(&Root {
+                symbol: alias,
+                object,
+                prefix: path,
+                re_export_escapes: true,
+                is_alias: true,
+            });
+        }
+    }
+
+    /// Record each key of `const { a, b: { c } } = chain` as a read below
+    /// `path`, and follow each binding of the pattern as an alias. A binding
+    /// that code can assign again, or that other modules read, is an escape.
+    fn record_destructured(
+        &mut self,
+        pattern: &ObjectPattern<'_>,
+        object: &str,
+        path: &str,
+        can_follow: bool,
+    ) {
+        let Some(keys) = static_pattern_keys(pattern) else {
+            self.uses
+                .chains
+                .insert((object.to_string(), path.to_string(), true));
+            return;
         };
-        match chain_use {
-            ChainUse::Access => {
-                if chain.segments.len() > 1 || (root.is_alias && !path.is_empty()) {
-                    uses.chains.insert((object.to_string(), path, false));
+        for (key, property) in keys.into_iter().zip(&pattern.properties) {
+            let key_path = join_path(path, &key);
+            self.uses
+                .chains
+                .insert((object.to_string(), key_path.clone(), false));
+            let target = match &property.value {
+                BindingPattern::AssignmentPattern(assignment) => &assignment.left,
+                value => value,
+            };
+            match target {
+                BindingPattern::ObjectPattern(nested) => {
+                    self.record_destructured(nested, object, &key_path, can_follow);
                 }
-            }
-            ChainUse::Escape if is_class_field_value(nodes, &chain) => {
-                uses.class_fields.insert((object.to_string(), path));
-            }
-            ChainUse::Escape => {
-                if let Some(holder) = object_holder(nodes, &chain) {
-                    record_holder_value(scoping, nodes, holder, object, &path, uses);
+                BindingPattern::BindingIdentifier(id) if can_follow => {
+                    if let Some(symbol) = id.symbol_id.get() {
+                        self.record_alias(symbol, object, key_path);
+                    }
                 }
-                uses.chains.insert((object.to_string(), path, true));
-            }
-            ChainUse::Destructure(keys) => {
-                for key in keys {
-                    uses.chains
-                        .insert((object.to_string(), join_path(&path, &key), false));
+                _ => {
+                    self.uses
+                        .chains
+                        .insert((object.to_string(), key_path, true));
                 }
             }
         }
@@ -516,6 +634,38 @@ fn const_alias_symbol(nodes: &AstNodes<'_>, chain: &Chain) -> Option<SymbolId> {
     (!declarator.is_exported).then_some(declarator.symbol)
 }
 
+/// The symbol of the import alias that `chain` gives: `import A = N.Inner`.
+/// Other modules read an exported alias, so the pass does not follow it.
+fn import_alias_symbol(nodes: &AstNodes<'_>, chain: &Chain) -> Option<SymbolId> {
+    let declaration_id = nodes.parent_id(chain.node);
+    let AstKind::TSImportEqualsDeclaration(declaration) = nodes.kind(declaration_id) else {
+        return None;
+    };
+    if is_export_declaration(nodes.parent_kind(declaration_id)) {
+        return None;
+    }
+    declaration.id.symbol_id.get()
+}
+
+fn is_export_declaration(kind: AstKind<'_>) -> bool {
+    matches!(
+        kind,
+        AstKind::ExportNamedDeclaration(_) | AstKind::ExportDeclaration(_)
+    )
+}
+
+/// Whether `chain` initializes a `const` declaration that is not an
+/// `export const`.
+fn is_unexported_const(nodes: &AstNodes<'_>, chain: &Chain) -> bool {
+    let (outer, _) = unwrap_upward(nodes, chain.node, chain.span);
+    let declaration_id = nodes.parent_id(nodes.parent_id(outer));
+    matches!(
+        nodes.kind(declaration_id),
+        AstKind::VariableDeclaration(declaration)
+            if declaration.kind == VariableDeclarationKind::Const
+    ) && !is_export_declaration(nodes.parent_kind(declaration_id))
+}
+
 /// A `const` binding that the value at the end of a chain initializes.
 struct ConstDeclarator {
     symbol: SymbolId,
@@ -548,10 +698,7 @@ fn const_declarator(nodes: &AstNodes<'_>, chain: &Chain) -> Option<ConstDeclarat
     if declaration.kind != VariableDeclarationKind::Const {
         return None;
     }
-    let is_exported = matches!(
-        nodes.parent_kind(declaration_id),
-        AstKind::ExportNamedDeclaration(_) | AstKind::ExportDeclaration(_)
-    );
+    let is_exported = is_export_declaration(nodes.parent_kind(declaration_id));
     let is_module_level =
         is_exported || matches!(nodes.parent_kind(declaration_id), AstKind::Program(_));
     Some(ConstDeclarator {
@@ -652,8 +799,8 @@ fn record_body_references(
                 ChainUse::Escape => {
                     uses.insert((object.to_string(), path, true));
                 }
-                ChainUse::Destructure(keys) => {
-                    for key in keys {
+                ChainUse::Destructure(pattern) => {
+                    for key in static_pattern_keys(pattern).unwrap_or_default() {
                         uses.insert((object.to_string(), join_path(&path, &key), false));
                     }
                 }
@@ -771,7 +918,7 @@ fn is_export_specifier(nodes: &AstNodes<'_>, chain: &Chain) -> bool {
 
 /// How the code uses the value at the end of `chain`. An unknown context is
 /// an escape, so an unclear use never leaves a live member reported.
-fn classify(nodes: &AstNodes<'_>, chain: &Chain) -> ChainUse {
+fn classify<'a>(nodes: &AstNodes<'a>, chain: &Chain) -> ChainUse<'a> {
     let (outer, outer_span) = unwrap_upward(nodes, chain.node, chain.span);
     let parent = nodes.parent_id(outer);
     if parent == outer
@@ -784,7 +931,14 @@ fn classify(nodes: &AstNodes<'_>, chain: &Chain) -> ChainUse {
         AstKind::VariableDeclarator(declarator)
             if declarator.init.as_ref().map(GetSpan::span) == Some(outer_span) =>
         {
-            destructured_keys(&declarator.id).map_or(ChainUse::Escape, ChainUse::Destructure)
+            match &declarator.id {
+                BindingPattern::ObjectPattern(pattern)
+                    if static_pattern_keys(pattern).is_some() =>
+                {
+                    ChainUse::Destructure(pattern)
+                }
+                _ => ChainUse::Escape,
+            }
         }
         _ => ChainUse::Escape,
     }
@@ -846,6 +1000,11 @@ pub fn destructured_keys(pattern: &BindingPattern<'_>) -> Option<Vec<String>> {
     let BindingPattern::ObjectPattern(object) = pattern else {
         return None;
     };
+    static_pattern_keys(object)
+}
+
+/// The keys of an object pattern. See [`destructured_keys`].
+fn static_pattern_keys(object: &ObjectPattern<'_>) -> Option<Vec<String>> {
     if object.rest.is_some() {
         return None;
     }

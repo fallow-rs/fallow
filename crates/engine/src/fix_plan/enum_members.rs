@@ -153,8 +153,9 @@ pub(super) struct EnumMemberFixInput<'a, 'member, 'reader> {
     pub(super) members_by_file:
         &'a FxHashMap<PathBuf, Vec<&'member fallow_types::results::UnusedMember>>,
     /// True when the analysis found the enum `name` of the file at `path`
-    /// an unused export. Only such an enum may lose its whole declaration;
-    /// the other enums lose their members, and an empty enum stays.
+    /// an unused export. Only such an enum may lose its whole declaration or
+    /// all its members. Other code still uses the other enums, so each of
+    /// them keeps its members when none would be left.
     pub(super) foldable: &'a dyn Fn(&Path, &str) -> bool,
     pub(super) hashes: &'a CapturedHashes,
     pub(super) plan: &'a mut FixPlan<'reader>,
@@ -173,8 +174,9 @@ pub(super) struct EnumMemberFixInput<'a, 'member, 'reader> {
 /// removed member gets an initializer with its old value, so no kept value
 /// changes. When that old value is not a known integer, the enum gets no
 /// edit and no record. An exported enum whose members are all unused is
-/// removed as a whole when the enum itself is an unused export. A file that
-/// does not parse gets no edit.
+/// removed as a whole when the enum itself is an unused export. When other
+/// code still uses such an enum, each member stays and gets a skip record. A
+/// file that does not parse gets no edit.
 pub(super) fn apply_enum_member_fixes(input: EnumMemberFixInput<'_, '_, '_>) {
     let EnumMemberFixInput {
         root,
@@ -207,15 +209,17 @@ pub(super) fn apply_enum_member_fixes(input: EnumMemberFixInput<'_, '_, '_>) {
         let mut folded = detect_folded_enums(&index, &lines, &member_fixes);
         folded.retain(|fold| foldable(path, &fold.parent_name));
 
-        let kept = queue_enum_edits(EnumFileEdits {
+        let QueuedEnumEdits { kept, emptied } = queue_enum_edits(EnumFileEdits {
             path,
             content: &content,
             line_ending: meta.line_ending,
             index: &index,
             member_fixes: &member_fixes,
             folded: &folded,
+            foldable: &|name| foldable(path, name),
             plan,
         });
+        record_emptied_enum_members(relative, path, &emptied, output, plan, fixes);
 
         if dry_run {
             record_enum_member_dry_run(EnumMemberDryRunInput {
@@ -251,12 +255,22 @@ struct EnumFileEdits<'a, 'p, 'reader> {
     index: &'a SourceEditIndex,
     member_fixes: &'a [EnumMemberFix],
     folded: &'a [FoldedEnum],
+    /// Whether the enum of this name may lose all its members.
+    foldable: &'p dyn Fn(&str) -> bool,
     plan: &'p mut FixPlan<'reader>,
 }
 
+/// The result of [`queue_enum_edits`].
+struct QueuedEnumEdits<'a> {
+    kept: KeptEnumFixes<'a>,
+    /// The fixes that would remove every member of an enum in use.
+    emptied: Vec<&'a EnumMemberFix>,
+}
+
 /// Queue one group of edits for each folded enum and for each enum with
-/// member fixes, and return the fixes whose group went in.
-fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> KeptEnumFixes<'a> {
+/// member fixes, and return the fixes whose group went in. An enum that other
+/// code still uses and that would lose every member gets no edit.
+fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> QueuedEnumEdits<'a> {
     let EnumFileEdits {
         path,
         content,
@@ -264,6 +278,7 @@ fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> KeptEnumFixes<'a> {
         index,
         member_fixes,
         folded,
+        foldable,
         plan,
     } = input;
     let mut parents: Vec<&str> = input
@@ -274,6 +289,7 @@ fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> KeptEnumFixes<'a> {
     parents.sort_unstable();
     parents.dedup();
     let mut kept: KeptEnumFixes<'a> = rustc_hash::FxHashSet::default();
+    let mut emptied: Vec<&'a EnumMemberFix> = Vec::new();
     for parent in parents {
         if let Some(fold) = folded.iter().find(|fold| fold.parent_name == parent) {
             let lines: Vec<usize> = (fold.range.start_line..=fold.range.end_line).collect();
@@ -284,6 +300,10 @@ fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> KeptEnumFixes<'a> {
             continue;
         }
         for enum_fixes in fixes_by_enum(index, member_fixes, parent) {
+            if !foldable(parent) && removes_every_member(index, parent, &enum_fixes) {
+                emptied.extend(enum_fixes);
+                continue;
+            }
             let Some(group) = enum_member_edits(index, parent, &enum_fixes) else {
                 continue;
             };
@@ -296,7 +316,62 @@ fn queue_enum_edits<'a>(input: EnumFileEdits<'a, '_, '_>) -> KeptEnumFixes<'a> {
             }
         }
     }
-    kept
+    QueuedEnumEdits { kept, emptied }
+}
+
+/// Whether `enum_fixes` name each member of their enum.
+fn removes_every_member(
+    index: &SourceEditIndex,
+    parent: &str,
+    enum_fixes: &[&EnumMemberFix],
+) -> bool {
+    enum_fixes
+        .first()
+        .and_then(|fix| u32::try_from(fix.line_idx + 1).ok())
+        .and_then(|line| index.enum_on_line(parent, line))
+        .is_some_and(|enumeration| {
+            enumeration.complete
+                && enumeration
+                    .members
+                    .iter()
+                    .all(|(member, _)| enum_fixes.iter().any(|fix| fix.member_name == *member))
+        })
+}
+
+const EMPTIED_ENUM_HELP: &str = "Preserved because this fix would remove every member of an enum that other code still uses. Remove the uses of the enum first, then run `fallow fix --dry-run` and review the new preview. If the code uses these members in a way that the analysis does not see, suppress the findings.";
+
+/// Record a skip entry for each member of an enum that would lose every
+/// member while other code still uses the enum.
+fn record_emptied_enum_members(
+    relative: &Path,
+    path: &Path,
+    emptied: &[&EnumMemberFix],
+    output: OutputFormat,
+    plan: &mut FixPlan<'_>,
+    fixes: &mut Vec<serde_json::Value>,
+) {
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    for fix in emptied {
+        let line = fix.line_idx + 1;
+        if !matches!(output, OutputFormat::Json) {
+            let text = format!(
+                "Kept {relative}:{line} `{}.{}` as it is: other code still uses the enum, and the fix would remove every member of it.",
+                fix.parent_name, fix.member_name,
+            );
+            plan.note(path, line, text);
+        }
+        fixes.push(serde_json::json!({
+            "type": "remove_enum_member",
+            "path": relative,
+            "line": line,
+            "parent": fix.parent_name,
+            "name": fix.member_name,
+            "applied": false,
+            "skipped": true,
+            "skip_reason": super::unplanned::NO_SAFE_EDIT,
+            "help": EMPTIED_ENUM_HELP,
+        }));
+    }
 }
 
 /// The fixes whose queued edits went in: `(parent, None)` for the fold of an
@@ -713,6 +788,53 @@ mod tests {
         assert_eq!(fixes[0]["type"], "remove_export");
         assert_eq!(fixes[0]["name"], "Status");
         assert_eq!(fixes[0]["applied"], true);
+    }
+
+    /// An enum that other code uses keeps its members when the fix would
+    /// remove all of them. A fix that leaves a member still applies.
+    #[test]
+    fn enum_fix_never_empties_an_enum_in_use() {
+        for (unused, expected) in [
+            (
+                &[("Active", 2_u32), ("Inactive", 3)] as &[(&str, u32)],
+                "export enum Status {\n  Active,\n  Inactive,\n}\n",
+            ),
+            (&[("Inactive", 3)], "export enum Status {\n  Active,\n}\n"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let file = root.join("status.ts");
+            std::fs::write(&file, "export enum Status {\n  Active,\n  Inactive,\n}\n").unwrap();
+            let members: Vec<UnusedMember> = unused
+                .iter()
+                .map(|(name, line)| make_enum_member(&file, "Status", name, *line))
+                .collect();
+            let mut members_by_file: FxHashMap<PathBuf, Vec<&UnusedMember>> = FxHashMap::default();
+            members_by_file.insert(file.clone(), members.iter().collect());
+
+            let mut fixes = Vec::new();
+            let mut plan = FixPlan::for_root(root).unwrap();
+            apply_enum_member_fixes(EnumMemberFixInput {
+                root,
+                members_by_file: &members_by_file,
+                foldable: &|_, _| false,
+                hashes: &capture_hashes(&[&file]),
+                plan: &mut plan,
+                output: OutputFormat::Json,
+                dry_run: false,
+                fixes: &mut fixes,
+            });
+            let _ = plan.commit();
+
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
+            assert_eq!(fixes.len(), unused.len());
+            let withheld = unused.len() == 2;
+            for fix in &fixes {
+                assert_eq!(fix["type"], "remove_enum_member");
+                assert_eq!(fix["applied"], !withheld);
+                assert_eq!(fix["skip_reason"] == "no_safe_edit", withheld);
+            }
+        }
     }
 
     #[test]

@@ -1207,6 +1207,21 @@ fn collect_namespace_export_indices(
         },
         indices,
     );
+    // `export { default } from './x.cjs'` hands on the module object of the
+    // CommonJS module, so a reference can read each of its exports.
+    if name == "default" && effective_exports.defaults_to_module_object(module) {
+        indices.clear();
+        indices.extend((0..module.exports.len()).filter(|&index| {
+            let slot_name = module.exports[index].name.to_string();
+            effective_exports.is_declaration_slot(
+                &module.exports,
+                file_id,
+                &slot_name,
+                namespace,
+                index,
+            )
+        }));
+    }
 }
 
 fn collect_namespace_references(

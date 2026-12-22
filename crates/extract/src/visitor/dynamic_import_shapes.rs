@@ -10,12 +10,13 @@ use oxc_ast::ast::ImportPhase;
 ///
 /// Contrast `extract_destructured_names`, which silently drops a computed key. Here a
 /// single unnameable key makes the WHOLE pattern opaque, because a caller crediting
-/// class members off it must abstain rather than credit only the keys it can see.
+/// class members or module exports off it must abstain rather than credit only the
+/// keys it can see.
 ///
 /// A nested pattern (`{ a: { b } }`) yields `a` only. `b` belongs to whatever type
 /// `a` has, not to the factory's class, and crediting it would credit a same-named
 /// member of an unrelated class.
-pub(super) fn destructured_factory_keys(obj_pat: &ObjectPattern<'_>) -> Option<Vec<String>> {
+pub(super) fn destructured_static_keys(obj_pat: &ObjectPattern<'_>) -> Option<Vec<String>> {
     if obj_pat.rest.is_some() {
         return None;
     }
@@ -28,10 +29,11 @@ pub(super) fn destructured_factory_keys(obj_pat: &ObjectPattern<'_>) -> Option<V
 
 /// The statically named keys of a destructuring pattern, SKIPPING any it cannot name.
 ///
-/// Deliberately not `destructured_factory_keys`: this one drops a computed key and
+/// Deliberately not `destructured_static_keys`: this one drops a computed key and
 /// keeps the rest, which is what callers tracking local bindings want. A caller that
 /// must know the pattern could expose an unnamed property has to abstain instead, and
-/// wants that function.
+/// wants that function. An empty list can mean a rest element, so a caller that
+/// credits module exports wants that function too.
 pub(super) fn extract_destructured_names(obj_pat: &ObjectPattern<'_>) -> Vec<String> {
     if obj_pat.rest.is_some() {
         return Vec::new();
@@ -267,6 +269,9 @@ pub(super) struct ImportThenCallback {
     pub(super) destructured_names: Vec<String>,
     pub(super) destructured_locals: Vec<(String, String)>,
     pub(super) local_name: Option<String>,
+    /// The callback pattern has a rest element or a computed key, so it can
+    /// read each export of the module.
+    pub(super) reads_whole_module: bool,
     pub(super) callback_start: u32,
 }
 
@@ -323,6 +328,7 @@ fn arrow_then_callback(
                 destructured_names: names,
                 destructured_locals,
                 local_name: None,
+                reads_whole_module: false,
                 callback_start: arrow.span.start,
             });
         }
@@ -332,6 +338,7 @@ fn arrow_then_callback(
             destructured_names: Vec::new(),
             destructured_locals: Vec::new(),
             local_name: Some(param_name),
+            reads_whole_module: false,
             callback_start: arrow.span.start,
         });
     }
@@ -347,22 +354,26 @@ fn then_callback_from_pattern(
     callback_start: u32,
 ) -> Option<ImportThenCallback> {
     match pattern {
-        BindingPattern::ObjectPattern(obj_pat) => Some(ImportThenCallback {
-            sources,
-            import_span,
-            destructured_names: extract_destructured_names(obj_pat),
-            destructured_locals: super::declarations::extract_dynamic_import_destructured_locals(
-                obj_pat,
-            ),
-            local_name: None,
-            callback_start,
-        }),
+        BindingPattern::ObjectPattern(obj_pat) => {
+            let names = destructured_static_keys(obj_pat);
+            Some(ImportThenCallback {
+                sources,
+                import_span,
+                reads_whole_module: names.is_none(),
+                destructured_names: names.unwrap_or_default(),
+                destructured_locals:
+                    super::declarations::extract_dynamic_import_destructured_locals(obj_pat),
+                local_name: None,
+                callback_start,
+            })
+        }
         BindingPattern::BindingIdentifier(id) => Some(ImportThenCallback {
             sources,
             import_span,
             destructured_names: Vec::new(),
             destructured_locals: Vec::new(),
             local_name: Some(id.name.to_string()),
+            reads_whole_module: false,
             callback_start,
         }),
         _ => None,
@@ -392,15 +403,24 @@ fn extract_member_names_from_object(
     obj: &oxc_ast::ast::ObjectExpression<'_>,
     param_name: &str,
 ) -> Option<Vec<String>> {
-    let mut names = Vec::new();
-    for prop in &obj.properties {
-        if let ObjectPropertyKind::ObjectProperty(p) = prop
-            && let Expression::StaticMemberExpression(member) = &p.value
-            && let Expression::Identifier(obj) = &member.object
-            && obj.name == param_name
-        {
-            names.push(member.property.name.to_string());
-        }
-    }
-    if names.is_empty() { None } else { Some(names) }
+    // A spread or another value can read more of the module than the direct
+    // members, so the caller then follows the parameter itself.
+    let names = obj
+        .properties
+        .iter()
+        .map(|prop| match prop {
+            ObjectPropertyKind::ObjectProperty(property) if !property.computed => {
+                match &property.value {
+                    Expression::StaticMemberExpression(member)
+                        if matches!(&member.object, Expression::Identifier(object) if object.name == param_name) =>
+                    {
+                        Some(member.property.name.to_string())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!names.is_empty()).then_some(names)
 }

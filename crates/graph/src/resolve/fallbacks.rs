@@ -581,38 +581,6 @@ pub(super) fn package_imports_workspace_target(
         .find(|package_name| package_name == owner)
 }
 
-/// Return the workspace package that a direct bare import reached through its
-/// install link.
-///
-/// npm, yarn and pnpm link a workspace package into `node_modules`, so an
-/// import such as `@acme/lib/x` resolves to the source file of the package.
-/// Node.js uses the first `node_modules/@acme/lib` in the ancestor directories
-/// of the importing file. The package receives the credit only when that link
-/// points at the workspace package root and the resolved file is inside it. An
-/// import that only a tsconfig `paths` alias or a bundler alias resolves has no
-/// such link, so it keeps its plain internal edge.
-pub(super) fn installed_workspace_package_target(
-    ctx: &ResolveContext<'_>,
-    from_file: &Path,
-    specifier: &str,
-    resolved_file: &Path,
-) -> Option<String> {
-    let name = super::package_credit::package_usage_name_for_external_bare_specifier(specifier)?;
-    let workspace_root = *ctx.workspace_roots.get(name.as_str())?;
-    let resolved = ctx
-        .canonicalize_cache
-        .get(resolved_file)
-        .unwrap_or_else(|| resolved_file.to_path_buf());
-    if !resolved.starts_with(workspace_root) {
-        return None;
-    }
-    let installed = fallow_io::audit_snapshot::lookup_parents(from_file).find_map(|dir| {
-        ctx.canonicalize_cache
-            .get(&dir.join("node_modules").join(&name))
-    })?;
-    (installed == workspace_root).then_some(name)
-}
-
 pub(super) fn normalize_path_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {

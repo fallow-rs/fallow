@@ -426,7 +426,17 @@ error by suppressing a downstream detector.
   `class Sub extends mixin(Base)` is not an escape. A class field alias (`levels = Level`) is an
   escape for a namespace but not for an enum: the fact carries
   `class_field`, and the visitor follows the reads of the field through
-  `this.levels` and the component template. A declaration file and a member of a
+  `this.levels` and the component template. The visitor does not follow a
+  field that holds a namespace member (`levels = ns.Level`), so that field is
+  an escape for an enum too. The pass records the same uses for the bindings
+  of `import()` and `require()` calls. It follows a `const` destructuring
+  pattern and an `import M = ns.Level` alias. A component template can read
+  each top-level binding of its script, so an alias there is an escape. An
+  import edge without a local name (`(await import('./x')).Level.High`, or a
+  glob over many modules) is an escape of the export or of the whole module.
+  A glob credits enums and static class members, but no namespace member,
+  because code cannot read a type from a module object.
+  A declaration file and a member of a
   namespace that is reported itself are never reported. The member scan of an
   entry point reads only store members, so its enum, class and namespace
   members are not reported either, unless `includeEntryExports` covers the
@@ -525,7 +535,12 @@ error by suppressing a downstream detector.
   `declare module '<specifier>' { export { default } from './impl' }` form,
   which records one named type-space import per specifier. A CommonJS
   `exports.default = x` declares the same binding and is recorded under the
-  same written name. Every pairing credits the target's default export, and a
+  same written name. A default import of a CommonJS module binds its module
+  object, also when the module sets `exports.default`. A module without a
+  `default` of its own gets an implicit default binding in the graph. The
+  default import credits the members that it reads
+  (`narrow_cjs_default_references`), or every export when the binding
+  escapes. Every pairing credits the target's default export, and a
   `export { default } from` chain carries that credit hop by hop. A plain
   `export *` still never forwards `default`, so the shape that reaches a
   default through a star is the namespace object, not the star surface.

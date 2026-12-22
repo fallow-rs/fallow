@@ -644,6 +644,10 @@ code in a script block. The rules are:
   the component abstain, as a call with no literal event name does.
 - The template scan reads only HTML tags. A Vue component whose root
   `<template>` has another `lang` (`lang="pug"`) abstains from emit findings.
+  `sfc_template/non_html_text.rs` then reads the words of the template. It
+  credits a binding that the text names, also in kebab case, and only the
+  member for `binding.member`. A template with `include`, `extends` or `src`
+  loads other text, so each binding counts as used.
 - Each snippet extractor merges into the component module through
   `ModuleInfoExtractor::merge_into`, the merge of the script blocks. Each
   span of a snippet moves to the start of its markup tag or region.

@@ -1096,6 +1096,40 @@ fn apply_prop_template_credit(
     }
 }
 
+/// Record each markup read `ns.Name` of a namespace import as a whole use of
+/// `Name`. The template scan keeps only the first member of a chain, so the
+/// member pass cannot see which enum member `ns.Status.Closed` reads.
+fn credit_template_namespace_reads(
+    accesses: &[fallow_types::extract::MemberAccess],
+    combined: &mut ModuleInfo,
+) {
+    use fallow_types::extract::{NamespaceMemberUseFact, SemanticFact};
+
+    let namespaces: FxHashSet<&str> = combined
+        .imports
+        .iter()
+        .filter(|import| matches!(import.imported_name(), ImportedName::Namespace))
+        .map(|import| import.local_name())
+        .collect();
+    let facts: Vec<SemanticFact> = accesses
+        .iter()
+        .filter(|access| namespaces.contains(access.object.as_str()))
+        .map(|access| {
+            SemanticFact::NamespaceMemberUse(NamespaceMemberUseFact {
+                object: access.object.clone(),
+                path: access.member.clone(),
+                whole: true,
+                class_field: false,
+            })
+        })
+        .collect();
+    if !facts.is_empty() {
+        let mut semantic_facts = std::mem::take(&mut combined.semantic_facts).to_vec();
+        semantic_facts.extend(facts);
+        combined.semantic_facts = semantic_facts.into();
+    }
+}
+
 /// Drain the scanned template usage into `combined`: retain unused-import
 /// bindings the template did not consume, extend member accesses / whole-object
 /// uses / security sinks, and fold unresolved tag names into auto-import
@@ -1123,6 +1157,7 @@ fn merge_template_usage_into_combined(
             }
         }
     }
+    credit_template_namespace_reads(&template_usage.member_accesses, combined);
     let mut member_accesses = std::mem::take(&mut combined.member_accesses).to_vec();
     member_accesses.extend(template_usage.member_accesses);
     combined.member_accesses = member_accesses.into();

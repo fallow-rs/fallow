@@ -761,8 +761,9 @@ incomparable scopes. A valid empty diff passes.
   such as the overload signatures of a function. A value and a type of one
   name, such as `const Foo` and `type Foo`, do not merge, so the type keeps
   its `export`. The enum fixer removes a whole enum only
-  when the enum itself is an unused export; another enum with all members
-  unused keeps an empty body. When source edits remove the last import or
+  when the enum itself is an unused export. When other code still uses the
+  enum and every member would go, the fixer keeps each member and records
+  the skip reason `no_safe_edit`. When source edits remove the last import or
   export, the planner appends `export {};` to keep the file a module and
   sets `adds_module_marker: true` on its export removals. The language
   server uses `SourceFacts::check_edits_keeping_module` to include the

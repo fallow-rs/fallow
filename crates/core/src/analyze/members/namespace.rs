@@ -84,7 +84,12 @@ pub(super) fn credit_namespace_member_uses(
                 // The namespace import itself escapes: every export of the
                 // target module can be read.
                 if namespace_use.whole {
-                    credit_whole_module_namespaces(graph, &namespace_files, accessed_members);
+                    credit_whole_modules(
+                        graph,
+                        &namespace_files,
+                        &EVERY_MEMBER_USE,
+                        accessed_members,
+                    );
                 }
                 continue;
             }
@@ -96,12 +101,103 @@ pub(super) fn credit_namespace_member_uses(
         for (key, path) in targets {
             let credited = accessed_members.entry(key).or_default();
             credit_namespace_path(credited, path, namespace_use.whole);
-            if namespace_use.whole && path.is_empty() && !namespace_use.class_field {
+            // The visitor follows the reads of a class field only when the
+            // field holds a direct binding (`levels = Level`). It does not
+            // follow `levels = ns.Level`.
+            let follows_field = namespace_use.class_field && namespace_files.is_empty();
+            if namespace_use.whole && path.is_empty() && !follows_field {
                 credited.insert(VALUE_ESCAPE_USE.to_string());
             }
         }
     }
+    credit_unbound_imports(graph, indexes, accessed_members);
     credit_augmented_namespace_members(graph, indexes, accessed_members);
+}
+
+/// Credit the exports of the import edges that bind no local name:
+/// `(await import('./e')).Status.Closed`, or a glob over many modules. The
+/// extractor does not record which members such an expression reads, so each
+/// member of the export can be in use.
+///
+/// A glob matches a folder and not one known module. It credits the enums and
+/// the static class members, but no namespace member: most of those are types,
+/// which code cannot read from a module object.
+fn credit_unbound_imports(
+    graph: &ModuleGraph,
+    indexes: &MemberPassIndexes<'_>,
+    accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
+) {
+    let mut whole_modules: Vec<FileId> = Vec::new();
+    let mut globbed_modules: Vec<FileId> = Vec::new();
+    for module in indexes.module_by_id.values() {
+        for import in module.all_resolved_imports() {
+            if import.info.is_type_only || !import.info.local_name().is_empty() {
+                continue;
+            }
+            let Some(target) = import.target.internal_file_id() else {
+                continue;
+            };
+            if matches!(
+                import.info.imported_name(),
+                crate::extract::ImportedName::Namespace
+            ) {
+                whole_modules.push(target);
+            } else if let Some(name) = imported_export_name(import.info.imported_name()) {
+                credit_export(
+                    accessed_members,
+                    ExportKey::new(target, name),
+                    &EVERY_MEMBER_USE,
+                );
+            }
+        }
+        for (_, targets) in &module.resolved_dynamic_patterns {
+            globbed_modules.extend(targets);
+        }
+    }
+    credit_whole_modules(graph, &whole_modules, &EVERY_MEMBER_USE, accessed_members);
+    credit_whole_modules(
+        graph,
+        &globbed_modules,
+        &[VALUE_ESCAPE_USE],
+        accessed_members,
+    );
+}
+
+/// Credit every member of a class that code constructs directly from an
+/// awaited module load: `new (await import('./x')).Cls()`. No binding names
+/// the instance, so the reads of its members are not known.
+pub(super) fn credit_constructed_loads(
+    indexes: &MemberPassIndexes<'_>,
+    whole_object_used_exports: &mut FxHashSet<ExportKey>,
+) {
+    for &(resolved, span_start) in &indexes.facts.constructed_load_members {
+        whole_object_used_exports.extend(
+            resolved
+                .resolved_dynamic_imports
+                .iter()
+                .filter(|import| import.info.span.start == span_start)
+                .filter_map(|import| {
+                    let target = import.target.internal_file_id()?;
+                    let name = imported_export_name(import.info.imported_name())?;
+                    Some(ExportKey::new(target, name))
+                }),
+        );
+    }
+}
+
+/// The markers that credit each namespace, enum, and static class member of an
+/// export whose whole value leaves the code that the analysis can follow.
+const EVERY_MEMBER_USE: [&str; 2] = [NAMESPACE_WHOLE_USE, VALUE_ESCAPE_USE];
+
+fn credit_export(
+    accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
+    key: ExportKey,
+    markers: &[&str],
+) {
+    accessed_members
+        .entry(key)
+        .or_default()
+        .extend(markers.iter().map(ToString::to_string));
 }
 
 /// Credit each namespace member that a module augmentation merges into:
@@ -138,9 +234,9 @@ fn credit_augmented_namespace_members(
 /// value leaves its chain (`takesEnum(Shape)`, `{ ref: Size }`,
 /// `run(Adapter)`). Code can then read any member of the enum, as with
 /// `Object.values(Shape)`, and any static member of the class. A class
-/// field alias (`levels = Level`) does not set it: the visitor follows the
-/// reads of the field, so only those members count as used. No member has
-/// this name.
+/// field alias of a direct binding (`levels = Level`) does not set it: the
+/// visitor follows the reads of the field, so only those members count as
+/// used. No member has this name.
 const VALUE_ESCAPE_USE: &str = "(escape)";
 
 /// The first segment of a chain that reads an instance member through the
@@ -321,21 +417,17 @@ fn import_type_targets<'r>(
         .filter_map(|import| import.target.internal_file_id())
 }
 
-/// Credit every namespace member that an escaping namespace import can read:
-/// the namespaces of the target modules, also behind their re-exports.
-fn credit_whole_module_namespaces(
+/// Add `markers` to each export with members of the target modules, also
+/// behind their re-exports. Code that holds a whole module object can read
+/// every one of these exports.
+fn credit_whole_modules(
     graph: &ModuleGraph,
     files: &[FileId],
+    markers: &[&str],
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
     let mut pending = files.to_vec();
     let mut visited: FxHashSet<FileId> = FxHashSet::default();
-    let mut credit = |key: ExportKey| {
-        accessed_members
-            .entry(key)
-            .or_default()
-            .insert(NAMESPACE_WHOLE_USE.to_string());
-    };
     while let Some(file_id) = pending.pop() {
         if !visited.insert(file_id) {
             continue;
@@ -344,22 +436,23 @@ fn credit_whole_module_namespaces(
             continue;
         };
         for export in &module.exports {
-            if export
-                .members()
-                .iter()
-                .any(|member| member.kind == MemberKind::NamespaceMember)
-            {
-                credit(ExportKey::new(file_id, export.name.to_string()));
+            if !export.members().is_empty() {
+                credit_export(
+                    accessed_members,
+                    ExportKey::new(file_id, export.name.to_string()),
+                    markers,
+                );
             }
         }
         for edge in &module.re_exports {
             if edge.imports_star() {
                 pending.push(edge.source_file);
             } else {
-                credit(ExportKey::new(
-                    edge.source_file,
-                    edge.imported_name(graph).to_owned(),
-                ));
+                credit_export(
+                    accessed_members,
+                    ExportKey::new(edge.source_file, edge.imported_name(graph).to_owned()),
+                    markers,
+                );
             }
         }
     }
