@@ -5,9 +5,10 @@
 //! `custom-runner acme-build --watch`. The dependency is then reported as
 //! unused, and its removal breaks the script.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
-use fallow_config::PackageJson;
+use fallow_config::{PackageJson, PnpmCatalogData};
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_bounded};
 
 /// Characters that end a word of a script: spaces, quotes, shell operators and
@@ -15,6 +16,9 @@ use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_to_string_bounded};
 const WORD_BREAKS: &[char] = &[
     '\'', '"', '`', ';', '&', '|', '(', ')', '<', '>', '=', '$', '{', '}', ',', '\\',
 ];
+
+/// The byte order mark that some Windows editors put at the start of a file.
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// The binary directory that a script can name in front of a binary.
 const BIN_DIRECTORY: &str = "node_modules/.bin/";
@@ -35,8 +39,11 @@ struct Script {
 
 /// The scripts that can run a binary of a dependency of one package.
 pub(super) struct PackageScripts {
+    root: PathBuf,
     package_dir: PathBuf,
     scripts: Vec<Script>,
+    /// The catalogs of the project, read for the first `catalog:` specifier.
+    catalogs: OnceCell<Option<PnpmCatalogData>>,
 }
 
 impl PackageScripts {
@@ -55,8 +62,10 @@ impl PackageScripts {
             }
         }
         Self {
+            root: root.to_path_buf(),
             package_dir: package_dir.to_path_buf(),
             scripts,
+            catalogs: OnceCell::new(),
         }
     }
 
@@ -70,7 +79,10 @@ impl PackageScripts {
         if self.scripts.is_empty() {
             return None;
         }
-        let binaries = binary_names(&self.package_dir, package, specifier);
+        let alias_target = specifier
+            .map(|specifier| self.catalog_specifier(package, specifier))
+            .and_then(PackageJson::npm_alias_name);
+        let binaries = binary_names(&self.package_dir, package, alias_target);
         self.scripts.iter().find_map(|script| {
             let binary = words(&script.command)
                 .find_map(|word| binaries.iter().find(|binary| binary.as_str() == word))?;
@@ -80,6 +92,19 @@ impl PackageScripts {
                 binary: binary.clone(),
             })
         })
+    }
+
+    /// The specifier that a `catalog:` reference of `package` names. Any other
+    /// specifier, and a reference without a catalog entry, stay as they are.
+    fn catalog_specifier<'a>(&'a self, package: &str, specifier: &'a str) -> &'a str {
+        if !specifier.trim_start().starts_with("catalog:") {
+            return specifier;
+        }
+        self.catalogs
+            .get_or_init(|| fallow_config::read_root_catalogs(&self.root))
+            .as_ref()
+            .and_then(|catalogs| catalogs.resolve_reference(package, specifier))
+            .unwrap_or(specifier)
     }
 }
 
@@ -108,40 +133,53 @@ fn words(command: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-/// The binaries that the installed manifest of `package` declares. When the
-/// package is not installed, these are the unscoped dependency key and the
-/// unscoped package name of an `npm:` specifier.
+/// The names of the binaries that `package` can provide.
 ///
-/// A string `bin` takes the name of the installed manifest. That name differs
-/// from the dependency key for an alias such as `"runner": "npm:@acme/build@1"`.
-fn binary_names(package_dir: &Path, package: &str, specifier: Option<&str>) -> Vec<String> {
-    let unscoped = |name: &str| vec![name.rsplit('/').next().unwrap_or(name).to_owned()];
-    let Some(manifest) = installed_manifest(package_dir, package) else {
-        let mut names = unscoped(package);
-        if let Some(target) = specifier.and_then(PackageJson::npm_alias_name) {
-            names.extend(unscoped(target));
+/// The nearest installed manifest declares them. For an alias, a parent
+/// directory can hold another package with the name of the alias key, so only
+/// a manifest that names `alias_target` settles the answer. Without such a
+/// manifest, the result holds each candidate: the binaries of the manifests
+/// found, the unscoped dependency key and the unscoped name of the target. A
+/// wrong candidate keeps a dependency, and a missing one breaks a script.
+fn binary_names(package_dir: &Path, package: &str, alias_target: Option<&str>) -> Vec<String> {
+    let mut names = Vec::new();
+    for dir in package_dir.ancestors() {
+        let path = dir.join("node_modules").join(package).join("package.json");
+        let Some(manifest) = read_manifest(&path) else {
+            continue;
+        };
+        let name = manifest
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|name| !name.is_empty());
+        let binaries = declared_binaries(&manifest, name.unwrap_or(package));
+        if alias_target.is_none_or(|target| name == Some(target)) {
+            return binaries;
         }
-        return names;
-    };
+        names.extend(binaries);
+    }
+    names.push(unscoped(package));
+    names.extend(alias_target.map(unscoped));
+    names
+}
+
+/// The binaries in the `bin` field of the manifest of the package `name`. A
+/// string `bin` takes the name of the package.
+fn declared_binaries(manifest: &serde_json::Value, name: &str) -> Vec<String> {
     match manifest.get("bin") {
-        Some(serde_json::Value::String(_)) => {
-            let name = manifest.get("name").and_then(serde_json::Value::as_str);
-            unscoped(name.filter(|name| !name.is_empty()).unwrap_or(package))
-        }
+        Some(serde_json::Value::String(_)) => vec![unscoped(name)],
         Some(serde_json::Value::Object(binaries)) => binaries.keys().cloned().collect(),
         _ => Vec::new(),
     }
 }
 
-/// Read the manifest of `package` from the nearest `node_modules` directory.
-/// The directory of a package can be a link to a store outside the project.
-fn installed_manifest(package_dir: &Path, package: &str) -> Option<serde_json::Value> {
-    package_dir
-        .ancestors()
-        .find_map(|dir| read_manifest(&dir.join("node_modules").join(package).join("package.json")))
+fn unscoped(name: &str) -> String {
+    name.rsplit('/').next().unwrap_or(name).to_owned()
 }
 
+/// Read a manifest. The directory of an installed package can be a link to a
+/// store outside the project.
 fn read_manifest(path: &Path) -> Option<serde_json::Value> {
     let content = read_to_string_bounded(path, DEFAULT_MAX_READ_BYTES).ok()?;
-    serde_json::from_str(&content).ok()
+    serde_json::from_str(content.trim_start_matches(BYTE_ORDER_MARK)).ok()
 }

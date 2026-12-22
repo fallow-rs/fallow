@@ -910,16 +910,33 @@ fn workspace_alias_name(spec: &str) -> Option<&str> {
 }
 
 /// The package name in an `npm:<name>@<range>` or `npm:<name>` dependency
-/// spec.
+/// spec. Yarn also writes `npm:<range>`, which names no other package.
 #[must_use]
 fn npm_alias_name(spec: &str) -> Option<&str> {
     let rest = spec.trim().strip_prefix("npm:")?;
+    if is_version_range(rest) {
+        return None;
+    }
     let separator = if let Some(scoped) = rest.strip_prefix('@') {
         scoped.find('@').map_or(rest.len(), |at| at + 1)
     } else {
         rest.find('@').unwrap_or(rest.len())
     };
     valid_package_name(&rest[..separator])
+}
+
+/// Whether `text` starts with a semver version or comparator, such as `^7`,
+/// `7.25.0-beta.1`, `1.x` or `*`. A package name can start with a digit
+/// (`7zip-bin`).
+fn is_version_range(text: &str) -> bool {
+    if text.starts_with(['^', '~', '<', '>', '=', '*']) {
+        return true;
+    }
+    let version = text.split(['-', '+', ' ']).next().unwrap_or_default();
+    text.starts_with(|first: char| first.is_ascii_digit())
+        && version.split('.').all(|part| {
+            matches!(part, "x" | "X" | "*") || part.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 /// `name` when it has the shape of a package name: `name` or `@scope/name`.
@@ -1804,6 +1821,9 @@ mod tests {
                     "bare": "npm:eslint",
                     "same": "npm:same@1.0.0",
                     "path": "npm:./local",
+                    "caret": "npm:^7.25.0",
+                    "exact": "npm:7.25.0-beta.1",
+                    "digit": "npm:7zip-bin",
                     "bad-scope": "npm:@scope@1.0.0",
                     "workspace": "workspace:@scope/core@*"
                 }
@@ -1815,6 +1835,7 @@ mod tests {
             [
                 ("@typescript/native", "typescript"),
                 ("bare", "eslint"),
+                ("digit", "7zip-bin"),
                 ("plain", "left-pad"),
                 ("typescript", "@typescript/typescript6"),
             ]

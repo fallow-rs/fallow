@@ -857,6 +857,85 @@ mod tests {
         assert!(help.contains("packages/app/package.json"), "{help}");
     }
 
+    /// Plan the removal of `runner` in `packages/a` below a root that holds
+    /// `files`. Returns whether the plan keeps it.
+    fn keeps_runner(specifier: &str, script: &str, files: &[(&str, &str)]) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pkg_path = root.join("packages/a/package.json");
+        let manifest = serde_json::json!({
+            "name": "a",
+            "scripts": { "build": script },
+            "dependencies": { "runner": specifier },
+        })
+        .to_string();
+        for (path, content) in files
+            .iter()
+            .chain(&[("packages/a/package.json", manifest.as_str())])
+        {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        let mut results = fallow_types::results::AnalysisResults::default();
+        results.unused_dependencies.push(
+            fallow_types::output_dead_code::UnusedDependencyFinding::with_actions(unused_dep(
+                &pkg_path, "runner",
+            )),
+        );
+        let mut fixes = Vec::new();
+        run_fix_deps(root, &results, OutputFormat::Json, false, &mut fixes);
+        std::fs::read_to_string(&pkg_path).unwrap() == manifest
+    }
+
+    #[test]
+    fn an_alias_from_a_catalog_is_withheld_for_the_binary_of_its_target() {
+        let pnpm = "packages: ['packages/*']\ncatalog:\n  runner: npm:@acme/build@1\ncatalogs:\n  tools:\n    runner: npm:@acme/pack@1\n";
+        let pnpm = [("pnpm-workspace.yaml", pnpm)];
+        assert!(keeps_runner("catalog:", "wrap build", &pnpm));
+        assert!(keeps_runner("catalog:tools", "wrap pack", &pnpm));
+        assert!(!keeps_runner("catalog:tools", "wrap build", &pnpm));
+        assert!(!keeps_runner("catalog:missing", "wrap build", &pnpm));
+        let bun = r#"{"workspaces":{"packages":["packages/*"],"catalog":{"runner":"npm:@acme/build@1"}}}"#;
+        assert!(keeps_runner(
+            "catalog:",
+            "wrap build",
+            &[("package.json", bun)]
+        ));
+    }
+
+    #[test]
+    fn an_unrelated_package_with_the_name_of_an_alias_does_not_hide_the_alias() {
+        let unrelated = (
+            "packages/node_modules/runner/package.json",
+            r#"{"name":"runner","bin":{"other":"./b.js"}}"#,
+        );
+        let alias = (
+            "node_modules/runner/package.json",
+            r#"{"name":"@acme/build","bin":{"acme":"./b.js"}}"#,
+        );
+        let spec = "npm:@acme/build@1";
+        assert!(keeps_runner(spec, "wrap build", &[unrelated]));
+        assert!(keeps_runner(spec, "wrap acme", &[unrelated, alias]));
+        assert!(!keeps_runner(spec, "wrap build", &[unrelated, alias]));
+        assert!(!keeps_runner("1.0.0", "wrap build", &[unrelated]));
+        let unnamed = ("node_modules/runner/package.json", "{}");
+        assert!(keeps_runner(spec, "wrap build", &[unnamed]));
+        // Yarn writes a version range or a tag after `npm:`.
+        assert!(keeps_runner("npm:^1.0.0", "wrap other", &[unrelated]));
+        assert!(keeps_runner("npm:latest", "wrap other", &[unrelated]));
+        assert!(!keeps_runner("npm:^1.0.0", "wrap runner", &[unrelated]));
+    }
+
+    #[test]
+    fn a_manifest_with_a_byte_order_mark_still_names_its_binaries() {
+        let installed = (
+            "node_modules/runner/package.json",
+            "\u{feff}{\"name\":\"runner\",\"bin\":{\"acme\":\"./b.js\"}}",
+        );
+        assert!(keeps_runner("1.0.0", "wrap acme", &[installed]));
+    }
+
     #[test]
     fn a_dependency_whose_binary_no_script_names_is_removed() {
         for (package, script, installed) in [
