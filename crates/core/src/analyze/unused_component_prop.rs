@@ -208,7 +208,9 @@ pub struct ReactPropScan {
 /// - `ComponentFunction.is_exported`: a prop on an EXPORTED component is part of
 ///   its public contract (consumers pass it; the component need not read it).
 ///   The whole component abstains, reusing the public-API posture the
-///   `unrendered-component` / entry-export logic takes.
+///   `unrendered-component` / entry-export logic takes. For
+///   `react_unread_declared_props`, one exported component makes the shared
+///   props type abstain, in each source order.
 #[must_use]
 pub fn find_unused_react_props(
     graph: &ModuleGraph,
@@ -276,10 +278,12 @@ fn collect_module_unused_react_props(
             && !prop.used_in_script
             && !abstained.contains(prop.component.as_str())
     });
-    let declared = module
-        .react_unread_declared_props()
-        .iter()
-        .filter(|prop| !exported.contains(prop.component.as_str()));
+    let declared = module.react_unread_declared_props().iter().filter(|prop| {
+        !prop
+            .type_components
+            .iter()
+            .any(|component| exported.contains(component.as_str()))
+    });
     let unread = destructured
         .map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start))
         .chain(declared.map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start)));

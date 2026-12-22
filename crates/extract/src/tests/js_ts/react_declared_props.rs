@@ -102,6 +102,81 @@ export default memo(C);",
 export default memo(C, (p, n) => p.dead === n.dead);",
         &[],
     ),
+    (
+        "nested memo of a name",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+export default memo(memo(C));",
+        &["C.dead"],
+    ),
+    (
+        "nested memo of a name with an outer comparator",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+export default memo(memo(C), (p, n) => p.dead === n.dead);",
+        &[],
+    ),
+    (
+        "nested memo of a name with an inner comparator",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+export default memo(memo(C, (p, n) => p.dead === n.dead));",
+        &[],
+    ),
+    (
+        "nested memo of a named function with a comparator",
+        "const C = memo(memo(function C({ a }: { a: string; dead: string }) { return <b>{a}</b>; }), (p, n) => p.dead === n.dead);",
+        &[],
+    ),
+    (
+        "inline forwardRef in a memo with a comparator",
+        "const C = memo(forwardRef(function C({ a }: { a: string; dead: string }, ref) { return <b>{a}</b>; }), (p, n) => p.dead === n.dead);",
+        &[],
+    ),
+    (
+        "memo of a name in a binding",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+const M = memo(C);
+M.displayName = 'M';
+export const D = () => <M a=\"a\" dead=\"d\" />;",
+        &["C.dead"],
+    ),
+    (
+        "comparator on a binding that holds a memo",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+const M = memo(C);
+export default memo(M, (p, n) => p.dead === n.dead);",
+        &[],
+    ),
+    (
+        "comparator on a second binding that holds a memo",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+const M = memo(C);
+const N = memo(M);
+export default memo(N, (p, n) => p.dead === n.dead);",
+        &[],
+    ),
+    (
+        "higher-order component around a memo",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+export default connect(memo(C));",
+        &[],
+    ),
+    (
+        "higher-order component around a binding that holds a memo",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+const M = memo(C);
+export default connect(M);",
+        &[],
+    ),
+    (
+        "higher-order component around a named function",
+        "const C = connect(function C({ a }: { a: string; dead: string }) { return <b>{a}</b>; });",
+        &[],
+    ),
+    (
+        "memo in a slot",
+        "const C = ({ a }: { a: string; dead: string }) => <b>{a}</b>;
+const D = () => <Route component={memo(C)} />;",
+        &[],
+    ),
     // Uses of the component.
     (
         "render, export and displayName",
@@ -345,7 +420,8 @@ fn unread_declared_props_follow_each_gate() {
 fn a_declared_prop_records_its_anchor_and_local() {
     let source = "type P = { a: string; dead: string };
 const C = (props: P) => <b>{props.a}</b>;
-const D = ({ a }: { a: string; gone: string }) => <b>{a}</b>;";
+const D = ({ a }: { a: string; gone: string }) => <b>{a}</b>;
+export const E = ({ a }: P) => <b>{a}</b>;";
     let offset = |text: &str| u32::try_from(source.find(text).expect("text")).expect("offset");
     assert_eq!(
         parse_tsx(source).react_unread_declared_props(),
@@ -356,6 +432,7 @@ const D = ({ a }: { a: string; gone: string }) => <b>{a}</b>;";
                 span_start: offset("dead"),
                 local: "props".to_string(),
                 props_type: Some("P".to_string()),
+                type_components: vec!["C".to_string(), "E".to_string()],
             },
             ReactDeclaredProp {
                 component: "D".to_string(),
@@ -363,6 +440,7 @@ const D = ({ a }: { a: string; gone: string }) => <b>{a}</b>;";
                 span_start: offset("gone"),
                 local: "gone".to_string(),
                 props_type: None,
+                type_components: vec!["D".to_string()],
             },
         ]
     );

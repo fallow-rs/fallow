@@ -98,7 +98,8 @@ pub enum ComponentPropSource {
 /// only when it knows each use of the type and of its components.
 #[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
 pub struct ReactDeclaredProp {
-    /// The first component of the props type in source order.
+    /// The component that the finding names: the first component of the props
+    /// type in source order that is not an unused `_props` parameter.
     pub component: String,
     /// The declared prop name.
     pub name: String,
@@ -110,6 +111,9 @@ pub struct ReactDeclaredProp {
     pub local: String,
     /// The name of the props type. `None` for an inline object type.
     pub props_type: Option<String>,
+    /// Each component of the props type in source order. One exported component
+    /// makes the type a part of its public contract.
+    pub type_components: Vec<String>,
 }
 
 /// A Vue `<script setup>` `defineEmits` declared event, harvested from the type
