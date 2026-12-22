@@ -80,8 +80,10 @@ Each entry of `tasks` has two optional fields for the next test:
 | `covering_tests` | The test files that reached the mutant, as `{ "file", "tests" }`. The highest `tests` count is first, then the path order. Absent when no test reached the mutant. |
 | `recheck` | The shell command that runs only this mutant again. Absent for a stale task. |
 
-- For a new test, look first at the first file of `covering_tests`. For a mutant with `static_mutant: true`, read `test_reach` instead, because each test that loads the module counts.
-- Write the test, then run `recheck` from the project root. It repeats the `--report`, `--config` and, for an authored task, `--mutants` of the `tasks` call. Add `--format json --quiet` to read the result.
+- For a new test, look first at the first file of `covering_tests`.
+- A task does not say that a mutant is static. Find the `mutant_id` in `mutants[]` of the run report. When that entry has `static_mutant: true`, use `test_reach` of the task instead of `covering_tests`. Each test that loads the module covers a static mutant.
+- Write the test, then run `recheck` from the project root. Add `--format json --quiet` to read the result.
+- `recheck` repeats the `--report` and `--config` of the `tasks` call. For an authored task, it also repeats `--mutants`.
 - A recheck runs the project tests. The result is in `recheck.mutants[0].outcome`. The exit code is `0` also when the mutant survives.
 - `covering_test_files` has the same files in path order.
 

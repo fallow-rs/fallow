@@ -163,14 +163,18 @@ fn recheck_command(
 }
 
 /// `path` as a command in `root` names it: relative to `root` when `root`
-/// contains it, else absolute.
+/// contains it, else absolute. A relative path that starts with `-` gets a
+/// leading `./`, because the CLI reads it as a flag.
 fn path_from_root(root: &Path, path: &Path) -> Option<PathBuf> {
     let path = std::path::absolute(path).ok()?;
     let root = std::path::absolute(root).ok()?;
-    Some(
-        path.strip_prefix(&root)
-            .map_or_else(|_| path.clone(), Path::to_path_buf),
-    )
+    let Ok(relative) = path.strip_prefix(&root) else {
+        return Some(path);
+    };
+    if relative.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        return Some(Path::new(".").join(relative));
+    }
+    Some(relative.to_path_buf())
 }
 
 /// The parent directories of `root`, nearest first, up to and including the

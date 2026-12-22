@@ -40681,6 +40681,20 @@
           },
           "description": "The test files of the tests that reached the mutant in the dry run,\nsorted. Empty for `no_coverage`. `fallow mutation inspect` gives the\ntest ids and the static test files of one mutant."
         },
+        "covering_tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationTaskCoveringFile"
+          },
+          "description": "The files of `covering_test_files` with the number of tests in each\none that reached the mutant. The highest `tests` count is first, and\nfiles with an equal count are sorted by path. Absent when no test\nreached the mutant."
+        },
+        "recheck": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The shell command that runs this mutant again with the current tests.\nRun it from the project root. It names the report, the authored\nmutants document and the config file that gave the task. Absent for a\nstale task, because a recheck refuses it."
+        },
         "test_reach": {
           "anyOf": [
             {
@@ -54895,6 +54909,24 @@
         }
       ],
       "description": "Which mutants `fallow mutation` type-checks."
+    },
+    "MutationTaskCoveringFile": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The project-root-relative path of the test file."
+        },
+        "tests": {
+          "type": "integer",
+          "description": "The number of tests in the file that reached the mutant."
+        }
+      },
+      "required": [
+        "file",
+        "tests"
+      ],
+      "description": "One test file that reached the mutant of a task."
     },
     "FindingLocation": {
       "type": "object",

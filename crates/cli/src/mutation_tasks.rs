@@ -37,12 +37,15 @@ pub fn render_text(output: &MutationTasksOutput) -> String {
         for line in body.code.iter().chain(&body.notes) {
             let _ = writeln!(text, "   {line}");
         }
+        if let Some(recheck) = &task.recheck {
+            let _ = writeln!(text, "   recheck: {recheck}");
+        }
     }
     text
 }
 
-/// The Markdown batch: the same items, with the source lines in a fenced
-/// block.
+/// The Markdown batch: the same items, with the source lines and the recheck
+/// command in fenced blocks.
 pub fn render_markdown(output: &MutationTasksOutput) -> String {
     let mut text = String::from("## Mutation tasks\n\n");
     if output.tasks.is_empty() {
@@ -57,12 +60,7 @@ pub fn render_markdown(output: &MutationTasksOutput) -> String {
         let _ = writeln!(text, "\n{}. {}", index + 1, item_title(task, true));
         let body = item_body(task);
         if !body.code.is_empty() {
-            let fence = fence_for(&body.code);
-            let _ = writeln!(text, "\n   {fence}text");
-            for line in &body.code {
-                let _ = writeln!(text, "   {line}");
-            }
-            let _ = writeln!(text, "   {fence}");
+            push_fenced(&mut text, "text", &body.code);
         }
         if !body.notes.is_empty() {
             text.push('\n');
@@ -70,8 +68,22 @@ pub fn render_markdown(output: &MutationTasksOutput) -> String {
                 let _ = writeln!(text, "   {line}");
             }
         }
+        if let Some(recheck) = &task.recheck {
+            text.push_str("\n   recheck:\n");
+            push_fenced(&mut text, "sh", std::slice::from_ref(recheck));
+        }
     }
     text
+}
+
+/// Appends `lines` as a fenced code block of a Markdown item.
+fn push_fenced(text: &mut String, language: &str, lines: &[String]) {
+    let fence = fence_for(lines);
+    let _ = writeln!(text, "\n   {fence}{language}");
+    for line in lines {
+        let _ = writeln!(text, "   {line}");
+    }
+    let _ = writeln!(text, "   {fence}");
 }
 
 fn counts_line(summary: &MutationTasksSummary) -> String {
@@ -178,9 +190,6 @@ fn item_body(task: &MutationTask) -> ItemBody {
     }
     if let Some(witness) = &task.witness {
         body.notes.push(witness_note(witness));
-    }
-    if let Some(recheck) = &task.recheck {
-        body.notes.push(format!("recheck: {recheck}"));
     }
     body
 }
