@@ -161,7 +161,8 @@ steps:
       cwd: packages/web
       publish: node scripts/publish.js
 ";
-        let steps = super::super::ci::extract_ci_steps(workflow, &["run"]);
+        let steps =
+            super::super::ci::extract_ci_steps(workflow, super::super::ci::CiFormat::GitHub);
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].working_directory.as_deref(), Some("packages/web"));
     }

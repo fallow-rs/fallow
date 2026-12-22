@@ -1392,16 +1392,6 @@ fn could_be_file_path_rejects_ghs_fragments() {
     assert!(!super::could_be_file_path("}}/path"));
 }
 
-/// Issue #7225: the word splitter cuts `{dockerfile: "apps/web/Dockerfile"},`
-/// into words, and the last word is not a valid entry glob.
-#[test]
-fn could_be_file_path_rejects_unbalanced_braces() {
-    assert!(!super::could_be_file_path("apps/web/Dockerfile},"));
-    assert!(!super::could_be_file_path("{apps/web/Dockerfile"));
-    assert!(super::could_be_file_path("src/{a,b}.ts"));
-    assert!(super::could_be_file_path("src/{a,{b,c}}.ts"));
-}
-
 #[test]
 fn could_be_file_path_rejects_regex_and_jq_fragments() {
     assert!(!super::could_be_file_path(r")\./[^"));

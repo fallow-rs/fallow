@@ -1,7 +1,7 @@
 //! The `run:` value of a CI step: a plain scalar that can fold over
 //! lines, a block scalar (`run: |`), or a quoted scalar.
 
-use super::{CiCommand, strip_yaml_key};
+use super::{CiCommand, CiFormat, strip_yaml_key};
 
 /// Decode a YAML single-quoted or double-quoted scalar: `'a ''b'''` is
 /// `a 'b'`, and `"a \"b\""` is `a "b"`. Only a comment can follow the
@@ -41,27 +41,70 @@ fn closes_scalar(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with('#')
 }
 
+/// How the lines after a command key or a list marker form commands.
+#[derive(Clone, Copy)]
+pub(super) enum ScalarStyle {
+    /// A literal block (`|`): each line is a command.
+    Literal,
+    /// A folded block (`>`): consecutive lines at the indentation of the first
+    /// line form one command. A blank line and a line with more indentation
+    /// end that command.
+    Folded {
+        base_indent: Option<usize>,
+        joins_next: bool,
+    },
+    /// A plain or quoted scalar that starts on the line of the key. Each line
+    /// continues the command that is already pushed.
+    Flow,
+}
+
+impl ScalarStyle {
+    /// The style of a block scalar with the header `marker`.
+    pub(super) fn of_block(marker: &str) -> Self {
+        if marker.starts_with('>') {
+            Self::Folded {
+                base_indent: None,
+                joins_next: false,
+            }
+        } else {
+            Self::Literal
+        }
+    }
+
+    /// Whether a line with `indent` continues the previous command.
+    fn continues_command(&mut self, indent: usize) -> bool {
+        match self {
+            Self::Literal => false,
+            Self::Flow => true,
+            Self::Folded {
+                base_indent,
+                joins_next,
+            } => {
+                let at_base = indent == *base_indent.get_or_insert(indent);
+                std::mem::replace(joins_next, at_base) && at_base
+            }
+        }
+    }
+}
+
+/// The scalar that the scanner is in, with the column that ends it.
 #[derive(Default)]
 pub(super) struct MultilineRunState {
-    active: bool,
-    indent: usize,
-    folding: bool,
+    open: Option<(usize, ScalarStyle)>,
 }
 
 impl MultilineRunState {
-    /// Anchor at the `run` key column so sibling step keys (`env:`, `with:`),
-    /// which sit at the same column, terminate the scalar instead of being
-    /// swallowed as continuation lines. `folding` marks a plain scalar whose
-    /// continuations fold into the already-pushed command.
-    pub(super) fn start(&mut self, key_column: usize, folding: bool) {
-        self.active = true;
-        self.indent = key_column;
-        self.folding = folding;
+    /// Anchor at the column of the key, or of the `-` of a list item. A
+    /// sibling key (`env:`, `with:`) at that column ends the scalar.
+    pub(super) fn start(&mut self, column: usize, style: ScalarStyle) {
+        self.open = Some((column, style));
     }
 
-    fn stop(&mut self) {
-        self.active = false;
-        self.folding = false;
+    /// A blank line ends the current command of a folded block.
+    pub(super) fn observe_blank_line(&mut self) {
+        if let Some((_, ScalarStyle::Folded { joins_next, .. })) = &mut self.open {
+            *joins_next = false;
+        }
     }
 }
 
@@ -81,46 +124,81 @@ pub(super) fn push_multiline_run_command(
     commands: &mut Vec<CiCommand>,
     working_directory: Option<String>,
 ) -> bool {
-    if !state.active {
+    let Some((column, style)) = &mut state.open else {
         return false;
-    }
+    };
 
     let trimmed = line.trim();
     let indent = line.len() - line.trim_start().len();
-    if indent > state.indent && !trimmed.is_empty() {
-        if state.folding {
-            if let Some(last) = commands.last_mut() {
-                last.text.push(' ');
-                last.text.push_str(trimmed);
-            }
-        } else {
-            commands.push(CiCommand {
-                text: trimmed.to_string(),
-                working_directory,
-                line: line_index,
-            });
-        }
-        return true;
+    if indent <= *column || trimmed.is_empty() {
+        state.open = None;
+        return false;
     }
-
-    state.stop();
-    false
+    if style.continues_command(indent)
+        && let Some(last) = commands.last_mut()
+    {
+        last.text.push(' ');
+        last.text.push_str(trimmed);
+    } else {
+        commands.push(CiCommand {
+            text: trimmed.to_string(),
+            working_directory,
+            line: line_index,
+        });
+    }
+    true
 }
 
-/// The value of a line whose key, with or without a leading `- `, is one of
-/// `keys`. The value is empty when a list or nothing follows the key.
-pub(super) fn yaml_command_value<'a>(trimmed: &'a str, keys: &[&str]) -> Option<&'a str> {
-    let entry = trimmed.strip_prefix("- ").map_or(trimmed, str::trim);
-    keys.iter()
-        .find_map(|key| strip_yaml_key(entry, key))
-        .map(|value| {
-            let value = strip_node_properties(value);
-            if value.starts_with(['#', '[', '{', '*']) {
-                ""
-            } else {
-                value
+/// The value of a line whose key is one of `keys`, without its YAML anchor
+/// and tag. The value is empty when it starts on a later line.
+fn yaml_command_value<'a>(entry: &'a str, keys: &[&str]) -> Option<&'a str> {
+    let value = keys.iter().find_map(|key| strip_yaml_key(entry, key))?;
+    let value = strip_node_properties(value);
+    Some(if value.starts_with('#') { "" } else { value })
+}
+
+/// Finds the keys of a CI file whose scalar value is a shell command.
+pub(super) struct CommandKeys {
+    format: CiFormat,
+    /// The column of the job keys below the current top-level GitLab key.
+    job_column: Option<usize>,
+    /// Whether the current top-level GitLab key is `variables`.
+    in_variables: bool,
+}
+
+impl CommandKeys {
+    pub(super) fn new(format: CiFormat) -> Self {
+        Self {
+            format,
+            job_column: None,
+            in_variables: false,
+        }
+    }
+
+    /// The column and the value of the command key on `line`. The caller
+    /// passes each line that is not part of a scalar.
+    ///
+    /// A GitLab script key is at the top level or directly in a job. The same
+    /// name in a deeper mapping, such as the `variables` of a job, is data.
+    pub(super) fn value<'a>(&mut self, line: &str, trimmed: &'a str) -> Option<(usize, &'a str)> {
+        let column = run_key_column(line, trimmed);
+        let value = match self.format {
+            CiFormat::GitHub => {
+                let entry = trimmed.strip_prefix("- ").map_or(trimmed, str::trim);
+                yaml_command_value(entry, &["run"])
             }
-        })
+            CiFormat::GitLab => {
+                if column == 0 {
+                    self.in_variables = trimmed.starts_with("variables:");
+                    self.job_column = None;
+                } else if *self.job_column.get_or_insert(column) != column || self.in_variables {
+                    return None;
+                }
+                yaml_command_value(trimmed, &["script", "before_script", "after_script"])
+            }
+        };
+        value.map(|value| (column, value))
+    }
 }
 
 /// `value` without its leading YAML anchor (`&name`) and tag (`!name`). A
@@ -161,7 +239,7 @@ pub(super) fn is_multiline_run_marker(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{GITLAB_COMMAND_KEYS, extract_ci_commands, extract_ci_steps};
+    use super::super::{CiFormat, extract_ci_commands, extract_ci_steps};
 
     #[test]
     fn github_actions_quoted_run_values() {
@@ -230,7 +308,14 @@ build:
   after_script: |-
     node scripts/after.js
   variables:
-    SCRIPT: node scripts/variable.js
+    script: node scripts/variable.js
+folded:
+  script:
+    - >
+      node
+      scripts/folded.js
+
+      npm run lint
 lint:
   script: ["node scripts/flow.js"]
 anchored:
@@ -242,7 +327,7 @@ anchored:
       node scripts/anchored-block.js
   after_script: !reference [.shared, script]
 "#;
-        let commands: Vec<String> = extract_ci_steps(content, GITLAB_COMMAND_KEYS)
+        let commands: Vec<String> = extract_ci_steps(content, CiFormat::GitLab)
             .into_iter()
             .map(|command| command.text)
             .collect();
@@ -254,9 +339,47 @@ anchored:
                 "npx tool",
                 "npm test",
                 "node scripts/after.js",
+                "node scripts/folded.js",
+                "npm run lint",
                 "node scripts/commented.js",
                 "node scripts/anchored.js",
                 "node scripts/anchored-block.js",
+            ]
+        );
+    }
+
+    #[test]
+    fn github_actions_value_after_the_key_line() {
+        let content = r"
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    strategy:
+      matrix:
+        description:
+          - |-
+            npx not-a-command
+    steps:
+      - run: # comment
+          node scripts/a.js
+          --flag
+      - run: &shared
+          node scripts/b.js
+      - run: >-
+          node
+          scripts/c.js
+        env:
+          A: b
+      - run: *shared
+";
+        assert_eq!(
+            extract_ci_commands(content),
+            [
+                "node scripts/a.js --flag",
+                "node scripts/b.js",
+                "node scripts/c.js"
             ]
         );
     }

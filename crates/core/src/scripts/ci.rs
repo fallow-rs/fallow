@@ -24,8 +24,8 @@ use super::{
 };
 use references::{expand_matrix_runs, github_script_files};
 use run_scalar::{
-    MultilineRunState, is_multiline_run_marker, push_multiline_run_command, quoted_scalar_value,
-    run_key_column, strip_node_properties, yaml_command_value,
+    CommandKeys, MultilineRunState, ScalarStyle, is_multiline_run_marker,
+    push_multiline_run_command, quoted_scalar_value, run_key_column, strip_node_properties,
 };
 
 /// Result of scanning CI config files: package names used by CI tooling AND
@@ -95,16 +95,16 @@ pub fn analyze_ci_files(
 
     let workflows = workflow_files(root)
         .into_iter()
-        .map(|file| (file, WORKFLOW_COMMAND_KEYS));
+        .map(|file| (file, CiFormat::GitHub));
     let mut ci_files: Vec<CiFile> =
-        std::iter::once((".gitlab-ci.yml".to_string(), GITLAB_COMMAND_KEYS))
+        std::iter::once((".gitlab-ci.yml".to_string(), CiFormat::GitLab))
             .chain(workflows)
-            .filter_map(|(file, command_keys)| {
+            .filter_map(|(file, format)| {
                 let content =
                     crate::discover::project_read::read_project_file(root, &root.join(&file))?;
                 Some(CiFile {
                     file,
-                    command_keys,
+                    format,
                     action_dir: None,
                     content,
                 })
@@ -117,7 +117,7 @@ pub fn analyze_ci_files(
         extract_ci_signals_in(
             &ci_file.content,
             &context,
-            ci_file.command_keys,
+            ci_file.format,
             ci_file.action_dir.as_deref(),
             &mut analysis,
         );
@@ -149,19 +149,21 @@ pub fn analyze_ci_files(
     analysis
 }
 
-/// The keys of a workflow or a composite action whose scalar value is a shell
-/// command. `script` is not one: it is the JavaScript input of
-/// `actions/github-script`.
-const WORKFLOW_COMMAND_KEYS: &[&str] = &["run"];
-
-/// The keys of a GitLab CI job whose scalar value is a shell command.
-const GITLAB_COMMAND_KEYS: &[&str] = &["script", "before_script", "after_script"];
+/// The syntax of a CI file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CiFormat {
+    /// A workflow or a composite action. A hook file with `run` keys has the
+    /// same form. A `script` key is not a command: it is the JavaScript input
+    /// of `actions/github-script`.
+    GitHub,
+    GitLab,
+}
 
 /// One CI file to scan.
 struct CiFile {
     /// The path of the file, relative to the project root.
     file: String,
-    command_keys: &'static [&'static str],
+    format: CiFormat,
     /// The directory of a composite action, relative to the project root.
     /// `None` for a workflow or a GitLab CI file.
     action_dir: Option<String>,
@@ -172,7 +174,7 @@ struct CiFile {
 /// a CI config file that is not a composite action.
 #[cfg(test)]
 fn extract_ci_signals(content: &str, context: &CiContext<'_>, analysis: &mut CiAnalysis) {
-    extract_ci_signals_in(content, context, WORKFLOW_COMMAND_KEYS, None, analysis);
+    extract_ci_signals_in(content, context, CiFormat::GitHub, None, analysis);
 }
 
 /// The project-root-relative paths of the `.github/workflows/*.yml` and
@@ -219,12 +221,12 @@ fn is_inline_code(config_arg: &str) -> bool {
 fn extract_ci_signals_in(
     content: &str,
     context: &CiContext<'_>,
-    command_keys: &[&str],
+    format: CiFormat,
     action_dir: Option<&str>,
     analysis: &mut CiAnalysis,
 ) {
     let mut groups: Vec<(Vec<Segment>, Vec<String>)> = Vec::new();
-    for step in expand_matrix_runs(content, extract_ci_steps(content, command_keys)) {
+    for step in expand_matrix_runs(content, extract_ci_steps(content, format)) {
         let dir = step
             .working_directory
             .as_deref()
@@ -343,7 +345,7 @@ fn push_action_file(root: &Path, dir: &str, actions: &mut Vec<CiFile>) -> bool {
         };
         actions.push(CiFile {
             file,
-            command_keys: WORKFLOW_COMMAND_KEYS,
+            format: CiFormat::GitHub,
             action_dir: Some(dir.to_string()),
             content,
         });
@@ -613,10 +615,12 @@ fn resolve_in_working_dir(dir: &[Segment], entry: &str) -> Option<String> {
 /// - Block scalar run blocks: `  run: |` or `  run: >` followed by indented lines
 /// - Plain multi-line scalars: `  run: command` whose continuation lines are
 ///   indented past the `run` key column and fold into the same command
-/// - Block scalar list items: `  - |` followed by indented lines
-/// - GitLab CI script fields: `  script: command` and `  script: |`
+/// - A value on the line after the key: `  run:` followed by a command
+///
+/// In a GitLab CI file, the command keys are `script`, `before_script` and
+/// `after_script`, and a list item can be a block scalar (`  - |`).
 pub(super) fn extract_ci_commands(content: &str) -> Vec<String> {
-    extract_ci_steps(content, WORKFLOW_COMMAND_KEYS)
+    extract_ci_steps(content, CiFormat::GitHub)
         .into_iter()
         .map(|command| command.text)
         .collect()
@@ -634,12 +638,14 @@ pub(super) struct CiCommand {
 }
 
 /// Extract the shell commands of a CI file with their working directories.
-/// The scalar value of each key in `command_keys` is a command.
 /// See [`extract_ci_commands`] for the recognized command forms.
-pub(super) fn extract_ci_steps(content: &str, command_keys: &[&str]) -> Vec<CiCommand> {
+pub(super) fn extract_ci_steps(content: &str, format: CiFormat) -> Vec<CiCommand> {
     let mut commands = Vec::new();
     let mut multiline_run = MultilineRunState::default();
     let mut scope = WorkingDirectoryScope::default();
+    let mut command_keys = CommandKeys::new(format);
+    // The column of a command key whose value starts on a later line.
+    let mut open_key: Option<usize> = None;
     // A quoted `run:` value can fold over lines, so it is decoded after its
     // last line is read.
     let mut quoted_runs = Vec::new();
@@ -647,6 +653,9 @@ pub(super) fn extract_ci_steps(content: &str, command_keys: &[&str]) -> Vec<CiCo
     for (line_index, line) in content.lines().enumerate() {
         let trimmed = line.trim();
 
+        if trimmed.is_empty() {
+            multiline_run.observe_blank_line();
+        }
         if should_skip_ci_line(trimmed) {
             continue;
         }
@@ -662,13 +671,26 @@ pub(super) fn extract_ci_steps(content: &str, command_keys: &[&str]) -> Vec<CiCo
             continue;
         }
 
-        scope.observe(line, line_index, trimmed, &mut commands);
+        let indent = line.len() - line.trim_start().len();
+        let value = match open_key.take() {
+            Some(column)
+                if indent > column && !trimmed.starts_with("- ") && !is_yaml_mapping(trimmed) =>
+            {
+                Some((column, trimmed))
+            }
+            _ => {
+                scope.observe(line, line_index, trimmed, &mut commands);
+                command_keys.value(line, trimmed)
+            }
+        };
         let default_dir = scope.default_dir();
 
-        if let Some(rest) = yaml_command_value(trimmed, command_keys) {
+        if let Some((column, rest)) = value {
             if is_multiline_run_marker(rest) {
-                multiline_run.start(run_key_column(line, trimmed), false);
-            } else if !rest.is_empty() {
+                multiline_run.start(column, ScalarStyle::of_block(rest));
+            } else if rest.is_empty() {
+                open_key = Some(column);
+            } else if !rest.starts_with(['[', '{', '*']) {
                 if rest.starts_with(['\'', '"']) {
                     quoted_runs.push(commands.len());
                 }
@@ -677,16 +699,18 @@ pub(super) fn extract_ci_steps(content: &str, command_keys: &[&str]) -> Vec<CiCo
                     working_directory: default_dir,
                     line: line_index,
                 });
-                multiline_run.start(run_key_column(line, trimmed), true);
+                multiline_run.start(column, ScalarStyle::Flow);
             }
             continue;
         }
 
-        if trimmed
-            .strip_prefix("- ")
-            .is_some_and(|item| is_multiline_run_marker(strip_node_properties(item)))
+        if let Some(marker) = trimmed.strip_prefix("- ").map(strip_node_properties)
+            && is_multiline_run_marker(marker)
         {
-            multiline_run.start(line.len() - line.trim_start().len(), false);
+            // In a workflow, a block scalar item is data, not a command.
+            if format == CiFormat::GitLab {
+                multiline_run.start(indent, ScalarStyle::of_block(marker));
+            }
             continue;
         }
         push_yaml_list_command(trimmed, line_index, &mut commands, default_dir);
@@ -1945,7 +1969,7 @@ steps:
       OTHER: ${{ github.action_path }}/sub
   - run: node \"$ACTION_PATH/next.mjs\"
 ";
-        let texts: Vec<String> = extract_ci_steps(content, WORKFLOW_COMMAND_KEYS)
+        let texts: Vec<String> = extract_ci_steps(content, CiFormat::GitHub)
             .into_iter()
             .map(|command| command.text)
             .collect();
